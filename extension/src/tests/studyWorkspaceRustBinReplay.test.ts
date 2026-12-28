@@ -48,11 +48,11 @@ test('Saved studies lists a Rust binary replay and opening it synchronizes recor
     // Assert: listed as Rust binary replay with exit code 2
     assert.equal(row?.profile, 'rust-bin')
     assert.equal(row?.format, 'node-test-history')
-    assert.equal(listed?.binName, 'fallow')
+    assert.equal(listed?.binName, 'pantry')
     assert.equal(listed?.argCount, 3)
     assert.match(
       row?.outcome ?? '',
-      /Rust binary replay · fallow → exit code 2 · 2 of 2 stops · Saved/,
+      /Rust binary replay · pantry → exit code 2 · 2 of 2 stops · Saved/,
     )
 
     // Act: open offline replay

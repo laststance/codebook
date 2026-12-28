@@ -96,16 +96,16 @@ test('a declared bin target plans a module the library and the binary share', as
     workspace,
     declaredTargetFor(workspace, 'crates/core/src/walk.rs', {
       kind: 'bin',
-      name: 'fallow',
+      name: 'pantry',
     }),
   )
 
   // Assert
   assert.ok(plan, String(failure))
-  assert.equal(plan.packageName, 'fallow-core')
+  assert.equal(plan.packageName, 'pantry-core')
   assert.deepEqual(plan.target, {
     kind: 'bin',
-    name: 'fallow',
+    name: 'pantry',
     srcRealPath: workspace.file('crates/core/src/main.rs'),
   })
 })
@@ -120,7 +120,7 @@ test('a declared integration target is refused when the cited test file is the r
   )
   const metadata = JSON.parse(workspace.metadataJson()) as MetadataDocument
   metadata.packages
-    .find((entry) => entry.name === 'fallow-core')
+    .find((entry) => entry.name === 'pantry-core')
     ?.targets.push({
       name: 'smoke',
       kind: ['test'],
@@ -148,12 +148,12 @@ test('a declared integration target is refused when the cited test file is the r
   assert.equal(failure.code, 'RUST_TEST_SOURCE_REFUSED')
   assert.equal(
     failure.message,
-    'Test file "crates/core/tests/api.rs" is the root file of another target of package "fallow-core", not of its test target named "smoke"; declare target as one of details.candidates.',
+    'Test file "crates/core/tests/api.rs" is the root file of another target of package "pantry-core", not of its test target named "smoke"; declare target as one of details.candidates.',
   )
   assert.deepEqual(failure.details, {
     reason: 'target-not-found',
     sideEffects: 'none',
-    package: 'fallow-core',
+    package: 'pantry-core',
     path: 'crates/core/tests/api.rs',
     candidates: [{ kind: 'test', name: 'api' }],
   })
@@ -174,12 +174,12 @@ test('a declared target the package does not have is refused with the package ta
   assert.equal(plan, undefined)
   assert.ok(failure instanceof StudyError)
   assert.equal(failure.code, 'RUST_TEST_SOURCE_REFUSED')
-  assert.equal(failure.message, 'Package "fallow-types" has no bin target.')
+  assert.equal(failure.message, 'Package "pantry-types" has no bin target.')
   assert.deepEqual(failure.details, {
     reason: 'target-not-found',
     sideEffects: 'none',
-    package: 'fallow-types',
-    candidates: [{ kind: 'lib', name: 'fallow_types' }],
+    package: 'pantry-types',
+    candidates: [{ kind: 'lib', name: 'pantry_types' }],
   })
 })
 

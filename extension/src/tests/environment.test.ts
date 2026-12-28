@@ -216,7 +216,7 @@ test('a workspace whose root Vitest is older than 3 makes the node-test profile 
     {
       ready: false,
       missing: [
-        "node-test needs Vitest 3 or later at the repository root or in a package one or two levels below it; the first one found, ./node_modules/vitest, is 2.1.8. Ask the learner to install or upgrade it, then call codebook_status again. A test in a deeper package can still start: the start checks that test's own package.",
+        "node-test needs Vitest 3 or later at the repository root or in one of its packages; the first one found, ./node_modules/vitest, is 2.1.8. Ask the learner to install or upgrade it, then call codebook_status again. A start looks for Vitest in the cited test's own package, whatever this search found.",
       ],
       vitestSearch: 'unusable',
     },
@@ -779,7 +779,7 @@ test('the configured environment routes only owned DAP responses and reveals imm
     accesses: string[] = [],
     messages: string[] = [],
     instances: SelectedRun[] = []
-  let ownedLock: { dev: bigint; ino: bigint } | undefined,
+  let ownedLock: { path: string; dev: bigint; ino: bigint } | undefined,
     runStatus: 'preparing' | 'ready' = 'ready',
     cleaning = false
   let factory: DebugAdapterTrackerFactory | undefined,
@@ -906,7 +906,11 @@ test('the configured environment routes only owned DAP responses and reveals imm
   const lockStatus = await lstat(join(directory, '.next/dev/lock'), {
     bigint: true,
   })
-  ownedLock = { dev: lockStatus.dev, ino: lockStatus.ino }
+  ownedLock = {
+    path: join(directory, '.next/dev/lock'),
+    dev: lockStatus.dev,
+    ino: lockStatus.ino,
+  }
   assert.equal(
     (await environment.prerequisites()).profiles?.['repository-browser']?.ready,
     false,
@@ -951,7 +955,11 @@ test('the configured environment routes only owned DAP responses and reveals imm
     /Poll the current run; do not stop its process/,
   )
   runStatus = 'ready'
-  ownedLock = { dev: lockStatus.dev, ino: lockStatus.ino }
+  ownedLock = {
+    path: join(directory, '.next/dev/lock'),
+    dev: lockStatus.dev,
+    ino: lockStatus.ino,
+  }
   assert.equal(
     (await environment.prerequisites()).profiles?.['repository-browser']?.ready,
     true,
@@ -969,7 +977,11 @@ test('the configured environment routes only owned DAP responses and reveals imm
     /belongs to another process/,
   )
   cleaning = false
-  ownedLock = { dev: lockStatus.dev, ino: lockStatus.ino }
+  ownedLock = {
+    path: join(directory, '.next/dev/lock'),
+    dev: lockStatus.dev,
+    ino: lockStatus.ino,
+  }
   const lockPath = join(directory, '.next/dev/lock'),
     ownedLockBackup = join(directory, '.next/dev/lock.owned')
   await rename(lockPath, ownedLockBackup)

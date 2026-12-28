@@ -161,7 +161,7 @@ export const rustTestHistorySealSchema = buildStructuredHistorySealSchema(
   NODE_SERVER_HISTORY_MAX_ENTRIES,
 )
 
-/** The header of a rust-test history, as the store reads and writes it. @example header.testName // => 'tests::closest_match_finds_typo' */
+/** The header of a rust-test history, as the store reads and writes it. @example header.testName // => 'tests::nearest_label_finds_typo' */
 export type RustTestHistoryHeader = z.infer<typeof rustTestHistoryHeaderSchema>
 /** A header before the store stamps its `formatVersion`; built by {@link buildRustTestHistoryHeader}. @example repository.rustTestHistories.start(draft) */
 export type RustTestHistoryHeaderDraft = Omit<
@@ -182,7 +182,7 @@ export type RustTestHistorySeal = z.infer<typeof rustTestHistorySealSchema>
 export type RustTestTargetEntry = z.infer<typeof rustTestTargetEntrySchema>
 /**
  * What the run tells its history once Cargo resolved the target: the `target` entry without its type, sequence and time. The run may pass each tool's whole version line (`cargo 1.100.0 (…)`); the sink keeps the version number only.
- * @example sink.target(0, { packageName: 'fallow-types', target: { kind: 'lib', name: 'fallow_types' }, toolchain: { cargoVersion: 'cargo 1.100.0 (…)' }, prettyPrintersLoaded: true })
+ * @example sink.target(0, { packageName: 'pantry-types', target: { kind: 'lib', name: 'pantry_types' }, toolchain: { cargoVersion: 'cargo 1.100.0 (…)' }, prettyPrintersLoaded: true })
  */
 export type RustTestTargetFacts = Omit<
   RustTestTargetEntry,

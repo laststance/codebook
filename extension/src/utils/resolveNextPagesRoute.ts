@@ -1,6 +1,6 @@
 import { mostSpecificNextRouteOf } from './mostSpecificNextRouteOf'
 
-/** One entry of Next's Pages manifest (`.next/dev/server/pages-manifest.json`) that serves an entry path. */
+/** One entry of Next's Pages manifest (`server/pages-manifest.json` in the build folder) that serves an entry path. */
 export type NextPagesRoute = {
   /** The manifest key, e.g. `/posts/[id]`. */
   route: string
@@ -38,21 +38,32 @@ export function resolveNextPagesRoute(
   pagesManifest: Readonly<Record<string, string>>,
   entryPath: string,
 ): NextPagesRouteResolution {
-  const entryRoutes = Object.entries(pagesManifest)
-    .filter(
-      ([route, compiledPath]) =>
-        !NON_ENTRY_ROUTES.has(route) && isSafeCompiledPagePath(compiledPath),
-    )
-    .map(([route, compiledPath]): [string, NextPagesRoute] => [
-      route,
-      { route, compiledPath },
-    ])
-  const best = mostSpecificNextRouteOf(entryRoutes, entryPath)
+  const best = mostSpecificNextRouteOf(
+    compiledPagesOf(pagesManifest).map((page) => [page.route, page]),
+    entryPath,
+  )
   return best ? { kind: 'matched', ...best } : { kind: 'unmatched' }
 }
 
 /**
- * Says whether a manifest value is a compiled page path Codebook may follow: under `pages/`, a `.js` file, without `..` or `.` segments or backslashes. Called by {@link resolveNextPagesRoute} for every manifest entry and by {@link readPagesServerBundle} before it reads a page's server compile.
+ * Lists the pages a browser can enter in Next's Pages manifest; called by {@link resolveNextPagesRoute}, and by {@link readNextRouteManifests} to find the only page compiled so far.
+ * @param pagesManifest - The parsed `pages-manifest.json`; untrusted, so an unsafe path is left out.
+ * @returns The pages, without Next's own documents and error pages.
+ * @example compiledPagesOf({ '/_app': 'pages/_app.js', '/deals': 'pages/deals.js' }) // => [{ route: '/deals', compiledPath: 'pages/deals.js' }]
+ */
+export function compiledPagesOf(
+  pagesManifest: Readonly<Record<string, string>>,
+): NextPagesRoute[] {
+  return Object.entries(pagesManifest)
+    .filter(
+      ([route, compiledPath]) =>
+        !NON_ENTRY_ROUTES.has(route) && isSafeCompiledPagePath(compiledPath),
+    )
+    .map(([route, compiledPath]) => ({ route, compiledPath }))
+}
+
+/**
+ * Says whether a manifest value is a compiled page path Codebook may follow: under `pages/`, a `.js` file, without `..` or `.` segments or backslashes. Called by {@link compiledPagesOf} for every manifest entry and by {@link readPagesServerBundle} before it reads a page's server compile.
  * @param compiledPath - A value of the Pages manifest.
  * @returns Whether the value is safe to keep.
  * @example

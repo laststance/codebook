@@ -113,13 +113,13 @@ function startIssuesOf(devServer: DevServerDeclaration): string[] {
       )
 }
 
-// Protects from: `node scripts/refresh-access-token.mjs && vp dev` (the dashboard of voidzero-dev/void) refused as "the operator &&".
+// Protects from: a dev script with a step of its own before the server (`node scripts/refresh-access-token.mjs && vp dev`) refused as "the operator &&".
 test('a dev or start script that prepares something first starts from the statement after its last &&', () => {
   // Arrange
-  const dashboard = 'node scripts/refresh-access-token.mjs && vp dev'
+  const reception = 'node scripts/refresh-access-token.mjs && vp dev'
 
   // Act
-  const vitePlus = parseViteDevScript(dashboard)
+  const vitePlus = parseViteDevScript(reception)
   const vite = parseViteDevScript(
     'pnpm build && node -e "a && b" && MODE=x vite --port 4000',
   )
@@ -336,7 +336,7 @@ test('a run of a script with preparation starts the server and says what it skip
   assert.deepEqual(status['vite-dev'].notes, [skipped])
 })
 
-// Protects from: the board, canvas, chat and server-dbmon examples of solidjs/solid, whose config turns HTTPS on unless HTTPS=0, which no declaration could say.
+// Protects from: an app whose config turns HTTPS on unless HTTPS=0, which no declaration could say.
 test('a config that a variable switches to plain HTTP starts with the variable declared, and its refusal names the way', async (context) => {
   // Arrange
   const port = await freePort()
@@ -363,7 +363,7 @@ test('a config that a variable switches to plain HTTP starts with the variable d
   ])
 })
 
-// Protects from: the Lit examples of TanStack/query, whose dev script is a file that spawns vite, staying out of reach.
+// Protects from: an app whose dev script is a file that spawns vite, staying out of reach.
 test('a wrapping dev script starts with the command its declaration names, and only then', async (context) => {
   // Arrange
   const port = await freePort()
@@ -397,7 +397,7 @@ test('a wrapping dev script starts with the command its declaration names, and o
   assert.match(messageOf(needless.outcome), /Leave command out/)
 })
 
-// Protects from: the graphql-codegen example of reduxjs/redux-toolkit, whose start script is `concurrently --restart-tries 20 'npm:watch-*'`.
+// Protects from: an app whose start script runs several scripts together, such as `concurrently --restart-tries 20 'npm:watch-*'`.
 test('a react-scripts app behind concurrently starts with the declared command and port', async (context) => {
   // Arrange
   const repository = await createReactScriptsRepository(context, {

@@ -219,12 +219,12 @@ function applyIn(
   )
 }
 
-/** The fingerprint `#customer` was classified with: a select named customer. */
-const CUSTOMER_FINGERPRINT = {
+/** The fingerprint `#attendee` was classified with: a select named attendee. */
+const ATTENDEE_FINGERPRINT = {
   tagName: 'select',
   type: '',
-  name: 'customer',
-  id: 'customer',
+  name: 'attendee',
+  id: 'attendee',
   autocomplete: '',
 }
 
@@ -237,9 +237,9 @@ const AMOUNT_FINGERPRINT = {
   autocomplete: '',
 }
 
-/** A `#customer` select with an empty choice, Alice (`c1`) and Bob (`c2`). */
-function customerSelect(): FakeHTMLSelectElement {
-  return new FakeHTMLSelectElement({ id: 'customer', name: 'customer' }, [
+/** A `#attendee` select with an empty choice, Alice (`c1`) and Bob (`c2`). */
+function attendeeSelect(): FakeHTMLSelectElement {
+  return new FakeHTMLSelectElement({ id: 'attendee', name: 'attendee' }, [
     new FakeOption(''),
     new FakeOption('c1'),
     new FakeOption('c2'),
@@ -461,7 +461,7 @@ test('a read-only input or textarea is not ready, and a select stays ready', () 
   lockedAmount.readOnly = true
   const lockedNote = new FakeHTMLTextAreaElement({ id: 'note', name: 'note' })
   lockedNote.readOnly = true
-  const customer = customerSelect()
+  const attendee = attendeeSelect()
   // Act
   const amountDescription = describeIn(
     { origin: OWNED_ORIGIN, matchesBySelector: { '#amount': [lockedAmount] } },
@@ -473,17 +473,17 @@ test('a read-only input or textarea is not ready, and a select stays ready', () 
     lockedNote,
     '#note',
   )
-  const customerDescription = describeIn(
-    { origin: OWNED_ORIGIN, matchesBySelector: { '#customer': [customer] } },
-    customer,
-    '#customer',
+  const attendeeDescription = describeIn(
+    { origin: OWNED_ORIGIN, matchesBySelector: { '#attendee': [attendee] } },
+    attendee,
+    '#attendee',
   )
   // Assert
   assert.equal(amountDescription.reason, 'control-readonly')
   assert.equal(noteDescription.reason, 'control-readonly')
   assert.equal(noteDescription.tagName, 'textarea')
-  assert.equal(customerDescription.ready, true)
-  assert.equal(customerDescription.reason, undefined)
+  assert.equal(attendeeDescription.ready, true)
+  assert.equal(attendeeDescription.reason, undefined)
 })
 
 // protects=the kind refusal can name a multiple select and editable content; fails_when=multiple or isContentEditable is lost, or a missing name or autocomplete reads as null; no_claim=which operation kinds accept these controls (prepareOperation decides)
@@ -536,31 +536,31 @@ test('names a multiple select and an editable element, with empty texts for abse
 // protects=choose sets the value past a framework's own value property and fires bubbling input then change, so a React-controlled select sees it; fails_when=a plain assignment is used, an event is missing, out of order or not bubbling; no_claim=React itself (an own value property stands in for its tracker)
 test('choose sets a select through the native setter and fires bubbling input and change events', () => {
   // Arrange
-  const customer = customerSelect()
+  const attendee = attendeeSelect()
   const plainAssignments: string[] = []
   const nativeValue = Object.getOwnPropertyDescriptor(
     FakeHTMLSelectElement.prototype,
     'value',
   )
   // A framework's tracker: an own value property that records what a plain assignment sets.
-  Object.defineProperty(customer, 'value', {
+  Object.defineProperty(attendee, 'value', {
     configurable: true,
-    get: () => nativeValue?.get?.call(customer),
+    get: () => nativeValue?.get?.call(attendee),
     set: (next: string) => {
       plainAssignments.push(next)
-      nativeValue?.set?.call(customer, next)
+      nativeValue?.set?.call(attendee, next)
     },
   })
   const page = {
     origin: OWNED_ORIGIN,
-    matchesBySelector: { '#customer': [customer] },
+    matchesBySelector: { '#attendee': [attendee] },
   }
   // Act
-  const result = applyIn(page, customer, {
-    selector: '#customer',
+  const result = applyIn(page, attendee, {
+    selector: '#attendee',
     kind: 'select',
     value: 'c1',
-    expected: CUSTOMER_FINGERPRINT,
+    expected: ATTENDEE_FINGERPRINT,
   })
   // Assert
   assert.deepEqual(result, {
@@ -569,9 +569,9 @@ test('choose sets a select through the native setter and fires bubbling input an
     isValid: true,
     rule: undefined,
   })
-  assert.equal(customer.value, 'c1')
+  assert.equal(attendee.value, 'c1')
   assert.deepEqual(plainAssignments, [])
-  assert.deepEqual(customer.dispatched, [
+  assert.deepEqual(attendee.dispatched, [
     { type: 'input', bubbles: true },
     { type: 'change', bubbles: true },
   ])
@@ -633,33 +633,33 @@ test('a number input reports its validity and its min, max, step and pattern rul
 // protects=nothing is set on a page that left the owned origins or when the selector no longer names this one control; fails_when=a value is set or an event fires there; no_claim=how the run reacts to the refusal (refusalOfUnapplied words it)
 test('choose sets nothing on a page at another origin or when the selector no longer names this one control', () => {
   // Arrange
-  const customer = customerSelect()
-  const twin = customerSelect()
+  const attendee = attendeeSelect()
+  const twin = attendeeSelect()
   // Act
   const foreign = applyIn(
     {
       origin: 'https://example.com',
-      matchesBySelector: { '#customer': [customer] },
+      matchesBySelector: { '#attendee': [attendee] },
     },
-    customer,
+    attendee,
     {
-      selector: '#customer',
+      selector: '#attendee',
       kind: 'select',
       value: 'c1',
-      expected: CUSTOMER_FINGERPRINT,
+      expected: ATTENDEE_FINGERPRINT,
     },
   )
   const ambiguous = applyIn(
     {
       origin: OWNED_ORIGIN,
-      matchesBySelector: { '#customer': [customer, twin] },
+      matchesBySelector: { '#attendee': [attendee, twin] },
     },
-    customer,
+    attendee,
     {
-      selector: '#customer',
+      selector: '#attendee',
       kind: 'select',
       value: 'c1',
-      expected: CUSTOMER_FINGERPRINT,
+      expected: ATTENDEE_FINGERPRINT,
     },
   )
   // Assert
@@ -668,8 +668,8 @@ test('choose sets nothing on a page at another origin or when the selector no lo
     applied: false,
     reason: 'unique-control-required',
   })
-  assert.equal(customer.value, '')
-  assert.deepEqual(customer.dispatched, [])
+  assert.equal(attendee.value, '')
+  assert.deepEqual(attendee.dispatched, [])
 })
 
 // protects=a control that turned into another kind, a secret one or a non-value control after it was classified receives nothing; fails_when=the fingerprint is not compared or a textarea is set; no_claim=which attribute changes the page can make (the fakes change type, name and tag)
@@ -750,63 +750,63 @@ test('sets nothing on a disabled control or a read-only number input', () => {
 // protects=choose never sets a value the select offers no enabled option for; fails_when=a missing or disabled option (also one in a disabled optgroup) is set or fires an event; no_claim=how Chrome computes an option's :disabled
 test('choose sets nothing when the select has no option with the value or only a disabled one', () => {
   // Arrange
-  const customer = new FakeHTMLSelectElement(
-    { id: 'customer', name: 'customer' },
+  const attendee = new FakeHTMLSelectElement(
+    { id: 'attendee', name: 'attendee' },
     [new FakeOption(''), new FakeOption('c1'), new FakeOption('c2', true)],
   )
   const page = {
     origin: OWNED_ORIGIN,
-    matchesBySelector: { '#customer': [customer] },
+    matchesBySelector: { '#attendee': [attendee] },
   }
   // Act
-  const missing = applyIn(page, customer, {
-    selector: '#customer',
+  const missing = applyIn(page, attendee, {
+    selector: '#attendee',
     kind: 'select',
     value: 'c9',
-    expected: CUSTOMER_FINGERPRINT,
+    expected: ATTENDEE_FINGERPRINT,
   })
-  const disabled = applyIn(page, customer, {
-    selector: '#customer',
+  const disabled = applyIn(page, attendee, {
+    selector: '#attendee',
     kind: 'select',
     value: 'c2',
-    expected: CUSTOMER_FINGERPRINT,
+    expected: ATTENDEE_FINGERPRINT,
   })
   // Assert
   assert.deepEqual(missing, { applied: false, reason: 'option-missing' })
   assert.deepEqual(disabled, { applied: false, reason: 'option-disabled' })
-  assert.equal(customer.value, '')
-  assert.deepEqual(customer.dispatched, [])
+  assert.equal(attendee.value, '')
+  assert.deepEqual(attendee.dispatched, [])
 })
 
 // protects=the value check reads the control the selector names after the handlers ran, so a re-render that dropped the value fails and one that kept it passes; fails_when=the stale control is read, or a removed control reads as valid; no_claim=a framework's re-render (the change handler swaps the fake's matches)
 test('the value is read back from the control the selector names after the change handler re-rendered it', () => {
   // Arrange
-  const keptValue = customerSelect()
+  const keptValue = attendeeSelect()
   keptValue.value = 'c1'
-  const otherValue = customerSelect()
+  const otherValue = attendeeSelect()
   otherValue.value = 'c2'
   const cases = [
     { replacement: [keptValue] },
     { replacement: [otherValue] },
     { replacement: [] },
   ].map(({ replacement }) => {
-    const customer = customerSelect()
+    const attendee = attendeeSelect()
     const page = {
       origin: OWNED_ORIGIN,
-      matchesBySelector: { '#customer': [customer] },
+      matchesBySelector: { '#attendee': [attendee] },
     }
-    customer.onDispatch = (type): void => {
-      if (type === 'change') page.matchesBySelector['#customer'] = replacement
+    attendee.onDispatch = (type): void => {
+      if (type === 'change') page.matchesBySelector['#attendee'] = replacement
     }
-    return { page, customer }
+    return { page, attendee }
   })
   // Act
-  const results = cases.map(({ page, customer }) =>
-    applyIn(page, customer, {
-      selector: '#customer',
+  const results = cases.map(({ page, attendee }) =>
+    applyIn(page, attendee, {
+      selector: '#attendee',
       kind: 'select',
       value: 'c1',
-      expected: CUSTOMER_FINGERPRINT,
+      expected: ATTENDEE_FINGERPRINT,
     }),
   )
   // Assert
@@ -821,33 +821,33 @@ test('the value is read back from the control the selector names after the chang
 test('choose sets nothing on a page whose select prototype has no native value setter', () => {
   // Arrange
   class SelectWithoutNativeSetter extends FakeHTMLSelectElement {}
-  const customer = new SelectWithoutNativeSetter(
-    { id: 'customer', name: 'customer' },
+  const attendee = new SelectWithoutNativeSetter(
+    { id: 'attendee', name: 'attendee' },
     [new FakeOption(''), new FakeOption('c1')],
   )
   const page = {
     origin: OWNED_ORIGIN,
-    matchesBySelector: { '#customer': [customer] },
+    matchesBySelector: { '#attendee': [attendee] },
     selectClass: SelectWithoutNativeSetter,
   }
   // Act
-  const result = applyIn(page, customer, {
-    selector: '#customer',
+  const result = applyIn(page, attendee, {
+    selector: '#attendee',
     kind: 'select',
     value: 'c1',
-    expected: CUSTOMER_FINGERPRINT,
+    expected: ATTENDEE_FINGERPRINT,
   })
   // Assert
   assert.deepEqual(result, { applied: false, reason: 'setter-missing' })
-  assert.equal(customer.value, '')
-  assert.deepEqual(customer.dispatched, [])
+  assert.equal(attendee.value, '')
+  assert.deepEqual(attendee.dispatched, [])
 })
 
 // protects=ENG-8: the confirmation's in-page read names the enabled option by its label, skips a disabled option and a multiple select, finds exactly one control, reads attributes only, and answers nothing at another origin; fails_when=a disabled label or a value is read, two matches count as found, or another origin answers; no_claim=real Chrome (the real-Chrome test covers it)
 test('the confirmation read names an enabled option by its label and reads nothing at another origin', () => {
   // Arrange
-  const customer = new FakeHTMLSelectElement(
-    { id: 'customer', name: 'customer' },
+  const attendee = new FakeHTMLSelectElement(
+    { id: 'attendee', name: 'attendee' },
     [new FakeOption('c1', false, 'Alice'), new FakeOption('c2', true, 'Bob')],
   )
   const multiple = new FakeHTMLSelectElement({ id: 'multi' }, [
@@ -859,7 +859,7 @@ test('the confirmation read names an enabled option by its label and reads nothi
   const page = {
     origin: OWNED_ORIGIN,
     matchesBySelector: {
-      '#customer': [customer],
+      '#attendee': [attendee],
       '#multi': [multiple],
       '.pair': [first, second],
     },
@@ -867,8 +867,8 @@ test('the confirmation read names an enabled option by its label and reads nothi
   const input = {
     origins: [OWNED_ORIGIN],
     controls: [
-      { selector: '#customer', value: 'c1' },
-      { selector: '#customer', value: 'c2' },
+      { selector: '#attendee', value: 'c1' },
+      { selector: '#attendee', value: 'c2' },
       { selector: '#multi', value: 'a' },
       { selector: '.pair' },
       { selector: '#absent' },
@@ -886,16 +886,16 @@ test('the confirmation read names an enabled option by its label and reads nothi
     {
       found: true,
       type: '',
-      name: 'customer',
-      id: 'customer',
+      name: 'attendee',
+      id: 'attendee',
       autocomplete: '',
       optionLabel: 'Alice',
     },
     {
       found: true,
       type: '',
-      name: 'customer',
-      id: 'customer',
+      name: 'attendee',
+      id: 'attendee',
       autocomplete: '',
       optionLabel: undefined,
     },

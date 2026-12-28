@@ -136,7 +136,7 @@ test('reopening a recording whose stop failed its required inspection reads that
             snapshotId: server.id,
             status: 'failed',
             reason:
-              "Required inspection value:revenue.length is unavailable; captured facts remain readable. A stop inside a callback (a function passed to map, forEach or then, or an event handler) reads that callback's parameters, the bindings its own body declares and those names of the enclosing functions that the callback's own code uses; an outer name the callback does not use can be unavailable there, so require a name the callback uses, declare the outer value optional (required: false), or declare a stop on a line of the enclosing function for it.",
+              "Required inspection value:arrivals.length is unavailable; captured facts remain readable. A stop inside a callback (a function passed to map, forEach or then, or an event handler) reads that callback's parameters, the bindings its own body declares and those names of the enclosing functions that the callback's own code uses; an outer name the callback does not use can be unavailable there, so require a name the callback uses, declare the outer value optional (required: false), or declare a stop on a line of the enclosing function for it.",
           }
         : capture,
     ),
@@ -196,7 +196,7 @@ test('reopening a recording whose stop failed its required inspection reads that
   assert.equal(atStop.missing, 'No image of this stop was taken.')
 })
 
-// Protects from: a replay that shows a later picture, or a recording that cannot be reopened, because the page answered the first picture of the run too late (Solid's todos on a busy computer, 2026-12-26).
+// Protects from: a replay that shows a later picture, or a recording that cannot be reopened, because the page answered the first picture of the run too late, as it can on a busy computer.
 test('a recording without the first picture of its run reopens, shows no picture at that moment and keeps why', async (context) => {
   // Arrange
   const lateSentence =

@@ -49,7 +49,7 @@ test('the Next browser keeps the webpack source-map path override and no per-scr
   assert.deepEqual(
     { ...configuration.sourceMapPathOverrides },
     {
-      'webpack://_N_E/./*': `${configuration.webRoot}/*`,
+      'webpack://?:*/./*': `${configuration.webRoot}/*`,
     },
   )
 })
@@ -430,6 +430,52 @@ test('the setup budget expiring while the stops are sealed fails with the coded 
     failure?.message ?? '',
     /exceeded while sealing the declared stops/,
   )
+})
+
+// protects=a learner who asked the chat and turned to another window: their application opens when they come back; fails_when=the run fails at once, the browser opens before the window is in front, or the view does not say what it waits for; no_claim=the editor's own window events
+test('an application that got ready while the learner looked at another window opens when they come back', async (context) => {
+  // Arrange
+  const harness = await configuredRuntimeHarness(context, undefined, NO_STOPS, {
+    adapter: 'vite-dev',
+    startsBehindAnotherWindow: true,
+  })
+  const preparing = harness.run.prepare()
+  await waitUntil(
+    () => harness.windowWaits() === 1,
+    'the wait for the learner to come back',
+  )
+  const launchesWhileAway = harness.launchConfigurations.length
+  const waitWhileAway = harness.run.view().awaitsWindow
+  // Act
+  harness.bringWindowToFront()
+  await preparing
+  // Assert
+  assert.equal(launchesWhileAway, 0)
+  assert.equal(waitWhileAway, true)
+  assert.equal(harness.run.view().awaitsWindow, undefined)
+  assert.equal(harness.launchConfigurations.length, 1)
+  assert.equal(harness.windowWaits(), 0)
+  assert.equal(harness.run.view().failures.length, 0)
+})
+
+// protects=what a learner reads when nobody came back: the reason is their window, not a slow application; fails_when=the text names the setup step alone
+test('an application whose learner does not come back ends with a sentence that names the window', async (context) => {
+  // Arrange
+  const harness = await configuredRuntimeHarness(context, undefined, NO_STOPS, {
+    adapter: 'vite-dev',
+    startsBehindAnotherWindow: true,
+  })
+  const preparing = harness.run.prepare().catch(() => undefined)
+  await waitUntil(() => harness.windowWaits() === 1, 'the wait')
+  // Act
+  harness.advance(REPOSITORY_SETUP_TIMEOUT_MS)
+  await preparing
+  // Assert
+  assert.match(
+    harness.run.view().failures[0] ?? '',
+    /waited for this editor window to come to the front .* Click in the window, then start again\./,
+  )
+  assert.equal(harness.launchConfigurations.length, 0)
 })
 
 test('every setup step has its own deadline sentence naming that step and its browser state', () => {

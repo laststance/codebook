@@ -25,7 +25,7 @@ import { rootVitePackage } from './resolveVitePackage'
  * @param notAppRefusal - Words the refusal of a folder that is no app of the adapter's kind, given its canonical repository-relative path.
  * @returns The resolved package.
  * @throws `INVALID_CONFIGURATION` for an unusable folder; the adapter's not-an-app refusal for a folder whose manifest fails `declaresApp`. Nothing was started.
- * @example await resolveDeclaredAppPackage('/repo', 'apps/app', {}, 'expoWeb', manifestDeclaresExpo, expoWebNotAppRefusal)
+ * @example await resolveDeclaredAppPackage('/repo', 'apps/mobile', {}, 'expoWeb', manifestDeclaresExpo, expoWebNotAppRefusal)
  */
 export async function resolveDeclaredAppPackage(
   repositoryRoot: string,

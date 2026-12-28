@@ -11,20 +11,20 @@ import { RouteHandlerRequests } from '../utils/routeHandlerRequests'
 const CLICK_REQUEST: RouteHandlerBrowserRequest = {
   id: '9',
   method: 'GET',
-  pathname: '/api/data',
-  target: '/api/data?clear=1',
+  pathname: '/api/items',
+  target: '/api/items?page=2',
   window: 1,
   claimed: false,
 }
 
 /** The verdict input of an API-route stop after operation 1 whose handler holds a GET with the clear query. */
 const BASE = {
-  stopRoute: '/api/data',
+  stopRoute: '/api/items',
   hitRoute: undefined,
   handlerName: '__WEBPACK_DEFAULT_EXPORT__',
   operationIndex: 1,
   kind: 'pages-api' as const,
-  hitRequest: { method: 'GET', target: '/api/data?clear=1' },
+  hitRequest: { method: 'GET', target: '/api/items?page=2' },
   requests: [CLICK_REQUEST],
 }
 
@@ -41,7 +41,7 @@ test('an API-route hit with the click request method and target is published wit
 // Value: protects=E-2 polling (same route and method, another query) is not the click's pause; fails_when=a hit of another target is published because the route and method match; no_claim=which polling request it was
 test('an API-route hit of another query is resumed as other-path', () => {
   // Arrange
-  const input = { ...BASE, hitRequest: { method: 'GET', target: '/api/data' } }
+  const input = { ...BASE, hitRequest: { method: 'GET', target: '/api/items' } }
   // Act
   const verdict = routeHandlerHitVerdictOf(input)
   // Assert
@@ -53,12 +53,12 @@ test('an API-route hit of another method for the same target is resumed as other
   // Arrange
   const input = {
     ...BASE,
-    hitRequest: { method: 'GET', target: '/api/data' },
+    hitRequest: { method: 'GET', target: '/api/items' },
     requests: [
       {
         ...CLICK_REQUEST,
         method: 'POST',
-        target: '/api/data',
+        target: '/api/items',
       },
     ],
   }
@@ -112,7 +112,7 @@ test('an API-route hit with two same-URL requests takes the earliest unclaimed, 
 // Value: protects=E-3 a request the page sent before the click whose event is delivered after the click was dispatched stays in the window before the operation, while an event without wallTime keeps receipt order; fails_when=a late-delivered before-click request counts as sent after the operation, or receipt order is lost without wallTime; no_claim=clock skew between the browser and Codebook (one machine)
 test('a request event delivered after the click keeps the window its own wallTime says, and one without wallTime keeps receipt order', () => {
   // Arrange
-  const tracker = new RouteHandlerRequests(['/api/data'])
+  const tracker = new RouteHandlerRequests(['/api/items'])
   const clickSentAtMs = 1_700_000_000_000
   tracker.noteDispatch(1, clickSentAtMs)
   // Act: both events are received after operation 1 was dispatched (receipt window 1)
@@ -120,7 +120,7 @@ test('a request event delivered after the click keeps the window its own wallTim
     {
       requestId: 'a',
       method: 'GET',
-      url: 'http://localhost:3000/api/data',
+      url: 'http://localhost:3000/api/items',
       wallTime: (clickSentAtMs - 40) / 1000,
     },
     1,
@@ -130,7 +130,7 @@ test('a request event delivered after the click keeps the window its own wallTim
     {
       requestId: 'b',
       method: 'GET',
-      url: 'http://localhost:3000/api/data?clear=1',
+      url: 'http://localhost:3000/api/items?page=2',
       wallTime: (clickSentAtMs + 40) / 1000,
     },
     1,
@@ -140,7 +140,7 @@ test('a request event delivered after the click keeps the window its own wallTim
     {
       requestId: 'c',
       method: 'GET',
-      url: 'http://localhost:3000/api/data?x=1',
+      url: 'http://localhost:3000/api/items?x=1',
     },
     1,
     12,
@@ -159,7 +159,7 @@ test('a request event delivered after the click keeps the window its own wallTim
 // Value: protects=review round: a request whose event carries wallTime, received after an operation whose send time was never noted, keeps the window of receipt order, while a noted later operation still bounds it; fails_when=a missing send time places the request before every operation, so the click's own request is resumed as before-operation; no_claim=why a send time would be missing (the run notes every dispatch)
 test('a request with wallTime keeps receipt order for an operation whose send time was not noted', () => {
   // Arrange
-  const tracker = new RouteHandlerRequests(['/api/data'])
+  const tracker = new RouteHandlerRequests(['/api/items'])
   const secondSentAtMs = 1_700_000_000_000
   tracker.noteDispatch(2, secondSentAtMs)
   // Act: operation 1's send time is unknown; one event was sent before operation 2, one after it
@@ -167,7 +167,7 @@ test('a request with wallTime keeps receipt order for an operation whose send ti
     {
       requestId: 'a',
       method: 'GET',
-      url: 'http://localhost:3000/api/data?clear=1',
+      url: 'http://localhost:3000/api/items?page=2',
       wallTime: (secondSentAtMs - 40) / 1000,
     },
     2,
@@ -177,7 +177,7 @@ test('a request with wallTime keeps receipt order for an operation whose send ti
     {
       requestId: 'b',
       method: 'GET',
-      url: 'http://localhost:3000/api/data?clear=1',
+      url: 'http://localhost:3000/api/items?page=2',
       wallTime: (secondSentAtMs + 40) / 1000,
     },
     2,
@@ -196,13 +196,13 @@ test('a request with wallTime keeps receipt order for an operation whose send ti
 // Value: protects=E-3 the tracker keeps the target (path and query) of each request for the API-route match; fails_when=the query is dropped so every poll looks like the click; no_claim=other origins (the isApplicationOrigin tests)
 test('the request tracker keeps the target with its query', () => {
   // Arrange
-  const tracker = new RouteHandlerRequests(['/api/data'])
+  const tracker = new RouteHandlerRequests(['/api/items'])
   // Act
   tracker.start(
     {
       requestId: 'a',
       method: 'get',
-      url: 'http://localhost:3000/api/data?clear=1',
+      url: 'http://localhost:3000/api/items?page=2',
     },
     1,
     5,
@@ -210,18 +210,18 @@ test('the request tracker keeps the target with its query', () => {
   // Assert
   assert.deepEqual(
     tracker.list().map((request) => [request.pathname, request.target]),
-    [['/api/data', '/api/data?clear=1']],
+    [['/api/items', '/api/items?page=2']],
   )
 })
 
 // Value: protects=E-2 a redirect hop that changes only the query is its own tracked entry, an exact repeat is not; fails_when=the second hop is dropped because the pathname matches, so a pause in the redirected request is resumed as other-path; why_new=Cycle 0088 pass 1 finding, the hop dedupe compared the pathname only; seam=none; no_claim=App Router route-handler claiming (the routeHandler tests)
 test('a redirect hop that differs only in query is kept as its own request and an exact repeat is dropped', () => {
   // Arrange
-  const tracker = new RouteHandlerRequests(['/api/data'])
+  const tracker = new RouteHandlerRequests(['/api/items'])
   const hop = (stage: number) => ({
     requestId: 'r',
     method: 'GET',
-    url: `http://localhost:3000/api/data?stage=${stage}`,
+    url: `http://localhost:3000/api/items?stage=${stage}`,
   })
   // Act
   tracker.start(hop(1), 1, 5)
@@ -231,8 +231,8 @@ test('a redirect hop that differs only in query is kept as its own request and a
   assert.deepEqual(
     tracker.list().map((request) => [request.id, request.target]),
     [
-      ['r', '/api/data?stage=1'],
-      ['r GET /api/data?stage=2', '/api/data?stage=2'],
+      ['r', '/api/items?stage=1'],
+      ['r GET /api/items?stage=2', '/api/items?stage=2'],
     ],
   )
 })
@@ -240,13 +240,13 @@ test('a redirect hop that differs only in query is kept as its own request and a
 // Value: protects=E-2 an API-route pause in the redirected request (query-only hop) is published with that hop; fails_when=the hop is missing from the list and the hit is resumed as other-path, ending the run SERVER_STOP_NOT_REACHED; why_new=Cycle 0088 pass 1 finding; seam=none; no_claim=redirect hops that change the pathname (existing coverage)
 test('an API-route hit in the query-only redirect hop is published with that hop', () => {
   // Arrange
-  const tracker = new RouteHandlerRequests(['/api/data'])
+  const tracker = new RouteHandlerRequests(['/api/items'])
   for (const stage of [1, 2]) {
     tracker.start(
       {
         requestId: 'r',
         method: 'GET',
-        url: `http://localhost:3000/api/data?stage=${stage}`,
+        url: `http://localhost:3000/api/items?stage=${stage}`,
       },
       1,
       5,
@@ -263,7 +263,7 @@ test('an API-route hit in the query-only redirect hop is published with that hop
   // Act
   const verdict = routeHandlerHitVerdictOf({
     ...BASE,
-    hitRequest: { method: 'GET', target: '/api/data?stage=2' },
+    hitRequest: { method: 'GET', target: '/api/items?stage=2' },
     requests,
   })
   // Assert

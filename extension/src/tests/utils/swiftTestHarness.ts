@@ -55,6 +55,22 @@ export function swiftTestDeclaration(): SwiftTestConfiguration {
   })
 }
 
+/** A declaration of a package's test with the stops of {@link swiftTestDeclaration}. */
+export function swiftPackageTestDeclaration(): SwiftTestConfiguration {
+  const { version, book, source, inspections, additionalStops } =
+    swiftTestDeclaration()
+  return swiftTestConfigSchema.parse({
+    version,
+    adapter: 'swift-package',
+    book,
+    packageRoot: 'packages/pricing',
+    testName: 'PriceTests.DiscountTests/testCutsPrice',
+    source,
+    inspections,
+    additionalStops,
+  })
+}
+
 /**
  * Opens a service over a repository that holds the Swift fixture and one published article, with learning storage, and a fake run in place of the owned one.
  * Called by the `swift-test` service and Save tests.

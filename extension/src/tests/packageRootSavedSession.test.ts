@@ -38,7 +38,7 @@ async function harness(
   options: Parameters<typeof configuredRuntimeHarness>[3] = {},
 ) {
   return configuredRuntimeHarness(context, controlOf(context), [], {
-    entryPath: '/dashboard',
+    entryPath: '/reception',
     savedSession: { admission: 'saved' },
     ...options,
     ...(packageRoot === undefined ? {} : { packageRoot }),

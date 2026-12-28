@@ -6,8 +6,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import * as ts from 'typescript'
-
 import { CONFIGURED_PROFILE } from '../configuredProfile'
 import {
   VITE_CUSTOM_APP_TYPE_MINIMUM_API,
@@ -46,7 +44,7 @@ import {
 } from '../utils/viteIdentitySourceMap'
 import {
   lineIntersectsRange,
-  verifyImportSpecifierRewrite,
+  linesRewrittenByVite,
 } from '../utils/viteImportRewrite'
 import { requestViteLibraryModules } from '../utils/viteLibraryModules'
 import { viteModuleIdentityKey } from '../utils/viteModuleIdentityKey'
@@ -142,70 +140,6 @@ function buildIdentityMappings(
       return segments.join(',')
     })
     .join(';')
-}
-
-/** Parses JavaScript text with TypeScript's real JS parser and projects ESM module specifier nodes into the ESTree shape returned by Vite's `this.parse`. */
-function parseEstreeJs(code: string): unknown {
-  const sourceFile = ts.createSourceFile(
-    'module.js',
-    code,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.JS,
-  )
-  const projectSpecifier = (node: ts.Expression): Record<string, unknown> => {
-    const start = node.getStart(sourceFile)
-    const end = node.getEnd()
-    if (ts.isStringLiteral(node))
-      return { type: 'Literal', value: node.text, start, end }
-    if (ts.isNoSubstitutionTemplateLiteral(node)) {
-      return {
-        type: 'TemplateLiteral',
-        expressions: [],
-        quasis: [{ value: { cooked: node.text } }],
-        start,
-        end,
-      }
-    }
-    if (ts.isTemplateExpression(node)) {
-      return {
-        type: 'TemplateLiteral',
-        expressions: node.templateSpans.map(() => ({ type: 'Identifier' })),
-        quasis: [{ value: { cooked: node.head.text } }],
-        start,
-        end,
-      }
-    }
-    return { type: 'Identifier', start, end }
-  }
-  const body: unknown[] = []
-  const visit = (node: ts.Node): void => {
-    if (ts.isImportDeclaration(node)) {
-      body.push({
-        type: 'ImportDeclaration',
-        source: projectSpecifier(node.moduleSpecifier),
-      })
-    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
-      body.push({
-        type: node.exportClause
-          ? 'ExportNamedDeclaration'
-          : 'ExportAllDeclaration',
-        source: projectSpecifier(node.moduleSpecifier),
-      })
-    } else if (
-      ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments.length >= 1
-    ) {
-      body.push({
-        type: 'ImportExpression',
-        source: projectSpecifier(node.arguments[0]!),
-      })
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(sourceFile)
-  return { type: 'Program', body }
 }
 
 /** Wraps JavaScript body and a map object into Vite's exact inline base64 data-URL served module format. */
@@ -762,110 +696,56 @@ test('isVerifiedIdentityMappings accepts exact 1:1 identity maps and rejects shi
 })
 
 // ============================================================================
-// 3. ESTree AST import-specifier rewrite verification & transform observer
+// 3. Lines Vite's import analysis rewrote & transform observer
 // ============================================================================
 
-test('verifyImportSpecifierRewrite accepts static import, re-export, export-all, dynamic import with comment, static template and CRLF, returning exact changed lines', () => {
+test("the lines Vite's import analysis wrote anew are named: an import, a CommonJS package beside its import, import.meta.env before the first line, a dynamic import", () => {
   // Arrange
   const pre = [
-    '// header',
-    "import { a } from './dep.js';",
-    "export { a } from './dep.js';",
-    "export * from '#client/constants';",
-    'export async function load() {',
-    "  const m = await import(/* @vite-ignore */ './lazy.js');",
-    '  const t = await import(`./tpl.js`);',
-    '  return [a, m, t];',
-    '}',
+    "import { a } from './dep.js'",
+    'import {',
+    '  createElement,',
+    "} from 'react'",
+    'const mode = import.meta.env.MODE',
+    "const load = () => import('./lazy.js')",
+    'export const all = [a, createElement, mode, load]',
     '',
   ].join('\r\n')
   const post = [
-    '// header',
-    'import { a } from "/@fs/repo/packages/svelte/src/dep.js";',
-    'export { a } from "/@fs/repo/packages/svelte/src/dep.js";',
-    'export * from "/@fs/repo/packages/svelte/src/constants.js";',
-    'export async function load() {',
-    '  const m = await import(/* @vite-ignore */ "/@fs/repo/packages/svelte/src/lazy.js");',
-    '  const t = await import("/@fs/repo/packages/svelte/src/tpl.js");',
-    '  return [a, m, t];',
-    '}',
+    'import.meta.env = {"MODE":"development"};import { a } from "/src/dep.js"',
+    'import __vite__cjsImport1_react from "/node_modules/.vite/deps/react.js?v=1"; const createElement = __vite__cjsImport1_react["createElement"]',
+    '',
+    '',
+    'const mode = import.meta.env.MODE',
+    'const load = () => import("/src/lazy.js")',
+    'export const all = [a, createElement, mode, load]',
     '',
   ].join('\r\n')
-
   // Act
-  const result = verifyImportSpecifierRewrite(pre, post, parseEstreeJs)
-
+  const lines = linesRewrittenByVite(pre, post)
   // Assert
-  assert.equal(result.ok, true)
-  if (result.ok) {
-    assert.equal(result.preHash, sha256(pre))
-    assert.equal(result.postHash, sha256(post))
-    assert.deepEqual(result.changedLines, [2, 3, 4, 6, 7])
-  }
-  assert.equal(lineIntersectsRange([2, 3, 7], 5, 6), false)
-  assert.equal(lineIntersectsRange([2, 3, 7], 5, 7), true)
+  assert.deepEqual(lines, [1, 2, 3, 4, 6])
+  assert.equal(lineIntersectsRange([1, 2, 3, 4, 6], 5, 5), false)
+  assert.equal(lineIntersectsRange([1, 2, 3, 4, 6], 5, 6), true)
 })
 
-test('verifyImportSpecifierRewrite rejects member-call import, computed import, stripped attributes, HMR injection, logic edits, multiline specifiers, and non-root-relative targets', () => {
+test('every line below an import that Vite wrote into fewer lines counts as moved, so no stop is shown on a wrong line', () => {
   // Arrange
-  const adversarialPairs: Array<[string, string, string]> = [
-    [
-      'member call catalog. import',
-      "const x = catalog. import('book');\n",
-      "const x = catalog. import('/evil');\n",
-    ],
-    [
-      'member call with comment catalog./*label*/import',
-      "const x = catalog./*label*/import('book');\n",
-      "const x = catalog./*label*/import('/evil');\n",
-    ],
-    [
-      'computed dynamic import(expr)',
-      'const x = import(target);\n',
-      'const x = import("/src/a.js");\n',
-    ],
-    [
-      'template with substitution',
-      'const x = import(`./${name}.js`);\n',
-      'const x = import("/src/a.js");\n',
-    ],
-    [
-      'stripped import attribute',
-      "import data from './data.json' with { type: 'json' };\n",
-      'import data from "/src/data.json";\n',
-    ],
-    [
-      'injected import.meta.hot footer',
-      "import { a } from './a.js';\nexport const b = a;\n",
-      'import { a } from "/src/a.js";\nexport const b = a;\nimport.meta.hot.accept();\n',
-    ],
-    [
-      'non-specifier logic edit',
-      "import { a } from './a.js';\nexport const b = a + 1;\n",
-      'import { a } from "/src/a.js";\nexport const b = a + 2;\n',
-    ],
-    [
-      'protocol-relative rewritten target',
-      "import { a } from './a.js';\n",
-      'import { a } from "//evil.example/a.js";\n',
-    ],
-    [
-      'relative rewritten target',
-      "import { a } from './a.js';\n",
-      'import { a } from "./b.js";\n',
-    ],
-    [
-      'multiline template specifier',
-      'const x = import(`./a\n.js`);\n',
-      'const x = import("/src/a.js");\n',
-    ],
-  ]
+  const pre = "import {\n  a,\n} from 'old'\n\nrun(a)\n"
+  const post = 'import old from "/old.js"; const a = old["a"]\n\nrun(a)\n'
+  // Act
+  const lines = linesRewrittenByVite(pre, post)
+  // Assert
+  assert.deepEqual(lines, [1, 2, 3, 4, 5, 6])
+})
 
-  // Act / Assert
-  for (const [label, pre, post] of adversarialPairs) {
-    const result = verifyImportSpecifierRewrite(pre, post, parseEstreeJs)
-    assert.equal(result.ok, false, `must reject ${label}`)
-  }
+test('a file with a line separator that the page counts as a line end and the editor does not is not judged by lines', () => {
+  // Arrange
+  const pre = "import './a.js'\nconst text = '\u2028'\n"
+  // Act
+  const lines = linesRewrittenByVite(pre, pre.replace('./a.js', '/src/a.js'))
+  // Assert
+  assert.equal(lines, undefined)
 })
 
 test('createViteTransformObserver verifies clean core post-plugin chain and rejects extra post plugins, wrong realpath, and meaning-changing queries', async (context) => {
@@ -892,7 +772,7 @@ test('createViteTransformObserver verifies clean core post-plugin chain and reje
     ],
   })
   observer.plugin.transform.call(
-    { environment: { name: 'client' }, parse: parseEstreeJs },
+    { environment: { name: 'client' } },
     preCode,
     eventsPath,
   )
@@ -958,7 +838,7 @@ test('createViteTransformObserver verifies clean core post-plugin chain and reje
     ],
   })
   dirtyObserver.plugin.transform.call(
-    { environment: { name: 'client' }, parse: parseEstreeJs },
+    { environment: { name: 'client' } },
     preCode,
     eventsPath,
   )
@@ -986,9 +866,9 @@ test('verifyViteServedSourceMatch and sealViteLibraryStop seal direct raw-JS wor
   // Arrange
   const root = await realpath(await mkdtemp(join(tmpdir(), 'vite-raw-js-')))
   context.after(() => removeTestFolder(root))
-  const libFile = join(root, 'packages/svelte/src/events.js')
-  await mkdir(join(root, 'packages/svelte/src'), { recursive: true })
-  await mkdir(join(root, 'playgrounds/sandbox'), { recursive: true })
+  const libFile = join(root, 'packages/views/src/events.js')
+  await mkdir(join(root, 'packages/views/src'), { recursive: true })
+  await mkdir(join(root, 'playgrounds/scratch'), { recursive: true })
   const diskText = [
     "import { effect } from './effects.js';",
     'export function onEvent(fn) {',
@@ -997,7 +877,7 @@ test('verifyViteServedSourceMatch and sealViteLibraryStop seal direct raw-JS wor
     '',
   ].join('\n')
   const servedBody = [
-    `import { effect } from "/@fs${root}/packages/svelte/src/effects.js";`,
+    `import { effect } from "/@fs${root}/packages/views/src/effects.js";`,
     'export function onEvent(fn) {',
     '  return effect(fn);',
     '}',
@@ -1027,9 +907,9 @@ test('verifyViteServedSourceMatch and sealViteLibraryStop seal direct raw-JS wor
     return { status: 404, body: '' }
   })
   const library = {
-    name: 'svelte',
-    folder: 'packages/svelte',
-    realFolder: join(root, 'packages/svelte'),
+    name: 'views',
+    folder: 'packages/views',
+    realFolder: join(root, 'packages/views'),
   }
   const createSource = () =>
     createViteLibraryModuleSource({
@@ -1059,12 +939,12 @@ test('verifyViteServedSourceMatch and sealViteLibraryStop seal direct raw-JS wor
 
   // Act 1: direct raw-JS library stop on lines 2-3 (disjoint from changed line 1) seals with 1 IPC call
   const sealed = await sealViteLibraryStop({
-    appRoot: join(root, 'playgrounds/sandbox'),
-    packageRootRelative: 'playgrounds/sandbox',
+    appRoot: join(root, 'playgrounds/scratch'),
+    packageRootRelative: 'playgrounds/scratch',
     library,
     repositoryRoot: root,
     source: {
-      path: 'packages/svelte/src/events.js',
+      path: 'packages/views/src/events.js',
       line: 2,
       column: 1,
       hash: sha256(diskText),
@@ -1079,7 +959,7 @@ test('verifyViteServedSourceMatch and sealViteLibraryStop seal direct raw-JS wor
 
   // Act 2: direct raw-JS library stop whose citation overlaps changed import line 1 is refused as unverified-transform (NOT library-build-stale)
   const overlappedSelection = await selectViteLibraryCandidate({
-    appRoot: join(root, 'playgrounds/sandbox'),
+    appRoot: join(root, 'playgrounds/scratch'),
     stop: {
       realPath: libFile,
       line: 1,
@@ -1093,7 +973,7 @@ test('verifyViteServedSourceMatch and sealViteLibraryStop seal direct raw-JS wor
 
   // Act 3: unverified direct raw-JS library (verifier returns false) refuses as unverified-transform without rebuild advice
   const unverifiedSelection = await selectViteLibraryCandidate({
-    appRoot: join(root, 'playgrounds/sandbox'),
+    appRoot: join(root, 'playgrounds/scratch'),
     stop: {
       realPath: libFile,
       line: 2,
@@ -1108,13 +988,13 @@ test('verifyViteServedSourceMatch and sealViteLibraryStop seal direct raw-JS wor
   // Act 4: packed library MUST ignore verifyImportRewrite and refuse as library-build-stale
   let packedVerifyCalls = 0
   const packedFailure = await sealViteLibraryStop({
-    appRoot: join(root, 'playgrounds/sandbox'),
-    packageRootRelative: 'playgrounds/sandbox',
+    appRoot: join(root, 'playgrounds/scratch'),
+    packageRootRelative: 'playgrounds/scratch',
     library,
     packed: { revision: '1234567890abcdef1234567890abcdef12345678' },
     repositoryRoot: root,
     source: {
-      path: 'packages/svelte/src/events.js',
+      path: 'packages/views/src/events.js',
       line: 2,
       column: 1,
       hash: sha256(diskText),
@@ -1147,15 +1027,18 @@ test('verifyViteServedSourceMatch and sealViteLibraryStop seal direct raw-JS wor
   const unverifiedRefusal = viteLibraryRefusal({
     reason: 'library-build-unmapped',
     cause: 'unverified-transform',
-    packageRoot: 'playgrounds/sandbox',
-    library: 'svelte',
-    file: 'packages/svelte/src/events.js',
+    packageRoot: 'playgrounds/scratch',
+    library: 'views',
+    file: 'packages/views/src/events.js',
   })
   assert.doesNotMatch(
     unverifiedRefusal.message,
     /rebuild|built with source maps/i,
   )
-  assert.match(unverifiedRefusal.message, /import-specifier-only rewrite/i)
+  assert.match(
+    unverifiedRefusal.message,
+    /whose citation lines Vite itself rewrote/,
+  )
   assert.equal(packedVerifyCalls, 0)
   assert.ok(packedFailure instanceof StudyError)
   assert.equal(packedFailure.details?.reason, 'library-build-stale')
@@ -1241,7 +1124,7 @@ test('readViteServedModule seals direct plain-JS app modules via verified import
   assert.equal(sealed.bundle.javascript, servedJs)
   assert.ok(intersected instanceof StudyError)
   assert.equal(intersected.code, 'VITE_SEAL_FAILED')
-  assert.match(intersected.message, /rewritten import specifier/)
+  assert.match(intersected.message, /Vite itself rewrote or moved the lines/)
   assert.deepEqual(exact, { kind: 'exact' })
 })
 
@@ -1345,8 +1228,8 @@ test('isViteLauncherCommand and parseViteLauncherReport validate vite-module-tra
   const validCommand = {
     type: VITE_LAUNCHER_MESSAGES.moduleTransformEvidence,
     requestId: 3,
-    modulePath: '/@fs/repo/packages/svelte/src/events.js',
-    expectedRealPath: '/repo/packages/svelte/src/events.js',
+    modulePath: '/@fs/repo/packages/views/src/events.js',
+    expectedRealPath: '/repo/packages/views/src/events.js',
     expectedPreHash: validHash,
     expectedPostHash: validHash,
   }
@@ -1668,7 +1551,7 @@ test("the launcher proves Vite's import rewrite of a plain JavaScript file the p
     ],
   })
   observer.plugin.transform.call(
-    { environment: { name: 'client' }, parse: parseEstreeJs },
+    { environment: { name: 'client' } },
     preCode,
     loadedPath,
   )
@@ -1699,7 +1582,63 @@ test("the launcher proves Vite's import rewrite of a plain JavaScript file the p
   assert.equal(answer.verified, true)
 })
 
-test('createViteTransformObserver rejects hook-level post transforms, late configureServer plugins, SSR transforms, and backslash specifiers while resolving ?v= and percent-encoded paths', async (context) => {
+test('a plain JavaScript file of a Vite 4 application gets the map Vite 5 appends, and the proof of the import rewrite still holds', async (context) => {
+  // Arrange
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'vite-four-')))
+  context.after(() => removeTestFolder(root))
+  const file = join(root, 'cart.js')
+  const preCode = "import { a } from './dep.js'\nexport const b = a\n"
+  const postCode = 'import { a } from "/dep.js"\nexport const b = a\n'
+  await writeFile(file, preCode)
+  await writeFile(join(root, 'cart.ts'), preCode)
+  const observer = createViteTransformObserver()
+  observer.setViteVersion('4.5.14')
+  const plugins = observer.pluginsForServer()
+  const [mapPlugin] = plugins
+  assert.ok(mapPlugin && typeof mapPlugin.transform === 'object')
+  const { handler } = mapPlugin.transform
+  observer.plugin.configResolved({
+    plugins: [
+      ...plugins,
+      { name: 'vite:client-inject' },
+      { name: 'vite:import-analysis' },
+    ],
+  })
+  observer.plugin.transform.call({}, preCode, file)
+  // Act
+  const mapped = handler(postCode, `${file}?t=1`)
+  const compiled = handler(postCode, join(root, 'cart.ts'))
+  const forServer = handler(postCode, file, { ssr: true })
+  const proof = observer.verifyModuleTransform(
+    {
+      urlToModuleMap: new Map([
+        ['/cart.js', { id: file, file, transformResult: { code: postCode } }],
+      ]),
+    },
+    {
+      type: VITE_LAUNCHER_MESSAGES.moduleTransformEvidence,
+      requestId: 1,
+      modulePath: '/cart.js',
+      expectedRealPath: file,
+      expectedPreHash: sha256(preCode),
+      expectedPostHash: sha256(postCode),
+    },
+  )
+  observer.setViteVersion('5.4.0')
+  const underVite5 = observer.pluginsForServer()
+  // Assert
+  assert.equal(mapped?.code, postCode)
+  const map = JSON.parse(mapped.map)
+  assert.deepEqual(map.sources, ['cart.js'])
+  assert.deepEqual(map.sourcesContent, [postCode])
+  assert.equal(isVerifiedIdentityMappings(map.mappings, postCode), true)
+  assert.equal(compiled, null)
+  assert.equal(forServer, null)
+  assert.deepEqual(proof, { verified: true, changedLines: [1] })
+  assert.deepEqual(underVite5, [observer.plugin])
+})
+
+test('createViteTransformObserver rejects hook-level post transforms, late configureServer plugins and SSR transforms while resolving ?v= and percent-encoded paths', async (context) => {
   // Arrange
   const root = await realpath(await mkdtemp(join(tmpdir(), 'vite-obs-hard-')))
   context.after(() => removeTestFolder(root))
@@ -1717,17 +1656,13 @@ test('createViteTransformObserver rejects hook-level post transforms, late confi
       { name: 'vite:import-analysis' },
     ],
   })
-  observer.plugin.buildStart.call({ parse: parseEstreeJs })
   // SSR transform must be ignored even without this.environment.
-  observer.plugin.transform.call(
-    { parse: parseEstreeJs },
-    'export const ssr = 1;\n',
-    spacedPath,
-    { ssr: true },
-  )
+  observer.plugin.transform.call({}, 'export const ssr = 1;\n', spacedPath, {
+    ssr: true,
+  })
   // Client transform with allowed ?v= cache query must be observed.
   observer.plugin.transform.call(
-    { environment: { name: 'client' }, parse: parseEstreeJs },
+    { environment: { name: 'client' } },
     preCode,
     `${spacedPath}?v=deadbeef`,
   )
@@ -1791,9 +1726,8 @@ test('createViteTransformObserver rejects hook-level post transforms, late confi
       { name: 'vite:import-analysis' },
     ],
   })
-  hookPostObserver.plugin.buildStart.call({ parse: parseEstreeJs })
   hookPostObserver.plugin.transform.call(
-    { environment: { name: 'client' }, parse: parseEstreeJs },
+    { environment: { name: 'client' } },
     preCode,
     spacedPath,
   )
@@ -1806,18 +1740,10 @@ test('createViteTransformObserver rejects hook-level post transforms, late confi
     expectedPostHash: sha256(postCode),
   })
 
-  // Act 4: backslash protocol-relative specifier `/\evil.com/a.js` is rejected
-  const backslashRejected = verifyImportSpecifierRewrite(
-    "import { a } from './dep.js';\n",
-    'import { a } from "/\\\\evil.com/a.js";\n',
-    parseEstreeJs,
-  )
-
   // Assert
   assert.deepEqual(verifiedEncoded, { verified: true, changedLines: [1] })
   assert.deepEqual(rejectedLateClient, { verified: false })
   assert.deepEqual(rejectedPostHook, { verified: false })
-  assert.equal(backslashRejected.ok, false)
 })
 
 test('unpacked built dist/ modules and unbuilt .ts workspace files stay library-build-stale, while sealViteLibraryStop unverified-transform recovery forbids rebuilding', async (context) => {
@@ -2159,7 +2085,6 @@ test('createViteTransformObserver accepts Svelte-filtered order:post hooks on pl
       },
     },
   })
-  svelteObserver.plugin.buildStart.call({ parse: parseEstreeJs })
   // Vite 8 deprecation guard: `options.ssr` getter MUST NOT be accessed when `this.environment.name` is present.
   let ssrGetterCalls = 0
   const optionsWithDeprecatedSsr = Object.defineProperty({}, 'ssr', {
@@ -2169,14 +2094,14 @@ test('createViteTransformObserver accepts Svelte-filtered order:post hooks on pl
     },
   }) as { ssr?: boolean }
   svelteObserver.plugin.transform.call(
-    { environment: { name: 'client' }, parse: parseEstreeJs },
+    { environment: { name: 'client' } },
     preCode,
     eventsPath,
     optionsWithDeprecatedSsr,
   )
   // Literal `#` inside a filename must be preserved rather than truncated.
   svelteObserver.plugin.transform.call(
-    { environment: { name: 'client' }, parse: parseEstreeJs },
+    { environment: { name: 'client' } },
     preCode,
     hashFilePath,
     optionsWithDeprecatedSsr,
@@ -2236,15 +2161,14 @@ test('createViteTransformObserver accepts Svelte-filtered order:post hooks on pl
   variantObserver.plugin.configResolved({
     plugins: [variantObserver.plugin, { name: 'vite:import-analysis' }],
   })
-  variantObserver.plugin.buildStart.call({ parse: parseEstreeJs })
   // Plugin redirected import on bare `eventsPath`, then a clean fetch ran for `eventsPath?v=456`.
   variantObserver.plugin.transform.call(
-    { environment: { name: 'client' }, parse: parseEstreeJs },
+    { environment: { name: 'client' } },
     rewrittenByPlugin,
     eventsPath,
   )
   variantObserver.plugin.transform.call(
-    { environment: { name: 'client' }, parse: parseEstreeJs },
+    { environment: { name: 'client' } },
     preCode,
     `${eventsPath}?v=456`,
   )

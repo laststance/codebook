@@ -1,4 +1,4 @@
-import { NEXT_PAGES_SOURCE_EXTENSIONS } from '../constants'
+import { NEXT_DEFAULT_PAGE_EXTENSIONS } from '../constants'
 
 import type { NextRouteFolder } from './findNextRouteFolder'
 import type { ResolvedNextPackage } from './resolveNextPackage'
@@ -7,6 +7,7 @@ import type { ResolvedNextPackage } from './resolveNextPackage'
  * Applies Next's file rules for Pages files that never run in the browser; called by {@link readNextServerOnlyReason} for a declared stop and by {@link resolveNextPagesEntry} for the source of the entry route (an API route is no page).
  * @param path - The stop's package-relative source (same base as `folder`); use {@link nextServerOnlyFileReasonOfStop} for a repository-relative stop.
  * @param folder - The Pages folder.
+ * @param pageExtensions - The extensions the project's Next reads pages with ({@link ResolvedNextPackage.pageExtensions}).
  * @returns `document` for `<folder>/_document.<ext>`, `api-route` for an API route (`<folder>/api.<ext>` or under `<folder>/api/`), else `undefined`.
  * @example
  * nextServerOnlyFileReason('src/pages/api/posts.ts', 'src/pages') // => 'api-route'
@@ -15,11 +16,10 @@ import type { ResolvedNextPackage } from './resolveNextPackage'
 export function nextServerOnlyFileReason(
   path: string,
   folder: NextRouteFolder<'pages'>,
+  pageExtensions: readonly string[] = NEXT_DEFAULT_PAGE_EXTENSIONS,
 ): 'document' | 'api-route' | undefined {
   const pageFiles = (name: string) =>
-    NEXT_PAGES_SOURCE_EXTENSIONS.map(
-      (extension) => `${folder}/${name}.${extension}`,
-    )
+    pageExtensions.map((extension) => `${folder}/${name}.${extension}`)
   if (pageFiles('_document').includes(path)) return 'document'
   // Next serves `/api` and everything under it as API routes.
   if (pageFiles('api').includes(path) || path.startsWith(`${folder}/api/`))
@@ -46,5 +46,9 @@ export function nextServerOnlyFileReasonOfStop(
   const packagePath = nextPackage.toPackageRelative(repositoryPath)
   // A stop outside the package is refused before any process starts; no file rule applies to it.
   if (packagePath === undefined) return undefined
-  return nextServerOnlyFileReason(packagePath, folder)
+  return nextServerOnlyFileReason(
+    packagePath,
+    folder,
+    nextPackage.pageExtensions,
+  )
 }

@@ -20,7 +20,7 @@ import type { ServerHitOrder } from './utils/serverRenderParticipant'
 
 const submit: RepositoryOperation = {
   kind: 'click',
-  title: 'Create Invoice',
+  title: 'Create Booking',
   selector: 'button[type=submit]',
 }
 
@@ -38,7 +38,7 @@ function controlOf(context: TestContext): RuntimeControl {
 
 /**
  * Opens a version 3 run with one entry-render server stop (`afterOperation: 0`, no operations) on `entryPath`, the page not yet loaded, and waits until the entry navigation started and the stop is armed.
- * @example const harness = await entryRenderRun(context, { entryPath: '/dashboard' })
+ * @example const harness = await entryRenderRun(context, { entryPath: '/reception' })
  */
 async function entryRenderRun(
   context: TestContext,
@@ -47,6 +47,8 @@ async function entryRenderRun(
     route?: string | null
     serverSeal?: 'rsc' | 'action-browser'
     appPaths?: Record<string, string>
+    /** Changes the build before the run reads it. */
+    beforePrepare?: (directory: string) => Promise<void>
   } = {},
 ) {
   const harness = await configuredRuntimeHarness(
@@ -57,10 +59,10 @@ async function entryRenderRun(
       participant: 'server',
       serverSeal: options.serverSeal ?? 'rsc',
       serverRuntime: {
-        route: options.route === undefined ? '/dashboard' : options.route,
+        route: options.route === undefined ? '/reception' : options.route,
         ...(options.appPaths ? { appPaths: options.appPaths } : {}),
       },
-      entryPath: options.entryPath ?? '/dashboard',
+      entryPath: options.entryPath ?? '/reception',
       documentReadyState: 'loading',
       operations: {
         operations: [],
@@ -69,6 +71,7 @@ async function entryRenderRun(
       },
     },
   )
+  await options.beforePrepare?.(harness.directory)
   const prepared = harness.run.prepare()
   // A failed run rejects the preparation; the tests read the failure from the run's view.
   prepared.catch(() => undefined)
@@ -113,20 +116,20 @@ function resumesReceived(
 }
 
 for (const order of ['cdp-first', 'dap-first'] as ServerHitOrder[]) {
-  // Value: protects=AC 16 and AC 5: a hit rendered by another route is resumed and journaled with that route, consumes no stop, and the next hit of the entry route pauses once, whichever of the CDP pause and the DAP stopped arrives first (spike s07-cdg: store route /dashboard/invoices while the entry is /dashboard); fails_when=the other route's hit is published, the stop is consumed by it, the journal lacks breakpoint.other-route with the route, or the entry hit pauses twice or not at all; no_claim=that the real Next produces this order of renders
+  // Value: protects=AC 16 and AC 5: a hit rendered by another route is resumed and journaled with that route, consumes no stop, and the next hit of the entry route pauses once, whichever of the CDP pause and the DAP stopped arrives first (spike s07-cdg: store route /reception/bookings while the entry is /reception); fails_when=the other route's hit is published, the stop is consumed by it, the journal lacks breakpoint.other-route with the route, or the entry hit pauses twice or not at all; no_claim=that the real Next produces this order of renders
   test(`a hit of another route is resumed and journaled, then the entry route's hit pauses once (${order})`, async (context) => {
     // Arrange
     const { harness } = await entryRenderRun(context)
     // Act
-    harness.server!.hit({ route: '/dashboard/invoices' }, order)
+    harness.server!.hit({ route: '/reception/bookings' }, order)
     await resumesReceived(harness, 1)
-    harness.server!.hit({ route: '/dashboard' }, order)
+    harness.server!.hit({ route: '/reception' }, order)
     const pause = await publishedPause(harness)
     // Assert
     assert.equal(pause.execution, 'server-render')
     assert.equal(pause.attribution, 'entry-load')
     assert.deepEqual(journaled(harness, 'breakpoint.other-route'), [
-      { route: '/dashboard/invoices' },
+      { route: '/reception/bookings' },
     ])
     assert.equal(harness.server!.continues.length, 1)
     assert.equal(harness.run.view().failures.length, 0)
@@ -158,7 +161,7 @@ test('a refused resume of another route fails the run with the continuation sent
   const { harness } = await entryRenderRun(context)
   harness.server!.refuseNextContinue('Thread is not paused')
   // Act
-  harness.server!.hit({ route: '/dashboard/invoices' })
+  harness.server!.hit({ route: '/reception/bookings' })
   await waitUntil(
     () => harness.run.view().failures.length > 0,
     'the run failed',
@@ -178,7 +181,7 @@ test('resumed hits past the journal cap are still resumed but not journaled', as
   const hits = SERVER_RENDER_RESUMED_HIT_JOURNAL_LIMIT + 3
   // Act
   for (let hit = 1; hit <= hits; hit++) {
-    harness.server!.hit({ route: '/dashboard/invoices' })
+    harness.server!.hit({ route: '/reception/bookings' })
     await resumesReceived(harness, hit)
   }
   // Assert
@@ -193,31 +196,31 @@ test('resumed hits past the journal cap are still resumed but not journaled', as
 test('a hit of the entry route in a route group page pauses with attribution entry-load', async (context) => {
   // Arrange
   const { harness } = await entryRenderRun(context, {
-    entryPath: '/dashboard',
+    entryPath: '/reception',
     appPaths: {
-      '/dashboard/(overview)/page': 'app/dashboard/(overview)/page.js',
+      '/reception/(calendar)/page': 'app/reception/(calendar)/page.js',
     },
   })
   // Act
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   const pause = await publishedPause(harness)
   // Assert
   assert.equal(pause.attribution, 'entry-load')
   assert.deepEqual(journaled(harness, 'breakpoint.other-route'), [])
 })
 
-// Value: protects=AC 17: a dynamic segment of the entry path matches the store's route pattern as a segment; fails_when=/dashboard/invoices/abc/edit is compared as text with /dashboard/invoices/[id]/edit and its hit resumed; no_claim=none beyond protects
+// Value: protects=AC 17: a dynamic segment of the entry path matches the store's route pattern as a segment; fails_when=/reception/bookings/abc/edit is compared as text with /reception/bookings/[id]/edit and its hit resumed; no_claim=none beyond protects
 test('a hit of a dynamic entry route pauses when the store route is the pattern', async (context) => {
   // Arrange
   const { harness } = await entryRenderRun(context, {
-    entryPath: '/dashboard/invoices/abc/edit',
+    entryPath: '/reception/bookings/abc/edit',
     appPaths: {
-      '/dashboard/invoices/[id]/edit/page':
-        'app/dashboard/invoices/[id]/edit/page.js',
+      '/reception/bookings/[id]/edit/page':
+        'app/reception/bookings/[id]/edit/page.js',
     },
   })
   // Act
-  harness.server!.hit({ route: '/dashboard/invoices/[id]/edit' })
+  harness.server!.hit({ route: '/reception/bookings/[id]/edit' })
   const pause = await publishedPause(harness)
   // Assert
   assert.equal(pause.attribution, 'entry-load')
@@ -240,11 +243,11 @@ test('a route answer after 300 ms still classifies the hit', async (context) => 
   // Arrange
   const { harness } = await entryRenderRun(context)
   // Act
-  harness.server!.hit({ route: { route: '/dashboard/invoices', afterMs: 300 } })
+  harness.server!.hit({ route: { route: '/reception/bookings', afterMs: 300 } })
   await resumesReceived(harness, 1)
   // Assert
   assert.deepEqual(journaled(harness, 'breakpoint.other-route'), [
-    { route: '/dashboard/invoices' },
+    { route: '/reception/bookings' },
   ])
 })
 
@@ -276,7 +279,7 @@ test('a hit whose route cannot be read is resumed while the browser is on anothe
       participant: 'server',
       serverSeal: 'rsc',
       serverRuntime: { route: null },
-      entryPath: '/dashboard/invoices',
+      entryPath: '/reception/bookings',
       operations: {
         operations: [submit],
         stopOperations: [1],
@@ -287,7 +290,7 @@ test('a hit whose route cannot be read is resumed while the browser is on anothe
   await harness.run.prepare()
   harness.run.action('op-1', 'repository-operation')
   await waitUntil(() => harness.inputsSeen() === 1, 'the input was sent')
-  harness.landOn('/dashboard/settings', 'within-document')
+  harness.landOn('/reception/settings', 'within-document')
   // Act
   harness.server!.hit({ route: null })
   await waitUntil(
@@ -314,12 +317,12 @@ test('a shared-file stop sealed in action-browser is resumed when another route 
   harness.server!.hit({
     scriptId: '5036',
     generated: { line: 1, column: 0 },
-    route: '/dashboard/invoices',
+    route: '/reception/bookings',
   })
   await resumesReceived(harness, 1)
   // Assert
   assert.deepEqual(journaled(harness, 'breakpoint.other-route'), [
-    { route: '/dashboard/invoices' },
+    { route: '/reception/bookings' },
   ])
   assert.equal(harness.run.view().participants.server?.snapshot, undefined)
 })
@@ -329,17 +332,17 @@ test("a hit before the answer to the previous hit's resume is classified on its 
   // Arrange
   const { harness } = await entryRenderRun(context)
   const answer = harness.server!.holdNextContinueAnswer()
-  harness.server!.hit({ route: '/dashboard/invoices' })
+  harness.server!.hit({ route: '/reception/bookings' })
   await resumesReceived(harness, 1)
   // Act
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   answer()
   const pause = await publishedPause(harness)
   // Assert
   assert.equal(pause.attribution, 'entry-load')
   assert.equal(harness.server!.continues.length, 1)
   assert.deepEqual(journaled(harness, 'breakpoint.other-route'), [
-    { route: '/dashboard/invoices' },
+    { route: '/reception/bookings' },
   ])
 })
 
@@ -349,7 +352,7 @@ test('a resume the adapter never answers fails the run with the continuation sen
   const { harness } = await entryRenderRun(context)
   harness.server!.holdNextContinue()
   // Act
-  harness.server!.hit({ route: '/dashboard/invoices' })
+  harness.server!.hit({ route: '/reception/bookings' })
   await waitUntil(
     () => harness.run.view().failures.length > 0,
     'the run failed',
@@ -364,38 +367,62 @@ test('a resume the adapter never answers fails the run with the continuation sen
 
 const APP_PATHS_MANIFEST = '.next/dev/server/app-paths-manifest.json'
 
-// Value: protects=C3/D18: a route manifest replaced after sealing by a file over the byte limit is not read whole; fails_when=the oversized manifest is parsed and the hit is paused as entry-load; why_new=the manifest was re-read with a plain unbounded readFile; seam=none; no_claim=a real Next build
-test('a route manifest replaced by an oversized file leaves the route unreadable and resumes the hit as unattributed', async (context) => {
-  // Arrange
-  const { harness } = await entryRenderRun(context)
-  const manifestPath = join(harness.directory, APP_PATHS_MANIFEST)
-  // A valid manifest padded past the limit: only a bound refuses it.
-  await writeFile(
-    manifestPath,
-    `{"/dashboard/page":"app/dashboard/page.js"}${' '.repeat(REPOSITORY_CHUNK_LIMIT_BYTES)}`,
-  )
+// Value: protects=C3/D18: a route manifest over the byte limit is not read whole; fails_when=the oversized manifest is parsed and the hit is paused as entry-load; seam=none; no_claim=a real Next build
+test('a route manifest over the size limit leaves the route unreadable and resumes the hit as unattributed', async (context) => {
+  // Arrange: a valid manifest padded past the limit, so that only a bound refuses it.
+  const { harness } = await entryRenderRun(context, {
+    beforePrepare: (directory) =>
+      writeFile(
+        join(directory, APP_PATHS_MANIFEST),
+        `{"/reception/page":"app/reception/page.js"}${' '.repeat(REPOSITORY_CHUNK_LIMIT_BYTES)}`,
+      ),
+  })
   // Act
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await resumesReceived(harness, 1)
   // Assert
   assert.equal(journaled(harness, 'breakpoint.unattributed-resumed').length, 1)
 })
 
-// Value: protects=C3/D18: a route manifest replaced by a FIFO after sealing neither hangs the classification nor blocks the run; fails_when=the hit is never classified because the read waits for a writer; why_new=the manifest read had no regular-file check; seam=none; no_claim=Windows (no FIFOs)
-test('a route manifest replaced by a FIFO leaves the route unreadable and resumes the hit as unattributed', async (context) => {
+// Value: protects=C3/D18: a FIFO in the place of the route manifest neither hangs the classification nor blocks the run; fails_when=the hit is never classified because the read waits for a writer; seam=none; no_claim=Windows (no FIFOs)
+test('a FIFO in the place of the route manifest leaves the route unreadable and resumes the hit as unattributed', async (context) => {
   if (process.platform === 'win32') {
     context.skip('FIFOs do not exist on Windows')
     return
   }
   // Arrange
-  const { harness } = await entryRenderRun(context)
-  const manifestPath = join(harness.directory, APP_PATHS_MANIFEST)
-  await rm(manifestPath)
-  await promisify(execFile)('mkfifo', [manifestPath])
-  context.after(() => rm(manifestPath, { force: true }))
+  const { harness } = await entryRenderRun(context, {
+    beforePrepare: async (directory) => {
+      const manifestPath = join(directory, APP_PATHS_MANIFEST)
+      await rm(manifestPath)
+      await promisify(execFile)('mkfifo', [manifestPath])
+      context.after(() => rm(manifestPath, { force: true }))
+    },
+  })
   // Act
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await resumesReceived(harness, 1)
   // Assert
   assert.equal(journaled(harness, 'breakpoint.unattributed-resumed').length, 1)
+})
+
+// Value: protects=an app with localized routes, where a middleware answers /reception with the page of a locale: its server stop pauses, also after the learner's page compiled other pages; fails_when=the entry route is taken from the address, or read when more pages are listed, and the render of the entry page counts as another route's; no_claim=a real Next build
+test('a server stop of a page that another route answers pauses, also when more pages were compiled since', async (context) => {
+  // Arrange
+  const { harness } = await entryRenderRun(context, {
+    appPaths: {
+      '/[locale]/(desk)/reception/page':
+        'app/[locale]/(desk)/reception/page.js',
+    },
+  })
+  await writeFile(
+    join(harness.directory, APP_PATHS_MANIFEST),
+    '{"/[locale]/(desk)/reception/page":"app/[locale]/(desk)/reception/page.js","/[locale]/help/page":"app/[locale]/help/page.js"}',
+  )
+  // Act
+  harness.server!.hit({ route: '/[locale]/reception' })
+  const pause = await publishedPause(harness)
+  // Assert
+  assert.equal(pause.attribution, 'entry-load')
+  assert.deepEqual(journaled(harness, 'breakpoint.other-route'), [])
 })

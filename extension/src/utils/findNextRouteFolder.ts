@@ -4,7 +4,7 @@ import { join } from 'node:path'
 /**
  * The two Next routers, named by the folder each reads its routes from.
  * Made when a run finds the route it opens in the manifests of the build ({@link readNextRouteManifests}).
- * @example 'app' // `app/invoices/page.tsx`
+ * @example 'app' // `app/orders/page.tsx`
  */
 export type NextRouterName = 'app' | 'pages'
 

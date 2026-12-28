@@ -81,6 +81,8 @@ test('a Mac with Xcode and Developer Mode reads ready with the versions of its t
     lldbDapVersion: 'LLVM version 21.0.0 (lldb-2103.0.37.1)',
     tools: {
       developerDirectory: '/Applications/Xcode.app/Contents/Developer',
+      toolchain:
+        '/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr',
       lldbDap: '/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap',
     },
   })

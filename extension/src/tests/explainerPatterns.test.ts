@@ -147,8 +147,8 @@ test('a refusal names every wrong place of every figure at once, with the line w
 /** The door's files with a value on line 2 and one on line 10 that the search for secrets hides. */
 const DOOR_WITH_SECRETS = {
   'src/door.ts': DOOR_SOURCES['src/door.ts']!.map((line, index) => {
-    if (index === 1) return "  const isGuest = !hasToken('guest-list-7')"
-    return index === 9 ? "  await motor.unlock(token, 'turn-90-now')" : line
+    if (index === 1) return "  const isGuest = visitor.token !== 'guest-list-7'"
+    return index === 9 ? "  await motor.unlock(token ?? 'turn-90-now')" : line
   }),
   'src/bell.ts': DOOR_SOURCES['src/bell.ts']!,
 }
@@ -172,10 +172,10 @@ test('a hidden part of a line is shown by no figure and repeated by no refusal, 
   )
 
   // Act
-  const whole = await outcomeOf([cited("hasToken('guest-list-7')")], {
+  const whole = await outcomeOf([cited("visitor.token !== 'guest-list-7'")], {
     sources,
   })
-  const part = await outcomeOf([cited("n('guest-l")], { sources })
+  const part = await outcomeOf([cited("n !== 'guest-l")], { sources })
   const elsewhere = await outcomeOf([cited('no such words')], { sources })
   const figures = await outcomeOf([callouts, tour, table], { sources })
 
@@ -189,10 +189,12 @@ test('a hidden part of a line is shown by no figure and repeated by no refusal, 
     '- “may-open” conditions[0].line: the piece in “has” touches a part that Codebook hides because it can be a secret. Cite another piece of the line, or another line.',
   )
   assert.ok(
-    elsewhere.endsWith('Line 2 is “const isGuest = !hasToken([masked]”.'),
+    elsewhere.endsWith(
+      'Line 2 is “const isGuest = visitor.token !== [masked]”.',
+    ),
     elsewhere,
   )
-  assert.ok(figures.split('motor.unlock(token, [masked]').length > 3)
+  assert.ok(figures.split('motor.unlock(token ?? [masked])').length > 3)
   assert.equal(/guest-list-7|turn-90-now/.test(figures), false)
 })
 
@@ -458,11 +460,11 @@ test('a tour that goes on in a function after its return is refused, unless the 
   // Assert
   assert.equal(
     afterGuard.split('\n')[1],
-    '- “ring-tour” steps[2].line: goes on in the function that steps[1] left at src/door.ts:9. A tour follows one path: leave this step out, cite before it the line that calls the function again, or begin another path here with otherPath. If line 9 does not return on this path, let “has” of steps[1] end before the return.',
+    '- “ring-tour” steps[2].line: goes on in the function that steps[1] left at src/door.ts:9. A tour follows one path: leave this step out, cite before it the line that calls the function again, say in startedBy what starts it again, or begin another path here with otherPath. If line 9 does not return on this path, let “has” of steps[1] end before the return.',
   )
   assert.equal(
     afterReturn.split('\n')[1],
-    '- “ring-tour” steps[2].line: goes on in the function that steps[1] left at src/door.ts:11. A tour follows one path: leave this step out, cite before it the line that calls the function again, or begin another path here with otherPath.',
+    '- “ring-tour” steps[2].line: goes on in the function that steps[1] left at src/door.ts:11. A tour follows one path: leave this step out, cite before it the line that calls the function again, say in startedBy what starts it again, or begin another path here with otherPath.',
   )
   for (const outcome of passed)
     assert.match(outcome, /^<figure class="codebook-explainer"/)
@@ -542,7 +544,7 @@ test('a tour whose step starts at a part nobody reached, or that never uses a pa
   // Assert
   assert.equal(
     jumped.split('\n')[1],
-    '- “ring-tour” steps[1].from: “rule” is not reached yet; a step starts at a part an earlier step reached.',
+    '- “ring-tour” steps[1].from: “rule” is not reached yet; a step starts at a part an earlier step reached. When something outside of this path starts it, say what in startedBy, such as "the timer of the queue".',
   )
   assert.equal(
     idle.split('\n')[1],
@@ -550,8 +552,8 @@ test('a tour whose step starts at a part nobody reached, or that never uses a pa
   )
 })
 
-// Value: protects=the reader of Numbered Callouts, which mark three to six lines; fails_when=two or seven callouts, a callout outside the shown code or two on one line pass; why_new=outside review of Cycle 0198's plan (3 to 6); seam=the invented project's lines
-test('Numbered Callouts hold three to six lines of the shown code, each once', async () => {
+// Value: protects=the reader of a remark whose number stands beside its line; fails_when=a figure without a remark, a remark outside the shown code or two on one line pass, or one remark alone is refused; why_new=a line that needs no remark got one, because three were demanded; seam=the invented project's lines
+test('Numbered Callouts mark as many lines of the shown code as need a remark, each once', async () => {
   // Arrange
   const [first, second, third] = DOOR_CALLOUTS.callouts
   const withCallouts = (...callouts: unknown[]) => [
@@ -559,9 +561,9 @@ test('Numbered Callouts hold three to six lines of the shown code, each once', a
   ]
 
   // Act
+  const single = await outcomeOf(withCallouts(first))
   const outcomes = [
-    await outcomeOf(withCallouts(first, second)),
-    await outcomeOf(withCallouts(...Array.from({ length: 7 }, () => first))),
+    await outcomeOf(withCallouts()),
     await outcomeOf(
       withCallouts(first, second, {
         line: 4,
@@ -573,11 +575,200 @@ test('Numbered Callouts hold three to six lines of the shown code, each once', a
   ].map((outcome) => outcome.split('\n').slice(1))
 
   // Assert
+  assert.match(single, /^<figure class="codebook-explainer"/)
   assert.deepEqual(outcomes, [
-    ['- “open-lines” callouts: has 2 items; write 3 to 6.'],
-    ['- “open-lines” callouts: has 7 items; write 3 to 6.'],
+    ['- “open-lines” callouts: has 0 items; write at least 1.'],
     ['- “open-lines” callouts[2].line: lies outside the shown lines 7 to 12.'],
     ['- “open-lines” callouts[3].line: line 8 has a callout already.'],
+  ])
+})
+
+// Value: protects=the reader of a function of eighty lines, who sees its remarks beside their lines, where it begins and ends, and how much is left out; fails_when=a long function is refused, is printed whole so that a remark and its line are screens apart, or lines are left out without a word; why_new=a function of more than forty lines was refused; seam=an invented file
+test('Numbered Callouts of a long function show its first and last line and those near a remark, and say how many are left out between them', async () => {
+  // Arrange: 80 lines with a remark on lines 20 and 26; the lines 24 and 25 between them are near both.
+  const lines = Array.from({ length: 80 }, (_unused, at) => `line_${at + 1}()`)
+  const record = {
+    ...DOOR_CALLOUTS,
+    code: { path: 'src/long.ts', line: 1, endLine: 80 },
+    callouts: [
+      { line: 20, has: 'line_20()', text: 'The check.' },
+      { line: 26, has: 'line_26()', text: 'The write.' },
+    ],
+  }
+
+  // Act
+  const html = await outcomeOf([record], { sources: { 'src/long.ts': lines } })
+  const shown = [
+    ...html.matchAll(/<span (?:data-line="(\d+)"|class="xp-cut">([^<]*)\n)/g),
+  ].map(([, line, cut]) => line ?? cut)
+
+  // Assert
+  assert.deepEqual(shown, [
+    '1',
+    '⋯ 15 lines not shown',
+    ...['17', '18', '19', '20', '21', '22', '23'],
+    ...['24', '25', '26', '27', '28', '29'],
+    '⋯ 50 lines not shown',
+    '80',
+  ])
+})
+
+// Value: protects=the reader of a rule with a case that never comes: no result is made up for it; fails_when=such a row is refused, is drawn like a result, says neither its line nor its reason, or carries a result as well; why_new=every combination demanded a result; seam=the invented project's lines
+test('a Decision Table says of a case that it cannot happen, with the line or the reason that rules it out', async () => {
+  // Arrange
+  const [first, second, third] = DOOR_TABLE.rows
+  const tableWith = (row: Record<string, unknown>): ExplainerRecord => ({
+    ...DOOR_TABLE,
+    rows: [first, { when: second!.when, ...row }, third],
+  })
+  const place = { path: 'src/door.ts', line: 2, has: 'visitor.kind' }
+
+  // Act
+  const byLine = await outcomeOf(
+    [tableWith({ cannotHappen: true, ...place })],
+    {
+      version: 4,
+    },
+  )
+  const byReason = await outcomeOf(
+    [tableWith({ cannotHappen: true, inferred: 'every guest is invited' })],
+    { version: 4 },
+  )
+  const refusals = [
+    await outcomeOf([tableWith({ cannotHappen: true })], { version: 4 }),
+    await outcomeOf(
+      [tableWith({ cannotHappen: true, result: 'It opens.', ...place })],
+      { version: 4 },
+    ),
+    await outcomeOf([tableWith(place)], { version: 4 }),
+    await outcomeOf([tableWith({ result: 'It opens.' })], { version: 4 }),
+  ].map((outcome) => outcome.split('\n').slice(1))
+
+  // Assert
+  assert.deepEqual(rowsOf(byLine)[1], [
+    'yes',
+    'no',
+    'This cannot happen.',
+    'const isGuest = visitor.kind === "guest" src/door.ts:2',
+  ])
+  assert.deepEqual(rowsOf(byReason)[1], [
+    'yes',
+    'no',
+    'This cannot happen. Reasoning every guest is invited',
+    '',
+  ])
+  assert.deepEqual(refusals, [
+    [
+      '- “may-open” rows[1]: needs a cited line (path, line, has), or “inferred” with how you know it.',
+    ],
+    [
+      '- “may-open” rows[1].result: must be left out of a case that cannot happen; say in “inferred” why it cannot.',
+    ],
+    [
+      '- “may-open” rows[1].result: is missing; say what happens then, or write "cannotHappen": true for a case that never comes.',
+    ],
+    [
+      '- “may-open” rows[1]: needs path, line and has: the line that gives this result.',
+    ],
+  ])
+})
+
+// Value: protects=the reader of a rule with many conditions, all of whose cases are told; fails_when=six conditions are refused, or a seventh doubles the cases once more; why_new=four were the most; seam=an invented rule
+test('a Decision Table takes up to six conditions', async () => {
+  // Arrange: the first condition that holds decides, so each row leaves the later ones open.
+  const ruleOf = (count: number): ExplainerRecord => {
+    const ids = Array.from({ length: count }, (_unused, at) => `c${at}`)
+    const place = { path: 'src/rule.ts', line: 1, has: 'allowed' }
+    const whenOf = (decides: number) =>
+      Object.fromEntries(
+        ids.map((id, at) => [
+          id,
+          at < decides ? false : at === decides || 'any',
+        ]),
+      )
+    return {
+      ...DOOR_TABLE,
+      conditions: ids.map((id) => ({ id, label: `${id} holds`, ...place })),
+      rows: [...ids.keys(), count].map((decides) => ({
+        when: whenOf(decides),
+        result: `Case ${decides}.`,
+        ...place,
+      })),
+    }
+  }
+  const sources = { 'src/rule.ts': ['const allowed = rule()'] }
+
+  // Act
+  const six = await outcomeOf([ruleOf(6)], { sources })
+  const seven = await outcomeOf([ruleOf(7)], { sources })
+
+  // Assert
+  assert.equal(rowsOf(six).length, 7)
+  assert.equal(
+    seven.split('\n')[1],
+    '- “may-open” conditions: has 7 items; write 1 to 6.',
+  )
+})
+
+// Value: protects=the reader of code that runs apart from what set it off: a timer, a worker, the next request; fails_when=a tour refuses a step whose part nobody of the path called although it says what starts it, or draws it as if the step before had called it; why_new=a queue worker could not be told in one tour; seam=the invented project's lines
+test('a tour goes on in a part that nobody of the path called, when the step says what starts it', async () => {
+  // Arrange: the bell is left out, so openDoor and mayOpen start by themselves.
+  const [, asks, turns] = DOOR_TOUR.steps
+  const record = {
+    ...DOOR_TOUR,
+    parts: DOOR_TOUR.parts.slice(1),
+    steps: [asks, { ...turns, startedBy: 'a visitor rings again' }],
+  }
+
+  // Act
+  const html = await outcomeOf([record], { version: 4 })
+
+  // Assert
+  assert.match(
+    textOf(html),
+    /1 asks whether it may :8 openDoor to mayOpen Started by a visitor rings again src\/door\.ts 2 turns the motor/,
+  )
+  assert.match(
+    await outcomeOf(
+      [
+        {
+          ...DOOR_TOUR,
+          parts: [DOOR_TOUR.parts[0], DOOR_TOUR.parts[1], DOOR_TOUR.parts[2]],
+          steps: [
+            { ...asks, from: 'door', to: 'door' },
+            {
+              ...DOOR_TOUR.steps[0],
+              startedBy: 'somebody at the door',
+            },
+            asks,
+          ],
+        },
+      ],
+      { version: 4 },
+    ),
+    /<b>Started by<\/b> somebody at the door/,
+  )
+})
+
+// Value: protects=the reader with an older Codebook, who gets a sentence and not a figure with a hole; fails_when=a field that came later is taken in a page that names an earlier version; why_new=three fields came with version 4; seam=none
+test('a field that came with a later version is refused in a page that names an earlier one', async () => {
+  // Arrange
+  const table = structuredClone(DOOR_TABLE) as ExplainerRecord &
+    typeof DOOR_TABLE
+  Object.assign(table.rows[1]!, { cannotHappen: true, result: undefined })
+  const record = JSON.parse(JSON.stringify(table)) as ExplainerRecord
+  const tour = withValueAt(DOOR_TOUR, 'steps.2.startedBy', 'a timer')
+
+  // Act
+  const outcomes = [
+    await outcomeOf([record], { version: 3 }),
+    await outcomeOf([tour], { version: 1 }),
+  ].map((outcome) => outcome.split('\n').slice(1))
+
+  // Assert
+  assert.deepEqual(outcomes, [
+    ['- “may-open” rows[1].cannotHappen: needs "version": 4 in explainers.'],
+    ['- “ring-tour” steps[2].startedBy: needs "version": 4 in explainers.'],
   ])
 })
 
@@ -585,7 +776,7 @@ test('Numbered Callouts hold three to six lines of the shown code, each once', a
 test('a text, an id or a line range that does not fit is refused, naming its place', async () => {
   // Arrange: each case changes one place of a record that holds.
   const cases: [ExplainerRecord, string, unknown][] = [
-    [DOOR_TABLE, 'title', 'x'.repeat(81)],
+    [DOOR_TABLE, 'title', 'x'.repeat(201)],
     [DOOR_TABLE, 'point', 'one\u0000two'],
     [DOOR_TABLE, 'conditions.0.has', ' "'],
     [DOOR_TABLE, 'conditions.1.id', 'guest'],
@@ -608,7 +799,7 @@ test('a text, an id or a line range that does not fit is refused, naming its pla
 
   // Assert
   assert.deepEqual(refusals, [
-    '- “may-open” title: has 81 characters; at most 80 fit.',
+    '- “may-open” title: has 201 characters; at most 200 fit.',
     '- “may-open” point: holds a control character; write plain text.',
     '- “may-open” conditions[0].has: is too short to be found; copy at least 3 characters of the line.',
     '- “may-open” conditions[1].id: “guest” stands twice.',
@@ -645,8 +836,8 @@ test('a tour is printed with the code of its first step open, and a very long li
   assert.ok(longLine?.endsWith('x…'))
 })
 
-// Value: protects=the reader's browser and the chat's context on a page of many figures; fails_when=a page may hold any number of records, characters or elements; why_new=outside review of Cycle 0198's plan (budget of a whole page); seam=none
-test('a page holds a bounded number of figures, characters and drawn elements', async () => {
+// Value: protects=the reader's browser on a page of many figures; fails_when=a page may hold any number of characters or elements, a page of many small figures is refused for their number alone, or the refusal does not say what to do; why_new=the budget is the page's and not a number of figures; seam=none
+test('a page holds as many figures as its characters and drawn elements allow', async () => {
   // Arrange: the longest tour, 24 times, with its longest code around every step.
   const lines = Array.from(
     { length: 40 },
@@ -679,7 +870,7 @@ test('a page holds a bounded number of figures, characters and drawn elements', 
     }))
 
   // Act
-  const tooMany = await outcomeOf(named(25))
+  const many = await outcomeOf(named(40))
   const tooWide = await outcomeOf(named(24, ' '.repeat(5_000)))
   const tooDense = await outcomeOf(
     Array.from({ length: 24 }, (_unused, index) => longTour(`tour-${index}`)),
@@ -687,14 +878,14 @@ test('a page holds a bounded number of figures, characters and drawn elements', 
   )
 
   // Assert
-  assert.equal(tooMany, 'a page holds at most 24 figures; this one has 25.')
-  assert.equal(
+  assert.equal(many.match(/<figure class="codebook-explainer"/g)?.length, 40)
+  assert.match(
     tooWide,
-    'the records of a page hold at most 100000 characters; write shorter texts or split the page.',
+    /^the records of this page hold \d{6} characters; at most 100000 fit\. Move a figure to another page, or write shorter texts\.$/,
   )
   assert.match(
     tooDense,
-    /- the figures of this page need \d{4} elements; at most 6000 fit\. Move some to another page\.$/,
+    /- the figures of this page need \d{4} elements; at most 6000 fit\. Move a figure to another page, or show less in the largest one\.$/,
   )
 })
 
@@ -1479,11 +1670,11 @@ test('every hidden line carries the mask, and citing one names all the lines tha
   // Arrange
   const sources = {
     'src/door.ts': [
-      'export const secret = {',
-      "  value: 'inner-1',",
+      'export const secret = `inner-1',
+      '  inner-2',
       '',
-      '  size: 4,',
-      '}',
+      '  inner-3',
+      '`',
       'export const angle = 90',
       'export const speed = 2',
       'export const label = 1',
@@ -1501,7 +1692,7 @@ test('every hidden line carries the mask, and citing one names all the lines tha
   const citesHidden = withValueAt(
     withValueAt(record, 'callouts.0.line', 4),
     'callouts.0.has',
-    'size: 4',
+    'inner-3',
   )
 
   // Act

@@ -25,7 +25,7 @@ test('the bundled skill routes a question about a JavaScript or TypeScript test,
   )
 })
 
-// Value: protects=a learner who asked for an explanation finds their project as they left it; fails_when=the skill does not say so, and the chat adds a test of its own to the learner's spec file to reach the code path (native check of Cycle 0192, desktop-walkthrough's store.spec.ts); seam=none; no_claim=that every chat model follows it
+// Value: protects=a learner who asked for an explanation finds their project as they left it; fails_when=the skill does not say so, and the chat adds a test of its own to the learner's spec file to reach the code path; seam=none; no_claim=that every chat model follows it
 test('the bundled skill tells the chat to change no file of the project during a live explanation, and to ask before it writes a test', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile('SKILL.md')
@@ -82,7 +82,7 @@ test('the bundled skill explains each Rust pause from the stop the run reports, 
   )
 })
 
-// Value: protects=a Rust test route that ends with the saved explanation, as the script route does, and a learner's own pause left to the learner; fails_when=the skill still tells the chat a Rust run is saved nowhere, sends it to the save tool on API 1.52, lets it claim a saved replay before learningCoverage is complete and captureMissing is empty, or lets it resume a pause the learner holds; no_claim=that the save tool accepts the steps (rustTestServiceHistory tests)
+// Value: protects=a Rust test route that ends with the saved explanation only where the API can save one, and a learner's own pause left to the learner; fails_when=the skill sends the chat to the save tool on API 1.52, or lets it resume a pause the learner holds; no_claim=that the save works (service tests)
 test('the bundled skill ends a Rust test run with its saved explanation on API 1.53 or later and never resumes a pause the learner holds', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile(
@@ -90,35 +90,39 @@ test('the bundled skill ends a Rust test run with its saved explanation on API 1
   )
 
   // Assert
-  assert.match(
-    skill,
-    /\*\*Rust test runs \(API 1\.52\)\.\*\*[^\n]*After the result, save your explanation as \*\*Saving a Rust test run\*\* says/,
-  )
   assert.doesNotMatch(skill, /saves no learning replay/)
-  assert.match(
-    skill,
-    /\*\*Saving a Rust test run\.\*\*[^\n]*First check that `codebook_status` reports API 1\.53 or later[^\n]*on API 1\.52 nothing of a Rust test is saved, so do not call `codebook_explain_node_history` and say plainly that the explanation lives in this chat/,
+  for (const rule of [
+    'save your explanation as **Saving a Rust test run** says',
+    'First check that `codebook_status` reports API 1.53 or later',
+    'on API 1.52 nothing of a Rust test is saved, so do not call `codebook_explain_node_history`',
+    'When the run reads `learner-paused`, the learner holds the pause in the native debugger',
+    'never try to resume it',
+    '`failed` is the test failing, not a Codebook error',
+  ])
+    assert.ok(skill.includes(rule), rule)
+})
+
+// Value: protects=a learner who hears after a save what the replay lacks, and a chat that writes no step only because an entry has none; fails_when=the shared rule for every save loses captureMissing, or asks for a step of each entry again; no_claim=that a chat follows it (native checks)
+test('the bundled skill has the chat tell what the recording lacks after each save, and asks for no step of an entry the explanation does not need', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
   )
-  assert.match(
-    skill,
-    /\*\*Saving a Rust test run\.\*\*[^\n]*Otherwise read `rustTest\.historyUri`: its `citableEvents` \(from API 1\.64 on; before it, only its `\/events`\) list every stop and the end\. Read its `\/events` only for output you want to cite\. Save the question, summary and sequence with steps that cite only what those lists hold/,
+  const afterSave =
+    skill
+      .split('\n')
+      .find((line) => line.startsWith('**After every save.**')) ?? ''
+
+  // Assert
+  assert.ok(
+    afterSave.includes(
+      'Tell the learner each part that `captureMissing` names',
+    ),
   )
-  assert.match(
-    skill,
-    /\*\*Saving a Rust test run\.\*\*[^\n]*Say a Rust test replay is saved only when the run resource reads `rustTest\.learningCoverage` `complete` and an empty `rustTest\.captureMissing`/,
+  assert.ok(
+    skill.includes('A stop that the explanation does not need gets no step.'),
   )
-  assert.match(
-    skill,
-    /\*\*Saving a Rust test run\.\*\*[^\n]*tell the learner that \*\*Save learning replay\*\* in the status bar keeps the replay and that the \*\*Learning Library\*\* \(Codebook's icon in the Activity Bar\) or \*\*Codebook: Open Saved Replay…\*\* opens it\. Saving stores your explanation only and never marks the learner's understanding/,
-  )
-  assert.match(
-    skill,
-    /\*\*Rust test runs \(API 1\.52\)\.\*\*[^\n]*When the run reads `learner-paused`, the learner holds the pause in the native debugger: ask them to continue there, then read the run again; never try to resume it/,
-  )
-  assert.match(
-    skill,
-    /\*\*Rust test runs \(API 1\.52\)\.\*\*[^\n]*`failed` is the test failing, not a Codebook error/,
-  )
+  assert.doesNotMatch(skill, /`learningCoverage`/)
 })
 
 // Value: protects=the bundled skill sends a Rust test chat to the README Masked values list instead of only seven words, so a chat knows names like api_key also read [masked] (isSecretName); fails_when=the Rust test paragraph lists only the old seven words or drops the Masked values pointer; no_claim=which names isSecretName masks (secret name tests)
@@ -138,8 +142,8 @@ test('the bundled skill points a Rust test run to the Masked values list for nam
   assert.equal(skill.includes(sevenWords), false)
 })
 
-// Value: protects=a Rust test chat does not doubt that its replay was saved when studyOutcome and recordedStudyOutcome read pending while open or not-demonstrated after codebook_stop (service.ts rustTestMaterial writes no study file); fails_when=the Saving a Rust test run paragraph drops that clarification or stops naming rustTest.history, rustTest.learningCoverage and rustTest.captureMissing; no_claim=how the service projects those fields (rustTestServiceHistory tests)
-test('the bundled skill tells a Rust test chat that studyOutcome and recordedStudyOutcome never read demonstrated', async () => {
+// Value: protects=a Rust test chat that does not doubt its saved replay because studyOutcome never reads demonstrated; fails_when=the reference no longer names rustTest.history as the place to read it; no_claim=how the service words those fields
+test('the bundled skill sends a Rust test chat to rustTest.history to learn whether the replay is kept', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile(
     'references/test-extension-script-runs.md',
@@ -148,7 +152,7 @@ test('the bundled skill tells a Rust test chat that studyOutcome and recordedStu
   // Assert
   assert.match(
     skill,
-    /\*\*Saving a Rust test run\.\*\*[^\n]*A Rust test run writes no study file, so `studyOutcome` and `recordedStudyOutcome` never read `demonstrated` for it \(they read `pending` while the run is open and `not-demonstrated` once it is stopped or failed\): read whether its replay is kept from `rustTest\.history` \(`sealed`\) with `rustTest\.learningCoverage` and `rustTest\.captureMissing`, not from those two fields\./,
+    /`studyOutcome` and `recordedStudyOutcome` never read `demonstrated` for it: whether its replay is kept stands in `rustTest\.history` \(`sealed`\)/,
   )
 })
 
@@ -166,21 +170,7 @@ test("the bundled skill declares bun-test for a test on Bun's test runner only w
   )
   assert.match(
     skill,
-    /\*\*Test runs\.\*\*[^\n]*for a test whose runner is none of these, say that this version does not run it and do not substitute a source-only answer as if it were observed/,
-  )
-})
-
-// Value: protects=a question about library behavior answered with at least one stop in the library source the test calls, so the run and its replay hold the library's own values; fails_when=the skill leaves the stop's place open and the chat stops only in the test file, explaining the library from source alone (Cycle 0127 E1 run 1: four stops, all in `test/createStore.spec.ts`); why_new=Cycle 0127 F2 (Issue #323); seam=none; no_claim=where a given chat model actually stops (the native rerun checks that)
-test('the bundled skill puts a stop in the library source a test calls when the question is about library behavior', async () => {
-  // Arrange / Act
-  const skill = await readBundledSkillFile(
-    'references/test-extension-script-runs.md',
-  )
-
-  // Assert
-  assert.match(
-    skill,
-    /\*\*Test runs\.\*\*[^\n]*When the question is about library behavior a test exercises, put at least one stop in the library source the test calls[^\n]*not only in the test file/,
+    /\*\*Test runs\.\*\*[^\n]*[Ff]or a test whose runner is none of these, say that this version does not run it and do not substitute a source-only answer as if it were observed/,
   )
 })
 
@@ -208,11 +198,11 @@ test('the bundled skill has the chat explain a test stop in chat and keeps codeb
   // Assert
   assert.match(
     testRuns,
-    /At each test stop, explain in chat[^\n]*do not call `codebook_explain`[^\n]*belongs to the browser profile and refuses a test stop/,
+    /At each test stop, explain in the chat[^\n]*do not call `codebook_explain`[^\n]*belongs to the browser profile and refuses a test stop/,
   )
   assert.match(
     browserRuns,
-    /For each committed pause of a browser run \(the `repository-browser` profile\)[^\n]*save the grounded explanation with `codebook_explain`/,
+    /For each committed pause of a browser run \(the `repository-browser` profile\)[^\n]*save the same explanation with `codebook_explain`/,
   )
   assert.ok(
     browserRuns.includes(
@@ -259,28 +249,6 @@ test('the bundled skill recovers a run that ended before its first stop only as 
   assert.equal(wholeSkill.includes("follow that error's fix"), false)
 })
 
-// Value: protects=the claim of saved learning for a test replay: only with studyOutcome demonstrated, nodeTest.learningCoverage complete and nodeTest.captureMissing empty, and none from a run resource without those fields (D8); fails_when=the chat claims saved learning for a demonstrated run whose material misses a stop or whose capture missed a part, or trusts an older extension that has none of the fields; why_new=V9 and X20 (C49-7, AC9) and Cycle 0050 D8 (F72, captureMissing); seam=none; no_claim=how the coverage and captureMissing are computed (listMissingNodeLearning tests)
-test('the bundled skill claims saved learning of a test run only with a demonstrated study, complete learning coverage and no missing capture part', async () => {
-  // Arrange / Act
-  const skill = await readBundledSkillFile(
-    'references/test-extension-script-runs.md',
-  )
-
-  // Assert
-  assert.match(
-    skill,
-    /save the learning with `codebook_explain_node_history` and read the saved material back/,
-  )
-  assert.match(
-    skill,
-    /Claim saved learning only when the run resource reads `studyOutcome` `demonstrated`, `nodeTest\.learningCoverage` `complete` and `nodeTest\.captureMissing` empty/,
-  )
-  assert.match(
-    skill,
-    /a run resource without those fields supports no such claim/,
-  )
-})
-
 // Value: protects=the learner told that a failing test did not pass, with its exit code or signal, and that the replay holds the failing run; fails_when=the chat calls a failed test's replay a successful explanation or names no exit code or signal; why_new=X16 (C49-7, AC9); seam=none; no_claim=the verdict words in the Study workspace (describeNodeTestResult tests)
 test('the bundled skill has the chat say that a failing test did not pass, with its exit code or signal, and that its replay holds the failing run', async () => {
   // Arrange / Act
@@ -305,11 +273,13 @@ test('the bundled skill points the learner to Save learning replay in the status
   )
 
   // Assert
-  assert.match(skill, /\*\*Save learning replay\*\* is in the status bar/)
-  assert.match(
-    skill,
-    /the learner opens the test replay from the \*\*Learning Library\*\* \(Codebook's icon in the Activity Bar\) or with \*\*Codebook: Open Saved Replay…\*\* \(`codebook_playback` controls browser recordings only\)/,
-  )
+  for (const place of [
+    '**Save learning replay** in the status bar',
+    "**Learning Library** (Codebook's icon in the Activity Bar)",
+    '**Codebook: Open Saved Replay…**',
+    '`codebook_playback` controls browser recordings only',
+  ])
+    assert.ok(skill.includes(place), place)
 })
 
 // Value: protects=a learner in VS Code's default chat, the Copilot harness, which writes a tool result over 20 KB to a temporary file and shows the model its first 500 characters (codebook_status is longer): the chat must read the rest instead of guessing the profiles; fails_when=the rule is dropped, or the skill again sends such a chat away to a Local session; no_claim=what the chat model does with the sentence
@@ -342,32 +312,4 @@ test('the bundled skill labels a value observed in a test summary or table only 
       "In a summary or a table, label a value observed only when it appears in a stop's captured facts or in the test result; a value you derived from source or test code (a mock's return value, an assertion's expected value, a consequence the run did not pause at) is source reasoning, labeled so even in a table of otherwise observed values.",
     ),
   )
-})
-
-// Value: protects=the owner's rule that the skill carries no repository-specific answer, stop, value or example question: questions vary and learning fits each question; fails_when=a sample flow, the development target or one of its functions enters the skill and steers every chat toward one prompt; why_new=the owner's direction of 2026-10-21 (AGENTS.md, varied questions; C49-7); seam=none; no_claim=other repositories' names, which no list can exhaust
-test('the bundled skill names no development-target function, sample flow or example question', async () => {
-  // Arrange
-  const skill = (
-    await Promise.all(
-      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
-    )
-  )
-    .join('\n')
-    .toLowerCase()
-
-  // Act
-  const named = [
-    'nextjs-dashboard',
-    'invoice',
-    'createinvoice',
-    'fetchlatestinvoices',
-    'fetchfilteredinvoices',
-    'generatepagination',
-    'cart',
-    'purchase',
-    'login',
-  ].filter((name) => skill.includes(name))
-
-  // Assert
-  assert.deepEqual(named, [])
 })

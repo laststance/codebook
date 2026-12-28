@@ -110,11 +110,11 @@ export function verifyRunSeal(
 }
 
 /**
- * Counts the fields every node run summary shares from a verified history: its status, stop counts, the capped capture reasons and learning gaps, the title and the material revision.
+ * Counts the fields every node run summary shares from a verified history: its status, stop counts, the capped capture reasons, the capped list of entries without a step, the title and the material revision.
  * Called by each profile's `summarize` before it adds its own fields (a response, an end).
  * @param input - The history's status and reason, its entries, the capture reasons (the seal's, or judged now), the learning verdict and the saved material.
  * @returns The shared summary fields, verified.
- * @example summarizeRunEvidence({ status: 'complete', entries, reasons: [], learning: { coverage: 'complete', missing: [] } }).captureComplete // => true
+ * @example summarizeRunEvidence({ status: 'complete', entries, reasons: [], learning: { coverage: 'saved', missing: [] } }).captureComplete // => true
  */
 export function summarizeRunEvidence<LearningPart>(input: {
   status: HistorySummaryStatus

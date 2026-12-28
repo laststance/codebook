@@ -1,5 +1,5 @@
 {
-  "synthetic": "Hand-written Pages manifests for the route resolver's precedence table; not measured from a Next run. The required projects' Next examples have no dynamic or catch-all Pages routes.",
+  "synthetic": "Hand-written Pages manifests for the route resolver's precedence table; not measured from a Next run. Their routes are chosen so that each rule of precedence decides once.",
   "manifests": {
     "precedence": {
       "/_app": "pages/_app.js",

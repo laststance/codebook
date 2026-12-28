@@ -43,7 +43,7 @@ export interface BridgeWords {
  * @param directory - The folder's path.
  * @returns The last segment of `directory`; the path itself when it has none (a file system root).
  * @example
- * folderNameOf('/Users/me/nextjs-dashboard') // => 'nextjs-dashboard'
+ * folderNameOf('/Users/me/shop') // => 'shop'
  * folderNameOf('/')                           // => '/'
  */
 function folderNameOf(directory: string): string {

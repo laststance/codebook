@@ -318,7 +318,7 @@ const LAUNCHER_WATCH_INTERVAL_MS = 100
 /**
  * Builds and packs the library while the server exists but does not listen, and ends the build when the launcher dies meanwhile.
  *
- * Why it exists: the run keeps its setup deadline off for the build, which LIBRARY_BUILD_TIMEOUT_MS bounds, and a failed build must end the start with its own typed error. Nothing else watches the launcher during that wait, so a launcher that exits mid-build would otherwise surface only at the listen as a raw send error. Called just before the listen command.
+ * Why it exists: the run keeps its setup deadline off for the build, which PROJECT_BUILD_TIMEOUT_MS bounds, and a failed build must end the start with its own typed error. Nothing else watches the launcher during that wait, so a launcher that exits mid-build would otherwise surface only at the listen as a raw send error. Called just before the listen command.
  * @param request - The run's start request; a request without `prepareLibrary` builds nothing.
  * @param app - The launcher, told not to listen when the build fails.
  * @param mask - Masks env values and secret shapes in a sentence.
@@ -345,7 +345,7 @@ async function buildLibraryBeforeListen(
         `The Vite launcher exited while the library was being built (${exitCode ?? signal ?? 'no exit status'}): ${app.outputTail()}`,
       ),
     )
-    // Cancels the build; the start waits for it to settle (bounded by LIBRARY_BUILD_TIMEOUT_MS) so its child processes and tracked-file check finish before the run cleans up.
+    // Cancels the build; the start waits for it to settle (bounded by PROJECT_BUILD_TIMEOUT_MS) so its child processes and tracked-file check finish before the run cleans up.
     launcherGone.abort()
   }, LAUNCHER_WATCH_INTERVAL_MS)
   try {

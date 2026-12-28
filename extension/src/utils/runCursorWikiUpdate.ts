@@ -4,10 +4,10 @@ import {
   WIKI_CURSOR_PROMPT_LIMIT_BYTES,
   WIKI_CURSOR_SHUTDOWN_GRACE_MS,
   WIKI_CURSOR_TERMINATION_GRACE_MS,
-  WIKI_CURSOR_UPDATE_OUTPUT_LIMIT_BYTES,
   WIKI_UPDATE_WINDOW_CLOSING_ABORT_REASON,
 } from '../constants'
 
+import { createCursorResultReader } from './cursorStreamText'
 import {
   ignoreCursorAgentDiagnostics,
   terminateCursorAgentProcess,
@@ -17,6 +17,7 @@ import {
   resolveCursorAgentExecutable,
 } from './resolveCursorAgentExecutable'
 import { WIKI_RUN_KIND_WORDS, type WikiRunKindWords } from './wikiRunKindWords'
+import { wikiRunSilence } from './wikiRunSilence'
 import type { WikiRunKind } from './wikiUpdateRun'
 import { WikiUpdateTimeoutError } from './wikiUpdateTimeoutError'
 
@@ -43,7 +44,7 @@ type CursorCliResult = {
   result?: unknown
 }
 
-/** Accepts only a completed Cursor Agent update or generation response before the caller validates the published Wiki. @param output - CLI JSON envelope. @param runKind - The run's kind, which the refusal's words follow. @example parseCursorWikiUpdateResult('{"type":"result","subtype":"success","is_error":false,"result":"Updated"}') // => 'Updated' */
+/** Accepts only a completed Cursor Agent update or generation response before the caller validates the published Wiki. @param output - The line of the CLI's event stream that ends the run ({@link createCursorResultReader}). @param runKind - The run's kind, which the refusal's words follow. @example parseCursorWikiUpdateResult('{"type":"result","subtype":"success","is_error":false,"result":"Updated"}') // => 'Updated' */
 export function parseCursorWikiUpdateResult(
   output: string,
   runKind: WikiRunKind = 'update',
@@ -109,13 +110,14 @@ function unfinishedExitError(
   )
 }
 
-/** Starts the shared Codebook skill in the opened Cursor project for an update (the browser update button, the command) or a generation (Codebook: Generate LLM Wiki). @param projectRoot - Canonical opened repository. @param prompt - Project-bound update or generate request sent over stdin. @param signal - The run's abort: the learner's Cancel in the progress UI, or the closing editor window, which aborts with {@link WIKI_UPDATE_WINDOW_CLOSING_ABORT_REASON} and so gets the shorter grace before the hard stop. @param timeoutMs - Bound after which the agent is stopped; the caller passes the bound it announced. @param runKind - The run's kind, which every sentence of a failure follows. @returns The agent's reply, once the agent process has closed. @throws A {@link WikiUpdateTimeoutError} at the bound; a plain error for a cancel (also one that arrives while the executable is looked up, which starts no process), a failed start, a non-zero exit or an unusable reply. In every case the promise settles only after the process closed, and after a stop nothing of the agent's process group is left running. @example await runCursorWikiUpdate('/repo', '/codebook Update LLM Wiki...', controller.signal, 900_000) */
+/** Starts the shared Codebook skill in the opened Cursor project for an update (the browser update button, the command) or a generation (Codebook: Generate LLM Wiki). @param projectRoot - Canonical opened repository. @param prompt - Project-bound update or generate request sent over stdin. @param signal - The run's abort: the learner's Cancel in the progress UI, or the closing editor window, which aborts with {@link WIKI_UPDATE_WINDOW_CLOSING_ABORT_REASON} and so gets the shorter grace before the hard stop. @param silenceMs - How long the agent may write neither output nor a file before it is stopped; the caller passes the limit it announced. @param runKind - The run's kind, which every sentence of a failure follows. @param readLastWriteMs - Reads when the agent last wrote a file ({@link lastWikiRunWriteMs}), for a step that takes long and prints nothing. @returns The agent's reply, once the agent process has closed. @throws A {@link WikiUpdateTimeoutError} at a limit of the run ({@link wikiRunSilence}); a plain error for a cancel (also one that arrives while the executable is looked up, which starts no process), a failed start, a non-zero exit or an unusable reply. In every case the promise settles only after the process closed, and after a stop nothing of the agent's process group is left running. @example await runCursorWikiUpdate('/repo', '/codebook Update LLM Wiki...', controller.signal, 1_200_000) */
 export async function runCursorWikiUpdate(
   projectRoot: string,
   prompt: string,
   signal: AbortSignal | undefined,
-  timeoutMs: number,
+  silenceMs: number,
   runKind: WikiRunKind = 'update',
+  readLastWriteMs?: (nowMs: number) => Promise<number>,
 ): Promise<string> {
   const words = WIKI_RUN_KIND_WORDS[runKind]
   if (Buffer.byteLength(prompt, 'utf8') > WIKI_CURSOR_PROMPT_LIMIT_BYTES)
@@ -133,8 +135,9 @@ export async function runCursorWikiUpdate(
         '--sandbox',
         'enabled',
         '--auto-review',
+        // Each step is a line of its own, which shows that the agent works.
         '--output-format',
-        'json',
+        'stream-json',
         '--workspace',
         projectRoot,
       ],
@@ -144,8 +147,8 @@ export async function runCursorWikiUpdate(
         stdio: ['pipe', 'pipe', 'pipe'],
       },
     )
-    const chunks: Buffer[] = []
-    let outputBytes = 0
+    const reader = createCursorResultReader()
+    const silence = wikiRunSilence({ silenceMs, readLastWriteMs })
     let failure: Error | undefined
     let killTimer: NodeJS.Timeout | undefined
     /** Hard-stops the agent's whole process group, also the children the CLI started. */
@@ -172,28 +175,32 @@ export async function runCursorWikiUpdate(
           : WIKI_CURSOR_TERMINATION_GRACE_MS,
       )
     }
-    const timeout = setTimeout(() => {
-      // The caller tells the bound apart from a failure by this type and records `timed-out`.
-      stop(
-        new WikiUpdateTimeoutError(
-          `Cursor Agent timed out ${words.verb} the Wiki.`,
-        ),
-      )
-    }, timeoutMs)
+    let limitTimer: NodeJS.Timeout | undefined
+    let hasClosed = false
+    /** Stops the agent once a limit passed, and looks again until then. */
+    const checkLimits = async (): Promise<void> => {
+      const passedLimit = await silence.passedLimit()
+      if (hasClosed) return
+      if (passedLimit === undefined) waitForLimit()
+      // The caller tells a passed limit apart from a failure by this type and records `timed-out`.
+      else
+        stop(
+          new WikiUpdateTimeoutError(
+            `Cursor Agent timed out ${words.verb} the Wiki.`,
+            passedLimit === 'silence',
+          ),
+        )
+    }
+    const waitForLimit = (): void => {
+      limitTimer = setTimeout(() => void checkLimits(), silence.nextLookMs())
+    }
+    waitForLimit()
     const cancel = (): void =>
       stop(new Error(`The Wiki ${words.noun} was cancelled.`))
     signal?.addEventListener('abort', cancel, { once: true })
     child.stdout.on('data', (chunk: Buffer) => {
-      outputBytes += chunk.length
-      if (outputBytes > WIKI_CURSOR_UPDATE_OUTPUT_LIMIT_BYTES) {
-        stop(
-          new Error(
-            `Cursor Agent exceeded the Wiki ${words.noun} response limit and was stopped. Run "${words.chatRequest}" in Cursor chat instead.`,
-          ),
-        )
-        return
-      }
-      chunks.push(chunk)
+      silence.noteOutput()
+      reader.push(chunk)
     })
     ignoreCursorAgentDiagnostics(child)
     child.on('error', (error) => {
@@ -207,7 +214,8 @@ export async function runCursorWikiUpdate(
             )
     })
     child.on('close', (code, exitSignal) => {
-      clearTimeout(timeout)
+      hasClosed = true
+      clearTimeout(limitTimer)
       if (killTimer) {
         clearTimeout(killTimer)
         // The CLI's own exit does not stop a child of its group that ignored the stop request; nothing may keep writing after the update is reported stopped.
@@ -223,7 +231,7 @@ export async function runCursorWikiUpdate(
         reject(unfinishedExitError(code, exitSignal, words))
         return
       }
-      resolve(Buffer.concat(chunks).toString('utf8'))
+      resolve(reader.end())
     })
     child.stdin.end(prompt)
   })

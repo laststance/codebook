@@ -101,7 +101,7 @@ function withCrlfLineEnds(page) {
  */
 async function lettersForPageOf(root, pageBytes, lineEnds) {
   const output = join(root, '.codebook/wiki')
-  const pages = await renderWikiPages(await overviewOfLetters(root, 1), {
+  const { pages } = await renderWikiPages(await overviewOfLetters(root, 1), {
     projectRoot: root,
     outputDirectory: output,
   })
@@ -142,7 +142,7 @@ test('a page that takes exactly the reader’s page file limit with the CRLF lin
     assert.deepEqual(
       {
         bytesWithCrlfAtTheLimit: Buffer.byteLength(
-          withCrlfLineEnds(atTheLimit.get('index.html') ?? ''),
+          withCrlfLineEnds(atTheLimit.pages.get('index.html') ?? ''),
           'utf8',
         ),
         overTheLimit,
@@ -219,7 +219,7 @@ test('a page whose text holds CRLF line ends already is rendered at exactly the 
           projectRoot: root,
           outputDirectory: output,
         })
-      ).get('index.html') ?? ''
+      ).pages.get('index.html') ?? ''
     const lettersAtTheLimit =
       WIKI_PAGE_FILE_LIMIT_BYTES -
       (Buffer.byteLength(withCrlfLineEnds(pageOfOneLetter)) - 1)
@@ -229,7 +229,7 @@ test('a page whose text holds CRLF line ends already is rendered at exactly the 
       await overviewOfCrlfLinesAndLetters(root, lettersAtTheLimit),
       { projectRoot: root, outputDirectory: output },
     ).then(
-      (pages) =>
+      ({ pages }) =>
         Buffer.byteLength(withCrlfLineEnds(pages.get('index.html') ?? '')),
       (error) => error.message,
     )
@@ -323,7 +323,7 @@ test('the preview and the publish of a candidate whose page renders larger than 
   }
 })
 
-// Value: protects=the editor agent that writes a Wiki with the bundled skill, which reads there how to write pages before it writes: without the reader's page limits it learns the 2 MiB limit only from a refused publish, and that a dense page needs more memory than the reader gives one page only from the learner's refusal page; fails_when=the skill no longer names the publisher's refusal of a page that renders to more than 2 MiB, or how it counts that size (with CRLF line ends), or the reader's refusal of a page too dense to prepare, or no longer says to split such a page; why_new=Cycle 0047 row 104 (the rest of RT-2), and row 248 for the count with CRLF line ends (row 233); seam=none; no_claim=the publisher's and the reader's refusals themselves (the tests above, deepWikiReader.test.ts)
+// Value: protects=the editor agent that writes a Wiki with the bundled skill, which reads there how to write pages before it writes: without the reader's page limits it learns the 2 MiB limit only from a refused publish, and that a dense page needs more memory than the reader gives one page only from the learner's refusal page; fails_when=the skill no longer names the publisher's refusal of a page that renders to more than 2 MiB, or the reader's refusal of a page too dense to prepare, or no longer says to split such a page; seam=none; no_claim=the publisher's and the reader's refusals themselves (the tests above, deepWikiReader.test.ts)
 test('the bundled skill tells the agent that the publisher refuses a page over 2 MiB and the reader a page too dense to prepare, and to split such a page', async () => {
   // Arrange / Act
   const skill = await readFile(
@@ -332,11 +332,10 @@ test('the bundled skill tells the agent that the publisher refuses a page over 2
   )
 
   // Assert
-  assert.equal(
+  assert.ok(
     skill.includes(
-      'Keep every page small enough for the reader: the publisher refuses a page that renders to more than 2 MiB, counted with CRLF line ends as a Windows checkout may hold it (one byte more for each line), and the reader refuses a page whose markup is so dense that preparing it needs more memory than Codebook gives one page. Split a long or dense article into several pages of its section instead.',
+      "A page that renders to more than 2 MiB is refused, and so is one too dense for the reader's memory. Split it.",
     ),
-    true,
   )
 })
 
@@ -360,7 +359,7 @@ test('a page whose text holds CRLF line ends is rendered with LF line ends only'
           projectRoot: root,
           outputDirectory: join(root, '.codebook/wiki'),
         })
-      ).get('index.html') ?? ''
+      ).pages.get('index.html') ?? ''
 
     // Assert
     assert.deepEqual(

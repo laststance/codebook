@@ -11,6 +11,7 @@ import {
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
  * 1.71 changed two answers: `codebook_playback` `open` answers once the replay is on the screen (1.69 answered at once, with `readiness: "loading"`), and `codebook://<instance>/library` lists eight recordings a page. An `open` takes the `runId` of an ended run of this window in place of its `studyId` and needs no `expectedRevision`; the ended run holds that call as `openReplayArguments`. It waits for a recording that is still being written and then for the screen; one that is not there in time has a `nextStep` and goes on by itself. A run that has not ended is refused (`BUSY`), by either name, and a load that fails is an error (`PLAYBACK_UNAVAILABLE`) where 1.69 left both to the playback resource. The library's entries hold `title`, `savedAt`, `outcome`, `recordingStatus` and `reason` in place of `study` and `recording`, `workspaceKey` is gone, and `total` and `nextUri` are new. The rest is additive: `codebook_explain` accepts `explainers` beside `learningSummary`, so the summary of a browser run is saved with figures too. A record cites a pause by its number (1 for the first one the run made). Figures without a learning summary are refused (`INVALID_REFERENCE`) and nothing is saved then; a summary without the field keeps the figures of the run's last one, and `[]` takes them away. The answer's `explainers` say what each figure shows. Both save tools draw five more kinds: `state-machine-replay`, `place-your-bets`, `scenario-switch`, `operation-state-chain` and `flow-dots`; their records carry version 2, so 1.65 to 1.69 show “this figure needs a newer Codebook” in their place. The figures of a browser study stand beside its archive as `<studyId>.explainers.v1.json`; an older Codebook shows the study without them and leaves that file behind when it removes the study.
+ * 1.74 is additive. In `chrome-extension` the adapter `project-build` runs a script of the project's own package.json (`build: { folder, script?, arguments? }`), whatever its bundler, loads the folder it wrote and finds the original files through its source maps, `webpack://` names included; a stop of a built extension may stand in any source file of the repository; `wxt-build` builds every installed WXT line, and `wxtProjects[]` no longer holds `supported`. A run declares up to 8 actions and 8 stops, and an action may be `{ kind: "text", selector, text }`, `{ kind: "choose", selector, value }` or `{ kind: "press", key, selector? }`. `seed.calls` runs declared `chrome.*` calls in the extension's own page before the surface opens. A run of the new adapter, or with more than four stops, is saved in history header format 4. While a build runs the status bar names the script or the WXT version. `node-test` takes `adapter: "jest"` and `adapter: "mocha"`, which run a test on the project's own runner (`config`, `packageRoot` and `nodeOptions` for both, `project` for Jest), and `nodeOptions.flags` takes `--experimental-vm-modules`; its prerequisites list the folders of each runner found as `jest`, `mocha` and `otherRunners`, with `testRunnersNote` when folders are missing from them. Such a history has header version 8, which an older Codebook skips. In `repository-browser` and `node-script` a `library` is built and packed with pnpm, npm, Yarn or Bun, by whatever script builds it, may be reached through another package, and its build ends after 5 silent minutes or 20 in all; a study of a Yarn or Bun build does not open in an older Codebook. `supportedMajors` holds Vite 4 to 8, Expo SDK 51 to 59 and react-scripts 3 to 5 (an app on another major has the gap `react-scripts-version`, called `react-scripts-5` before); a server stop with a Vite older than 6 is refused as `server-stop-vite-version`. A `static-page` entry may hold `notChecked`, and its library may come from any known CDN (new causes `imports-by-name` and `integrity`). Every adapter reads scripts of up to 32 MiB and maps of up to 64 MiB, and a run has 300 s to get ready. While the editor window is behind another one, a page run waits for it within that time, and a Chrome extension run for a minute before it goes on without its view. `next-dev-webpack` runs Next 13.5 and later and refuses earlier ones before the start. `swift-test` takes `adapter: "swift-package"` with `packageRoot` and the name `swift test list` prints, for XCTest and Swift Testing; its new reasons are `package-root`, `test-not-found`, `xcode-needed`, `platform-unsupported` and `bundle-missing`, and such a history has header version 2, which an older Codebook skips. `php-test` takes `adapter: "pest"` for Pest 1, 2.2.1 and later, and `testName` may be a title of up to 1,000 characters. Every text file that Git tracks is citable source, up to 1 MiB in every language, except names that can hold a secret, installed packages, lockfiles and generated files; `codebook_status` therefore names no extensions, folders or sizes per language any more. Its searches for applications, pages, WXT projects and tests take every depth, nearest to the root first, and a list that was cut says why (`notes`, `wxtProjectsNote`). An explanation is complete when it is saved: `learningCoverage` is `none` or `saved`, a replay is no longer partial because a stop is not explained, and the numbers of steps and participants have no limit besides the 128 KiB of a summary. An explanation beyond the earlier limits (8 participants, 64 steps, fewer and shorter entries in a figure) is written under the same format versions, so an older Codebook calls the study, the explanation or the figure unreadable instead of newer; its files stay. The explain tools say of each text that the learner reads it in their own language. A Wiki's page data has version 4, which holds the reason and the condition of each part of a figure; pages of version 2 and 3 are read as before.
  * 1.73 is additive: the `php-test` profile (`adapter: "phpunit"`, `codebook://help/php-test`, macOS and Linux) runs one PHPUnit test of the repository once with the project's own PHPUnit and the learner's PHP and Xdebug: the learner confirms in the editor (`confirming` state; `PHP_TEST_NOT_CONFIRMED`), Codebook's own debugger (`codebook-php`) pauses it at up to 8 declared lines, and the run is saved in `php-tests.v1/` as a PHP test replay (`codebook_explain_node_history`; the `phpTest` block of the run resource). `.php` files are citable sources, up to 1,048,576 bytes. The playback resource names `waitingOpen` while an open of the chat waits for the learner's press and the replay before it still stands, and `withdrawnOpen` when the learner ended an open of the chat, by closing its notice or by choosing something newer while it waited, and the replay before it stands again. An older Codebook lists no PHP test replay and names one that is read by its address as a history of a newer Codebook.
  * 1.72 is additive, for a node-server run alone. A stop may declare `hold: "record"`: its values are recorded and the server goes on by itself, listed in `nodeServer.recordedStops` once its request is answered or over; while something else is stopped or the learner asked for a pause it stays held, and `pause.heldBecause` says why. The events are `node-server.stop-recorded` and `node-server.recorded-stop-kept`. `response.heldMs` and `requestFailure.heldMs` say how long stops held the server while that request waited, and after 3 s or more of it `response.heldNotice` (an answer of 500 or more) or the failure's `message` says so. A request of `additionalRequests` may declare `carries.values` (up to four, each `name`, `request` and `field`), whose values go where its path or its JSON body says `{{name}}`; the request the run reports has its real path and `carriedValues`, and a value that is missing or looks like a secret fails it with `REQUEST_VALUE_MISSING`, unsent. A history of a run that declares one of the two has header format 10 (11 with `signIn`), which 1.71 names as a history of a newer Codebook; any other run gets that format only when an answer of 500 or more followed 3 s or more of holding.
  * 1.70 is additive: a node-server configuration accepts `request.headers`, `env`, `additionalRequests` (up to seven, each its own `http-request`, the next one also while an earlier one is open; also beside `signIn`), `carries` on one of them (the cookies of earlier answers, with the number of a request when only its answer is waited for, or a token one of them holds), `signIn.token` for a sign-in that answers a token, and `afterRequest` on a stop; the run resource gains `nodeServer.requests` (each with the state of its attempt: `not-sent`, `prepared`, `written`, `headers`, `ended` or `broken`), `nodeServer.nextRequest` (with `waitsForRequest` while it needs an earlier answer), `nodeServer.stopsHitByOtherRequests`, `carried` on a request that took something along, `pause.requestNumber` or `pause.openRequests`, and the receipt of such a run's action `requestNumber`. A response reads `headers` (a fixed list, `SHOWN_RESPONSE_HEADERS`) and, while the server has not ended it, `stillOpen` with what has arrived: the run reads `responded` 2 s of running time after its headers, where 1.69 answered `REQUEST_TIMEOUT` after 30 s. A run with several requests of which one may change data asks the learner once, for the whole list, before the first goes out. `REQUEST_VALUE_MISSING` is a new request failure: the answer a request needs a token from holds none, so it was not sent. `citableEvents` of a history's own page name the request of each event. A history of a run with one of the new fields has header format 8 (9 with `signIn`), whose events name their request; `SERVER_HISTORY_REQUEST_NOT_SENT` is a new partial reason.
@@ -20,7 +21,7 @@ import {
  * 1.66 is additive: `rust-test` and `rust-bin` accept `cargoFolder` (the folder below the repository root Cargo runs in), `features`, `allFeatures` and `noDefaultFeatures`, and `rust-bin` accepts `example` in place of `bin`; a stop may stand in a package of the repository that the chosen target compiles as a path dependency or through a `[patch]` in use, whatever Cargo workspace it belongs to; while Cargo builds, the `rustTest` or `rustBin` block of the run resource holds `buildState` (`Compiling 143 of 390`), and `rustBin.targetKind` reads `example` for a run of one. `RUST_TEST_SOURCE_REFUSED` and `RUST_BIN_SOURCE_REFUSED` add the reason `cargo-folder-invalid`, and `RUST_TEST_BUILD_FAILED` and `RUST_BIN_BUILD_FAILED` add `required-features` with `details.features`, the list to declare (Cargo judges the features; a binary's `required-features` were a reason of `RUST_BIN_SOURCE_REFUSED` before); `breakpoint-unbound` names in `details.stops[].package` a package Cargo did not compile; `outside-package` and a package that was not found name `details.cargoFolder` when the code belongs to another Cargo workspace of the repository. `RUST_BIN_FAILED` adds `cargo-folder-changed`: the folder Cargo runs in or a `Cargo.toml` changed while the learner was asked. Of the declared `args` of `rust-bin` and `node-script`, only a value whose flag's name or own shape says secret still reads `[masked]`; every other one now reads plainly in values, output and replays. It also changes a time limit: a Cargo build may take 20 minutes in all and is ended after 5 minutes in which Cargo wrote nothing (before: 180 s for a test, 300 s for a binary), `timeout` names which in `details.limit` with `details.buildState`, and a Rust run may take 30 minutes in all (before: 10).
  * 1.65 is additive: `codebook_explain_node_history` accepts `explainers`, the figures of the saved explanation: a list of records of the kinds `trace-table` and `carry`, whose formats stand in the bundled skill's `references/explainer-recorded.md`. A record names stops and facts and never a value; one refusal (`INVALID_REFERENCE`) names every place to correct and what the stop holds, and nothing is saved then. A save without the field keeps the figures the replay has, and `[]` takes them away. The answer's `explainers` say what each figure shows, and the `learning-material` resource gives the saved records. An older Codebook refuses the field, shows a replay that has figures without them and keeps its file `explainers.r<revision>.json`. A history's own page (`codebook://node-history/<studyId>`) gives in `figureDraft` a `trace-table` record of the inspected values that changed from stop to stop, without its words, and in `figureNote` what to do with it; both are left out when no inspected value changed.
  * 1.64 is additive: the `bash-script` profile (`adapter: "bash"`, `codebook://help/bash-script`, macOS and Linux) runs one Bash script of the repository once with the Bash its first line names (3.2 or later): the learner confirms in the editor (`confirming` state; `BASH_SCRIPT_NOT_CONFIRMED`), Codebook's own debugger (`codebook-bash`) pauses it at up to 8 declared lines, and the run is saved in `bash-scripts.v1/` as a Bash script replay (`codebook_explain_node_history`; `BASH_SCRIPT_SOURCE_REFUSED`, `BASH_SCRIPT_FAILED`; the `bashScript` block of the run resource). Bash files are citable sources, by the extension `.sh` or `.bash` or by their first line, up to 1,048,576 bytes; `codebook_source` answers one above 262,144 bytes only with `startLine` and `endLine`, and `codebook_read_resource` refuses one that an article cites. A history's own page (`codebook://node-history/<studyId>`, every profile) lists what a saved step cites besides output: `citableEvents` (each stop hit, the end or result, a server's request and response: `sequence`, `type`, `elapsedMs`, and for a stop `declaredStopIndex`, `hit`, `path`, `line`, `sourceHash`, for a Chrome extension's stop also `context`), `outputEvents` (`count`, `firstSequence`, `lastSequence`), and `citableEventsNote` when stops past the first 64 are left out. A run whose sealed history holds a stop says in `beforeAnswering` (run resource and the answer of `codebook_stop`, every kind that is saved from a history) that its explanation is saved before the answer, with `explainArguments` (`studyId`, `expectedRevision`, `content.steps[].reference` of the events without a step), until every event is explained. While a dialog or an input box of the editor waits for the learner, the run resource says in `whileAsking` that the chat waits with the next read, and a read with `waitSeconds` after one that showed it answers only once they decided. A stop of a `node-test` run (run resource, `node-stops/<index>`, saved history) says in `timeoutNote` what became of the test's own timeout, and one that counts only because it ran while the test ran has `attribution: "timing"` and `attributionNote`; a history with either is saved with header version 6. The answer of `codebook_explain_node_history` names in `openReplay` how the learner opens the replay ({@link OPEN_SAVED_REPLAY_HELP}).
- * 1.63 moved a member: the first answer of a recorded stop (`node-stops/<index>` of a node-test run, and `events/<sequence>` of a stop or an extension capture in a saved history) holds its facts, `frames`, `locals` and `limitations` by name, for a test also the declared inspections without a fact with their reasons (`unavailable`) and, when no test owns the pause, why (`unattributed`), and `debuggerSnapshotUri`, always in one page: a fact too long for it is named in `factsLeftOut`; it no longer holds `debuggerSnapshot` (nor, in `node-stops/<index>`, `variables`). `debuggerSnapshotUri` answers the whole earlier entry with its values first. A page of any resource holds as much content as keeps the answer under the editors' limits ({@link RESOURCE_JSON_PAGE_BYTES}); a page address an older build returned stays valid while the content is the same. `codebook_status` answers in short: per profile its readiness, what is missing and its `helpUri`; the whole status and each part of it stand at `codebook://<instance>/status` and below. `codebook://help/<profile>` answers a start page (one complete configuration, the rules that refuse most often, what the learner hears before the start, the calls to the first stop, the sections), `codebook://help/<profile>/<section>` one section, `codebook://help/errors/<code>` one error's recovery, an address with an `#anchor` the entry it names (one per browser adapter where their recoveries differ), and `codebook://help/<profile>/all` the whole help that the plain address answered before; each of these answers but the last takes at most {@link CHAT_ANSWER_LIMIT_BYTES} and names in `more` what it left out; a single text of the status that is longer stands in pages. An error's `docs` is the address of its own recovery. `codebook_source` takes `startLine` and `endLine`: it answers those lines with their own numbers, and the hash and line count of the whole file. It also says how a project starts where its own command says it: a Vitest `project` may hold parentheses and other punctuation (`runtime-runes (1/4)`), and a test file of several projects is refused with their names; a `dev` or `start` script of `vite-dev` and `react-scripts-dev` that joins statements with `&&` starts from its last one (`devScript.skippedStatements`, `startScript.skippedStatements` and `notes` in the readiness, `startNotes` in the run resource), and a version 3 configuration may declare `devServer: { command?, env? }` (`start-command-not-needed`; saved as study format 29); `node-server`, `node-script` (without `library`) and `node-test` with `adapter: "node-native"` accept `nodeOptions: { imports?, conditions?, flags? }` (`NODE_SCRIPT_SOURCE_REFUSED` reason `node-options`, `nodeOptions` in the start event and the test run's manifest; saved as node-script header format 5, node-server formats 6 and 7, node-test header version 5), and `node-server` accepts `loader: "node"` for a TypeScript entry. A condition whose selector compares `[value="…"]`, `[checked]` or `[selected]` of a form field is judged by what the field holds now, and the run resource's `conditionNotes` names it. No request states a version, so a client written for an older API gets the 1.63 answers and follows the addresses in them.
+ * 1.63 moved a member: the first answer of a recorded stop (`node-stops/<index>` of a node-test run, and `events/<sequence>` of a stop or an extension capture in a saved history) holds its facts, `frames`, `locals` and `limitations` by name, for a test also the declared inspections without a fact with their reasons (`unavailable`) and, when no test owns the pause, why (`unattributed`), and `debuggerSnapshotUri`, always in one page: a fact too long for it is named in `factsLeftOut`; it no longer holds `debuggerSnapshot` (nor, in `node-stops/<index>`, `variables`). `debuggerSnapshotUri` answers the whole earlier entry with its values first. A page of any resource holds as much content as keeps the answer under the editors' limits ({@link RESOURCE_JSON_PAGE_BYTES}); a page address an older build returned stays valid while the content is the same. `codebook_status` answers in short: per profile its readiness, what is missing and its `helpUri`; the whole status and each part of it stand at `codebook://<instance>/status` and below. `codebook://help/<profile>` answers a start page (one complete configuration, the rules that refuse most often, what the learner hears before the start, the calls to the first stop, the sections), `codebook://help/<profile>/<section>` one section, `codebook://help/errors/<code>` one error's recovery, an address with an `#anchor` the entry it names (one per browser adapter where their recoveries differ), and `codebook://help/<profile>/all` the whole help that the plain address answered before; each of these answers but the last takes at most {@link CHAT_ANSWER_LIMIT_BYTES} and names in `more` what it left out; a single text of the status that is longer stands in pages. An error's `docs` is the address of its own recovery. `codebook_source` takes `startLine` and `endLine`: it answers those lines with their own numbers, and the hash and line count of the whole file. It also says how a project starts where its own command says it: a Vitest `project` may hold parentheses and other punctuation (`unit (1/4)`), and a test file of several projects is refused with their names; a `dev` or `start` script of `vite-dev` and `react-scripts-dev` that joins statements with `&&` starts from its last one (`devScript.skippedStatements`, `startScript.skippedStatements` and `notes` in the readiness, `startNotes` in the run resource), and a version 3 configuration may declare `devServer: { command?, env? }` (`start-command-not-needed`; saved as study format 29); `node-server`, `node-script` (without `library`) and `node-test` with `adapter: "node-native"` accept `nodeOptions: { imports?, conditions?, flags? }` (`NODE_SCRIPT_SOURCE_REFUSED` reason `node-options`, `nodeOptions` in the start event and the test run's manifest; saved as node-script header format 5, node-server formats 6 and 7, node-test header version 5), and `node-server` accepts `loader: "node"` for a TypeScript entry. A condition whose selector compares `[value="…"]`, `[checked]` or `[selected]` of a form field is judged by what the field holds now, and the run resource's `conditionNotes` names it. No request states a version, so a client written for an older API gets the 1.63 answers and follows the addresses in them.
  * 1.62 is additive: `codebook_read_resource` takes `waitSeconds` (1 to 45), with which the read of a run answers once the run pauses, ends, is ready or asks the learner something, at the latest after that time; and the `swift-test` profile (`adapter: "swiftc-command"`, `codebook://help/swift-test`, macOS only) runs one Swift test of a program that holds its own tests, built by a command of the project that calls bare `swiftc`: the learner confirms in the editor (`confirming` state; `SWIFT_TEST_NOT_CONFIRMED`), the command is read with a recorder in place of `swiftc`, the program is compiled once with `-g -Onone` outside the repository and runs under `codebook-lldb` with its stops kept to the declared test (`swiftTest.testFunction`), and the run is saved in `swift-tests.v1/` as a Swift test replay (`codebook_explain_node_history`; `SWIFT_TEST_SOURCE_REFUSED`, `SWIFT_TEST_BUILD_FAILED`, `SWIFT_TEST_FAILED`; the `swiftTest` block of the run resource).
  * 1.61 is additive: `expo-web-dev` widens supported Expo SDK majors to 57 and 58 (`supportedMajors: [57, 58]` on `expo-web-dev` readiness in `codebook_status`, and `supportedMajors: [57, 58]` beside legacy `supportedMajor: 57` on `EXPO_WEB_UNSUPPORTED` / `expo-version` refusals) by flattening Metro's ECMA-426 Section 5 indexed source maps (`{ version: 3, sections: [...] }`) under the Expo limits profile (enforcing aggregate input and flattened output bounds, unmapped section-boundary guards, and exact generated-line verification in `createBundleVerifier`); `node-test` (`adapter: "vitest-node"`) lowers its minimum Vitest major from 4 to 3 (supporting Vitest 3.0+, discovering `vitest.workspace.*` and `vitest.projects.*` files for workspace roots and config-identity drift checks, refusing numeric or quote-wrapped explicit `--project` names on Vitest `< 3.0.8` before `removeQuotes()`, and verifying live Vitest pause identity via `__vitest_worker__.current` so hook pauses are skipped and colliding-title or unconfirmed pauses are never attributed, keeping Vitest history header version 2 and all saved study/history formats unchanged).
  * 1.60 is additive: `vite-dev` seals browser stops in inline `.svelte` and `.vue` single-file components (app source and unpacked workspace libraries, keeping the maximum study format unchanged at 28), accepts `@sveltejs/vite-plugin-svelte`'s dev-mode `' *{}'` insertion only at a confirmed top-level `<style>...</style>` closing tag when it does not shift executable columns in the stop's citation range, scopes declaration analysis, breakpoint placement, break-location fallback, and pause verification strictly to each stop's SFC block (refusing stops inside `<style>`, external `<script src>`, or unsupported split sub-modules such as `?vue&type=script&lang.tsx`), and skips virtual SFC CSS sub-modules (`?svelte&type=style` / `?vue&type=style`) during workspace-library module walks.
@@ -80,17 +81,26 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.73'
+export const API_VERSION = '1.74'
 /** The API from which a history's own page lists what a saved explanation cites ({@link listCitableEvents}). */
 export const CITABLE_EVENTS_MINIMUM_API = '1.64'
 /** How many stops that list holds; a history with more names the events list for the rest. */
 export const CITABLE_STOPS_LISTED_LIMIT = 64
-/** Stands beside the arguments that continue a stop the chat explains by itself (`beforeContinuing`): a chat that only read the rule in the skill went through four stops in ten seconds and said nothing at them (Claude Code, 2026-12-24). */
+/** What a chat says at a stop, in the walkthrough of each run it explains by itself: the learner sees the line and the values in the editor, so repeating them tells nothing. */
+export const EXPLAIN_A_STOP =
+  "say in the chat what this place is for in the learner's question and which value decides what happens next; a stop that only leads to the next one needs one sentence"
+/** Stands beside the arguments that continue a stop the chat explains by itself (`beforeContinuing`): a chat that read the rule only at the start of its work went through the stops of a run without a word, and the learner saw them pass. */
 export const EXPLAIN_STOP_BEFORE_CONTINUING =
-  'The learner is looking at this stop now. First write in the chat what it shows: the line, its values, and what they mean for their question. Then send continueArguments.'
+  'The learner is looking at this stop now and sees the line and its values. First say in the chat what they do not see: what this place is for in their question, and which value here decides what happens next. Then send continueArguments.'
 /** Stands in the run resource while a dialog or an input box of the editor waits for the learner (`whileAsking`): a chat whose second read answered at once asked the learner in the chat whether they had chosen Run once (Copilot Chat with MAI Code 2, 2026-12-25). */
 export const WHILE_EDITOR_ASKS =
   'The editor asks the learner now. Tell them so once, in one sentence, then read runUri again with waitSeconds: 45: it answers when they have decided. Do not ask them in the chat.'
+/** The run resource's `message` while a run waits for the editor window of its project, because the editor shows the application only in the window in front. */
+export const WINDOW_AWAITED_MESSAGE =
+  'Waiting for the editor window of this project to come to the front, because the editor shows the application only there.'
+/** Stands in `whileAsking` during that wait: the learner often looks at another window, reads nothing but "preparing" in the chat, and the run ends before they come back. */
+export const WHILE_WINDOW_AWAITED =
+  'The run waits until the editor window of this project is in front. Tell the learner once, in one sentence, to come back to that window, then read runUri again with waitSeconds: 45: it answers when the run went on and has something to tell.'
 /** The longest `waitSeconds` of `codebook_read_resource`: under the 60 s after which an MCP client gives a call up by default. */
 export const RUN_NEWS_MAX_WAIT_SECONDS = 45
 /** How often a waiting read looks at its run ({@link waitForRunNews}). */
@@ -99,6 +109,9 @@ export const RUN_NEWS_POLL_MS = 300
 /** The API that first accepts Vitest project names with parentheses and the like, a declared start script and environment for `vite-dev` and `react-scripts-dev`, and `nodeOptions` with a TypeScript server on plain Node (Cycle 0198). */
 export const START_OPTIONS_API = '1.63'
 
+/** The MCP API version from which `node-test` takes `adapter: "jest"` and `adapter: "mocha"`. */
+export const PACKAGE_TEST_RUNNER_API = '1.74'
+
 /** What `startableWith` reads in the readiness of a Vite or react-scripts app whose only gap is its own script: the declaration that starts it ({@link startableWithOf}). */
 export const DEV_SERVER_STARTABLE_WITH = 'devServer.command'
 
@@ -106,12 +119,13 @@ export const DEV_SERVER_STARTABLE_WITH = 'devServer.command'
 export const DEV_SERVER_READY_EXCEPTION = `One exception (API ${START_OPTIONS_API}): an app whose only gap is its own dev or start script reads startableWith ${DEV_SERVER_STARTABLE_WITH} and is started all the same, with that declaration (see devServer).`
 
 /** Makes a chat that reads the first page of a browser run, or of the Vite or react-scripts adapter, look for `devServer`; what it holds stands in the section named. */
-export const DEV_SERVER_LOOK_UP = `When the app's own dev or start script wraps its server (concurrently, a file that spawns it), or its command sets a variable (HTTPS=0), read codebook://help/repository-browser/devServer: devServer names the command and the variables, and starts an app that reads startableWith ${DEV_SERVER_STARTABLE_WITH} although it is not ready (API ${START_OPTIONS_API}).`
+export const DEV_SERVER_LOOK_UP = `When the app's own dev or start script wraps its server (concurrently, a file that spawns it), or its command sets a variable that the app's config reads (NAME=value), read codebook://help/repository-browser/devServer: devServer names the command and the variables, and starts an app that reads startableWith ${DEV_SERVER_STARTABLE_WITH} although it is not ready (API ${START_OPTIONS_API}).`
 
 /** The start options of Node a `nodeOptions` declaration may name beside `--import` and `--conditions`: each changes how modules load or are mocked, none moves the debugger, reads a file or takes a value. */
 export const NODE_OPTION_FLAGS = [
   '--no-experimental-require-module',
   '--experimental-test-module-mocks',
+  '--experimental-vm-modules',
 ] as const
 /** Why a script run cannot declare `library` and `nodeOptions` together, and what to do: the refusal's text, which the help repeats. */
 export const LIBRARY_WITH_NODE_OPTIONS_MESSAGE =
@@ -123,16 +137,13 @@ export const NODE_OPTION_IMPORT_LIMIT_CHARS = 256
 /** The longest `--conditions` name of a `nodeOptions` declaration. */
 export const NODE_OPTION_CONDITION_LIMIT_CHARS = 64
 
-/** The API that first supports Expo SDK 58 (with Metro ECMA-426 indexed source map flattening) in `expo-web-dev` (Cycle 0191). */
-export const EXPO_WEB_58_MINIMUM_API = '1.61'
-
 /** The API that first supports Vitest 3 (including `vitest.workspace.*` / `vitest.projects.*` discovery and live worker test-identity checks) in `node-test` (Cycle 0191). */
 export const VITEST_3_MINIMUM_API = '1.61'
 
 /** The API that first supports `.svelte` and `.vue` single-file component browser stops in `vite-dev` (Cycle 0190). */
 export const VITE_SFC_STOP_MINIMUM_API = '1.60'
 
-/** The API that first supports standalone `appType: "custom"` HTML servers and launcher-verified direct plain-JS import-rewrite sealing in `vite-dev` (Cycle 0188). */
+/** The API that first supports standalone `appType: "custom"` HTML servers and launcher-verified direct plain-JS import-rewrite sealing in `vite-dev`. */
 export const VITE_CUSTOM_APP_TYPE_MINIMUM_API = '1.59'
 
 /** The API that first supports Vite 6–8 and `vite-plus` (`vp dev` / `vp test`, Cycle 0187). */
@@ -333,17 +344,28 @@ export const WXT_BUILD_MINIMUM_API = '1.32'
 /** The oldest MCP API that serves Chrome MV3 `content_scripts` in `chrome-extension` (`surface.kind: "content-script"`, `context: "content-script"`, `kind: "reload"`, history format 3). */
 export const CONTENT_SCRIPT_MINIMUM_API = '1.57'
 
-/** The adapters of a `chrome-extension` configuration; `wxt-build` builds a WXT project with source maps before loading it (API 1.32). Read by the configuration schema. */
+/** The oldest MCP API whose `chrome-extension` configurations accept the `project-build` adapter, 8 actions and 8 stops, the action kinds `text`, `choose` and `press`, and `seed.calls`. */
+export const PROJECT_BUILD_MINIMUM_API = '1.74'
+
+/** The adapters of a `chrome-extension` configuration: `chrome-mv3-unpacked` loads a folder as it is, `wxt-build` builds a WXT project with source maps before loading it (API 1.32), `project-build` runs the project's own build script, whatever its bundler, and loads the folder it wrote (API {@link PROJECT_BUILD_MINIMUM_API}). Read by the configuration schema. */
 export const CHROME_EXTENSION_ADAPTERS = [
   'chrome-mv3-unpacked',
   'wxt-build',
+  'project-build',
 ] as const
 
-/** The longest a `wxt-build` run lets the WXT build take before its process tree is ended; the 90 s preparation bound starts only after the build. */
-export const EXTENSION_BUILD_TIMEOUT_MS = 120_000
+/** The most arguments a `project-build` declaration passes to the build script: a build takes a handful of flags, and a longer list is refused as INVALID_CONFIGURATION before anything starts. */
+export const EXTENSION_BUILD_ARGUMENT_LIMIT = 20
+/** The longest one argument of a `project-build` script may be; the same bound as a path, the longest thing such a flag names. */
+export const EXTENSION_BUILD_ARGUMENT_LIMIT_CHARS = 1_000
+/** The most script names a `script-missing` refusal of a `project-build` run lists from package.json. */
+export const EXTENSION_BUILD_SCRIPT_NAMES_LIMIT = 30
 
-/** The longest a `node-script` run lets the library build and pack take together before their process tree is ended (API 1.33). */
-export const LIBRARY_BUILD_TIMEOUT_MS = 180_000
+/** The longest a build of the project's own that Codebook runs (a library with its pack, a browser extension) may take in all. It keeps a build that never ends from holding the run; its processes are ended and the refusal says how long it ran. Twenty minutes, because the first build of a large repository with cold caches takes many, and a build that hangs is ended long before by {@link PROJECT_BUILD_SILENCE_TIMEOUT_MS}. */
+export const PROJECT_BUILD_TIMEOUT_MS = 1_200_000
+
+/** The longest such a build may write nothing before it counts as hanging and is ended; the refusal says that it was silent. Five minutes, because a bundler or a type check of a large project works for minutes without a line. */
+export const PROJECT_BUILD_SILENCE_TIMEOUT_MS = 300_000
 
 /** The `details.reason` values of `LIBRARY_BUILD_UNSUPPORTED` that a `node-script` library run raises: the library route refused before any process started. */
 export const NODE_SCRIPT_LIBRARY_UNSUPPORTED_REASONS = [
@@ -485,20 +507,17 @@ export const WXT_CONFIG_FILE_NAMES = [
   'wxt.config.mjs',
 ] as const
 
-/** How many levels below the repository root `codebook_status` looks for a WXT project folder. */
-export const WXT_PROJECT_DEPTH_LIMIT = 2
-
-/** The most WXT project folders `codebook_status` lists under the `chrome-extension` profile. */
-export const WXT_PROJECT_LIMIT = 10
-
-/** The one WXT `major.minor` the `wxt-build` adapter builds (release versions only); widening needs a native run on that version. */
-export const WXT_SUPPORTED_MAJOR_MINOR = '0.21'
-
 /** Legacy single Expo SDK major kept for older readers of `details.supportedMajor`; authoritative multi-major list is {@link EXPO_WEB_SUPPORTED_MAJORS}. */
 export const EXPO_WEB_SUPPORTED_MAJOR = 57
 
-/** The Expo SDK majors the `expo-web-dev` adapter supports, judged from the installed `expo` package (SDK 57 since API 1.30; SDK 58 with Metro indexed source maps since API 1.61). */
-export const EXPO_WEB_SUPPORTED_MAJORS = [57, 58] as const
+/** The Expo SDK majors the `expo-web-dev` adapter supports, judged from the installed `expo` package: each one paused a small app at the declared line with its real values. */
+export const EXPO_WEB_SUPPORTED_MAJORS = [
+  51, 52, 53, 54, 55, 56, 57, 58, 59,
+] as const
+
+/** Why another SDK is refused, as the refusal and the help say it. SDK 50 maps a line to one two lines above it; SDK 49 gives its bundle another address than the page asks for. */
+export const EXPO_WEB_OTHER_MAJORS_REASON =
+  'up to SDK 50 the source map or the address that comes with the web bundle does not fit the code the page runs, so a stop would pause on another line or never; a newer SDK than these has not been tried with Codebook'
 
 /**
  * The selection rule for an Expo web question, shared word for word by the repository-browser help (`expoWebQuickStart`); the bundled skill paraphrases it and a test pins the key phrases.
@@ -506,7 +525,7 @@ export const EXPO_WEB_SUPPORTED_MAJORS = [57, 58] as const
  * Why it exists: a hoisted `node_modules/expo` at the root makes the root look usable although the question is about an app below it, so the chat must choose the app the question is about, never "the one that is ready". The twin of {@link REACT_SCRIPTS_APP_SELECTION_RULE}.
  */
 export const EXPO_WEB_APP_SELECTION_RULE =
-  "Choose the Expo app the question is about: the repository root only when the expo-web-dev readiness reports rootIsApp true (the root package.json declares expo), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.30 or later); a node_modules/expo at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
+  "Choose the Expo app the question is about: the repository root only when the expo-web-dev readiness reports rootIsApp true (the root package.json declares expo), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.30 or later); a node_modules/expo at the root alone (a hoisted install) never makes the root the choice. When the app the question names is not listed (the list ends at a limit and a depth), declare packageRoot from the repository's files; the start checks it."
 
 /** The MCP API that first pauses a stop in a Pages API route (Cycle 0088): the help, the migration table and the bundled skill name it as the minimum. */
 export const API_ROUTE_MINIMUM_API = '1.29'
@@ -530,7 +549,7 @@ export const VITE_LIBRARY_STOP_MINIMUM_API = '1.21'
  * Why it exists: a hoisted `node_modules/vite` or `node_modules/vite-plus` at the root makes the root look usable although the question is about an app below it, so the chat must choose the app the question is about, never "the one that is ready".
  */
 export const VITE_APP_SELECTION_RULE =
-  "Choose the Vite app the question is about: the repository root only when the vite-dev readiness reports rootIsApp true (the root package.json declares vite and holds an index.html or an accepted dev script, or declares vite-plus and holds both an index.html and a Vite/vp dev script), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.20 or later); a node_modules/vite or node_modules/vite-plus at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it. " +
+  "Choose the Vite app the question is about: the repository root only when the vite-dev readiness reports rootIsApp true (the root package.json declares vite and holds an index.html or an accepted dev script, or declares vite-plus and holds both an index.html and a Vite/vp dev script), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.20 or later); a node_modules/vite or node_modules/vite-plus at the root alone (a hoisted install) never makes the root the choice. When the app the question names is not listed (the list ends at a limit and a depth), declare packageRoot from the repository's files; the start checks it. " +
   DEV_SERVER_READY_EXCEPTION
 
 /** The API that first serves the `node-script` profile (skill 1.0.75). */
@@ -547,9 +566,6 @@ export const REACT_SCRIPTS_MINIMUM_API = '1.25'
 /** The API that first accepts `library.packageRoot` in a nested version 3 `react-scripts-dev` configuration. */
 export const REACT_SCRIPTS_LIBRARY_MINIMUM_API = '1.35'
 
-/** The first API version whose `react-scripts-dev` adapter runs a react-scripts 4 app; an older Codebook refuses it as `react-scripts-version`, so a client tells the learner to update Codebook. */
-export const REACT_SCRIPTS_FOUR_MINIMUM_API = '1.41'
-
 /** The API that first accepts the `static-page` adapter in a version 3 configuration (skill 1.0.85), with or without `library`. */
 export const STATIC_PAGE_MINIMUM_API = '1.42'
 
@@ -562,7 +578,7 @@ export const NEXT_LIBRARY_MINIMUM_API = '1.36'
  * Why it exists: a hoisted `node_modules/react-scripts` at the root makes the root look usable although the question is about an app below it, so the chat must choose the app the question is about, never "the one that is ready". The twin of {@link VITE_APP_SELECTION_RULE}.
  */
 export const REACT_SCRIPTS_APP_SELECTION_RULE =
-  "Choose the react-scripts app the question is about: the repository root only when the react-scripts-dev readiness reports rootIsApp true (the root package.json declares react-scripts), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.25 or later); a node_modules/react-scripts at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it. " +
+  "Choose the react-scripts app the question is about: the repository root only when the react-scripts-dev readiness reports rootIsApp true (the root package.json declares react-scripts), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.25 or later); a node_modules/react-scripts at the root alone (a hoisted install) never makes the root the choice. When the app the question names is not listed (the list ends at a limit and a depth), declare packageRoot from the repository's files; the start checks it. " +
   DEV_SERVER_READY_EXCEPTION
 
 /**
@@ -579,25 +595,32 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  * Why it exists: a hoisted `node_modules/next` at the root makes the root look usable although the question is about an app below it, so the chat must choose the app the question is about, never "the one that is ready".
  */
 export const NEXT_APP_SELECTION_RULE =
-  "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
+  "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When the app the question names is not listed (the list ends at a limit and a depth), declare packageRoot from the repository's files; the start checks it."
 export const EXTENSION_VERSION = '0.2.203'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
+/** The most of a `next dev` lock that is read for its server's process: Next writes about 110 bytes of JSON. */
+export const NEXT_LOCK_LIMIT_BYTES = 4_096
+/** The Node option that makes `localhost` resolve to IPv4 first, so that a development server told to listen on `localhost` listens on 127.0.0.1, the address of the owned origin. Without it the listener is `[::1]` and 127.0.0.1 does not answer (measured with Metro of Expo 57 and with Next 16 on Node 24). */
+export const IPV4_FIRST_NODE_OPTION = '--dns-result-order=ipv4first'
 export const DYNAMIC_PORT = 0
 export const TOKEN_BYTES = 32
 export const PRIVATE_DIRECTORY_MODE = 0o700
 export const PRIVATE_FILE_MODE = 0o600
 /**
- * The text of Codebook's baseline switch for a Next launch, the module {@link BASELINE_TIER_OFF_IMPORT_URL} holds. It turns V8's baseline compiler off ({@link V8_BASELINE_TIER_OFF_FLAG}), then, only in a process whose inspector is open, erases its own `--import` from `process.env.NODE_OPTIONS` and from `process.execArgv`: every form Node reads (`--import=<url>`, `--import <url>`, the URL quoted or not) whose URL is exactly its own (`import.meta.url`); `NODE_OPTIONS` left with nothing else is removed.
- * Why only there: Codebook starts Next's CLI with the switch and `next dev --inspect`, so the CLI has no inspector and writes the switch into the `NODE_OPTIONS` of the server it forks, where the inspector opens. The CLI keeps the switch for every server it forks, a restart included; the server erases it before Next or the application reads `NODE_OPTIONS`, so no program the server starts inherits it. A CommonJS program that inherited it would start through Node's asynchronous ESM start, where a promise callback runs before a top-level `process.nextTick` (Cycle 0168, Issue 423, decision D10).
+ * The text of the module a debugged Next launch imports first ({@link NEXT_DEBUG_IMPORT_URL}). In every process that loads it, it turns V8's baseline compiler off ({@link V8_BASELINE_TIER_OFF_FLAG}). In the main thread of Next's server process, told by its entry script (`next/dist/server/lib/start-server`), it opens the inspector on a free loopback port, then erases its own `--import` from `process.env.NODE_OPTIONS` and from `process.execArgv`: every form Node reads (`--import=<url>`, `--import <url>`, the URL quoted or not) whose URL is exactly its own (`import.meta.url`); `NODE_OPTIONS` left with nothing else is removed.
+ * Why the module opens the inspector: `next dev` has an `--inspect` option since 16.1 only, and passing Node's own `--inspect` to the CLI makes it choose the server's port as its own plus one, which can be taken. Every version forks the server with the CLI's Node options, so the module reaches the server in each of them.
+ * Why only there: the CLI passes the module on to every server it forks, a restart included; the server erases it before Next or the application reads `NODE_OPTIONS`, so no program the server starts inherits it. A CommonJS program that inherited it would start through Node's asynchronous ESM start, where a promise callback runs before a top-level `process.nextTick`.
  * The URL is escaped character by character into the pattern: in a pattern without the `u` flag, a backslash before any character other than a letter or digit stands for that character.
  */
-const BASELINE_TIER_OFF_MODULE = [
+const NEXT_DEBUG_MODULE = [
   'import{setFlagsFromString}from"node:v8";',
-  'import{url}from"node:inspector";',
+  'import{open,url}from"node:inspector";',
+  'import{isMainThread}from"node:worker_threads";',
   `setFlagsFromString(${JSON.stringify(V8_BASELINE_TIER_OFF_FLAG)});`,
-  'if(url()!==undefined){',
+  String.raw`if(isMainThread&&/[\\/]next[\\/]dist[\\/]server[\\/]lib[\\/]start-server(\.js)?$/.test(process.argv[1]??"")){`,
+  `if(url()===undefined)open(0,${JSON.stringify(LOOPBACK_ADDRESS)});`,
   'const own=import.meta.url;',
   String.raw`const ownOption=new RegExp("(?<=^|\\s)--import(?:=|\\s+)(\"?)"+own.replace(/\W/g,"\\$&")+"\\1(?:\\s+|$)","g");`,
   'const options=process.env.NODE_OPTIONS;',
@@ -614,13 +637,13 @@ const BASELINE_TIER_OFF_MODULE = [
   '}',
 ].join('')
 /**
- * The module a debugged Next launch imports first (`node --import <this> …`, {@link nextLaunchArguments}): Codebook's baseline switch ({@link BASELINE_TIER_OFF_MODULE}), which turns V8's baseline compiler off before any application code runs ({@link V8_BASELINE_TIER_OFF_FLAG}) and leaves the server's `NODE_OPTIONS`, so the programs the server starts do not inherit it. A node or tsx launch requires the same switch as a file instead ({@link BASELINE_TIER_OFF_PRELOAD}), because an `--import` would move a plain CommonJS entry onto Node's asynchronous ESM start.
- * Why a `data:` URL: it needs no file, so nothing is written and no private path enters the journal or `NODE_OPTIONS`. Why `--import` and not `--require`: Next joins repeated `--require` options into one path for its forked server, so a second one beside a library or identity preload would stop the server from starting, while `--import` beside one `--require` is kept (both observed on next 16.1.4).
+ * The module a debugged Next launch imports first (`node --import <this> …`, {@link nextLaunchArguments}): {@link NEXT_DEBUG_MODULE}, which opens the server's inspector and turns V8's baseline compiler off before any application code runs, so a stop inside a callback pauses. A launch nobody debugs has none. A node or tsx launch requires its switch as a file instead ({@link BASELINE_TIER_OFF_PRELOAD}), because an `--import` would move a plain CommonJS entry onto Node's asynchronous ESM start.
+ * Why a `data:` URL: it needs no file, so nothing is written and no private path enters the journal or `NODE_OPTIONS`. Why `--import` and not `--require`: Next joins repeated `--require` options into one path for its forked server, so a second one beside a library or identity preload would stop the server from starting, while `--import` beside one `--require` is kept.
  * Why every character of the module is percent-encoded, `!`, `'`, `(`, `)` and `*` included, which `encodeURIComponent` leaves: Next hands the option to its forked server in `NODE_OPTIONS`, and a learner's tool may join `process.execArgv` into one shell line. After `data:text/javascript,` the URL then holds only letters, digits, `%`, `-`, `_`, `.` and `~`: no space, quote, parenthesis, semicolon or other character a shell reads. A `;base64` URL would not do, because its `;` ends a shell command.
  * Every run's Node is 24 or later ({@link MIN_NODE_MAJOR_VERSION}), where `--import` takes a `data:` URL.
  */
-export const BASELINE_TIER_OFF_IMPORT_URL = `data:text/javascript,${encodeURIComponent(
-  BASELINE_TIER_OFF_MODULE,
+export const NEXT_DEBUG_IMPORT_URL = `data:text/javascript,${encodeURIComponent(
+  NEXT_DEBUG_MODULE,
 ).replace(
   /[!'()*]/g,
   // The five characters `encodeURIComponent` keeps are written as `%XX` too.
@@ -837,13 +860,23 @@ export const MAX_RUNS = 16
 export const KEY_LENGTH_LIMIT = 128
 export const REFERENCE_LENGTH_LIMIT = 1_024
 export const MAX_EXPLANATION_CHARS = 8_192
+/** Stands on every field whose text the learner reads later: a chat that answers in the learner's language often still writes what it saves in English. */
+export const LEARNER_LANGUAGE_NOTE =
+  'Read by the learner: write it in the language they write to you in.'
+/** Stands on every field that holds the learner's question. */
+export const LEARNER_QUESTION_NOTE =
+  "The learner's question in their own words and language, not translated."
+/**
+ * Bounds of a learning summary. How many participants and steps it has is the path's own number: `bytes` ends them, and the diagram scrolls.
+ * - `participantLabelChars`: a name with its namespace; the diagram wraps it.
+ * - `stepLabelChars`: a label with its condition; the diagram wraps it over its arrow. More would push the next arrow several screens down, and `explanation` holds it.
+ * - `bytes`: what one saved study may add to its file and to each message of the Study pane. A summary over it is refused with that reason.
+ */
 export const LEARNING_SUMMARY_LIMITS = {
   identifierChars: 48,
   titleChars: 160,
-  participantLabelChars: 80,
-  participants: 8,
-  stepLabelChars: 240,
-  steps: 64,
+  participantLabelChars: 200,
+  stepLabelChars: 2_000,
   bytes: 128 * 1024,
 }
 export const MAX_EXPLANATIONS = 32
@@ -1728,20 +1761,16 @@ export const PLAYBACK_PAGE_STEP_MS = 10_000
 export const REPLAY_VIEWPORT_RECEIPT_LIMIT = 12
 export const REPOSITORY_GIT_TIMEOUT_MS = 5_000
 
-/** How many `package.json` manifests the status discovery of Next apps below the repository root reads at most; more are not read and make the list truncated (`manifest-cap`). */
-export const NEXT_PACKAGE_DISCOVERY_MANIFEST_LIMIT = 500
+/** How many `package.json` files the search for apps reads at most, those nearest to the root first. It keeps a `codebook_status` short: past it the list says `manifest-cap` with the way to name an app by its folder. 10,000 small files take about two seconds on a busy laptop, inside the five of the search ({@link REPOSITORY_GIT_TIMEOUT_MS}), and only collections of thousands of separate packages hold more. */
+export const NEXT_PACKAGE_DISCOVERY_MANIFEST_LIMIT = 10_000
 /** How many bytes of one `package.json` the discovery reads; a larger manifest is skipped. */
 export const NEXT_PACKAGE_DISCOVERY_MANIFEST_BYTES = 256 * 1024
-/** How many Next apps below the repository root `codebook_status` lists at most; more make the list truncated (`limit`). */
+/** How many apps of one kind (Next, Vite, react-scripts, Expo, WXT, plain pages) `codebook_status` lists at most, those nearest to the root first. It keeps the answer small enough for a chat to read whole; past it the list says `limit` with the way to name an app by its folder. */
 export const NEXT_PACKAGE_DISCOVERY_APP_LIMIT = 50
-/** The deepest folder (in path segments) the discovery reads a manifest of: `examples/react/nextjs` is 3. */
-export const NEXT_PACKAGE_DISCOVERY_MAX_DEPTH = 4
-/** The longest path (in characters) the discovery lists; a longer one is skipped. */
-export const NEXT_PACKAGE_DISCOVERY_MAX_PATH_CHARS = 256
 /** How many manifests the discovery works on at once. */
 export const NEXT_PACKAGE_DISCOVERY_CONCURRENCY = 8
-/** The output cap of the discovery's `git ls-files`; an overflow ends the discovery as `git-failed`. */
-export const NEXT_PACKAGE_DISCOVERY_GIT_BYTES = 8 * 1024 * 1024
+/** The output cap of one `git ls-files` of a search by file name; an overflow ends the search as `git-failed`. It bounds the extension host's memory: 32 MiB holds the paths of about 400,000 files, which only the HTML of generated documentation comes near. */
+export const NEXT_PACKAGE_DISCOVERY_GIT_BYTES = 32 * 1024 * 1024
 /** The `maxBuffer` of the one `git rev-parse --show-toplevel` that decides where the opened folder lies (a path, far below this). */
 export const REPOSITORY_GIT_TOPLEVEL_BYTES = 65_536
 /** How long a refusal waits for the discovered `packageRoot` suggestions. */
@@ -1751,14 +1780,19 @@ export const NEXT_PACKAGE_SUGGESTION_LIMIT = 5
 
 /** The bound of the repository revision read a server history's header carries: a slow Git costs the header its revision (read as unknown), never the history. */
 export const REPOSITORY_REVISION_BOUND_MS = 500
-/** The `maxBuffer` of source discovery's Git commands: 32 MiB holds the NUL-separated `ls-files -z` listing of {@link REPOSITORY_MAX_TRACKED_FILES} entries even when each ASCII path is near {@link REPOSITORY_PATH_LIMIT_CHARS} characters, so the entry cap refuses an oversized repository of typical names; a listing of longer or multi-byte names overflows the buffer first and is refused the same way (`LIMIT_EXCEEDED`). */
-export const REPOSITORY_GIT_LIMIT_BYTES = 33_554_432
+/** How long one Git command may take that lists the repository's files, for the source catalog ({@link RepositorySourceService}) and for the files added since a Wiki was made ({@link inspectDeepWikiFreshness}). It ends a wait on a disk or a network share that never answers; the chat and the Wiki's label then say that the time passed. A list of a million names takes Git about a second, so only such a disk needs longer. */
+export const REPOSITORY_LISTING_TIMEOUT_MS = 30_000
+/** The most bytes Git may answer with for one of those lists. The extension host holds the text in memory, several times over while a list of names is made from it: with 123 MB of names the process grew for a moment to about 1.2 GB. A longer list is refused whole, and the refusal names this number. It holds a million names of 130 characters. */
+export const REPOSITORY_GIT_LIMIT_BYTES = 134_217_728
 
-/** The most tracked entries source discovery lists; a repository above it is refused whole, never returned partially. Names live in memory only (no per-file stat), so the bound guards memory, not I/O; real projects such as TanStack Query track 5,173. */
-export const REPOSITORY_MAX_TRACKED_FILES = 50_000
+/** The most tracked files that a source list takes apart into names. It protects the same memory and the chat's wait: a list of a million made-up files took 2.5 seconds, one of 250,000 took one. A repository above it is refused whole, never listed in part, and the refusal names this number; a file is still read by its path. The largest public repositories track some hundred thousand files. */
+export const REPOSITORY_MAX_TRACKED_FILES = 1_000_000
 export const REPOSITORY_SOURCE_PAGE_SIZE = 100
 export const REPOSITORY_PATH_LIMIT_CHARS = 512
-export const REPOSITORY_SOURCE_LIMIT_BYTES = 262_144
+/** The most bytes of one cited source, in every language. Its whole text is held in the memory of the extension host, copied into every revision of an article that cites it and into every saved replay; a larger file is refused with this number. Few files that people write are larger. */
+export const REPOSITORY_SOURCE_LIMIT_BYTES = 1_048_576
+/** The most bytes of a source that one answer gives without a range. A chat that gets more at once loses what it read before; for a longer file the answer says to ask for lines ({@link sourceRangeOf}). */
+export const SOURCE_WHOLE_ANSWER_LIMIT_BYTES = 262_144
 /** The most lines one `codebook_source` answer gives of a range. */
 export const SOURCE_RANGE_MAX_LINES = 2_000
 /** Said where an agent reads source text before it cites lines or declares a stop (the description of `codebook_source`, the source-only help and the repository-browser help), so it takes each line from Codebook's numbered copy, the answer's one copy of the lines, instead of counting lines. */
@@ -1775,7 +1809,8 @@ export const OPEN_CITED_SOURCE_HELP =
   'Codebook starts its debuggers without saving a document of the learner, and a start is refused with SOURCE_CHANGED, before the application, the test, the browser or a debugger is started, while a cited source is open in the editor with text that differs from the text the article cites, and a run that is already going ends with it at its next stop at the latest (a document that is only marked as modified and holds the cited text refuses and ends nothing): the message names the file, so ask the learner to save it, then read the source again and publish the article again, or to revert it, and start a new run.'
 /** The most node ids a refused start names of the revision it selected, before the rest is counted ({@link describeMissingBookNode}). */
 export const MISSING_BOOK_NODE_IDS_NAMED_LIMIT = 5
-export const REPOSITORY_SOURCE_EXTENSIONS = [
+/** The files a debugger of Codebook can pause in, by extension; an article cites every other text file too. A file without an extension can be a Bash script, so the run's own check judges it ({@link assertPausableStops}). `.html` holds the inline scripts of a plain page. */
+export const PAUSABLE_SOURCE_EXTENSIONS: readonly string[] = [
   '.ts',
   '.tsx',
   '.mts',
@@ -1784,18 +1819,17 @@ export const REPOSITORY_SOURCE_EXTENSIONS = [
   '.jsx',
   '.mjs',
   '.cjs',
-  '.md',
-  '.mdx',
-  '.css',
+  '.svelte',
+  '.vue',
+  '.astro',
   '.html',
-  '.json',
-  '.jsonc',
   '.rs',
   '.swift',
   '.php',
-  '.toml',
-] as const
-/** The extensions of the code a Wiki explains: the same list as `CODE_FILE_EXTENSIONS` of the bundled renderer (`skills/codebook/render-wiki.mjs`), which runs without this extension; a test compares both. */
+  '.sh',
+  '.bash',
+]
+/** Extensions that are known to be code. A new file with one of them is source of every Wiki, also of one that indexes no file of its kind yet, such as the first Swift file of a project; every other kind is source where the Wiki indexes it ({@link wikiSourceExtensionsOf}). The same list as `CODE_FILE_EXTENSIONS` of the bundled renderer (`skills/codebook/render-wiki.mjs`), which runs without this extension; a test compares both. */
 export const WIKI_CODE_EXTENSIONS = [
   '.ts',
   '.tsx',
@@ -1827,7 +1861,7 @@ export const WIKI_CODE_EXTENSIONS = [
   '.sh',
 ] as const
 export const WIKI_QUESTION_LIMIT_CHARS = 2_000
-/** The largest source a Wiki question reads: a long script such as a 630 KB command line tool is source a reader asks about. */
+/** The largest source a Wiki question reads, the same bound as {@link REPOSITORY_SOURCE_LIMIT_BYTES}. */
 export const WIKI_SOURCE_LIMIT_BYTES = 1_048_576
 /** The bytes read of a file without an extension to see whether its first line marks a script; a `#!` line is far shorter. */
 export const WIKI_FIRST_LINE_LIMIT_BYTES = 256
@@ -1836,12 +1870,8 @@ export const WIKI_CONTEXT_LINE_MAX_CHARS = 1_000
 /** The shortest cut of a line that excerpts too large for the prompt come down to, by halves. */
 export const WIKI_CONTEXT_LINE_MIN_CHARS = 62
 export const WIKI_SOURCE_MATCH_LIMIT = 6
-/** The most citation entries (repeats included) a Wiki model reply may carry before it is refused as unbounded; an answer may cite several lines of each of {@link WIKI_SOURCE_MATCH_LIMIT} excerpts. */
-export const WIKI_CITATION_LIMIT = 40
-/** Number of citations the Wiki prompt asks the model to aim for (the lines that support the answer most directly). */
-export const WIKI_PROMPT_CITATION_TARGET = 12
 export const WIKI_ROUTE_CANDIDATE_LIMIT_BYTES = 98_304
-/** The most UTF-8 bytes of the `Declared in long sources: {…}` line of a Wiki route request, so the names each long source declares (Cycle 0125 F3b, Issue #320) stay inside {@link WIKI_CURSOR_PROMPT_LIMIT_BYTES} beside the page list of {@link WIKI_ROUTE_CANDIDATE_LIMIT_BYTES} and the question. */
+/** The most UTF-8 bytes of the `Declared names: {…}` line of the request that chooses the files of a Wiki question: an eighth of the largest request ({@link WIKI_CURSOR_PROMPT_LIMIT_BYTES}), beside the list of {@link WIKI_ROUTE_CANDIDATE_LIMIT_BYTES} and the question. Sources whose names have no room are offered by their path alone. */
 export const WIKI_ROUTE_DECLARED_NAMES_LIMIT_BYTES = 16_384
 /** The UTF-8 bytes kept free for the instructions of a Wiki route request beside its lists and questions. */
 export const WIKI_ROUTE_INSTRUCTIONS_LIMIT_BYTES = 2_048
@@ -1861,39 +1891,19 @@ export const WIKI_PAGE_GUIDE_SCAN_CHARS = 4_096
 export const WIKI_PAGE_GUIDE_LINK_QUERY_CHARS = 2_048
 /** The sources each page offers in a Wiki route request at first; the number doubles while every page still fits {@link WIKI_ROUTE_CANDIDATE_LIMIT_BYTES}. */
 export const WIKI_PAGE_ROUTE_FIRST_SOURCES = 4
-export const WIKI_CONTEXT_LINE_LIMIT = 80
-/** The most UTF-8 bytes of the lines a Wiki question brings of its chosen files once each has its first {@link WIKI_CONTEXT_LINE_LIMIT} lines: six files of some hundred lines are then read whole. */
+/** The most UTF-8 bytes of the lines a Wiki question brings of its chosen files at first: half of what one request takes ({@link WIKI_CURSOR_PROMPT_LIMIT_BYTES}), so the definitions and the files the model asks for next have room. A file that does not fit is sent in part, and the page says how many of its lines were read. */
 export const WIKI_WIDER_EXCERPTS_LIMIT_BYTES = 65_536
 /** The same once the model asked to read more, below {@link WIKI_EXCERPTS_LIMIT_BYTES} with room for definitions. */
 export const WIKI_WANTED_EXCERPTS_LIMIT_BYTES = 98_304
-/** The most lines a Wiki question brings of a file that does not fit whole. */
-export const WIKI_CONTEXT_WIDER_LINE_LIMIT = 320
-/** The most lines one code unit (a declaration with its brace block, and the comment above it when that fits) may bring into a Wiki question's excerpt of a long file: half of {@link WIKI_CONTEXT_LINE_LIMIT}, so one unit never fills an excerpt. Cycle 0122 (F3): a matching doc comment reached the model without the function it documents, and the answer called that function's behavior unknown. */
-export const WIKI_CONTEXT_UNIT_LINE_LIMIT = 40
-/** The fewest lines of a function too long for a whole unit that a Wiki question's excerpt takes as its head (the declaration line and the lines after it, up to {@link WIKI_CONTEXT_UNIT_LINE_LIMIT}); a head that cannot get this many lines in the budget left is not taken, and the anchor line stays alone. Cycle 0123 (F3, Issue #316): P06's 44-line `pasteItem` fell back to scattered lines, and the answer called what a paste creates undeterminable. */
-export const WIKI_CONTEXT_HEAD_MIN_LINES = 10
-/** The best-ranked matching lines of a long file that always keep their places in a Wiki question's excerpt, whatever code units the lines ranked before them bring: two 40-line units would otherwise fill the excerpt and drop the third-best match (Cycle 0122 review round). */
-export const WIKI_CONTEXT_KEPT_ANCHOR_COUNT = 3
-/** The lines a long function's window in a Wiki question's excerpt starts before the first anchor of its densest span, so the statement that leads into that anchor comes along. Cycle 0124 (F3, Issue #318): the anchors inside P06's `pasteItem` stayed single lines, and the answer called what a paste creates unknown. */
-export const WIKI_CONTEXT_WINDOW_LEAD_LINES = 2
-/** The lines a long function's window past its head in a Wiki question's excerpt runs after the last anchor in its span, so the statement that anchor begins comes along; the lines after it hold no identifier the route reply named. Cycle 0124 `/ship` native check: windows ran on to their 39th line or their function's closing line, and the places they took cut P06's `pasteItem` head inside its create branch. */
-export const WIKI_CONTEXT_WINDOW_TRAIL_LINES = 4
-/** The fewest route-identifier anchors a long function must hold for its window to enter a Wiki question's excerpt before single lines; a function holding one anchor keeps that line alone. Cycle 0124 (F3, Issue #318). */
-export const WIKI_CONTEXT_CLUSTER_MIN_ANCHORS = 2
-/** How many route identifiers a route-named long function that holds no other one counts when it competes with the long functions holding route identifiers for a Wiki question's excerpt: its own name. The functions holding more different identifiers bring their windows first; its head comes before those holding as many or fewer. Cycle 0124 `/ship` pass 2: a route naming only the answering function lost its whole body when its head waited until after every caller's window. */
-export const WIKI_CONTEXT_NAMED_HEAD_IDENTIFIER_COUNT = 1
-/** The most names of the quoted code whose definitions a Wiki question looks for, those nearest to the question first. */
+/** The part of the room left, as a divisor, that the block of code around one matching line may take of a file that does not fit whole. The outermost block is often the whole file; with a quarter each, the best match gets the most and some ten others still get a block. */
+export const WIKI_BLOCK_ROOM_SHARE = 4
+/** The most names of the quoted code whose definitions a Wiki question looks for, those nearest to the question first. It bounds time: each name is looked for in every source of the Wiki, and the editor's extensions wait meanwhile. A name behind it is not looked for; the model can ask for it. */
 export const WIKI_QUOTED_NAME_LIMIT = 48
-/** The most definitions a Wiki question brings on top of the lines chosen for it. */
-export const WIKI_DEFINITION_LIMIT = 12
-/** The most lines the definition of a value brings: its declaration and the comment above it. */
-export const WIKI_DEFINITION_VALUE_LINE_LIMIT = 6
-/** The most functions, methods and classes a Wiki question brings whole as definitions, each up to {@link WIKI_CONTEXT_UNIT_LINE_LIMIT} lines. */
-export const WIKI_DEFINITION_UNIT_LIMIT = 2
-/** The most files a Wiki question quotes for a definition alone, beside the {@link WIKI_SOURCE_MATCH_LIMIT} chosen ones. */
-export const WIKI_DEFINITION_FILE_LIMIT = 3
+/** The most UTF-8 bytes of the definitions a Wiki question brings on top of the lines chosen for it: an eighth of the largest request ({@link WIKI_CURSOR_PROMPT_LIMIT_BYTES}), and an eighth of a smaller one, so what the question asks about keeps its room. A definition that does not fit is named to the model and on the page as not read. */
+export const WIKI_DEFINITIONS_LIMIT_BYTES = 16_384
 /** The most names one sentence under a Wiki answer lists before it counts the rest. */
 export const WIKI_READING_NOTE_NAME_LIMIT = 5
+/** The most characters of an answer a Wiki question shows. It ends a model that does not stop, and keeps the 20 turns of a conversation within {@link WIKI_CONVERSATION_LIMIT_BYTES}; some 2,000 words are more than an answer needs. The learner sees a longer one up to here, with a sentence that says it was cut ({@link cutWikiAnswer}). */
 export const WIKI_ANSWER_LIMIT_CHARS = 12_000
 /** The most files, places and names a Wiki question's model may ask to read before it answers; it may ask once. */
 export const WIKI_WANTED_READING_LIMIT = 4
@@ -1903,21 +1913,15 @@ export const WIKI_WANTED_PLACE_LINE_LIMIT = 200
 export const WIKI_WANTED_WORD_FILE_LIMIT = 2
 /** How often in one question a model may ask to read more: a second look is for what the first one showed to be elsewhere. */
 export const WIKI_WANTED_READING_ROUNDS = 2
-/** The most words of a Wiki question that are listed with the files holding them, the files listed for each, and the shortest word. */
+/** The most words of a Wiki question that are listed with the files holding them, the rarest first, the files listed for each, and the shortest word. */
 export const WIKI_RARE_WORD_LIMIT = 8
 export const WIKI_RARE_WORD_FILE_LIMIT = 4
 export const WIKI_RARE_WORD_MIN_CHARS = 3
-/** The largest share of the code files that may hold a word which still says where to look. */
-export const WIKI_RARE_WORD_SHARE = 0.06
-/** How long a Wiki question may have run when its model is still offered to read more: a slow model (Cursor's took 148 s for one request) would else pass {@link WIKI_TURN_LIMIT_MS}. */
-export const WIKI_READING_OFFER_LIMIT_MS = 120_000
 /** The smallest request, in UTF-8 bytes, in which a Wiki question's model may ask to read more; a model that takes less has no room for it. */
 export const WIKI_READING_PROMPT_MIN_BYTES = 32_768
 /** The most UTF-8 bytes of the list of files a Wiki question's model may ask to read. */
 export const WIKI_READABLE_PATHS_LIMIT_BYTES = 8_192
-/** The words a Wiki answer aims for; a reader leaves a longer one unread. */
-export const WIKI_ANSWER_TARGET_WORDS = 120
-/** How long one Cursor Agent request of a Wiki question may run. Cycle 0119 measured a route request of 98,611 bytes taking 148.5 s on TanStack/query's Wiki with Grok 4.6 High, so the bound is twice that. */
+/** How long one Cursor Agent request of a Wiki question may run. It ends an agent that hangs, which writes nothing the page could show; the learner reads that Cursor Agent timed out and may ask again. The largest request has a fixed size ({@link WIKI_CURSOR_PROMPT_LIMIT_BYTES}), and a slow model was measured to need two and a half minutes for one near it: twice that. */
 export const WIKI_CURSOR_REQUEST_TIMEOUT_MS = 300_000
 /**
  * The Cursor CLI permissions file a Wiki question's temporary workspace holds (`.cursor/cli.json`): every read, write, shell, fetch and MCP tool is denied, so the question agent answers only from the excerpt Codebook sends.
@@ -1955,18 +1959,10 @@ export const WIKI_CURSOR_QUESTION_ENVIRONMENT = {
   GROK_CURSOR_SKILLS_ENABLED: 'false',
   GROK_CLAUDE_SKILLS_ENABLED: 'false',
 } as const
-/** How many tokens the search for secret values may walk in all, per token of a source. Each name is judged by itself, so a value inside a value is walked again; ordinary code needs fewer than three. A source built to need more is hidden from there on. */
-export const WIKI_SECRET_WALK_TOKENS_PER_TOKEN = 16
-/** The fewest characters of a hidden part of a source, or of one hidden word, that the words of a Wiki figure must not repeat: shorter ones, such as the 5 of a line that names a token, stand in any sentence by chance. */
+/** The fewest characters of a hidden part of a source, or of one hidden word, that the words of a Wiki figure must not repeat: shorter ones, such as `abc1`, stand in any sentence by chance. */
 export const WIKI_HIDDEN_VALUE_MIN_CHARS = 6
 /** The fewest characters of a hidden value that is looked for in the other lines, files and versions of a page's figures: fewer stand in any line. */
 export const WIKI_HIDDEN_CODE_VALUE_MIN_CHARS = 3
-/** The fewest plain words that make a comment of code or a text in quotes a sentence, whose words a Wiki figure may say: `Token expired`. */
-export const WIKI_SENTENCE_MIN_WORDS = 2
-/** The same for a line of a document and a comment of settings or a script, where two words can be a name and its value: `# password example`. */
-export const WIKI_SETTINGS_SENTENCE_MIN_WORDS = 3
-export const WIKI_CURSOR_UPDATE_TIMEOUT_MS = 900_000
-export const WIKI_CURSOR_UPDATE_OUTPUT_LIMIT_BYTES = 1_048_576
 export const WIKI_CURSOR_TERMINATION_GRACE_MS = 5_000
 /** How long a Cursor Wiki update's agent gets to stop by itself when the editor window closes, before its process group is killed; well below the few seconds the extension host itself has left. */
 export const WIKI_CURSOR_SHUTDOWN_GRACE_MS = 2_000
@@ -1998,14 +1994,20 @@ export const WIKI_FIGURE_SCRIPT_HASHES: readonly string[] = [
   'GGDgTJ/JBLbBX0GV8Cg8pUlsxnB7ebrcy2xa+L96gzw=',
   // The same three since Cycle 0200.
   'bT4ApEK/4K5s53410Vw5UPbq382zMkK1zLk1g7ncxOY=',
+  // The same three, with a Decision Table of up to six conditions.
+  'uJo4tYjMNCsL2nT8JZWyhiHNvKOOL5/eVFr8u2OxbzU=',
   // The five small models: Live Figure, Reactive Document, Simulation, Small Multiples and Side-by-side Mechanism (Cycle 0208).
   'Ry1iZvPUWl6exfG3+UeeXq+6L3qSwp3CSyjBoYkAhik=',
   // The structure of a project since Cycle 0211.
   'rItHkG3Mc+dUwaNTPMoDK1ELaG10MUqoA29j633woug=',
   // Before / After Toggle, Literate Diff, Comparison Matrix and Treemap (Cycle 0211).
   'KbfQ/iMTuWKi4KiY+wvA1GIe6E8d5yV7Ab2rENEvGbc=',
+  // The same four, with a Comparison Matrix of more than ten things.
+  'kIuJn/bm7ntzNWE9mtbYPh42HwyfCTI3jlf7x6kUAZY=',
   // The seven figures that help to read code, from Linked Highlighting to Railroad Diagram (Cycle 0211).
   'm9u8HWgOLhnDzWfGM6bE+yVfj5Tl+GzEZknTXDYuNoM=',
+  // The same seven, without the bounds of texts and lines that the script never used.
+  'QfCwq4UvFc01HEXA7qfe+hetYWKOqSrY5AiOv0Rykik=',
   // Quiz, Parsons Problem, Scene Player and Scrollytelling (Cycle 0211).
   'WLfE9pxU/kou+TbiNDHzA21XQzzDxSqsI1Z5EULDHQ8=',
 ]
@@ -2201,10 +2203,14 @@ export const DELETE_CHARACTER_CODE = 0x7f
 /** What Codebook says when Stop LLM Wiki Run or a no-Wiki notice meets a run of this window that is still starting (its checks, the confirmation, the claim): nothing can be stopped yet, and its progress shows once it runs (/ship review, Cycle 0055 pt1). */
 export const WIKI_RUN_STARTING_SENTENCE =
   'Codebook is starting an LLM Wiki run in this window. Once it runs, its progress shows and Stop LLM Wiki Run stops it.'
-/** Longest a VS Code Wiki update is watched for a published manifest before it ends as timed out. */
-export const WIKI_UPDATE_WATCH_TIMEOUT_MS = 900_000
-/** Longest a Wiki generation runs in either host, the VS Code watch and the Cursor agent alike, before it ends as timed out: 55 minutes, set by Cycle 0055's E1 (the longest measured generation, 34 min 33 s in VS Code, × 1.5, rounded up to whole 5 minutes; Owner decision O9). A stopped VS Code generation's reservation lasts as long after its watch's end. */
-export const WIKI_GENERATE_TIMEOUT_MS = 3_300_000
+/** How long an LLM Wiki generation or update may write nothing before Codebook ends it: no output of Cursor's agent, and no file in the new Wiki's folder or the chat's scratch folder. It frees the Wiki for the next start when a chat died or waits for an answer nobody gives; the learner reads that nothing was written for this long, and what to do. 20 minutes, because a chat can read a large project for a long time before it writes. How long the whole run takes does not count: a large project takes longer and is no failure. The chat of a stopped watch is waited for as long. */
+export const WIKI_RUN_SILENCE_LIMIT_MS = 1_200_000
+/** The longest an LLM Wiki run goes on while it still writes: the last guard against an agent that never finishes and uses up the learner's plan. The learner reads that the run was stopped after this time. 4 hours, far above what a very large project takes. */
+export const WIKI_RUN_TOTAL_LIMIT_MS = 14_400_000
+/** The gap between two looks at an LLM Wiki run from which on the computer slept, and the agent with it: that time counts for no limit. Looks come every {@link WIKI_UPDATE_WATCH_POLL_MS}. */
+export const WIKI_RUN_SLEEP_GAP_MS = 60_000
+/** The folder of a project in which each chat that writes a Wiki gets a scratch folder from the publisher. */
+export const WIKI_SCRATCH_FOLDER = '.codebook/scratch'
 /** Longest the managed Cursor skill's verify and deploy may take while a start holds its marker: 30 seconds, after which the start ends without an agent and leaves the marker (removed, or a taken-over reservation written back) (Cycle 0056 task 13). */
 export const WIKI_SKILL_STEP_TIMEOUT_MS = 30_000
 /** The abort reason of a Cursor skill step the learner ended (Stop LLM Wiki Run) or the closing window ended; {@link describeWikiSkillStepEnd} words it. */
@@ -2272,13 +2278,9 @@ export const DEVIN_REMOVAL_QUESTION =
   "Remove the Codebook-owned Devin Desktop skill and Codebook's entry in Devin's MCP config? Every Devin Desktop window of this user shares them."
 /** The confirming button of {@link DEVIN_REMOVAL_QUESTION}. */
 export const DEVIN_REMOVAL_ACTION = 'Remove Devin setup'
-/** The longest any run of any kind and host can last ({@link longestWikiRunMs}): a VS Code generation's chat opening plus its bound. A marker file whose kind cannot be read counts this long, never the update's shorter bound. Written from the raw bounds here because the helpers that name each bound read this module; `wikiRunBoundMs.test.ts` pins it against {@link longestWikiRunMs} over every kind and host, so a changed bound that this list misses fails there. */
-export const LONGEST_WIKI_RUN_MS = Math.max(
-  WIKI_GENERATE_TIMEOUT_MS,
-  WIKI_CHAT_OPEN_TIMEOUT_MS + WIKI_GENERATE_TIMEOUT_MS,
-  WIKI_CURSOR_UPDATE_TIMEOUT_MS,
-  WIKI_CHAT_OPEN_TIMEOUT_MS + WIKI_UPDATE_WATCH_TIMEOUT_MS,
-)
+/** The longest an LLM Wiki run can last from its marker's start: the chat's opening and the run's last guard. A marker, and a marker file that cannot be read, counts this long when nothing tells whether its owner still runs. */
+export const LONGEST_WIKI_RUN_MS =
+  WIKI_CHAT_OPEN_TIMEOUT_MS + WIKI_RUN_TOTAL_LIMIT_MS
 /** The chat request a learner can paste to generate the LLM Wiki without Codebook's entry; every generate sentence that sends the learner to the chat names it. */
 export const WIKI_GENERATE_CHAT_REQUEST =
   '/codebook Generate the LLM Wiki for this project'
@@ -2637,16 +2639,6 @@ export const WIKI_PAGE_NAVIGATION_DESTINATIONS: readonly string[] = [
   'document',
   'iframe',
 ]
-export const WIKI_GIT_OUTPUT_LIMIT_BYTES = 1_048_576
-export const WIKI_GIT_TIMEOUT_MS = 3_000
-export const REPOSITORY_EXCLUDED_DIRECTORIES = [
-  'node_modules',
-  'dist',
-  'build',
-  'coverage',
-  'artifacts',
-  'vendor',
-] as const
 export const BOOK_SCHEMA_VERSION = 1
 export const BOOK_SCHEMA_VERSION_V2 = 2
 export const BOOK_STORAGE_FORMATS = [
@@ -2698,8 +2690,11 @@ export const RUST_LLDB_DEBUG_TYPE = 'codebook-lldb'
 export const RUST_LLDB_SESSION_NAME_PREFIX = 'codebook rust test '
 /** Prefix of the debug session name of a `rust-bin` run (`codebook rust bin <runId>`). */
 export const RUST_BIN_LLDB_SESSION_NAME_PREFIX = 'codebook rust bin '
-/** Maximum active running time a `rust-bin` run may spend outside pauses before ending as timed out. */
-export const RUST_BIN_RUN_TIMEOUT_MS = 60_000
+/**
+ * How long the learner's own program may run in all during one run, its pauses left out: a test, a script or a binary of any language until it ends, a test until the stop it is asked for, and Vitest while it lists its test files.
+ * It protects the machine and the next run from a program that never ends; the run then fails with a sentence that names this time. Five minutes, because a test file that first builds its data or starts a database takes minutes, and half of a run's ten ({@link REPOSITORY_RUN_TIMEOUT_MS}) stay for its pauses.
+ */
+export const PROGRAM_RUNNING_TIMEOUT_MS = 300_000
 /** Maximum number of CLI arguments a `rust-bin` declaration may pass. */
 export const RUST_BIN_MAX_ARGS = 32
 /** Maximum character length of a single CLI argument in a `rust-bin` declaration. */
@@ -2714,7 +2709,7 @@ export const RUST_BIN_CARGO_CONFIG_MAX_BYTES = 1024 * 1024
 export const RUST_HOST_TRIPLE_MAX_CHARS = 128
 /** Maximum time allowed for `cargo metadata --no-deps --format-version 1` during a `rust-test` start. */
 export const RUST_TEST_METADATA_TIMEOUT_MS = 15_000
-/** The longest a Cargo build of a Rust run may take in all; a first build of a workspace with several hundred crates takes minutes on a small machine (a `nub-cli` test needed more than three in the QA VM). */
+/** The longest a Cargo build of a Rust run may take in all; a first build of a workspace with several hundred crates takes minutes on a small machine. */
 export const RUST_BUILD_TIMEOUT_MS = 1_200_000
 /** The longest a Cargo build may say nothing, on either channel. Cargo speaks at the start and at the end of each compile step, so a silence is one long step, or a wait for another Cargo that holds the lock. It is as long as the longest whole build an earlier version allowed, so no build that ended well then ends now. */
 export const RUST_BUILD_SILENCE_TIMEOUT_MS = 300_000
@@ -2737,7 +2732,7 @@ export const RUST_MAX_FEATURES = 32
 export const RUST_FEATURE_NAME_LIMIT_CHARS = 128
 /** Maximum time allowed for `<test-binary> --list --format terse` to verify exact test existence. */
 export const RUST_TEST_LIST_TIMEOUT_MS = 10_000
-/** Maximum time allowed for the `cargo test` run whose runner records the test's environment instead of running it (0.26 s warm on `fallow-rs/fallow`); the binary is already fresh, so nothing compiles. */
+/** Maximum time allowed for the `cargo test` run whose runner records the test's environment instead of running it; the binary is already fresh, so nothing compiles. */
 export const RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS = 30_000
 /** Maximum time allowed for the probed `rustc` to compile Codebook's environment recorder (a few dozen lines, std only) before the capture's `cargo test` starts it as the test runner. */
 export const RUST_TEST_RECORDER_COMPILE_TIMEOUT_MS = 30_000
@@ -2745,8 +2740,6 @@ export const RUST_TEST_RECORDER_COMPILE_TIMEOUT_MS = 30_000
 export const RUST_TEST_ENVIRONMENT_RECORD_MAX_BYTES = 4 * 1024 * 1024
 /** Maximum time allowed for `codebook-lldb` to start and answer its initial launch handshake. */
 export const RUST_TEST_LAUNCH_TIMEOUT_MS = 15_000
-/** Maximum active running time a `rust-test` run may spend outside pauses before ending as timed out. */
-export const RUST_TEST_RUN_TIMEOUT_MS = 60_000
 /** Maximum time for an isolated Rust tool version/status probe (`cargo`, `rustc`, `lldb-dap`, `DevToolsSecurity`). */
 export const RUST_TOOLCHAIN_PROBE_TIMEOUT_MS = 5_000
 /** Maximum bytes accepted from a single Rust tool version or path probe line. */
@@ -2773,8 +2766,8 @@ export const RUST_TEST_BUILD_FAILURE_STDERR_LINES = 6
 export const RUST_TEST_LIST_MAX_LINE_BYTES = 16_384
 /** Maximum bytes of all `<exe> --list --format terse` output. */
 export const RUST_TEST_LIST_MAX_STDOUT_BYTES = 4 * 1024 * 1024
-/** Maximum candidate test names suggested in `RUST_TEST_NOT_FOUND`. */
-export const RUST_TEST_MAX_SUGGESTED_TESTS = 8
+/** The most test names, or package folders, an error suggests in place of a declared one that does not exist. It keeps the error short enough to read whole; the closest names come first. */
+export const MAX_SUGGESTED_TESTS = 8
 /** Maximum bytes of one line the environment capture's commands (the recorder's `rustc` compile and `cargo test`) may print; neither the compiler nor Codebook's recorder writes stdout, so it stays small. */
 export const RUST_TEST_ENVIRONMENT_CAPTURE_MAX_LINE_BYTES = 65_536
 /** Maximum bytes the environment capture's commands (the recorder's `rustc` compile and `cargo test`) may print in all; neither the compiler nor Codebook's recorder writes stdout, so it stays small. */
@@ -2799,6 +2792,10 @@ export const RUST_LLDB_STACK_TRACE_LEVELS = 5
 export const RUST_LLDB_INSPECTION_TIMEOUT_MS = 20_000
 /** How many levels deep the toolchain's Rust formatters nest one struct's summary once Codebook bounds them ({@link rustSummaryBoundCommand}); below it a field reads `…`. Measured at a stop whose local owned a parsed program: no answer in 5 minutes without a bound, 3.9 s for the whole Locals list with this one. */
 export const RUST_SUMMARY_NESTING_LIMIT = 3
+/** The most bytes the toolchain's Rust formatters read for one text ({@link rustSummaryBoundCommand}); a longer one ends in `…`. A variable without a value yet can claim billions. */
+export const RUST_SUMMARY_TEXT_LIMIT = 65_536
+/** The most elements they read one by one for the text of an `OsString` or a path: longer than any path a system takes. */
+export const RUST_SUMMARY_LIST_LIMIT = 4_096
 /** Maximum captured stdout/stderr bytes buffered in memory for the libtest verdict of a `rust-test` run; the output tail rolls on past it. */
 export const RUST_TEST_VERDICT_OUTPUT_MAX_BYTES = 256 * 1024
 /** How long a failed `rust-test` run waits for its output terminal to close before it reports the failure's cleanup. */
@@ -2812,6 +2809,8 @@ export const RUST_TOOLCHAIN_STATUS_WAIT_MS = 2_000
 
 /** How long Codebook waits for `lldb-dap` to acknowledge the `continue` that resumes a `rust-test` pause; past it the test's state is unknown and the run fails (`pause-failed`) instead of leaving `codebook_continue` waiting. */
 export const RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS = 10_000
+/** The same wait while `lldb-dap` still works on a read of the stop that ran out of time: it takes one request after the other, so the `continue` waits behind that read, and the run is not over because of it. */
+export const LLDB_BUSY_CONTINUE_ACK_TIMEOUT_MS = 60_000
 
 /** The folder of rust-test histories beside `node-scripts.v1`, so older Codebooks never read it. */
 export const RUST_TEST_HISTORY_DIRECTORY = 'rust-tests.v1'
@@ -2868,16 +2867,8 @@ export const RUST_TEST_FAILURE_REASONS = [
 ] as const
 /** The profile of one run of a Bash script of the opened repository. */
 export const BASH_SCRIPT_PROFILE = 'bash-script'
-/** The largest Bash or PHP file an article may cite: a command line tool can be one script of several hundred kilobytes, and so can a PHP test class ({@link sourceLimitBytesOf}). The same bound as {@link WIKI_SOURCE_LIMIT_BYTES}. */
-export const BASH_SCRIPT_SOURCE_LIMIT_BYTES = 1_048_576
-/** The most tracked files without an extension the source catalog looks into for a Bash first line; a repository of data files without extensions would otherwise cost a file read each. */
-export const SHELL_SOURCE_CANDIDATE_LIMIT = 2_000
-/** How many of them are read at once. */
-export const SHELL_SOURCE_READ_CONCURRENCY = 32
 /** The largest script a bash-script run starts. It need not be cited, so a check script of some megabytes can run while the stop lies in a file it sources. */
 export const BASH_SCRIPT_FILE_LIMIT_BYTES = 16 * 1024 * 1024
-/** How long a bash-script run may take in all, outside its pauses. */
-export const BASH_SCRIPT_RUN_TIMEOUT_MS = 120_000
 /** The debug type of a Bash run, whose debugger runs inside the extension host ({@link BashDebugServer}). */
 export const BASH_DEBUG_TYPE = 'codebook-bash'
 /** The debug session name of a bash-script run starts with this; the run's id follows. */
@@ -2972,8 +2963,16 @@ export const STOP_REPLAY_MAX_VALUE_CHARS = 131_072
 /** What a variable of such a stop reads when its value found no room within {@link STOP_REPLAY_MAX_VALUE_CHARS}. */
 export const STOP_REPLAY_VALUES_TOO_LONG =
   '[not recorded: the values of this stop are too long together]'
-/** The profile of a run of one PHPUnit test of the opened repository. */
+/** The profile of a run of one PHP test of the opened repository. */
 export const PHP_TEST_PROFILE = 'php-test'
+/** What a php-test declaration can start a test with: the project's PHPUnit, or its Pest, which also runs the project's PHPUnit classes. */
+export const PHP_TEST_ADAPTERS = ['phpunit', 'pest'] as const
+/** The oldest Pest from 2 on that a run starts: the first that names a running test as every later one does. With an older one Codebook would not know the chosen test again, and no stop would pause. The releases of Pest 1 share another rule, which Codebook knows too. */
+export const PEST_MINIMUM_VERSION = '2.2.1'
+/** The first PHP that reports the way Pest 1 declares its optional arguments as deprecated. */
+export const PHP_TOO_NEW_FOR_PEST_ONE = '8.4'
+/** How the method begins that Pest makes for a test written with `it()` or `test()`. */
+export const PEST_METHOD_PREFIX = '__pest_evaluable_'
 /** The debug type of a PHP run, whose debugger runs inside the extension host and speaks DBGp to Xdebug. */
 export const PHP_DEBUG_TYPE = 'codebook-php'
 /** The debug session name of a php-test run starts with this; the run's id follows. */
@@ -2984,10 +2983,8 @@ export const PHP_MINIMUM_VERSION = '8.1'
 export const XDEBUG_MINIMUM_VERSION = '3.0'
 /** Where a learner reads how to install Xdebug; Codebook installs nothing. */
 export const XDEBUG_INSTALL_PAGE = 'https://xdebug.org/docs/install'
-/** The longest `testName` a php-test declaration takes. */
-export const PHP_TEST_NAME_LIMIT_CHARS = 256
-/** How long a php-test run may take in all, outside its pauses. */
-export const PHP_TEST_RUN_TIMEOUT_MS = 120_000
+/** The longest `testName` a php-test declaration takes. It keeps a declaration, the editor's question and a replay's row readable; a longer name is refused with this number. A test of Pest is named by a sentence, behind those of the blocks around it, so there is room for several. */
+export const PHP_TEST_NAME_LIMIT_CHARS = 1_000
 /** How long the started PHP may take until Xdebug connects; it took 15 to 187 ms when measured. */
 export const PHP_CONTACT_TIMEOUT_MS = 10_000
 /** How long one PHP process may take that only answers a question before the learner is asked: its version, what a test file declares, which lines hold code. */
@@ -3011,6 +3008,8 @@ export const PHPUNIT_CONFIGURATION_FILES = [
   'phpunit.dist.xml',
   'phpunit.xml.dist',
 ] as const
+/** The most command lines that the scripts of one `composer.json` or `package.json` may come to, each counted in every place where another script calls it. It protects the editor: scripts that each call the next one twice double at every step, and about thirty of them fill its memory until it ends. A start beyond it is refused with this number, and `codebook_status` says that its lists are not complete. Hundreds of scripts that share others stay far below it, and this many are read in less than a second. */
+export const SCRIPT_COMMAND_LINES_LIMIT = 100_000
 /** The largest PHPUnit configuration a run reads. */
 export const PHPUNIT_CONFIGURATION_LIMIT_BYTES = 1_048_576
 /** The shortest value of a project's settings that a run hides; a shorter one would blank ordinary words everywhere. */
@@ -3023,7 +3022,7 @@ export const PHP_CHOICE_VALUE_MAX_CHARS = 32
 export const PHP_LEFT_RUN_TERM_WAIT_MS = 5_000
 /** The largest file by which a run says which processes are its own. */
 export const PHP_RUN_OWNER_LIMIT_BYTES = 4_096
-/** How many methods a refusal names. */
+/** How many methods, or tests of Pest, a refusal names. */
 export const PHP_REFUSAL_LISTED_NAMES = 20
 /** How long Xdebug waits for Codebook's port to answer; its own default of 200 ms is short for a busy machine. */
 export const XDEBUG_CONNECT_TIMEOUT_MS = 2_000
@@ -3112,14 +3111,16 @@ export const PHP_REPLAY_MAX_DEPTH = 3
 export const PHP_REPLAY_TOP_FRAMES = 16
 /** The folder of php-test histories beside `bash-scripts.v1`, so older Codebooks never read it. */
 export const PHP_TEST_HISTORY_DIRECTORY = 'php-tests.v1'
-/** The `formatVersion` of a php-test history header; a header above it fails, so an older reader neither lists nor deletes it. */
+/** The `formatVersion` of a php-test history header whose test PHPUnit ran: every version that knows the profile reads it. */
 export const PHP_TEST_HISTORY_FORMAT_VERSION = 1
+/** The `formatVersion` of a php-test history header whose test Pest ran; an older version says that a newer Codebook recorded it, and neither lists nor deletes it. */
+export const PHP_TEST_HISTORY_PEST_FORMAT_VERSION = 2
 /** The `version` of a php-test history's seal. */
 export const PHP_TEST_HISTORY_SEAL_VERSION = 1
-/** The longest version of PHP, Xdebug or PHPUnit a history keeps. */
+/** The longest version of PHP, Xdebug, PHPUnit or Pest a history keeps. */
 export const PHP_VERSION_MAX_CHARS = 64
-/** Which file of the project starts PHPUnit: `vendor/bin/phpunit`, or `./phpunit` where that file calls Symfony's `simple-phpunit`. */
-export const PHPUNIT_RUNNERS = ['phpunit', 'simple-phpunit'] as const
+/** How the project starts PHPUnit: its program or phar, Symfony's `simple-phpunit`, which adds arguments of its own, or `pest`, which runs on PHPUnit. */
+export const PHPUNIT_RUNNERS = ['phpunit', 'simple-phpunit', 'pest'] as const
 /** The error codes of a php-test run's own failure an `end` entry may name; any other code is left out, so no free text reaches the history. */
 export const PHP_TEST_END_FAILURE_CODES = [
   'PHP_TEST_SOURCE_REFUSED',
@@ -3155,12 +3156,20 @@ export const PHP_TEST_FAILURE_REASONS = [
   'debugger-exited',
   'cleanup-unconfirmed',
 ] as const
-/** The profile of a run of one Swift test of the opened repository, built by the project's own command with bare `swiftc`. */
+/** The profile of a run of one Swift test of the opened repository: a test of a package, or of a program the project's own command builds with bare `swiftc`. */
 export const SWIFT_TEST_PROFILE = 'swift-test'
 /** The `codebook-lldb` session name of a swift-test run starts with this; the run's id follows. */
 export const SWIFT_TEST_LLDB_SESSION_NAME_PREFIX = 'codebook swift test '
 /** The longest `testName` a swift-test declaration takes. */
 export const SWIFT_TEST_NAME_LIMIT_CHARS = 240
+/** The longest name of a package's test. It is shown whole in the learner's confirmation and in Saved studies, and a longer one is refused with the declaration. The names of the module, the nested suites and the parameters add up, so it is far above any name a person writes. */
+export const SWIFT_PACKAGE_TEST_NAME_LIMIT_CHARS = 1_024
+/** How long `swift build --build-tests` may take in all. It ends a build nobody waits for any more; the learner reads how far it had come, and what was compiled is kept for the next run. A first build compiles every dependency of the package, which takes minutes on a small machine. */
+export const SWIFT_PACKAGE_BUILD_TIMEOUT_MS = 1_200_000
+/** How long that build may write nothing. It ends a build that hangs, or waits for another one that holds the package's build folder, long before {@link SWIFT_PACKAGE_BUILD_TIMEOUT_MS}; the message says that nothing was written. SwiftPM writes a line for each step, so this is longer than one long step. */
+export const SWIFT_PACKAGE_BUILD_SILENCE_TIMEOUT_MS = 300_000
+/** How long one short question to SwiftPM may take after the build (`--show-bin-path`, `swift test list`, `dump-package`). It ends a call that hangs; the run fails and names the call. SwiftPM reads the manifest again and loads each test bundle once, which takes seconds. */
+export const SWIFT_PACKAGE_QUERY_TIMEOUT_MS = 120_000
 /** How many lines above `testLine` the declared `testName` may stand: the call that names a test and opens its body can span several lines. */
 export const SWIFT_TEST_NAME_SEARCH_LINES = 40
 /** How long the compile of Codebook's command recorder (one small C file) may take. */
@@ -3205,8 +3214,6 @@ export const SWIFT_REPLAY_CHILD_LEVELS = 3
 /** The most reads one stop asks for its replay, and how long they may take in all; each took 3 to 20 ms when measured. */
 export const SWIFT_REPLAY_MAX_READS = 64
 export const SWIFT_REPLAY_READS_BUDGET_MS = 1_000
-/** How long the test program may run in all, outside its pauses: it runs every test of the program, the declared one among them. */
-export const SWIFT_TEST_RUN_TIMEOUT_MS = 60_000
 /** The most bytes of a test program's output Codebook reads for the lines that name the test. */
 export const SWIFT_TEST_RESULT_OUTPUT_MAX_BYTES = 4 * 1024 * 1024
 /** The most output lines naming the test a result quotes, and the most characters of one. */
@@ -3214,8 +3221,10 @@ export const SWIFT_TEST_RESULT_LINES = 8
 export const SWIFT_TEST_RESULT_LINE_CHARS = 1_024
 /** The folder of swift-test histories beside `rust-bins.v1`, so older Codebooks never read it. */
 export const SWIFT_TEST_HISTORY_DIRECTORY = 'swift-tests.v1'
-/** The `formatVersion` of a swift-test history header; a header above it fails, so an older reader neither lists nor deletes it. */
+/** The `formatVersion` of a swift-test history header for a test that the project's command builds: every version that knows the profile reads it. */
 export const SWIFT_TEST_HISTORY_FORMAT_VERSION = 1
+/** The `formatVersion` of a swift-test history header for a package's test, which names no command, test file or line; older versions neither list nor delete such a history. */
+export const SWIFT_TEST_HISTORY_PACKAGE_FORMAT_VERSION = 2
 /** The `version` of a swift-test history's seal. */
 export const SWIFT_TEST_HISTORY_SEAL_VERSION = 1
 /** How a swift-test run ended, as the `end` entry of its history records it. */
@@ -3229,6 +3238,7 @@ export const SWIFT_TEST_END_FAILURE_CODES = [
 ] as const
 /** Every `details.reason` word the swift-test run modules throw, as the recovery texts of the `SWIFT_TEST_*` codes list them; an `end` entry keeps a failure's reason only when it is one of these. */
 export const SWIFT_TEST_FAILURE_REASONS = [
+  'package-root',
   'command-file',
   'test-file',
   'test-name',
@@ -3247,6 +3257,10 @@ export const SWIFT_TEST_FAILURE_REASONS = [
   'output-folder',
   'program-not-started',
   'build-error',
+  'xcode-needed',
+  'platform-unsupported',
+  'test-not-found',
+  'bundle-missing',
   'debug-info-missing',
   'source-changed',
   'timeout',
@@ -3316,8 +3330,6 @@ export const RUST_BIN_FAILURE_REASONS = [
   'developer-mode-disabled',
 ] as const
 
-/** The most running time a node-script run may use outside pauses; pauses do not count (the shared run deadline and pause hold still apply). */
-export const NODE_SCRIPT_RUN_TIMEOUT_MS = 60_000
 /** The folder of node-script histories beside `node-servers.v1`, so older Codebooks never read it. */
 export const NODE_SCRIPT_HISTORY_DIRECTORY = 'node-scripts.v1'
 /** The `formatVersion` of a node-script history header for a run without `library`: older versions read it. */
@@ -3331,7 +3343,15 @@ export const NODE_SCRIPT_HISTORY_NODE_OPTIONS_FORMAT_VERSION = 5
 /** The `version` of a node-script history's seal, separate from the header format so a header change never rejects existing seals. */
 export const NODE_SCRIPT_HISTORY_SEAL_VERSION = 1
 /** The package managers a `library.prepared` entry names: the ones the library route supports. */
-export const NODE_SCRIPT_LIBRARY_PACKAGE_MANAGERS = ['pnpm', 'npm'] as const
+export const NODE_SCRIPT_LIBRARY_PACKAGE_MANAGERS = [
+  'pnpm',
+  'npm',
+  'yarn',
+  'bun',
+] as const
+/** One of {@link NODE_SCRIPT_LIBRARY_PACKAGE_MANAGERS}. */
+export type LibraryPackageManagerName =
+  (typeof NODE_SCRIPT_LIBRARY_PACKAGE_MANAGERS)[number]
 /** How far a `library.observed` entry can be trusted: `complete` (the observation file ended with its closing line), `incomplete` (it did not) or `unreadable` (it could not be read). Only `complete` may support a negative. */
 export const NODE_SCRIPT_LIBRARY_OBSERVATIONS = [
   'complete',
@@ -3437,7 +3457,7 @@ export const NODE_SERVER_REQUEST_HEADER_NAME_LIMIT_CHARS = 64
 export const NODE_SERVER_REQUEST_HEADER_VALUE_LIMIT_CHARS = 1_024
 /** The longest declared name, dots included, of the JSON property that holds a token a later request carries. */
 export const NODE_SERVER_TOKEN_FIELD_LIMIT_CHARS = 128
-/** The shortest token a later request carries: a shorter one cannot be masked without hiding ordinary words, as for a typed password ({@link NODE_SERVER_SIGN_IN_SECRET_MIN_CHARS}). */
+/** The shortest token a later request carries: a shorter one cannot be masked without hiding ordinary words, as for a typed password ({@link NODE_SERVER_WINDOW_SECRET_MIN_CHARS}). */
 export const NODE_SERVER_CARRIED_TOKEN_MIN_CHARS = 8
 /** The most values of earlier answers one request takes. */
 export const NODE_SERVER_CARRIED_VALUE_LIMIT = 4
@@ -3455,8 +3475,10 @@ export const NODE_SERVER_SIGN_IN_FIELDS_MAX = 8
 export const NODE_SERVER_SIGN_IN_FIELD_LIMIT_CHARS = 256
 /** The longest `signIn.secretField` name: the body key the learner's typed secret is sent under. */
 export const NODE_SERVER_SIGN_IN_SECRET_FIELD_LIMIT_CHARS = 64
-/** The shortest sign-in password the password box accepts (characters); Better Auth's default minimum, and long enough that masking the typed value service-wide cannot corrupt ordinary protocol words such as `paused`. */
-export const NODE_SERVER_SIGN_IN_SECRET_MIN_CHARS = 8
+/** The shortest typed sign-in password that is masked in everything Codebook writes and answers while the window is open. A shorter one can be an ordinary word (`admin`, `paused`): hidden everywhere it would spoil Codebook's own words and the names of files, so it is hidden in what its run shows and saves, where the request that holds it leads. */
+export const NODE_SERVER_WINDOW_SECRET_MIN_CHARS = 8
+/** The longest secret that is hidden only where it stands alone, with no letter or digit beside it: three characters or fewer lie inside many words, which would all become unreadable. */
+export const LONE_SECRET_MAX_CHARS = 3
 /** The shortest session cookie value that is masked in published output whatever its characters (characters); session tokens are long, while shorter all-letter values (`theme=system`, `status=failed`) are no session secret and masking them would corrupt protocol words. A shorter value is still masked when it bears a letter and a digit, see {@link NODE_SERVER_COOKIE_MASK_DIGIT_MIN_CHARS}. */
 export const NODE_SERVER_COOKIE_MASK_MIN_CHARS = 16
 /** The shortest session cookie value that is masked when it contains both an ASCII letter and an ASCII digit (characters): such a value of 8 or more characters is masked because no protocol word contains a digit, so masking it cannot corrupt `request-failed` or `signed-in`; a pure-digit value (a date such as `20261106`) is no session secret and would mask unrelated text. */
@@ -3526,8 +3548,9 @@ export const STUDY_FIGURES_SUFFIX = '.explainers.v1.json'
 /** The suffix after a browser recording's study id in the library directory: where the learner left its replay, a sidecar owned with the study; {@link PLAYBACK_PREFERENCE_FILE} holds only the recording watched last. An earlier Codebook knows no such file. */
 export const PLAYBACK_PLACE_SUFFIX = '.place.v1.json'
 export const NODE_TEST_LEARNING_MATERIAL_VERSION = 1
+/** Bounds the file of a history's explanation: a summary of the largest size, and what names its study, revision and time beside it. */
 export const NODE_TEST_LEARNING_MATERIAL_LIMIT_BYTES =
-  LEARNING_SUMMARY_LIMITS.bytes
+  LEARNING_SUMMARY_LIMITS.bytes + 4_096
 /** The folder name package managers install dependencies in; node-test's readiness search never enters one ({@link searchRepositoryVitest}). */
 export const NODE_MODULES_DIRECTORY_NAME = 'node_modules'
 /** A Vitest installation's package folder, relative to the directory whose `node_modules` holds it ({@link requireOwnedVitest}, {@link searchRepositoryVitest}). */
@@ -3572,11 +3595,7 @@ export const VITEST_WORKSPACE_FILE_NAMES: readonly string[] = [
   'vitest.projects.cjs',
   'vitest.projects.json',
 ]
-/** How many folders `codebook_status` looks at for a usable Vitest (the repository root first, then breadth first) before it stops and says it did not look further ({@link searchRepositoryVitest}). */
-export const NODE_TEST_READINESS_DIRECTORY_LIMIT = 256
-/** How many folder entries `codebook_status` reads at most while it lists the folders of the next level for a Vitest; a search that reaches it says it did not look further, so a folder holding many entries cannot make a status call slow ({@link searchRepositoryVitest}). */
-export const NODE_TEST_READINESS_ENTRY_LIMIT = 20_000
-/** How long one `codebook_status` readiness search may look before it stops and says it did not look further; checked between folders and entries, so a slow file system cannot hold the status call ({@link searchRepositoryVitest}). */
+/** How long one `codebook_status` readiness search may look before it stops and says it did not look further; checked between folders, so a slow file system cannot hold the status call ({@link searchRepositoryVitest}). */
 export const NODE_TEST_READINESS_TIMEOUT_MS = 2_000
 /** How long one `codebook_status` waits for the Bun of `adapter: "bun-test"` (the read of the remembered Bun's file and the lookup together) before it names Bun as not answering; the probe itself ends at its own deadline ({@link BUN_VERSION_READ_TIMEOUT_MS}), so neither a hung Bun nor a file system that stopped answering holds the status call longer than this ({@link createBunTestReadinessCheck}). */
 export const BUN_TEST_STATUS_WAIT_MS = 2_000
@@ -3584,16 +3603,14 @@ export const BUN_TEST_STATUS_WAIT_MS = 2_000
 export const BUN_TEST_READY_REUSE_MS = 10_000
 /** How long `codebook_status` and a `rust-test` start reuse the answer of the last passive Rust toolchain probe (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode, root `Cargo.toml`), counted from when that probe answered ({@link createRustToolchainStatusCheck}); a call made while a probe runs waits for it (a status call for at most {@link RUST_TOOLCHAIN_STATUS_WAIT_MS}) instead of starting another, so frequent status polls never start the four probes again. */
 export const RUST_TOOLCHAIN_STATUS_REUSE_MS = 10_000
-/** What `codebook_status` says beside the node-test profile's `bunTest`: which runner `ready` and `missing` answer for, and what starts with `adapter: "bun-test"` or `adapter: "node-native"` need instead. */
-export const NODE_TEST_READINESS_NOTE = `ready and missing answer for adapter "vitest-node" (vitestSearch names what the search for a usable Vitest found). A start with adapter "bun-test" (API ${BUN_TEST_API}) needs bunTest.ready instead of that Vitest, and no external Node; bunTest.missing names what Bun lacks, and every missing entry other than the Vitest search's and the external Node's (codebook.nodeExecutable) applies to it too. A start with adapter "node-native" (API 1.55) runs on the external Node 24+ (codebook.nodeExecutable) and native debugger, needing neither Vitest nor Bun.`
+/** What `codebook_status` says beside the node-test profile's `bunTest`: which runner `ready` and `missing` answer for, and what a start with another adapter needs instead. */
+export const NODE_TEST_READINESS_NOTE = `ready and missing answer for adapter "vitest-node" (vitestSearch names what the search for a usable Vitest found). A start with adapter "bun-test" (API ${BUN_TEST_API}) needs bunTest.ready instead of that Vitest, and no external Node; bunTest.missing names what Bun lacks, and every missing entry other than the Vitest search's and the external Node's (codebook.nodeExecutable) applies to it too. A start with adapter "node-native" (API 1.55) runs on the external Node 24+ (codebook.nodeExecutable) and native debugger, needing neither Vitest nor Bun. So does one with adapter "jest" or "mocha" (API ${PACKAGE_TEST_RUNNER_API}); the members jest and mocha, present when the repository uses that runner, list the folders whose tests it runs, and otherRunners those of tape, uvu, tap, Jasmine and AVA, each with what runs a test there.`
 /** The largest root config whose bytes a root claim's basis hashes; a larger one is identified by its size, modification time and file id instead, so a huge or sparse file named like a config cannot hold a start ({@link readRootClaimBasis}). */
 export const NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES = 1_048_576
 /** The largest working-folder `bunfig.toml` whose bytes an `adapter: "bun-test"` run hashes for its plan and its launch's checks; a larger one is identified by its size, modification time and file id instead, never read, so a huge or sparse file named `bunfig.toml` holds neither a start nor its Stop, as a root config cannot ({@link NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES}, {@link findBunTestWorkingFolder}). */
 export const BUN_TEST_BUNFIG_HASH_LIMIT_BYTES = 1_048_576
 /** How many listed test files node-test resolves to their real paths at once, so a listing of thousands of files is compared with the cited test quickly ({@link partitionListedTestFiles}). */
 export const NODE_TEST_LISTED_FILE_REALPATH_CONCURRENCY = 64
-/** How many levels below the repository root `codebook_status` looks for a Vitest: a package such as `packages/query-core` lies two levels below it ({@link searchRepositoryVitest}). */
-export const NODE_TEST_READINESS_DEPTH = 2
 export const NODE_TEST_HISTORY_DIRECTORY = 'node-tests.v1'
 export const NODE_TEST_HISTORY_LIMIT_BYTES = 8_388_608
 /** The file of a test history's folder that names the editor process writing it, removed when the writer seals or is abandoned ({@link writeNodeTestWriterRecord}, {@link judgeNodeTestWriter}). */
@@ -3660,8 +3677,6 @@ export const NODE_SERVER_STRUCTURAL_HEADROOM_ENTRIES = 100
 export const NODE_SERVER_WRITER_QUEUE_LIMIT_ENTRIES = 1_000
 /** Bytes a node-server writer holds pending before it drops output; structural entries wait instead. */
 export const NODE_SERVER_WRITER_QUEUE_LIMIT_BYTES = 4_194_304
-/** The largest source text a `source` entry stores; a larger file is stored as its hash with `sourceUnavailable: 'too large'`. */
-export const NODE_SERVER_SOURCE_TEXT_LIMIT_BYTES = 524_288
 /** The longest text of one `output` entry of a node-server history. */
 export const NODE_SERVER_OUTPUT_TEXT_LIMIT_CHARS = 4_096
 /** The most output characters a node-server history sink holds behind a response or failure entry that still waits for earlier captures; past it the entry is written at once (a later capture is then dropped as a late hit), so the held output stays bounded. */
@@ -3733,16 +3748,10 @@ export const NODE_TEST_TITLE_PATH_LIMIT = 16
 export const NODE_TEST_EXCLUDED_FILE_LIMIT = 64
 /** The most Vitest project names a refusal lists for a test file that several projects include. */
 export const NODE_TEST_LISTED_PROJECT_LIMIT = 12
-/** Bound for one `vitest list --filesOnly` preflight; all the listings of one launch share {@link NODE_TEST_LISTING_PHASE_TIMEOUT_MS}, and the attach budget ({@link NODE_TEST_ATTACH_TIMEOUT_MS}) starts after them. */
-export const VITEST_FILE_LIST_TIMEOUT_MS = 30_000
 /** Grace period for releasing the owned Vitest listing group before escalating to SIGKILL. */
 export const VITEST_FILE_LIST_SHUTDOWN_TIMEOUT_MS = 1_000
-/** Bound for all the Vitest listings of one owned Node test launch together (the root claim asked again, the package listing and its confirmation): room for those three at their own deadline ({@link VITEST_FILE_LIST_TIMEOUT_MS}) and their releases, each a close and a group wait after SIGTERM and again after SIGKILL ({@link VITEST_FILE_LIST_SHUTDOWN_TIMEOUT_MS} each). The attach budget starts after them. */
-export const NODE_TEST_LISTING_PHASE_TIMEOUT_MS =
-  3 * (VITEST_FILE_LIST_TIMEOUT_MS + 4 * VITEST_FILE_LIST_SHUTDOWN_TIMEOUT_MS) +
-  5_000
-/** Error text kept from a failed Vitest preflight. */
-export const VITEST_LIST_ERROR_LIMIT_CHARS = 2_048
+/** Characters kept from each end of what a test runner wrote about a question it could not answer. It bounds what a chat has to read and an error holds; a longer text says how much is missing between its ends. Either end alone would miss a reason: a runner prints a failing message before its stack, and the fault of an option behind its whole help. */
+export const RUNNER_LISTING_ERROR_END_CHARS = 2_048
 /** Largest Vitest JSON report read to confirm which test ran. */
 export const VITEST_REPORT_LIMIT_BYTES = 8_388_608
 /** Largest Bun JUnit report (`bun test --reporter=junit`) read to confirm which test ran; a larger one fails the run unread. */
@@ -3764,7 +3773,7 @@ export const NODE_TEST_EXIT_PROBE_MS = 0
 export const NODE_TEST_OUTPUT_DRAIN_MS = 2_000
 /** How long what is left of an exited owned test's process group may take to end after each signal of the cleanup at the test's exit ({@link launchNodeTest}): SIGTERM first, SIGKILL to a group still there after this wait, and a member still there one such wait after SIGKILL fails the test's result instead of the result claiming the group ended; Codebook then signals that group no more. */
 export const NODE_TEST_GROUP_RELEASE_MS = 2_000
-/** Budget for each owned Node test phase: attach through the entry pause, reaching a declared stop while the test runs, and capturing it. */
+/** How long the editor's debugger may take for one step with a Node or Bun program: to announce its inspector, to attach, to place a breakpoint, to read what a stop holds. It protects the learner from waiting on a debugger that does not answer; the run then fails and names the step. The project's own code is not timed by it ({@link PROGRAM_RUNNING_TIMEOUT_MS}). */
 export const NODE_TEST_ATTACH_TIMEOUT_MS = 45_000
 export const REPOSITORY_BROWSER_ACTION = 'repository-click'
 /** The action of a version 3 run: it sends the next declared operation. */
@@ -3868,8 +3877,8 @@ export const SIGN_IN_PATH_CANDIDATES = [
   '/sign-in',
   '/auth/signin',
 ] as const
-/** The most source files the sign-in path discovery of a Vite repository reads. */
-export const SIGN_IN_PATH_SCAN_FILE_LIMIT = 1_000
+/** How long the search for a Vite app's sign-in path may read its source files. The learner waits for it before the first question; when it ends early the question says so and takes any path they type. */
+export const SIGN_IN_PATH_SCAN_TIMEOUT_MS = 5_000
 /** The most bytes of one source file the sign-in path discovery reads. */
 export const SIGN_IN_PATH_SCAN_FILE_BYTES = 262_144
 /** The entries Chrome leaves at a profile's top level on macOS and Linux and that a crashed Chrome leaves stale. */
@@ -4238,14 +4247,20 @@ export const REPOSITORY_STORAGE_ENTRY_LIMIT = 16
 export const REPOSITORY_STORAGE_KEY_LIMIT_CHARS = 128
 export const REPOSITORY_STORAGE_VALUE_LIMIT_CHARS = 2_048
 export const REPOSITORY_STORAGE_LIMIT_BYTES = 16_384
-export const REPOSITORY_SETUP_TIMEOUT_MS = 90_000
+/** The longest a run may take from its start until it is ready: the project's own server starts, compiles the first page and is checked. It keeps a server that never answers from holding the run; the run is ended, and the refusal names the step it was at. Five minutes, because a development server compiles for minutes without a line of output the first time it serves a large application, so its silence says nothing. */
+export const REPOSITORY_SETUP_TIMEOUT_MS = 300_000
 /** How long {@link readNextRouteManifests} waits, after the readiness GET of the entry path, for the route to appear in Next's route manifests. A cold first compile writes them shortly after it answers; the wait counts against {@link REPOSITORY_SETUP_TIMEOUT_MS}. */
 export const NEXT_MANIFEST_POLL_MS = 10_000
 /** How often {@link readNextRouteManifests} reads the route manifests again while it waits within {@link NEXT_MANIFEST_POLL_MS}. */
 export const NEXT_MANIFEST_POLL_INTERVAL_MS = 250
-/** The source extensions Next tries for a Pages Router page, in its own order (its default `pageExtensions`); a custom `pageExtensions` is not read. */
-export const NEXT_PAGES_SOURCE_EXTENSIONS = ['tsx', 'ts', 'jsx', 'js'] as const
-/** Where Next's webpack server build writes a Pages page's compile and the chunks it requires, relative to `.next/dev`: the page's `compiledPath` (`pages/index.js`) and each required chunk id (`vendor-chunks/next`) live under it. */
+/** The source extensions Next tries for a page, in its own order: its default `pageExtensions`, taken where the project's own setting is not read ({@link ResolvedNextPackage.pageExtensions}). */
+export const NEXT_DEFAULT_PAGE_EXTENSIONS: readonly string[] = [
+  'tsx',
+  'ts',
+  'jsx',
+  'js',
+]
+/** Where Next's webpack server build writes a Pages page's compile and the chunks it requires, relative to the development build's folder ({@link ResolvedNextPackage.buildFolder}): the page's `compiledPath` (`pages/index.js`) and each required chunk id (`vendor-chunks/next`) live under it. */
 export const NEXT_SERVER_BUILD_DIRECTORY = 'server'
 /** The prefix of the server chunks Next's webpack build splits `node_modules` code into; a tracked workspace source never lives in one, so the Pages server reader ({@link readPagesServerBundle}) does not read them (they are the framework-sized chunks of a page's compile). */
 export const NEXT_SERVER_VENDOR_CHUNK_PREFIX = 'vendor-chunks/'
@@ -4261,6 +4276,9 @@ export const CONTINUE_ANSWER_CALL_BUDGET_MS = 45_000
 /** The longest a `rust-test` or `rust-bin` run may take in all: the longest build, then the time every other run has. */
 export const RUST_WHOLE_RUN_TIMEOUT_MS =
   RUST_BUILD_TIMEOUT_MS + REPOSITORY_RUN_TIMEOUT_MS
+/** The longest a `swift-test` run may take in all: the longest build of a package, then the time every other run has. */
+export const SWIFT_WHOLE_RUN_TIMEOUT_MS =
+  SWIFT_PACKAGE_BUILD_TIMEOUT_MS + REPOSITORY_RUN_TIMEOUT_MS
 export const REPOSITORY_RESERVED_INSPECTION_ROOTS = [
   'await',
   'break',
@@ -4334,22 +4352,20 @@ export {
   CONTROL_RESPONSE_LIMIT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
 } from './runtimeSupport/constants'
-export const REPOSITORY_JAVASCRIPT_LIMIT_BYTES = 8_388_608
+/** The most bytes one served script may have, whichever tool built it. The script is held as text in the extension host, the process every extension of the window shares; a larger one is refused with this number. 32 MiB holds the whole development bundle of a large application, which arrives as one script. */
+export const REPOSITORY_JAVASCRIPT_LIMIT_BYTES = 33_554_432
 export const REPOSITORY_CHUNK_LIMIT_BYTES = 33_554_432
-export const REPOSITORY_MAP_LIMIT_BYTES = 16_777_216
-export const REPOSITORY_MAPPED_POSITION_SEGMENT_LIMIT = 200_000
-export const REPOSITORY_MAPPED_POSITION_MAX_GENERATED_LINES = 100_000
-export const REPOSITORY_MAPPED_POSITION_MAX_SCANNED_CHARS = 4_194_304
-/** The most bytes an Expo web development bundle (Metro's single entry bundle) may have: 4 times the 7.5 MB P08 measured in E1. */
-export const EXPO_WEB_BUNDLE_LIMIT_BYTES = 33_554_432
-/** The most bytes an Expo web bundle's source map may have: 4.8 times the 13.4 MB P08 measured in E1. */
-export const EXPO_WEB_MAP_LIMIT_BYTES = 67_108_864
-/** The most segments a scan of an Expo web bundle's map reads: 20 times today's shared limit. */
-export const EXPO_WEB_MAPPED_POSITION_SEGMENT_LIMIT = 4_000_000
-/** The most generated lines a scan of an Expo web bundle's map begins: 5.3 times the 190,118 lines of P08's stop in E1. */
-export const EXPO_WEB_MAPPED_POSITION_MAX_GENERATED_LINES = 1_000_000
-/** The most characters of an Expo web bundle's `mappings` a scan reads. */
-export const EXPO_WEB_MAPPED_POSITION_MAX_SCANNED_CHARS = 33_554_432
+/** The most bytes a script's source map may have, whichever tool built it. The map is parsed whole in the extension host while a stop is sealed; a larger one is refused with this number. A map of 49 MB took 150 MB of memory while it was read. */
+export const REPOSITORY_MAP_LIMIT_BYTES = 67_108_864
+/** The most segments one scan of a map reads. A scan runs without a pause in the extension host, so it bounds how long the window can stand still: 4,000,000 segments took 0.7 s, four times as many 2.5 s. Past it the scan answers "not read to the end", and a stop it did not find is refused with this number. */
+export const REPOSITORY_MAPPED_POSITION_SEGMENT_LIMIT = 4_000_000
+/** The most generated lines one scan of a map begins, for the same reason as {@link REPOSITORY_MAPPED_POSITION_SEGMENT_LIMIT}: a quarter of it, since a generated line holds several segments. */
+export const REPOSITORY_MAPPED_POSITION_MAX_GENERATED_LINES = 1_000_000
+/** The most characters of a map's `mappings` one scan reads, for the same reason as {@link REPOSITORY_MAPPED_POSITION_SEGMENT_LIMIT}: about eight for each segment. */
+export const REPOSITORY_MAPPED_POSITION_MAX_SCANNED_CHARS = 33_554_432
+/** The size limits of an application served as one script, for the help of every adapter that seals from such a script (`react-scripts-dev`, `expo-web-dev`); each adds the reason its own refusal names. */
+export const SINGLE_BUNDLE_SIZE_LIMIT_NOTE =
+  'Cursor reads the script source of the entry bundle through a debugger bridge whose frames are limited to 16 MiB, so a bundle over 16 MiB cannot be read in Cursor and the stops of such an app do not pause there. Codebook itself reads a served entry bundle of up to 32 MiB and its source map of up to 64 MiB, and refuses a larger one'
 export const REPOSITORY_BINDING_HINT_EDGE_LINES = 20
 export const REPOSITORY_BINDING_HINT_NEAR_LINES = 40
 /** Begins the hint of a click target that matched no element; the page's control counts follow when it reported them. */
@@ -4388,20 +4404,12 @@ export const REPOSITORY_DISCOVERY_CANDIDATE_LIMIT = 2_048
 export const REPOSITORY_DISCOVERY_TIMEOUT_MS = 30_000
 /** Bytes in one mebibyte, for help texts that state a byte limit in MiB. */
 export const BYTES_PER_MIB = 1_048_576
-/** The most build maps one library stop's discovery reads below the library folder ({@link freezeLibraryBuild}); more is refused as `library-build-unmapped` with cause `bound`. */
-export const LIBRARY_BUILD_MAP_LIMIT_COUNT = 2_000
 /** The most bytes of maps and built files one library stop's discovery reads in total ({@link freezeLibraryBuild}); the run's own {@link REPOSITORY_DISCOVERY_LIMIT_BYTES} applies besides. */
 export const LIBRARY_BUILD_TOTAL_LIMIT_BYTES = 134_217_728
-/** The most directory entries one library stop's discovery lists below `build/`, `dist/` and `lib/` of the library folder ({@link freezeLibraryBuild}). */
+/** The most directory entries one library stop's discovery lists in the folders the library's build writes ({@link freezeLibraryBuild}). */
 export const LIBRARY_BUILD_ENTRY_LIMIT_COUNT = 50_000
-/** How long one library stop's discovery may run, in milliseconds ({@link freezeLibraryBuild}); the run's remaining discovery time applies besides. */
-export const LIBRARY_BUILD_DISCOVERY_TIMEOUT_MS = 5_000
 /** The most bytes of a library's `package.json` {@link detectLibraryPackage} reads. */
 export const LIBRARY_PACKAGE_JSON_LIMIT_BYTES = 1_048_576
-/** The most workspace-package links {@link detectLibraryPackage} follows from the app to a library (the last link to the library included); a longer chain is not detected. */
-export const LIBRARY_LINK_DEPTH_LIMIT = 4
-/** The most package folders one library detection visits while following workspace links; more is not detected. */
-export const LIBRARY_LINK_FOLDER_LIMIT_COUNT = 256
 export const REPOSITORY_APPLICATION_LOG_LIMIT_BYTES = 262_144
 export const REPOSITORY_APPLICATION_EXIT_TIMEOUT_MS = 10_000
 /** Next's own development port, used when the dev script declares no port. */
@@ -4496,9 +4504,22 @@ export const DEVELOPMENT_SCRIPT_SHOWN_FLAGS: ReadonlySet<string> = new Set([
   '--if-present',
   '--',
 ])
-/** The flags of `next dev` that take no value (D72). */
+/** The flags of `next dev` that take no value, of every Next version. */
 export const DEVELOPMENT_SCRIPT_VALUELESS_NEXT_FLAGS: ReadonlySet<string> =
-  new Set(['--turbo', '--turbopack', '--webpack', '--experimental-https'])
+  new Set([
+    '--turbo',
+    '--turbopack',
+    '--webpack',
+    '--custom-webpack',
+    '--experimental-https',
+    '--disable-source-maps',
+    '--no-server-fast-refresh',
+    '--experimental-next-config-strip-types',
+    '--experimental-cpu-prof',
+  ])
+/** The flags of `next dev` whose value may be left out: a following word that is no flag is the value. */
+export const DEVELOPMENT_SCRIPT_OPTIONAL_VALUE_NEXT_FLAGS: ReadonlySet<string> =
+  new Set(['--inspect', '--internal-trace'])
 /** The names for which `pnpm <name>` and `yarn <name>` (without `run`) are read as a delegation to the script of that name (D76, F510). Each was run with pnpm 12.14.0 and yarn 1.22.22 in a project with a script of that name and ran the script; a name containing `:` is also read (no builtin has one). Every other name is unread: pnpm and yarn have about 60 builtins and aliases that change between versions, and some run a same-named script only in some versions, so a list of builtins to exclude can never be complete. `<manager> run <name>` names the script of any name. */
 export const DEVELOPMENT_SCRIPT_PLAIN_DELEGATION_NAMES: ReadonlySet<string> =
   new Set(['dev', 'start', 'serve', 'web', 'app', 'client', 'frontend'])
@@ -4570,9 +4591,19 @@ export const BROWSER_STOP_REGISTRATION_ANSWER_MS = 2_000
 export const ENTRY_LOAD_POLL_MS = 100
 /** The key of the aggregate operation record a run that declares no operation keeps (entry render only): no input is dispatched for it. */
 export const ENTRY_LOAD_OPERATION_KEY = 'entry-load'
-/** The constant expression a DAP `evaluate` on the paused top frame runs to read the route Next renders: only the work store's `route` string, never the request, headers or cookies. */
-export const SERVER_RENDER_ROUTE_EXPRESSION =
-  "require('next/dist/server/app-render/work-async-storage.external.js').workAsyncStorage.getStore()?.route"
+/**
+ * The constant expression a DAP `evaluate` on the paused top frame runs to read the route Next renders: only one string of the work store, never the request, headers or cookies.
+ * Next 15 and later keep the route's URL pattern there (`/plants/[id]`). Next 13 and 14 keep the page file's path in a store of another module (`/(shop)/plants/[id]/page`), which the expression turns into the same form: without the file, the route groups and the slots, which are no part of the URL.
+ */
+export const SERVER_RENDER_ROUTE_EXPRESSION = [
+  '(() => {',
+  'let current;',
+  "try { current = require('next/dist/server/app-render/work-async-storage.external.js').workAsyncStorage } catch {}",
+  'if (current) return current.getStore()?.route;',
+  "const pagePath = require('next/dist/client/components/static-generation-async-storage.external.js').staticGenerationAsyncStorage.getStore()?.pagePath;",
+  "return pagePath && '/' + pagePath.split('/').slice(1, -1).filter((segment) => !/^(?:\\(.*\\)|@.*)$/.test(segment)).join('/')",
+  '})()',
+].join(' ')
 /** The address prefix of the fabricated copies React's development server parses of server modules; a hit in one at an armed stop's position is never a stop's pause. */
 export const REACT_SERVER_COPY_URL_PREFIX = 'about://React/Server/'
 /**
@@ -4585,32 +4616,13 @@ export const NEXT_BROWSER_SOURCE_MAP_LOCATIONS: readonly string[] = [
 ]
 /** How many resumed hits (`breakpoint.other-route`, `breakpoint.unattributed-resumed`, `breakpoint.repeat-hit`, `breakpoint.react-copy`) one run journals, each event type up to it; past it only their count is kept. */
 export const SERVER_RENDER_RESUMED_HIT_JOURNAL_LIMIT = 100
-/** The path tail of Next 16's compiled Pages renderer under `next dev --webpack` (chosen in `next/dist/server/route-modules/pages/module.compiled.js`); a frame whose script address ends with it is a renderer frame of a Pages hit. */
+/** The path tail of Next's compiled Pages renderer under `next dev` with webpack (chosen by the Pages route module's `module.compiled.js`); a frame whose script address ends with it is a renderer frame of a Pages hit. */
 export const NEXT_PAGES_RENDERER_SCRIPT_PATH =
   'next/dist/compiled/next-server/pages.runtime.dev.js'
-/**
- * The texts that identify a data-function call in the Pages renderer's source, versioned data taken from the runtime of the listed Next versions (E0b, Issue 188).
- * `callText` is what the source starts with at the location of the frame that calls the data function (`async()=>getServerSideProps({req:req,…`, `()=>getStaticProps({…`); `tracedAwaitText` is what the source holds at the location of the frame that awaits the traced call (`trace(trace_constants.RenderSpan.getServerSideProps,{…`). V8 keeps the call arrow in the async chain, so the traced await has not been needed so far; it identifies the same call from the frame that wraps it.
- * Only `tracedAwaitText` recognises the renderer ({@link holdsNextPagesRendererPatterns}): it is the renderer's own call site, while the tracer-constants enum that every compiled Next runtime bundles (`RenderSpan.getStaticProps="Render.getStaticProps"`) lacks the `trace_constants.` prefix, and a page module that declares its data function holds `callText`. A runtime text that holds neither `tracedAwaitText` is unrecognised, which makes every hit whose call frame is not found `no-renderer-frame`.
- */
-export const NEXT_PAGES_RENDERER_PATTERNS = [
-  {
-    dataFunction: 'getServerSideProps',
-    callText: 'getServerSideProps(',
-    tracedAwaitText: 'trace_constants.RenderSpan.getServerSideProps',
-    nextVersions: ['16.1.4', '16.4.4'],
-  },
-  {
-    dataFunction: 'getStaticProps',
-    callText: 'getStaticProps(',
-    tracedAwaitText: 'trace_constants.RenderSpan.getStaticProps',
-    nextVersions: ['16.1.4', '16.4.4'],
-  },
-] as const
-/** How many characters of the renderer's source from a frame's location are searched for a traced-await text; the traced call opens with `trace(` before the text. */
+/** How many characters after the location of a renderer frame the traced call may begin ({@link nextPagesDataFunctionCallAt}): V8 places an awaiting frame at the `await` or at the call, a few tokens apart. */
 export const NEXT_PAGES_TRACED_AWAIT_WINDOW_CHARS = 64
-/** The constant expression a Pages hit evaluates on the synchronous frame of the traced call to read the page Next renders: `pathname` is a parameter of the renderer's `renderToHTMLImpl`, the page pattern of the manifest key (`/`, `/products/[id]`). It is a plain identifier, never the request, headers or cookies. */
-export const NEXT_PAGES_PAGE_EXPRESSION = 'pathname'
+/** How many characters around the location of a renderer frame are read for the traced call ({@link nextPagesDataFunctionCallAt}): the call is about 150 characters long, minified or not, and one line of the renderer can hold a megabyte. */
+export const NEXT_PAGES_TRACED_CALL_CHARS = 512
 /** The most `Debugger.getStackTrace` reads one Pages hit spends on async-chain continuations (a `parentId` or a start from `asyncStackTraceId`); past it the chain is incomplete (`continuation-limit`). */
 export const PAGES_STACK_TRACE_READ_LIMIT = 4
 /** How many hits of one Pages server stop the run resumes (`breakpoint.other-route`, `breakpoint.outside-data-function`, `breakpoint.unattributed-resumed`) before it disarms the stop and ends the run `SERVER_STOP_NOT_REACHED`: a helper that many requests or the page's render call (a formatter in a list) would otherwise pause and resume without end. */
@@ -4631,7 +4643,7 @@ export const VALUE_SHAPE_KEY_LIMIT = 12
 export const VALUE_SHAPE_KEY_LIMIT_CHARS = 40
 /** The longest shape summary; a longer one is cut, so a malformed payload cannot grow the Output line that names it. */
 export const VALUE_SHAPE_SUMMARY_LIMIT_CHARS = 300
-/** The error a stop's capture reads when the paused page drew no image within {@link CAPTURE_TIMEOUT_MS}: the stop keeps its source and values, and the run goes on and ends partial (native C79-2: a stop that pauses right after the previous stop's continue, in the same render). */
+/** The error a stop's capture reads when the paused page drew no image within {@link CAPTURE_TIMEOUT_MS}: the stop keeps its source and values, and the run goes on and ends partial. It happens at a stop that pauses right after the previous stop's continue, in the same render. */
 export const STOP_IMAGE_UNAVAILABLE_TEXT = `The paused page drew no image of this stop within ${CAPTURE_TIMEOUT_MS / 1000} s; the stop keeps its source and values, and the run goes on and ends partial.`
 
 /** The capture state of a server stop whose page drew no image within {@link CAPTURE_TIMEOUT_MS}: the page is not paused then, but Cursor's page has been seen to draw nothing while the server is paused (Cycle 0095, C94-L3). The stop keeps its source and values, and the run goes on and ends partial (decision D3). */
@@ -4887,6 +4899,11 @@ export const MANAGED_PROFILE_ROOT_UNDER_LOCAL_APP_DATA = [
 export const GIT_CONFIGURATION_IN_OPENED_FOLDER = [
   '-c',
   'core.fsmonitor=false',
+] as const
+/** What `git ls-files` is asked for to list the files that the repository's own Git attributes call generated, as GitHub reads them: `linguist-generated` or `linguist-generated=true`. Read by {@link RepositorySourceService}; a list of files that Git does not track yet asks {@link generatedByAttributes}. */
+export const GIT_GENERATED_FILES = [
+  ':(attr:linguist-generated)',
+  ':(attr:linguist-generated=true)',
 ] as const
 /** What the name of every managed browser profile folder begins with; the rest is random. */
 export const MANAGED_PROFILE_PREFIX = 'codebook-browser-'
@@ -5260,10 +5277,12 @@ export const CHROME_EXTENSION_PROFILE = 'chrome-extension'
 export const EXTENSION_CLICK_ACTION = 'extension-click'
 /** The oldest Chrome major version whose CDP `Extensions.loadUnpacked` installs an unpacked extension without a switch. */
 export const CHROME_EXTENSION_MIN_VERSION = 149
-/** At most this many declared clicks per chrome-extension run. */
-export const EXTENSION_CLICK_LIMIT = 3
-/** At most this many declared stops per chrome-extension run. */
-export const EXTENSION_STOP_LIMIT = 4
+/** At most this many declared actions (`clicks`) per chrome-extension run: as many as a page run's operations. */
+export const EXTENSION_CLICK_LIMIT = REPOSITORY_OPERATION_LIMIT
+/** At most this many declared stops per chrome-extension run: as many as a page run's stops. */
+export const EXTENSION_STOP_LIMIT = CONFIGURED_OBSERVATION_LIMIT
+/** The most stops a chrome-extension history header of formats 1 to 3 holds, the limit of every Codebook that knows no later format; a history with more is written as {@link CHROME_EXTENSION_HISTORY_HEADER_FORMATS}`.general`, which such a Codebook names as newer than itself. */
+export const EXTENSION_HISTORY_EARLY_STOP_LIMIT = 4
 /** A seeded bookmark tree holds at most this many nodes in total. */
 export const EXTENSION_SEED_BOOKMARK_LIMIT = 200
 /** A seeded bookmark tree is at most this deep. */
@@ -5274,10 +5293,19 @@ export const EXTENSION_SEED_TITLE_LIMIT_CHARS = 256
 export const EXTENSION_SEED_URL_LIMIT_CHARS = 2_048
 /** Seeded storage holds at most this many keys. */
 export const EXTENSION_SEED_STORAGE_KEY_LIMIT = 50
-/** Seeded storage is at most this large as JSON. */
+/** Seeded storage, and the declared seed calls together, are each at most this large as JSON. */
 export const EXTENSION_SEED_STORAGE_LIMIT_BYTES = 65_536
-/** Static-load discovery follows script and import references at most this deep. */
-export const EXTENSION_STATIC_LOAD_DEPTH_LIMIT = 8
+/** A seed declares at most this many `chrome.*` calls: as many as the bookmark nodes it may hold, since each node is one call. */
+export const EXTENSION_SEED_CALL_LIMIT = EXTENSION_SEED_BOOKMARK_LIMIT
+/** A seed call's `chrome.*` method name is at most this long; Chrome's own names stay under half of it. */
+export const EXTENSION_SEED_METHOD_LIMIT_CHARS = 128
+/** The most characters of Chrome's own words about a refused seed call that the refusal quotes. */
+export const EXTENSION_SEED_REFUSAL_LIMIT_CHARS = 500
+/**
+ * How long all calls of one seed may take together.
+ * Protects a start from a call that never settles (one that waits for a user's answer, for example); past it the start ends with SEED_NOT_APPLIED naming the bound. Chrome answers a local call in milliseconds, so 10 s leaves room for 200 of them on a loaded machine.
+ */
+export const EXTENSION_SEED_BOUND_MS = 10_000
 /** The most entries (files, folders, links) the pre-launch link walk lists before it refuses the extension folder. */
 export const EXTENSION_LINK_WALK_ENTRY_LIMIT = 50_000
 /** A stop line longer than this marks its file as bundled (DXR9). */
@@ -5291,6 +5319,11 @@ export const EXTENSION_OPEN_BOUND_MS = 5_000
  * A freshly installed extension's worker can stay listed for more than 3 s while Chrome finishes starting it under load (seen in a full test-suite run on Chrome 156), so the bound leaves room; the wait still ends 500 ms after the worker is gone.
  */
 export const EXTENSION_STOP_WORKERS_BOUND_MS = 10_000
+/**
+ * How long Codebook tries to stop the extension's worker while the surface page is open, before it leaves that page and opens it again under the debugger.
+ * A page that connects to its worker again whenever the connection ends (a side panel, a settings page with a live status) starts the worker as often as Codebook stops it, so more time never helps; a worker that is only slow to end gets the whole {@link EXTENSION_STOP_WORKERS_BOUND_MS} after the page was left.
+ */
+export const EXTENSION_STOP_WORKERS_BESIDE_PAGE_MS = 3_000
 /** How long a dispatched click waits for a pause or settled work before it answers `running`. */
 export const EXTENSION_CLICK_RETURN_BOUND_MS = 10_000
 /** No stop reached for this long after the last click settles the work before the observation. */
@@ -5347,8 +5380,13 @@ export const EXTENSION_BROWSER_POLL_MS = 100
 export const EXTENSION_WORKER_START_RESEND_MS = 1_000
 /** Each command on the owned browser's CDP connection has this deadline unless the caller names another. */
 export const EXTENSION_CDP_COMMAND_TIMEOUT_MS = 10_000
-/** After `ServiceWorker.startWorker`, the popup opens only once the worker has had this long to apply the extension's own state (task 0). */
-export const EXTENSION_POPUP_WORKER_SETTLE_MS = 1_500
+/** The extension's service worker counts as idle once its heap has not changed and no request of it has been open for this long: a worker between two steps of its start (a storage read, a message) goes on within a few milliseconds. */
+export const EXTENSION_WORKER_IDLE_QUIET_MS = 500
+/**
+ * The longest the launch waits for the extension's service worker to become idle: after the install, after a seed, and before the popup opens.
+ * It protects the learner's start from a worker that never rests (a timer, a poll, an open stream). When it is crossed the launch goes on, and the popup shows what the worker had done by then. Five seconds is several times what a worker's own start takes and still far below the time the whole preparation has ({@link REPOSITORY_SETUP_TIMEOUT_MS}).
+ */
+export const EXTENSION_WORKER_IDLE_BOUND_MS = 5_000
 /**
  * After the storage host page is closed, the launch waits at most this long for its target to leave the target list before it opens the popup.
  * Why: Chrome 157 dismisses a popup that opens while the host page (the active tab) is still closing, so the popup vanished about 100 ms after it appeared (Cycle 0096 probe: 0 of 3 popups survived without the wait, 3 of 3 with it).
@@ -5399,19 +5437,22 @@ export const PAUSED_SOURCE_MOVE_ATTEMPTS = 2
 // Lane F (Cycle 0061 pt2, MCP surface and help)
 /**
  * `codebook_start` of a chrome-extension run answers within this time: a preparation still under way answers its `phase`, and the chat reads the run resource until `ready` (CR4).
- * Why 40 s: a preparation may take up to the 90 s setup bound, near the smallest MCP client timeout found for a tool call (120 s idle in Cursor, {@link CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS}; Cursor's agent CLI keeps the MCP SDK's fixed 60 s, which progress notifications do not extend), so the start keeps inside the 45 s every waiting tool call keeps ({@link CONTINUE_ANSWER_CALL_BUDGET_MS}), with room for the book read before it.
+ * Why 40 s: a preparation may take up to {@link REPOSITORY_SETUP_TIMEOUT_MS}, longer than the smallest MCP client timeout found for a tool call (120 s idle in Cursor, {@link CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS}; Cursor's agent CLI keeps the MCP SDK's fixed 60 s, which progress notifications do not extend), so the start keeps inside the 45 s every waiting tool call keeps ({@link CONTINUE_ANSWER_CALL_BUDGET_MS}), with room for the book read before it.
  */
 export const CHROME_EXTENSION_START_ANSWER_MS = 40_000
+/** How long a Chrome extension run waits for its editor window to come to the front before it goes on without its Application view: long enough to come back from a look at another window, short enough that a run nobody watches still gets its stops and values. */
+export const EXTENSION_VIEW_WINDOW_WAIT_MS = 60_000
 /** The oldest Codebook extension version that serves the chrome-extension profile, reported by `codebook_status`. */
 export const CHROME_EXTENSION_MINIMUM_EXTENSION_VERSION = '0.2.59'
-// Cycle 0069 lane A1: the chrome-extension history profile
+// The chrome-extension history profile
 /** The folder of chrome-extension histories beside `node-tests.v1` and `node-servers.v1`; 0.2.69.0 builds no store for it, so a revert leaves its histories on disk, unlisted and never deleted. */
 export const CHROME_EXTENSION_HISTORY_DIRECTORY = 'chrome-extensions.v1'
-/** The `formatVersion` of a chrome-extension history header by run kind: `unpacked` popup/page runs keep 1, `wxtBuild` popup/page runs write 2, and `contentScript` runs (unpacked or WXT) write 3. */
+/** The `formatVersion` of a chrome-extension history header by run kind: `unpacked` popup/page runs keep 1, `wxtBuild` popup/page runs write 2, `contentScript` runs (unpacked or WXT) write 3, and `general` (4) holds what those cannot: a `project-build` run, or more than {@link EXTENSION_HISTORY_EARLY_STOP_LIMIT} stops, on any surface. */
 export const CHROME_EXTENSION_HISTORY_HEADER_FORMATS = {
   unpacked: 1,
   wxtBuild: 2,
   contentScript: 3,
+  general: 4,
 } as const
 /** The `version` of a chrome-extension history's seal, separate from the header format so a header change never rejects existing seals. */
 export const CHROME_EXTENSION_HISTORY_SEAL_VERSION = 1
@@ -5504,16 +5545,30 @@ export const CHROME_EXTENSION_FAILED_STATE_CODES: readonly string[] = [
 /** The newest Vite major the `vite-dev` adapter supports (kept as `supportedMajor` for readers of the older readiness field; see {@link VITE_SUPPORTED_MAJORS}). */
 export const VITE_SUPPORTED_MAJOR = 8
 
-/** The Vite majors the `vite-dev` adapter supports (6, 7, and 8 since API 1.58, Cycle 0187; all expose Vite 6+ `environments.client`). */
-export const VITE_SUPPORTED_MAJORS = [6, 7, 8] as const
+/** The Vite majors the `vite-dev` adapter supports: each one paused a small app at the declared line with its real values. */
+export const VITE_SUPPORTED_MAJORS = [4, 5, 6, 7, 8] as const
 
-/** The react-scripts majors the `react-scripts-dev` adapter supports: 5 (Cycle 0083, decision D3) and 4 (Cycle 0104, which adds the OpenSSL legacy provider on Node 17 or later); any other major is listed but refused. */
-export const REACT_SCRIPTS_SUPPORTED_MAJORS = [4, 5] as const
+/** Why another Vite is refused, as the refusal and the help say it. */
+export const VITE_OTHER_MAJORS_REASON =
+  'the source maps of Vite 3 and older name a file in a form that Codebook cannot tie to the module the page loaded; a newer major than these has not been tried with Codebook'
+
+/** The first Vite major whose dev server runs server code through environments, which is where Codebook proves the line of a server stop. */
+export const VITE_SERVER_STOP_MINIMUM_MAJOR = 6
+
+/** The react-scripts majors the `react-scripts-dev` adapter supports: each one paused a small app at the declared line with its real values. An app on another major is listed but refused. */
+export const REACT_SCRIPTS_SUPPORTED_MAJORS = [3, 4, 5] as const
+
+/** Why another react-scripts is refused, as the refusal and the help say it. */
+export const REACT_SCRIPTS_OTHER_MAJORS_REASON =
+  'react-scripts 2 and older end at their start on a current Node, because their server needs a part that Node has removed; a newer major than these has not been tried with Codebook'
+
+/** The newest react-scripts major that is built on webpack 4. */
+export const REACT_SCRIPTS_WEBPACK_4_LAST_MAJOR = 4
 
 /** The Node option webpack 4 needs on Node 17 or later (it hashes with MD4, which OpenSSL 3 refuses); older Node does not know it and refuses it. */
 export const REACT_SCRIPTS_OPENSSL_LEGACY_OPTION = '--openssl-legacy-provider'
 
-/** The first Node major that ships OpenSSL 3, so the one that needs {@link REACT_SCRIPTS_OPENSSL_LEGACY_OPTION} for react-scripts 4. */
+/** The first Node major that ships OpenSSL 3, so the one that needs {@link REACT_SCRIPTS_OPENSSL_LEGACY_OPTION} for react-scripts 3 and 4. */
 export const REACT_SCRIPTS_OPENSSL_MIN_NODE_MAJOR = 17
 
 /** The longest a `react-scripts/package.json` version may be to be published in `codebook_status`: the studied repository chose that text, so a longer one reads as a version that could not be read. */
@@ -5561,38 +5616,52 @@ export const STATIC_PAGE_READINESS_POLL_MS = 100
 /** The most bytes of an HTML page or a same-origin script of a `static-page` run Codebook reads for readiness and sealing; a larger file is not a page the run can seal. */
 export const STATIC_PAGE_FILE_LIMIT_BYTES = 1_048_576
 
-/** The most `<script src>` and `<link href>` references of the entry page that readiness checks (the first ones, in document order); a page that names more is judged on these. */
-export const STATIC_PAGE_REFERENCES_MAX = 64
-
 /** The most characters of page-controlled text (a reference, a file or a library name) a static-page refusal or status line carries; longer text is cut. */
 export const STATIC_PAGE_REFUSAL_TEXT_MAX_CHARS = 200
 
-/** The most same-origin scripts of the entry page whose text readiness reads for a bare-specifier import (one level deep). */
-export const STATIC_PAGE_SCRIPT_READS_MAX = 16
-
-/** The folders under the repository root whose children a `static-page` discovery lists as candidate pages (besides the root itself). */
-export const STATIC_PAGE_DISCOVERY_FOLDERS = ['examples', 'apps'] as const
-
-/** The most candidate pages a `static-page` discovery lists in `codebook_status`; a longer list is cut and reported as truncated by `limit`. */
-export const STATIC_PAGE_DISCOVERY_PACKAGES_MAX = 40
+/** The most bytes of a plain page's own scripts that are read, all together, to see whether one needs a bundler or imports the declared library. They are held as text in the extension host; the scripts past it are named as not checked, and the page starts all the same. Reading this much takes less than half a second. */
+export const STATIC_PAGE_SCRIPTS_LIMIT_BYTES = 33_554_432
 
 /** The `Cache-Control` value the static page server answers with, so the browser never serves a stale copy of a file the seal read. */
 export const STATIC_PAGE_CACHE_CONTROL = 'no-store'
 
-/** The hosts whose package URLs a declared `library` replaces with the packed build: `https://unpkg.com/<name>@<version>/<path>` and `https://cdn.jsdelivr.net/npm/<name>@<version>/<path>` (Cycle 0105, decision D5). */
-export const STATIC_PAGE_CDN_HOSTS = [
+/**
+ * The public CDNs that serve npm packages, with what stands before the package's name in an address.
+ *
+ * Why it exists: a page that takes the declared `library` from one of them gets the packed build instead, so the CDN has to be known by its addresses. `modules` marks a CDN that answers every address as an ES module; `versionFolder` one that writes the version as a folder of its own and leaves out the folder the build lies in.
+ */
+export const PACKAGE_CDNS: readonly PackageCdn[] = [
   { host: 'unpkg.com', prefix: '/' },
   { host: 'cdn.jsdelivr.net', prefix: '/npm/' },
-] as const
+  { host: 'esm.run', prefix: '/', modules: true },
+  { host: 'esm.sh', prefix: '/', modules: true },
+  // The addresses of what this CDN built stand below a word of their own.
+  { host: 'cdn.skypack.dev', prefix: '/-/', modules: true },
+  { host: 'cdn.skypack.dev', prefix: '/pin/', modules: true },
+  { host: 'cdn.skypack.dev', prefix: '/', modules: true },
+  { host: 'ga.jspm.io', prefix: '/npm:', modules: true },
+  { host: 'jspm.dev', prefix: '/npm:', modules: true },
+  { host: 'jspm.dev', prefix: '/', modules: true },
+  {
+    host: 'cdnjs.cloudflare.com',
+    prefix: '/ajax/libs/',
+    versionFolder: true,
+  },
+]
+
+/** One entry of {@link PACKAGE_CDNS}. */
+export type PackageCdn = Readonly<{
+  host: string
+  prefix: string
+  modules?: true
+  versionFolder?: true
+}>
 
 /** The most bytes of one packed library file the CDN redirect serves (a larger file is answered as absent); also bounds the map it inlines. */
 export const STATIC_PAGE_CDN_FILE_LIMIT_BYTES = 33_554_432
 
-/** The most levels of relative imports below an entry file of the packed library that the library seal follows, so a stop in a code-split chunk is sealed (Cycle 0105, decision D-g). */
-export const STATIC_PAGE_CDN_CHAIN_DEPTH_MAX = 3
-
-/** The most packed library files (entry files included) the library seal reads while following relative imports. */
-export const STATIC_PAGE_CDN_CHAIN_FILES_MAX = 16
+/** The most bytes of the packed library that are read while a library stop looks for the file that holds it, from the files the page names along their relative imports, each file once. The files stay in the extension host's memory; a search that ends here says so instead of "not in the build". */
+export const STATIC_PAGE_LIBRARY_READ_LIMIT_BYTES = 134_217_728
 
 /** The most characters read at a place a source map names to find the variable there and the member behind it ({@link mappedIdentifiersOf}); a JavaScript identifier is far shorter. */
 export const MAPPED_IDENTIFIER_SCAN_CHARS = 256
@@ -5665,6 +5734,21 @@ export const DEVELOPMENT_SERVER_MESSAGE_QUEUE_LIMIT = 32
 
 /** The longest a `vite/package.json` version may be (the study schema's `viteVersion` limit). */
 export const VITE_VERSION_MAX_CHARS = 64
+
+/** The oldest Next release line (major, minor) a run supports: the first that ships the compiled server runtimes (`next/dist/compiled/next-server`), whose frames tell a page's data function, a route handler and an API route from other code. An older Next is refused before a start with that reason ({@link nextVersionRefusal}). */
+export const NEXT_MINIMUM_VERSION: readonly [major: number, minor: number] = [
+  13, 5,
+]
+
+/** The longest the project's own Next may take to load its configuration before a start ({@link readNextSettings}). Loading takes well under a second; a configuration that fetches or compiles something first gets a third of the setup budget, so the server still has the rest. Past it the run goes on with Next's defaults, and Next reports the configuration itself. */
+export const NEXT_SETTINGS_TIMEOUT_MS = 30_000
+/** The most the load of a Next configuration may print, its own lines included, before it is ended ({@link readNextSettings}). */
+export const NEXT_SETTINGS_OUTPUT_LIMIT_BYTES = 1024 * 1024
+
+/** How a Next module's source map names an original of the app, for the editor's debugger to turn into its file: webpack's address with any namespace (`webpack://_N_E/./app/page.tsx` in the page, `webpack://<package name>/./app/page.tsx?1a2b` in the server of Next before 15; the debugger drops the hash). `?:*` is js-debug's wildcard that takes no part in the replacement. */
+export const NEXT_MODULE_SOURCE_PATTERN = 'webpack://?:*/./*'
+/** How Next before 15 starts the name of an original outside the app, a workspace library's file, in a module's source map: webpack's address with any namespace, followed by the path relative to the app (`../../packages/lib/dist/index.js`). Later versions name an original by its absolute path. */
+export const NEXT_MODULE_SOURCE_PREFIX = 'webpack://?:*/'
 
 /** The longest a `next/package.json` version may be to be published (the run resource's `nextVersion`, the journal, the Output line and the failure details): the studied repository chose that text, so a longer one reads as a version that could not be read. */
 export const NEXT_VERSION_MAX_CHARS = 64
@@ -5777,9 +5861,9 @@ export const NEXT_QUOTED_OUTPUT_LIMIT_BYTES = 2_048
 /** How often a Pages run reads `window.next.router` while it waits for the page router to become ready, within the remaining setup budget. */
 export const NEXT_ROUTER_POLL_INTERVAL_MS = 100
 
-/** The sentence a Next launch or compile failure on the Pages path adds when the project's own `dev` script does not ask for webpack (Next 16 runs Turbopack by default). */
+/** The sentence a Next launch or compile failure on the Pages path adds when the project's own `dev` script does not ask for webpack (Next 16 runs Turbopack by default, and many scripts for earlier versions ask for it). */
 export const NEXT_WEBPACK_COMPATIBILITY_SENTENCE =
-  'Codebook runs your Next app with webpack (`next dev --webpack`) even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.'
+  'Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.'
 
 /** The most reloads before the inputs the run tolerates (a dependency optimizer reloads once or twice). */
 export const VITE_PAGE_GENERATION_LIMIT = 4
@@ -5805,7 +5889,7 @@ export const VITE_LAUNCHER_MESSAGES = {
   libraryModulesResult: 'vite-library-modules-result',
   /** Command after listening: asks the launcher whether one direct plain-JS module's served text differs from disk exclusively in `vite:import-analysis` ESM specifier rewrites. */
   moduleTransformEvidence: 'vite-module-transform-evidence',
-  /** Report answering {@link VITE_LAUNCHER_MESSAGES.moduleTransformEvidence}: verification verdict and changed 1-based specifier line numbers. */
+  /** Report answering {@link VITE_LAUNCHER_MESSAGES.moduleTransformEvidence}: verification verdict and the 1-based lines Vite rewrote. */
   moduleTransformEvidenceResult: 'vite-module-transform-evidence-result',
 } as const
 
@@ -5838,26 +5922,18 @@ export const VITE_SERVER_ANY_ROUTE = '/[[...path]]'
 /** Plain JavaScript extensions eligible for launcher-verified `vite:import-analysis` specifier-rewrite sealing when served directly from disk without transpilation. */
 export const VITE_RAW_JS_EXTENSIONS: readonly string[] = ['.js', '.mjs', '.cjs']
 
-/** Maximum distinct plain-JS modules cached by the launcher's pre-`vite:import-analysis` observer per Vite server process. */
-export const VITE_OBSERVED_MODULE_LIMIT_COUNT = 512
-
-/** Maximum total UTF-8 bytes retained by the launcher's pre-`vite:import-analysis` observer cache. */
-export const VITE_OBSERVED_MODULE_LIMIT_BYTES = 32 * 1024 * 1024
-
-/** Timeout in milliseconds for one launcher IPC query verifying a direct plain-JS import-specifier rewrite. */
+/** Timeout in milliseconds for one launcher IPC query verifying a direct plain-JS import rewrite. */
 export const VITE_TRANSFORM_EVIDENCE_TIMEOUT_MS = 10_000
 
-/** The most modules one walk of Vite's client module graph visits before it ends with the `modules` bound (a library stop is then refused, never guessed). */
-export const VITE_LIBRARY_WALK_MODULE_LIMIT_COUNT = 500
-
-/** The most transformed code one walk of Vite's client module graph reads before it ends with the `bytes` bound. */
-export const VITE_LIBRARY_WALK_CODE_LIMIT_BYTES = 20 * 1024 * 1024
+/** The most code of served modules that a library stop's search takes: one walk of Vite's client module graph transforms no more, and the extension host holds no more of the library's modules at once. As much as one bundle with its map ({@link REPOSITORY_JAVASCRIPT_LIMIT_BYTES}, {@link REPOSITORY_MAP_LIMIT_BYTES}), because the modules are held the same way. A stop found by then is sealed; otherwise the refusal says that the search did not see the whole graph. */
+export const VITE_LIBRARY_WALK_CODE_LIMIT_BYTES =
+  REPOSITORY_JAVASCRIPT_LIMIT_BYTES + REPOSITORY_MAP_LIMIT_BYTES
 
 /** The most entry URLs one library-modules command may carry, and so the most module scripts one entry page may list for a library stop's walk: a page listing more is refused as `library-build-unmapped` with cause `bound` before any command is sent, and a longer list in a command is malformed and refused. */
 export const VITE_LIBRARY_WALK_ENTRY_LIMIT_COUNT = 64
 
-/** The longest one walk of Vite's client module graph runs before it ends with the `deadline` bound. */
-export const VITE_LIBRARY_WALK_DEADLINE_MS = 15_000
+/** The longest one walk of Vite's client module graph runs before it ends with the `deadline` bound: half of the setup ({@link REPOSITORY_SETUP_TIMEOUT_MS}), so a large app that Vite transforms for the first time is walked and the page still has time to open. A stop found by then is sealed; otherwise the refusal names the time. */
+export const VITE_LIBRARY_WALK_DEADLINE_MS = REPOSITORY_SETUP_TIMEOUT_MS / 2
 
 /** The most candidate module URLs a Vite `library-not-in-build` refusal lists in its message and in `details.candidates`; the rest is counted ("and N more"). */
 export const VITE_LIBRARY_CANDIDATE_LIST_LIMIT_COUNT = 5
@@ -5953,8 +6029,6 @@ export const PAGE_REQUEST_IGNORED_PATHS = [
 export const PAGE_REQUEST_HOT_UPDATE_MARKER = '.hot-update.'
 /** The last UTF-16 code unit (a space) the URL parser trims from each end of the text it is given: every code unit up to it, the C0 controls included, is dropped there, so a learner secret that ends with one is sent without it at the end of a URL. */
 export const URL_PARSER_TRIMMED_MAX_CODE_UNIT = 0x20
-/** The file name of an App Router route handler (`route.ts|js|tsx|jsx`); the one pattern the route lookup and the stop judgement read. */
-export const ROUTE_HANDLER_FILE_NAME = /^route\.(?:ts|js|tsx|jsx)$/
 /** The HTTP method names a route handler exports; the one list the classifier and the help read. */
 export const HTTP_METHOD_NAMES = [
   'GET',
@@ -5986,9 +6060,6 @@ export const API_PROXY_PATH_MAX_CHARS = 256
  */
 export const API_SERVER_PAGE_ROUTE_RULE =
   "A question that starts from the repository's own web app (what the server does when the learner signs in, opens a screen or presses something) uses a browser run of the app that declares `apiServer` when the app is a Vite or Expo app whose page reaches the repository's own Node API (`viteApiServer` for a Vite app from API 1.38, `expoWebQuickStart.apiServer` for an Expo app from API 1.37), so the server stop pauses during the request the page sends; a Next app's own server code (route handlers, server actions, API routes) pauses in its own browser run (see its help) and never declares `apiServer`; the `node-server` profile is for a server request asked on its own, with no screen, for an API that is not part of a Vite, Expo or Next app run, or when the app's adapter is not ready."
-
-/** The most characters of one script text that the bare-import scan of a `static-page` readiness reads; the scan is linear in it, and a longer text is judged on this prefix. */
-export const STATIC_PAGE_IMPORT_SCAN_MAX_CHARS = 1_048_576
 
 /** How often a recorded stop (`hold: "record"`) checks whether the stack refresh js-debug started on its pause was verified, before the run resumes that stop. */
 export const RECORDED_STOP_REFRESH_POLL_MS = 10

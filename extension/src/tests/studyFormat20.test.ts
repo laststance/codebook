@@ -48,7 +48,7 @@ const API_SERVER = {
 
 /** The files of the shared operations study, moved into the app's and the API's folders. */
 const MOVED_PATHS: Record<string, string> = {
-  'src/theme.ts': 'apps/app/src/theme.ts',
+  'src/theme.ts': 'apps/mobile/src/theme.ts',
   'src/mode.ts': 'apps/api/src/mode.ts',
 }
 
@@ -102,7 +102,7 @@ function viteApiServerStudy(
   const configuration = parseConfiguration({
     ...base.configuration,
     adapter: 'vite-dev',
-    packageRoot: 'apps/app',
+    packageRoot: 'apps/mobile',
     ...(apiServer === null ? {} : { apiServer }),
     source: {
       ...base.configuration.source,

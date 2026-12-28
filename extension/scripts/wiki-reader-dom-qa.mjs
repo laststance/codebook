@@ -326,8 +326,8 @@ function sampleManifest(projectRoot, sources) {
   const chapterTitles = [
     'Repository structure',
     'Architecture',
-    'Authentication',
-    'Creating an invoice',
+    'Who may borrow',
+    'Reserving one book',
     'Data layer',
     // A title that cannot break, as a page about one function has.
     'createConfiguredBrowserRunPreparationForReplay',
@@ -382,7 +382,7 @@ function sampleManifest(projectRoot, sources) {
         section: 'Guide',
         contentHtml:
           path === PACKAGE_MANIFEST_PAGES.asPublished
-            ? `<h2 id="scripts">The package manifest</h2><p>Explained from <a href="vscode://laststance.codebook/source?root=${encodeURIComponent(projectRoot)}&amp;path=package.json&amp;line=31">package.json:31</a>.</p>`
+            ? `<h2 id="scripts">The package manifest</h2><p>Explained from <a href="vscode://laststance.codebook/source?root=${encodeURIComponent(projectRoot)}&amp;path=package.json&amp;line=31&amp;sha256=${sources.find(({ path: source }) => source === 'package.json').sha256}">package.json:31</a>.</p>`
             : '<h2 id="scripts">The package manifest</h2><p>Explained from source.</p>',
         sources: [PACKAGE_MANIFEST, { path: 'src/a.ts', line: 1 }],
         outline: [{ id: 'scripts', label: 'The package manifest' }],
@@ -418,13 +418,6 @@ function sampleManifest(projectRoot, sources) {
     assets: [OWN_IMAGE],
     excludedPaths: [],
     includedSources: sources,
-    // The sample is a small Wiki: what a family's figures cite counts for none of the rules of a large one.
-    coverageExceptions: Object.values(FIGURE_FAMILIES)
-      .flatMap((family) => Object.keys(family.sources ?? {}))
-      .filter((path) =>
-        /\.(?:[cm]?[jt]sx?|vue|svelte|astro|py|rs|swift|sh)$/.test(path),
-      )
-      .map((path) => ({ path, reason: 'The source of a sample figure.' })),
   }
 }
 
@@ -754,7 +747,7 @@ async function publishWikiFromCrlfShell() {
       'publish-wiki.mjs',
       'render-wiki.mjs',
       'render-wiki-diagrams.mjs',
-      'second-look.mjs',
+      'diagram-layout.mjs',
       ...EXPLAINER_MODULES,
       'reader-shell.html',
     ]) {
@@ -1949,7 +1942,7 @@ async function check(page, options, collected) {
   }
   /** Measures the rail at 960 x 600 with the watch-bound and learner-file end sentences: the end of a VS Code watch at its bound and a VS Code update that stopped on twelve files of the learner's, each with a chat that goes on and the steps for it. The refusal's sentence, with the end of an update somebody else may still publish, is measured by the step before. @example await measureRailWithStoppedWatchEnds() */
   const measureRailWithStoppedWatchEnds = async () => {
-    // Arrange: the check's reader answers a VS Code watch that passed its 15 minutes while the chat still works. Act: the page is loaded at 960 x 600 and words that state itself.
+    // Arrange: the check's reader answers a VS Code watch that ended because nothing was written for 20 minutes. Act: the page is loaded at 960 x 600 and words that state itself.
     await answerUpdateStatus('watchPastItsBound')
     await openWiki(960, 600)
     await page.waitForSelector(
@@ -1961,12 +1954,12 @@ async function check(page, options, collected) {
     })
     // Assert
     record(
-      'in the Wiki reader at 960 x 600 the right rail is at most 45vh high and shows the whole sentence of a VS Code watch that passed its 15 minutes, with the steps for a chat that waits, still works or stopped, and its output line without a scrollbar',
+      'in the Wiki reader at 960 x 600 the right rail is at most 45vh high and shows the whole sentence of a VS Code watch in which nothing was written for 20 minutes, with the steps for a chat that waits, still works or stopped, and its output line without a scrollbar',
       atTheBound,
       {
         ...railChecks(atTheBound),
         isSentenceOfTheBound: atTheBound.statusText.startsWith(
-          'No new site appeared within 15 minutes, so Codebook stopped watching at ',
+          'No new site appeared: nothing was written for 20 minutes, so Codebook stopped watching at ',
         ),
         doesSentenceNameEveryStep: atTheBound.statusText.endsWith(
           '. Nothing had been replaced by then. Check the VS Code chat: answer it if it waits for you; let it finish if it is still working (it can still publish, and the Wiki page says when it has). If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for that chat.',
@@ -3250,33 +3243,33 @@ async function check(page, options, collected) {
           getComputedStyle(element).animationName !== 'none',
       ).length,
     }))
-  /** What the working examples of the pinned Explainer Pattern page light for the same presses: the row of a table by its two answers, the lines of a tour's steps, the first step of a pressed file and the lines of the callouts. */
-  const EXAMPLE = {
+  /** What each press has to light in the sample figures, written out by hand: the row of the table by its two answers, the lines of the tour's steps, the first step of a pressed file and the lines of the callouts. */
+  const EXPECTED = {
     rows: {
-      'yes yes': 'auth.config.ts:12',
-      'yes no': 'auth.config.ts:13',
-      'no yes': 'auth.config.ts:15',
-      'no no': 'auth.config.ts:17',
+      'yes yes': 'desk/lending.ts:8',
+      'yes no': 'desk/lending.ts:9',
+      'no yes': 'desk/lending.ts:11',
+      'no no': 'desk/lending.ts:13',
     },
     steps: [
-      'app/ui/search.tsx:29',
-      'app/ui/search.tsx:10',
-      'app/ui/search.tsx:18',
-      'app/dashboard/invoices/page.tsx:25',
-      'app/dashboard/invoices/page.tsx:36',
-      'app/ui/invoices/table.tsx:15',
-      'app/lib/data.ts:129',
-      'app/lib/data.ts:154',
+      'desk/note-field.ts:29',
+      'desk/note-field.ts:14',
+      'desk/note-field.ts:21',
+      'desk/book-page.ts:17',
+      'desk/book-page.ts:24',
+      'desk/notes-of-the-book.ts:9',
+      'desk/notes.ts:47',
+      'desk/notes.ts:58',
     ],
     files: {
-      'app/ui/search.tsx': 'app/ui/search.tsx:29',
-      'app/dashboard/invoices/page.tsx': 'app/dashboard/invoices/page.tsx:25',
-      'app/ui/invoices/table.tsx': 'app/ui/invoices/table.tsx:15',
-      'app/lib/data.ts': 'app/lib/data.ts:129',
+      'desk/note-field.ts': 'desk/note-field.ts:29',
+      'desk/book-page.ts': 'desk/book-page.ts:17',
+      'desk/notes-of-the-book.ts': 'desk/notes-of-the-book.ts:9',
+      'desk/notes.ts': 'desk/notes.ts:47',
     },
-    callouts: [11, 12, 16, 18, 19],
+    callouts: [15, 16, 19, 20, 23],
   }
-  /** Reads the text of every element a selector finds. @example await textsOf('button.xp-file') // => ['app/ui/search.tsx', …] */
+  /** Reads the text of every element a selector finds. @example await textsOf('button.xp-file') // => ['desk/note-field.ts', …] */
   const textsOf = (selector) =>
     page.evaluate(
       (found) =>
@@ -3349,24 +3342,24 @@ async function check(page, options, collected) {
   const figureChecks = (seen) => ({
     doesEachCaseLightItsRow:
       JSON.stringify(Object.entries(seen.rows).sort()) ===
-      JSON.stringify(Object.entries(EXAMPLE.rows).sort()),
-    isTheRowSaid: seen.saidRow === 'The page opens.',
+      JSON.stringify(Object.entries(EXPECTED.rows).sort()),
+    isTheRowSaid: seen.saidRow === 'The visitor reads it here.',
     doesNextWalkEveryStep:
-      JSON.stringify(seen.steps) === JSON.stringify(EXAMPLE.steps),
+      JSON.stringify(seen.steps) === JSON.stringify(EXPECTED.steps),
     doesTheEndStay:
-      seen.pastTheEnd.shownPlace === EXAMPLE.steps.at(-1) &&
+      seen.pastTheEnd.shownPlace === EXPECTED.steps.at(-1) &&
       seen.pastTheEnd.said ===
-        'Step 8 of 8: returns the rows, fetchFilteredInvoices to InvoicesTable',
-    doesBackGoBack: seen.back.shownPlace === EXAMPLE.steps.at(-2),
+        'Step 8 of 8: returns the notes, readNotesOfTheBook to NotesOfTheBook',
+    doesBackGoBack: seen.back.shownPlace === EXPECTED.steps.at(-2),
     doesAFileOpenItsFirstStep:
-      JSON.stringify(seen.files) === JSON.stringify(EXAMPLE.files),
+      JSON.stringify(seen.files) === JSON.stringify(EXPECTED.files),
     doesAStepOpen:
-      seen.chosenStep.shownPlace === EXAMPLE.steps[3] &&
-      JSON.stringify(seen.chosenStep.litLines) === '[25]' &&
-      seen.chosenStep.litStep === '4 asks for the page count :25',
+      seen.chosenStep.shownPlace === EXPECTED.steps[3] &&
+      JSON.stringify(seen.chosenStep.litLines) === '[17]' &&
+      seen.chosenStep.litStep === '4 asks how many there are :17',
     doesEachReasonLightItsLine:
-      JSON.stringify(seen.callouts) === JSON.stringify(EXAMPLE.callouts),
-    isTheLineSaid: seen.lastCallout.said === 'Line 19 is lit.',
+      JSON.stringify(seen.callouts) === JSON.stringify(EXPECTED.callouts),
+    isTheLineSaid: seen.lastCallout.said === 'Line 23 is lit.',
     doesASecondPressPutTheLineOut:
       seen.unlit.litLines.length === 0 && seen.unlit.said === 'No line is lit.',
   })
@@ -3385,12 +3378,12 @@ async function check(page, options, collected) {
     const motion = await motionOf()
     // Assert
     record(
-      'the pointer operates a Decision Table, a Code Step Tour and Numbered Callouts as the working examples of the Explainer Pattern page do: each case lights its row, Next, Back, a file and a step show their lines, and each reason lights its line, while nothing moves or starts by itself',
+      'the pointer operates a Decision Table, a Code Step Tour and Numbered Callouts: each case lights its row, Next, Back, a file and a step show their lines, and each reason lights its line, while nothing moves or starts by itself',
       { atRest, seen, motion },
       {
         ...figureChecks(seen),
-        isTheFirstCaseLit: atRest.table.litRow === 'auth.config.ts:12',
-        isTheFirstStepShown: atRest.tour.shownPlace === EXAMPLE.steps[0],
+        isTheFirstCaseLit: atRest.table.litRow === 'desk/lending.ts:8',
+        isTheFirstStepShown: atRest.tour.shownPlace === EXPECTED.steps[0],
         isNoCalloutLit: atRest.callouts.litLines.length === 0,
         isNothingSaidBeforeAPress:
           atRest.table.said === '' && atRest.tour.said === '',
@@ -3445,19 +3438,20 @@ async function check(page, options, collected) {
           JSON.stringify(bySpace.callouts) === JSON.stringify(byEnter.callouts),
         isTheTableInOrder:
           namesOf('decision-table').join(' | ') ===
-          'auth.config.ts:10 | auth.config.ts:9 | Page under /dashboard: yes | Signed in: yes | auth.config.ts:12 | auth.config.ts:13 | auth.config.ts:15 | auth.config.ts:17',
+          'desk/lending.ts:6 | desk/lending.ts:5 | Book from rare/: yes | Has a card: yes | desk/lending.ts:8 | desk/lending.ts:9 | desk/lending.ts:11 | desk/lending.ts:13',
         isTheTourInOrder:
           namesOf('code-step-tour').join(' | ') ===
-          'User | Search | Page | InvoicesTable | fetchFilteredInvoices | PostgreSQL | app/ui/search.tsx | 1 types a letter :29 User to Search | 2 waits 300 ms :10 in Search | 3 changes the URL :18 Search to Page | app/dashboard/invoices/page.tsx | 4 asks for the page count :25 Page to fetchFilteredInvoices | 5 passes query :36 Page to InvoicesTable | app/ui/invoices/table.tsx | 6 asks for six rows :15 InvoicesTable to fetchFilteredInvoices | app/lib/data.ts | 7 SELECT :129 fetchFilteredInvoices to PostgreSQL | 8 returns the rows :154 fetchFilteredInvoices to InvoicesTable | Back | Next | app/ui/search.tsx:29',
+          'Visitor | NoteField | BookPage | NotesOfTheBook | readNotesOfTheBook | SQLite | desk/note-field.ts | 1 types a letter :29 Visitor to NoteField | 2 waits 300 ms :14 in NoteField | 3 marks the book :21 NoteField to BookPage | desk/book-page.ts | 4 asks how many there are :17 BookPage to readNotesOfTheBook | 5 passes the id :24 BookPage to NotesOfTheBook | desk/notes-of-the-book.ts | 6 asks for ten notes :9 NotesOfTheBook to readNotesOfTheBook | desk/notes.ts | 7 SELECT :47 readNotesOfTheBook to SQLite | 8 returns the notes :58 readNotesOfTheBook to NotesOfTheBook | Back | Next | desk/note-field.ts:29',
         areTheCalloutsInOrder:
           namesOf('numbered-callouts').length === 11 &&
-          namesOf('numbered-callouts')[1] === '1 Copies the current URL.' &&
-          namesOf('numbered-callouts')[2] === 'line 11',
+          namesOf('numbered-callouts')[1] ===
+            '1 Spaces at both ends are not part of the note.' &&
+          namesOf('numbered-callouts')[2] === 'line 15',
         hasEveryStopARing: stops.every((stop) => stop.hasRing),
         doesTheFocusStayAtTheEnd: byEnter.pastTheEnd.focused === 'Next',
         doesTheFocusStayOnAStep:
           byEnter.chosenStep.focused ===
-          '4 asks for the page count :25 Page to fetchFilteredInvoices',
+          '4 asks how many there are :17 BookPage to readNotesOfTheBook',
         doesNothingMove: motion.running === 0 && motion.transitions === 0,
       },
     )
@@ -3543,12 +3537,12 @@ async function check(page, options, collected) {
     const address = `${options.url}${options.figuresPage}`
     const breaks = {
       'decision-table': [
-        '<button type="button" data-condition="0"><span class="sr-only">Page under /dashboard: </span><span>yes</span></button>',
+        '<button type="button" data-condition="0"><span class="sr-only">Book from rare/: </span><span>yes</span></button>',
         '<button type="button" data-condition="0"></button>',
       ],
       'code-step-tour': [
-        '<span class="sr-only"> in Search</span>',
-        '<i> in Search</i>',
+        '<span class="sr-only"> in NoteField</span>',
+        '<i> in NoteField</i>',
       ],
     }
     const seen = {}
@@ -3725,9 +3719,12 @@ async function check(page, options, collected) {
   }
   const layOutDrawings = async () => {
     const measured = {}
-    // Act: the narrowest ordinary desktop window, in which a third column stood outside the article, and a wide one.
-    for (const width of [1300, 1600])
-      for (const theme of ['light', 'dark']) {
+    // Act: the two layouts in which an article is narrow, and a wide window; the last theme is that of Windows High Contrast.
+    for (const width of [800, 1100, 1600])
+      for (const theme of ['light', 'dark', 'forced']) {
+        await page.emulateMedia({
+          forcedColors: theme === 'forced' ? 'active' : 'none',
+        })
         await openWiki(width, 850, options.diagramsPage)
         if (theme === 'dark') await page.click('button#theme-toggle')
         measured[`${width} ${theme}`] = await page.evaluate(() => {
@@ -3772,9 +3769,51 @@ async function check(page, options, collected) {
                 const text = group.querySelector('text').getBoundingClientRect()
                 return text.left >= box.left && text.right <= box.right
               }
+              const boxes = [...nodes, ...arrows].map((group) =>
+                insideOf(group.querySelector('rect')),
+              )
+              const coveredBoxes = boxes.filter((box, index) =>
+                boxes
+                  .slice(index + 1)
+                  .some(
+                    (other) =>
+                      box.left < other.right &&
+                      other.left < box.right &&
+                      box.top < other.bottom &&
+                      other.top < box.bottom,
+                  ),
+              ).length
+              const paper = getComputedStyle(document.body).backgroundColor
+              const looks = [
+                ...arrows.flatMap((arrow) => [
+                  getComputedStyle(arrow.querySelector('path')).stroke,
+                  getComputedStyle(arrow.querySelector('text')).fill,
+                ]),
+                ...nodes.map(
+                  (node) => getComputedStyle(node.querySelector('text')).fill,
+                ),
+              ]
               return {
                 id: figure.id,
                 hiddenPx: canvas.scrollWidth - canvas.clientWidth,
+                isReachedByKeyboard: canvas.tabIndex === 0,
+                // Forced colours paint no shadow; there the scroll bar tells it.
+                hasShadowsAtItsEdges:
+                  getComputedStyle(canvas).backgroundImage.split(
+                    'linear-gradient',
+                  ).length === 5,
+                hasScrollBarInTheColourOfText:
+                  getComputedStyle(canvas, '::-webkit-scrollbar-thumb')
+                    .backgroundColor === getComputedStyle(canvas).color,
+                coveredBoxes,
+                partsInTheColourOfThePaper: looks.filter(
+                  (look) => look === paper,
+                ).length,
+                labelsOnAnotherPaper: arrows.filter(
+                  (arrow) =>
+                    getComputedStyle(arrow.querySelector('rect')).fill !==
+                    paper,
+                ).length,
                 nodesBehindArrows: arrows.reduce(
                   (sum, arrow) => sum + passedNodesOf(arrow),
                   0,
@@ -3799,20 +3838,39 @@ async function check(page, options, collected) {
           fullPage: false,
         })
       }
+    await page.emulateMedia({ forcedColors: 'none' })
     const drawings = Object.values(measured).flat()
+    const [large, fitting] = [true, false].map((isLarge) =>
+      drawings.filter(({ id }) => id.endsWith('eight-parts') === isLarge),
+    )
     // Assert
     record(
-      'a flow of three columns, a flow whose own grid leads an arrow behind a node and a sequence of four parts stand whole in the article at 1300 and 1600 px in the light and the dark theme: nothing scrolls sideways, no arrow passes behind a node it neither leaves nor reaches, the words stay inside their boxes at 13 px, and code a chat marked with backticks is shown as code',
+      'a flow of an older record, a flow with a decision and two ways back in Japanese and a sequence of four parts stand whole in the article at 800, 1100 and 1600 px in the light theme, the dark theme and forced colours, and a sequence of eight parts scrolls in the narrow ones and shows that it goes on: no arrow passes behind a node it neither leaves nor reaches, no label or box covers another one, the words stay inside their boxes at 13 px, every line and word differs from the paper, and code a chat marked with backticks is shown as code',
       { measured, heading: await page.innerHTML('#drawings') },
       {
-        areAllDrawn: drawings.length === 12,
-        doesNothingScroll: drawings.every(({ hiddenPx }) => hiddenPx <= 0),
+        areAllDrawn: drawings.length === 36,
+        doesNothingElseScroll: fitting.every(({ hiddenPx }) => hiddenPx <= 0),
+        doesTheLargeOneShowThatItGoesOn:
+          measured['800 light'].at(-1).hiddenPx > 0 &&
+          large.every(
+            (drawing) =>
+              drawing.isReachedByKeyboard &&
+              (drawing.hasShadowsAtItsEdges ||
+                drawing.hasScrollBarInTheColourOfText),
+          ),
         isNoArrowHidden: drawings.every(
           ({ nodesBehindArrows }) => nodesBehindArrows === 0,
+        ),
+        isNothingCovered: drawings.every(
+          ({ coveredBoxes }) => coveredBoxes === 0,
         ),
         areWordsInTheirBoxes: drawings.every(
           ({ textsWiderThanTheirBox, fontSizes }) =>
             textsWiderThanTheirBox === 0 && fontSizes === '13px',
+        ),
+        isEverythingSeen: drawings.every(
+          ({ partsInTheColourOfThePaper, labelsOnAnotherPaper }) =>
+            partsInTheColourOfThePaper === 0 && labelsOnAnotherPaper === 0,
         ),
         isCodeShownAsCode:
           drawings.every(
@@ -3958,7 +4016,8 @@ const updateStatuses = {
     state: 'timed-out',
     host: 'vscode',
     finishedAt: new Date().toISOString(),
-    timeoutMs: 900_000,
+    timeoutMs: 1_200_000,
+    wasSilent: true,
     site: 'kept',
     outputDirectory: wiki.outputDirectory,
     outputLabel: '.codebook/wiki',

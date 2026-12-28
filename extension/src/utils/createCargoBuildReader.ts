@@ -8,7 +8,7 @@ import { stripTerminalControls } from './stripTerminalControls'
 
 /** What a run hears of its Cargo build while Cargo works. */
 export type CargoBuildListener = {
-  /** One whole line as Cargo wrote it, without terminal sequences and with secrets masked, such as `   Compiling aube-util v2.2.9 (/repo/vendor/aube/crates/aube-util)`. */
+  /** One whole line as Cargo wrote it, without terminal sequences and with secrets masked, such as `   Compiling clay-util v2.2.9 (/repo/vendor/clay/crates/clay-util)`. */
   onLine(line: string): void
   /** Where the build stands, told when it changes: the count (`Compiling 143 of 390`), or one of Cargo's own lines whole, which {@link CargoBuildListener.onLine} then told as well. Its private folders are not hidden yet. */
   onState(state: string, isCount: boolean): void
@@ -16,7 +16,7 @@ export type CargoBuildListener = {
   onEnd(): void
 }
 
-/** Cargo's bar, whose two numbers count finished and planned compile steps: `    Building [===>    ] 143/390: aube-util, nub-core(build)`; without the word when the learner's Cargo is set to quiet. */
+/** Cargo's bar, whose two numbers count finished and planned compile steps: `    Building [===>    ] 143/390: clay-util, kiln-core(build)`; without the word when the learner's Cargo is set to quiet. */
 const BUILD_BAR = /^\s*(?:Building\s+)?\[[=> ]*\]\s+(\d+)\/(\d+)(?=[:\s]|$)/
 
 /** A line that says what is being done: Cargo's own (`    Updating crates.io index`, `   Compiling syn v3.0.1`) or rustup's (`info: downloading component 'rustc'`). The lines of a warning, its drawn code included, say nothing about the build. */

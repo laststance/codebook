@@ -20,7 +20,6 @@
  * - `fields`: the checks of its own fields, made with `explainer-kit.mjs`
  * - `check(record, read, report)`: what the fields say together and against the source, once each has its form; with `namesAllAtOnce` also beside other mistakes
  * - `draw(record, read)`: the body of the figure in its first state, with the sentence for a page without the script
- * - `explanationOf(record)`: the texts that count as explanation for the depth rule
  * - `wordsOf(record, read)`: words Codebook puts together itself, which are compared with what it hides
  * - `filesOf(record, paths, sourceOf)`: indexed files the figure reads beyond those the record names. `sourceOf(path)` answers those that are read already, so a kind can follow a name from file to file: it is asked again until it names no new one
  * - `earlierOf(record)`: earlier versions of files the figure shows, each with `commit` and `path` (`read.earlierOf(commit, path)`)
@@ -45,7 +44,7 @@ export const EXPLAINER_MODULES = ['explainer-patterns.mjs', 'explainer-families.
 /** The reference files that tell a chat how to choose and to write a pattern. */
 export const EXPLAINER_REFERENCES = EXPLAINER_FAMILIES.map(({ reference }) => reference);
 /** The fields of every record. */
-const COMMON_FIELDS = { id: identifier, kind: textOf(TEXT_LIMITS.title), title: textOf(TEXT_LIMITS.title), point: textOf(TEXT_LIMITS.point) };
+const COMMON_FIELDS = { id: identifier, kind: textOf(TEXT_LIMITS.title), title: textOf(TEXT_LIMITS.title), point: textOf(TEXT_LIMITS.text) };
 /** Every kind by its name, with its family, all its fields, and the form of its whole record ({@link formOf}). */
 export const EXPLAINER_KINDS = new Map(EXPLAINER_FAMILIES.flatMap(family => [...family.kinds].map(([name, kind]) => {
   const fields = { ...COMMON_FIELDS, ...kind.fields };

@@ -3,7 +3,7 @@ import { redactNextEntryPath } from './redactNextEntryPath'
 import type { NextPagesChunkFetcher } from './spendNextPagesDiscovery'
 
 /**
- * Builds the HTTP fallback a Pages seal reads a listed chunk through when no file of it exists in `.next/dev`: a GET of `/_next/<chunkPath>` on the owned origin only, no redirect followed, the body capped, and a chunk path with a `.` or `..` segment refused unfetched.
+ * Builds the HTTP fallback a Pages seal reads a listed chunk through when no file of it exists in the build folder: a GET of `/_next/<chunkPath>` on the owned origin only, no redirect followed, the body capped, and a chunk path with a `.` or `..` segment refused unfetched.
  *
  * Why it exists: Next can serve a chunk from memory before it writes the file, and the build manifest lists it either way. Called by the Next adapter's `readBundle` for each Pages stop it seals with {@link readPagesDevelopmentBundle}; the discovery budget gives each fetch its byte bound and signal.
  * @param ownedOrigin - The origin the owned server listens on, e.g. `http://127.0.0.1:3000`.

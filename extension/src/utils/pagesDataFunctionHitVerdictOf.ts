@@ -1,8 +1,8 @@
 import type { CdpScriptId } from '../domainTypes'
 
-import { holdsNextPagesRendererPatterns } from './holdsNextPagesRendererPatterns'
 import { isNextPagesRendererUrl } from './isNextPagesRendererUrl'
 import {
+  holdsNextPagesDataFunctionCall,
   nextPagesDataFunctionCallAt,
   type NextPagesDataFunctionCall,
 } from './nextPagesDataFunctionCallAt'
@@ -63,6 +63,8 @@ export type PagesDataFunctionHit = {
   entryRoute: string
   /** Whether the browser's main frame shows the entry route ({@link isBrowserOnEntryRoute}); decides an unreadable page. */
   browserOnEntryRoute: boolean
+  /** The extensions the project's Next reads pages with; Next's defaults when absent. */
+  pageExtensions?: readonly string[]
   /** The stop's operation group: 0 for the entry render, k for the render observed after operation k. */
   group: number
 }
@@ -74,6 +76,8 @@ type FoundDataFunctionCall = {
   dataFunction: PagesDataFunctionName
   /** The synchronous frame of the traced call, where `pathname` is in scope. */
   pathnameCallFrameId: string | undefined
+  /** The renderer's variable that holds the page's route on that frame. */
+  pageExpression: string
 }
 
 /** How far the renderer's frames could be recognised. */
@@ -234,7 +238,7 @@ async function scanRendererFrames(
   }
   const isEveryTextRecognised = rendererScriptIds.every((scriptId) => {
     const text = rendererTexts.get(scriptId)
-    return text !== undefined && holdsNextPagesRendererPatterns(text)
+    return text !== undefined && holdsNextPagesDataFunctionCall(text)
   })
   return {
     kind: 'scanned',
@@ -273,6 +277,7 @@ function findDataFunctionCall(
     index,
     dataFunction: firstCall.dataFunction,
     pathnameCallFrameId: pathnameFrame?.callFrameId,
+    pageExpression: firstCall.pageExpression,
   }
 }
 
@@ -287,12 +292,14 @@ async function judgeInsideDataFunction(
   const page = await readPagesRenderedPage(
     {
       pathnameCallFrameId: call.pathnameCallFrameId,
+      pageExpression: call.pageExpression,
       // The frames inside the call, the one nearest the call first.
       insideFrameUrls: frames
         .slice(0, call.index)
         .map((frame) => frame.url)
         .reverse(),
       entryRoute: hit.entryRoute,
+      pageExtensions: hit.pageExtensions,
     },
     reader,
     budget,

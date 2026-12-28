@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { discoverWxtProjects } from '../utils/discoverWxtProjects'
+import { readWxtProjectStatus } from '../utils/readWxtProjectStatus'
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -50,22 +51,30 @@ async function wxtProject(
     )
 }
 
-// protects=the status lists a WXT project at the root and two levels below, with its folder and resolved WXT version, and never a third level; fails_when=a project at depth 3 is listed or a depth-2 project is missed; no_claim=real WXT installs; the installed version is a stand-in package file
-test('lists WXT projects at the root and up to two levels below it, with the resolved WXT version', async (context) => {
+// protects=the status lists a WXT project at the root and at any depth, with its folder and resolved WXT version; fails_when=a project is missed for its depth or loses its version; no_claim=real WXT installs; the installed version is a stand-in package file
+test('lists WXT projects at the root and at any depth below it, with the resolved WXT version', async (context) => {
   // Arrange
   const root = await repository(context)
   await wxtProject(root, '0.21.4')
-  await wxtProject(join(root, 'browser-extension'), '0.21.4', 'wxt.config.mjs')
-  await wxtProject(join(root, 'apps', 'web'), '0.21.0', 'wxt.config.js')
-  await wxtProject(join(root, 'a', 'b', 'c'), '0.21.4')
+  await wxtProject(join(root, 'clipper'), '0.21.4', 'wxt.config.mjs')
+  await wxtProject(
+    join(root, 'products', 'notes', 'clients', 'extension'),
+    '0.21.0',
+    'wxt.config.js',
+  )
   // Act
-  const projects = await discoverWxtProjects(root)
+  const discovery = await discoverWxtProjects(root)
   // Assert
-  assert.deepEqual(projects, [
-    { folder: '.', wxtVersion: '0.21.4', supported: true },
-    { folder: 'browser-extension', wxtVersion: '0.21.4', supported: true },
-    { folder: join('apps', 'web'), wxtVersion: '0.21.0', supported: true },
-  ])
+  assert.deepEqual(discovery, {
+    projects: [
+      { folder: '.', wxtVersion: '0.21.4' },
+      { folder: 'clipper', wxtVersion: '0.21.4' },
+      {
+        folder: 'products/notes/clients/extension',
+        wxtVersion: '0.21.0',
+      },
+    ],
+  })
 })
 
 // protects=node_modules, .git and dot-folders are never searched for a WXT config; fails_when=a config inside a dependency or a dot-folder is listed as a project; no_claim=symbolic links, which the walk does not follow
@@ -77,7 +86,7 @@ test('skips node_modules, .git and dot-folders when it looks for WXT projects', 
   await wxtProject(join(root, '.cache', 'tool'), '0.21.4')
   await wxtProject(join(root, 'real'), '0.21.4')
   // Act
-  const projects = await discoverWxtProjects(root)
+  const { projects } = await discoverWxtProjects(root)
   // Assert
   assert.deepEqual(
     projects.map((project) => project.folder),
@@ -85,26 +94,26 @@ test('skips node_modules, .git and dot-folders when it looks for WXT projects', 
   )
 })
 
-// protects=at most ten WXT projects are listed and the shallowest fill the list first; fails_when=an eleventh project is listed or a deep project displaces a shallow one; no_claim=ordering among folders of equal depth beyond name order
-test('lists at most ten WXT projects, shallowest first', async (context) => {
+// protects=a list of WXT projects that was cut keeps those nearest to the root and says how to name a missing one; fails_when=a deep project displaces a shallow one, or the list is cut without a word; no_claim=the number itself
+test('a cut list of WXT projects keeps the nearest and says how to name a missing one', async (context) => {
   // Arrange
   const root = await repository(context)
-  for (let index = 0; index < 8; index += 1)
-    await wxtProject(join(root, `deep${index}`, 'inner'), '0.21.4')
-  for (let index = 0; index < 5; index += 1)
-    await wxtProject(join(root, `top${index}`), '0.21.4')
+  for (let index = 0; index < 50; index += 1)
+    await wxtProject(join(root, 'deep', `inner${index}`), undefined)
+  await wxtProject(join(root, 'top'), undefined)
   // Act
-  const projects = await discoverWxtProjects(root)
+  const status = await readWxtProjectStatus(root, async () => '24.0.0')
   // Assert
-  assert.equal(projects.length, 10)
-  assert.deepEqual(
-    projects.slice(0, 5).map((project) => project.folder),
-    ['top0', 'top1', 'top2', 'top3', 'top4'],
+  assert.equal(status.wxtProjects.length, 50)
+  assert.equal(status.wxtProjects[0]?.folder, 'top')
+  assert.match(
+    status.wxtProjectsNote ?? '',
+    /^The list of WXT projects is incomplete: .* declare that folder as extensionRoot/,
   )
 })
 
-// protects=a project without an installed WXT reads missing and unsupported, and other lines and prereleases read unsupported; fails_when=a missing install reads supported, or 0.22.0, 0.20.x or a prerelease reads supported; no_claim=that the version builds, which the build checks
-test('reports a missing WXT and unsupported WXT versions as not buildable', async (context) => {
+// protects=a project of any WXT line is listed with its version, and one without installed dependencies reads missing; fails_when=a line or a prerelease is left out, or a missing install reads as a version; no_claim=that the version builds, which the build checks
+test('lists projects of every WXT line and says where WXT is not installed', async (context) => {
   // Arrange
   const root = await repository(context)
   await wxtProject(join(root, 'none'), undefined)
@@ -112,13 +121,13 @@ test('reports a missing WXT and unsupported WXT versions as not buildable', asyn
   await wxtProject(join(root, 'older'), '0.20.9')
   await wxtProject(join(root, 'pre'), '0.21.4-beta.1')
   // Act
-  const projects = await discoverWxtProjects(root)
+  const { projects } = await discoverWxtProjects(root)
   // Assert
   assert.deepEqual(projects, [
-    { folder: 'newer', wxtVersion: '0.22.0', supported: false },
-    { folder: 'none', wxtVersion: 'missing', supported: false },
-    { folder: 'older', wxtVersion: '0.20.9', supported: false },
-    { folder: 'pre', wxtVersion: '0.21.4-beta.1', supported: false },
+    { folder: 'newer', wxtVersion: '0.22.0' },
+    { folder: 'none', wxtVersion: 'missing' },
+    { folder: 'older', wxtVersion: '0.20.9' },
+    { folder: 'pre', wxtVersion: '0.21.4-beta.1' },
   ])
 })
 
@@ -132,11 +141,9 @@ test('resolves a WXT hoisted to the repository root for a project below it', asy
     JSON.stringify({ version: '0.21.2' }),
   )
   // Act
-  const projects = await discoverWxtProjects(root)
+  const { projects } = await discoverWxtProjects(root)
   // Assert
-  assert.deepEqual(projects, [
-    { folder: 'hoisted', wxtVersion: '0.21.2', supported: true },
-  ])
+  assert.deepEqual(projects, [{ folder: 'hoisted', wxtVersion: '0.21.2' }])
 })
 
 // protects=a WXT hoisted to a folder above the repository root counts for a project, as the build resolves it; fails_when=the status stops climbing at the repository root and reads missing while the build would start; no_claim=real WXT installs; the package file is a stand-in
@@ -150,11 +157,9 @@ test('resolves a WXT hoisted to a folder above the repository root', async (cont
     JSON.stringify({ version: '0.21.3' }),
   )
   // Act
-  const projects = await discoverWxtProjects(root)
+  const { projects } = await discoverWxtProjects(root)
   // Assert
-  assert.deepEqual(projects, [
-    { folder: 'app', wxtVersion: '0.21.3', supported: true },
-  ])
+  assert.deepEqual(projects, [{ folder: 'app', wxtVersion: '0.21.3' }])
 })
 
 // protects=an unreadable nearest wxt manifest does not hide a valid one further up, matching the build's lookup; fails_when=the status answers missing at the broken nearest manifest while the build would use the one above; no_claim=real WXT installs; the package files are stand-ins
@@ -171,9 +176,7 @@ test('reports the valid WXT further up when the nearest wxt manifest is broken',
     JSON.stringify({ version: '0.21.5' }),
   )
   // Act
-  const projects = await discoverWxtProjects(root)
+  const { projects } = await discoverWxtProjects(root)
   // Assert
-  assert.deepEqual(projects, [
-    { folder: 'app', wxtVersion: '0.21.5', supported: true },
-  ])
+  assert.deepEqual(projects, [{ folder: 'app', wxtVersion: '0.21.5' }])
 })

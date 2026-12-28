@@ -26,12 +26,12 @@ test('a redirect during the entry render ends the run as NEXT_ENTRY_REDIRECTED n
   const prepared = harness.run.prepare()
   await armedEntry(harness)
   // Act: the browser commits the redirect target instead of the entry page
-  harness.commitMainFrame('/dashboard/other')
+  harness.commitMainFrame('/reception/other')
   // Assert
   await assert.rejects(prepared)
   const failure = harness.run.view().failures[0]!
   assert.match(failure, /^NEXT_ENTRY_REDIRECTED: /)
-  assert.match(failure, /entry path \/dashboard for \/dashboard\/other/)
+  assert.match(failure, /entry path \/reception for \/reception\/other/)
 })
 
 // Value: protects=X22 (AC 19) with the render classification: the shared layout of a redirect target holds the armed stop, its hit is another route's and is resumed without a pause, and the entry rule NEXT_ENTRY_REDIRECTED still decides when the browser commits the target; fails_when=the hit pauses the learner in a render that is not the entry's, or the run ends with another code; no_claim=Next's real redirect response; needs the render hit classification (route read) of the pause intake
@@ -40,13 +40,13 @@ test('a redirect during the entry render resumes the target layout hit as anothe
   const harness = await entryRenderHarness(context, { holdNavigation: true })
   const prepared = harness.run.prepare()
   await armedEntry(harness)
-  // Act: the layout of /dashboard/other runs for the redirect target, then the browser commits it
-  harness.server!.hit({ route: '/dashboard/other' })
+  // Act: the layout of /reception/other runs for the redirect target, then the browser commits it
+  harness.server!.hit({ route: '/reception/other' })
   await waitUntil(
     () => harness.server!.continues.length === 1,
     'the other route hit was resumed',
   )
-  harness.commitMainFrame('/dashboard/other')
+  harness.commitMainFrame('/reception/other')
   // Assert
   await assert.rejects(prepared)
   const view = harness.run.view()
@@ -60,7 +60,7 @@ test('a saved session whose second entry load lands on sign-in ends the zero-ope
   const harness = await entryRenderHarness(context, {
     savedSession: { admission: 'saved' },
     entryAnswer: REDIRECT_TO_LOGIN,
-    navigationLandings: ['/dashboard', '/login'],
+    navigationLandings: ['/reception', '/login'],
     documentReadyState: 'complete',
     operations: signInOperations(),
   })
@@ -75,8 +75,8 @@ test('a saved session whose second entry load lands on sign-in ends the zero-ope
   )
   assert.equal(view.snapshots.length, 0)
   assert.deepEqual(harness.navigations, [
-    'http://localhost:4321/dashboard',
-    'http://localhost:4321/dashboard',
+    'http://localhost:4321/reception',
+    'http://localhost:4321/reception',
   ])
   await waitUntil(
     () => harness.server!.isClosed(),
@@ -90,7 +90,7 @@ test('a stop that the saved-session second entry load never reaches fails with S
   const harness = await entryRenderHarness(context, {
     savedSession: { admission: 'saved' },
     entryAnswer: REDIRECT_TO_LOGIN,
-    navigationLandings: ['/dashboard', '/dashboard'],
+    navigationLandings: ['/reception', '/reception'],
     documentReadyState: 'complete',
     operations: signInOperations(),
   })

@@ -10,18 +10,18 @@ export const PHP_TEST_REPLAY_TEXT = {
   loading: 'Loading recorded PHP test output…',
   nothingYet: 'No PHP test output recorded up to this moment.',
   noEntries: 'No PHP test output recorded.',
-  endedEarly: 'Recording ended before PHPUnit ended.',
+  endedEarly: 'Recording ended before the test ended.',
   loadingSuffix: ' · loading…',
   jumpToLatest: 'Jump to latest',
   applicationFooter:
-    'Historical output of PHPUnit and how it ended. Reading it does not run the test again.',
+    'Historical output of the test and how it ended. Reading it does not run the test again.',
   heading: 'PHP test replay',
   noStepForStop: 'No saved explanation for this stop.',
-  noStepForResult: 'No saved explanation for how PHPUnit ended.',
+  noStepForResult: 'No saved explanation for how the test ended.',
   notRecorded: 'Source and debugger not recorded at this moment.',
   unverifiedStop: 'Recorded source unavailable for this stop.',
   outputPointer:
-    "PHPUnit's output and end up to this moment are in the Application pane.",
+    "The test's output and end up to this moment are in the Application pane.",
   applicationClosed: 'The Application pane is closed.',
   showRecordedOutput: 'Show recorded output',
   noMaterial:
@@ -50,7 +50,7 @@ export const PHP_TEST_REPLAY_TEXT = {
   eventStop: 'Stop',
   eventResult: 'Result',
   understanding: 'I understand this PHP test history',
-  noEndYet: 'PHPUnit had not ended at this moment.',
+  noEndYet: 'The test had not ended at this moment.',
   stillRecording:
     'This PHP test replay is still being recorded in another window. It opens once the recording is sealed or interrupted.',
   recordedTime: 'recorded PHP test time',

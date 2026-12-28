@@ -36,7 +36,7 @@ test('the first page of each profile names the field that says how the project s
         'codebook://help/node-server',
         /--import, --conditions/,
         'codebook://help/node-server/nodeOptions',
-        'remix/node-tsx',
+        'Copy those options and add none',
       ],
       [
         'codebook://help/node-script',

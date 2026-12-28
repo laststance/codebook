@@ -110,7 +110,7 @@ test('the replay model of a v0.2.56.0 server history keeps the stop with its sou
   // Act
   const model = buildServerReplayModel(
     await repository.serverHistories.read(STUDY_ID),
-    { saved: true, captureComplete: true, learningCoverage: 'complete' },
+    { saved: true, captureComplete: true, learningCoverage: 'saved' },
   )
 
   // Assert

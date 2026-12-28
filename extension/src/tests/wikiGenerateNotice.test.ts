@@ -37,19 +37,27 @@ test('each ended generation is told in its own sentence with the next step, and 
     { ...ENDED, state: 'cancelled', site: 'kept' },
     { ...ENDED, host: 'cursor', state: 'cancelled', site: 'kept' },
     { ...ENDED, state: 'cancelled', site: 'replaced' },
-    { ...ENDED, state: 'timed-out', timeoutMs: 3_300_000, site: 'kept' },
     {
       ...ENDED,
-      host: 'cursor',
       state: 'timed-out',
-      timeoutMs: 3_300_000,
+      timeoutMs: 1_200_000,
+      wasSilent: true,
       site: 'kept',
     },
     {
       ...ENDED,
       host: 'cursor',
       state: 'timed-out',
-      timeoutMs: 3_300_000,
+      timeoutMs: 1_200_000,
+      wasSilent: true,
+      site: 'kept',
+    },
+    {
+      ...ENDED,
+      host: 'cursor',
+      state: 'timed-out',
+      timeoutMs: 1_200_000,
+      wasSilent: true,
       site: 'replaced',
     },
     {
@@ -114,19 +122,19 @@ test('each ended generation is told in its own sentence with the next step, and 
     {
       severity: 'error',
       message:
-        'Codebook stopped waiting for the LLM Wiki generation after 55 minutes. The chat may still publish; Codebook: Open LLM Wiki in Browser opens the Wiki once it does. To stop it, stop the request in the chat.',
+        'Codebook stopped waiting for the LLM Wiki generation, because nothing was written for 20 minutes. The chat may still publish; Codebook: Open LLM Wiki in Browser opens the Wiki once it does. To stop it, stop the request in the chat.',
       actions: [],
     },
     {
       severity: 'error',
       message:
-        'Codebook stopped waiting for the LLM Wiki generation after 55 minutes. Cursor Agent was stopped; nothing was published.',
+        'Codebook stopped waiting for the LLM Wiki generation, because nothing was written for 20 minutes. Cursor Agent was stopped; nothing was published.',
       actions: ['Generate LLM Wiki'],
     },
     {
       severity: 'information',
       message:
-        'Codebook stopped waiting for the LLM Wiki generation after 55 minutes, after an LLM Wiki was published in .codebook/wiki.',
+        'Codebook stopped waiting for the LLM Wiki generation, because nothing was written for 20 minutes. An LLM Wiki was published in .codebook/wiki before that.',
       actions: ['Open in Browser'],
     },
     {
@@ -163,7 +171,7 @@ test('an update’s end, a running run and an already current Wiki get no genera
         ...ENDED,
         state: 'running',
         startedAt: ENDED.finishedAt,
-        timeoutMs: 3_300_000,
+        timeoutMs: 1_200_000,
         candidateStaged: false,
       },
       at,
@@ -217,4 +225,24 @@ test('a stop of a generation, with or without a publication before it, uses stop
     'LLM Wiki generation cancelled at 14:06. Cursor Agent was stopped; nothing was published.',
     'The LLM Wiki generation was cancelled at 14:06, after an LLM Wiki was published in .codebook/wiki.',
   ])
+})
+
+test('a generation that kept writing until its last limit is said to have taken too long, not to have written nothing', () => {
+  // Act
+  const notice = wikiGenerateNotice(
+    {
+      ...ENDED,
+      host: 'cursor',
+      state: 'timed-out',
+      timeoutMs: 14_400_000,
+      site: 'kept',
+    },
+    at,
+  )
+
+  // Assert
+  assert.equal(
+    notice?.message,
+    'Codebook stopped waiting for the LLM Wiki generation after 240 minutes. Cursor Agent was stopped; nothing was published.',
+  )
 })

@@ -16,7 +16,7 @@ export function nextManifestError(file: string, reason: string): Error {
 
 /**
  * Parses one manifest the Next dev server wrote, which is untrusted repository data, against the shape Codebook reads from it.
- * Called by {@link readNextRouteManifests} (routes, App and Pages manifests) and {@link readPagesDevelopmentBundle} (the build manifest). The error never quotes the text: V8's JSON errors quote it, and `routes-manifest.json` holds redirect and rewrite sources.
+ * Called by {@link readNextRouteManifests} (the App and Pages manifests) and {@link readPagesDevelopmentBundle} (the build manifest). The error never quotes the text, which V8's own JSON errors do: it is the repository's.
  * @param file - The manifest's workspace-relative path, named in the error.
  * @param text - The manifest's text.
  * @param schema - The fields Codebook reads; other fields are ignored.

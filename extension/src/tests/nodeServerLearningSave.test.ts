@@ -288,7 +288,7 @@ test('Save after the run ended asks nothing and says the chat explanation is not
   assert.deepEqual(asked, [])
   assert.deepEqual(notified, [
     {
-      severity: 'warning',
+      severity: 'information',
       text: "Server replay saved; the chat's explanation is not saved yet.",
       actions: ['Open replay'],
     },

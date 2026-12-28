@@ -63,7 +63,7 @@ function isGiven(
  *
  * A path of its own a project writes with a sign in front (`@/lib/data`, `~/lib/data`, `$lib/data`) or from a folder of its configuration (`components/Button`) is looked for from the importing file's folder up, there and in `src`, because the configuration need not be indexed.
  * What a manifest lists is a package, whatever file has a similar name (`@prisma/client` and `prisma/client.ts`).
- * Called by {@link readFigureSource} and {@link thingNamed} for the figures that show which files use which.
+ * Called by {@link readFigureSource} and {@link thingNamed} for the figures that show which files use which, and by {@link answerDeepWikiQuestionWithPrompt} for the files a named file uses.
  *
  * @param specifier - What is imported, as written.
  * @param sourcePath - The file the import stands in.

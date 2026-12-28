@@ -6,8 +6,8 @@ import type { ConfiguredRuntimeSnapshot } from '../runtime'
  * @param pause - The pause's `routeHandler` object and the operation it was observed after.
  * @returns `Paused in the route handler <METHOD> <route> (request <path>), observed after operation <k>`.
  * @example
- * describeRouteHandlerPauseMessage({ routeHandler: { method: 'POST', route: '/api/todos', path: '/api/todos' }, operationIndex: 2 })
- * // => 'Paused in the route handler POST /api/todos (request /api/todos), observed after operation 2'
+ * describeRouteHandlerPauseMessage({ routeHandler: { method: 'POST', route: '/api/items', path: '/api/items' }, operationIndex: 2 })
+ * // => 'Paused in the route handler POST /api/items (request /api/items), observed after operation 2'
  */
 export function describeRouteHandlerPauseMessage(
   pause: Required<

@@ -1,6 +1,7 @@
 import { PREVIEW_VALUE_PREFIX_LIMIT_CHARS, REDACTION_MASK } from '../constants'
 
 import { isSecretName, type SecretNameTest } from './isSecretName'
+import { saysNoValue } from './saysNoValue'
 import {
   applyTextReplacements,
   findLabelledAuthorizations,
@@ -347,17 +348,23 @@ function readPreviewMembers(
 }
 
 /**
- * Finds the values of the members whose own key is a secret name.
+ * Finds the values of the members whose own key is a secret name, those left out that hold nothing ({@link saysNoValue}).
+ * @param preview - A value as the debugger displays it.
  * @param members - The members of a preview.
  * @returns One range per member.
- * @example secretNamedRanges(readPreviewMembers("{apiKey: 'x'}")) // => [{ start: 9, end: 12 }]
+ * @example secretNamedRanges("{apiKey: 'x', token: undefined}", members, isSecretName) // => [{ start: 9, end: 12 }]
  */
 function secretNamedRanges(
+  preview: string,
   members: readonly PreviewMember[],
   namesSecret: SecretNameTest,
 ): PreviewRange[] {
   return members
-    .filter((member) => namesSecret(member.key))
+    .filter(
+      (member) =>
+        namesSecret(member.key) &&
+        !saysNoValue(preview.slice(member.valueStart, member.valueEnd)),
+    )
     .map((member) => ({ start: member.valueStart, end: member.valueEnd }))
 }
 
@@ -455,7 +462,7 @@ export function redactValuePreview(
   const structure = readPreviewStructure(preview)
   const members = readPreviewMembers(preview, structure)
   const memberReplacements: TextReplacement[] = [
-    ...secretNamedRanges(members, namesSecret),
+    ...secretNamedRanges(preview, members, namesSecret),
     ...pairValueRanges(preview, members, namesSecret),
   ].map((range) => ({ ...range, text: REDACTION_MASK }))
   return applyTextReplacements(preview, [

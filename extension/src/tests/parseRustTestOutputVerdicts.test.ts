@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { parseRustTestOutput } from '../utils/parseRustTestOutput'
 
-const TEST_NAME = 'levenshtein::tests::closest_match_finds_typo'
+const TEST_NAME = 'near_misses::tests::nearest_label_finds_typo'
 
 // protects=a FAILED summary from a process that still exits with 0 reads unverified with both facts named, never failed; fails_when=the failed branch stops requiring a nonzero exit code; no_claim=how a process can exit 0 after libtest reported a failure
 test('a FAILED summary from a test process that exits with 0 reads unverified', () => {

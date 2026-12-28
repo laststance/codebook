@@ -38,14 +38,14 @@ async function folderTreeStamp(outputDirectory: string): Promise<string> {
 }
 
 /**
- * Says whether a sibling of the Wiki folder may be a prepared folder whose receipt is worth a look; called by {@link readWikiWatchStamp} for each entry beside the Wiki.
+ * Says whether a sibling of the Wiki folder may be a prepared folder whose receipt is worth a look; called by {@link readWikiWatchStamp} for each entry beside the Wiki, and by {@link lastWikiRunWriteMs}.
  * @param sibling - One entry of the Wiki folder's parent.
  * @param outputName - The Wiki folder's own name.
  * @returns `false` for what is no folder, for the Wiki folder itself and for a backup the publisher kept; `true` otherwise.
  * @example
  * isWatchedSibling(stageFolderEntry, 'wiki') // => true for a folder named 'wiki.stage-3f6c'
  */
-function isWatchedSibling(sibling: Dirent, outputName: string): boolean {
+export function isWatchedSibling(sibling: Dirent, outputName: string): boolean {
   if (!sibling.isDirectory() || sibling.name === outputName) return false
   // A backup the publisher kept is no candidate; every update adds one.
   return !sibling.name.startsWith(outputName + WIKI_PUBLISH_BACKUP_INFIX)
@@ -54,7 +54,7 @@ function isWatchedSibling(sibling: Dirent, outputName: string): boolean {
 /**
  * Reads a cheap stamp of everything a Wiki update watch looks at: the published manifest, the folders of the Wiki, and the receipt and manifest of every prepared folder beside the Wiki.
  *
- * Why: a look parses the manifest (which carries every page's HTML), parses each candidate and walks the output folder; doing that every two seconds for fifteen minutes is wasted when nothing was written. A few `stat` calls tell whether anything was.
+ * Why: a look parses the manifest (which carries every page's HTML), parses each candidate and walks the output folder; doing that every two seconds for as long as a run takes is wasted when nothing was written. A few `stat` calls tell whether anything was.
  * Trigger: {@link waitForWikiPublish} calls it before each look and the Cursor run before each look for a staged candidate; they look only when the stamp differs from the last one.
  *
  * @param outputDirectory - Resolved Wiki output folder.

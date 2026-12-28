@@ -147,7 +147,7 @@ test('the grid read of an entry in Cursor refuses a click from the Study pane in
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
   harness.addSeparateEditorPart()
   harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
+  harness.focusMutableDraft('tiles.tsx', 2)
   const logged: CodebookDiagnostic[] = []
   harness.reader.diagnostics = {
     log: (entry) => logged.push(entry),
@@ -210,7 +210,7 @@ test('a placement guard of an entry in Cursor takes the panes’ reports of Code
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
   harness.addSeparateEditorPart()
   harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
+  harness.focusMutableDraft('tiles.tsx', 2)
   // The entry leaves the keyboard in the Study pane.
   await harness.reader.open()
   const focusCommand = harness.holdNextCommand(
@@ -263,7 +263,7 @@ for (const { delayMs, words } of CLICKS_AFTER_ANSWER)
     harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
     harness.addSeparateEditorPart()
     harness.leaveEmptyGroup(1)
-    harness.focusMutableDraft('cards.tsx', 2)
+    harness.focusMutableDraft('tiles.tsx', 2)
     try {
       // The entry leaves the keyboard in the Study pane, and the editor answers Codebook's own Keep Open command after it.
       await harness.reader.open()
@@ -301,7 +301,7 @@ test('a placement guard of an entry in Cursor refuses a click from the Study pan
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
   harness.addSeparateEditorPart()
   harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
+  harness.focusMutableDraft('tiles.tsx', 2)
   // The entry leaves the keyboard in the Study pane.
   await harness.reader.open()
   const focusCommand = harness.holdNextCommand(
@@ -346,7 +346,7 @@ test('a placement guard of an entry in Cursor takes the Application’s report o
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
   harness.addSeparateEditorPart()
   harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
+  harness.focusMutableDraft('tiles.tsx', 2)
   try {
     // The entry leaves the keyboard in the Study pane, so the Application reads inactive.
     await harness.reader.open()
@@ -388,7 +388,7 @@ test('a placement guard of an entry in Cursor takes the Application’s report o
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
   harness.addSeparateEditorPart()
   harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
+  harness.focusMutableDraft('tiles.tsx', 2)
   try {
     // The entry leaves the keyboard in the Study pane, so the Application reads inactive.
     await harness.reader.open()
@@ -437,7 +437,7 @@ test('Codebook’s own reveal with the focus keeps excusing editor reports throu
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
   harness.addSeparateEditorPart()
   harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
+  harness.focusMutableDraft('tiles.tsx', 2)
   try {
     // The entry leaves the keyboard in the Study pane, so the Application reads inactive.
     await harness.reader.open()
@@ -489,7 +489,7 @@ test('Codebook’s own reveal with the focus of a pane the editor closed before 
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
   harness.addSeparateEditorPart()
   harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
+  harness.focusMutableDraft('tiles.tsx', 2)
   try {
     // The entry leaves the keyboard in the Study pane, so the Application reads inactive.
     await harness.reader.open()
@@ -545,7 +545,7 @@ for (const { words, pane, preserveFocus } of REVEALS_ANSWERED_WHEN_ISSUED)
     harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
     harness.addSeparateEditorPart()
     harness.leaveEmptyGroup(1)
-    harness.focusMutableDraft('cards.tsx', 2)
+    harness.focusMutableDraft('tiles.tsx', 2)
     try {
       // The entry leaves the keyboard in the Study pane.
       await harness.reader.open()

@@ -24,8 +24,8 @@ export type NodeTestConfigWalk = {
  * @returns Where the walk stopped, that directory's config-named entries, and the entries it passed over.
  * @throws The refusal of a folder on the way that cannot be read; an error when the walk reaches the file system's root without meeting the repository's root.
  * @example
- * await resolveNodeTestVitestRoot('/repo', '/repo/packages/query-core/src/__tests__/query.test.tsx')
- * // => { directory: '/repo/packages/query-core', entries: { configFiles: ['vite.config.ts'], refusedEntries: [], skippedEntries: [] }, skippedConfigFiles: [] }
+ * await resolveNodeTestVitestRoot('/repo', '/repo/packages/widgets/src/__tests__/list.test.tsx')
+ * // => { directory: '/repo/packages/widgets', entries: { configFiles: ['vite.config.ts'], refusedEntries: [], skippedEntries: [] }, skippedConfigFiles: [] }
  */
 export async function resolveNodeTestVitestRoot(
   root: string,

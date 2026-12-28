@@ -1,13 +1,12 @@
 import { apiServerHelp } from './apiServerHelp'
 import {
   DEV_SERVER_LOOK_UP,
+  EXPLAIN_A_STOP,
   LIBRARY_BUILD_FAILED_REASONS,
-  LIBRARY_BUILD_TIMEOUT_MS,
   LIBRARY_PACK_ERROR_STEPS,
   MILLISECONDS_PER_SECOND,
   NEXT_PACKAGE_DISCOVERY_APP_LIMIT,
   NEXT_PACKAGE_DISCOVERY_MANIFEST_LIMIT,
-  NEXT_PACKAGE_DISCOVERY_MAX_DEPTH,
   NODE_SCRIPT_LIBRARY_UNSUPPORTED_REASONS,
   REPOSITORY_GIT_TIMEOUT_MS,
   REPOSITORY_SETUP_TIMEOUT_MS,
@@ -20,20 +19,24 @@ import {
   VITE_LIBRARY_STOP_MINIMUM_API,
   VITE_LIBRARY_STUDY_VERSION,
   VITE_LIBRARY_UNSUPPORTED_REASONS,
+  VITE_OTHER_MAJORS_REASON,
   VITE_PACKAGE_ROOT_MINIMUM_API,
   VITE_PACKAGE_ROOT_MINIMUM_EXTENSION,
   VITE_PLUS_MINIMUM_API,
   VITE_SERVER_STOP_MINIMUM_API,
+  VITE_SERVER_STOP_MINIMUM_MAJOR,
   VITE_SFC_STOP_MINIMUM_API,
   VITE_STOP_EXTENSIONS,
   VITE_SUPPORTED_MAJORS,
 } from './constants'
+import { LIBRARY_BUILD_HELP } from './libraryBuildHelp'
 import {
   LIBRARY_STOP_REASONS,
   PACKAGE_ROOT_REFUSALS,
   packageRootAnchor,
 } from './nextHelp'
 import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
+import { majorRange } from './utils/majorRange'
 import {
   VITE_REFUSAL_CODES,
   viteHelpAnchor,
@@ -90,7 +93,7 @@ export const VITE_NESTED_CONFIGURATION = {
     anchorIndex: 0,
   },
   source: {
-    path: 'apps/my-app/src/components/Counter.tsx',
+    path: 'apps/my-app/src/components/DetailsPanel.tsx',
     hash: '0000000000000000000000000000000000000000000000000000000000000000',
     line: 14,
     column: 5,
@@ -98,22 +101,23 @@ export const VITE_NESTED_CONFIGURATION = {
   participant: 'browser',
   afterOperation: 1,
   entryPath: '/',
-  before: [{ kind: 'visible', selector: '[data-testid="count-button"]' }],
+  before: [{ kind: 'visible', selector: '#details-button' }],
   after: [
     {
-      kind: 'text',
-      selector: '[data-testid="count-value"]',
-      equals: '1',
+      kind: 'attribute',
+      selector: '#details-button',
+      attribute: 'aria-expanded',
+      equals: 'true',
     },
   ],
   operations: [
     {
       kind: 'click',
-      title: 'Click the counter button',
-      selector: '[data-testid="count-button"]',
+      title: 'Open the details',
+      selector: '#details-button',
     },
   ],
-  inspections: [{ path: 'count', mode: 'value', required: true }],
+  inspections: [{ path: 'isOpen', mode: 'value', required: true }],
 } as const
 
 /** The server stop shared by both `apiServer` examples: a statement in the handler the page's request reaches, inside the API folder, armed after operation 1. */
@@ -148,7 +152,7 @@ const VITE_API_SERVER_CONFIGURATION = {
   },
   source: {
     ...VITE_NESTED_CONFIGURATION.source,
-    path: 'src/components/Counter.tsx',
+    path: 'src/components/DetailsPanel.tsx',
   },
   additionalStops: [VITE_API_SERVER_STOP],
 } as const
@@ -193,7 +197,7 @@ export const VITE_LIBRARY_CONFIGURATION = {
     anchorIndex: 0,
   },
   source: {
-    path: 'examples/widgets-vite/src/features/counter/counter.ts',
+    path: 'examples/widgets-vite/src/main.ts',
     hash: '0000000000000000000000000000000000000000000000000000000000000000',
     line: 20,
     column: 5,
@@ -201,22 +205,16 @@ export const VITE_LIBRARY_CONFIGURATION = {
   participant: 'browser',
   afterOperation: 1,
   entryPath: '/',
-  before: [{ kind: 'visible', selector: '[data-testid="add-button"]' }],
-  after: [
-    {
-      kind: 'text',
-      selector: '[data-testid="total-value"]',
-      equals: '1',
-    },
-  ],
+  before: [{ kind: 'visible', selector: '#load-button' }],
+  after: [{ kind: 'text', selector: '#status', equals: 'Loaded' }],
   operations: [
     {
       kind: 'click',
-      title: 'Click the add button',
-      selector: '[data-testid="add-button"]',
+      title: 'Load the widgets',
+      selector: '#load-button',
     },
   ],
-  inspections: [{ path: 'total', mode: 'value', required: true }],
+  inspections: [{ path: 'widgets.length', mode: 'value', required: true }],
 } as const
 
 /**
@@ -311,12 +309,12 @@ const VITE_LIBRARY_ROWS: Record<
   },
   'library-build-unmapped': {
     code: 'VITE_SEAL_FAILED',
-    meaning: `A browser stop lies in the checked-out source of a workspace library the app imports, but no module Vite serves can be tied to that file; details.cause says why: no-map (no served library module has a source map that names the file), malformed (a served map cannot be parsed), no-content (a map names the file without its source text), no-line (no mapping lies on the stop's line or within its citation after it), prebundled (Vite serves the library as an optimized dependency, so the served chunk is not the library's built file), unverified-transform (a direct unbuilt raw-JS library file could not be verified as a Vite import-specifier-only rewrite or shifted an import specifier on the citation lines, a split .svelte/.vue SFC sub-module such as ?vue&type=script&lang.tsx was served, or a direct .svelte file had an unverified or citation-column-shifting dev <style> HMR rewrite), bound (the search for the library modules the page reaches hit its module or byte limit) or deadline (the search ran out of time). ${VITE_LIBRARY_SIDE_EFFECTS_SENTENCE} A further cause, lazy-import, is raised during the run, before the operation is sent: the operation itself loads the library module lazily, so the module is not yet parsed in the page when the stop is armed, and the operation was not sent; details.sideEffects is then unknown, because the browser had opened and the entry page's code had run.`,
+    meaning: `A browser stop lies in the checked-out source of a workspace library the app imports, but no module Vite serves can be tied to that file; details.cause says why: no-map (no served library module has a source map that names the file), malformed (a served map cannot be parsed), no-content (a map names the file without its source text), no-line (no mapping lies on the stop's line or within its citation after it), prebundled (Vite serves the library as an optimized dependency, so the served chunk is not the library's built file), unverified-transform (a direct unbuilt raw-JS library file that a plugin rewrote, or whose citation lines Vite itself rewrote, a split .svelte/.vue SFC sub-module such as ?vue&type=script&lang.tsx was served, or a direct .svelte file had an unverified or citation-column-shifting dev <style> HMR rewrite), bound (the search for the library modules the page reaches hit its module or byte limit) or deadline (the search ran out of time). ${VITE_LIBRARY_SIDE_EFFECTS_SENTENCE} A further cause, lazy-import, is raised during the run, before the operation is sent: the operation itself loads the library module lazily, so the module is not yet parsed in the page when the stop is armed, and the operation was not sent; details.sideEffects is then unknown, because the browser had opened and the entry page's code had run.`,
     fix: "Tell the learner the cause. For no-map, no-content and malformed the learner can rebuild the library with source maps that include the source text (sourcesContent); for no-line declare the stop on a line that runs; for prebundled explain that the app serves the library pre-bundled, so a library stop cannot run, and offer a stop in the app's own files (an Example-side stop) instead; for unverified-transform do not tell the learner to rebuild an unbuilt library: move the stop off import lines or shifted </style> lines, use an inline JS/TS <script> block instead of split SFC sub-modules, move into a module no plugin rewrites without a source map, or offer an app-side stop; for lazy-import choose a stop in a module the page has already loaded before the operation, or a stop in the app; for bound and deadline this version cannot search the page, so a rebuild does not help. Codebook never builds and you never run the build. Do not retry with the same stop.",
   },
   'library-not-in-build': {
     code: 'VITE_SEAL_FAILED',
-    meaning: `Not exactly one module Vite serves for the page maps the stop file and its line: none of the modules the entry page reaches under the library's folder does, or more than one does (another build, such as a legacy build, may be the one the page loads); details.candidates lists the module URLs, and is empty when the page reaches no module under the library's folder. ${VITE_LIBRARY_SIDE_EFFECTS_SENTENCE}`,
+    meaning: `Not exactly one module Vite serves for the page maps the stop file and its line: none of the modules the entry page reaches under the library's folder does, or more than one does (the package may ship several builds of the file); details.candidates lists the module URLs, and is empty when the page reaches no module under the library's folder. ${VITE_LIBRARY_SIDE_EFFECTS_SENTENCE}`,
     fix: "Tell the learner the page does not load that library file (or loads it from more than one build), or choose a stop on a line the page's code runs. Do not start another run with the same stop.",
   },
   'library-build-changed': {
@@ -377,9 +375,9 @@ function vitePackageRoot() {
     status: {
       rootIsApp:
         'vite-dev readiness: true when the root package.json declares vite and holds an index.html or an accepted dev script, or declares vite-plus and holds both an index.html and a Vite/vp dev script. Only then is the root a candidate; the root ready keeps its meaning.',
-      packages: `Array of the Vite apps below the root that tracked package.json files declare (depth ${NEXT_PACKAGE_DISCOVERY_MAX_DEPTH} or less, at most ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT}): { packageRoot, installed, ready, version?, missing[] }. packageRoot is the exact value to declare; ready and missing are what a start with that packageRoot checks (the dev script form, the Vite installation, Vite's engines.node). Untracked apps are not listed.`,
-      packagesTruncated: `true when the list is incomplete; packagesTruncatedReason says why: limit (more than ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT} apps), manifest-cap (more than ${NEXT_PACKAGE_DISCOVERY_MANIFEST_LIMIT} manifests), deadline (the ${REPOSITORY_GIT_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s discovery bound), skipped-path (a path was skipped) or git-failed.`,
-      whenTruncated: `When packagesTruncated is true and the app the question names is not in packages, declare its repository-relative packageRoot from the repository's files (the folder that holds its package.json); the start checks it and, if it is not an app, refuses with the reason and suggestions.`,
+      packages: `Array of the Vite apps below the root that tracked package.json files declare, at any depth (at most ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT}, nearest to the root first): { packageRoot, installed, ready, version?, missing[] }. packageRoot is the exact value to declare; ready and missing are what a start with that packageRoot checks (the dev script form, the Vite installation, Vite's engines.node). Untracked apps are not listed.`,
+      packagesTruncated: `true when the list is incomplete; packagesTruncatedReason says why: limit (more than ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT} apps), manifest-cap (more than ${NEXT_PACKAGE_DISCOVERY_MANIFEST_LIMIT} manifests), deadline (the ${REPOSITORY_GIT_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s discovery bound), skipped-path (a path was skipped) or git-failed. A sentence in notes says it too.`,
+      whenTruncated: `Whenever the app the question names is not in packages, one Git does not track for example, declare its repository-relative packageRoot from the repository's files (the folder that holds its package.json); the start checks it and, if it is not an app, refuses with the reason and suggestions.`,
     },
     configurationNested: VITE_NESTED_CONFIGURATION,
     example:
@@ -387,7 +385,7 @@ function vitePackageRoot() {
     libraryStops: {
       anchor: packageRootAnchor('vite-library-stops'),
       minimumApi: VITE_LIBRARY_STOP_MINIMUM_API,
-      rule: `In a version 3 vite-dev run with a packageRoot other than ".", a browser stop (participant browser) may lie in the checked-out source of a workspace library the app reaches through links inside the repository (directly or through other workspace libraries), for example packages/<library>/src/…; a stop outside the root of a root run (packageRoot absent or ".") stays refused as outside-package. Codebook never builds the library and you never run its build: a built library must include source maps with sourcesContent, since API ${VITE_CUSTOM_APP_TYPE_MINIMUM_API} an unbuilt workspace library that serves checked-out .js, .mjs or .cjs files directly seals through the owned launcher's verified vite:import-analysis specifier-rewrite proof, and since API ${VITE_SFC_STOP_MINIMUM_API} an unpacked workspace library serving inline .svelte or .vue SFC files directly seals them too (with dev <style> HMR verification for direct unpacked .svelte files; split SFC sub-modules and packed libraries stay strict). Codebook asks its own Vite server which library modules the entry page reaches, keeps the one served module (/@fs/…) whose source map names the stop file and maps the line, seals it and pauses there; the native debugger shows the library line and values. The run is saved as study format 10, ${PAGE_REQUESTS_FORMAT_CLAUSE}; a library stop adds no field to either, and the replay shows the library line. When the library is refused, follow the fix of the refusal's details.reason in refusals (one anchor per reason); do not retry with the same stop.`,
+      rule: `In a version 3 vite-dev run with a packageRoot other than ".", a browser stop (participant browser) may lie in the checked-out source of a workspace library the app reaches through links inside the repository (directly or through other workspace libraries), for example packages/<library>/src/…; a stop outside the root of a root run (packageRoot absent or ".") stays refused as outside-package. Codebook never builds the library and you never run its build: a built library must include source maps with sourcesContent, since API ${VITE_CUSTOM_APP_TYPE_MINIMUM_API} an unbuilt workspace library that serves checked-out .js, .mjs or .cjs files directly seals when the owned launcher proves that nothing but Vite's own import analysis changed the file, and since API ${VITE_SFC_STOP_MINIMUM_API} an unpacked workspace library serving inline .svelte or .vue SFC files directly seals them too (with dev <style> HMR verification for direct unpacked .svelte files; split SFC sub-modules and packed libraries stay strict). Codebook asks its own Vite server which library modules the entry page reaches, keeps the one served module (/@fs/…) whose source map names the stop file and maps the line, seals it and pauses there; the native debugger shows the library line and values. The run is saved as study format 10, ${PAGE_REQUESTS_FORMAT_CLAUSE}; a library stop adds no field to either, and the replay shows the library line. When the library is refused, follow the fix of the refusal's details.reason in refusals (one anchor per reason); do not retry with the same stop.`,
       reasons: Object.keys(viteLibraryRefusals()),
     },
     refusals: {
@@ -425,18 +423,19 @@ function viteLibraryHelp() {
     anchor: packageRootAnchor('viteLibrary'),
     requires: `codebook_status reports API ${VITE_LIBRARY_MINIMUM_API} or later (compare the number after the dot as a whole number). An older Codebook refuses library under vite-dev as an unknown key: tell the learner to update Codebook and do not run the Example by another route.`,
     whenToUse:
-      "The Vite Example lives below the root of a library repository and its package.json depends on that library by a published version, so its own node_modules holds an installed copy, not the checked-out source. Declare library.packageRoot (the library package's folder, relative to the repository root; never the Example's own folder or a folder inside it) together with the Example's nested packageRoot, and the Example runs on the checked-out library. Without library the Example runs the installed copy: say so to the learner and never call that copy the checked-out library.",
+      "The Vite Example lives below the root of a library repository and uses that library by a published version, directly or through another package, so the installed packages hold a published copy, not the checked-out source. Declare library.packageRoot (the library package's folder, relative to the repository root; never the Example's own folder or a folder inside it) together with the Example's nested packageRoot, and the Example runs on the checked-out library. Without library the Example runs the installed copy: say so to the learner and never call that copy the checked-out library.",
     whatRuns: [
       "The learner's editor confirmation comes first and names the build and pack, because the build runs the project's own build scripts. A declined confirmation starts nothing.",
-      "The repository's package manager (the root package.json packageManager field, else pnpm or npm by the lockfile at the root) runs the library's own build script in library.packageRoot with the external Node 24 or later first on PATH, then packs the library into the run's private folder with lifecycle scripts off.",
+      LIBRARY_BUILD_HELP.build,
       "Codebook then starts the Example's own Vite with one inline plugin and a private optimizer cache inside the run's private folder, so every import of the library package (and its subpaths) is served from the packed copy. Peer dependencies of the library (such as react) come from the Example, so the page keeps one copy; the library's other dependencies come from the library's own install.",
       "It writes the library's ignored build output (its own build folder, as the project's CI does) and the run's private folder, which the run removes when it ends. No tracked file, nothing in the Example's folder and nothing in the Example's own node_modules changes.",
-      `The build and pack together are bounded at ${LIBRARY_BUILD_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s. Codebook never installs packages.`,
+      LIBRARY_BUILD_HELP.limit,
     ],
     phase:
       'The run reads confirming, then building (the status bar says Building <name> for the Example…), then running. codebook_start answers its receipt at once; follow the run resource.',
     facts:
       'The run resource carries library: { package, version, packageRoot, revision, dirty, packageManager, buildMs, packMs, tarballSha256, installedVersion, prepared, observation, loaded, loadCount, publishedCopyLoaded, publishedCopyPath, cleanup }, the same shape as a node-script run. For a Vite run loaded means a module of the packed copy was served to the page (the page parsed it), loadCount counts the distinct packed files, and publishedCopyLoaded means the page was also served another copy (a file in any node_modules/<package> folder, or a pre-bundled chunk naming the package). The saved replay shows the same correspondence line under its title.',
+    dependency: LIBRARY_BUILD_HELP.dependency,
     observationStates: [
       'prepared: the library was built and packed. It alone proves nothing about what the page was served.',
       'loaded true, publishedCopyLoaded false, observation complete: a module of the packed copy was served and no other copy was. Say "ran on the checked-out library" only then.',
@@ -464,7 +463,6 @@ function viteLibraryHelp() {
       "The run uses its own optimizer cache inside the private folder, so the first start re-optimizes the Example's dependencies (a few seconds); the Example's node_modules/.vite is not rewritten.",
       'One library per run; browser stops only (no server or SSR participants, no worker code).',
       'Ignored inputs: the build reads and writes what the project ignores; Codebook compares tracked and untracked-not-ignored files only.',
-      'Yarn and Bun repositories are refused (package-manager-unsupported); the Example runs its installed copy.',
     ],
     studies: `A vite-dev run that declares library is saved as study format ${VITE_LIBRARY_STUDY_VERSION} (.study.v${VITE_LIBRARY_STUDY_VERSION}.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with its retained configuration and the library facts; a run without library keeps the format it takes today. An older Codebook lists a format ${VITE_LIBRARY_STUDY_VERSION} study as saved by a newer Codebook; update Codebook to open it. The replay reads only the saved facts and recorded evidence, never the packed files.`,
     sample: VITE_LIBRARY_CONFIGURATION,
@@ -495,7 +493,7 @@ const VITE_PROXY_PATHS_HELP = {
 /** What the chat does with the three `apiRequest` outcomes of a `vite-dev` run; served in `viteApiServer.attribution` after the shared sentences of {@link apiServerHelp}. */
 const VITE_API_SERVER_ATTRIBUTION = [
   'A vite-dev server pause reports one of three outcomes in apiRequest. Attributed through the dev-server proxy: apiRequest.route is dev-server-proxy and apiRequest.proxyPath is the declared prefix the request was sent under. Attributed on the API origin: apiRequest.route is api-origin. Unattributed with reason none: apiRequest.watched names what Codebook watched (apiPort, devServerPort when proxyPaths were declared, proxyPaths).',
-  'When the page uses the dev-server proxy and no proxyPaths was declared, the pause is unattributed with reason none and watched.proxyPaths is empty: declare proxyPaths from the Vite config, as in proxyPaths, and start again once. If the second run is still none, relay the sentence and say the request cannot be tied.',
+  'When the page uses the dev-server proxy and no proxyPaths was declared, the pause is unattributed with reason none and watched.proxyPaths is empty: declare proxyPaths from the Vite config, as in proxyPaths, and start again once. If the second run is still none, tell the learner that the pause cannot be tied to one request.',
 ] as const
 
 /** Limits that only a `vite-dev` run has; served in `viteApiServer.limits`. */
@@ -569,20 +567,20 @@ const VITE_QUICK_START_COPY_FROM = {
  */
 export function viteHelp() {
   const setupSeconds = REPOSITORY_SETUP_TIMEOUT_MS / MILLISECONDS_PER_SECOND
-  const supportedMajorsText = VITE_SUPPORTED_MAJORS.join(', ')
+  const supportedMajorsText = majorRange(VITE_SUPPORTED_MAJORS)
   return {
     viteQuickStart: {
-      summary: `For a Vite (${supportedMajorsText}) or vite-plus web app (Vite 6, 7 and vite-plus since API ${VITE_PLUS_MINIMUM_API}): configure adapter "vite-dev" (instead of "next-dev-webpack") and use the same tools in this order. Use the adapter that codebook_status reports ready under profiles[].prerequisites.adapters. ${DEV_SERVER_LOOK_UP} Server code (a server function, a form action, a load function, an API route) that Vite's dev server runs itself takes a stop with participant "server" (API ${VITE_SERVER_STOP_MINIMUM_API}): read viteServerStops. When the pages call a Node API of its own process in this repository, read viteApiServer.`,
+      summary: `For a Vite (${supportedMajorsText}) or vite-plus web app: configure adapter "vite-dev" (instead of "next-dev-webpack") and use the same tools in this order. Use the adapter that codebook_status reports ready under profiles[].prerequisites.adapters. ${DEV_SERVER_LOOK_UP} Server code (a server function, a form action, a load function, an API route) that Vite's dev server runs itself takes a stop with participant "server" (API ${VITE_SERVER_STOP_MINIMUM_API}): read viteServerStops. When the pages call a Node API of its own process in this repository, read viteApiServer.`,
       configuration: VITE_QUICK_START_CONFIGURATION,
       copyFrom: VITE_QUICK_START_COPY_FROM,
       callOrder: [
         'codebook_status: confirm profiles[].prerequisites.adapters["vite-dev"].ready is true (or it reads startableWith devServer.command); copy instanceId.',
         'codebook_sources, then codebook_source: read the file the stop is in; copy its path, full SHA-256 and the line and column from numberedText.',
-        'codebook_publish_book: publish a source-only article whose node cites that file; copy bookId, revision and nodeId.',
+        'codebook_publish_book: publish an article whose node cites that file (one short sentence of text is enough); copy bookId, revision and nodeId.',
         'codebook_start: profile repository-browser, the configuration above with the copied values and a stable key; the answer is a receipt with a run id.',
         'Poll the run resource it names until the run reads ready, paused (read inspectionUri and sourceUri, then codebook_continue) or an error: preparation starts Vite, seals the stops and opens the app.',
         'codebook_action repository-click: copy the run id and revision from the run resource (its nextActions), send it once with a stable action key.',
-        "At each pause read inspectionUri and sourceUri, explain the values in the chat, then codebook_continue with the continueArguments of the current run resource. A stop declared with hold set to record (API 1.43) is never paused, so do not wait for it and do not call codebook_continue for it; after the operation's result read recordedStops and the recorded observations, then explain them.",
+        `At each pause read inspectionUri and sourceUri and ${EXPLAIN_A_STOP}. Then codebook_continue with the continueArguments of the current run resource. A stop declared with hold set to record (API 1.43) is never paused, so do not wait for it and do not call codebook_continue for it; after the operation's result read recordedStops and the recorded observations, then explain them.`,
       ],
     },
     viteSupport: {
@@ -590,20 +588,21 @@ export function viteHelp() {
         `Vite major ${supportedMajorsText} (including @voidzero-dev/vite-plus-core and vite-plus since API ${VITE_PLUS_MINIMUM_API}, checked against bundledVersions.vite for @voidzero-dev/vite-plus-core); its own engines.node range must include the Node that Codebook runs (Codebook: Node Executable). A .nvmrc or .node-version of the project is not honored.`,
         'A root app (the workspace root is the package root), or, in a version 3 configuration (API 1.20 or later), a Vite app in a folder below the repository root declared as packageRoot (see vitePackageRoot).',
         `A dev script of the form [NAME=value ...] (vite [dev|serve] | vp dev) [--host] [--open] [--port N] [--mode M] [--config F] with --config naming a file inside the package root (bare vp and vp serve are refused); --port, --mode and --config (also written --port=N) are forwarded to Vite as the script would, --host and --open are ignored (Codebook binds 127.0.0.1 and opens no browser of its own). Since API ${START_OPTIONS_API} statements joined before it with && are skipped and counted (see devServer.skippedStatements). Codebook never runs the dev script itself.`,
-        `A wrapping dev script (node ./scripts/dev.mjs) and a config switched by an environment variable (HTTPS=0), with a declared devServer (API ${START_OPTIONS_API}, version 3; see devServer).`,
-        `Stops in JavaScript, TypeScript, Svelte, or Vue files under the package root (${VITE_STOP_EXTENSIONS.join(', ')}; .svelte and .vue SFCs since API ${VITE_SFC_STOP_MINIMUM_API}) that the entry page loads. For .svelte and .vue SFCs, declare browser stops in inline <script> / <script setup> (JS or TS) or event handlers (Codebook keeps breakpoints inside the declared SFC block, verifies @sveltejs/vite-plugin-svelte's dev <style> HMR ' *{}' insertion for direct unpacked .svelte files without allowing column shifts on executable code in the citation range, and reads values with throwOnSideEffect: true so primitive handler locals inspect cleanly while Svelte 5 rune or Vue reactive wrappers stay side-effect-safe). Since API ${VITE_CUSTOM_APP_TYPE_MINIMUM_API} unmodified direct .js, .mjs and .cjs files (app or unpacked workspace library) also seal when the owned launcher verifies Vite's synthetic identity map differs from disk exclusively in single-line vite:import-analysis specifier rewrites outside the range from the stop line through the end of its citation (plugins with transform: { order: "post" } fail closed on Vite < 6.3.0, and on Vite >= 6.3.0 unless transform.filter.id plain RegExp include patterns exclude the module).`,
+        `A dev script that wraps the server, and a config that reads an environment variable, with a declared devServer (API ${START_OPTIONS_API}, version 3; see devServer).`,
+        `Stops in JavaScript, TypeScript, Svelte, or Vue files under the package root (${VITE_STOP_EXTENSIONS.join(', ')}; .svelte and .vue SFCs since API ${VITE_SFC_STOP_MINIMUM_API}) that the entry page loads. For .svelte and .vue SFCs, declare browser stops in inline <script> / <script setup> (JS or TS) or event handlers (Codebook keeps breakpoints inside the declared SFC block, verifies @sveltejs/vite-plugin-svelte's dev <style> HMR ' *{}' insertion for direct unpacked .svelte files without allowing column shifts on executable code in the citation range, and reads values with throwOnSideEffect: true so primitive handler locals inspect cleanly while Svelte 5 rune or Vue reactive wrappers stay side-effect-safe). Since API ${VITE_CUSTOM_APP_TYPE_MINIMUM_API} unmodified direct .js, .mjs and .cjs files (app or unpacked workspace library) also seal when the owned launcher proves that nothing but Vite's own vite:import-analysis changed the file (imports, import.meta.env, import.meta.hot), on other lines than the stop's citation; for Vite 4, which gives plain JavaScript no source map, the launcher adds the one Vite 5 adds (plugins with transform: { order: "post" } fail closed on Vite < 6.3.0, and on Vite >= 6.3.0 unless transform.filter.id plain RegExp include patterns exclude the module).`,
         `Standalone Vite servers with appType "spa", "mpa" or (since API ${VITE_CUSTOM_APP_TYPE_MINIMUM_API}) "custom" (server.middlewareMode false), where a custom server must answer entryPath with non-empty HTTP 200 text/html without redirecting.`,
         'In a version 3 configuration with a packageRoot other than "." (API 1.21 or later), a browser stop in the checked-out source of a workspace library the app imports (see libraryStops in vitePackageRoot).',
         `Browser stops, server stops in code the Vite dev server runs in its own process (API ${VITE_SERVER_STOP_MINIMUM_API}, version 3, see viteServerStops), and server stops inside the API folder of a declared apiServer (API ${VITE_API_SERVER_MINIMUM_API}, see viteApiServer).`,
       ],
       unsupported: [
-        'Another Vite major, or a vite/vite-plus package that does not resolve from the package root (Yarn Plug-n-Play without node_modules).',
+        `Another Vite major: ${VITE_OTHER_MAJORS_REASON}. A vite or vite-plus package that does not resolve from the package root (Yarn Plug-n-Play without node_modules). A server stop with a Vite older than ${VITE_SERVER_STOP_MINIMUM_MAJOR} (see viteServerStops).`,
         'A dev script with any other command (including bare vp or vp serve) and no devServer.command that stands in for it, flag, shell operator (; or |, or && after the start), variable expansion, quote or redirect; a cross-env, npx or pnpm exec prefix; a predev script.',
-        'Config settings Codebook does not own: a server.host other than 127.0.0.1 (also one a plugin sets), a server.port of 0, https, origin, an own-listener hmr or server.ws (port, host or server), server.middlewareMode, an unknown appType (anything other than "spa", "mpa" or "custom"), a standalone appType "custom" server whose entryPath does not answer non-empty HTTP 200 text/html without redirecting, a base other than "/", a root other than the package root, a cacheDir outside the package root (symlinks resolved). Config settings are found at the start (before listening); custom HTML entry readiness is checked right after the server listens and triggers cleanup on refusal (confirmed by resourcesReleased / cleanupError).',
+        'Config settings Codebook does not own: a server.host that a plugin forces (one in the config file is no problem: Codebook starts Vite on 127.0.0.1), a server.port of 0, https, origin, an own-listener hmr or server.ws (port, host or server), server.middlewareMode, an unknown appType (anything other than "spa", "mpa" or "custom"), a standalone appType "custom" server whose entryPath does not answer non-empty HTTP 200 text/html without redirecting, a base other than "/", a root other than the package root, a cacheDir outside the package root (symlinks resolved). Config settings are found at the start (before listening); custom HTML entry readiness is checked right after the server listens and triggers cleanup on refusal (confirmed by resourcesReleased / cleanupError).',
         'Stops in <style> blocks, split SFC sub-modules (<script lang="tsx"|"jsx">, external <script src="...">, <template lang="pug">), other non-JS/TS/SFC files (such as .astro), in node_modules, or outside the package root.',
-        "A stop in a file that a Vite plugin rewrites without a source map (for example code-inspector-plugin adding attributes to components): the served map holds the rewritten text, so the executed code is not the file and the stop is refused at sealing with VITE_SEAL_FAILED. Stop in a module the plugin leaves alone, or use the plugin's own development switch to turn it off.",
+        'A stop in a file that a Vite plugin rewrites without a source map: the served map holds the rewritten text, so the executed code is not the file and the stop is refused at sealing with VITE_SEAL_FAILED. Stop in a module the plugin leaves alone.',
         `The server render of the entry page, and server code that runs outside the Vite process: in workerd (Cloudflare), in a worker thread (Nitro) or in another process (see viteServerStops).`,
-        'A page that reloads after the declared inputs were written: the run ends and the click is not resent.',
+        "A page that Vite reloads after the declared inputs were written: its state is lost, so the run ends with VITE_PAGE_RELOADED and the click is not resent. A new document that the last operation opens (a followed link, a sent form) is that operation's result.",
+        "An app that the learner opens through their own local proxy at a host name: Codebook opens it at the dev server's address. Only a Next app can declare that proxy in this version.",
       ],
     },
     viteFirstRun: `The first run of a project can be slower than later ones while Vite pre-bundles dependencies; preparation has ${setupSeconds} s in all. A run writes Vite's dependency cache (the resolved cacheDir, node_modules/.vite by default) and a transient vite.config.*.timestamp-*.mjs file that Vite removes (Codebook removes one left by a forced stop, also in the nearest node_modules/.vite-temp folder where Vite writes it). Codebook writes nothing else into the repository.`,

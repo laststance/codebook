@@ -1,5 +1,6 @@
 import { readdir } from 'node:fs/promises'
 
+import { REACT_SCRIPTS_WEBPACK_4_LAST_MAJOR } from '../constants'
 import type { DevServerDeclaration } from '../devServerDeclarationSchema'
 import type { StudyError } from '../errors'
 import {
@@ -33,7 +34,7 @@ export type ReactScriptsWorkspace = {
   skippedStatements?: number
   /** The environment react-scripts settles: the child's own environment with the app's `.env` files loaded and expanded over it; the mask list is built from it. */
   environment: Record<string, string>
-  /** The installed react-scripts major and the major of the Node that runs `start.js` (read only for react-scripts 4), which decide the child's `NODE_OPTIONS`. */
+  /** The installed react-scripts major and the major of the Node that runs `start.js` (read only for react-scripts 3 and 4), which decide the child's `NODE_OPTIONS`. */
   runtime: ReactScriptsRuntime
   /** The path the development server serves the app at (`/` unless a `homepage` or `PUBLIC_URL` moves it). */
   publicPath: string
@@ -60,7 +61,7 @@ async function refusalOfGaps(
     const names = await readdir(appFolder).catch(() => [])
     return reactScriptsNotInstalledRefusal(names)
   }
-  if (has('react-scripts-5'))
+  if (has('react-scripts-version'))
     // An unreadable version is passed as `undefined`; the refusal builder words that case itself.
     return reactScriptsVersionRefusal(readiness.version)
   if (has('start-command-not-needed'))
@@ -78,13 +79,13 @@ async function refusalOfGaps(
 }
 
 /**
- * Reads what decides the child's Node options: the installed major and, for react-scripts 4 only, the Node major of the executable that runs `start.js`.
+ * Reads what decides the child's Node options: the installed major and, for react-scripts 3 and 4 only, the Node major of the executable that runs `start.js`.
  * Called by {@link assessReactScriptsWorkspace} once per assessment.
  * @param version - The installed react-scripts version the readiness judgement accepted.
  * @param node - The Node executable of the run.
  * @param signal - Ends the version read when the run is cancelled.
  * @returns The runtime facts.
- * @throws `REACT_SCRIPTS_UNSUPPORTED` (`node-version-unreadable`) for react-scripts 4 when the Node version cannot be read; the abort reason when the run was cancelled.
+ * @throws `REACT_SCRIPTS_UNSUPPORTED` (`node-version-unreadable`) for react-scripts 3 and 4 when the Node version cannot be read; the abort reason when the run was cancelled.
  * @example await readReactScriptsRuntime('5.0.1', '/usr/bin/node', signal) // => { reactScriptsMajor: 5 }
  */
 async function readReactScriptsRuntime(
@@ -94,7 +95,8 @@ async function readReactScriptsRuntime(
 ): Promise<ReactScriptsRuntime> {
   const reactScriptsMajor = Number.parseInt(version ?? '', 10)
   // Only webpack 4 needs the Node major, so a react-scripts 5 run starts no extra process.
-  if (reactScriptsMajor !== 4) return { reactScriptsMajor }
+  if (reactScriptsMajor > REACT_SCRIPTS_WEBPACK_4_LAST_MAJOR)
+    return { reactScriptsMajor }
   const text = await readNodeVersion(node, signal).catch(() => {
     // A cancelled run is a cancellation, not an unreadable Node version.
     signal.throwIfAborted()
@@ -110,11 +112,11 @@ async function readReactScriptsRuntime(
  *
  * Why it exists: `codebook_status` and the start must use one judgement (DX-9), so a start never runs an app status called not ready. Called by the adapter's `assertWorkspace` and `start`.
  * @param reactScriptsPackage - The app the run resolved.
- * @param node - The Node executable that runs `start.js` (`Codebook: Node Executable`); its version is read once, and only for react-scripts 4.
+ * @param node - The Node executable that runs `start.js` (`Codebook: Node Executable`); its version is read once, and only for react-scripts 3 and 4.
  * @param signal - Ends the Node version read when the run is cancelled.
  * @param devServer - The run's `devServer` declaration: a command that stands in for a refused script, and variables that win over the script's own.
  * @returns The installed `react-scripts` folder, the assignments the server starts with, the settled environment and the public path.
- * @throws `REACT_SCRIPTS_UNSUPPORTED` naming the first gap (`not-a-react-scripts-app`, `not-installed`, `react-scripts-version`, `start-script-not-react-scripts`, `prestart-script`, `https`, `env-file-unreadable`, and for react-scripts 4 `node-version-unreadable`).
+ * @throws `REACT_SCRIPTS_UNSUPPORTED` naming the first gap (`not-a-react-scripts-app`, `not-installed`, `react-scripts-version`, `start-script-not-react-scripts`, `prestart-script`, `https`, `env-file-unreadable`, and for react-scripts 3 and 4 `node-version-unreadable`).
  * @example const { installationDirectory } = await assessReactScriptsWorkspace(reactScriptsPackage, node, signal)
  */
 export async function assessReactScriptsWorkspace(

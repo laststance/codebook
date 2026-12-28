@@ -80,17 +80,17 @@ test('a Rust test start whose stop lies outside its cited lines is refused as a 
   const harness = await createRustTestHarness()
   context.after(() => harness.close())
   const { configuration } = harness
-  // Revision 2 of the article cites only closest_match (lines 1 to 4), so the stop on line 10 lies outside it.
+  // Revision 2 of the article cites only nearest_label (lines 1 to 4), so the stop on line 10 lies outside it.
   await harness.service.repository!.publish({
     bookId: 'crate',
     expectedRevision: 1,
     key: 'narrow',
     document: {
       title: 'Crate',
-      summary: 'How closest_match measures a typo.',
+      summary: 'How nearest_label measures a typo.',
       nodes: [
         {
-          id: 'closest-match',
+          id: 'nearest-label',
           title: 'Closest match',
           sections: [
             { title: 'Closest match', text: 'Source-derived explanation.' },

@@ -4,6 +4,7 @@ import {
   mkdtemp,
   readFile,
   realpath,
+  rename,
   symlink,
   writeFile,
 } from 'node:fs/promises'
@@ -256,7 +257,7 @@ test('freezes both build flavours of a stop file whose maps carry the checked-ou
   assert.match(frozen.candidates[0]!.mapSha256, /^[0-9a-f]{64}$/)
 })
 
-// protects=AC 1 on a real library layout (P02's query-core builds core.d.ts.map and core.d.cts.map beside core.js.map): a declaration map that names the source without sourcesContent is no build candidate; fails_when=a type declaration map turns a correct build into a no-content refusal; no_claim=CSS or other non-JavaScript maps, which the same rule skips
+// protects=a library that builds core.d.ts.map and core.d.cts.map beside core.js.map: a declaration map that names the source without sourcesContent is no build candidate; fails_when=a type declaration map turns a correct build into a no-content refusal; no_claim=CSS or other non-JavaScript maps, which the same rule skips
 test('ignores the declaration maps beside the JavaScript build when it freezes a library build', async () => {
   // Arrange
   const { request, root } = await createFixture()
@@ -384,24 +385,26 @@ test('refuses a build map that cannot be parsed as malformed', async () => {
   assert.equal(refusal.details.cause, 'malformed')
 })
 
-// protects=A8 bound: more than 2,000 maps are refused; fails_when=an unbounded listing is read; no_claim=timing
-test('refuses a library with more than 2000 build maps as bound', async () => {
-  // Arrange
+// Value: protects=the build's maps are found in the folder the library's package.json names files in, whatever it is called; fails_when=a library that writes to another folder than build, dist or lib is refused as unmapped; no_claim=a folder that no field of the manifest names
+test('finds the build of a library that writes to a folder of its own name', async () => {
+  // Arrange: the same build below `out`, which `main` names.
   const { request, root } = await createFixture()
-  const folder = join(root, 'packages/core/dist')
-  await mkdir(folder, { recursive: true })
-  await Promise.all(
-    Array.from({ length: 2001 }, (_, index) =>
-      writeFile(join(folder, `m${index}.js.map`), '{}'),
-    ),
+  const library = join(root, 'packages/core')
+  await rename(join(library, 'build'), join(library, 'out'))
+  await writeFile(
+    join(library, 'package.json'),
+    JSON.stringify({ name: '@scope/core', main: './out/modern/core.js' }),
   )
   // Act
-  const refusal = await refusalOf(freezeLibraryBuild(request))
+  const frozen = await freezeLibraryBuild(request)
   // Assert
-  assert.equal(refusal.details.cause, 'bound')
+  assert.deepEqual(
+    frozen.candidates.map((candidate) => candidate.builtPath),
+    ['packages/core/out/legacy/core.js', 'packages/core/out/modern/core.js'],
+  )
 })
 
-// protects=A8 deadline: a read in flight is interrupted at the deadline; fails_when=the discovery waits past it; no_claim=the 5 s value
+// protects=A8 deadline: a read in flight is interrupted at the deadline; fails_when=the discovery waits past it; no_claim=the limit's value
 test('refuses as deadline when a map read is still in flight at the time limit', async () => {
   // Arrange
   const { request } = await createFixture()
@@ -505,7 +508,7 @@ test('writes the runtime module path relative to a nested app folder', async () 
   // Act
   const nested = frozen.runtimePath(
     'packages/core/build/modern/core.js',
-    'examples/react/nextjs',
+    'examples/starter/nextjs',
   )
   const shallow = frozen.runtimePath(
     'packages/core/build/modern/core.js',

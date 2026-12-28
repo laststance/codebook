@@ -4,11 +4,11 @@ import {
 } from '../chromeExtensionConfigSchemas'
 import { StudyError } from '../errors'
 
-import { WXT_STOP_OUTSIDE_PROJECT_REASON } from './addWxtStopPathIssues'
+import { STOP_OUTSIDE_PROJECT_REASON } from './addExtensionBuildIssues'
 import { describeChromeExtensionConfigurationIssues } from './describeChromeExtensionConfigurationIssues'
 
 /**
- * Parses a raw chrome-extension declaration and refuses it with the right code: `SEED_INVALID` when any issue lies in the seed, `EXTENSION_BUILD_UNSUPPORTED` (`stop-outside-project`) when a `wxt-build` stop lies in `node_modules`, otherwise `INVALID_CONFIGURATION`.
+ * Parses a raw chrome-extension declaration and refuses it with the right code: `SEED_INVALID` when any issue lies in the seed, `EXTENSION_BUILD_UNSUPPORTED` (`stop-outside-project`) when a built extension's stop lies in `node_modules`, otherwise `INVALID_CONFIGURATION`.
  * Called by the chrome-extension start before {@link resolveChromeExtensionRun}.
  * @param raw - The declaration as the agent sent it.
  * @returns The parsed configuration with defaults applied.
@@ -33,7 +33,7 @@ export function parseChromeExtensionConfiguration(
   const hasStopOutsideProject = result.error.issues.some(
     (issue) =>
       issue.code === 'custom' &&
-      issue.params?.reason === WXT_STOP_OUTSIDE_PROJECT_REASON,
+      issue.params?.reason === STOP_OUTSIDE_PROJECT_REASON,
   )
   if (hasStopOutsideProject)
     throw new StudyError(
@@ -42,7 +42,7 @@ export function parseChromeExtensionConfiguration(
       message,
       undefined,
       undefined,
-      { reason: WXT_STOP_OUTSIDE_PROJECT_REASON },
+      { reason: STOP_OUTSIDE_PROJECT_REASON },
     )
   throw new StudyError('INVALID_CONFIGURATION', message)
 }

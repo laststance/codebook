@@ -5,8 +5,11 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { isAddedWikiSource } from '../utils/isAddedWikiSource'
+import { wikiSourceExtensionsOf } from '../utils/wikiSourceExtensionsOf'
 
 import { removeTestFolder } from './utils/removeTestFolder'
+
+const KNOWN_CODE = wikiSourceExtensionsOf([])
 
 // Value: protects=a new binary with a code file's name does not call the Wiki outdated for good, since no question can read it; fails_when=a file above 1 MiB is decoded without the strict check, or a large text counts as binary because the looked-at part ends inside a character; no_claim=bytes behind that part
 test('a new file above 1 MiB counts as source only when it is UTF-8 text', async (context) => {
@@ -20,8 +23,18 @@ test('a new file above 1 MiB counts as source only when it is UTF-8 text', async
   await writeFile(join(root, 'Text.swift'), `a${'😀'.repeat(300_000)}`)
 
   // Act
-  const isBinaryAdded = await isAddedWikiSource(root, 'Binary.swift', [])
-  const isTextAdded = await isAddedWikiSource(root, 'Text.swift', [])
+  const isBinaryAdded = await isAddedWikiSource(
+    root,
+    'Binary.swift',
+    [],
+    KNOWN_CODE,
+  )
+  const isTextAdded = await isAddedWikiSource(
+    root,
+    'Text.swift',
+    [],
+    KNOWN_CODE,
+  )
 
   // Assert
   assert.equal(isBinaryAdded, false)
@@ -41,7 +54,7 @@ test('a NUL right behind the first 1 MiB does not make a new file binary', async
   )
 
   // Act
-  const isAdded = await isAddedWikiSource(root, 'Large.swift', [])
+  const isAdded = await isAddedWikiSource(root, 'Large.swift', [], KNOWN_CODE)
 
   // Assert
   assert.equal(isAdded, true)

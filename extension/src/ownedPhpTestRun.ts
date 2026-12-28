@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import {
   PHP_CONTACT_TIMEOUT_MS,
   PHP_DEBUG_TYPE,
-  PHP_TEST_RUN_TIMEOUT_MS,
+  PROGRAM_RUNNING_TIMEOUT_MS,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
 } from './constants'
 import type { OperationSideEffects } from './domainTypes'
@@ -73,7 +73,7 @@ export type PhpTestRunParts = {
   createDebugger: (target: PhpDebugTarget) => PhpTestDebugger
   createReader: (
     evaluator: PhpEvaluator,
-    options: { mask: PhpRunMask },
+    options: { mask: PhpRunMask; chosenTest: string },
   ) => PhpStopReader
   readStop: ReadPhpStop
 }
@@ -146,7 +146,7 @@ export class OwnedPhpTestRun
       deps,
       {
         runProfile: 'php-test',
-        runTimeoutMs: PHP_TEST_RUN_TIMEOUT_MS,
+        runTimeoutMs: PROGRAM_RUNNING_TIMEOUT_MS,
         sanitizeText: () => secrets.mask.hide,
       },
       'preparing',
@@ -208,7 +208,7 @@ export class OwnedPhpTestRun
 
   /** Asks the learner once; nothing of the project has run before the answer. */
   private async confirm(plan: PhpTestPlan): Promise<void> {
-    const { testName, packageRoot } = this.deps.configuration
+    const { testFile, packageRoot } = this.deps.configuration
     const { installation, test } = plan
     await this.confirmOnce(
       (closed) =>
@@ -218,8 +218,11 @@ export class OwnedPhpTestRun
             phpVersion: installation.version,
             phpPath: this.secrets.mask.hide(installation.php),
             xdebugVersion: installation.xdebug.version,
-            testClass: test.testClass,
-            testName,
+            ...(test.testClass === undefined
+              ? {}
+              : { testClass: test.testClass }),
+            testName: test.reportedName,
+            testFile,
             packageRoot,
           },
           closed,
@@ -251,10 +254,15 @@ export class OwnedPhpTestRun
         this.runAbort.signal,
       ),
     }
-    const phpunit = await readPhpProjectSettings(checker, plan, this.secrets)
+    const phpunit = await readPhpProjectSettings(
+      checker,
+      { ...plan, configuration: this.deps.configuration },
+      this.secrets,
+    )
     this.target = {
       ...plan.target,
       phpunitVersion: phpunit.version,
+      ...(phpunit.pest ? { pestVersion: phpunit.pest.version } : {}),
       runner: phpunit.runner,
     }
     const folder = await PhpRunFolder.create(installation)
@@ -272,8 +280,7 @@ export class OwnedPhpTestRun
       args: buildPhpunitArguments({
         phpunit,
         cacheFolder: folder.cacheFolder,
-        testClass: test.testClass,
-        testName: this.deps.configuration.testName,
+        ...test,
         testFile: test.relativePath,
       }),
       stops: plan.stops,
@@ -287,8 +294,7 @@ export class OwnedPhpTestRun
   }
 
   private ownDebugger(plan: PhpTestPlan, folder: PhpRunFolder): OwnDebugger {
-    const { testClass } = plan.test
-    const { testName } = this.deps.configuration
+    const { testClass, methodName, reportedName } = plan.test
     const { mask } = this.secrets
     const target: PhpDebugTarget = {
       php: plan.installation.php,
@@ -299,7 +305,10 @@ export class OwnedPhpTestRun
         // Only the run after a killed editor needs the note, to find the test; this run goes on without it.
         folder.noteStarted(processId).catch(() => undefined)
       },
-      shownName: `${testClass.split('\\').at(-1)}::${testName}`,
+      shownName:
+        testClass === undefined
+          ? reportedName
+          : `${testClass.split('\\').at(-1)}::${reportedName}`,
       projectRoot: plan.workspace,
       stops: plan.stops.map(({ index, realPath, line }) => ({
         index,
@@ -311,8 +320,12 @@ export class OwnedPhpTestRun
           ({ realPath, hash }) =>
             realPath === loaded && !isFileWithHash(realPath, hash),
         ),
-      test: { testClass, testName },
-      createReader: (evaluator) => this.deps.createReader(evaluator, { mask }),
+      test: {
+        ...(testClass === undefined ? {} : { testClass }),
+        testName: methodName,
+      },
+      createReader: (evaluator) =>
+        this.deps.createReader(evaluator, { mask, chosenTest: methodName }),
       mask,
       onContact: () => {
         const { target: facts } = this

@@ -205,8 +205,8 @@ test('a file loaded only by an inline script is not reachable through the inline
   assert.deepEqual(reachable, [])
 })
 
-test('discovery follows a chain eight files deep and stops at nine', async (context) => {
-  // protects=EXTENSION_STATIC_LOAD_DEPTH_LIMIT; fails_when=the depth moves or a cycle loops forever; no_claim=nothing
+test('discovery follows a chain of imports to its last file, also through a cycle', async (context) => {
+  // protects=a stop in an extension without a bundler, whose modules import each other in long chains; fails_when=a file far from the page is called not loaded, or a cycle loops forever; no_claim=nothing
   // Arrange
   const files: Record<string, string> = {
     'page.html': '<script type="module" src="m1.js"></script>',
@@ -219,6 +219,8 @@ test('discovery follows a chain eight files deep and stops at nine', async (cont
   // Assert
   assert.deepEqual(reachable, [
     'm1.js',
+    'm10.js',
+    'm11.js',
     'm2.js',
     'm3.js',
     'm4.js',
@@ -226,7 +228,26 @@ test('discovery follows a chain eight files deep and stops at nine', async (cont
     'm6.js',
     'm7.js',
     'm8.js',
+    'm9.js',
   ])
+})
+
+test('a bundle is followed however many names it imports or exports in one statement', async (context) => {
+  // protects=a stop in the shared bundle of a large application, which imports hundreds of names from it; fails_when=the statement is overlooked without a word, and the stop is called not loaded; no_claim=nothing about the size of a bundle
+  // Arrange
+  const names = Array.from({ length: 2_000 }, (_, index) => `name$${index}`)
+  const imported = names.map((name) => `${name} as ${name}Local`).join(', ')
+  const files = {
+    'page.html': '<script type="module" src="app.js"></script>',
+    'app.js': `import main, { ${imported} } from "./shared.js";import{a}from"./small.js"\n`,
+    'shared.js': `export { ${imported} } from "./parts.js"\n`,
+    'small.js': '',
+    'parts.js': '',
+  }
+  // Act
+  const { reachable } = await pageLoads(context, files)
+  // Assert
+  assert.deepEqual(reachable, ['app.js', 'parts.js', 'shared.js', 'small.js'])
 })
 
 test('a reference to a file that is missing is not reachable and does not throw', async (context) => {
@@ -237,4 +258,39 @@ test('a reference to a file that is missing is not reachable and does not throw'
   const { reachable } = await pageLoads(context, files)
   // Assert
   assert.deepEqual(reachable, [])
+})
+
+// protects=the script behind the small loader a bundler declares as content script is followed, with what it imports, in every spelling of the call; fails_when=a stop in a content script of such a build reads as not loaded, or a computed name is guessed; no_claim=a real bundler's loader (tried by hand)
+test('a content script that only loads a module through runtime.getURL leads to that module and its imports', async (context) => {
+  // Arrange
+  const root = await createRepositoryFixture(context, {
+    'loader.js': `(function () {
+  (async () => {
+    await import(
+      /* @vite-ignore */
+      chrome.runtime.getURL("assets/content.js")
+    );
+  })().catch(console.error);
+})();
+`,
+    'assets/content.js': "import { label } from './label.js'\nlabel()\n",
+    'assets/label.js': 'export const label = () => 1\n',
+    'other.js':
+      "const file = 'assets/other.js'\nimport(chrome.runtime.getURL(file))\n",
+    'assets/other.js': 'export {}\n',
+  })
+  // Act
+  const result = await discoverStaticLoads({
+    extensionRoot: root,
+    extensionId: EXTENSION_ID,
+    entry: {
+      kind: 'content-script',
+      scriptPaths: [join(root, 'loader.js'), join(root, 'other.js')],
+    },
+  })
+  // Assert
+  assert.deepEqual(
+    [...result.reachable].map((file) => file.slice(root.length + 1)).sort(),
+    ['assets/content.js', 'assets/label.js', 'loader.js', 'other.js'],
+  )
 })

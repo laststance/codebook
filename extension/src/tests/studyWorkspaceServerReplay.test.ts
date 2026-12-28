@@ -7,7 +7,7 @@ import { before, test } from 'node:test'
 
 import {
   NODE_SERVER_HISTORY_DIRECTORY,
-  NODE_SERVER_SOURCE_TEXT_LIMIT_BYTES,
+  REPOSITORY_SOURCE_LIMIT_BYTES,
 } from '../constants'
 import { HISTORY_JOURNAL_FILE } from '../nodeHistoryJournalWriter'
 import type { NodeServerLearningMaterialContent } from '../nodeServerLearningSchemas'
@@ -346,7 +346,7 @@ test('a stop with a lower frame presents it with its unavailable source reason',
   }
 })
 
-// protects=a stop whose executed source was too large to store opens as a stop with no recorded source: the debugger shows nothing for the moment and the Study section names the reason; fails_when=the stop presents another source or the section hides why the source is unavailable; no_claim=the 512 KiB bound itself (the writer's own tests)
+// protects=a stop whose executed source was too large to store opens as a stop with no recorded source: the debugger shows nothing for the moment and the Study section names the reason; fails_when=the stop presents another source or the section hides why the source is unavailable; no_claim=the size limit itself (the writer's own tests)
 test('a stop whose executed source was too large to store says its recorded source is unavailable and why', async () => {
   // Arrange
   const harness = await workspaceHarness()
@@ -358,7 +358,7 @@ test('a stop whose executed source was too large to store says its recorded sour
       hit: 1,
       line: 2,
       elapsedMs: 10,
-      text: `// ${'x'.repeat(NODE_SERVER_SOURCE_TEXT_LIMIT_BYTES)}\n`,
+      text: `// ${'x'.repeat(REPOSITORY_SOURCE_LIMIT_BYTES)}\n`,
     })
     const writer = await repository.serverHistories.start(header)
     await writer.appendRequest({

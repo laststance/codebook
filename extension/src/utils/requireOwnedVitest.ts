@@ -219,7 +219,7 @@ export function ownedVitestEntryPath(
  * @returns The Vitest's major and printable version, its program, its package folder, the directory that holds it, and its source (`vitest` or `vite-plus`).
  * @throws A `PREREQUISITE_MISSING` {@link StudyError} whose sentence names the test file, the folder and the fix, ending "then start the test again".
  * @example
- * await requireOwnedVitest('/repo', '/repo/packages/query-core', '/repo/packages/query-core/src/query.test.ts')
+ * await requireOwnedVitest('/repo', '/repo/packages/widgets', '/repo/packages/widgets/src/list.test.ts')
  * // => { major: 5, version: '5.0.5', program: '/repo/node_modules/vitest/vitest.mjs', packageDirectory: '/repo/node_modules/vitest', directory: '/repo', source: 'vitest' }
  */
 export async function requireOwnedVitest(

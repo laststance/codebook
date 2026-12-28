@@ -23,7 +23,7 @@ function readPackaged(relativePath: string): Promise<string> {
   return readFile(join(__dirname, '../..', relativePath), 'utf8')
 }
 
-// protects=the library help sample is a declaration the live schema accepts once its placeholders are filled, with generic names; fails_when=the sample drifts from nodeScriptConfigSchema or copies a project's names; no_claim=that a run with it succeeds
+// protects=the library help sample is a declaration the live schema accepts once its placeholders are filled, with made-up names; fails_when=the sample drifts from nodeScriptConfigSchema; no_claim=that a run with it succeeds
 test('the library help sample parses with the live node-script schema', () => {
   // Arrange
   const { sample } = nodeScriptHelp().library
@@ -32,7 +32,7 @@ test('the library help sample parses with the live node-script schema', () => {
     ...sample.configuration,
     book: { bookId: 'widgets', revision: 1, nodeId: 'widgets', anchorIndex: 0 },
     source: {
-      path: 'examples/publish-ci/node/checks.cjs',
+      path: 'examples/release-check/node/checks.cjs',
       hash: 'a'.repeat(64),
       line: 20,
       column: 3,
@@ -40,7 +40,6 @@ test('the library help sample parses with the live node-script schema', () => {
   })
   // Assert
   assert.deepEqual(parsed.library, { packageRoot: 'packages/widgets' })
-  assert.equal(/redux|toolkit/i.test(JSON.stringify(sample)), false)
 })
 
 // pregate-literal: API_VERSION=1.33 the node-script library route's minimum API, which stays 1.33 after the current API moved on
@@ -53,7 +52,7 @@ test('the library help section states the route, its observation states, refusal
   for (const phrase of [
     // pregate-literal: API_VERSION=1.33 the node-script library route's minimum API, not the current API
     'codebook_status reports API 1.33 or later',
-    'depends on that library by a published version',
+    'uses that library by a published version',
     'repositoryPackageCopies',
     'correspondence unverified',
     'confirmation comes first',
@@ -66,10 +65,9 @@ test('the library help section states the route, its observation states, refusal
     'never retry tracked-file-changed',
     'Ignored inputs',
     'repository lockfile',
-    '5.1.1 against 5.2.0',
     'Overlapping builds',
     'Content scripts do not apply',
-    'Yarn and Bun',
+    'package-manager-unsupported',
     'details.packageManager and details.nodeVersion when they are known',
   ])
     assert.ok(text.includes(phrase), phrase)
@@ -160,7 +158,7 @@ test('the README documents the library route, its facts, refusals, limits and di
   for (const phrase of [
     '**Run on the checked-out library (MCP API 1.33).**',
     '`library: { packageRoot }`',
-    'Codebook builds and packs the library before the script starts',
+    'names the command that builds the library before the script starts',
     '`Building <name> for the Example…`',
     '`publishedCopyLoaded`',
     'built but not loaded by this script',
@@ -169,7 +167,7 @@ test('the README documents the library route, its facts, refusals, limits and di
     'package manager and Node version when they are known',
     '`details.step` is build, pack, tarball, unpack, metadata or link',
     'two windows building the same library at once are not prevented',
-    'Yarn and Bun are not supported',
+    'Yarn 2 and later always runs `prepack`',
     '`repositoryPackageCopies`',
     '`Ran on the checked-out <name> <version> built from <revision>',
     'Since skill 1.0.82',

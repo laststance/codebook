@@ -100,7 +100,7 @@ test('answers element-obscured when another element is at the centre', () => {
   assert.deepEqual(answer, { ready: false, reason: 'element-obscured' })
 })
 
-// protects=a link that wraps onto two lines is clicked on its text (P07's Options help link at 720 px, Cycle 0092); fails_when=only the bounding box centre is tried, which falls between the line boxes on the paragraph and answers element-obscured; no_claim=real layout
+// protects=a link that wraps onto two lines is clicked on its text; fails_when=only the bounding box centre is tried, which falls between the line boxes on the paragraph and answers element-obscured; no_claim=real layout
 test('clicks a wrapped link on its first line box when its bounding box centre falls on the paragraph', () => {
   // Arrange
   const paragraph = { tagName: 'P' }

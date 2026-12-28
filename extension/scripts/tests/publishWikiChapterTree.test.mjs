@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { chapterTreeOf } from '../../skills/codebook/publish-wiki.mjs'
+import {
+  chapterTreeOf,
+  prepareWikiStage,
+} from '../../skills/codebook/publish-wiki.mjs'
+
+import { inSmallProject } from './utils/smallWiki.mjs'
 
 /**
  * A Wiki page as an editor agent writes it into a manifest, with only the fields the chapter tree reads.
- * Called by the tests below to build the shapes Cycle 0117's native runs produced.
+ * Called by the tests of the tree below.
  * @param path - The page's path.
  * @param title - The page's title.
  * @param section - The page's section.
@@ -24,7 +31,7 @@ function pageOf(path, title, section, sourcePaths, parent) {
   }
 }
 
-// Value: protects=the editor AI can see from the --render-only answer that a child page draws most of its sources from a folder its parent does not cite (Cycle 0117 run 1: Cursor's agent hung "Hooks and shared helpers", 9 of 16 sources in the root lib/ that all three runtimes import, under "Frontend application"); fails_when=the tree loses a page, its indentation under its parent, its section, or a folder's count of distinct cited files, most first; why_new=Cycle 0117 (C117-E2-1, hypothesis B); seam=none (the real chapterTreeOf on a manifest object); no_claim=that the agent reads the tree or moves the page
+// Value: protects=the editor AI can see from the --render-only answer that a child page draws most of its sources from a folder its parent does not cite; fails_when=the tree loses a page, its indentation under its parent, its section, or a folder's count of distinct cited files, most first; seam=none (the real chapterTreeOf on a manifest object); no_claim=that the agent reads the tree or moves the page
 test('the chapter tree nests each page under its parent and counts the files it cites in each top-level folder, most first', () => {
   // Arrange
   const manifest = {
@@ -70,7 +77,7 @@ test('the chapter tree nests each page under its parent and counts the files it 
   ])
 })
 
-// Value: protects=the folder counts stay true to what a page cites: a file cited on several lines counts once, a root file shows as (root), and a page that cites nothing says so; fails_when=a repeated citation is counted twice, a root file is dropped, or an uncited page shows an empty count; why_new=Cycle 0117 (hypothesis B); seam=none; no_claim=how the agent weighs the counts
+// Value: protects=the folder counts stay true to what a page cites: a file cited on several lines counts once, a root file shows as (root), and a page that cites nothing says so; fails_when=a repeated citation is counted twice, a root file is dropped, or an uncited page shows an empty count; seam=none; no_claim=how the agent weighs the counts
 test('the chapter tree counts a file cited twice once, names root files (root), and marks a page that cites nothing', () => {
   // Arrange
   const manifest = {
@@ -93,4 +100,22 @@ test('the chapter tree counts a file cited twice once, names root files (root), 
     '  Overview (index.html): (root) 1, src 1',
     '    Glossary (empty.html): no cited sources',
   ])
+})
+
+// Value: protects=the one moment before a chat plans its pages: the last answer it reads before that says for whom it writes; fails_when=the answer of a preparation loses the request; seam=none; no_claim=that a chat follows it
+test('the answer of a preparation asks to understand the code and to plan for somebody new to it', async () => {
+  await inSmallProject(async (root) => {
+    // Arrange / Act
+    const { planFirst, manifest } = await prepareWikiStage({
+      projectRoot: root,
+      outputDirectory: join(root, '.codebook/wiki'),
+    })
+
+    // Assert
+    assert.equal(
+      planFirst,
+      'Understand the code before you plan: what it is for, who uses it, and what happens from start to result. Then plan for somebody who has never seen this project: what must they understand first, and what next? Write each page for that person, what it is for before how it works.',
+    )
+    await assert.rejects(readFile(manifest, 'utf8'), { code: 'ENOENT' })
+  })
 })

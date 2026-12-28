@@ -290,7 +290,7 @@ export class PauseBinding {
     return held.expectedStop !== stop && isPauseInModuleOf(held.event, stop)
   }
 
-  /** Words the failure of an accepted stop whose only pause came before its turn, so the agent learns that the line ran early instead of reading a timeout. @example this.earlyPauseFailure(stop, held).message // 'Declared stop app/ui/form.tsx:22 paused at app/ui/form.tsx:22 before its turn: …' */
+  /** Words the failure of an accepted stop whose only pause came before its turn, so the agent learns that the line ran early instead of reading a timeout. @example this.earlyPauseFailure(stop, held).message // 'Declared stop app/components/form.tsx:22 paused at app/components/form.tsx:22 before its turn: …' */
   private earlyPauseFailure(
     stop: PreparedStop,
     held: NonNullable<DebugParticipant['unannouncedPause']>,

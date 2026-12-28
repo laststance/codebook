@@ -233,7 +233,7 @@ test('the save of a refused Bun run’s learning refuses a step that cites its s
       captureMissing: summary?.captureMissing,
     },
     {
-      learningCoverage: 'complete',
+      learningCoverage: 'saved',
       learningMissing: [],
       captureMissing: [{ kind: 'stop-attribution', reason: TWO_TESTS_MATCHED }],
     },
@@ -941,7 +941,7 @@ test('a Vitest history refuses a journaled withdrawal of its stops and keeps acc
   // Assert
   assert.equal(
     refusal,
-    'Only a Bun or Node-native test history (header 3, 4 or 5) attributes its stops to no test.',
+    'A Vitest test history cannot attribute its stops to no test.',
   )
   assert.equal(writer.appendFailure, undefined)
   assert.equal(writer.entryCount, 1)
@@ -1000,7 +1000,7 @@ test('the partial-save notice of a refused Bun run names the stops attributed to
   const message = {
     kind: 'partial-notice' as const,
     result: { exitCode: 1, signal: null },
-    explanations: [{ kind: 'summary' as const }, { kind: 'result' as const }],
+    isExplained: true,
     capture: [{ kind: 'stop-attribution' as const, reason: TWO_TESTS_MATCHED }],
   }
 
@@ -1010,7 +1010,7 @@ test('the partial-save notice of a refused Bun run names the stops attributed to
   // Assert
   assert.equal(
     notice.text,
-    'Learning partially saved. The test did not pass (exit code 1); the replay holds the failing run. Ask the chat for learning summary and sequence, an explanation step for the result, then save again. Not recorded: stops attributed to the cited test. An explanation cannot add them; only a new test run records them.',
+    'Learning partially saved. The test did not pass (exit code 1); the replay holds the failing run. Not recorded: stops attributed to the cited test. An explanation cannot add them; only a new test run records them.',
   )
 })
 
@@ -1067,7 +1067,7 @@ test('only a Bun test history can attribute its stops to no test, and never in a
   // Assert
   assert.equal(
     vitestMark,
-    'Only a Bun or Node-native test history (header 3, 4 or 5) attributes its stops to no test.',
+    'A Vitest test history cannot attribute its stops to no test.',
   )
   assert.equal(
     completeSeal,
@@ -1090,7 +1090,7 @@ test('a Vitest history whose seal was edited to attribute its stops to no test r
     elapsedMs: 5,
     worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
     source: header.configuration.source,
-    frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+    frame: { id: 1, name: 'batchQueue', line: 1, column: 1 },
     variables: [],
     facts: [],
     debuggerSnapshot: {

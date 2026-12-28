@@ -26,7 +26,7 @@ export function isRustupInstalling(stderrTail: readonly string[]): boolean {
 /**
  * The time limits of a short command that is the first of a run to work in the repository's folder: its own limit, and that of a build once rustup says that it installs the toolchain the repository pins (`rust-toolchain.toml`).
  *
- * Why it exists: rustup installs a pinned toolchain inside whatever command comes first. Ended after a few seconds, it leaves half a toolchain, which every later Cargo call of the learner refuses (`missing manifest in toolchain`, measured with oxc's 1.101.0).
+ * Why it exists: rustup installs a pinned toolchain inside whatever command comes first. Ended after a few seconds, it leaves half a toolchain, which every later Cargo call of the learner refuses (`missing manifest in toolchain`).
  * Called by {@link runCargoMetadataCommand} and {@link probeRustHostTriple}, which spread it into their options.
  *
  * @param limitMs - The command's own limit, while nothing is installed.

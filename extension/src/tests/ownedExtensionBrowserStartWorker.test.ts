@@ -19,7 +19,7 @@ import {
 } from './utils/fakeOwnedChrome'
 import { removeTestFolder } from './utils/removeTestFolder'
 
-const EXTENSION_ID = 'kgdakicbeoenmomkdpkiobphgcknpomd'
+const EXTENSION_ID = 'mkghdbdjipfifkeldbamjjplpapkmfdn'
 const WAKE_BOUND_MS = 5_000
 
 /** Makes a profile root of the test's own and removes it afterwards. */
@@ -46,7 +46,7 @@ function pageOptions(
       surface: { kind: 'page', path: 'page.html' },
       surfaceUrl: `chrome-extension://${EXTENSION_ID}/page.html`,
       workerPath: 'worker.js',
-      seed: { bookmarks: [], storage: {} },
+      seed: [],
       ...overrides,
     },
   }

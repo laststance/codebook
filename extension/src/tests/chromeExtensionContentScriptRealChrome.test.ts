@@ -249,7 +249,7 @@ test(
           inputs: [],
         },
       ],
-      seed: { bookmarks: [], storage: {} },
+      seed: [],
       observe: { kind: 'storage', key: 'note' },
       pinnedHashes: {},
     }

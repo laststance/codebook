@@ -29,7 +29,7 @@ export function loopbackOriginsOf(origin: string, ipv6 = true): string[] {
 
 /**
  * Names the origin the recorded browser opens: `localhost` at the port of the origin the owned server reported.
- * The server binds `127.0.0.1` (Codebook passes `--hostname 127.0.0.1`), while the project's own origin settings (AUTH_URL, OAuth callbacks, cookies) usually name `localhost`.
+ * The server binds `127.0.0.1` (a Next app is told `--hostname localhost`, which Codebook makes resolve to it), while the project's own origin settings (AUTH_URL, OAuth callbacks, cookies) usually name `localhost`.
  *
  * @param origin - The origin the owned server reported, such as `http://127.0.0.1:3165`.
  * @returns `http://localhost:<port>`, without a port for port 80.

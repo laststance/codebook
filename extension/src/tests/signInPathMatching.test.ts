@@ -137,7 +137,7 @@ test('a redirect of the entry to a same-origin path starting with // is not a re
   const described = describeNextEntryResponse(
     307,
     `${origin}//x/login`,
-    `${origin}/dashboard`,
+    `${origin}/reception`,
     origin,
     ['/login'],
   )
@@ -152,22 +152,22 @@ test('a redirect of the entry to a declared sign-in path is named by its declare
   // Act
   const same = describeNextEntryResponse(
     307,
-    '/login?callbackUrl=%2Fdashboard&state=SECRETVALUE',
-    `${origin}/dashboard`,
+    '/login?callbackUrl=%2Freception&state=SECRETVALUE',
+    `${origin}/reception`,
     origin,
     ['/login'],
   )
   const alias = describeNextEntryResponse(
     307,
     'http://localhost:3000/login',
-    `${origin}/dashboard`,
+    `${origin}/reception`,
     origin,
     ['/login'],
   )
   const foreign = describeNextEntryResponse(
     302,
     'https://accounts.example.com/login',
-    `${origin}/dashboard`,
+    `${origin}/reception`,
     origin,
     ['/login'],
   )
@@ -365,7 +365,7 @@ test('a session-only sign-in names the keep-me-signed-in setup as the only retry
 test('a page at the declared origin on a declared sign-in path matches it', () => {
   // Act
   const matched = matchSignInPath(
-    'https://app.example.test/login?callbackUrl=%2Fdashboard',
+    'https://app.example.test/login?callbackUrl=%2Freception',
     'http://127.0.0.1:4310',
     ['/login'],
     true,
@@ -408,7 +408,7 @@ test('an entry redirect with an absolute Location at the declared origin to a si
   const described = describeNextEntryResponse(
     307,
     'https://app.example.test/login?callbackUrl=SECRET',
-    'http://127.0.0.1:4310/dashboard',
+    'http://127.0.0.1:4310/reception',
     'http://127.0.0.1:4310',
     ['/login'],
     'https://app.example.test',
@@ -427,16 +427,16 @@ test('a redirect to the same path at the declared origin is not a loop, and at t
   // Act
   const toDeclared = describeNextEntryResponse(
     308,
-    'https://app.example.test/dashboard',
-    'http://127.0.0.1:4310/dashboard',
+    'https://app.example.test/reception',
+    'http://127.0.0.1:4310/reception',
     'http://127.0.0.1:4310',
     undefined,
     'https://app.example.test',
   )
   const toRequested = describeNextEntryResponse(
     308,
-    'http://127.0.0.1:4310/dashboard',
-    'http://127.0.0.1:4310/dashboard',
+    'http://127.0.0.1:4310/reception',
+    'http://127.0.0.1:4310/reception',
     'http://127.0.0.1:4310',
     undefined,
     'https://app.example.test',
@@ -445,11 +445,11 @@ test('a redirect to the same path at the declared origin is not a loop, and at t
   // Assert
   assert.deepEqual(toDeclared, {
     status: 308,
-    location: { sameOrigin: true, path: '/dashboard' },
+    location: { sameOrigin: true, path: '/reception' },
   })
   assert.deepEqual(toRequested, {
     status: 308,
-    location: { sameOrigin: true, path: '/dashboard' },
+    location: { sameOrigin: true, path: '/reception' },
     redirectsToItself: true,
   })
 })

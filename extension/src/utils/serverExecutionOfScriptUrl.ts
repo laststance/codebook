@@ -10,9 +10,9 @@ type ServerPauseExecution = 'server-render' | 'server-action'
  * @param scriptUrl - The paused script's address.
  * @returns `server-render` for `(rsc)` and `(pages-dir-node)`, otherwise `server-action`.
  * @example
- * serverExecutionOfScriptUrl('webpack-internal:///(rsc)/./app/lib/data.ts') // => 'server-render'
+ * serverExecutionOfScriptUrl('webpack-internal:///(rsc)/./lib/orders.ts') // => 'server-render'
  * serverExecutionOfScriptUrl('webpack-internal:///(pages-dir-node)/./src/pages/index.tsx') // => 'server-render'
- * serverExecutionOfScriptUrl('webpack-internal:///(action-browser)/./app/lib/actions.ts') // => 'server-action'
+ * serverExecutionOfScriptUrl('webpack-internal:///(action-browser)/./app/actions.ts') // => 'server-action'
  */
 export function serverExecutionOfScriptUrl(
   scriptUrl: string | undefined,

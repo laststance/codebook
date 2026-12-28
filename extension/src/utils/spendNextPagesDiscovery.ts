@@ -9,10 +9,11 @@ import {
 import type { NextPagesDiscoveryCache } from './createNextPagesDiscoveryCache'
 import { DiscoveryBudgetError } from './discoveryBudgetError'
 import { readRepositoryBuildText } from './readRepositoryBuildText'
+import type { ResolvedNextPackage } from './resolveNextPackage'
 
 /**
- * Fetches one build chunk from the owned development server when no file of it exists in `.next/dev`; the Next run passes one bound to its owned origin.
- * @param chunkPath - The chunk's path in `.next/dev`, as the build manifest lists it, e.g. `static/chunks/pages/index.js` (served at `/_next/<chunkPath>`).
+ * Fetches one build chunk from the owned development server when no file of it exists in the build folder; the Next run passes one bound to its owned origin.
+ * @param chunkPath - The chunk's path in the build folder, as the build manifest lists it, e.g. `static/chunks/pages/index.js` (served at `/_next/<chunkPath>`).
  * @param bounds - The most bytes the run's discovery may still take, and the signal that ends the fetch with the run or its discovery time.
  * @returns The chunk's text.
  */
@@ -23,8 +24,10 @@ export type NextPagesChunkFetcher = (
 
 /** One Pages discovery step's access to bytes, charged to the run's budget ({@link NextPagesDiscoveryCache}). */
 export type NextPagesDiscoveryStep = {
-  /** The canonical Next package root: every build path (`.next/dev/…`) and every package-relative source path is read below it. */
+  /** The canonical Next package root: every package-relative source path is read below it. */
   readonly root: string
+  /** The development build's folder, relative to the root ({@link ResolvedNextPackage.buildFolder}). */
+  readonly buildFolder: string
   /** When the run's discovery time ends, on the `performance.now()` clock. */
   readonly deadline: number
   readonly signal?: AbortSignal
@@ -42,17 +45,17 @@ export type NextPagesDiscoveryStep = {
  * Runs one Pages discovery step within what is left of the run's discovery budget: bytes read count against {@link REPOSITORY_DISCOVERY_LIMIT_BYTES} and time against {@link REPOSITORY_DISCOVERY_TIMEOUT_MS}, both for the whole run, kept in the cache.
  * Called by {@link readPagesDevelopmentBundle} for each stop and by {@link readNextServerOnlyReason}, so several stops of one run share one budget.
  * @param cache - The run's discovery cache, which carries the bytes and time spent.
- * @param workspace - The Next package root (the opened workspace for a root app); build files and sources are read below it.
+ * @param nextPackage - The Next app: its package root, below which sources are read, and its build folder.
  * @param signal - Ends the step with the run.
  * @param work - The step, given its byte access and deadline.
  * @returns What the step returns.
  * @throws {@link DiscoveryBudgetError} when the run's budget is spent before or during the step; whatever the step throws.
  * @example
- * await spendNextPagesDiscovery(cache, '/repo', signal, (step) => step.readBuildText('.next/dev/build-manifest.json', limit))
+ * await spendNextPagesDiscovery(cache, nextPackage, signal, (step) => step.readBuildText(`${step.buildFolder}/build-manifest.json`, limit))
  */
 export async function spendNextPagesDiscovery<Result>(
   cache: NextPagesDiscoveryCache,
-  workspace: string,
+  nextPackage: Pick<ResolvedNextPackage, 'packageRoot' | 'buildFolder'>,
   signal: AbortSignal | undefined,
   work: (step: NextPagesDiscoveryStep) => Promise<Result>,
 ): Promise<Result> {
@@ -76,9 +79,10 @@ export async function spendNextPagesDiscovery<Result>(
   }
   try {
     takeBudget()
-    const root = await realpath(workspace)
+    const root = await realpath(nextPackage.packageRoot)
     return await work({
       root,
+      buildFolder: nextPackage.buildFolder,
       deadline,
       signal,
       async readBuildText(path, limitBytes) {

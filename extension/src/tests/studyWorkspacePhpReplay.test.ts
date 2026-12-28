@@ -62,7 +62,7 @@ test('a PHP test replay opens from Saved studies with its source, native debugge
     assert.equal(atFirst?.nodeReplayProfile, 'php-test')
     assert.equal(
       atFirst?.nodeHistorySection?.status,
-      'PHPUnit ended with exit code 1 (0 expected) · capture complete · 2 of 2 stops explained',
+      'The test ended with exit code 1 (0 expected) · capture complete · 2 of 2 stops explained',
     )
     assert.equal(
       atFirst?.nodeServerEvents?.find(
@@ -102,7 +102,7 @@ test('a PHP test replay opens from Saved studies with its source, native debugge
     assert.equal(atEnd?.name, 'PHP test replay · testTotal')
     assert.equal(
       atEnd?.response?.state,
-      'PHPUnit ended with exit code 1 (0 expected)',
+      'The test ended with exit code 1 (0 expected)',
     )
     assert.equal(atEnd?.response?.note, undefined)
     assert.equal(runs, 0)

@@ -10,7 +10,6 @@ import {
   expoWebUnmappedLineRefusal,
 } from './expoWebRefusals'
 import type { SingleBundleProfile } from './singleBundleProfile'
-import { EXPO_WEB_SOURCE_MAP_LIMITS } from './sourceMapLimits'
 import { browserOriginOf } from './utils/ownedApplicationOrigin'
 
 /** The query value that names Metro's web bundle among the entry page's scripts. */
@@ -37,7 +36,7 @@ function webBundleScripts(scripts: Iterable<URL>): URL[] {
  * Builds the `SOURCE_CHANGED` refusal of a stop file that is no longer the text Metro compiled.
  * @param path - The stop's repository-relative path.
  * @returns The error to throw.
- * @example expoWebSourceChangedRefusal('apps/app/src/app/index.tsx').code // => 'SOURCE_CHANGED'
+ * @example expoWebSourceChangedRefusal('apps/mobile/src/app/index.tsx').code // => 'SOURCE_CHANGED'
  */
 function expoWebSourceChangedRefusal(path: string): StudyError {
   return new StudyError(
@@ -47,7 +46,7 @@ function expoWebSourceChangedRefusal(path: string): StudyError {
 }
 
 /**
- * The `expo-web-dev` adapter's single-bundle profile: Expo's refusals and messages, the larger Expo limits, the one `.bundle` script of the web platform, and a map whose address is rebased onto the owned origin.
+ * The `expo-web-dev` adapter's single-bundle profile: Expo's refusals and messages, the one `.bundle` script of the web platform, and a map whose address is rebased onto the owned origin.
  * Used by {@link readSingleServedBundle} and {@link sealSingleBundleStop} through {@link EXPO_WEB_DEV_ADAPTER}; its behavior is pinned by the Expo suite.
  */
 export const EXPO_WEB_SINGLE_BUNDLE_PROFILE: SingleBundleProfile =
@@ -64,8 +63,7 @@ export const EXPO_WEB_SINGLE_BUNDLE_PROFILE: SingleBundleProfile =
       notInEntryBundle: (_packageRootRelative, files) =>
         expoWebNotInEntryBundleRefusal(files[0] ?? ''),
     },
-    limits: EXPO_WEB_SOURCE_MAP_LIMITS,
-    // Expo SDK 58 Metro serves ECMA-426 Section 5 indexed source maps; flatten once per compile under limits.
+    // Expo SDK 58 Metro serves ECMA-426 Section 5 indexed source maps; flatten once per compile.
     allowIndexedMap: true,
     // Metro's error answer is quoted (masked, capped) in the bundle-failed refusal.
     quoteErrorBody: true,
@@ -84,10 +82,14 @@ export const EXPO_WEB_SINGLE_BUNDLE_PROFILE: SingleBundleProfile =
       return bundles.length === 1 ? bundles[0] : undefined
     },
     resolveMapUrl(reference, bundleUrl, ownedOrigin) {
-      // A protocol-relative reference would name another host; refuse it before any rebasing.
-      if (reference.startsWith('//')) return undefined
       // Metro writes its own host name (`localhost`) while Codebook reaches it at the owned origin: only the path and query are kept, so only the owned origin is ever fetched.
       const named = new URL(reference, bundleUrl)
+      // Up to SDK 53 Metro leaves out the protocol; such an address has to name the server's own port, else it is another host's.
+      if (
+        reference.startsWith('//') &&
+        named.port !== new URL(ownedOrigin).port
+      )
+        return undefined
       if (named.protocol !== 'http:' && named.protocol !== 'https:')
         return undefined
       // A path that starts with `//` reads as another host to a relative-URL parser; it is refused, never joined.

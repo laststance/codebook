@@ -5,7 +5,6 @@ import { test } from 'node:test'
 import {
   COMPONENT_SOURCE_EXTENSIONS,
   componentScriptLines,
-  componentScriptTextsByLine,
   createRegexFailureCache,
   extractComponentScriptBlocks,
   isComponentSourcePath,
@@ -253,7 +252,6 @@ test('handles </script> inside strings, backticks, regexes, and comments, plus u
     inlineDual,
     'src/Inline.svelte',
   )
-  const inlineMap = componentScriptTextsByLine(inlineBlocks)
 
   // Assert
   assert.deepEqual(
@@ -275,10 +273,13 @@ test('handles </script> inside strings, backticks, regexes, and comments, plus u
   assert.deepEqual(unclosedAstroLines, [
     { line: 2, index: 1, text: 'export function unclosedFrontmatter() {}' },
   ])
-  assert.deepEqual(inlineMap.get(0), [
-    'export function firstInline() {}',
-    'export function secondInline() {}',
-  ])
+  assert.deepEqual(
+    inlineBlocks.map(({ startLine, lines }) => [startLine, lines]),
+    [
+      [0, ['export function firstInline() {}']],
+      [0, ['export function secondInline() {}']],
+    ],
+  )
 })
 
 // Value: protects=linear-time scanning against ReDoS or quadratic backtracking on pathological repeated unclosed tags and attribute fragments; fails_when=scanning 40,000 malformed `<a ` fragments stalls for seconds or fails to extract a following `<script>` block; why_new=Cycle 0183 Part 2; seam=none; no_claim=exact wall-clock timing across machines

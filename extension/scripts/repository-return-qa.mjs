@@ -593,7 +593,7 @@ async function check(page, options, collected) {
     for (const statusTiming of ['before restoration', 'after restoration']) {
       // Arrange: the real side-pane width wraps the verified status onto two lines.
       const statusMessage = structuredClone(options.message)
-      const paths = ['app/ui/login-form.tsx', 'auth.ts', 'app/lib/actions.ts']
+      const paths = ['src/ui/order-form.tsx', 'desk.ts', 'src/lib/reserve.ts']
       statusMessage.book.revision.document.nodes[0].anchors = paths.map(
         (path) => ({
           ...statusMessage.book.revision.document.nodes[0].anchors[0],
@@ -788,7 +788,7 @@ async function check(page, options, collected) {
       revision: 2,
       width: 821,
       height: 293,
-      bookTitle: 'Recorded repository login history (native focus QA)',
+      bookTitle: 'Recorded repository order history (native focus QA)',
     },
   ]) {
     // Arrange: the learner leaves a recording control in the original article.

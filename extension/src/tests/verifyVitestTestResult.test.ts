@@ -8,10 +8,10 @@ import { verifyVitestTestResult } from '../utils/verifyVitestTestResult'
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
-const citedFile = '/repo/app/lib/data.test.ts'
+const citedFile = '/repo/app/desk/data.test.ts'
 const citedTitles = [
-  'invoice data queries',
-  'converts stored invoice cents to dollars for the edit form',
+  'booking data queries',
+  'converts stored booking cents to dollars for the edit form',
 ]
 
 /**
@@ -43,14 +43,14 @@ test('a report where exactly the cited test ran confirms the run and gives its s
         name: citedFile,
         assertionResults: [
           {
-            ancestorTitles: ['invoice data queries'],
+            ancestorTitles: ['booking data queries'],
             title:
-              'applies the requested filter and page before returning invoice rows',
+              'applies the requested filter and page before returning booking rows',
             status: 'skipped',
           },
           {
-            ancestorTitles: ['invoice data queries'],
-            title: 'converts stored invoice cents to dollars for the edit form',
+            ancestorTitles: ['booking data queries'],
+            title: 'converts stored booking cents to dollars for the edit form',
             status: 'passed',
             failureMessages: [],
           },
@@ -80,8 +80,8 @@ test('a cited test that failed its assertions still counts as the cited test run
         name: citedFile,
         assertionResults: [
           {
-            ancestorTitles: ['invoice data queries'],
-            title: 'converts stored invoice cents to dollars for the edit form',
+            ancestorTitles: ['booking data queries'],
+            title: 'converts stored booking cents to dollars for the edit form',
             status: 'failed',
             // What Vitest 3 and 5 write for `throw { status: 500 }`, which has no stack and no message.
             failureMessages: [null],
@@ -113,8 +113,8 @@ test('a cited test whose paused first attempt failed and that passed on a retry 
         name: citedFile,
         assertionResults: [
           {
-            ancestorTitles: ['invoice data queries'],
-            title: 'converts stored invoice cents to dollars for the edit form',
+            ancestorTitles: ['booking data queries'],
+            title: 'converts stored booking cents to dollars for the edit form',
             status: 'passed',
             failureMessages: ['AssertionError: expected 1 to be 2'],
           },
@@ -141,8 +141,8 @@ test('a run where the cited test was skipped, another test ran or two tests matc
         name: citedFile,
         assertionResults: [
           {
-            ancestorTitles: ['invoice data queries'],
-            title: 'converts stored invoice cents to dollars for the edit form',
+            ancestorTitles: ['booking data queries'],
+            title: 'converts stored booking cents to dollars for the edit form',
             status: 'skipped',
           },
         ],
@@ -155,8 +155,8 @@ test('a run where the cited test was skipped, another test ran or two tests matc
         name: citedFile,
         assertionResults: [
           {
-            ancestorTitles: ['invoice data queries'],
-            title: 'returns undefined when an invoice does not exist',
+            ancestorTitles: ['booking data queries'],
+            title: 'returns undefined when a booking does not exist',
             status: 'passed',
           },
         ],
@@ -172,12 +172,12 @@ test('a run where the cited test was skipped, another test ran or two tests matc
           {
             ancestorTitles: [],
             title:
-              'invoice data queries > converts stored invoice cents to dollars for the edit form',
+              'booking data queries > converts stored booking cents to dollars for the edit form',
             status: 'passed',
           },
           {
-            ancestorTitles: ['invoice data queries'],
-            title: 'converts stored invoice cents to dollars for the edit form',
+            ancestorTitles: ['booking data queries'],
+            title: 'converts stored booking cents to dollars for the edit form',
             status: 'passed',
           },
         ],
@@ -190,14 +190,14 @@ test('a run where the cited test was skipped, another test ran or two tests matc
         name: citedFile,
         assertionResults: [
           {
-            ancestorTitles: ['invoice data queries'],
-            title: 'converts stored invoice cents to dollars for the edit form',
+            ancestorTitles: ['booking data queries'],
+            title: 'converts stored booking cents to dollars for the edit form',
             status: 'passed',
           },
         ],
       },
       {
-        name: '/repo/copy/app/lib/data.test.ts',
+        name: '/repo/copy/app/desk/data.test.ts',
         assertionResults: [
           { ancestorTitles: [], title: 'copied', status: 'skipped' },
         ],
@@ -212,15 +212,15 @@ test('a run where the cited test was skipped, another test ran or two tests matc
     )
     await assert.rejects(
       verifyVitestTestResult(different.file, citedFile, citedTitles),
-      /instead of the cited test.*returns undefined when an invoice does not exist/,
+      /instead of the cited test.*returns undefined when a booking does not exist/,
     )
     await assert.rejects(
       verifyVitestTestResult(ambiguous.file, citedFile, citedTitles),
-      /Vitest ran 2 tests \(\["invoice data queries > converts stored invoice cents to dollars for the edit form"\], \["invoice data queries","converts stored invoice cents to dollars for the edit form"\]\)/,
+      /Vitest ran 2 tests \(\["booking data queries > converts stored booking cents to dollars for the edit form"\], \["booking data queries","converts stored booking cents to dollars for the edit form"\]\)/,
     )
     await assert.rejects(
       verifyVitestTestResult(otherFile.file, citedFile, citedTitles),
-      /another test file.*copy\/app\/lib\/data\.test\.ts/,
+      /another test file.*copy\/app\/desk\/data\.test\.ts/,
     )
   } finally {
     for (const report of [skipped, different, ambiguous, otherFile])
@@ -278,8 +278,8 @@ test('a report naming a contained symlink confirms only the exact cited test fil
         name: alias,
         assertionResults: [
           {
-            ancestorTitles: ['invoice data queries'],
-            title: 'converts stored invoice cents to dollars for the edit form',
+            ancestorTitles: ['booking data queries'],
+            title: 'converts stored booking cents to dollars for the edit form',
             status: 'passed',
           },
         ],
@@ -292,8 +292,8 @@ test('a report naming a contained symlink confirms only the exact cited test fil
         name: alias,
         assertionResults: [
           {
-            ancestorTitles: ['invoice data queries'],
-            title: 'converts stored invoice cents to dollars for the edit form',
+            ancestorTitles: ['booking data queries'],
+            title: 'converts stored booking cents to dollars for the edit form',
             status: 'passed',
           },
         ],
@@ -302,8 +302,8 @@ test('a report naming a contained symlink confirms only the exact cited test fil
         name: await realpath(source),
         assertionResults: [
           {
-            ancestorTitles: ['invoice data queries'],
-            title: 'converts stored invoice cents to dollars for the edit form',
+            ancestorTitles: ['booking data queries'],
+            title: 'converts stored booking cents to dollars for the edit form',
             status: 'passed',
           },
         ],

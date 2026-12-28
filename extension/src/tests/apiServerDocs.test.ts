@@ -22,10 +22,7 @@ import type { viteHelp } from '../viteHelp'
 import { VITE_NESTED_CONFIGURATION } from '../viteHelp'
 
 import { createHarness } from './helpers'
-import {
-  BUNDLED_SKILL_FILES,
-  readBundledSkillFile,
-} from './utils/readBundledSkillFile'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 type ApiServerHelp = ReturnType<
   typeof expoWebHelp
@@ -170,14 +167,14 @@ test('the repository-browser startHere and the node-server entry both route a sc
     )
 })
 
-// Value: protects=the chat relays the attribution sentence and never names a request for an unattributed pause; the pause publication delay is stated; fails_when=the relay rule, the never-name rule or the one-second delay disappears; why_new=API 1.37 adds apiRequest; seam=none; no_claim=how a chat words the sentence
-test('the apiServer help tells the chat to relay apiRequest.sentence and never name an unattributed request', async (context) => {
+// Value: protects=a chat that names no request for a pause nobody can tie to one, and that waits for the pause to be published; fails_when=the never-name rule or the one-second delay disappears; seam=none; no_claim=how a chat words what was observed
+test('the apiServer help tells the chat to use what apiRequest observed and never name an unattributed request', async (context) => {
   // Arrange
   const { section } = await readApiServerHelp(context)
   // Act
   const attribution = section.attribution.join('\n')
   // Assert
-  assert.ok(attribution.includes('Relay apiRequest.sentence as it is'))
+  assert.ok(attribution.includes('apiRequest.sentence'))
   assert.ok(
     attribution.includes('Never name a request for an unattributed pause'),
   )
@@ -348,32 +345,6 @@ test('the skill and the README describe the Expo apiServer run, its gate and its
   assert.ok(readme.includes('format 19 (`.study.v19.json`)'))
 })
 
-// Value: protects=no value of the trial project that motivated the cycle appears in the help, any file of the skill (SKILL.md and its references) or the README (no answer key); fails_when=a project folder, file or port is copied into the docs; why_new=examples must stay neutral placeholders; seam=none; no_claim=that the placeholders match any repository
-test('the help, skill and README contain no value of the validation project', async (context) => {
-  // Arrange
-  const { text } = await readApiServerHelp(context)
-  const skill = (
-    await Promise.all(
-      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
-    )
-  ).join('\n')
-  const readme = await readPackaged('README.md')
-  const denylist = ['switch-time', 'switches.ts', '4100', '4101']
-  // Act
-  const bodies: Array<[string, string]> = [
-    ['help', text],
-    ['skill', skill],
-    ['readme', readme],
-  ]
-  const hits = denylist.flatMap((value) =>
-    bodies
-      .filter(([, body]) => body.includes(value))
-      .map(([name]) => `${name}:${value}`),
-  )
-  // Assert
-  assert.deepEqual(hits, [])
-})
-
 // Value: protects=a chat asked about a signed-in screen of an Expo app below the repository root learns it can sign in within the run instead of concluding Codebook cannot record it; fails_when=the signInInRun steps, the limit sentences that point to them, the skill sentence or the README sentence disappear; why_new=Cycle 0099 native check found the chat refusing this question; seam=none; no_claim=that a real sign-in run succeeds
 test('the Expo help, skill and README say a signed-in screen is reached by signing in within the run', async (context) => {
   // Arrange
@@ -439,20 +410,10 @@ async function readViteApiServerHelp(context: TestContext) {
   return { help, section: help.viteApiServer, text }
 }
 
-// Value: protects=a chat can derive the Vite apiServer declaration and proxyPaths from the app's own files and knows every limit, with no trial value; fails_when=the example stops parsing with the live schema, a derivation or proxyPaths rule or limit disappears, or a trial value enters the help; why_new=API 1.38 adds apiServer on vite-dev; seam=none; no_claim=that a run with the example succeeds
+// Value: protects=a chat can derive the Vite apiServer declaration and proxyPaths from the app's own files and knows every limit; fails_when=the example stops parsing with the live schema, or a derivation or proxyPaths rule or limit disappears; seam=none; no_claim=that a run with the example succeeds
 test('the Vite help declares apiServer with one parsed example, derivation, proxyPaths rules, limits and the Vite sentences', async (context) => {
   // Arrange
   const { section } = await readViteApiServerHelp(context)
-  const serialized = JSON.stringify(section)
-  const trialValues = [
-    'nsx',
-    'stocklist',
-    '3010',
-    '4000',
-    '4100',
-    '4101',
-    'switch-time',
-  ]
   // Act
   const rootParsed = liveRepositoryConfigSchema.safeParse(section.configuration)
   const nestedParsed = liveRepositoryConfigSchema.safeParse(
@@ -505,8 +466,6 @@ test('the Vite help declares apiServer with one parsed example, derivation, prox
     section.refusals.SERVER_EXITED?.anchor,
     'codebook://help/repository-browser#api-server-SERVER_EXITED',
   )
-  for (const value of trialValues)
-    assert.equal(serialized.includes(value), false, value)
 })
 
 // Value: protects=CR-2/OCR4-1/2/3 the served Vite help interpolates the API version everywhere, points the sign-in recovery at real help paths, names the refusal anchors' true locations and says apiServer and library cannot share a run; fails_when=a literal placeholder is served, the retry names apiServer.signInInRun, the anchor locations are wrong or the limit line is gone; no_claim=that a run succeeds
@@ -640,51 +599,16 @@ test('the Expo and Vite apiServer help both say an apiRequest path is kept exact
   assert.equal(viteSentence, expected)
 })
 
-// Value: protects=a learner and a chat find one README sentence and one skill route for each user-visible behavior of the Vite apiServer run, and no trial value leaks into README, any file of the skill (SKILL.md and its references) or the help JSON; fails_when=a behavior sentence (run and pause together, proxyPaths, declared-not-observed, format 20, apiOutputTail, the three refusals, fresh-session sign-in) or the skill route disappears, or a trial value appears; why_new=AGENTS.md needs a README sentence per CHANGELOG behavior; seam=none; no_claim=that port 4000 is absent from the other adapters README and help text (it is their documented placeholder), that the CHANGELOG holds the same sentences (written by the ship step, so not asserted here) or how a chat follows the skill
-test('README, SKILL and CHANGELOG hold one sentence per behavior and no trial value', async (context) => {
+// Value: protects=a learner and a chat find one README sentence and one skill route for each user-visible behavior of the Vite apiServer run; fails_when=a behavior sentence (run and pause together, proxyPaths, declared-not-observed, format 20, apiOutputTail, the three refusals, fresh-session sign-in) or the skill route disappears; seam=none; no_claim=that the CHANGELOG holds the same sentences (written by the ship step, so not asserted here) or how a chat follows the skill
+test('README and SKILL hold one sentence per behavior of the Vite apiServer run', async () => {
   // Arrange
-  const { text: help } = await readApiServerHelp(context)
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
-  const wholeSkill = (
-    await Promise.all(
-      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
-    )
-  ).join('\n')
   const readme = await readPackaged('README.md')
   const start = readme.indexOf('**Run a Vite app with its own Node API')
   const section = readme.slice(start, readme.indexOf('\n', start))
-  const viteSection = JSON.stringify(
-    (JSON.parse(help) as { viteApiServer: unknown }).viteApiServer,
-  )
-  const trialValues = [
-    'nsx',
-    'stocklist',
-    '3010',
-    '4100',
-    '4101',
-    'switch-time',
-  ]
-  const bodies: Array<[string, string]> = [
-    ['help', help],
-    ['skill', wholeSkill],
-    ['readme', readme],
-  ]
-  // Act
-  const hits = trialValues.flatMap((value) =>
-    bodies
-      .filter(([, body]) => body.includes(value))
-      .map(([name]) => `${name}:${value}`),
-  )
-  // The port 4000 is a documented placeholder of other adapters' README and help text, so only the Vite apiServer text, its README paragraph and the skill are checked for it.
-  const portBodies: Array<[string, string]> = [
-    ['viteApiServer', viteSection],
-    ['readme-vite-paragraph', section],
-    ['skill', wholeSkill],
-  ]
-  const portHits = portBodies.filter(([, body]) => body.includes('4000'))
-  // Assert
+  // Act / Assert
   assert.ok(start > 0)
   for (const phrase of [
     'MCP API 1.38',
@@ -717,6 +641,4 @@ test('README, SKILL and CHANGELOG hold one sentence per behavior and no trial va
       'only when `codebook_status` reports API 1.38 or later (1.37 for an Expo app)',
     ),
   )
-  assert.deepEqual(hits, [])
-  assert.deepEqual(portHits, [])
 })

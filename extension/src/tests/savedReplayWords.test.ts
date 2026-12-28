@@ -19,15 +19,15 @@ const rustSummary: RustTestHistorySummary = {
   status: 'complete',
   verification: 'verified',
   question: 'How is the closest match found?',
-  testFile: 'src/levenshtein.rs',
-  testName: 'tests::closest_match_finds_typo',
+  testFile: 'src/near_misses.rs',
+  testName: 'tests::nearest_label_finds_typo',
   declaredStopCount: 2,
   reachedStopCount: 2,
   stopCount: 2,
   captureComplete: true,
   captureMissing: [],
   captureMissingCount: 0,
-  learningCoverage: 'partial',
+  learningCoverage: 'saved',
   learningMissing: [
     { type: 'stop', sequence: 4, declaredStopIndex: 1, hit: 1 },
     { type: 'end', sequence: 6 },
@@ -39,13 +39,13 @@ const rustSummary: RustTestHistorySummary = {
 // Protects: a row without a name, or one whose name spreads over lines or hides text behind bidirectional controls.
 test('a saved replay is listed by its first name that can be read, on one line and without control characters', () => {
   // Arrange
-  const candidates = [undefined, ' \n ', 'How is an\n\tinvoice \u202Eadded?']
+  const candidates = [undefined, ' \n ', 'How is a\n\tbooking \u202Eadded?']
 
   // Act
   const label = savedReplayLabel(candidates)
 
   // Assert
-  assert.equal(label, 'How is an invoice added?')
+  assert.equal(label, 'How is a booking added?')
 })
 
 // Protects: a side bar row filled by a whole pasted question, and an emoji cut in half at the end of a long one.
@@ -94,8 +94,8 @@ test('a replay without a saved explanation has no explained stop', () => {
 // Protects: the learner reading in one place what they asked, how the run ended, what is explained and what they understood.
 test('the hover text names the question, the result, the explained stops, the understanding marks and the saved time', () => {
   // Act
-  const text = describeSavedReplay('Adding an invoice', {
-    question: 'How is an invoice added?\nStart at the button.',
+  const text = describeSavedReplay('Adding a booking', {
+    question: 'How is a booking added?\nStart at the button.',
     savedAt: SAVED_AT,
     result: 'Browser replay · demonstrated · capture complete',
     stops: { total: 3, explained: 2 },
@@ -105,7 +105,7 @@ test('the hover text names the question, the result, the explained stops, the un
   // Assert
   assert.equal(
     text,
-    `How is an invoice added?
+    `How is a booking added?
 Start at the button.
 
 Browser replay · demonstrated · capture complete
@@ -163,7 +163,7 @@ test('the row of an Extension replay starts with its saved title', () => {
     capturedStopCount: 1,
     captureComplete: true,
     captureMissing: [],
-    learningCoverage: 'complete',
+    learningCoverage: 'saved',
     learningMissing: [],
     materialRevision: 1,
   }

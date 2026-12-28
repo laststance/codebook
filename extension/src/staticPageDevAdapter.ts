@@ -9,11 +9,13 @@ import {
   staticPageEntryUnreadableRefusal,
   staticPageNeedsBundlerRefusal,
   staticPageNoEntryRefusal,
+  staticPageNoScriptRefusal,
   staticPageNotPageRefusal,
   staticPageOutsidePackageRefusal,
+  staticPageTemplateRefusal,
 } from './staticPageRefusals'
 import { awaitStaticPageReady } from './utils/awaitStaticPageReady'
-import { findCdnPackageImports } from './utils/findCdnPackageImports'
+import { findCdnPackageAddresses } from './utils/findCdnAddresses'
 import { isStaticPageScriptOfModule } from './utils/isStaticPageScriptOfModule'
 import { libraryRelativePath } from './utils/libraryRelativePath'
 import { readRepositoryBuildText } from './utils/readRepositoryBuildText'
@@ -39,7 +41,7 @@ const entryUrlByApp = new WeakMap<object, string>()
  * Called by the adapter's `assertWorkspace` and `start`.
  * @param page - The resolved page folder.
  * @param entryPath - The configured entry path.
- * @throws `STATIC_PAGE_UNSUPPORTED` with reason `no-entry-page`, `needs-bundler`, `entry-unreadable` or `not-a-static-page`.
+ * @throws `STATIC_PAGE_UNSUPPORTED` with reason `no-entry-page`, `no-script`, `needs-bundler`, `entry-unreadable` or `not-a-static-page`.
  * @example await assertStaticPageServable(page, '/')
  */
 async function assertStaticPageServable(
@@ -47,7 +49,11 @@ async function assertStaticPageServable(
   entryPath: string,
 ): Promise<void> {
   const folder = await realpath(page.packageRoot)
-  const problem = await judgeStaticPage(folder, entryPath)
+  const { problem } = await judgeStaticPage(
+    folder,
+    entryPath,
+    await realpath(page.repositoryRoot),
+  )
   if (problem === undefined) return
   switch (problem.gap) {
     case 'no-entry-page':
@@ -56,8 +62,15 @@ async function assertStaticPageServable(
       throw staticPageNeedsBundlerRefusal(problem.reference, problem.kind)
     case 'entry-unreadable':
       throw staticPageEntryUnreadableRefusal(problem.problem)
+    case 'no-script':
+      throw staticPageNoScriptRefusal(problem.entry)
     case 'not-a-static-page':
-      throw staticPageNotPageRefusal(page.packageRootRelative, problem.adapter)
+      throw 'adapter' in problem
+        ? staticPageNotPageRefusal(page.packageRootRelative, problem.adapter)
+        : staticPageTemplateRefusal(
+            page.packageRootRelative,
+            problem.templateOf,
+          )
   }
 }
 
@@ -168,7 +181,7 @@ export const STATIC_PAGE_ADAPTER: DevelopmentServerAdapter = {
         request.signal,
       ).catch(() => '')
       // The page's same-origin scripts may import the library from a CDN too.
-      const scriptTexts = await readStaticPageScriptTexts(
+      const { texts, unread } = await readStaticPageScriptTexts(
         staticPagePackage.packageRoot,
         entry,
         pageHtml,
@@ -192,11 +205,12 @@ export const STATIC_PAGE_ADAPTER: DevelopmentServerAdapter = {
           examplePackageRoot: libraryStop.examplePackageRoot,
           packedRoot: libraryStop.packedRoot,
           files: libraryStop.files,
-          imports: findCdnPackageImports(
+          addresses: findCdnPackageAddresses(
             pageHtml,
             libraryStop.packageName,
-            scriptTexts,
+            texts,
           ),
+          unreadScripts: unread,
         },
       )
     }

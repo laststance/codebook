@@ -6,6 +6,7 @@ import {
   type WikiAnswer,
   type WikiQuestionOptions,
 } from '../utils/answerDeepWikiQuestion'
+import { describeWikiReading } from '../utils/describeWikiReading'
 
 import { quotedSourcesOf } from './utils/quotedSourcesOf'
 import { writeWikiSources } from './utils/writeWikiSources'
@@ -171,38 +172,69 @@ test('a model that takes little is not offered to read more', async (context) =>
   assert.ok(Buffer.byteLength(prompts[0]!) <= 16_384)
 })
 
-test('a model that took two minutes to choose the files is not offered to read more, so the answer comes within the limit of a question', async (context) => {
-  // Arrange: the clock jumps after the files are read.
-  let isLate = false
-  const now = performance.now.bind(performance)
-  context.mock.method(performance, 'now', () => now() + (isLate ? 120_000 : 0))
-  const files = Object.fromEntries(
-    ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => [
-      `src/${name}.ts`,
-      `export const ${name} = 1\n`,
-    ]),
-  )
-  const { root, sources } = await writeWikiSources(context, files)
-  const prompts: string[] = []
+for (const [spentMs, isOffered] of [
+  [150_000, true],
+  [250_000, false],
+] as const)
+  test(`a model that took ${spentMs / 1_000} s to choose the files is ${isOffered ? '' : 'not '}offered to read more, because two more such requests ${isOffered ? 'fit' : 'do not fit'} into the ten minutes of a question`, async (context) => {
+    // Arrange: the clock jumps while the model chooses the files.
+    let isLate = false
+    const now = performance.now.bind(performance)
+    context.mock.method(
+      performance,
+      'now',
+      () => now() + (isLate ? spentMs : 0),
+    )
+    const files = Object.fromEntries(
+      ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => [
+        `src/${name}.ts`,
+        `export const ${name} = 1\n`,
+      ]),
+    )
+    const { root, sources } = await writeWikiSources(context, files)
+    const prompts: string[] = []
+
+    // Act
+    await answerDeepWikiQuestionWithPrompt(
+      async (prompt) => {
+        prompts.push(prompt)
+        isLate = true
+        return prompts.length === 1
+          ? '{"paths":["src/a.ts"],"terms":[]}'
+          : 'It is one [[S1:1]].'
+      },
+      root,
+      sources,
+      'What is set?',
+      'cursor',
+    )
+
+    // Assert
+    assert.equal(prompts.length, 2)
+    assert.equal(prompts[1]!.includes('`READ:`'), isOffered)
+  })
+
+// Bug: an answer of more than 12,000 characters was thrown away after the learner had watched it being written.
+test('an answer that is too long is shown up to its limit and says that it was cut', async (context) => {
+  // Arrange: the cut falls into a block of code.
+  const long = `It lists the rows [[S1:1]].\n\n\`\`\`ts\n${'run()\n'.repeat(3_000)}`
 
   // Act
-  await answerDeepWikiQuestionWithPrompt(
-    async (prompt) => {
-      prompts.push(prompt)
-      isLate = true
-      return prompts.length === 1
-        ? '{"paths":["src/a.ts"],"terms":[]}'
-        : 'It is one [[S1:1]].'
-    },
-    root,
-    sources,
-    'What is set?',
-    'cursor',
+  const { answer } = await ask(
+    context,
+    { 'src/a.ts': 'export const a = 1\n' },
+    'What is a?',
+    [long],
   )
 
   // Assert
-  assert.equal(prompts.length, 2)
-  assert.doesNotMatch(prompts[1]!, /READ:/)
+  assert.ok(answer.answer.startsWith('It lists the rows'))
+  assert.ok(
+    answer.answer.endsWith(
+      '\n```\n\nCodebook cut the answer here, because it is longer than 12,000 characters. Ask for the part you miss.',
+    ),
+  )
+  assert.equal(answer.citations[0]?.path, 'src/a.ts')
 })
 
 // Bug: a question about a hydration test was answered from two other tests, although one file alone holds the word.
@@ -226,7 +258,7 @@ test('the request that chooses files names the file that alone holds a word of t
   // Assert
   assert.match(
     prompts[0]!,
-    /\nFiles that hold a rare word of the question: \{"hydration":\["test\/ssr\.spec\.ts"\]\}/,
+    /says where to look: \{"hydration":\{"fileCount":1,"files":\["test\/ssr\.spec\.ts"\]\}\}\n/,
   )
 })
 
@@ -249,10 +281,14 @@ test('a code name written against Japanese words is looked for by itself', async
   )
 
   // Assert
-  assert.match(prompts[0]!, /\{"saverow":\["src\/z\.ts"\]\}/)
+  assert.match(
+    prompts[0]!,
+    /\{"saverow":\{"fileCount":1,"files":\["src\/z\.ts"\]\}\}/,
+  )
 })
 
-test('the request asks for every part of the question, the normal way first, whole conditions, and few words', async (context) => {
+// Protects: a mark that the page cannot turn into a link, a count drawn as a formula, and a request to read more where nothing is left to read.
+test('the request names the marks the page reads, and offers no further file when the only one is read whole', async (context) => {
   // Act
   const { prompts } = await ask(
     context,
@@ -262,19 +298,93 @@ test('the request asks for every part of the question, the normal way first, who
   )
 
   // Assert
-  assert.match(prompts[0]!, /- Every part has its answer\./)
-  assert.match(prompts[0]!, /- The normal way comes first\./)
-  assert.match(prompts[0]!, /- A condition is whole: /)
-  assert.match(prompts[0]!, /the order of the calls, not of the definitions/)
-  assert.match(
-    prompts[0]!,
-    /- What was asked for stands in the answer itself: /,
-  )
-  assert.match(prompts[0]!, /- A reason is complete: /)
-  assert.match(prompts[0]!, /- Each sentence is true as it stands: /)
-  assert.match(prompts[0]!, /about 120 words, fewer when the question is small/)
+  assert.match(prompts[0]!, /\[\[S1:21\]\] or \[\[S1:20-24\]\]/)
   // An answer showed a count as `$0$`, which the page draws as it stands.
   assert.match(prompts[0]!, /no dollar signs around a value/)
   // One small file is read whole and there is no other, so nothing can be asked for.
   assert.doesNotMatch(prompts[0]!, /READ:/)
+})
+
+/** A Python file that is too long to be sent whole: 1,500 lines that mention `減らす` stand before the function itself, and as many behind it. */
+const LONG_STOCK_FILE = [
+  ...Array.from({ length: 1_500 }, (_, index) =>
+    `step(${index}, "before 減らす")`.padEnd(100, '#'),
+  ),
+  '',
+  'def 減らす(数):',
+  '    return 数 - 一回分',
+  '',
+  ...Array.from({ length: 1_500 }, (_, index) =>
+    `step(${index}, "after 減らす")`.padEnd(100, '#'),
+  ),
+].join('\n')
+
+// Value: protects=a learner who asks what a function does without knowing its file: its declaration reaches the model, in any script; fails_when=the names of a question count only in a file it names, or a name outside a to z is dropped from the question or from the model's choice; no_claim=the model's answer
+test('a function the question or the model names is sent with its body, whichever file holds it', async (context) => {
+  // Arrange
+  const others = Object.fromEntries(
+    Array.from({ length: 7 }, (_, index) => [
+      `src/other${index}.py`,
+      `def other${index}():\n    pass\n`,
+    ]),
+  )
+
+  // Act
+  const inFewFiles = await ask(
+    context,
+    { 'src/stock.py': LONG_STOCK_FILE },
+    'What does `減らす` do?',
+    ['It takes one.'],
+  )
+  const namedByTheQuestion = await ask(
+    context,
+    { 'src/stock.py': LONG_STOCK_FILE, ...others },
+    'What does `減らす` do?',
+    ['{"paths":["src/stock.py"]}', 'It takes one.'],
+  )
+  const namedByTheModel = await ask(
+    context,
+    { 'src/stock.py': LONG_STOCK_FILE, ...others },
+    'How does the stock get smaller?',
+    ['{"paths":["src/stock.py"],"terms":["減らす"]}', 'It takes one.'],
+  )
+
+  // Assert
+  for (const { prompts } of [inFewFiles, namedByTheQuestion, namedByTheModel]) {
+    assert.match(
+      quotedSourcesOf(prompts.at(-1)!),
+      /1502: def 減らす\(数\):\\n1503:     return 数 - 一回分/,
+    )
+  }
+})
+
+// Value: protects=a learner whose question is about a file that is not read: the answer names it, and a Wiki of such files alone does not send them to an update that changes nothing; fails_when=the file is left out without a word, or the refusal asks for an update; no_claim=what the model says about it
+test('an indexed file of more than 1 MiB is named under the answer, and in the refusal when no other source is left', async (context) => {
+  // Arrange
+  const large = `${'-- door\n'.repeat(131_073)}`
+  const small = 'export const DOORS = 5\n'
+
+  // Act
+  const { answer } = await ask(
+    context,
+    { 'db/seed.sql': large, 'src/doors.ts': small },
+    'How many doors are there?',
+    ['Five [[S1:1]].'],
+  )
+  const refusal = ask(
+    context,
+    { 'db/seed.sql': large },
+    'How many doors are there?',
+    [],
+  )
+
+  // Assert
+  assert.deepEqual(describeWikiReading(answer.readSources, answer.notSeen), [
+    'Not read, because a question reads files of up to 1 MiB: db/seed.sql.',
+  ])
+  await assert.rejects(refusal, (error: Error) => {
+    assert.match(error.message, /up to 1 MiB: db\/seed\.sql\./)
+    assert.doesNotMatch(error.message, /Update/)
+    return true
+  })
 })

@@ -37,7 +37,7 @@ test('a format 10 study with a library stop decodes with the format 10 decoder a
   assert.equal(decoded.configuration.source.path, 'packages/core/src/a.ts')
   assert.equal(
     'packageRoot' in decoded.configuration && decoded.configuration.packageRoot,
-    'examples/react/basic',
+    'examples/starter/basic',
   )
   assert.equal(
     decoded.observations[0]?.source.hash,

@@ -70,10 +70,10 @@ test("Cargo's bar becomes the state of the build and stays out of its kept lines
   const { lines, states, kept } = readChunks([
     '    Updating crates.io index\n   Compiling proc-macro2 v1.0.101\n',
     bar(0, 390, 'proc-macro2(build.rs)'),
-    bar(143, 390, 'aube-util, nub-core(build)'),
-    '   Compiling nub-cli v0.11.8 (/repo/crates/nub-cli)\n',
-    bar(143, 390, 'nub-cli'),
-    'error: could not compile `nub-cli` (lib) due to 1 previous error',
+    bar(143, 390, 'clay-util, kiln-core(build)'),
+    '   Compiling kiln-cli v0.3.2 (/repo/crates/kiln-cli)\n',
+    bar(143, 390, 'kiln-cli'),
+    'error: could not compile `kiln-cli` (lib) due to 1 previous error',
   ])
 
   // Assert
@@ -86,12 +86,12 @@ test("Cargo's bar becomes the state of the build and stays out of its kept lines
   assert.deepEqual(lines, [
     '    Updating crates.io index',
     '   Compiling proc-macro2 v1.0.101',
-    '   Compiling nub-cli v0.11.8 (/repo/crates/nub-cli)',
-    'error: could not compile `nub-cli` (lib) due to 1 previous error',
+    '   Compiling kiln-cli v0.3.2 (/repo/crates/kiln-cli)',
+    'error: could not compile `kiln-cli` (lib) due to 1 previous error',
   ])
   assert.equal(
     kept,
-    '    Updating crates.io index\n   Compiling proc-macro2 v1.0.101\n   Compiling nub-cli v0.11.8 (/repo/crates/nub-cli)\nerror: could not compile `nub-cli` (lib) due to 1 previous error',
+    '    Updating crates.io index\n   Compiling proc-macro2 v1.0.101\n   Compiling kiln-cli v0.3.2 (/repo/crates/kiln-cli)\nerror: could not compile `kiln-cli` (lib) due to 1 previous error',
   )
 })
 
@@ -161,7 +161,7 @@ test('a line whose CRLF is split across chunks is kept', () => {
   assert.equal(kept, 'error: example failure\nerror: second\nerror: last')
 })
 
-// protects=a build script that prints a credential does not show it in the pane, and a warning (nubjs/nub's vendored workspace has fifteen about its manifests) is no state of the build; fails_when=Cargo's lines go on unmasked, a terminal sequence reaches the pane, or a line of drawn code reads as the state
+// protects=a build script that prints a credential does not show it in the pane, and a warning (a vendored workspace can bring one for each of its manifests) is no state of the build; fails_when=Cargo's lines go on unmasked, a terminal sequence reaches the pane, or a line of drawn code reads as the state
 test("a credential or a terminal sequence in Cargo's lines reaches no reader", () => {
   // Arrange
   const token = `ghp_${'x'.repeat(36)}`
@@ -180,7 +180,7 @@ test("a credential or a terminal sequence in Cargo's lines reaches no reader", (
   assert.deepEqual(states, [])
 })
 
-// protects=a first build of several hundred crates is not cut off while Cargo works (a nub-cli test needed more than the former 180 s); fails_when=the build has only one short limit, or output does not extend the wait
+// protects=a first build of several hundred crates is not cut off while Cargo works (it can take many minutes on a small machine); fails_when=the build has only one short limit, or output does not extend the wait
 test('a build that keeps writing goes on far past the silence limit', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
@@ -203,7 +203,7 @@ test('a build in which Cargo writes nothing for five minutes ends and says where
   // Arrange
   const workspace = await createRustWorkspace(context)
   const build = await startBuild(workspace)
-  build.control.stderr(bar(143, 390, 'nub-cli'))
+  build.control.stderr(bar(143, 390, 'kiln-cli'))
 
   // Act
   await build.clock.advance(299_999)
@@ -287,7 +287,7 @@ test('a build shows its lines and count in the terminal, the run resource and th
   // Act
   control?.stderr('   Compiling syn v3.0.1\n')
   control?.stderr(bar(143, 390, 'syn'))
-  control?.stderr('   Compiling nub-cli v0.11.8\n')
+  control?.stderr('   Compiling kiln-cli v0.3.2\n')
   const view = harness.run.view()
   const resource = projectRustTestState({
     instanceId: 'instance',
@@ -313,7 +313,7 @@ test('a build shows its lines and count in the terminal, the run resource and th
     [
       '   Compiling syn v3.0.1\r\n',
       'Compiling 143 of 390',
-      '\r\u001b[2K   Compiling nub-cli v0.11.8\r\nCompiling 143 of 390',
+      '\r\u001b[2K   Compiling kiln-cli v0.3.2\r\nCompiling 143 of 390',
     ].join(''),
   )
   assert.deepEqual(view.outputTail, [])

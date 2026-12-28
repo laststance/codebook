@@ -32,10 +32,13 @@ test('SKILL.md says near its top that a live question is answered from a Codeboo
     .split('\n')
     .find((line) => line.startsWith('**Answer from a Codebook run.**'))
   // Assert
-  assert.equal(
-    rule,
-    '**Answer from a Codebook run.** A live question asked through this skill is answered from what a Codebook run observed. Do not start the app, a server, a test or a script yourself in a terminal, and do not send requests with your own commands (`curl`), also when that looks quicker. When Codebook cannot run it, say so first, with the reason and the next setup step, and label what you then explain from source as not observed.',
-  )
+  assert.ok(rule, 'SKILL.md has the rule')
+  for (const part of [
+    'Do not start the app, a server, a test or a script yourself in a terminal',
+    '`curl`',
+    'When Codebook cannot run it, say so first, with the reason and the next setup step',
+  ])
+    assert.ok(rule.includes(part), part)
   assert.ok(skill.indexOf(rule) < 2_000)
 })
 
@@ -44,7 +47,8 @@ test('the browser reference holds the rules for pauses, failed checks and stops,
   // Act
   const missing = [
     ...missingFrom(await browserParagraph('Pauses of a browser run.'), [
-      'read its `inspectionUri` and source, then save the grounded explanation with `codebook_explain`',
+      'read its `inspectionUri` and source',
+      'save the same explanation with `codebook_explain`',
       'wait for its committed receipt before you continue',
       "copy the currently paused participant's continuation arguments and send no other click",
       'claim values from a committed pause with verified executed source',

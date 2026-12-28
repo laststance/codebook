@@ -13,14 +13,14 @@ import { OwnedNodeTestRun } from './ownedNodeTestRun'
 import { checkNodeTestFiles } from './utils/checkNodeTestFiles'
 import { listVitestForRootClaim } from './utils/listVitestForRootClaim'
 import type {
-  RetryVitestListingRelease,
-  VitestListingReleaseFailure,
-} from './utils/listVitestTestFiles'
+  RetryRunnerListingRelease,
+  RunnerListingReleaseFailure,
+} from './utils/listWithTestRunner'
 import {
   planNodeTestExecution,
   type NodeTestExecutionPlan,
 } from './utils/planNodeTestExecution'
-import { releaseVitestListings } from './utils/releaseVitestListings'
+import { releaseRunnerListings } from './utils/releaseRunnerListings'
 import { resolveExternalNodeExecutable } from './utils/resolveExternalNodeExecutable'
 
 /** What a native trial keeps until its end: the private report it writes, the run's journal, the run once it exists, and the retries of root listings whose process groups could not be confirmed as ended, with what each reported. */
@@ -28,8 +28,8 @@ type NativeTrial = {
   report: Record<string, unknown>
   events: string[]
   run?: OwnedNodeTestRun
-  unreleasedListings: RetryVitestListingRelease[]
-  listingFailures: Map<RetryVitestListingRelease, VitestListingReleaseFailure>
+  unreleasedListings: RetryRunnerListingRelease[]
+  listingFailures: Map<RetryRunnerListingRelease, RunnerListingReleaseFailure>
 }
 
 /** Runs the reusable owned Node runtime against an external test in an isolated native editor profile, and always writes the private trial report once its paths are known. Called only by the extension test runner. @example --extensionTestsPath dist/nativeNodeTestBootstrap.js */
@@ -162,7 +162,7 @@ async function runTrial(configPath: string, trial: NativeTrial): Promise<void> {
     })
   } finally {
     // A root listing that could not be released is tried again once the plan is made or refused; one that still fails is tried again at the trial's end.
-    await releaseVitestListings(trial.unreleasedListings).catch(() => undefined)
+    await releaseRunnerListings(trial.unreleasedListings).catch(() => undefined)
   }
   report.execution = plan.summary
   const run = (trial.run = new OwnedNodeTestRun(
@@ -226,7 +226,7 @@ async function endTrial(
 ): Promise<void> {
   const stopFailure = trial.run ? await settled(trial.run.stop()) : undefined
   const listingFailure = await settled(
-    releaseVitestListings(trial.unreleasedListings),
+    releaseRunnerListings(trial.unreleasedListings),
   )
   const trialFailure = failure ?? stopFailure ?? listingFailure
   if (trialFailure) trial.report.error = textOf(trialFailure.error)

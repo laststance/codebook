@@ -5,19 +5,20 @@ import { z } from 'zod'
 
 import {
   STATIC_PAGE_FILE_LIMIT_BYTES,
-  STATIC_PAGE_REFERENCES_MAX,
-  STATIC_PAGE_SCRIPT_READS_MAX,
   VITE_PLUS_PACKAGE_NAME,
 } from '../constants'
 
 import { boundStaticPageText } from './boundStaticPageText'
+import { findPageTemplateTool } from './findPageTemplateTool'
 import { isInsideFolder } from './isInsideFolder'
+import { isUnresolvedSpecifier } from './isUnresolvedSpecifier'
 import { leavesStaticPageFolder } from './leavesStaticPageFolder'
 import { listDynamicImportSpecifiers } from './listDynamicImportSpecifiers'
 import { listStaticImportSpecifiers } from './listStaticImportSpecifiers'
 import { manifestDeclaresPackage } from './manifestDeclaresPackage'
 import { readRepositoryBuildText } from './readRepositoryBuildText'
 import { readStaticPageHtml } from './readStaticPageHtml'
+import { readScriptFiles } from './readStaticPageScriptTexts'
 import { readJsonInside } from './resolveNextPackage'
 import {
   isRemoteStaticPageBase,
@@ -29,10 +30,12 @@ import { isViteAppManifest } from './viteAppManifest'
 export type StaticPageAppReadiness = {
   /** What a start would decide on the page alone; the environment joins the shared prerequisites and a managed run. */
   ready: boolean
-  /** The gaps: `no-entry-page`, `needs-bundler` (naming the first offending reference after a colon), `entry-unreadable` or `not-a-static-page`. */
+  /** The gaps: `no-entry-page`, `needs-bundler` (naming the first offending reference after a colon), `no-script`, `entry-unreadable` or `not-a-static-page`. */
   missing: string[]
   /** The entry file relative to the page folder (`index.html` for the default entry path). */
   entry: string
+  /** The page's own scripts whose imports were not checked, because they lie past the size limit or cannot be read; the page can start, and one of them may still need a bundler. */
+  notChecked?: readonly string[]
 }
 
 /** One plain page below the repository root as `codebook_status` lists it (`packages[]`). */
@@ -41,16 +44,24 @@ export type StaticPagePackageReadiness = StaticPageAppReadiness & {
   packageRoot: string
 }
 
-/** What judging a page found wrong, with what a refusal needs to word it. */
+/** What judging a page found: what is wrong with it, if anything, and which of its scripts were not checked. */
+type StaticPageJudgement = Readonly<{
+  problem?: StaticPageProblem
+  notChecked: readonly string[]
+}>
+
+/** What is wrong with a page, with what a refusal needs to word it. */
 type StaticPageProblem =
   | { gap: 'no-entry-page'; entry: string }
   | {
       gap: 'needs-bundler'
       reference: string
-      kind: 'missing-file' | 'bare-import' | 'scripts-not-all-judged'
+      kind: 'missing-file' | 'bare-import'
     }
   | { gap: 'entry-unreadable'; problem: string }
+  | { gap: 'no-script'; entry: string }
   | { gap: 'not-a-static-page'; adapter: string }
+  | { gap: 'not-a-static-page'; templateOf: string }
 
 /** The adapters whose apps carry a dependency that makes a folder theirs, not a plain page's. */
 const OTHER_ADAPTER_PACKAGES: ReadonlyArray<readonly [string, string]> = [
@@ -145,7 +156,7 @@ async function fileExistsInside(
  * @param text - The script text.
  * @param importMapKeys - The specifier keys of the entry page's import maps, which resolve what they map.
  * @returns The first specifier that only a bundler resolves, or `undefined`.
- * @example firstBareImport("import { createStore } from 'redux'") // => 'redux'
+ * @example firstBareImport("import { a } from 'lib'") // => 'lib'
  * @example firstBareImport("import x from './x.js'") // => undefined
  */
 export function firstBareImport(
@@ -153,15 +164,7 @@ export function firstBareImport(
   importMapKeys: readonly string[] = [],
 ): string | undefined {
   const isBare = (specifier: string): boolean =>
-    !specifier.startsWith('./') &&
-    !specifier.startsWith('../') &&
-    !specifier.startsWith('/') &&
-    !SCHEME_PATTERN.test(specifier) &&
-    // The page's import map resolves a specifier it maps, by key or by a key ending in a slash.
-    !importMapKeys.some(
-      (key) =>
-        specifier === key || (key.endsWith('/') && specifier.startsWith(key)),
-    )
+    isUnresolvedSpecifier(specifier, importMapKeys)
   const staticFound = listStaticImportSpecifiers(text).find(isBare)
   if (staticFound !== undefined) return staticFound
   return listDynamicImportSpecifiers(text).find(isBare)
@@ -200,31 +203,6 @@ function resolveReference(
 type ReferenceJudgement = {
   problem?: StaticPageProblem
   scriptFiles: string[]
-  /** The first same-origin script named past the reference cap, which was never judged. */
-  pastCapScript?: string
-}
-
-/**
- * Finds the first same-origin script the page names past the reference cap, which the scan never reads.
- * Called by {@link findMissingReference} so a cap cannot hide a script from the readiness verdict.
- * @param scriptSources - Every script `src` of the page, in document order.
- * @param baseHref - The page's `<base href>`; a remote base makes every reference remote.
- * @returns The first same-origin script reference past the cap, or `undefined`.
- * @example firstPastCapScript(['https://cdn.example.test/a.js'], undefined) // => undefined
- */
-function firstPastCapScript(
-  scriptSources: readonly string[],
-  baseHref: string | undefined,
-): string | undefined {
-  if (isRemoteStaticPageBase(baseHref)) return undefined
-  return scriptSources
-    .slice(STATIC_PAGE_REFERENCES_MAX)
-    .find(
-      (reference) =>
-        !reference.startsWith('//') &&
-        !SCHEME_PATTERN.test(reference) &&
-        (reference.split(/[?#]/)[0] ?? '') !== '',
-    )
 }
 
 /**
@@ -242,12 +220,10 @@ async function findMissingReference(
   page: ReturnType<typeof readStaticPageHtml>,
 ): Promise<ReferenceJudgement> {
   const scriptFiles: string[] = []
-  for (const reference of [...page.scriptSources, ...page.linkHrefs].slice(
-    0,
-    STATIC_PAGE_REFERENCES_MAX,
-  )) {
+  // A page that names a file twice is asked for it once.
+  for (const reference of new Set([...page.scriptSources, ...page.linkHrefs])) {
     // A protocol-relative or scheme-bearing reference is remote and never a file of the folder.
-    if (reference.startsWith('//') || SCHEME_PATTERN.test(reference)) continue
+    if (isRemoteReference(reference)) continue
     const resolved = resolveReference(reference, entryFolder, page.baseHref)
     if (resolved === undefined) continue
     if (
@@ -261,10 +237,7 @@ async function findMissingReference(
       }
     if (page.scriptSources.includes(reference)) scriptFiles.push(resolved)
   }
-  return {
-    scriptFiles,
-    pastCapScript: firstPastCapScript(page.scriptSources, page.baseHref),
-  }
+  return { scriptFiles }
 }
 
 /**
@@ -274,72 +247,40 @@ async function findMissingReference(
  * @param inlineTexts - The texts of the page's inline scripts.
  * @param scriptFiles - The folder-relative paths of the page's script files.
  * @param importMapKeys - The specifier keys of the page's import maps.
- * @returns The first bare import, or `undefined`.
- * @example await findBareImportProblem('/p', ["import 'redux'"], [], []) // => { gap: 'needs-bundler', reference: 'redux', kind: 'bare-import' }
+ * @returns The first bare import, if any, and the scripts that were not read.
+ * @example await findBareImportProblem('/p', ["import 'lib'"], [], []) // => { problem: { gap: 'needs-bundler', reference: 'lib', kind: 'bare-import' }, notChecked: [] }
  */
 async function findBareImportProblem(
   folder: string,
   inlineTexts: readonly string[],
   scriptFiles: readonly string[],
   importMapKeys: readonly string[],
-  pastCapScript?: string,
-): Promise<StaticPageProblem | undefined> {
-  const fileTexts: string[] = []
-  const unreadable: string[] = []
-  for (const file of scriptFiles.slice(0, STATIC_PAGE_SCRIPT_READS_MAX)) {
-    const text = await readRepositoryBuildText(
-      folder,
-      file,
-      STATIC_PAGE_FILE_LIMIT_BYTES,
-    ).catch(() => undefined)
-    // A script that cannot be read within the size limit is not judged, so it cannot count as clean.
-    if (text === undefined) unreadable.push(file)
-    else fileTexts.push(text)
+): Promise<StaticPageJudgement> {
+  const { texts, unread } = await readScriptFiles(folder, scriptFiles)
+  for (const text of [...inlineTexts, ...texts]) {
+    const reference = firstBareImport(text, importMapKeys)
+    if (reference !== undefined)
+      return {
+        problem: { gap: 'needs-bundler', reference, kind: 'bare-import' },
+        notChecked: unread,
+      }
   }
-  for (const text of [...inlineTexts, ...fileTexts]) {
-    const specifier = firstBareImport(text, importMapKeys)
-    if (specifier !== undefined)
-      return { gap: 'needs-bundler', reference: specifier, kind: 'bare-import' }
-  }
-  return unjudgedScriptProblem(unreadable[0], scriptFiles, pastCapScript)
+  return { notChecked: unread }
 }
 
-/**
- * Names the first same-origin script the readiness scan could not judge, so the page is never called ready while one of its scripts went unread.
- * Called by {@link findBareImportProblem} after the readable scripts held no bare import.
- * @param unreadable - The first listed script that could not be read within the size limit, if any.
- * @param scriptFiles - Every same-origin script the page names within the reference cap, in document order.
- * @param pastCapScript - The first same-origin script named past the reference cap, if any.
- * @returns A `scripts-not-all-judged` problem naming the unread or unreadable script, or `undefined` when every script was judged.
- * @example unjudgedScriptProblem('big.js', ['big.js']) // => { gap: 'needs-bundler', reference: 'big.js (a same-origin script could not be read within the size limit, so it was not judged)', kind: 'scripts-not-all-judged' }
- */
-function unjudgedScriptProblem(
-  unreadable: string | undefined,
-  scriptFiles: readonly string[],
-  pastCapScript?: string,
-): StaticPageProblem | undefined {
-  if (unreadable !== undefined)
-    return {
-      gap: 'needs-bundler',
-      reference: `${unreadable} (a same-origin script could not be read within the size limit, so it was not judged)`,
-      kind: 'scripts-not-all-judged',
-    }
-  // Scripts past the read cap were not judged, so the page cannot be called ready.
-  const unread = scriptFiles[STATIC_PAGE_SCRIPT_READS_MAX]
-  if (unread !== undefined)
-    return {
-      gap: 'needs-bundler',
-      reference: `${unread} (more than ${STATIC_PAGE_SCRIPT_READS_MAX} same-origin scripts were not all judged)`,
-      kind: 'scripts-not-all-judged',
-    }
-  // Scripts named past the reference cap were never listed, so they were not judged either.
-  if (pastCapScript !== undefined)
-    return {
-      gap: 'needs-bundler',
-      reference: `${pastCapScript} (named past the first ${STATIC_PAGE_REFERENCES_MAX} references, so it was not judged)`,
-      kind: 'scripts-not-all-judged',
-    }
-  return undefined
+/** Tells whether a reference names another origin or carries its content itself, so it is never a file of the folder. */
+function isRemoteReference(reference: string): boolean {
+  return reference.startsWith('//') || SCHEME_PATTERN.test(reference)
+}
+
+/** Tells whether a page holds or names any script a browser runs, for {@link judgeStaticPage} and for {@link discoverStaticPages}, which lists a folder with such a page. @example hasScript(readStaticPageHtml('<script type="application/ld+json">{}</script>')) // => false */
+export function hasScript(
+  page: ReturnType<typeof readStaticPageHtml>,
+): boolean {
+  return (
+    page.scriptSources.length > 0 ||
+    page.inlineScripts.some(({ text }) => text.trim() !== '')
+  )
 }
 
 /**
@@ -347,28 +288,26 @@ function unjudgedScriptProblem(
  * Called by {@link judgeStaticPage}.
  * @param folder - The page folder's real path.
  * @param entry - The entry file, folder-relative.
- * @param html - The entry page's text.
- * @returns The first problem (missing files before imports, document order within each), or `undefined`.
- * @example await findBundlerProblem('/p', 'index.html', '<script src="/src/main.tsx"></script>') // => { gap: 'needs-bundler', reference: '/src/main.tsx', kind: 'missing-file' }
+ * @param page - The parsed entry page.
+ * @returns The first problem (missing files before imports, document order within each), if any, and the scripts not checked.
+ * @example (await findBundlerProblem('/p', 'index.html', readStaticPageHtml('<script src="/src/main.tsx"></script>'))).problem // => { gap: 'needs-bundler', reference: '/src/main.tsx', kind: 'missing-file' }
  */
 async function findBundlerProblem(
   folder: string,
   entry: string,
-  html: string,
-): Promise<StaticPageProblem | undefined> {
-  const page = readStaticPageHtml(html)
-  const { problem, scriptFiles, pastCapScript } = await findMissingReference(
+  page: ReturnType<typeof readStaticPageHtml>,
+): Promise<StaticPageJudgement> {
+  const { problem, scriptFiles } = await findMissingReference(
     folder,
     posix.dirname(entry),
     page,
   )
-  if (problem) return problem
+  if (problem) return { problem, notChecked: [] }
   return findBareImportProblem(
     folder,
     page.inlineScripts.map((script) => script.text),
     scriptFiles,
     page.importMapKeys,
-    pastCapScript,
   )
 }
 
@@ -378,24 +317,30 @@ async function findBundlerProblem(
  * Why it exists: `codebook_status` and the adapter's start must use one judgement, so the chat never starts a page status called not ready. A page that is not ready is a typed problem, never a throw. Called by {@link readStaticPageReadiness} and the adapter's workspace check.
  * @param folder - The page folder's real path.
  * @param entryPath - The configured entry path (`/` when none).
- * @returns The first problem found; `undefined` for a page that can be served.
- * @example await judgeStaticPage('/repo/examples/page', '/') // => undefined
+ * @param repositoryRoot - The opened repository's real root; the folder itself for a page at the root.
+ * @returns The first problem found, absent for a page that can be served, and the scripts whose imports were not checked.
+ * @example await judgeStaticPage('/repo/examples/page', '/') // => { notChecked: [] }
  */
 export async function judgeStaticPage(
   folder: string,
   entryPath: string,
-): Promise<StaticPageProblem | undefined> {
+  repositoryRoot: string = folder,
+): Promise<StaticPageJudgement> {
+  const wrong = (problem: StaticPageProblem): StaticPageJudgement => ({
+    problem,
+    notChecked: [],
+  })
   const manifest = await readJsonInside(folder, 'package.json', z.unknown())
   const adapter = await otherAdapterOfManifest(manifest, folder)
-  if (adapter !== undefined) return { gap: 'not-a-static-page', adapter }
+  if (adapter !== undefined) return wrong({ gap: 'not-a-static-page', adapter })
   const entry = staticPageEntryFile(entryPath)
   if (entry === undefined)
-    return {
+    return wrong({
       gap: 'entry-unreadable',
       problem: 'the entry path names no .html file',
-    }
+    })
   if (!(await fileExistsInside(folder, entry)))
-    return { gap: 'no-entry-page', entry }
+    return wrong({ gap: 'no-entry-page', entry })
   let html: string
   try {
     html = await readRepositoryBuildText(
@@ -404,19 +349,29 @@ export async function judgeStaticPage(
       STATIC_PAGE_FILE_LIMIT_BYTES,
     )
   } catch {
-    return {
+    return wrong({
       gap: 'entry-unreadable',
       problem: 'the file is over the byte limit, linked or not a regular file',
-    }
+    })
   }
-  return findBundlerProblem(folder, entry, html)
+  const page = readStaticPageHtml(html)
+  // An application's template often holds a snippet or a remote script, never a script file of its own.
+  if (page.scriptSources.every(isRemoteReference)) {
+    const templateOf = await findPageTemplateTool(folder, entry, repositoryRoot)
+    if (templateOf !== undefined)
+      return wrong({ gap: 'not-a-static-page', templateOf })
+  }
+  const judgement = await findBundlerProblem(folder, entry, page)
+  return judgement.problem || hasScript(page)
+    ? judgement
+    : wrong({ gap: 'no-script', entry })
 }
 
 /**
  * Words a problem as the `missing` entry `codebook_status` lists.
  * @param problem - What {@link judgeStaticPage} found.
  * @returns The gap name, with the first offending reference after a colon for `needs-bundler`.
- * @example staticPageMissingOf({ gap: 'needs-bundler', reference: 'redux', kind: 'bare-import' }) // => 'needs-bundler: redux'
+ * @example staticPageMissingOf({ gap: 'needs-bundler', reference: 'lib', kind: 'bare-import' }) // => 'needs-bundler: lib'
  */
 function staticPageMissingOf(problem: StaticPageProblem): string {
   return problem.gap === 'needs-bundler'
@@ -429,19 +384,30 @@ function staticPageMissingOf(problem: StaticPageProblem): string {
  * Called by the status readiness for the root and for each discovered page.
  * @param folder - The page folder's real path.
  * @param entryPath - The entry path to judge (`/` for the listing).
+ * @param repositoryRoot - The opened repository's real root; the folder itself for a page at the root.
  * @returns The page's readiness; a folder with no entry page reports `no-entry-page`.
  * @example await readStaticPageReadiness('/repo/examples/page') // => { ready: true, missing: [], entry: 'index.html' }
  */
 export async function readStaticPageReadiness(
   folder: string,
   entryPath = '/',
+  repositoryRoot: string = folder,
 ): Promise<StaticPageAppReadiness> {
   const entry = staticPageEntryFile(entryPath) ?? 'index.html'
   try {
-    const problem = await judgeStaticPage(folder, entryPath)
-    return problem === undefined
-      ? { ready: true, missing: [], entry }
-      : { ready: false, missing: [staticPageMissingOf(problem)], entry }
+    const { problem, notChecked } = await judgeStaticPage(
+      folder,
+      entryPath,
+      repositoryRoot,
+    )
+    return {
+      ready: problem === undefined,
+      missing: problem === undefined ? [] : [staticPageMissingOf(problem)],
+      entry,
+      ...(notChecked.length === 0
+        ? {}
+        : { notChecked: notChecked.map(boundStaticPageText) }),
+    }
   } catch {
     return { ready: false, missing: ['entry-unreadable'], entry }
   }

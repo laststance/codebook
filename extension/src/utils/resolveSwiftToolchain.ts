@@ -1,6 +1,6 @@
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 
 import { RUST_TOOLCHAIN_VERSION_LINE_MAX_CHARS } from '../constants'
 import type { MacDeveloperModeState } from '../rustTestRuntimeTypes'
@@ -211,7 +211,11 @@ async function probeTools(
     ...('version' in debuggerVersion
       ? { lldbDapVersion: debuggerVersion.version }
       : {}),
-    tools: { developerDirectory, lldbDap },
+    tools: {
+      developerDirectory,
+      toolchain: dirname(dirname(tools.swiftc.path)),
+      lldbDap,
+    },
   }
 }
 

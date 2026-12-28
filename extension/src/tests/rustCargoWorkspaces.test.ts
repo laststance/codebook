@@ -106,7 +106,7 @@ const LOCK = 'vendor/engine/crates/lock/src/lib.rs'
 const UTIL = 'vendor/engine/crates/util/src/lib.rs'
 const OTHER = 'crates/types/other/src/lib.rs'
 
-// protects=two thirds of a repository like nubjs/nub stand in a vendored workspace the root Cargo.toml excludes; fails_when=Cargo is asked in the repository root, whose workspace does not hold the test
+// protects=code of a vendored workspace that the root Cargo.toml excludes is reached; fails_when=Cargo is asked in the repository root, whose workspace does not hold the test
 test('a test of a vendored workspace is planned with Cargo working in the declared cargoFolder', async (context) => {
   // Arrange
   const repository = await vendoredRepository(context)
@@ -230,8 +230,8 @@ test('a stop in a package of another workspace has that package compiled for the
 
   // Assert
   assert.ok(plan, String(failure))
-  assert.equal(plan.packageName, 'fallow-types')
-  assert.deepEqual(plan.debugInfoPackages, ['fallow-types', 'engine-util'])
+  assert.equal(plan.packageName, 'pantry-types')
+  assert.deepEqual(plan.debugInfoPackages, ['pantry-types', 'engine-util'])
   assert.deepEqual(cargoTestSelectionArgs(plan, 'linux').slice(-6), [
     '--config',
     'profile.test.package.engine-util.debug=true',
@@ -291,9 +291,9 @@ test('a stop in an independent crate has the member around it compiled for the d
   // Assert
   assert.ok(plan, String(failure))
   assert.deepEqual(plan.debugInfoPackages, [
-    'fallow-cli',
+    'pantry-cli',
     'other',
-    'fallow-types',
+    'pantry-types',
   ])
 })
 
@@ -465,7 +465,7 @@ test("declared features reach Cargo beside the package's own manifest", async (c
   assert.ok(some.plan, String(some.failure))
   assert.deepEqual(cargoTestSelectionArgs(some.plan, 'linux').slice(0, 8), [
     '--package',
-    'fallow-types',
+    'pantry-types',
     '--lib',
     '--manifest-path',
     repository.workspace.file('crates/types/Cargo.toml'),
@@ -484,10 +484,10 @@ test("declared features reach Cargo beside the package's own manifest", async (c
 test('a target with required features is left to Cargo', async (context) => {
   // Arrange
   const repository = await vendoredRepository(context, (file) => ({
-    'fallow-types': {
+    'pantry-types': {
       targets: [
         {
-          name: 'fallow_types',
+          name: 'pantry_types',
           kind: ['lib'],
           src_path: file('crates/types/src/lib.rs'),
           'required-features': ['engine'],

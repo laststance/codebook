@@ -37,7 +37,7 @@ export type RustTestHistoryHeaderInput = {
  * The Cargo package and target the declaration names, each only when it names one.
  * @param configuration - The run's declaration.
  * @returns The header's `declaredPackage` and `declaredTarget`.
- * @example declaredSelection({ package: 'fallow-types', … }) // => { declaredPackage: 'fallow-types' }
+ * @example declaredSelection({ package: 'pantry-types', … }) // => { declaredPackage: 'pantry-types' }
  */
 function declaredSelection(
   configuration: RustTestConfiguration,
@@ -58,7 +58,7 @@ function declaredSelection(
  * Called by {@link startRustTestHistory} just before the history starts.
  * @param input - The run's identity and prepared declaration.
  * @returns The header without its `formatVersion`, which the store stamps.
- * @example buildRustTestHistoryHeader(input).testFile // => 'src/levenshtein.rs'
+ * @example buildRustTestHistoryHeader(input).testFile // => 'src/near_misses.rs'
  */
 export function buildRustTestHistoryHeader(
   input: RustTestHistoryHeaderInput,

@@ -111,8 +111,8 @@ function kindOfRequestPause(
  * @returns The kind word.
  * @example
  * kindOfPause('server-render', { scope: 'module', path: 'a.ts', line: 1 }) // => 'Module evaluation'
- * kindOfPause('route-handler', { routeHandler: { method: 'POST', route: '/api/todos' }, path: 'a.ts', line: 1 }) // => 'Route handler POST /api/todos'
- * kindOfPause('api-route', { apiRoute: { method: 'GET', route: '/api/data' }, path: 'a.ts', line: 1 }) // => 'API route GET /api/data'
+ * kindOfPause('route-handler', { routeHandler: { method: 'POST', route: '/api/items' }, path: 'a.ts', line: 1 }) // => 'Route handler POST /api/items'
+ * kindOfPause('api-route', { apiRoute: { method: 'GET', route: '/api/items' }, path: 'a.ts', line: 1 }) // => 'API route GET /api/items'
  */
 function kindOfPause(
   execution: 'server-render' | 'server-action' | 'route-handler' | 'api-route',
@@ -123,10 +123,10 @@ function kindOfPause(
     return input.apiRequest
       ? kindOfRequestPause(input.apiRequest)
       : 'Server action'
-  // A route handler is named by its request, never as a render: `Route handler POST /api/todos`.
+  // A route handler is named by its request, never as a render: `Route handler POST /api/items`.
   if (execution === 'route-handler')
     return `Route handler ${[input.routeHandler?.method, input.routeHandler?.route].filter(Boolean).join(' ')}`
-  // A Pages API route is named by its request too, never as a route handler or a render: `API route GET /api/data`.
+  // A Pages API route is named by its request too, never as a route handler or a render: `API route GET /api/items`.
   if (execution === 'api-route')
     return `API route ${[input.apiRoute?.method, input.apiRoute?.route].filter(Boolean).join(' ')}`
   return input.scope === 'module' ? 'Module evaluation' : 'Server render'
@@ -173,12 +173,12 @@ function attributionWordsOf(input: PauseNameInput): string | undefined {
  * // => 'After operation 2 · Server render · a.ts:3 · route not confirmed'
  * describePauseName({ execution: 'server-render', attribution: 'preparation', scope: 'module', path: 'db/index.ts', line: 12 })?.text
  * // => 'Preparation · Module evaluation · db/index.ts:12'
- * describePauseName({ execution: 'route-handler', attribution: 'after-operation', operationIndex: 2, routeHandler: { method: 'POST', route: '/api/todos' }, path: 'app/api/todos/route.ts', line: 25 })?.text
- * // => 'After operation 2 · Route handler POST /api/todos · app/api/todos/route.ts:25'
- * describePauseName({ execution: 'api-route', attribution: 'after-operation', operationIndex: 1, apiRoute: { method: 'GET', route: '/api/data' }, path: 'src/pages/api/data.ts', line: 17 })?.text
- * // => 'After operation 1 · API route GET /api/data · src/pages/api/data.ts:17'
- * describePauseName({ execution: 'server-action', apiRequest: { method: 'POST', path: '/api/rpc/activities/create', operation: 6 }, path: 'apps/api/src/rpc/activities.ts', line: 156 })?.text
- * // => 'After operation 6 · API handler POST /api/rpc/activities/create · apps/api/src/rpc/activities.ts:156'
+ * describePauseName({ execution: 'route-handler', attribution: 'after-operation', operationIndex: 2, routeHandler: { method: 'POST', route: '/api/items' }, path: 'app/api/items/route.ts', line: 25 })?.text
+ * // => 'After operation 2 · Route handler POST /api/items · app/api/items/route.ts:25'
+ * describePauseName({ execution: 'api-route', attribution: 'after-operation', operationIndex: 1, apiRoute: { method: 'GET', route: '/api/items' }, path: 'src/pages/api/items.ts', line: 12 })?.text
+ * // => 'After operation 1 · API route GET /api/items · src/pages/api/items.ts:12'
+ * describePauseName({ execution: 'server-action', apiRequest: { method: 'POST', path: '/api/orders', operation: 6 }, path: 'apps/api/src/orders.ts', line: 31 })?.text
+ * // => 'After operation 6 · API handler POST /api/orders · apps/api/src/orders.ts:31'
  */
 export function describePauseName(
   input: PauseNameInput,

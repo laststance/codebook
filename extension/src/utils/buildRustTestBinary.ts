@@ -12,7 +12,6 @@ import {
   RUST_TEST_LIST_MAX_LINE_BYTES,
   RUST_TEST_LIST_MAX_STDOUT_BYTES,
   RUST_TEST_LIST_TIMEOUT_MS,
-  RUST_TEST_MAX_SUGGESTED_TESTS,
 } from '../constants'
 import { StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
@@ -24,6 +23,7 @@ import {
   type RustTestLaunchEnvironment,
 } from './captureRustTestEnvironment'
 import { cargoTestSelectionArgs } from './cargoTestSelectionArgs'
+import { closestTestNames } from './closestTestNames'
 import type { CargoBuildListener } from './createCargoBuildReader'
 import { hashFileSha256 } from './hashFileSha256'
 import {
@@ -158,7 +158,7 @@ async function verifyCompiledExecutable(
  * @param executable - Canonical path returned by {@link buildAndVerifyRustTestBinary}.
  * @param expectedSha256 - SHA-256 recorded after build.
  * @throws `RUST_TEST_FAILED` (`reason: 'binary-changed'`) when bytes differ, the binary vanished, or its path no longer holds a regular file.
- * @example await verifyRustBinaryIdentity('/repo/target/debug/deps/fallow_types-1a2b3c', built.executableSha256) // resolves while the binary is unchanged
+ * @example await verifyRustBinaryIdentity('/repo/target/debug/deps/pantry_types-1a2b3c', built.executableSha256) // resolves while the binary is unchanged
  */
 export async function verifyRustBinaryIdentity(
   executable: string,
@@ -176,22 +176,6 @@ export async function verifyRustBinaryIdentity(
     )
 }
 
-/** Ranks up to {@link RUST_TEST_MAX_SUGGESTED_TESTS} candidate test names sharing tokens with `testName` for `RUST_TEST_NOT_FOUND` guidance. */
-function suggestClosestTests(
-  allTests: readonly string[],
-  testName: string,
-): string[] {
-  const needle =
-    testName.split('::').at(-1)?.toLowerCase() ?? testName.toLowerCase()
-  const matching = allTests.filter((name) =>
-    name.toLowerCase().includes(needle),
-  )
-  return (matching.length > 0 ? matching : allTests).slice(
-    0,
-    RUST_TEST_MAX_SUGGESTED_TESTS,
-  )
-}
-
 /** Runs `<executable> --list --format terse` with the test's own environment and folder (a binary linked to a Rust dynamic library starts only with Cargo's library path) to prove the exact declared `testName` exists in the compiled test binary. */
 async function verifyTestListed(
   executable: string,
@@ -200,9 +184,8 @@ async function verifyTestListed(
   signal: AbortSignal,
   deps: BuildRustBinaryDependencies,
 ): Promise<void> {
+  const { testName } = plan
   const listedTests: string[] = []
-  let exactMatch = false
-  const expectedLine = `${plan.testName}: test`
   const end = await runRustCommand({
     executable,
     arguments: ['--list', '--format', 'terse'],
@@ -213,7 +196,6 @@ async function verifyTestListed(
     maxLineBytes: RUST_TEST_LIST_MAX_LINE_BYTES,
     maxStdoutBytes: RUST_TEST_LIST_MAX_STDOUT_BYTES,
     onStdoutLine(line) {
-      if (line === expectedLine) exactMatch = true
       if (line.endsWith(': test'))
         listedTests.push(line.slice(0, -': test'.length))
     },
@@ -221,38 +203,25 @@ async function verifyTestListed(
     clock: deps.clock,
   })
   if (end.ending === 'cancelled')
-    throw new StudyError(
-      'RUST_TEST_BUILD_FAILED',
-      'Rust test listing was cancelled.',
-      undefined,
-      undefined,
-      undefined,
-      { reason: 'cancelled', cleanupConfirmed: end.treeEnded },
-    )
+    throw buildFailed(end, 'Rust test listing was cancelled.', {
+      reason: 'cancelled',
+    })
   if (end.ending !== 'exited' || end.exit?.code !== 0 || !end.treeEnded)
-    throw new StudyError(
-      'RUST_TEST_BUILD_FAILED',
+    throw buildFailed(
+      end,
       `Failed to list tests from compiled Rust binary (${end.ending}).`,
-      undefined,
-      undefined,
-      undefined,
-      {
-        reason: end.treeEnded ? 'build-error' : 'cleanup-unconfirmed',
-        cleanupConfirmed: end.treeEnded,
-      },
+      { reason: end.treeEnded ? 'build-error' : 'cleanup-unconfirmed' },
     )
-  if (!exactMatch)
-    throw new StudyError(
-      'RUST_TEST_NOT_FOUND',
-      `Rust test "${plan.testName}" was not found in target ${plan.packageName} (${plan.target.kind}:${plan.target.name}).`,
-      undefined,
-      undefined,
-      undefined,
-      {
-        testName: plan.testName,
-        candidates: suggestClosestTests(listedTests, plan.testName),
-      },
-    )
+  if (listedTests.includes(testName)) return
+  const functionName = testName.replace(/^.*::/s, '')
+  throw new StudyError(
+    'RUST_TEST_NOT_FOUND',
+    `Rust test "${testName}" was not found in target ${plan.packageName} (${plan.target.kind}:${plan.target.name}).`,
+    undefined,
+    undefined,
+    undefined,
+    { testName, candidates: closestTestNames(listedTests, functionName) },
+  )
 }
 
 /**
@@ -298,10 +267,10 @@ function buildFailureOf(
  * Turns a build Cargo itself ended into its `RUST_TEST_BUILD_FAILED` with Cargo's last stderr lines, or nothing for a clean exit.
  * Called by {@link buildFailureOf} once the build was neither cancelled, timed out nor stopped for its output.
  * @param end - How `cargo test --no-run` ended.
- * @param target - The package and target the sentence names, as `fallow-types (lib:fallow_types)`.
+ * @param target - The package and target the sentence names, as `pantry-types (lib:pantry_types)`.
  * @param cargoFeatures - The declared features, for the list to declare when Cargo refused the target for one that is off ({@link explainCargoFailure}).
  * @returns The error with `exitCode` (`null` without one), or `undefined` when Cargo exited 0 and its tree is gone.
- * @example cargoExitFailureOf({ ending: 'exited', exit: { code: 101 }, treeEnded: true, stderrTail: ['error[E0425]'] }, target, {})?.message // => 'Cargo failed to compile fallow-types (lib:fallow_types): error[E0425]'
+ * @example cargoExitFailureOf({ ending: 'exited', exit: { code: 101 }, treeEnded: true, stderrTail: ['error[E0425]'] }, target, {})?.message // => 'Cargo failed to compile pantry-types (lib:pantry_types): error[E0425]'
  */
 function cargoExitFailureOf(
   end: RustCommandEnd,
@@ -321,9 +290,9 @@ function cargoExitFailureOf(
 }
 
 /**
- * Builds one `RUST_TEST_BUILD_FAILED` of a build that did not exit cleanly, its details closed by whether the build's process tree is gone.
- * Called by {@link buildFailureOf} and {@link cargoExitFailureOf}.
- * @param end - How `cargo test --no-run` ended.
+ * Builds one `RUST_TEST_BUILD_FAILED` of a build or a listing that did not exit cleanly, its details closed by whether the command's process tree is gone.
+ * Called by {@link verifyTestListed}, {@link buildFailureOf} and {@link cargoExitFailureOf}.
+ * @param end - How `cargo test --no-run` or the test binary's `--list` ended.
  * @param message - The sentence the learner reads.
  * @param details - The failure's own details, as `{ reason: 'timeout' }`.
  * @returns The error, with `cleanupConfirmed` after the given details.

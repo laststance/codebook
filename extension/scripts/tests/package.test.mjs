@@ -112,8 +112,8 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedNodeNativeTestReporter, true)
   assert.equal(receipt.isolatedWikiFigure, true)
   assert.equal(checked.extension.version, '0.2.203')
-  assert.equal(checked.extension.apiVersion, '1.73')
-  assert.equal(checked.entries, 73)
+  assert.equal(checked.extension.apiVersion, '1.74')
+  assert.equal(checked.entries, 77)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -142,6 +142,13 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     original.get('extension/dist/extension.js').toString('utf8'),
     /\(__dirname, "nodeNativeTestReporter\.js"\)/,
   )
+  // So are the preloads of a Jest and a Mocha run.
+  for (const name of [
+    'jestTestBootstrap',
+    'mochaTestBootstrap',
+    'mochaCommandProbe',
+  ])
+    assert.ok(original.has(`extension/dist/${name}.js`))
   // The node request-context preload is found the same way, beside dist/extension.js, and ships as its own bundle there.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -190,6 +197,12 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     original.get('extension/skills/codebook/render-wiki-diagrams.mjs'),
     await readFile(
       join(repository, 'extension/skills/codebook/render-wiki-diagrams.mjs'),
+    ),
+  )
+  assert.deepEqual(
+    original.get('extension/skills/codebook/diagram-layout.mjs'),
+    await readFile(
+      join(repository, 'extension/skills/codebook/diagram-layout.mjs'),
     ),
   )
   for (const module of EXPLAINER_MODULES)

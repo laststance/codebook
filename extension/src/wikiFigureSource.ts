@@ -21,7 +21,6 @@ import type { LineOrders } from './utils/lineOrder'
 import { lineOrderOf } from './utils/lineOrderOf'
 import { listedPartOf, type ListedPart } from './utils/listedPartOf'
 import { markupElementsOf } from './utils/markupElementsOf'
-import { lineStartsOf } from './utils/maskedSource'
 import {
   maskSecretSourceValues,
   secretRangesOf,
@@ -42,15 +41,9 @@ import {
   type SoughtCode,
   type UseOrder,
 } from './utils/scriptUseOf'
-import {
-  sourceDecisionsOf,
-  type SourceDecision,
-} from './utils/sourceDecisionsOf'
 import { sourceFlowOf, type SourceFlow } from './utils/sourceFlowOf'
 import { sourceLevelsOf, type SourceLevels } from './utils/sourceLevelsOf'
-import { sourceTokensOf } from './utils/sourceTokens'
 import { sourceTypesOf } from './utils/sourceTypesOf'
-import { textRegionsOf } from './utils/textRegionsOf'
 import { wordUseOf } from './utils/wordUseOf'
 import type { SourceTypes } from './utils/writtenType'
 
@@ -84,8 +77,6 @@ export type FigureSource = {
   syntax: () => ScriptSyntax | undefined
   /** Which of its lines may change places. */
   order: () => LineOrders
-  /** Where the lines decide what happens next, for the publisher's second look. */
-  decisions: () => SourceDecision[]
   /** Whether it is a script, or a component with scripts, that the parser cannot read, so nothing is known of its code. */
   isUnread: () => boolean
   /** What a line declares under the name a row of a figure gives it. */
@@ -163,13 +154,14 @@ export function readFigureSource(
 ): FigureSource {
   const text = lines.join('\n')
   const search = onceOf(() => {
+    const secrets = secretRangesOf(lines, path)
     // Line by line, so a value over several lines leaves no line that looks empty.
-    const hidden = rangesByLine(text, secretRangesOf(lines, path))
+    const hidden = rangesByLine(text, secrets)
     const shown = maskSecretSourceValues(lines, path, hidden)
-    const values = hiddenValuesOf(text, path, hidden, shown)
+    const values = hiddenValuesOf(text, secrets, shown)
     return {
       guarded: { text, path, hidden, shown, values },
-      hiddenLineOf: createHiddenTextCheck(text, path, hidden, shown),
+      hiddenLineOf: createHiddenTextCheck(values),
       isInLine: createHiddenLineCheck(values),
     }
   })
@@ -230,15 +222,6 @@ export function readFigureSource(
     flow,
     syntax,
     isUnread: () => isScriptPath(path) && syntax() === undefined,
-    decisions: () =>
-      sourceDecisionsOf(
-        {
-          text,
-          tokens: sourceTokensOf(text, textRegionsOf(text, path)),
-          lineStarts: lineStartsOf(text),
-        },
-        path,
-      ),
     partAt: (line, name) =>
       isScriptPath(path) && !syntax()
         ? undefined
@@ -284,6 +267,26 @@ export function readFigureSource(
       name: shownWords(name),
       handedTo: handedTo && { ...handedTo, name: shownWords(handedTo.name) },
     })
+    /** A use of another part, as far as it may be shown. */
+    const shownUse = (use: CodeUse, name: string): ShownUse => {
+      const isOtherShown =
+        use.other === undefined || shownWords(use.other) !== undefined
+      return {
+        ...use,
+        // A name can hold a text of the file: `store['secret'].load()`.
+        writtenAs: shownWords(use.writtenAs) ?? name,
+        inner: use.inner && shownInner(use.inner),
+        module: shownWords(use.module),
+        other: isOtherShown ? use.other : 'the one of a package',
+        given: use.given
+          .filter((given) => !gateOf().hidesWord(given.name))
+          .map((given) => ({
+            name: given.name,
+            line: given.line,
+            isShown: shown()[given.line - 1]?.includes(given.name) === true,
+          })),
+      }
+    }
     return {
       ...facts,
       get shown() {
@@ -293,25 +296,7 @@ export function readFigureSource(
       order: onceOf(() => lineOrderOf(lines, path, { flow: flow(), isHidden })),
       useIn: (caller, sought, options) => {
         const use = useIn(caller, sought, options)
-        const isOtherShown =
-          use?.other === undefined || shownWords(use.other) !== undefined
-        return (
-          use && {
-            ...use,
-            // A name can hold a text of the file: `store['secret'].load()`.
-            writtenAs: shownWords(use.writtenAs) ?? sought.name,
-            inner: use.inner && shownInner(use.inner),
-            module: shownWords(use.module),
-            other: isOtherShown ? use.other : 'the one of a package',
-            given: use.given
-              .filter(({ name }) => !gateOf().hidesWord(name))
-              .map(({ name, line }) => ({
-                name,
-                line,
-                isShown: shown()[line - 1]?.includes(name) === true,
-              })),
-          }
-        )
+        return use && shownUse(use, sought.name)
       },
       componentAt: (line) => {
         const read = syntax()
@@ -319,14 +304,8 @@ export function readFigureSource(
       },
       listedAt: (cited) => listedPartOf(shown(), path, cited),
       types: onceOf(() => {
-        const { guarded, hiddenLineOf } = search()
-        const shownWord = createShownWords(
-          text,
-          guarded.hidden,
-          guarded.shown,
-          (written) => hiddenLineOf(written) !== undefined,
-          gateOf(),
-        )
+        const { hidden, shown: open } = search().guarded
+        const shownWord = createShownWords(text, hidden, open, gateOf())
         return sourceTypesOf(lines, path, { shownWord, syntax: syntax() })
       }),
     }

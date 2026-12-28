@@ -37,7 +37,7 @@ export type NextEntryResponse = {
  * - `{ status, location: { sameOrigin: true, path } }` with the redacted origin-less path for a same-origin target, plus `redirectsToItself: true` when it is the path and query asked for
  * - `{ status, location: { sameOrigin: false } }` for another origin or a `Location` that is no URL
  * @example
- * describeNextEntryResponse(307, '/login?token=SECRET', 'http://127.0.0.1:3000/dashboard', 'http://127.0.0.1:3000')
+ * describeNextEntryResponse(307, '/login?token=SECRET', 'http://127.0.0.1:3000/shop', 'http://127.0.0.1:3000')
  * // => { status: 307, location: { sameOrigin: true, path: '/login?token=<redacted>' } }
  * describeNextEntryResponse(302, 'https://accounts.example.com/o/oauth', 'http://127.0.0.1:3000/', 'http://127.0.0.1:3000')
  * // => { status: 302, location: { sameOrigin: false } }

@@ -9,13 +9,13 @@ import { inSmallProject } from './utils/smallWiki.mjs'
 /** Renders pages of the invented project and answers the hidden list of headings of one of them. */
 const listOf = (pages, path) =>
   inSmallProject(async (root, manifestOf) => {
-    const html = (
-      await renderWikiPages(manifestOf(pages), {
-        projectRoot: root,
-        outputDirectory: join(root, 'wiki'),
-      })
-    ).get(path)
-    return /<ul class="heading-hits"[^>]*>([\s\S]*?)<\/ul><\/nav>/.exec(html)[1]
+    const { pages: rendered } = await renderWikiPages(manifestOf(pages), {
+      projectRoot: root,
+      outputDirectory: join(root, 'wiki'),
+    })
+    return /<ul class="heading-hits"[^>]*>([\s\S]*?)<\/ul><\/nav>/.exec(
+      rendered.get(path),
+    )[1]
   })
 
 // Value: protects=a reader who looks for a section by words of its heading finds it from every page, also in a page opened from disk; fails_when=a heading is missing, its link is wrong from a page in a folder, its anchor is the one the reader renames, a list of links is offered as a section, or its text runs as markup; why_new=Cycle 0214: a third of the words two measured readers were shown were search results; seam=none; no_claim=what the field in the page finds (wiki-reader-dom-qa.mjs)

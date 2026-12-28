@@ -719,7 +719,7 @@ function runReasonOf(
  * Gives the stops a run did not reach as a study keeps them, called by {@link captureStudyRaw}; the live facts of a server stop stay out.
  * @param stops - The run view's list.
  * @returns Each stop's index and reason; `undefined` for a run that reached every stop, whose study then has no such field.
- * @example savedStopsNotReached([{ declaredIndex: 3, afterOperation: 3, stop: 'src/todo-item.tsx:8', reason: '…' }]) // => [{ declaredIndex: 3, reason: '…' }]
+ * @example savedStopsNotReached([{ declaredIndex: 3, afterOperation: 3, stop: 'src/item-row.tsx:8', reason: '…' }]) // => [{ declaredIndex: 3, reason: '…' }]
  */
 function savedStopsNotReached(
   stops: readonly StopNotReached[] | undefined,

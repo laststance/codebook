@@ -97,7 +97,7 @@ async function send(
   }
 }
 
-// Protects from: the learner's run ending because Codebook calls a check box of TodoMVC "not visible", although a person clicks exactly there (Solid's todos, 2026-12-26).
+// Protects from: the learner's run ending because Codebook calls a check box of TodoMVC "not visible", although a person clicks exactly there.
 test('a visible condition holds on a transparent control that a click reaches, and says that the control is transparent', async (context) => {
   // Arrange
   const page = await openRealChromePage(context, DRAWN_BY_THE_APP)

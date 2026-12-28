@@ -672,7 +672,7 @@ test('output that arrives while an earlier line is still being saved reaches the
       elapsedMs: owned.elapsedMs(),
       worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
       source: header.configuration.source,
-      frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+      frame: { id: 1, name: 'batchQueue', line: 1, column: 1 },
       variables: [{ name: 'nextTheme', value: 'dark', variablesReference: 0 }],
       facts: [
         { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -681,7 +681,7 @@ test('output that arrives while an earlier line is still being saved reaches the
         version: 1,
         frames: [
           {
-            name: 'notifyManager',
+            name: 'batchQueue',
             line: 1,
             column: 1,
             source: {

@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { findCdnPackageImports } from '../utils/findCdnPackageImports'
+import { findCdnPackageAddresses } from '../utils/findCdnAddresses'
 import { readStaticPageHtml } from '../utils/readStaticPageHtml'
 import { readStaticPageReadiness } from '../utils/readStaticPageReadiness'
 import { readStaticPageScriptTexts } from '../utils/readStaticPageScriptTexts'
@@ -131,18 +131,13 @@ test('finds the CDN import of the script below the base href', async (context) =
   const html = '<base href="sub/"><script src="main.js"></script>'
 
   // Act
-  const texts = await readStaticPageScriptTexts(
+  const { texts } = await readStaticPageScriptTexts(
     repository.pageFolder,
     'index.html',
     html,
   )
-  const imports = findCdnPackageImports(html, 'lib', texts)
+  const addresses = findCdnPackageAddresses(html, 'lib', texts)
 
   // Assert
-  assert.deepEqual(imports, [
-    {
-      url: 'https://unpkg.com/lib@latest/dist/lib.mjs',
-      path: 'dist/lib.mjs',
-    },
-  ])
+  assert.deepEqual(addresses, ['https://unpkg.com/lib@latest/dist/lib.mjs'])
 })

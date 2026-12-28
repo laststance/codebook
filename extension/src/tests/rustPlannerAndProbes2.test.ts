@@ -123,7 +123,7 @@ test('a declared integration target plans a src/ module it includes through #[pa
 
   // Assert
   assert.ok(plan, String(failure))
-  assert.equal(plan.packageName, 'fallow-core')
+  assert.equal(plan.packageName, 'pantry-core')
   assert.deepEqual(plan.target, {
     kind: 'test',
     name: 'api',
@@ -147,7 +147,7 @@ test('a declared [[test]] target whose root lies under src/ plans a module of it
   )
   const metadata = JSON.parse(workspace.metadataJson()) as MetadataDocument
   metadata.packages
-    .find((entry) => entry.name === 'fallow-core')
+    .find((entry) => entry.name === 'pantry-core')
     ?.targets.push({
       name: 'unit',
       kind: ['test'],
@@ -186,7 +186,7 @@ test('a declared integration target whose root is the cited test file is planned
   )
   const metadata = JSON.parse(workspace.metadataJson()) as MetadataDocument
   metadata.packages
-    .find((entry) => entry.name === 'fallow-core')
+    .find((entry) => entry.name === 'pantry-core')
     ?.targets.unshift({
       name: 'smoke',
       kind: ['test'],

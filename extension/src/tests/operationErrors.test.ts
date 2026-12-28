@@ -229,7 +229,7 @@ test('the secret question is a masked input box titled repository and operation 
   )
   const question = {
     runId: 'r1',
-    repository: 'nextjs-dashboard',
+    repository: 'nextjs-reception',
     title: 'Password',
   }
   // Act
@@ -252,7 +252,7 @@ test('the secret question is a masked input box titled repository and operation 
     },
     {
       maskedBox: true,
-      title: 'nextjs-dashboard · Password',
+      title: 'nextjs-reception · Password',
       ignoreFocusOut: true,
     },
   )
@@ -273,7 +273,7 @@ test('the secret box refuses an answer shorter than 4 characters and accepts 4',
   )
   // Act
   await ask(
-    { runId: 'r1', repository: 'nextjs-dashboard', title: 'Password' },
+    { runId: 'r1', repository: 'nextjs-reception', title: 'Password' },
     new AbortController().signal,
   )
   const validate = shown[0]!.validateInput
@@ -285,8 +285,8 @@ test('the secret box refuses an answer shorter than 4 characters and accepts 4',
   assert.equal(validate('abcd'), undefined)
 })
 
-// protects=the sign-in password box refuses 7 characters with its own sentence and accepts 8, while a question without a minimum keeps the 4-character rule; fails_when=a 7-character password is accepted for sign-in, 8 is refused, or the browser rule changes; no_claim=the editor's real input box (a stand-in is injected)
-test('the sign-in password box refuses 7 characters and accepts 8 while the default box still refuses 3', async () => {
+// protects=the sign-in password box takes any password and refuses only an empty answer, while the box for a secret that is typed into a page keeps its 4 characters; fails_when=a short sign-in password is refused, an empty one is taken, or the page's rule changes; no_claim=the editor's real input box (a stand-in is injected)
+test('the sign-in password box refuses only an empty answer while the box for a page still refuses 3 characters', async () => {
   // Arrange
   const shown: { validateInput: (value: string) => string | undefined }[] = []
   const ask = createLearnerSecretAsker(
@@ -300,24 +300,21 @@ test('the sign-in password box refuses 7 characters and accepts 8 while the defa
   await ask(
     {
       runId: 'r1',
-      repository: 'nextjs-dashboard',
+      repository: 'shop',
       title: 'Sign in',
-      minChars: 8,
+      takesAnyLength: true,
     },
     new AbortController().signal,
   )
   await ask(
-    { runId: 'r1', repository: 'nextjs-dashboard', title: 'Password' },
+    { runId: 'r1', repository: 'shop', title: 'Password' },
     new AbortController().signal,
   )
   const signIn = shown[0]!.validateInput
   const browser = shown[1]!.validateInput
   // Assert
-  assert.equal(
-    signIn('abcdefg'),
-    'Codebook needs at least 8 characters to keep a typed password out of the answers it publishes. Use a test account password of 8 or more characters.',
-  )
-  assert.equal(signIn('abcdefgh'), undefined)
+  assert.equal(signIn('a'), undefined)
+  assert.notEqual(signIn(''), undefined)
   assert.equal(browser('abcd'), undefined)
   assert.notEqual(browser('abc'), undefined)
 })

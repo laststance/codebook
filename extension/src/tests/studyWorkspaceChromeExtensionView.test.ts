@@ -66,6 +66,34 @@ function groupShowing(
   )
 }
 
+// protects=a learner who looks at another window while their extension gets ready: the run hears that it waits for the window, and the view opens when they come back; fails_when=the wait starts or ends without a word, so the chat reads only "preparing"; no_claim=the editor's own window events
+test('the Application view of an extension run tells the run while it waits for the editor window', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    readerSeams(harness).stopOwnTimer()
+    harness.changeWindowFocus(false)
+    const create = harness.reader.presentation.createChromeExtensionViewport
+    assert.ok(create)
+    const told: boolean[] = []
+
+    // Act
+    const opening = create('away-run-1', undefined, undefined, (isAwaited) =>
+      told.push(isAwaited),
+    )
+    const toldWhileAway = [...told]
+    harness.changeWindowFocus(true)
+    const view = await opening
+    view.close()
+
+    // Assert
+    assert.deepEqual(toldWhileAway, [true])
+    assert.deepEqual(told, [true, false])
+  } finally {
+    await harness.close()
+  }
+})
+
 // protects=ER22: the view of an ended extension run stays on screen with its last frame and result line, in the same pane, until a next run or the learner replaces it; fails_when=the lease release closes the pane of an ended extension run; no_claim=native keyboard behaviour in a real editor
 test('the Application view of an ended extension run stays open after its lease is released', async () => {
   // Arrange
@@ -2871,7 +2899,7 @@ test('the status item of an extension run shows its phase text and its learning 
     assert.equal(harness.saveStatus.visible, true)
     assert.equal(
       harness.saveStatus.text,
-      'Waiting for chat 路 next click 1 of 2 路 Learning replay unavailable: no history was started.',
+      'Waiting for chat 路 next action 1 of 2 路 Learning replay unavailable: no history was started.',
     )
     assert.deepEqual(structuredClone(harness.saveStatus.command), {
       title: 'Save learning replay',
@@ -3202,7 +3230,7 @@ test('the first group鈥檚 keyboard is not acknowledged by the Application pane鈥
   }
 })
 
-// protects=Cycle 0134 D25 (Step 0 probe-nsx-1, Cursor 3.30.14): the first extension run in a fresh window opens its stop file beside its view before the first click, and the view stays in front at the first pause, although Cursor sends every show into another group to the main editor's last active group while its Agent chat holds the keyboard; fails_when=the preparation hands the keyboard back to the chat with the Application's group as the last active one, so the show of the stop file lands in the view's group and the view is refused at the first pause with "Application ownership changed"; no_claim=Cursor's own redirect rule for every column (redirectShowsBesideChatToLastActiveGroup models the observed cases) and the debugger's real reveal (debuggerOpensStopFile stands in for it)
+// protects=(Cursor 3.30.14) the first extension run in a fresh window opens its stop file beside its view before the first click, and the view stays in front at the first pause, although Cursor sends every show into another group to the main editor's last active group while its Agent chat holds the keyboard; fails_when=the preparation hands the keyboard back to the chat with the Application's group as the last active one, so the show of the stop file lands in the view's group and the view is refused at the first pause with "Application ownership changed"; no_claim=Cursor's own redirect rule for every column (redirectShowsBesideChatToLastActiveGroup models the observed cases) and the debugger's real reveal (debuggerOpensStopFile stands in for it)
 test('the first extension run in a new Cursor window opens its stop files beside its view before the first click and keeps the view in front at the first pause', async () => {
   // Arrange: one empty main group, the Agent part beside it, and the chat holding the keyboard, as a new window starts.
   const harness = await workspaceHarness()
@@ -3313,7 +3341,7 @@ test('the next extension run after Close All Editors creates a group below its v
   }
 })
 
-// protects=Cycle 0134 D22 (Step 0 probe-nsx-2, Cursor 3.30.14): after an extension run ended and kept its view, a library test run that leases no pane pauses in a file that is open nowhere, and Cursor opens that file beside the view, so the next extension run shows its view; fails_when=the kept view's group is still the main editor's last active group when the test run pauses, so the paused file opens in front of the view and the next run's view is refused with "Application ownership changed"; no_claim=the test run's own debugger (debuggerOpensStopFile stands in for js-debug's reveal) and Cursor's redirect rule beyond the observed cases
+// protects=(Cursor 3.30.14) after an extension run ended and kept its view, a library test run that leases no pane pauses in a file that is open nowhere, and Cursor opens that file beside the view, so the next extension run shows its view; fails_when=the kept view's group is still the main editor's last active group when the test run pauses, so the paused file opens in front of the view and the next run's view is refused with "Application ownership changed"; no_claim=the test run's own debugger (debuggerOpensStopFile stands in for js-debug's reveal) and Cursor's redirect rule beyond the observed cases
 test('the next extension run shows its view after a library test run paused in a file that was open nowhere while the earlier view was kept', async () => {
   // Arrange: a first extension run ended and kept its view; the Agent chat holds the keyboard.
   const harness = await workspaceHarness()
@@ -3511,7 +3539,7 @@ async function stopBesideKeptView(
   }
 }
 
-// protects=Cycle 0134 D22 safety net (Step 0 probe-nsx-2): a stop file of a run that leases no pane, which still comes in front of the kept view at that run's own debugger stop, is noted like the ended run's own leftover, so the next extension run's view comes forward over it; fails_when=the stop tracker notes no such file, so the next run's attach has no note for the covering tab and refuses its view with "Application ownership changed"; no_claim=why the editor opens the file in the view's group (the fake opens it there, without the redirect model) and the stops of a run that has its own pane
+// protects=a stop file of a run that leases no pane, which still comes in front of the kept view at that run's own debugger stop, is noted like the ended run's own leftover, so the next extension run's view comes forward over it; fails_when=the stop tracker notes no such file, so the next run's attach has no note for the covering tab and refuses its view with "Application ownership changed"; no_claim=why the editor opens the file in the view's group (the fake opens it there, without the redirect model) and the stops of a run that has its own pane
 test('the next extension run shows its view over the stop file a library test run opened in front of the kept view at its own stop', async () => {
   // Arrange: the library test run declared its stop in settings.test.js; the owned Node test run registers its sessions in the stop ledger.
   const harness = await workspaceHarness()

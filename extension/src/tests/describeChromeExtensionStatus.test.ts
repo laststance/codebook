@@ -51,10 +51,10 @@ test('words each preparation phase as the status table does', () => {
 // Value: protects=DR2: ready names the next click and a dispatched click names its title; fails_when=the counts are 0-based or the title is missing; no_claim=the title source
 test('words waiting for chat and a dispatched click with 1-based counts', () => {
   // Act / Assert
-  assert.equal(statusItem({}), 'Waiting for chat · next click 1 of 2')
+  assert.equal(statusItem({}), 'Waiting for chat · next action 1 of 2')
   assert.equal(
     statusItem({ clicksPerformed: 1, dispatchedClickTitle: 'Open dialog' }),
-    'Clicked "Open dialog" (1 of 2)',
+    'Performed "Open dialog" (1 of 2)',
   )
 })
 
@@ -89,7 +89,7 @@ test('words the finished run with stops, result and clicks for the viewport', ()
   // Assert
   assert.deepEqual(text, {
     statusItem: 'Run finished · stops 1/2 · result changed',
-    viewportPhase: 'clicks 2/2 · stops 1/2 · result changed',
+    viewportPhase: 'actions 2/2 · stops 1/2 · result changed',
   })
   assert.equal(/complete/i.test(text.statusItem + text.viewportPhase), false)
 })

@@ -19,13 +19,13 @@ import { removeTestFolder } from './utils/removeTestFolder'
 const SOURCE = 'export const add = (left: number) => left + 1\n'
 const TEST = "import './add'\n"
 
-/** The project names of the fixture, as `vitest.config.js` of `sveltejs/svelte` makes them for its split suites, beside one that differs in case only and one a loose pattern would also match. */
+/** The project names of the fixture, as a config makes them that splits one suite into parts, beside one that differs in case only and one a loose pattern would also match. */
 const PROJECT_NAMES = [
-  'svelte',
-  'runtime-runes (1/4)',
-  'runtime-runes (2/4)',
-  'runtime-runes (inspect-trace)',
-  'runtime-runes 1/4',
+  'compiler',
+  'runtime-rules (1/4)',
+  'runtime-rules (2/4)',
+  'runtime-rules (with trace)',
+  'runtime-rules 1/4',
 ]
 
 /**
@@ -33,7 +33,7 @@ const PROJECT_NAMES = [
  * Its compiled text runs inside {@link VITEST_PROGRAM}.
  * @param pattern - The option's value.
  * @returns The pattern a project's name is tested with.
- * @example projectPattern('runtime-runes (1/4)').test('runtime-runes 1/4') // => false
+ * @example projectPattern('runtime-rules (1/4)').test('runtime-rules 1/4') // => false
  */
 function projectPattern(pattern: string): RegExp {
   const literals = pattern
@@ -50,7 +50,7 @@ const valueOf = (option) => process.argv.find((word) => word.startsWith(option))
 const project = valueOf('--project=')
 const names = ${JSON.stringify(PROJECT_NAMES)}
 const selected = project === undefined ? names : names.filter((name) => projectPattern(project).test(name))
-const file = join(process.cwd(), 'tests/runtime-runes/test.ts')
+const file = join(process.cwd(), 'tests/runtime-rules/test.ts')
 writeFileSync(valueOf('--json='), JSON.stringify(selected.map((projectName) => ({ file, projectName }))))
 `
 
@@ -59,7 +59,7 @@ writeFileSync(valueOf('--json='), JSON.stringify(selected.map((projectName) => (
  * @param context - The test, which removes the repository at its end.
  * @param project - The declared Vitest project, if any.
  * @returns The repository's real root and the parsed declaration.
- * @example const { root, configuration } = await createSplitSuite(context, 'runtime-runes (1/4)')
+ * @example const { root, configuration } = await createSplitSuite(context, 'runtime-rules (1/4)')
  */
 async function createSplitSuite(
   context: TestContext,
@@ -72,7 +72,7 @@ async function createSplitSuite(
   const files = {
     'vitest.config.js': 'export default {}\n',
     'src/add.ts': SOURCE,
-    'tests/runtime-runes/test.ts': TEST,
+    'tests/runtime-rules/test.ts': TEST,
     'node_modules/vitest/package.json': JSON.stringify({
       name: 'vitest',
       version: '4.1.11',
@@ -88,8 +88,8 @@ async function createSplitSuite(
   const configuration = nodeTestConfigSchema.parse({
     version: 1,
     adapter: 'vitest-node',
-    book: { bookId: 'runes', revision: 1, nodeId: 'add', anchorIndex: 0 },
-    testFile: 'tests/runtime-runes/test.ts',
+    book: { bookId: 'rules', revision: 1, nodeId: 'add', anchorIndex: 0 },
+    testFile: 'tests/runtime-rules/test.ts',
     testHash: sha256Hex(TEST),
     testTitles: ['action-context (dom)'],
     ...(project === undefined ? {} : { project }),
@@ -104,7 +104,7 @@ async function createSplitSuite(
  * @param root - The repository's real root.
  * @param configuration - The declaration.
  * @returns The prepared launch.
- * @example (await prepareSplitSuite(root, configuration)).args // => ['run', '--project=runtime-runes (1/4)', …]
+ * @example (await prepareSplitSuite(root, configuration)).args // => ['run', '--project=runtime-rules (1/4)', …]
  */
 async function prepareSplitSuite(
   root: string,
@@ -133,12 +133,12 @@ async function prepareSplitSuite(
   )
 }
 
-// Protects from: the schema refusing "(" and ")", so the split suites of sveltejs/svelte could not run at all.
-test('a test of a suite split over projects such as "runtime-runes (1/4)" runs in the one project it declares', async (context) => {
+// Protects from: the schema refusing "(" and ")", so a suite split into numbered projects could not run at all.
+test('a test of a suite split over projects such as "runtime-rules (1/4)" runs in the one project it declares', async (context) => {
   // Arrange
   const { root, configuration } = await createSplitSuite(
     context,
-    'runtime-runes (1/4)',
+    'runtime-rules (1/4)',
   )
 
   // Act
@@ -146,8 +146,8 @@ test('a test of a suite split over projects such as "runtime-runes (1/4)" runs i
   context.after(() => removeTestFolder(launch.report.directory))
 
   // Assert: the launch passes the name as it is, and names it in the run's manifest facts.
-  assert.equal(launch.args[1], '--project=runtime-runes (1/4)')
-  assert.equal(launch.execution.explicitProject, 'runtime-runes (1/4)')
+  assert.equal(launch.args[1], '--project=runtime-rules (1/4)')
+  assert.equal(launch.execution.explicitProject, 'runtime-rules (1/4)')
 })
 
 // Protects from: a refusal that says "several projects" and leaves the chat to guess their names from a config that computes them.
@@ -166,6 +166,6 @@ test('a test that several Vitest projects include is refused with the names to c
   assert.equal(refusal.code, 'INVALID_CONFIGURATION')
   assert.equal(
     refusal.message,
-    'The cited test file belongs to 5 Vitest projects, so it would run more than once: "svelte", "runtime-runes (1/4)", "runtime-runes (2/4)", "runtime-runes (inspect-trace)", "runtime-runes 1/4". Declare the one that runs the cited test as project, exactly as written here.',
+    'The cited test file belongs to 5 Vitest projects, so it would run more than once: "compiler", "runtime-rules (1/4)", "runtime-rules (2/4)", "runtime-rules (with trace)", "runtime-rules 1/4". Declare the one that runs the cited test as project, exactly as written here.',
   )
 })

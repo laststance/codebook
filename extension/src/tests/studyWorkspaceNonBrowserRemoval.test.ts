@@ -1442,7 +1442,7 @@ test('deleting a completed node-test replay downgrades recording/study outcomes 
       elapsedMs: 100,
       worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
       source: header.configuration.source,
-      frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+      frame: { id: 1, name: 'batchQueue', line: 1, column: 1 },
       variables: [],
       facts: [],
       debuggerSnapshot: {
@@ -1487,7 +1487,6 @@ test('deleting a completed node-test replay downgrades recording/study outcomes 
       explanations: new Map(),
       explanationKeys: new Map(),
       sourceReveals: new Set(),
-      placeGuards: new Map(),
     }
     harness.service.records.set(runId, record)
     const beforeState = harness.service.state(record)

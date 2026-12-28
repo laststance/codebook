@@ -657,7 +657,7 @@ export class OwnedRepositoryBreakpoint {
 
   /**
    * Says whether a session's adapter named this breakpoint by an id in a registration reply that identified it, whether its owner accepted the place or refused it, also before a later registration and in the answer to an earlier request read after a later one ({@link rememberEarlierAnswer}); the removal or retirement forgets the ids, as it forgets the registrations (a page pause at the same place may then be another owner's stop, D19).
-   * Why it exists: the page binds a server stop's breakpoint in React's copy of the module at a place the server stop's owner refuses, and still pauses there under that id; a `stopped` that names it hit this breakpoint, so {@link ConfiguredBrowserRun} resumes it as the stop's copy instead of ending the run as an unowned page stop (Cycle 0136, F2: the page answered `app/ui/invoices/table.tsx:17` with id 9, refused, and paused there under 9).
+   * Why it exists: the page binds a server stop's breakpoint in React's copy of the module at a place the server stop's owner refuses, and still pauses there under that id; a `stopped` that names it hit this breakpoint, so {@link ConfiguredBrowserRun} resumes it as the stop's copy instead of ending the run as an unowned page stop.
    * Like {@link movedTo} it never throws.
    * @param session - The session whose adapter sent the pause.
    * @param id - An id the pause names.

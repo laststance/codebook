@@ -27,7 +27,7 @@ export type ReactScriptsLibraryStopInput = Readonly<{
  * @returns The sealed bundle with the discovery measurements; its `sourcePath` names the checked-out file when the map did.
  * @throws `REACT_SCRIPTS_SEAL_FAILED` with `details.reason` `library-build-stale`, `library-not-in-build` or `library-build-unmapped` (`details.cause`), each with `details.library`, `details.file` and `sideEffects: "partial"`; the refusals of {@link sealReactScriptsStop}; `SOURCE_CHANGED` when the file differs from the accepted article.
  * @example
- * const { bundle } = await sealReactScriptsLibraryStop({ appRoot: libraryRoot, packageRootRelative: 'packages/redux', packageRelativePath: 'src/createStore.ts', source, citationEndLine: 301, ownedOrigin, signal, cache }, { packageName: 'redux', examplePackageRoot: 'examples/counter', packedRoot })
+ * const { bundle } = await sealReactScriptsLibraryStop({ appRoot: libraryRoot, packageRootRelative: 'packages/widgets', packageRelativePath: 'src/list.ts', source, citationEndLine: 40, ownedOrigin, signal, cache }, { packageName: '@acme/widgets', examplePackageRoot: 'examples/widgets-cra', packedRoot })
  */
 export function sealReactScriptsLibraryStop(
   request: ReactScriptsSealRequest,

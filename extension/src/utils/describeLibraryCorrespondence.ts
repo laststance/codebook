@@ -15,7 +15,7 @@ import { describeLibraryObservation } from './describeLibraryObservation'
  * @returns The line, or `undefined` for a run without `library` or one that never recorded its preparation.
  * @example
  * describeLibraryCorrespondence(header, entries)
- * // => 'Ran on the checked-out @reduxjs/toolkit 2.14.0 built from 7114787 (packed by pnpm)'
+ * // => 'Ran on the checked-out @acme/widgets 1.2.0 built from 5c0e1f9 (packed by pnpm)'
  */
 export function describeLibraryCorrespondence(
   header: NodeScriptHistoryHeader,

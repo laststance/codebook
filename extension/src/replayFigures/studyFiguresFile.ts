@@ -78,7 +78,7 @@ const writeSummaries = (
  * @param studyId - The study.
  * @param explanationId - The explanation its learning summary came with.
  * @returns The records, or undefined when that summary has none.
- * @throws When the file is no bounded regular file, does not parse, or holds more records than its version allows.
+ * @throws When the file is no bounded regular file or does not parse.
  * @example await readStudyFigures(path, studyId, explanationId) // => { version: 1, records: [{ id: 'retries', … }] }
  */
 export async function readStudyFigures(
@@ -90,13 +90,7 @@ export async function readStudyFigures(
     (summary) => summary.explanationId === explanationId,
   )
   if (!found) return undefined
-  const { version, records } = found
-  if (
-    version <= EXPLAINER_RECORDS_VERSION &&
-    records.length > REPLAY_FIGURE_LIMITS.records
-  )
-    throw new Error('The saved figures are more than a replay can have.')
-  return { version, records }
+  return { version: found.version, records: found.records }
 }
 
 /**

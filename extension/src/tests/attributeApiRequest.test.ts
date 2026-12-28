@@ -398,28 +398,28 @@ test('a value one mask hides leaves nothing of the API path in the fact, whateve
 })
 
 test('any change a mask makes after the API origin leaves nothing of the API path in the fact, and a query no mask changes keeps it', () => {
-  // protects=the saved apiRequest fact keeps an API path only when no mask changes anything after the origin (Cycle 0167 final-range check, D21): a query no mask changes keeps the path, while a mask that changes only the query, a value from the path into the query that a longer value lying only in the query is replaced before, and a value from the origin into the path that the longer origin value is replaced before each read `/[masked]`, in the fact and its sentence; fails_when=a change wholly in the query or wholly in the origin keeps the path, so `/dashboard/invoices` is saved with the study although a hidden value ran from it into the query, or from the origin into it; why_new=the rows `a mask that changes only the query`, `a value from the path into the query that a longer value in the query eats` and `a value from the origin into the path that the longer origin value eats` read `/dashboard/invoices` at 5118f9a84; the row `a query no mask changes` pins behavior that already held there and is shown red by a mutant that answers `/[masked]` for every path; no_claim=a value the application rewrites before it sends it, a real API (the tracker is fed by hand)
+  // protects=the saved apiRequest fact keeps an API path only when no mask changes anything after the origin (Cycle 0167 final-range check, D21): a query no mask changes keeps the path, while a mask that changes only the query, a value from the path into the query that a longer value lying only in the query is replaced before, and a value from the origin into the path that the longer origin value is replaced before each read `/[masked]`, in the fact and its sentence; fails_when=a change wholly in the query or wholly in the origin keeps the path, so `/reception/bookings` is saved with the study although a hidden value ran from it into the query, or from the origin into it; why_new=the rows `a mask that changes only the query`, `a value from the path into the query that a longer value in the query eats` and `a value from the origin into the path that the longer origin value eats` read `/reception/bookings` at 5118f9a84; the row `a query no mask changes` pins behavior that already held there and is shown red by a mutant that answers `/[masked]` for every path; no_claim=a value the application rewrites before it sends it, a real API (the tracker is fed by hand)
   // Arrange
   const rows: MaskersApiPathRow[] = [
     {
       name: 'a query no mask changes',
       maskers: [(text) => maskEnvValues(text, ['unrelated-value'])],
-      path: '/dashboard/invoices?query=Lee&page=1',
-      keptPath: '/dashboard/invoices',
+      path: '/reception/bookings?query=Ada&page=1',
+      keptPath: '/reception/bookings',
     },
     {
       name: 'a mask that changes only the query',
       maskers: [(text) => maskEnvValues(text, ['page=2&view=full'])],
-      path: '/dashboard/invoices?page=2&view=full',
+      path: '/reception/bookings?page=2&view=full',
       keptPath: '/[masked]',
     },
     {
       name: 'a value from the path into the query that a longer value in the query eats',
       maskers: [
         (text) =>
-          maskEnvValues(text, ['invoices?page=2', 'page=2&view=full-detail']),
+          maskEnvValues(text, ['bookings?page=2', 'page=2&view=full-detail']),
       ],
-      path: '/dashboard/invoices?page=2&view=full-detail',
+      path: '/reception/bookings?page=2&view=full-detail',
       keptPath: '/[masked]',
     },
     {
@@ -428,10 +428,10 @@ test('any change a mask makes after the API origin leaves nothing of the API pat
         (text) =>
           maskEnvValues(text, [
             `http://localhost:${PORT}`,
-            `host:${PORT}/dashboard`,
+            `host:${PORT}/reception`,
           ]),
       ],
-      path: '/dashboard/invoices',
+      path: '/reception/bookings',
       keptPath: '/[masked]',
     },
   ]
@@ -484,17 +484,17 @@ test('a 2048-character API path is kept whole and a 3000-character one keeps not
 })
 
 test('an API path that starts with a masked value reads /[masked] with its leading slash, so the saved apiRequest fact parses', () => {
-  // protects=the saved apiRequest fact of an apiServer run never loses its path's leading "/" to the run's mask (an `.env` value `VITE_API_BASE=/api/v1` of the API or the app, or a whole path such as `/graphql`), so the study of that run still saves (Cycle 0167 review: the same failure as pageRequests, older than that cycle; ship review pass 3, D19: a path any mask touches reads `/[masked]` whole); fails_when=the fact keeps `[masked]/invoices` or `[masked]`, which the saved observation schema refuses, keeps a part of the path as before D19 (`/[masked]/invoices`), or the sentence names another path than the fact; no_claim=which values a launcher loads into the run's mask (the test's mask knows two values) and the format rules of a saved apiRequest (studyFormat19.test.ts)
+  // protects=the saved apiRequest fact of an apiServer run never loses its path's leading "/" to the run's mask (an `.env` value `VITE_API_BASE=/api/v1` of the API or the app, or a whole path such as `/graphql`), so the study of that run still saves (Cycle 0167 review: the same failure as pageRequests, older than that cycle; ship review pass 3, D19: a path any mask touches reads `/[masked]` whole); fails_when=the fact keeps `[masked]/bookings` or `[masked]`, which the saved observation schema refuses, keeps a part of the path as before D19 (`/[masked]/bookings`), or the sentence names another path than the fact; no_claim=which values a launcher loads into the run's mask (the test's mask knows two values) and the format rules of a saved apiRequest (studyFormat19.test.ts)
   // Arrange
   const mask = (text: string) =>
     text.replaceAll('/api/v1', '[masked]').replaceAll('/graphql', '[masked]')
-  const invoices = new ApiRequestTracker(PORT)
-  start(invoices, 'a', 1005, `http://localhost:${PORT}/api/v1/invoices`)
+  const bookings = new ApiRequestTracker(PORT)
+  start(bookings, 'a', 1005, `http://localhost:${PORT}/api/v1/bookings`)
   const graphql = new ApiRequestTracker(PORT)
   start(graphql, 'b', 1005, `http://localhost:${PORT}/graphql`)
   const observation = createOperationsStudy().observations[0]!
   // Act
-  const facts = [judge(invoices, [mask]), judge(graphql, [mask])]
+  const facts = [judge(bookings, [mask]), judge(graphql, [mask])]
   // Assert
   assert.deepEqual(
     facts.map((fact) => fact.state === 'attributed' && fact.path),

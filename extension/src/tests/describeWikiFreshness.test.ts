@@ -47,7 +47,7 @@ test('describeWikiFreshness words a current, a changed and an undecided Wiki as 
 test('describeWikiFreshness cuts a reason longer than the limit at the last space before it', () => {
   // Arrange
   const reason =
-    'An indexed source could not be checked: packages/dashboard/a.ts'
+    'An indexed source could not be checked: packages/reception/a.ts'
 
   // Act
   const label = describeWikiFreshness('unknown', reason, false, 45)

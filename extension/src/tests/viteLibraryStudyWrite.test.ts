@@ -65,7 +65,9 @@ async function savedLibraryStudy(
               name: 'pnpm',
               version: '10.0.0',
               executable: '/bin/pnpm',
+              packsWithScripts: false,
             },
+            build: { script: 'build', owner: 'library' },
           }
         },
         readManifest: async () => ({ peers: [] }),

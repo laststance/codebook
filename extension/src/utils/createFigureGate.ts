@@ -3,6 +3,7 @@ import type { OneBasedLine } from '../domainTypes'
 
 import { createValueSearch, type FoundValue } from './createValueSearch'
 import type { HiddenValue } from './hiddenValuesOf'
+import { isInPieces } from './isInPieces'
 import {
   languageOf,
   lineStartsOf,
@@ -49,9 +50,6 @@ export type FigureGate = {
 /** One word of a language. */
 const PLAIN_WORD = /^\p{L}+$/u
 
-/** What stands between the pieces of a text that is put together. */
-const JOINING_SIGN = /["'`+]/
-
 /** Whether a stretch of a source holds a character that is not hidden there already. Called by {@link linesBesideValues}. */
 function isOpen(
   { text, hidden }: GuardedSource,
@@ -77,24 +75,35 @@ function createNameTest({
     !written.some((region) => start >= region.start && start < region.end)
 }
 
+/** Finds the lines that show a part of a found value. Called by {@link linesBesideValues}. @returns Their places, counted from 0. */
+function openLinesOf(
+  source: GuardedSource,
+  lineStarts: readonly number[],
+  { start, end }: TextRange,
+): number[] {
+  const first = lineAt(lineStarts, start)
+  const count = lineAt(lineStarts, end - 1) - first + 1
+  return Array.from({ length: count }, (_, index) => first + index).filter(
+    (line) =>
+      isOpen(source, {
+        start: Math.max(start, lineStarts[line]!),
+        end: Math.min(end, lineStarts[line + 1] ?? Infinity),
+      }),
+  )
+}
+
 /** Finds the lines of a source that show a hidden value. Called by {@link createFigureGate}. @returns Their places, counted from 0. */
 function linesBesideValues(
   source: GuardedSource,
   found: readonly FoundValue<HiddenValue>[],
 ): Set<number> {
-  const lines = new Set<number>()
   const lineStarts = lineStartsOf(source.text)
   const isName = createNameTest(source)
-  for (const place of found) {
-    if (isName(place)) continue
-    const last = lineAt(lineStarts, place.end - 1)
-    for (let line = lineAt(lineStarts, place.start); line <= last; line++) {
-      const start = Math.max(place.start, lineStarts[line]!)
-      const end = Math.min(place.end, lineStarts[line + 1] ?? Infinity)
-      if (isOpen(source, { start, end })) lines.add(line)
-    }
-  }
-  return lines
+  return new Set(
+    found
+      .filter((place) => !isName(place))
+      .flatMap((place) => openLinesOf(source, lineStarts, place)),
+  )
 }
 
 /**
@@ -139,15 +148,12 @@ export function createFigureGate(
       const found = searchEverywhere(text).filter(
         ({ value }) => !isKnown(value.written),
       )
-      const isInPieces = ({ start, end, value }: FoundValue<OwnedValue>) =>
-        JOINING_SIGN.test(text.slice(start, end)) &&
-        !JOINING_SIGN.test(value.written)
-      const first = found.find((one) => !isInPieces(one)) ?? found[0]
+      const first = found.find((one) => !isInPieces(text, one)) ?? found[0]
       return (
         first && {
           source: first.value.source,
           line: first.value.line,
-          isInPieces: isInPieces(first),
+          isInPieces: isInPieces(text, first),
         }
       )
     },

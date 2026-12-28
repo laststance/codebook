@@ -49,7 +49,7 @@ test('a recorded Bash script run is a complete replay that names its Bash and it
   assert.equal(JSON.stringify(entries).includes(project), false)
   assert.equal(
     describeBashScriptReplayRow(summary),
-    "How does the script count the files? · Bash script replay · scripts/count → exit code 0 · 2 of 2 stops · Partial: the chat's explanation is not saved yet",
+    "How does the script count the files? · Bash script replay · scripts/count → exit code 0 · 2 of 2 stops · Saved; the chat's explanation is not saved yet",
   )
 })
 
@@ -345,7 +345,7 @@ test('the confirmation names the script, its folder and its arguments, and only 
   assert.equal(shown[0]?.title, 'Run scripts/check once?')
   assert.match(
     shown[0]?.detail ?? '',
-    /script scripts\/check \(folder \., 1 argument \["--fast"\]\) once/,
+    /script scripts\/check once, in the root of the repository, 1 argument \["--fast"\], under/,
   )
   assert.match(
     shown[0]?.detail ?? '',

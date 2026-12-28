@@ -31,7 +31,7 @@ type WikiChatWatchStatusBar = {
 /**
  * Shows the watch of a VS Code Wiki update as one status bar entry: its visible state, and its Cancel, which a press on the entry runs.
  *
- * Why: the watch lasts up to 15 minutes, while the chat asks the learner to approve its steps. The editor stacks notifications at the window's lower right, where the Chat view has its default place, so any other notification pushed a notification of the watch over the approval's Allow and Skip buttons. The status bar lies below every notification.
+ * Why: the watch lasts many minutes, while the chat asks the learner to approve its steps. The editor stacks notifications at the window's lower right, where the Chat view has its default place, so any other notification pushed a notification of the watch over the approval's Allow and Skip buttons. The status bar lies below every notification.
  * Trigger: the extension's watch of a VS Code update, from the chat's first sign until the run's end is recorded; the extension disposes the entry then.
  *
  * @param window - The editor's `vscode.window`. It is a parameter because the tests load the extension with a fake `vscode`, which a utility's own import would not receive.

@@ -1,5 +1,5 @@
 /**
- * Replays the five marked windows of the VS Code 1.145.2 standard take (nextjs-dashboard, Codebook 0.2.92, recorded in the macOS Space; Cycle 0094 task 12, R13).
+ * Replays the five marked windows of the VS Code 1.145.2 standard take (recorded on macOS with Codebook 0.2.92).
  *
  * The take's marks name the step that starts next: `open-study` (Codebook: Open Study Workspace), `arrange` (Codebook: Arrange Study Workspace from the command palette), `restore` (the Study pane's Restore), `recording` (the Study pane's Recording), `reload-window` (Developer: Reload Window; the only window that spans two segments of the trace).
  * Each test builds the window's start state with harness helpers while the replay is bypassed, asserts it equals the take at the start mark, then replays the window with the `with-operation` delivery. A window the fake cannot follow is a `todo` that keeps its full intended body and names the first divergence.
@@ -32,7 +32,7 @@ import {
   type ParsedHostTrace,
 } from './utils/hostTraceReplay'
 
-/** The sanitized native take (VS Code 1.145.2, nextjs-dashboard), read from the source tree because the compiled test runs from `dist`. */
+/** The sanitized native take (VS Code 1.145.2), read from the source tree because the compiled test runs from `dist`. */
 const VSCODE_TRACE = join(
   __dirname,
   '..',
@@ -67,13 +67,13 @@ const recordedStudyTakeTrace = (): ParsedHostTrace =>
   )
 
 /**
- * Builds the configured study with its cited source renamed to the take's `db/index.ts`, so the captured source tab reads `Captured-index.ts` as in the native take.
+ * Builds the configured study with its cited source renamed to the take's `store/index.ts`, so the captured source tab reads `Captured-index.ts` as in the native take.
  * @returns The study; its citation context and configuration hash follow the rename.
  */
 function studyCitingIndexTs() {
   const base = createConfiguredStudy()
   const renamed: typeof base = JSON.parse(
-    JSON.stringify(base).replaceAll('src/theme.ts', 'db/index.ts'),
+    JSON.stringify(base).replaceAll('src/theme.ts', 'store/index.ts'),
   )
   // The citation context is derived from the anchors, whose path just changed.
   renamed.descriptor!.citationContext = citationContext(
@@ -84,7 +84,7 @@ function studyCitingIndexTs() {
 }
 
 /**
- * Saves the study that cites `db/index.ts` into the harness's library, without opening it.
+ * Saves the study that cites `store/index.ts` into the harness's library, without opening it.
  * @param harness - The harness whose library receives the study.
  * @returns The saved study.
  */

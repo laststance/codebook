@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { rareWordFilesOf } from '../utils/rareWordFilesOf'
 
-test('a word that few code files hold is listed with them, and one that many files or only prose hold is not', () => {
+test('the words of a question are listed by how few code files hold them, with the number of files, and a word that only prose holds is not', () => {
   // Arrange
   const sources = [
     ...Array.from({ length: 40 }, (_, index) => ({
@@ -24,7 +24,17 @@ test('a word that few code files hold is listed with them, and one that many fil
   ])
 
   // Assert
-  assert.deepEqual(files, {
-    hydration: ['src/provider.tsx', 'test/ssr.spec.tsx'],
-  })
+  assert.deepEqual(Object.entries(files), [
+    [
+      'hydration',
+      { fileCount: 2, files: ['src/provider.tsx', 'test/ssr.spec.tsx'] },
+    ],
+    [
+      'provider',
+      {
+        fileCount: 42,
+        files: ['src/file0.ts', 'src/file1.ts', 'src/file2.ts', 'src/file3.ts'],
+      },
+    ],
+  ])
 })

@@ -18,7 +18,7 @@ const PACKED = '/private/run/node_modules/@acme/widgets'
 const ANCHOR = '/private/run/codebook-anchor.js'
 const EXAMPLE = '/repo/examples/app'
 const LIBRARY = '/repo/packages/widgets'
-const MODULE = `${PACKED}/dist/redux-toolkit.modern.mjs`
+const MODULE = `${PACKED}/dist/statebox-toolkit.modern.mjs`
 
 /** A plugin over fictional paths whose file reads come from `files`. */
 function pluginOver(
@@ -141,7 +141,7 @@ test('rewrites a byte-equal map source to the checked-out file and strips the ma
   // Arrange
   const plugin = pluginOver({
     [MODULE]:
-      'export const a = 1\n//# sourceMappingURL=redux-toolkit.modern.mjs.map\n',
+      'export const a = 1\n//# sourceMappingURL=statebox-toolkit.modern.mjs.map\n',
     [`${MODULE}.map`]: JSON.stringify({
       version: 3,
       sourceRoot: '.',

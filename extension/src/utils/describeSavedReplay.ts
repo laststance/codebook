@@ -57,8 +57,8 @@ function stopsLine({ total, explained }: ExplainedStops): string {
  * @param facts - What was read of the replay.
  * @returns The question, a blank line, then one fact a line.
  * @example
- * describeSavedReplay('Adding an invoice', { question: 'How is an invoice added?', savedAt, result: 'Browser replay · demonstrated · capture complete', stops: { total: 2, explained: 2 }, understanding: {} })
- * // => 'How is an invoice added?\n\nBrowser replay · demonstrated · capture complete\n2 of 2 stops explained\nNot marked as understood yet\nSaved Dec 23, 2026, 2:20 PM'
+ * describeSavedReplay('Adding an order', { question: 'How is an order added?', savedAt, result: 'Browser replay · demonstrated · capture complete', stops: { total: 2, explained: 2 }, understanding: {} })
+ * // => 'How is an order added?\n\nBrowser replay · demonstrated · capture complete\n2 of 2 stops explained\nNot marked as understood yet\nSaved Dec 23, 2026, 2:20 PM'
  */
 export function describeSavedReplay(
   label: string,

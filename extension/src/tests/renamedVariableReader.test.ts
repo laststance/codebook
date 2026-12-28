@@ -459,10 +459,10 @@ test('a source map larger than the scan limits leaves the name as written instea
     [{ at: 'l=0', name: 'currentState' }],
     SCRIPT,
   )
-  // 150,000 empty generated lines exceed the 100,000-line limit after the one mapping that resolves.
+  // 1,000,001 empty generated lines exceed the scan's line limit after the one mapping that resolves.
   const oversized = JSON.stringify({
     ...JSON.parse(readable),
-    mappings: `${JSON.parse(readable).mappings}${';'.repeat(150_000)}`,
+    mappings: `${JSON.parse(readable).mappings}${';'.repeat(1_000_001)}`,
   })
   const scopes = [
     { text: '(){return 1}', variables: [] },

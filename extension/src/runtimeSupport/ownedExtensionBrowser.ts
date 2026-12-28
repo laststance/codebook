@@ -1,11 +1,13 @@
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { isDeepStrictEqual } from 'node:util'
+
+import { z } from 'zod'
 
 import type {
   ExtensionPhaseReporter,
+  ExtensionSeedCall,
   ExtensionStorageSessionLease,
   FlatCdpConnection,
   OwnedExtensionBrowser,
@@ -20,9 +22,14 @@ import {
   EXTENSION_HOST_PAGE_CLOSE_BOUND_MS,
   EXTENSION_OPEN_BOUND_MS,
   EXTENSION_POLL_COMMAND_MIN_TIMEOUT_MS,
-  EXTENSION_POPUP_WORKER_SETTLE_MS,
+  EXTENSION_SEED_BOUND_MS,
+  EXTENSION_SEED_REFUSAL_LIMIT_CHARS,
   EXTENSION_STOP_COMMAND_TIMEOUT_MS,
+  EXTENSION_STOP_WORKERS_BESIDE_PAGE_MS,
   EXTENSION_STOP_WORKERS_BOUND_MS,
+  EXTENSION_WAKE_BOUND_MS,
+  EXTENSION_WORKER_IDLE_BOUND_MS,
+  EXTENSION_WORKER_IDLE_QUIET_MS,
   EXTENSION_WORKER_INSTALL_BOUND_MS,
   EXTENSION_WORKER_START_RESEND_MS,
   EXTENSION_WORKER_QUIET_MS,
@@ -34,6 +41,7 @@ import {
 import type { CdpSessionId } from '../domainTypes'
 import { StudyError } from '../errors'
 import type { StorageOwnerIdentity } from '../utils/readRecordedOwner'
+import { redactSecretText } from '../utils/redactSecretText'
 import { removeWithoutFollowing } from '../utils/removeWithoutFollowing'
 import { retryWhileBusy } from '../utils/retryWhileBusy'
 import { withoutFragment } from '../utils/withoutFragment'
@@ -54,13 +62,13 @@ import {
 import { createPhaseReporter } from './utils/createPhaseReporter'
 import { describeWorkerInstallTimeout } from './utils/describeWorkerInstallTimeout'
 import { maskLaunchDetail } from './utils/maskLaunchDetail'
-import { ownedBrowserBookmarks } from './utils/ownedBrowserBookmarks'
 import { writeOwnedBrowserMarker } from './utils/ownedBrowserMarker'
 import { ownedChromeArguments } from './utils/ownedChromeArguments'
 import { PollBudget } from './utils/pollBudget'
 import { readChromeExecutableVersion } from './utils/readChromeExecutableVersion'
 import { readDevToolsActivePort } from './utils/readDevToolsActivePort'
 import { removeAbandonedProfiles } from './utils/removeAbandonedProfiles'
+import { runSeedCalls, type SeedCallsAnswer } from './utils/runSeedCalls'
 import {
   REAL_PROCESS_STOPPER,
   stopListedProcesses,
@@ -107,9 +115,9 @@ export interface OwnedBrowserLaunchOptions {
   /** The directory that holds the profile folder ({@link managedProfileRoot}); a test names its own. */
   profileRoot: string
   owner: StorageOwnerIdentity
-  /** Set once a stop, the deadline or a debug-session end was accepted: no further step starts (CR14). */
+  /** Set once a stop, the deadline or a debug-session end was accepted: no further step starts. */
   signal?: AbortSignal
-  /** Told when `launching`, `installing` and `opening` start, with the monotonic milliseconds since the launch began; a throwing callback is ignored (CR15). */
+  /** Told when `launching`, `installing` and `opening` start, with the monotonic milliseconds since the launch began; a throwing callback is ignored. */
   onPhase?: ExtensionPhaseReporter
 }
 
@@ -122,7 +130,7 @@ export interface OwnedBrowserLaunchOptions {
 export const REAL_OWNED_BROWSER_DEPENDENCIES: OwnedBrowserDependencies = {
   readExecutableVersion: readChromeExecutableVersion,
   spawnBrowser: (executable, args) => {
-    // On POSIX the browser leads its own process group, so one signal ends its helpers too (B8); Windows ends the tree with `taskkill /T`.
+    // On POSIX the browser leads its own process group, so one signal ends its helpers too; Windows ends the tree with `taskkill /T`.
     const child = spawn(executable, args, {
       stdio: 'ignore',
       windowsHide: true,
@@ -139,7 +147,7 @@ export const REAL_OWNED_BROWSER_DEPENDENCIES: OwnedBrowserDependencies = {
 }
 
 /**
- * Lists the command-line switches of the owned browser (task 0, TZ1): a random debugging port, headless, no first-run pages, the owned profile and a blank page.
+ * Lists the command-line switches of the owned browser: a random debugging port, headless, no first-run pages, the owned profile and a blank page.
  * Never `--enable-unsafe-extension-debugging`, `--load-extension` or `--disable-extensions-except`.
  * @param profile - The owned profile folder.
  * @returns The arguments after the executable.
@@ -160,7 +168,7 @@ function rootWithoutPrivatePart(root: string): string {
   return `…/${basename(dirname(root))}/${basename(root)}`
 }
 
-/** Fails with the stop sentence when the signal says a stop was accepted; called before each step (CR14). */
+/** Fails with the stop sentence when the signal says a stop was accepted; called before each step. */
 function assertNotStopped(signal: AbortSignal | undefined): void {
   if (signal?.aborted)
     throw new StudyError(
@@ -170,10 +178,10 @@ function assertNotStopped(signal: AbortSignal | undefined): void {
 }
 
 /**
- * Makes the owned profile folder with its markers and the seeded Bookmarks file (ER12, ER18).
+ * Makes the owned profile folder with its markers.
  * @param options - The launch options.
  * @returns The folder's real path.
- * @throws {@link StudyError} `RUNTIME_FAILED` when anything could not be written; the folder is removed first (CR12).
+ * @throws {@link StudyError} `RUNTIME_FAILED` when anything could not be written; the folder is removed first.
  */
 async function prepareProfile(
   options: OwnedBrowserLaunchOptions,
@@ -183,11 +191,6 @@ async function prepareProfile(
     made = await mkdtemp(join(options.profileRoot, MANAGED_PROFILE_PREFIX))
     const profile = await realpath(made)
     made = profile
-    await mkdir(join(profile, 'Default'))
-    await writeFile(
-      join(profile, 'Default', 'Bookmarks'),
-      ownedBrowserBookmarks(options.run.seed.bookmarks),
-    )
     await writeOwnedProfileMarkers(
       profile,
       options.owner,
@@ -238,7 +241,7 @@ async function waitForEndpoint(
   throw new StudyError('RUNTIME_FAILED', 'Chrome did not become ready in time.')
 }
 
-/** Sends an `Extensions.*` or `ServiceWorker.*` command; a missing method becomes `CHROME_COMMAND_UNAVAILABLE` (CR2). */
+/** Sends an `Extensions.*` or `ServiceWorker.*` command; a missing method becomes `CHROME_COMMAND_UNAVAILABLE`. */
 async function extensionCommand(
   cdp: FlatCdpConnection,
   chromeVersion: string,
@@ -260,7 +263,7 @@ async function extensionCommand(
 }
 
 /**
- * Sends one command inside a poll loop: its time counts against the budget and its own timeout never exceeds what is left of it, nor falls below {@link EXTENSION_POLL_COMMAND_MIN_TIMEOUT_MS} (B6).
+ * Sends one command inside a poll loop: its time counts against the budget and its own timeout never exceeds what is left of it, nor falls below {@link EXTENSION_POLL_COMMAND_MIN_TIMEOUT_MS}.
  * @param cdp - The connection.
  * @param budget - The loop's budget.
  * @param method - The command.
@@ -436,6 +439,8 @@ type Session = {
   cdp: FlatCdpConnection
   chromeVersion: string
   extensionId: string
+  /** Codebook's own blank tab, which carries the control session. */
+  controlTargetId: string
   controlSessionId: CdpSessionId
   /** Whether the extension declares a service worker (`background.service_worker`); a popup-only extension has none to start or wait for. */
   hasWorker: boolean
@@ -503,7 +508,7 @@ type WorkerInstallWaitEnd =
 
 /**
  * Waits until the install of the extension's freshly loaded service worker has settled ({@link hasWorkerInstallSettled}), before the launch's first stop of the worker.
- * Why: Chrome installs the worker a moment after `Extensions.loadUnpacked` answers, and a `ServiceWorker.stopAllWorkers` that lands while the version is `installing` fails the install for good: the version turns `redundant`, Chrome never tries again, and the run has no worker to start (Cycle 0155 task 2). The stop after the wait still comes before the seed (ER19).
+ * Why: Chrome installs the worker a moment after `Extensions.loadUnpacked` answers, and a `ServiceWorker.stopAllWorkers` that lands while the version is `installing` fails the install for good: the version turns `redundant`, Chrome never tries again, and the run has no worker to start. The stop after the wait still comes before the seed.
  * Called by {@link enableWorkerDomainAndAwaitInstall}. An extension without a declared worker does not wait. When `boundMs` passes before the install settled, the wait ends as timed out and the caller ends the launch, since a stop then could land on an install still under way. A connection that ends meanwhile (a crashed Chrome) ends the wait at once, also in the middle of a pause, so the launch's next command fails as `BROWSER_LOST` as fast as it did before the wait existed.
  * @param session - The launch's connection, sleep, abort signal and whether the extension declares a worker.
  * @param statuses - The statuses by version id ({@link watchWorkerVersions}).
@@ -513,7 +518,7 @@ type WorkerInstallWaitEnd =
  * - `'no-worker'`: the extension declares no worker, so nothing was awaited
  * - `'connection-ended'`: the connection to Chrome ended first
  * - `'timed-out'`: `boundMs` passed while Chrome had reported no version, or one that had not settled
- * @throws {@link StudyError} `RUNTIME_FAILED` when the launch's signal says a stop was accepted (CR14).
+ * @throws {@link StudyError} `RUNTIME_FAILED` when the launch's signal says a stop was accepted.
  * @example
  * await waitForWorkerInstall(session, watch.statuses, EXTENSION_WORKER_INSTALL_BOUND_MS) // => 'settled' once the version is activated or redundant, 'connection-ended' at once when the connection ends, else 'timed-out' after 10 s
  */
@@ -590,8 +595,11 @@ async function enableWorkerDomainAndAwaitInstall(
   }
 }
 
+/** The failure of {@link stopExtensionWorkers}: a worker was still listed after the bound, for example because an open page starts it again. */
+class WorkerStillRunning extends StudyError {}
+
 /**
- * Stops every service worker of the extension and waits until none has run for a quiet period (TZ3).
+ * Stops every service worker of the extension and waits until none has run for a quiet period.
  * A worker that runs when the debugger attaches leaves the surface blocked, so the launch ends with this and the debugger attaches only after it. Chrome starts the worker of a freshly installed extension a moment after `loadUnpacked` answers, so one stop can come before the worker exists: the stop is sent again whenever a worker is listed, and the wait ends only after {@link EXTENSION_WORKER_QUIET_MS} without one.
  * @param session - The launch's connection and ids.
  * @param boundMs - The longest wait.
@@ -648,15 +656,130 @@ async function stopExtensionWorkers(
     await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
   }
   const remaining = await workerTargets(session.cdp, session.extensionId)
-  throw new StudyError(
+  throw new WorkerStillRunning(
     'RUNTIME_FAILED',
     'The extension’s service worker did not stop in time.',
     `still listed: ${remaining.map(({ url }) => url).join(', ')}`,
   )
 }
 
-/** Opens `chrome-extension://<id>/manifest.json`, the page on which the storage commands answer (TZ2), and attaches to it. */
-async function openStorageHostPage(
+/** Reads how much of the worker's heap is in use, the one figure that changes with every step its code takes; `undefined` when Chrome gives none. */
+async function readWorkerHeap(
+  session: Session,
+  workerSessionId: CdpSessionId,
+  budget: PollBudget,
+): Promise<unknown> {
+  const answer = await requestWithin(
+    session.cdp,
+    budget,
+    'Runtime.getHeapUsage',
+    {},
+    workerSessionId,
+  )
+  return answer.usedSize
+}
+
+/**
+ * Counts the network requests of one target that were sent and not yet answered.
+ * @returns How many are open now, and the function that removes the listeners.
+ */
+function watchOpenRequests(
+  cdp: FlatCdpConnection,
+  targetSessionId: CdpSessionId,
+): { openCount: () => number; stopWatching: () => void } {
+  const open = new Set<unknown>()
+  const listen = (method: string, note: (id: unknown) => void): (() => void) =>
+    cdp.on(method, (params, sessionId) => {
+      if (sessionId === targetSessionId) note(params.requestId)
+    })
+  const stops = [
+    listen('Network.requestWillBeSent', (id) => open.add(id)),
+    listen('Network.loadingFinished', (id) => open.delete(id)),
+    listen('Network.loadingFailed', (id) => open.delete(id)),
+  ]
+  return {
+    openCount: () => open.size,
+    stopWatching: (): void => stops.forEach((stop) => stop()),
+  }
+}
+
+/** Looks at an attached worker until its heap stood still with no request open for {@link EXTENSION_WORKER_IDLE_QUIET_MS}, or the budget is spent; every change starts the quiet period anew. */
+async function watchUntilIdle(
+  session: Session,
+  workerSessionId: CdpSessionId,
+  budget: PollBudget,
+): Promise<void> {
+  const requests = watchOpenRequests(session.cdp, workerSessionId)
+  try {
+    await requestWithin(
+      session.cdp,
+      budget,
+      'Network.enable',
+      {},
+      workerSessionId,
+    )
+    let heap = await readWorkerHeap(session, workerSessionId, budget)
+    let quietMs = 0
+    // Pause, then look again.
+    while (quietMs < EXTENSION_WORKER_IDLE_QUIET_MS && !budget.isSpent()) {
+      assertNotStopped(session.signal)
+      await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
+      const now = await readWorkerHeap(session, workerSessionId, budget)
+      const isQuiet = now === heap && requests.openCount() === 0
+      quietMs = isQuiet ? quietMs + EXTENSION_BROWSER_POLL_MS : 0
+      heap = now
+    }
+  } finally {
+    requests.stopWatching()
+  }
+}
+
+/**
+ * Waits until the extension's running service worker is idle: its heap has not changed and none of its requests has been open for {@link EXTENSION_WORKER_IDLE_QUIET_MS}, or {@link EXTENSION_WORKER_IDLE_BOUND_MS} has passed.
+ * Why: a worker applies the extension's own state in steps of unknown length (its install handler writes defaults, its start sets the action's popup), Chrome tells nobody when they are done, and a stop or a popup in between meets half of it. Chrome runs an install handler once, so defaults cut off there never come.
+ * Called by {@link launchOwnedExtensionBrowser} after the install and after the seed, and by {@link openPopup} before the action. A worker that is not running, or ends meanwhile, is idle. The session is detached at the end, so the debugger meets the worker alone.
+ * @param session - The launch's connection, ids, sleep and abort signal.
+ * @throws {@link StudyError} `RUNTIME_FAILED` when the launch's signal says a stop was accepted.
+ * @example await waitForIdleWorker(session) // resolves about 500 ms after the worker's last step
+ */
+async function waitForIdleWorker(session: Session): Promise<void> {
+  const { cdp } = session
+  const budget = new PollBudget(EXTENSION_WORKER_IDLE_BOUND_MS)
+  const [worker] = session.hasWorker
+    ? await workerTargets(cdp, session.extensionId, budget)
+    : []
+  if (worker === undefined) return
+  let workerSessionId: string | undefined
+  try {
+    workerSessionId = readCdpString(
+      await requestWithin(cdp, budget, 'Target.attachToTarget', {
+        targetId: worker.targetId,
+        flatten: true,
+      }),
+      'sessionId',
+    )
+    await watchUntilIdle(session, workerSessionId, budget)
+  } catch (error) {
+    if (error instanceof StudyError || isConnectionLost(error)) throw error
+    // The worker ended while it was watched: nothing of it runs any more.
+  } finally {
+    if (workerSessionId !== undefined)
+      await cdp
+        .request('Target.detachFromTarget', { sessionId: workerSessionId })
+        .catch(() => undefined)
+  }
+}
+
+/** Reads the value of a `Runtime.evaluate` answer; `undefined` when it holds none. */
+function evaluatedValue(evaluated: Record<string, unknown>): unknown {
+  const { result } = evaluated
+  return typeof result === 'object' && result !== null && 'value' in result
+    ? result.value
+    : undefined
+}
+
+/** Opens `chrome-extension://<id>/manifest.json`, a page of the extension's own that runs none of its code, and attaches to it. */
+async function openExtensionHostPage(
   session: Session,
 ): Promise<{ targetId: string; sessionId: CdpSessionId }> {
   const created = await session.cdp.request('Target.createTarget', {
@@ -671,58 +794,137 @@ async function openStorageHostPage(
 }
 
 /**
- * Seeds the extension's local storage and reads it back (ER19: stop, seed, read-back).
- * @param session - The launch's connection and ids.
- * @param storage - The seeded keys and values; nothing is done for an empty seed.
- * @throws {@link StudyError} `SEED_NOT_APPLIED` naming the first key whose stored value differs.
+ * Waits until the host page is the extension's own document. Chrome answers `Target.createTarget` while the tab still holds its first empty document, which has none of the extension's `chrome.*` functions.
+ * @throws {@link StudyError} `SEED_NOT_APPLIED` when it does not open within the open bound.
  */
-async function seedStorage(
+async function waitForHostPage(
   session: Session,
-  storage: Readonly<Record<string, unknown>>,
+  hostSessionId: CdpSessionId,
 ): Promise<void> {
-  const keys = Object.keys(storage)
-  if (keys.length === 0) return
-  const host = await openStorageHostPage(session)
-  try {
-    await extensionCommand(
+  const budget = new PollBudget(EXTENSION_OPEN_BOUND_MS)
+  // Look at the address, pause; the last look comes after the last pause.
+  for (;;) {
+    assertNotStopped(session.signal)
+    const evaluated = await requestWithin(
       session.cdp,
-      session.chromeVersion,
-      'Extensions.setStorageItems',
-      { id: session.extensionId, storageArea: 'local', values: storage },
-      host.sessionId,
-    )
-    const stored = await extensionCommand(
-      session.cdp,
-      session.chromeVersion,
-      'Extensions.getStorageItems',
-      { id: session.extensionId, storageArea: 'local', keys },
-      host.sessionId,
-    )
-    const data = stored.data
-    const readBack =
-      typeof data === 'object' && data !== null ? data : Object.create(null)
-    // Chrome answers object keys sorted, so the comparison ignores key order.
-    const differing = keys.find(
-      (key) => !isDeepStrictEqual(Reflect.get(readBack, key), storage[key]),
-    )
-    if (differing !== undefined)
+      budget,
+      'Runtime.evaluate',
+      { expression: 'location.protocol', returnByValue: true },
+      hostSessionId,
+    ).catch((error: unknown) => {
+      // The document the look ran in was replaced meanwhile: the next look meets the new one.
+      if (error instanceof FlatCdpCommandError && !isConnectionLost(error))
+        return {}
+      throw error
+    })
+    if (evaluatedValue(evaluated) === 'chrome-extension:') return
+    if (budget.isSpent())
       throw new StudyError(
         'SEED_NOT_APPLIED',
-        `The seeded storage was not applied: ${differing}.`,
+        `The extension's own page, which takes the seed, did not open within ${EXTENSION_OPEN_BOUND_MS / 1_000} s.`,
       )
-  } finally {
-    await closeStorageHostPage(session, host.targetId)
+    await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
   }
 }
 
+/** What the page may answer to {@link runSeedCalls}; an answer of another shape counts as a page that never finished. */
+const seedCallsAnswerSchema: z.ZodType<SeedCallsAnswer> = z.union([
+  z.object({ done: z.literal(true) }),
+  z.object({
+    done: z.literal(false),
+    index: z.number(),
+    reason: z.string().optional(),
+  }),
+])
+
+/** Words the refusal of a seed: the declared field and the call that failed, or the bound when the calls did not end in time. */
+function seedNotApplied(
+  calls: readonly ExtensionSeedCall[],
+  answer: Extract<SeedCallsAnswer, { done: false }> | undefined,
+): StudyError {
+  const call = answer === undefined ? undefined : calls[answer.index]
+  if (answer === undefined || call === undefined)
+    return new StudyError(
+      'SEED_NOT_APPLIED',
+      `The seed calls did not end within ${EXTENSION_SEED_BOUND_MS / 1_000} s.`,
+    )
+  const named = `${call.from} (${call.method})`
+  if (answer.reason === undefined)
+    return new StudyError(
+      'SEED_NOT_APPLIED',
+      `The seed was not applied: ${named} is not there in the extension's page. The manifest's permissions do not include its API, or this Chrome has no such function.`,
+    )
+  return new StudyError(
+    'SEED_NOT_APPLIED',
+    `The seed was not applied: Chrome refused ${named}: ${redactSecretText(answer.reason).slice(0, EXTENSION_SEED_REFUSAL_LIMIT_CHARS)}`,
+  )
+}
+
 /**
- * Closes the storage host page and waits until Chrome no longer lists it, so the popup the launch opens next is not opened while the page is still closing.
+ * Makes the seed's `chrome.*` calls in the extension's own page, one after another, so the extension finds the declared state when its surface opens.
+ * Why: the page has exactly the APIs the manifest permits, so any state the extension could have made itself can be declared, and nothing else.
+ * Called by {@link launchOwnedExtensionBrowser} while the worker is stopped. A call that wakes the worker (its own listener for a new tab or bookmark) lets it run to idle, and the worker is stopped again, so its next start reads the whole seed.
+ * @param session - The launch's connection and ids.
+ * @param calls - The calls in order ({@link extensionSeedCalls}); nothing is done for an empty seed.
+ * @throws {@link StudyError} `SEED_NOT_APPLIED` naming the call Chrome refused or does not have.
+ * @example await seedExtension(session, [{ method: 'chrome.storage.local.set', arguments: [{ theme: 'dark' }], from: 'seed.storage' }])
+ */
+async function seedExtension(
+  session: Session,
+  calls: readonly ExtensionSeedCall[],
+): Promise<void> {
+  if (calls.length === 0) return
+  const host = await openExtensionHostPage(session)
+  // The calls travel as text the page parses, so a key such as `__proto__` stays a key.
+  const declared = JSON.stringify(
+    JSON.stringify(
+      calls.map((call) => ({
+        method: call.method,
+        arguments: call.arguments,
+      })),
+    ),
+  )
+  try {
+    await waitForHostPage(session, host.sessionId)
+    const evaluated = await session.cdp
+      .request(
+        'Runtime.evaluate',
+        {
+          expression: `(${runSeedCalls.toString()})(JSON.parse(${declared}))`,
+          awaitPromise: true,
+          returnByValue: true,
+        },
+        host.sessionId,
+        EXTENSION_SEED_BOUND_MS,
+      )
+      .catch((error: unknown) => {
+        if (
+          error instanceof FlatCdpCommandError &&
+          error.detail === 'timed out'
+        )
+          return {}
+        throw error
+      })
+    const answer = seedCallsAnswerSchema.safeParse(
+      evaluatedValue(evaluated),
+    ).data
+    if (answer?.done !== true) throw seedNotApplied(calls, answer)
+  } finally {
+    await closeExtensionHostPage(session, host.targetId)
+  }
+  if (!session.hasWorker) return
+  await waitForIdleWorker(session)
+  await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)
+}
+
+/**
+ * Closes the extension's host page and waits until Chrome no longer lists it, so the popup the launch opens next is not opened while the page is still closing.
  * Chrome 157 dismisses a popup that opens during that close (the popup vanished about 100 ms after it appeared), so {@link openPopup} must start only after the page is gone. A close or a look that fails ends the wait: the bound and the later steps judge the launch, not this cleanup.
  * @param session - The launch's connection and ids.
- * @param targetId - The host page opened by {@link openStorageHostPage}.
- * @example await closeStorageHostPage(session, 'T7') // => resolves once Target.getTargets no longer lists T7, or after 3 s
+ * @param targetId - The host page opened by {@link openExtensionHostPage}.
+ * @example await closeExtensionHostPage(session, 'T7') // => resolves once Target.getTargets no longer lists T7, or after 3 s
  */
-async function closeStorageHostPage(
+async function closeExtensionHostPage(
   session: Session,
   targetId: string,
 ): Promise<void> {
@@ -751,51 +953,77 @@ async function closeStorageHostPage(
   }
 }
 
-/** Opens the popup through the toolbar action on the initial tab (TZ4) and waits for its page target. */
+/** Whether Chrome refused the action because the tab it was given shows in no window: a hidden page of Chrome's own lists as `about:blank` for a moment while it starts. */
+function isWindowlessTab(error: unknown): boolean {
+  return (
+    error instanceof FlatCdpCommandError &&
+    error.detail.includes('not attached to a browser window')
+  )
+}
+
+/**
+ * Triggers the extension's toolbar action on a blank tab, which opens its popup.
+ * @throws {@link StudyError} `POPUP_NOT_OPENED` when no blank tab takes the action within the open bound.
+ */
+async function triggerAction(session: Session): Promise<void> {
+  const budget = new PollBudget(EXTENSION_OPEN_BOUND_MS)
+  // Try every blank tab; the list is read again after a pause, the last time when the bound has passed.
+  for (;;) {
+    const tabs = readCdpTargets(
+      await requestWithin(session.cdp, budget, 'Target.getTargets', {
+        filter: [{ type: 'tab' }],
+      }),
+    ).filter((tab) => tab.url === 'about:blank')
+    for (const tab of tabs) {
+      const isTriggered = await extensionCommand(
+        session.cdp,
+        session.chromeVersion,
+        'Extensions.triggerAction',
+        { id: session.extensionId, targetId: tab.targetId },
+      ).then(
+        () => true,
+        (error: unknown) => {
+          if (isWindowlessTab(error)) return false
+          throw error
+        },
+      )
+      if (isTriggered) return
+    }
+    if (budget.isSpent()) break
+    await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
+  }
+  throw new StudyError('POPUP_NOT_OPENED', popupNotOpenedSentence())
+}
+
+/** Opens the popup through the toolbar action and waits for its page target. */
 async function openPopup(
   session: Session,
   surfaceUrl: string,
 ): Promise<string> {
-  // A popup-only extension has no worker: starting one would fail the command, so the action is triggered directly.
-  if (session.hasWorker) {
-    await extensionCommand(
-      session.cdp,
-      session.chromeVersion,
-      'ServiceWorker.startWorker',
-      { scopeURL: `chrome-extension://${session.extensionId}/` },
-      session.controlSessionId,
-    )
-    // The worker applies the extension's own state first (task 0).
-    await session.dependencies.sleep(EXTENSION_POPUP_WORKER_SETTLE_MS)
-  }
+  // The worker applies the extension's own state first: the popup may read it, or be set by it. A popup-only extension has none to wait for.
+  const now = session.dependencies.now ?? (() => performance.now())
+  await startWorkerUntil(
+    session,
+    now() + EXTENSION_WAKE_BOUND_MS,
+    session.signal,
+  )
+  await waitForIdleWorker(session)
   // A page the extension opened at the popup's url before the action (an install handler's tab) is no popup.
   const pagesBeforeAction = new Set(
     (await pagesAtUrl(session.cdp, surfaceUrl)).map((page) => page.targetId),
   )
-  const tabs = readCdpTargets(
-    await session.cdp.request('Target.getTargets', {
-      filter: [{ type: 'tab' }],
-    }),
-  )
-  const initialTab = tabs.find((tab) => tab.url === 'about:blank')
-  if (!initialTab)
-    throw new StudyError('POPUP_NOT_OPENED', popupNotOpenedSentence())
-  await extensionCommand(
-    session.cdp,
-    session.chromeVersion,
-    'Extensions.triggerAction',
-    { id: session.extensionId, targetId: initialTab.targetId },
-  )
+  await triggerAction(session)
   const budget = new PollBudget(EXTENSION_OPEN_BOUND_MS)
   // Poll for the popup page up to the open bound; the last look comes after the last pause.
   for (;;) {
     assertNotStopped(session.signal)
+    // A popup whose router writes a route behind `#` while it loads is still that popup.
     const popup = readCdpTargets(
       await requestWithin(session.cdp, budget, 'Target.getTargets', {}),
     ).find(
       (target) =>
         target.type === 'page' &&
-        target.url === surfaceUrl &&
+        withoutFragment(target.url) === withoutFragment(surfaceUrl) &&
         !pagesBeforeAction.has(target.targetId),
     )
     if (popup) return popup.targetId
@@ -810,7 +1038,7 @@ async function openPopup(
  * @param cdp - The browser connection.
  * @param url - The surface url.
  * @returns The page targets at that url, in Chrome's order.
- * @example await pagesAtUrl(cdp, 'chrome-extension://abc/fullpage.html') // => [{ targetId: 'T1', type: 'page', url: 'chrome-extension://abc/fullpage.html' }]
+ * @example await pagesAtUrl(cdp, 'chrome-extension://abc/page.html') // => [{ targetId: 'T1', type: 'page', url: 'chrome-extension://abc/page.html' }]
  */
 async function pagesAtUrl(
   cdp: FlatCdpConnection,
@@ -829,29 +1057,58 @@ async function pagesAtUrl(
 /**
  * Closes the pages at the surface url other than the surface the launch opened, so the debugger's surface tie finds one page there; called by the launch right after it opens the surface and before it stops the workers for the attach.
  * An extension can open its own copy of the surface page, as an install handler opens a welcome or full page tab in each fresh test profile; that copy loaded before the seed, so the run keeps its own surface and the run lists the close as an intervention.
- * @param cdp - The browser connection.
+ * A copy that stands in Codebook's own tab goes away by {@link clearControlPage}: closing that tab would end the control session.
+ * @param session - The launch's connection and its own tab.
  * @param surfaceUrl - The surface url.
  * @param surfaceTargetId - The surface the launch opened, which stays.
- * @returns How many pages Chrome closed; a close that failed (the copy closed by itself meanwhile) is not counted.
- * @example await closeDuplicateSurfacePages(cdp, 'chrome-extension://abc/fullpage.html', 'T2') // => 1 after the extension's own tab T1 closed
+ * @returns How many copies went away; a close that failed (the copy closed by itself meanwhile) is not counted.
+ * @example await closeDuplicateSurfacePages(session, 'chrome-extension://abc/page.html', 'T2') // => 1 after the extension's own tab T1 closed
  */
 async function closeDuplicateSurfacePages(
-  cdp: FlatCdpConnection,
+  session: Session,
   surfaceUrl: string,
   surfaceTargetId: string,
 ): Promise<number> {
-  const duplicates = (await pagesAtUrl(cdp, surfaceUrl)).filter(
+  const duplicates = (await pagesAtUrl(session.cdp, surfaceUrl)).filter(
     (page) => page.targetId !== surfaceTargetId,
   )
   let closed = 0
   // A copy that closed by itself meanwhile, or that Chrome refuses to close, ends nothing here: the debugger's surface tie still refuses a second page it finds.
   for (const page of duplicates) {
-    const answer = await cdp
-      .request('Target.closeTarget', { targetId: page.targetId })
-      .catch(() => undefined)
+    const answer = await (
+      page.targetId === session.controlTargetId
+        ? clearControlPage(session)
+        : session.cdp.request('Target.closeTarget', { targetId: page.targetId })
+    ).catch(() => undefined)
     if (answer !== undefined && answer.success !== false) closed += 1
   }
   return closed
+}
+
+/** Whether Codebook's own tab still shows no page: a popup's action needs a blank tab. */
+async function isControlPageBlank(session: Session): Promise<boolean> {
+  const targets = readCdpTargets(
+    await session.cdp.request('Target.getTargets', {}),
+  )
+  return targets.some(
+    ({ targetId, url }) =>
+      targetId === session.controlTargetId && url === 'about:blank',
+  )
+}
+
+/**
+ * Makes Codebook's own tab blank again.
+ * Why: an extension that opens a page of its own when it is installed gets the blank tab Chrome finds, and that is the tab of the control session, which starts and stops the workers. Called by {@link closeDuplicateSurfacePages} for a copy in that tab, and by {@link openRunSurfaceTargets} before a popup, whose action needs a blank tab.
+ * @param session - The launch's connection and its own tab.
+ * @returns Chrome's answer.
+ * @example await clearControlPage(session) // the extension's settings page is gone, and the control session still answers
+ */
+function clearControlPage(session: Session): Promise<Record<string, unknown>> {
+  return session.cdp.request(
+    'Page.navigate',
+    { url: 'about:blank' },
+    session.controlSessionId,
+  )
 }
 
 /** The fixed sentence of `POPUP_NOT_OPENED`. */
@@ -859,7 +1116,7 @@ function popupNotOpenedSentence(): string {
   return "The extension's action opened no popup with the seeded state."
 }
 
-/** Installs the unpacked extension and checks the id Chrome answers (SR28, ER4). */
+/** Installs the unpacked extension and checks the id Chrome answers. */
 async function installExtension(
   cdp: FlatCdpConnection,
   chromeVersion: string,
@@ -900,7 +1157,7 @@ async function attachControlSession(
   cdp: FlatCdpConnection,
   dependencies: OwnedBrowserDependencies,
   signal: AbortSignal | undefined,
-): Promise<string> {
+): Promise<{ targetId: string; sessionId: CdpSessionId }> {
   const budget = new PollBudget(EXTENSION_BROWSER_START_BOUND_MS)
   // The initial page may need a moment to appear after the endpoint is published; the last look comes after the last pause.
   for (;;) {
@@ -918,7 +1175,10 @@ async function attachControlSession(
           flatten: true,
         },
       )
-      return readCdpString(attached, 'sessionId')
+      return {
+        targetId: page.targetId,
+        sessionId: readCdpString(attached, 'sessionId'),
+      }
     }
     if (budget.isSpent()) break
     await budget.pause(dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
@@ -967,7 +1227,7 @@ function waitWithinDeadline<T>(
 }
 
 /**
- * Creates a bounded extension-origin CDP session lease for TZ2 storage reads: reuses the persistent worker helper target when open (invalidating if it closes or detaches), or opens and closes a temporary `chrome-extension://<id>/manifest.json` target by its own target id within one overall deadline.
+ * Creates a bounded extension-origin CDP session lease for storage reads: reuses the persistent worker helper target when open (invalidating if it closes or detaches), or opens and closes a temporary `chrome-extension://<id>/manifest.json` target by its own target id within one overall deadline.
  */
 function createExtensionStorageLeaseFactory(
   cdp: FlatCdpConnection,
@@ -1201,7 +1461,7 @@ async function readChromeVersion(cdp: FlatCdpConnection): Promise<string> {
 }
 
 /**
- * Ends the owned browser and removes its profile; never throws (ER18).
+ * Ends the owned browser and removes its profile; never throws.
  * @param started - What the launch had started so far.
  * @returns What could not be confirmed.
  */
@@ -1217,7 +1477,7 @@ async function closeOwnedBrowser(
   let exitConfirmed = true
   const pid = started.browser?.pid
   if (pid !== undefined && !started.browser?.hasExited())
-    // The browser leads its own group on POSIX (B8), so its helpers end with it.
+    // The browser leads its own group on POSIX, so its helpers end with it.
     exitConfirmed = await stopListedProcesses([pid], dependencies.stopper, {
       groupLeaders: [pid],
     })
@@ -1241,7 +1501,7 @@ async function closeOwnedBrowser(
 }
 
 /**
- * Gives any failure of the launch the {@link StudyError} contract (B4): a {@link StudyError} passes unchanged; a lost connection or a browser that ended is `BROWSER_LOST`; anything else is `RUNTIME_FAILED`.
+ * Gives any failure of the launch the {@link StudyError} contract: a {@link StudyError} passes unchanged; a lost connection or a browser that ended is `BROWSER_LOST`; anything else is `RUNTIME_FAILED`.
  * Called by {@link launchOwnedExtensionBrowser}'s outer catch, after the browser was closed. The raw CDP detail stays as the cause, with secrets masked and the extension root, the profile folder and the home directory hidden.
  * @param error - What the launch threw.
  * @param browserHadExited - Whether the browser process had ended before the close.
@@ -1317,7 +1577,7 @@ async function recordBrowserPid(
 }
 
 /**
- * Opens the run's surface target (and background `manifest.json` worker helper when needed) and ensures service workers are stopped before host-page injection (TZ3) so `content-script` startup messages are not killed mid-flight and the host page stays foreground-visible for screencast frames.
+ * Opens the run's surface target (and background `manifest.json` worker helper when needed) and ensures service workers are stopped before host-page injection so `content-script` startup messages are not killed mid-flight and the host page stays foreground-visible for screencast frames.
  */
 async function openRunSurfaceTargets(
   session: Session,
@@ -1326,6 +1586,7 @@ async function openRunSurfaceTargets(
   surfaceTargetId: string
   workerHostTargetId: string | undefined
   closedDuplicateSurfacePages: number
+  waitingSurfaceUrl?: string
 }> {
   const { cdp, extensionId } = session
   if (run.surface.kind === 'content-script') {
@@ -1341,7 +1602,7 @@ async function openRunSurfaceTargets(
         'targetId',
       )
       closedDuplicateSurfacePages += await closeDuplicateSurfacePages(
-        cdp,
+        session,
         manifestUrl,
         workerHostTargetId,
       )
@@ -1351,11 +1612,17 @@ async function openRunSurfaceTargets(
       'targetId',
     )
     closedDuplicateSurfacePages += await closeDuplicateSurfacePages(
-      cdp,
+      session,
       run.surfaceUrl,
       surfaceTargetId,
     )
     return { surfaceTargetId, workerHostTargetId, closedDuplicateSurfacePages }
+  }
+  let closedDuplicateSurfacePages = 0
+  // A popup opens from a blank tab, and a page the extension opened at its install may stand in the only one.
+  if (run.surface.kind === 'popup' && !(await isControlPageBlank(session))) {
+    await clearControlPage(session)
+    closedDuplicateSurfacePages += 1
   }
   const surfaceTargetId =
     run.surface.kind === 'popup'
@@ -1364,24 +1631,64 @@ async function openRunSurfaceTargets(
           await cdp.request('Target.createTarget', { url: run.surfaceUrl }),
           'targetId',
         )
-  // The run keeps one surface: the page it opened after the seed, not a copy the extension opened itself before it (N62-2).
-  const closedDuplicateSurfacePages = await closeDuplicateSurfacePages(
-    cdp,
+  // The run keeps one surface: the page it opened after the seed, not a copy the extension opened itself before it.
+  closedDuplicateSurfacePages += await closeDuplicateSurfacePages(
+    session,
     run.surfaceUrl,
     surfaceTargetId,
   )
-  // The debugger attaches to a surface whose worker is stopped (TZ3).
-  await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)
+  // The debugger attaches to a surface whose worker is stopped.
+  const waitingSurfaceUrl = await stopWorkersBesideSurface(
+    session,
+    run,
+    surfaceTargetId,
+  )
   return {
     surfaceTargetId,
     workerHostTargetId: undefined,
     closedDuplicateSurfacePages,
+    ...(waitingSurfaceUrl === undefined ? {} : { waitingSurfaceUrl }),
   }
 }
 
 /**
- * Launches the browser a chrome-extension run owns, installs the extension, applies the seed and opens the surface, leaving every worker stopped for the debugger's attach (TZ1–TZ4).
- * Called when a chrome-extension run passes its pre-launch checks, in the phases `launching` to `attaching`; any failure closes what was started and removes the profile before it is thrown (CR12), and a stop accepted through `options.signal` ends the sequence before the next step (CR14).
+ * Stops the workers beside the open surface, and leaves a page that starts its worker again each time.
+ * Why: the debugger can stop in a worker only when the worker starts after it attached, and a page that connects again whenever its connection ends (a side panel, a settings page with a live status) never lets the worker stay stopped. Its tab then goes to the extension's own `manifest.json`, which runs nothing, and the run opens the surface there once the debugger is attached.
+ * @returns The address the tab waits at; `undefined` when the surface stays open.
+ * @throws {@link StudyError} `RUNTIME_FAILED` for a popup, which only the extension's action can open again.
+ */
+async function stopWorkersBesideSurface(
+  session: Session,
+  run: OwnedBrowserLaunchOptions['run'],
+  surfaceTargetId: string,
+): Promise<string | undefined> {
+  try {
+    await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BESIDE_PAGE_MS)
+    return undefined
+  } catch (error) {
+    if (!(error instanceof WorkerStillRunning)) throw error
+    if (run.surface.kind === 'popup')
+      throw new StudyError(
+        'RUNTIME_FAILED',
+        `The extension's popup starts its service worker again as often as it is stopped, so the debugger cannot attach to it. Declare the same page as surface { kind: "page", path: "${run.surface.path}" }.`,
+        error.causeDetail,
+      )
+  }
+  const waitingUrl = `chrome-extension://${session.extensionId}/manifest.json`
+  const attached = await session.cdp.request('Target.attachToTarget', {
+    targetId: surfaceTargetId,
+    flatten: true,
+  })
+  const sessionId = readCdpString(attached, 'sessionId')
+  await session.cdp.request('Page.navigate', { url: waitingUrl }, sessionId)
+  await session.cdp.request('Target.detachFromTarget', { sessionId })
+  await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)
+  return waitingUrl
+}
+
+/**
+ * Launches the browser a chrome-extension run owns, installs the extension, applies the seed and opens the surface, leaving every worker stopped for the debugger's attach.
+ * Called when a chrome-extension run passes its pre-launch checks, in the phases `launching` to `attaching`; any failure closes what was started and removes the profile before it is thrown, and a stop accepted through `options.signal` ends the sequence before the next step.
  * @param options - The resolved run, the Chrome path, the profile root, the owner identity and an optional abort signal.
  * @param dependencies - The process, socket, timer, signals and sweep; the real ones in the product.
  * @returns The {@link OwnedExtensionBrowser} contract.
@@ -1447,7 +1754,7 @@ export async function launchOwnedExtensionBrowser(
     const chromeVersion = await readChromeVersion(cdp)
     // Defence: judge the browser that actually started, not only the executable's `--version`.
     assertSupportedChromeVersion(chromeVersion)
-    const controlSessionId = await attachControlSession(
+    const control = await attachControlSession(
       cdp,
       dependencies,
       options.signal,
@@ -1457,7 +1764,8 @@ export async function launchOwnedExtensionBrowser(
       cdp,
       chromeVersion,
       extensionId,
-      controlSessionId,
+      controlTargetId: control.targetId,
+      controlSessionId: control.sessionId,
       hasWorker: options.run.workerPath !== undefined,
       stoppedWorkersCount: 0,
       dependencies,
@@ -1466,12 +1774,13 @@ export async function launchOwnedExtensionBrowser(
     assertNotStopped(options.signal)
     reportPhase('installing')
     await installExtension(cdp, chromeVersion, options.run, profile)
-    // A stop that lands while Chrome installs the worker fails the install for good, so the first stop waits for it, and a wait that runs out ends the launch before any stop (Cycle 0155 task 2).
+    // A stop that lands while Chrome installs the worker fails the install for good, so the first stop waits for it, and a wait that runs out ends the launch before any stop.
     await enableWorkerDomainAndAwaitInstall(session)
-    // ER19 order: stop the worker, seed, read back.
+    // What the extension does once at its install (defaults it stores) ends before its worker is stopped; the seed then comes after it, with no worker holding an older state.
+    await waitForIdleWorker(session)
     assertNotStopped(options.signal)
     await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)
-    await seedStorage(session, options.run.seed.storage)
+    await seedExtension(session, options.run.seed)
     assertNotStopped(options.signal)
     reportPhase('opening')
     const opened = await openRunSurfaceTargets(session, options.run)
@@ -1485,9 +1794,12 @@ export async function launchOwnedExtensionBrowser(
       cdp,
       surfaceTargetId,
       ...(workerHostTargetId === undefined ? {} : { workerHostTargetId }),
+      ...(opened.waitingSurfaceUrl === undefined
+        ? {}
+        : { waitingSurfaceUrl: opened.waitingSurfaceUrl }),
       closedDuplicateSurfacePages,
       stoppedWorkersCount: session.stoppedWorkersCount,
-      controlSessionId,
+      controlSessionId: control.sessionId,
       profile,
       startWorker: (deadlineAt, signal) =>
         startWorkerUntil(session, deadlineAt, signal),

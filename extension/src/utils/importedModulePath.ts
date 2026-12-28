@@ -3,13 +3,13 @@ const IMPORT_WORDS: ReadonlySet<string> = new Set(
   'import use using from static pub crate self super'.split(' '),
 )
 
-/** A name an import statement brings in: how this source calls it, and the module it comes from. */
-type ImportEntry = { local: string; path: string[] }
+/** A name an import statement brings in: how this source calls it, what its module calls it, and the module it comes from. */
+type ImportEntry = { local: string; original: string; path: string[] }
 
 /** Lists the words of a path. @example wordsOf('crate::limits') // => ['crate', 'limits'] */
 const wordsOf = (path: string): string[] => path.match(/[\w$]+/g) ?? []
 
-/** Reads one name of an import, with `as` when it is renamed, behind the path of its group. Called by {@link importEntriesOf}. @returns `undefined` for blanks. @example entryOf(['limits'], ' MOST as ROWS') // => { local: 'ROWS', path: ['limits'] } */
+/** Reads one name of an import, with `as` when it is renamed, behind the path of its group. Called by {@link importEntriesOf}. @returns `undefined` for blanks. @example entryOf(['limits'], ' MOST as ROWS') // => { local: 'ROWS', original: 'MOST', path: ['limits'] } */
 function entryOf(
   behind: readonly string[],
   piece: string,
@@ -19,10 +19,14 @@ function entryOf(
   const original = words.pop()
   return original === undefined
     ? undefined
-    : { local: wordsOf(alias)[0] ?? original, path: [...behind, ...words] }
+    : {
+        local: wordsOf(alias)[0] ?? original,
+        original,
+        path: [...behind, ...words],
+      }
 }
 
-/** Lists what an import statement brings in, each name of a group with the path the group stands behind. Called by {@link importedModulePath}. @example importEntriesOf('use crate::{a::X, b::X as Y};') // => [{ local: 'X', path: ['use', 'crate', 'a'] }, { local: 'Y', path: ['use', 'crate', 'b'] }] */
+/** Lists what an import statement brings in, each name of a group with the path the group stands behind. Called by {@link importedModulePath} and {@link importedPathsOf}. @example importEntriesOf('use crate::{a::X, b::X as Y};') // => [{ local: 'X', original: 'X', path: ['use', 'crate', 'a'] }, { local: 'Y', original: 'X', path: ['use', 'crate', 'b'] }] */
 function importEntriesOf(statement: string): ImportEntry[] {
   const entries: ImportEntry[] = []
   // Python names the module first: what follows its `import` is a group without a bracket.
@@ -64,4 +68,21 @@ export function importedModulePath(
   return importEntriesOf(statement)
     .find(({ local }) => local === name)
     ?.path.filter((part) => !IMPORT_WORDS.has(part))
+}
+
+/**
+ * Lists what an import statement brings in, each as the parts of its path with its own name last. The path of a module (`import app.limits`) and that of a name in one (`from app.limits import ROWS`) look alike, so whoever asks tries both.
+ * Called by {@link importedModuleSources} for the files a source of another language than JavaScript and Rust uses.
+ * @param statement - The whole statement on one line, without its texts.
+ * @returns The paths in the order of the statement.
+ * @example
+ * importedPathsOf('from app.limits import ROWS, COLUMNS') // => [['app', 'limits', 'ROWS'], ['app', 'limits', 'COLUMNS']]
+ * importedPathsOf('import com.acme.db.Users;')            // => [['com', 'acme', 'db', 'Users']]
+ */
+export function importedPathsOf(statement: string): string[][] {
+  return importEntriesOf(statement)
+    .map(({ original, path }) =>
+      [...path, original].filter((part) => !IMPORT_WORDS.has(part)),
+    )
+    .filter((path) => path.length > 0)
 }

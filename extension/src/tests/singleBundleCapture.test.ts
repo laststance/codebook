@@ -5,20 +5,16 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { readResource } from '../resources'
-import {
-  DEFAULT_SOURCE_MAP_LIMITS,
-  EXPO_WEB_SOURCE_MAP_LIMITS,
-} from '../sourceMapLimits'
 import { SingleBundleCache } from '../utils/readSingleServedBundle'
 import { sealSingleBundleStop } from '../utils/sealSingleBundleStop'
 
 import { pausedViteRun } from './utils/pausedViteRun'
-import { profileWith } from './utils/singleBundleProfileWith'
+import { PLAIN_SINGLE_BUNDLE_PROFILE } from './utils/plainSingleBundleProfile'
 
 const MIB = 1_048_576
-/** The generated JavaScript of the served bundle: above the 8 MiB default and inside the Expo profile's 32 MiB. */
+/** The generated JavaScript of the served bundle, as a large application's one development bundle has it. */
 const BUNDLE_PADDING_BYTES = 9 * MIB
-/** The served map's names: above the 16 MiB default and inside the Expo profile's 64 MiB. */
+/** The served map's names: larger than the journal's own share of the evidence queue (16 MiB), so the map's save needs the room of its own. */
 const MAP_PADDING_BYTES = 17 * MIB
 
 /** Serves an entry page, a 9 MiB bundle and a 17 MiB map whose one source is the file `stop()` names. */
@@ -59,8 +55,8 @@ async function serveLargeBundle(context: TestContext) {
   return { stop, origin: `http://127.0.0.1:${port}` }
 }
 
-// Value: protects=a stop sealed from a 9 MiB bundle and a 17 MiB map, above today's limits and inside the Expo profile's, pauses, verifies and has its JavaScript and map read back whole as evidence; fails_when=any reader on the stop's path (the seal, bundleSchema, the verifier, the source resource) keeps today's limits, so the run fails or the evidence read is refused; why_new=Cycle 0089 E-12 (limits reach every reader); seam=the controlled runtime with the real single-bundle seal over a loopback server; no_claim=a real Metro bundle or js-debug's binding
-test('a stop sealed from a bundle and map above the default limits pauses and serves its JavaScript and map as evidence under the Expo limits', async (context) => {
+// Value: protects=a stop sealed from a 9 MiB bundle and a 17 MiB map pauses, verifies and has its JavaScript and map read back whole as evidence; fails_when=any reader on the stop's path (the seal, the bundle schema, the verifier, the evidence queue, the source resource) keeps a smaller limit, so the run fails or the evidence read is refused; seam=the controlled runtime with the real single-bundle seal over a loopback server; no_claim=a real build tool's bundle or js-debug's binding
+test('a stop sealed from a 9 MiB bundle and a 17 MiB map pauses and serves both as evidence', async (context) => {
   // Arrange
   const server = await serveLargeBundle(context)
   const cache = new SingleBundleCache('/')
@@ -88,7 +84,7 @@ test('a stop sealed from a bundle and map above the default limits pauses and se
             signal: request.signal,
             cache,
           },
-          profileWith(EXPO_WEB_SOURCE_MAP_LIMITS),
+          PLAIN_SINGLE_BUNDLE_PROFILE,
         )
       },
     },
@@ -104,8 +100,4 @@ test('a stop sealed from a bundle and map above the default limits pauses and se
   assert.ok('text' in javascript && 'text' in map)
   assert.equal(javascript.text.length > BUNDLE_PADDING_BYTES, true)
   assert.equal(map.text.length > MAP_PADDING_BYTES, true)
-  assert.equal(
-    DEFAULT_SOURCE_MAP_LIMITS.bundleBytes < BUNDLE_PADDING_BYTES,
-    true,
-  )
 })

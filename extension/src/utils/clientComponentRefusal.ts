@@ -9,8 +9,8 @@ import type { RepositoryConfiguration } from '../repositoryConfigSchemas'
  * @param extraDetails - Fields added to `details` by a caller whose refusal runs after Codebook's readiness request (the App Router library seal passes `router: "app"` and `sideEffects: "unknown"`); omitted by callers that refuse before any request, so their output is unchanged.
  * @returns A `NEXT_STOP_NOT_SEALED` error with `details.reason: 'client-component'` and `details.stop` (`path:line`), plus `extraDetails`; its message holds the primary, detail and recovery sentences.
  * @example
- * throw clientComponentRefusal({ path: 'app/ui/search.tsx', line: 7 })
- * // details: { reason: 'client-component', stop: 'app/ui/search.tsx:7' }
+ * throw clientComponentRefusal({ path: 'app/components/search.tsx', line: 7 })
+ * // details: { reason: 'client-component', stop: 'app/components/search.tsx:7' }
  */
 export function clientComponentRefusal(
   selected: Pick<RepositoryConfiguration['source'], 'path' | 'line'>,

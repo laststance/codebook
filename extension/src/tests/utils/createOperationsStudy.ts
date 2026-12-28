@@ -36,11 +36,11 @@ export function createOperationsStudy(
     source: crossRuntime.configuration.source,
     participant: 'browser',
     afterOperation: 2,
-    entryPath: '/dashboard/invoices/create',
+    entryPath: '/reception/bookings/create',
     before: [{ kind: 'visible', selector: 'form' }],
     after: [{ kind: 'visible', selector: 'table' }],
     operations: [
-      { kind: 'choose', title: 'Customer', selector: '#customer', value: 'c1' },
+      { kind: 'choose', title: 'Attendee', selector: '#attendee', value: 'c1' },
       { kind: 'text', title: 'Amount', selector: '#amount', text: '120' },
       hasPress
         ? {
@@ -50,7 +50,7 @@ export function createOperationsStudy(
             after: [{ kind: 'visible', selector: '#palette' }],
           }
         : { kind: 'click', title: 'Pending', selector: '#pending' },
-      { kind: 'click', title: 'Create Invoice', selector: '#create' },
+      { kind: 'click', title: 'Create Booking', selector: '#create' },
     ],
     inspections: crossRuntime.configuration.inspections,
     ...(hasReverseProxy
@@ -72,7 +72,7 @@ export function createOperationsStudy(
     {
       index: 1,
       kind: 'choose',
-      title: 'Customer',
+      title: 'Attendee',
       atMs: sentAt(0),
       state: 'done',
       ack: 'yes',
@@ -114,7 +114,7 @@ export function createOperationsStudy(
       ? {
           index: 4,
           kind: 'click',
-          title: 'Create Invoice',
+          title: 'Create Booking',
           atMs: sentAt(3),
           state: 'done',
           ack: 'yes',
@@ -124,7 +124,7 @@ export function createOperationsStudy(
       : {
           index: 4,
           kind: 'click',
-          title: 'Create Invoice',
+          title: 'Create Booking',
           state: 'not-run',
           ack: 'pending',
           valueCheck: 'n/a',

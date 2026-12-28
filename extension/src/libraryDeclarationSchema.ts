@@ -7,14 +7,14 @@ import { repositoryPathSchema } from './sourceSchemas'
  * Only the shape is checked here; whether the folder is a real package inside the repository, a dependency of the Example and outside it is the library build's refusal (`LIBRARY_BUILD_UNSUPPORTED`).
  * Read by {@link nodeScriptConfigSchema} and by the version 3 repository-browser configuration, so both runtimes accept one shape.
  * @example
- * libraryDeclarationSchema.parse({ packageRoot: 'packages/toolkit' }) // => { packageRoot: 'packages/toolkit' }
+ * libraryDeclarationSchema.parse({ packageRoot: 'packages/core' }) // => { packageRoot: 'packages/core' }
  */
 export const libraryDeclarationSchema = z
   .strictObject({
     packageRoot: z
       .union([z.literal('.'), repositoryPathSchema])
       .describe(
-        'The folder of the repository\'s own library package, relative to the repository root ("." or a folder such as "packages/toolkit"). Codebook builds and packs it with the repository\'s package manager so the Example runs on the checked-out library instead of its installed copy.',
+        'The folder of the repository\'s own library package, relative to the repository root ("." or a folder such as "packages/core"). Codebook builds and packs it with the repository\'s package manager so the Example runs on the checked-out library instead of its installed copy.',
       ),
   })
   .describe(

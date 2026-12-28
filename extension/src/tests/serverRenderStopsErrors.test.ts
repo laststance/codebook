@@ -38,7 +38,7 @@ test('a failure text led by a server-render code is restored as that code', () =
   // Arrange
   const text = formatRefusalFailure(
     'SERVER_STOP_NOT_REACHED',
-    'The page finished without reaching declared stop app/lib/data.ts:91.',
+    'The page finished without reaching declared stop app/desk/data.ts:91.',
   )
   // Act
   const restored = refusalFailureOf(text)
@@ -46,7 +46,7 @@ test('a failure text led by a server-render code is restored as that code', () =
   assert.deepEqual(restored, {
     code: 'SERVER_STOP_NOT_REACHED',
     message:
-      'The page finished without reaching declared stop app/lib/data.ts:91.',
+      'The page finished without reaching declared stop app/desk/data.ts:91.',
   })
   assert.equal(
     refusalFailureOf(
@@ -71,9 +71,9 @@ test('an entry-render unreached stop carries phase, stops and no operation index
       logId: 'run-1#start',
       serverRender: {
         phase: 'entry-render',
-        stop: 'app/lib/data.ts:91',
+        stop: 'app/desk/data.ts:91',
         pausedStops: ['app/page.tsx:12'],
-        notReachedStops: ['app/lib/data.ts:91'],
+        notReachedStops: ['app/desk/data.ts:91'],
       },
     },
     'codebook://run/run-1',
@@ -81,9 +81,9 @@ test('an entry-render unreached stop carries phase, stops and no operation index
   // Assert
   assert.deepEqual(details, {
     phase: 'entry-render',
-    stop: 'app/lib/data.ts:91',
+    stop: 'app/desk/data.ts:91',
     pausedStops: ['app/page.tsx:12'],
-    notReachedStops: ['app/lib/data.ts:91'],
+    notReachedStops: ['app/desk/data.ts:91'],
     firstExecutionObserved: false,
     runUri: 'codebook://run/run-1',
     sent: 'not-sent',
@@ -104,9 +104,9 @@ test('an after-operation unreached stop carries the operation index and never re
     logId: 'run-1#2',
     serverRender: {
       phase: 'after-operation',
-      stop: 'app/lib/data.ts:154',
+      stop: 'app/desk/data.ts:154',
       pausedStops: [],
-      notReachedStops: ['app/lib/data.ts:154'],
+      notReachedStops: ['app/desk/data.ts:154'],
     },
   })
   // Assert
@@ -126,15 +126,15 @@ test('an entry load timeout carries the entry route, the last paused stop and th
     sideEffects: 'none',
     logId: 'run-1#start',
     entryLoad: {
-      entryRoute: '/dashboard',
-      lastPausedStop: 'app/lib/data.ts:91',
+      entryRoute: '/reception',
+      lastPausedStop: 'app/desk/data.ts:91',
       elapsedMs: 20012,
     },
   })
   // Assert
   assert.deepEqual(details, {
-    entryRoute: '/dashboard',
-    lastPausedStop: 'app/lib/data.ts:91',
+    entryRoute: '/reception',
+    lastPausedStop: 'app/desk/data.ts:91',
     elapsedMs: 20012,
     sent: 'not-sent',
     sideEffects: 'none',

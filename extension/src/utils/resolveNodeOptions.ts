@@ -156,8 +156,8 @@ async function ownedImport(
  * @returns The options ready for the launch.
  * @throws What `refuse` makes; the abort reason when the run was cancelled.
  * @example
- * await resolveNodeOptions({ node, workspace: '/repo', folder: '/repo/template', nodeOptions: { imports: ['remix/node-tsx'] } }, refuse)
- * // => { words: ['--import=remix/node-tsx'], flags: [], imports: [{ path: '/repo/packages/remix/src/node-tsx.ts', url: 'file:///repo/packages/remix/src/node-tsx.ts' }] }
+ * await resolveNodeOptions({ node, workspace: '/repo', folder: '/repo/template', nodeOptions: { imports: ['@acme/loader'] } }, refuse)
+ * // => { words: ['--import=@acme/loader'], flags: [], imports: [{ path: '/repo/packages/loader/src/index.ts', url: 'file:///repo/packages/loader/src/index.ts' }] }
  */
 export async function resolveNodeOptions(
   request: NodeOptionsRequest,

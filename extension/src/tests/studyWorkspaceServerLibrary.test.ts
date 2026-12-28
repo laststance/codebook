@@ -27,7 +27,7 @@ function rowOf(harness: Harness, studyId: string) {
 }
 
 // protects=a saved server replay is listed in Saved studies with its question first, its request line and answer, and its status; fails_when=the row is missing, worded as a test replay, or does not name the request and its status; no_claim=the Study pane's rendering of the row
-test('Saved studies lists a server replay by its question, request line, response status and Partial status before the chat explained it', async () => {
+test('Saved studies lists a server replay by its question, request line, response status and that the explanation is not saved yet', async () => {
   // Arrange
   const harness = await workspaceHarness()
   try {
@@ -43,7 +43,7 @@ test('Saved studies lists a server replay by its question, request line, respons
     // Assert
     assert.equal(
       row?.outcome,
-      "How does the server create an item? · Server replay · POST /api/items → 201 · Partial: the chat's explanation is not saved yet",
+      "How does the server create an item? · Server replay · POST /api/items → 201 · Saved; the chat's explanation is not saved yet",
     )
     assert.equal(row?.profile, 'node-server')
   } finally {

@@ -430,10 +430,7 @@ for (const { state, spoil } of [
         file,
         JSON.stringify({
           ...JSON.parse(await readFile(file, 'utf8')),
-          records: Array.from({ length: 25 }, (_, index) => ({
-            ...THEMES,
-            id: `t${index}`,
-          })),
+          records: [{ ...THEMES, point: 'x'.repeat(140_000) }],
         }),
       ),
   },

@@ -47,7 +47,7 @@ async function twoBrowserStopsHarness(
     [{ line: 3, column: 1, inspections: [...ENABLED_STOP] }],
     {
       participant: 'browser',
-      entryPath: '/dashboard',
+      entryPath: '/reception',
       documentReadyState: 'loading',
       mappings: THREE_LINE_MAP,
       fixture: { source: THREE_LINE_SOURCE, citationEndLine: 3 },
@@ -74,7 +74,7 @@ async function pausedWhilePageCompletes(
   const harness = await entryBrowserHarness(context)
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedBrowserEntry(harness)
-  harness.commitMainFrame('/dashboard')
+  harness.commitMainFrame('/reception')
   // A read that is in flight before the acceptance is answered only after it, as a paused page's is.
   const releaseRead = harness.holdReadyStateReads()
   if (howRead === 'before')
@@ -136,11 +136,11 @@ test('a browser entry stop after a server entry stop still pauses within 20 s of
   harness.suppressNextPause()
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedServerThenBrowser(harness)
-  harness.commitMainFrame('/dashboard')
+  harness.commitMainFrame('/reception')
   // The server compiles the page: the budget is spent with no pause held, so nothing is credited back.
   // gstack-timing-ok: the setup budget reads the run's wall clock (the run's module does not see a mocked Date), so the spent budget is real
   await sleep(COMPILE_MS)
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   const serverPause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published server pause',
@@ -183,7 +183,7 @@ test('with two browser entry stops and the page complete before the first, the s
     () => harness.navigations.length >= 1,
     'the entry navigation started',
   )
-  harness.commitMainFrame('/dashboard')
+  harness.commitMainFrame('/reception')
   // The page completes before the first stop pauses, and the poll sees it (clock 0).
   const readsBeforeLoaded = harness.readyStateReads()
   harness.setDocumentReadyState('complete')
@@ -233,16 +233,16 @@ test('an automatically resumed server hit during the entry load does not add its
   harness.suppressNextPause()
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedServerThenBrowser(harness)
-  harness.commitMainFrame('/dashboard')
+  harness.commitMainFrame('/reception')
   // Act: another route's render hits the stop and is resumed, 4 s pass with nothing held, then the entry route's hit pauses for the learner for 0.5 s
-  harness.server!.hit({ route: '/dashboard/invoices' })
+  harness.server!.hit({ route: '/reception/bookings' })
   await waitUntil(
     () => harness.server!.continues.length >= 1,
     'the other route hit was resumed',
   )
   // gstack-timing-ok: the setup budget reads the run's wall clock (the run's module does not see a mocked Date), so the time between the hits is real
   await sleep(UNHELD_MS)
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   const serverPause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published server pause',

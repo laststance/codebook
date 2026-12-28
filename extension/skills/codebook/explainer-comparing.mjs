@@ -5,10 +5,10 @@
  * Its style and its script are printed into a page that holds one of its figures, beside those of `explainer-lines.mjs`.
  * Listed in `explainer-families.mjs`.
  */
-import { checkCitation, checkDistinctIds, checkRange, CITED_FIELDS, CODE_LIMITS, drawnEnd, elementWith, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, lineNumber, listForm, listOf, markOf, MASK, objectOf, optional, pageScriptOf, PIECE_MIN, placeLink, reasoningOf, shownLinesOf, TEXT_LIMITS, textOf, toButton, wrappable } from './explainer-kit.mjs';
+import { ANY_NUMBER, checkCitation, checkDistinctIds, checkRange, CITED_FIELDS, CODE_LIMITS, drawnEnd, elementWith, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, lineNumber, listForm, listOf, markOf, MASK, objectOf, optional, pageScriptOf, PIECE_MIN, PLACE_FIELDS, placeLink, reasoningOf, shownLinesOf, TEXT_LIMITS, textOf, toButton, wrappable } from './explainer-kit.mjs';
 
 /** Draws an element of this family: the shared ones, a changed line, and the map of sizes. */
-const element = elementWith(['del', 'ins', 'rect', 'svg', 'text', 'ul'], ['aria-label', 'data-all', 'data-back', 'data-flip', 'data-fold', 'data-holder', 'data-pick', 'data-value', 'data-want', 'data-was', 'dx', 'height', 'role', 'width', 'x', 'y']);
+const element = elementWith(['del', 'details', 'ins', 'rect', 'summary', 'svg', 'text', 'ul'], ['aria-label', 'data-all', 'data-back', 'data-flip', 'data-fold', 'data-holder', 'data-pick', 'data-value', 'data-want', 'data-was', 'dx', 'height', 'role', 'width', 'x', 'y']);
 
 // ---- Checks of single fields ----
 
@@ -315,14 +315,14 @@ function pieceProblemOf(piece, versions, { path, line, endLine }) {
   const { rows, at } = versions, earlier = piece.filter(({ old }) => old !== undefined);
   if (!piece.some(isChanged)) return `${linesText(line, endLine)} of ${path} ${line === endLine ? 'is' : 'are'} the same in ${at}, so there is nothing to switch. ${changedPlacesOf(rows)} ${BEFORE_THE_CHANGE}`;
   if (!earlier.length) return `${linesText(line, endLine)} of ${path} did not stand in ${at}, so there is no before. Take in the lines around them that did, or show the new code with numbered-callouts.`;
-  if (earlier.length > CODE_LIMITS.callouts) return `these lines were ${earlier.length} lines in ${at}; at most ${CODE_LIMITS.callouts} fit. Choose a smaller piece.`;
+  if (earlier.length > CODE_LIMITS.shown) return `these lines were ${earlier.length} lines in ${at}; at most ${CODE_LIMITS.shown} fit. Choose a smaller piece.`;
   return looksTheSame(piece, versions) ? `${linesText(line, endLine)} of ${path} would look the same in ${at}: what changed there can be a secret, so Codebook hides it. Say the change in a sentence.` : undefined;
 }
 /** Checks what the fields of a Before / After Toggle say together. Called once every field has its form. @example checkBeforeAfterToggle(record, read, report) */
 function checkBeforeAfterToggle({ commit, code, oldPath }, read, report) {
   const source = read.sourceOf(code.path);
   if (!source) return report.add('code.path', unindexed(code.path));
-  checkRange(code, 'code', { lineCount: source.raw.length, most: CODE_LIMITS.callouts }, report);
+  checkRange(code, 'code', { lineCount: source.raw.length, most: CODE_LIMITS.shown }, report);
   const versions = comparedVersions({ commit, path: code.path, oldPath }, read), places = { path: 'code.path', oldPath: 'oldPath' };
   if (versions.problem !== undefined) return addProblemOf(versions, places, report);
   // A new file has no before.
@@ -405,7 +405,7 @@ function checkPartLine(part, place, versions, report) {
   if (isEarlier && versions.newProblem !== undefined) return report.add(`${place}.path`, versions.newProblem);
   if (!checkCitation({ ...part, path: isEarlier ? versions.name : part.path }, place, { sourceOf: () => source }, report)) return;
   const found = report.problems.length;
-  if (part.endLine !== undefined) checkRange(part, place, { lineCount: source.raw.length, most: CODE_LIMITS.callouts }, report);
+  if (part.endLine !== undefined) checkRange(part, place, { lineCount: source.raw.length, most: CODE_LIMITS.shown }, report);
   if (report.problems.length === found) checkChange(part, place, versions, report);
 }
 /** Checks that the parts of one file name one earlier path for it: a file had one name at a commit. Called by {@link checkLiterateDiff}. @example checkOldPaths([{ path: 'b.ts', oldPath: 'a.ts' }, { path: 'b.ts' }], report) // notes "parts[1].oldPath: parts[0] names “a.ts” …" */
@@ -440,7 +440,7 @@ function checkLiterateDiff({ commit, parts }, read, report) {
   checkOldPaths(parts, report);
   if (report.problems.length) return;
   shownPartsOf(withVersions(parts, commit, read)).forEach(({ own }, index) => {
-    if (own.length > CODE_LIMITS.callouts) report.add(`parts[${index}].line`, `the lines that changed together there are ${own.length}; at most ${CODE_LIMITS.callouts} fit. Choose some of them with line and endLine.`);
+    if (own.length > CODE_LIMITS.shown) report.add(`parts[${index}].line`, `the lines that changed together there are ${own.length}; at most ${CODE_LIMITS.shown} fit. Choose some of them with line and endLine.`);
   });
   if (parts.every(({ change }) => change === 'same')) report.add('parts', 'none shows a line that changed; cite what was added or removed.');
 }
@@ -625,7 +625,7 @@ function drawComparisonMatrix({ things, rows }, read) {
 
 /** The map's height, and the width its cells are laid out for, in CSS pixels. Across, a cell takes its share of whatever width the page gives. */
 const MAP = { width: 640, height: 320, head: 21 };
-/** The most cells of an opened folder and of a folder inside it, the smallest share of either, and the most folders that can be opened. */
+/** What keeps the map readable: the most cells of an opened folder and of a folder inside it, the smallest share of either, and the most folders that can be opened. What gets no cell of its own is one cell together, and the list below the map names each of it with its size ({@link drawSmaller}). */
 const MAP_LIMITS = { cells: 14, inner: 8, share: 0.01, innerArea: 0.05, folders: 24 };
 /** The widths of a page, in rem, from which a label can stand in its cell ({@link fitClassOf}); 16 CSS pixels each. */
 const FIT_WIDTHS = [18, 22, 26, 30, 34, 38, 42, 46, 50, 60];
@@ -690,7 +690,7 @@ function cellsOf(folder, named) {
  * @returns For each its `folder`, `cells`, `rest`, its `level` from 1 on and the place of the folder it is opened from (`holder`).
  * @example panelsOf(tree, { depth: 1, parts: [] }).length // => 1
  */
-function panelsOf(tree, { depth, parts }) {
+function panelsOf(tree, { depth, parts = [] }) {
   const named = parts.map(({ part }) => folderOf(part)), panels = [{ folder: tree, level: 1, holder: undefined }];
   // A list that grows while it is read: each folder adds those it holds.
   for (const [index, panel] of panels.entries()) {
@@ -703,12 +703,12 @@ function panelsOf(tree, { depth, parts }) {
 /** The place of the folder in which a part has its cell. Called by {@link checkTreemap} and {@link drawNamedParts}. @returns The place among the panels, or -1. @example panelOf(panels, 'src/core') // => 0 */
 const panelOf = (panels, path) => panels.findIndex(({ cells }) => cells.some(node => standsFor(node, path)));
 
-/** Checks what a Treemap leaves out, and that enough is left. Called by {@link checkTreemap}. @returns Whether the rest can be drawn. @example checkMeasured({ root: 'lib' }, read, report) // notes "root: “lib” holds no file of the source index …" */
+/** Checks what a Treemap leaves out, and that something is left. Called by {@link checkTreemap}. @returns Whether the rest can be drawn. @example checkMeasured({ root: 'lib' }, read, report) // notes "root: “lib” holds no file of the source index …" */
 function checkMeasured(record, read, report) {
   const below = measuredFiles({ root: record.root }, read.paths), found = report.problems.length;
-  if (below.length < 2) return report.add('root', `“${excerptOf(record.root)}” holds ${below.length ? 'only one file' : 'no file'} of the source index (includedSources); name a folder with more, or “.” for the project.`);
+  if (!below.length) return report.add('root', `“${excerptOf(record.root)}” holds no file of the source index (includedSources); name a folder that does, or “.” for the project.`);
   (record.leaveOut ?? []).forEach((left, index) => { if (!below.some(path => liesIn(path, folderOf(left)))) report.add(`leaveOut[${index}]`, `“${excerptOf(left)}” holds no file below the root.`); });
-  if (measuredFiles(record, read.paths).length < 2) report.add('leaveOut', 'leaves fewer than two files.');
+  if (!measuredFiles(record, read.paths).length) report.add('leaveOut', 'leaves no file to measure.');
   return report.problems.length === found;
 }
 /** Checks one part a Treemap names: that it stands in the map, and that its cited line stands in it. Called by {@link checkTreemap}. @example checkNamedPart(part, 'parts[0]', { record, panels }, read, report) */
@@ -725,7 +725,7 @@ function checkTreemap(record, read, report) {
   const tree = sizedTreeOf(record, read);
   if (!tree.size) return report.add('measure', 'the files hold no line; measure “files”.');
   const panels = panelsOf(tree, record), seen = new Set();
-  record.parts.forEach((part, index) => {
+  record.parts?.forEach((part, index) => {
     if (seen.has(folderOf(part.part))) report.add(`parts[${index}].part`, `“${excerptOf(part.part)}” is named twice.`);
     seen.add(folderOf(part.part));
     checkNamedPart(part, `parts[${index}]`, { record, panels }, read, report);
@@ -828,15 +828,18 @@ function shareText(size, whole) {
 const amountText = (size, whole, measure) => `${counted(size, measure.slice(0, -1))}, ${shareText(size, whole)}`;
 /** The name of a folder in a sentence. Called by {@link drawPanel} and {@link drawNamedParts}. @example titleOf({ path: '' }) // => 'the project' */
 const titleOf = ({ path }) => path === '' ? 'the project' : `${path}/`;
+/** Names what has no cell of its own, each with its size, behind a line that counts it: a folder can hold hundreds, so they stand folded in one text. A page without the script opens it too. Called by {@link drawPanel}. @example drawSmaller([{ name: 'a.ts', size: 12, children: [] }]) // draws "1 smaller" and behind it "a.ts 12" */
+const drawSmaller = nodes => element('details', { class: 'xc-smaller' }, element('summary', {}, `${nodes.length} smaller`),
+  nodes.map(({ name, size, children }) => `${name}${children.length ? '/' : ''} ${size.toLocaleString('en-US')}`).join(' · '));
 /** Draws an opened folder: its sum, its map, and the list of what is in it with every size. Called by {@link drawTreemap}. @example drawPanel(panel, 0, panels, record) */
-function drawPanel(panel, at, panels, { measure, parts }) {
+function drawPanel(panel, at, panels, { measure, parts = [] }) {
   const { folder, cells, rest, holder } = panel, named = parts.map(({ part }) => folderOf(part));
   const sum = measure === 'files' ? counted(folder.files, 'file') : `${counted(folder.size, 'line')} in ${counted(folder.files, 'file')}`;
   const drawName = node => { const opens = openedBy(panels, at, node), name = wrappable(node.children.length ? `${node.name}/` : node.name); return opens === undefined ? element('span', {}, name) : element('span', { class: 'xp-press', 'data-press': true, 'data-go': opens }, element('span', {}, name)); };
   return element('div', { class: 'xc-panel', 'data-panel': at, 'data-holder': holder, hidden: at > 0 || undefined },
     element('p', { class: 'xc-folder' }, element('strong', {}, folder.path === '' ? 'Whole project' : wrappable(titleOf(folder))), ` ${sum}`), drawMap(panel, at, panels, named),
     element('ol', { class: 'xc-sizes' }, cells.map((node, index) => element('li', {}, markOf(index), ' ', drawName(node), ' ', element('span', { class: 'xc-amount' }, amountText(node.size, folder.size, measure)))),
-      rest.count ? element('li', {}, element('b', { class: 'xp-mark' }, '…'), ' ', element('span', {}, `${rest.count} smaller`), ' ', element('span', { class: 'xc-amount' }, amountText(rest.size, folder.size, measure))) : undefined));
+      rest.count ? element('li', {}, element('b', { class: 'xp-mark' }, '…'), ' ', drawSmaller(folder.children.filter(node => !cells.includes(node))), ' ', element('span', { class: 'xc-amount' }, amountText(rest.size, folder.size, measure))) : undefined));
 }
 /** Draws the parts the record names: size, words and proof. One in a folder that has to be opened opens it. Called by {@link drawTreemap}. @example drawNamedParts(record, tree, panels, read) */
 function drawNamedParts({ parts, measure }, tree, panels, read) {
@@ -851,7 +854,7 @@ function drawTreemap(record, read) {
   const tree = sizedTreeOf(record, read), panels = panelsOf(tree, record), { leaveOut = [] } = record;
   return [
     panels.length > 1 ? element('p', { class: 'xp-bar', 'data-control': true, hidden: true }, element('button', { type: 'button', 'data-back': true }, 'Back'), element('span', { class: 'xc-hint' }, 'Press a folder to open it.')) : undefined,
-    panels.map((panel, at) => drawPanel(panel, at, panels, record)), drawNamedParts(record, tree, panels, read),
+    panels.map((panel, at) => drawPanel(panel, at, panels, record)), record.parts && drawNamedParts(record, tree, panels, read),
     element('p', { class: 'xp-at' }, `Counted by Codebook in the indexed source${leaveOut.length ? `, without ${leaveOut.join(', ')}` : ''}.`),
   ];
 }
@@ -894,7 +897,7 @@ function operateParts(figure) {
 /** Reads the printed cells of a Comparison Matrix. Called by {@link operateMatrix}. @returns The rows of cells, or undefined when one lacks a cell or a value. @example matrixCellsOf(figure, 3).length // => 5 */
 function matrixCellsOf(figure, count) {
   const rows = [...figure.querySelectorAll('tbody tr')].map(row => [...row.querySelectorAll('[data-value]')]);
-  const isWhole = cells => cells.length === count && cells.every(cell => /^[0-9]$/.test(cell.dataset.value));
+  const isWhole = cells => cells.length === count && cells.every(cell => /^\d+$/.test(cell.dataset.value));
   return rows.length && rows.every(isWhole) ? rows : undefined;
 }
 /** The columns of a Comparison Matrix that fit what the reader chose: the pressed values, and two or more names. A name whose column a value took out of sight does not count until it is back. Called by {@link operateMatrix}. @returns For each column whether it is shown. @example fittingColumns(cells, 3, new Set(), new Map()) // => [true, true, true] */
@@ -1011,7 +1014,7 @@ const COMPARING_STYLES = `
 .wiki-article .codebook-explainer .xc-folder{margin-bottom:.3rem}.codebook-explainer .xc-map{display:block;width:100%;height:${MAP.height}px;max-height:none;margin:0 0 .5rem}
 .xc-cell{fill:color-mix(in srgb,var(--link) 13%,var(--panel));stroke:var(--bg);stroke-width:2}.xc-inner{fill:color-mix(in srgb,var(--link) 24%,var(--panel));stroke:var(--bg);stroke-width:1}.xc-small{fill:var(--panel-2)}.xc-told{fill:none;stroke:var(--link);stroke-width:3;pointer-events:none}[data-live] .xc-opens{cursor:pointer}[data-live] .xc-opens:hover{stroke:var(--link)}
 .xc-map text{display:none;fill:var(--text);font:12px system-ui,sans-serif;pointer-events:none}${FIT_WIDTHS.map((width, index) => `@container (min-width:${width}rem){.xc-map .xc-fit-${index}{display:inline}}`).join('')}
-.xc-sizes{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(17rem,100%),1fr));gap:.1rem 1.6rem}.xc-sizes li{display:flex;gap:.5rem;align-items:baseline}.xc-sizes li>:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}.codebook-explainer .xc-sizes button.xp-press{padding:0;text-decoration:underline dotted;text-underline-offset:3px}.xc-amount{font-size:.8rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.xc-sizes{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(17rem,100%),1fr));gap:.1rem 1.6rem}.xc-sizes li{display:flex;gap:.5rem;align-items:baseline}.xc-sizes li>:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}.codebook-explainer .xc-sizes button.xp-press{padding:0;text-decoration:underline dotted;text-underline-offset:3px}.xc-smaller{overflow-wrap:anywhere}.xc-smaller summary{color:var(--link)}.xc-amount{font-size:.8rem;color:var(--muted);font-variant-numeric:tabular-nums}
 .wiki-article .codebook-explainer .xc-named{list-style:none;margin:.7rem 0 .4rem;padding:0;display:grid;gap:.5rem}.xc-named li{padding-left:.7rem;border-left:3px solid var(--link);display:flex;flex-wrap:wrap;gap:0 .6rem;align-items:baseline}.xc-named li>:nth-child(3),.xc-named li>.xp-why{flex-basis:100%;margin:0}.codebook-explainer .xc-named button.xp-press{width:auto;padding:0;text-decoration:underline dotted;text-underline-offset:3px}
 @container (min-width:60rem){.xc-parts>li{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:0 1.4rem}}
 @container (max-width:32rem){.xc-matrix,.xc-matrix :is(tbody,tr,th,td){display:block}.xc-matrix thead{display:block}.xc-matrix thead tr{display:flex;flex-wrap:wrap;gap:.2rem 1rem}.codebook-explainer .xc-matrix thead .xp-at{display:inline;margin-left:.4rem}.xc-matrix thead th:first-child{display:none}.wiki-article .codebook-explainer .xc-matrix :is(th,td){min-width:0;padding:.1rem 0;border:0}.xc-matrix tbody tr{padding:.4rem 0;border-top:1px solid var(--border)}.xc-of{display:inline;margin-right:.4rem;color:var(--muted)}.codebook-explainer .xc-matrix td .xp-at{display:inline;margin-left:.4rem}}
@@ -1030,37 +1033,37 @@ const COMPARING_KINDS = new Map([
   ['before-after-toggle', {
     fields: {
       commit: commitHash, ...OLD_PATH_FIELD, code: objectOf({ path: textOf(TEXT_LIMITS.path), line: lineNumber, endLine: lineNumber }),
-      before: textOf(TEXT_LIMITS.note), after: textOf(TEXT_LIMITS.note), ...INFERRED_FIELD,
+      before: textOf(TEXT_LIMITS.text), after: textOf(TEXT_LIMITS.text), ...INFERRED_FIELD,
     },
     earlierOf: ({ commit, code, oldPath }) => earlierFilesOf(commit, { path: code.path, oldPath }),
-    check: checkBeforeAfterToggle, draw: withEnd(drawBeforeAfterToggle), explanationOf: ({ before, after }) => [before, after],
+    check: checkBeforeAfterToggle, draw: withEnd(drawBeforeAfterToggle),
   }],
   ['literate-diff', {
     fields: {
       commit: commitHash,
-      parts: listOf(2, 8, { title: textOf(TEXT_LIMITS.title), text: textOf(TEXT_LIMITS.note), change: oneOf(Object.keys(CHANGES)), ...CITED_FIELDS, endLine: optional(lineNumber), ...OLD_PATH_FIELD, ...INFERRED_FIELD }),
+      parts: listOf(1, ANY_NUMBER, { title: textOf(TEXT_LIMITS.title), text: textOf(TEXT_LIMITS.text), change: oneOf(Object.keys(CHANGES)), ...CITED_FIELDS, endLine: optional(lineNumber), ...OLD_PATH_FIELD, ...INFERRED_FIELD }),
     },
     earlierOf: ({ commit, parts }) => parts.flatMap(part => earlierFilesOf(commit, part)),
-    check: checkLiterateDiff, draw: withEnd(drawLiterateDiff), explanationOf: ({ parts }) => parts.map(part => part.text),
+    check: checkLiterateDiff, draw: withEnd(drawLiterateDiff),
   }],
   ['comparison-matrix', {
     fields: {
-      things: listOf(2, 6, { id: identifier, label: textOf(TEXT_LIMITS.part), ...CITED_FIELDS, endLine: optional(lineNumber) }),
-      rows: listOf(2, 10, {
-        property: textOf(TEXT_LIMITS.condition),
-        cells: listOf(2, 6, { thing: identifier, value: optional(textOf(TEXT_LIMITS.condition)), ...Object.fromEntries(Object.entries(CITED_FIELDS).map(([name, check]) => [name, optional(check)])), absent: optional(textOf(TEXT_LIMITS.part)), ...INFERRED_FIELD }),
+      things: listOf(2, ANY_NUMBER, { id: identifier, label: textOf(TEXT_LIMITS.name), ...CITED_FIELDS, endLine: optional(lineNumber) }),
+      rows: listOf(1, ANY_NUMBER, {
+        property: textOf(TEXT_LIMITS.name),
+        cells: listOf(2, ANY_NUMBER, { thing: identifier, value: optional(textOf(TEXT_LIMITS.text)), ...PLACE_FIELDS, absent: optional(textOf(TEXT_LIMITS.piece)), ...INFERRED_FIELD }),
       }),
     },
-    check: checkComparisonMatrix, draw: withEnd(drawComparisonMatrix), explanationOf: ({ rows }) => rows.flatMap(({ property, cells }) => [property, ...cells.map(cell => cell.value)]),
+    check: checkComparisonMatrix, draw: withEnd(drawComparisonMatrix),
   }],
   ['treemap', {
     fields: {
       root: textOf(TEXT_LIMITS.path), measure: oneOf(['lines', 'files']), depth: oneOf([1, 2, 3]),
-      parts: listOf(1, 6, { part: textOf(TEXT_LIMITS.path), text: textOf(TEXT_LIMITS.note), ...CITED_FIELDS, ...INFERRED_FIELD }),
-      leaveOut: optional(listForm(1, 8, textOf(TEXT_LIMITS.path))),
+      parts: optional(listOf(1, ANY_NUMBER, { part: textOf(TEXT_LIMITS.path), text: textOf(TEXT_LIMITS.text), ...CITED_FIELDS, ...INFERRED_FIELD })),
+      leaveOut: optional(listForm(1, ANY_NUMBER, textOf(TEXT_LIMITS.path))),
     },
     filesOf: (record, paths) => record.measure === 'lines' ? measuredFiles(record, paths) : [],
-    check: checkTreemap, draw: withEnd(drawTreemap), explanationOf: ({ parts }) => parts.map(part => part.text),
+    check: checkTreemap, draw: withEnd(drawTreemap),
   }],
 ]);
 /** The family as `explainer-families.mjs` lists it. */

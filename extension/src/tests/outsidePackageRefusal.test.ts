@@ -8,14 +8,14 @@ test('a stop outside the package is refused before any process with its own deta
   // Arrange
   const files = ['packages/ui/src/button.tsx', 'packages/ui/src/card.tsx']
   // Act
-  const refusal = outsidePackageRefusal('examples/react/nextjs', files)
+  const refusal = outsidePackageRefusal('examples/starter/nextjs', files)
   const described = refusal.describe()
   // Assert
   assert.equal(refusal.code, 'NEXT_STOP_NOT_SEALED')
   assert.deepEqual(refusal.details, {
     reason: 'outside-package',
     files,
-    packageRoot: 'examples/react/nextjs',
+    packageRoot: 'examples/starter/nextjs',
     sideEffects: 'none',
   })
   assert.match(described.recovery, /Nothing was started/)

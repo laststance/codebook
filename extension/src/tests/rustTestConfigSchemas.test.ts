@@ -26,14 +26,14 @@ function declaration(overrides: Record<string, unknown> = {}) {
     book: {
       bookId: 'rust-book',
       revision: 1,
-      nodeId: 'closest-match',
+      nodeId: 'nearest-label',
       anchorIndex: 0,
     },
-    testFile: 'crates/types/src/levenshtein.rs',
+    testFile: 'crates/types/src/near_misses.rs',
     testHash: 'a'.repeat(64),
-    testName: 'levenshtein::tests::closest_match_finds_typo',
+    testName: 'near_misses::tests::nearest_label_finds_typo',
     source: {
-      path: 'crates/types/src/levenshtein.rs',
+      path: 'crates/types/src/near_misses.rs',
       hash: 'a'.repeat(64),
       line: 18,
       column: 9,
@@ -54,11 +54,11 @@ function refusalMessages(input: unknown): string[] {
 test('accepts a declaration of one Rust test with its package, target and two stops', () => {
   // Arrange
   const input = declaration({
-    package: 'fallow-types',
+    package: 'pantry-types',
     target: { kind: 'lib' },
     additionalStops: [
       {
-        path: 'crates/types/src/levenshtein.rs',
+        path: 'crates/types/src/near_misses.rs',
         hash: 'b'.repeat(64),
         line: 5,
         column: 13,
@@ -78,7 +78,7 @@ test('accepts a declaration of one Rust test with its package, target and two st
 // protects=only a .rs file can be the test file, so Cargo never compiles or Codebook never hashes another kind of file as the test; fails_when=the .rs refinement is removed; no_claim=a .rs file that is not compiled
 test('refuses a test file that is not a Rust source file', () => {
   // Arrange
-  const input = declaration({ testFile: 'crates/types/src/levenshtein.py' })
+  const input = declaration({ testFile: 'crates/types/src/near_misses.py' })
 
   // Act
   const messages = refusalMessages(input)
@@ -123,7 +123,7 @@ test('refuses a bin target declared without its Cargo target name', () => {
 // protects=the exact libtest name passed after `--exact` holds no whitespace, so it stays one argument naming one test; fails_when=the test-name pattern allows whitespace; no_claim=that the test exists (the `--list` check proves it)
 test('refuses a test name holding whitespace', () => {
   // Arrange
-  const input = declaration({ testName: 'levenshtein::tests closest' })
+  const input = declaration({ testName: 'near_misses::tests closest' })
 
   // Act
   const messages = refusalMessages(input)
@@ -192,7 +192,7 @@ test('refuses a stop whose inspections are all of mode type', () => {
 test('refuses a declaration with more stops than a run may hold', () => {
   // Arrange
   const extraStop = {
-    path: 'crates/types/src/levenshtein.rs',
+    path: 'crates/types/src/near_misses.rs',
     hash: 'b'.repeat(64),
     line: 5,
     column: 13,
@@ -222,7 +222,7 @@ test('accepts a Rust inspection whose root is a JavaScript reserved word', () =>
     ],
     additionalStops: [
       {
-        path: 'crates/types/src/levenshtein.rs',
+        path: 'crates/types/src/near_misses.rs',
         hash: 'b'.repeat(64),
         line: 5,
         column: 13,

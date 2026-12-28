@@ -140,10 +140,11 @@ test('a server stop in a workspace library of a nested App Router app pauses in 
   assert.equal(stop.executionIndex, 0)
   assert.deepEqual(requested, [checkedOut])
   assert.deepEqual(plain(harness.serverLaunches[0]!.sourceMapPathOverrides), {
-    'webpack://_N_E/./*': `${realRoot}/${LIBRARY_APP_FOLDER}/*`,
+    'webpack://?:*/./*': `${realRoot}/${LIBRARY_APP_FOLDER}/*`,
     [appResolved]: checkedOut,
     [resolve(join(harness.directory, LIBRARY_APP_FOLDER), '../../src/core.ts')]:
       checkedOut,
+    'webpack://?:*/../../src/core.ts': checkedOut,
   })
   harness.setDocumentReadyState('complete')
   await harness.run.continue('server', stop.pause)
@@ -1318,7 +1319,7 @@ test('a library-path server stop of a root app is read by the app reader and att
   assert.equal(harness.readerRoots.developmentBundle.length, 1)
   assert.deepEqual(
     Object.keys(plain(harness.serverLaunches[0]!.sourceMapPathOverrides)),
-    ['webpack://_N_E/./*'],
+    ['webpack://?:*/./*'],
   )
 })
 
@@ -1341,7 +1342,7 @@ test('a version 2 server stop in a library path is read by the app reader and at
   assert.equal(harness.readerRoots.developmentBundle.length, 1)
   assert.deepEqual(
     Object.keys(plain(harness.serverLaunches[0]!.sourceMapPathOverrides)),
-    ['webpack://_N_E/./*'],
+    ['webpack://?:*/./*'],
   )
 })
 

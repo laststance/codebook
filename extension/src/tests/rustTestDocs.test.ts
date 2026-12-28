@@ -44,7 +44,7 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     'Save on a test that exited asks nothing; it keeps the replay, and the output terminal stays',
     'The chat saves its explanation of the recorded run through `codebook_explain_node_history`',
     "The run resource's `rustTest` block reads `history` (`recording`, `unavailable`, `failed` or `sealed`), `historyUri`, `historyIssue`, and once sealed `learningCoverage`, `learningMissing`, `captureMissing` and `materialRevision`",
-    '`nextActions` offers `save-node-learning` while the explanation does not yet cover every reached stop and the end',
+    '`nextActions` offers `save-node-learning` until an explanation is saved',
     'The Learning Library lists the run as a Rust test replay',
     'a failing test is complete too, because its failure is what was observed',
     'values were recorded for the stopped function only, so a caller frame shows none (`Values were recorded for the stopped function only.`); a value the chat did not declare shows its summary as the debugger wrote it during the run (nested at most three levels when the formatters load and their `lldb_providers.aggregate_field_summary` is a generator function, see **Where it pauses**) and cannot be opened further (`Not opened during the run.`)',
@@ -180,7 +180,7 @@ test('the help, the skill reference and the README state the stop rules, how the
       where: 'help',
       text: help.walkthrough[3] ?? '',
       phrase:
-        'explain the stop in the chat from those facts before you continue',
+        "before you continue, say in the chat from those facts what this place is for in the learner's question",
     },
     {
       where: 'help',
@@ -237,7 +237,8 @@ test('the help, the skill reference and the README state the stop rules, how the
     {
       where: 'reference',
       text: reference,
-      phrase: 'explain in chat from `rustTest.pause.facts` before you continue',
+      phrase:
+        'explain in the chat from `rustTest.pause.facts` before you continue',
     },
     {
       where: 'reference',
@@ -612,14 +613,14 @@ test('the help and recovery say a continue after a stop whose values were not li
   // Assert
   assert.equal(
     requireValue.includes(
-      'explain the line without values, then continue. The debugger may still be answering the variables read when the continue arrives: a continue it does not acknowledge within 10 seconds still fails the run (`RUST_TEST_FAILED` with `details.reason: "pause-failed"`).',
+      'explain the line without values, then continue. The debugger finishes the variables read before it takes the continue, so this one continue can last up to 60 seconds; past that it fails the run (`RUST_TEST_FAILED` with `details.reason: "pause-failed"`).',
     ),
     true,
   )
   assert.equal(requireValue.includes('continue as usual'), false)
   assert.equal(
     recovery.includes(
-      'explain what the paused line does without values, then continue (the debugger may still be answering the variables read when the continue arrives: a continue it does not acknowledge within 10 seconds still fails the run with pause-failed).',
+      'explain what the paused line does without values, then continue (the debugger finishes the variables read before it takes the continue, so this one continue can last up to 60 seconds; past that the run fails with pause-failed).',
     ),
     true,
   )
@@ -662,7 +663,7 @@ test('the README states that a test printing libtest lines itself and exiting wi
   )
 })
 
-// Value: protects=the chat and client authors do not doubt a saved Rust test replay when studyOutcome and recordedStudyOutcome read pending while open or not-demonstrated after codebook_stop (service.ts rustTestMaterial writes no study file); fails_when=the help save route or the README drops that note or stops naming rustTest.history, rustTest.learningCoverage and rustTest.captureMissing as the replay status fields; no_claim=the service's projection values (rustTestServiceHistory tests)
+// Value: protects=the chat and client authors do not doubt a saved Rust test replay when studyOutcome and recordedStudyOutcome read pending while open or not-demonstrated after codebook_stop (service.ts rustTestMaterial writes no study file); fails_when=the help save route or the README drops that note or stops naming rustTest.history and rustTest.captureMissing as the replay status fields; no_claim=the service's projection values (rustTestServiceHistory tests)
 test('the help and the README say studyOutcome and recordedStudyOutcome never read demonstrated for a Rust test run', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -674,13 +675,13 @@ test('the help and the README say studyOutcome and recordedStudyOutcome never re
   // Assert
   assert.equal(
     route.includes(
-      "A Rust test run writes no study file, so the run resource's studyOutcome and recordedStudyOutcome never read demonstrated for it (pending while the run is open, not-demonstrated once it is stopped or failed): read whether its replay is kept from rustTest.history (sealed) with rustTest.learningCoverage and rustTest.captureMissing, not from those two fields.",
+      "A Rust test run writes no study file, so the run resource's studyOutcome and recordedStudyOutcome never read demonstrated for it (pending while the run is open, not-demonstrated once it is stopped or failed): read whether its replay is kept from rustTest.history (sealed) and what it lacks from rustTest.captureMissing, not from those two fields.",
     ),
     true,
   )
   assert.equal(
     saveBullet.includes(
-      "A Rust test run writes no study file, so the run resource's `studyOutcome` and `recordedStudyOutcome` never read `demonstrated` (`pending` while the run is open, `not-demonstrated` once it is stopped or failed): whether the replay is kept is read from `rustTest.history` (`sealed`), `rustTest.learningCoverage` and `rustTest.captureMissing`.",
+      "A Rust test run writes no study file, so the run resource's `studyOutcome` and `recordedStudyOutcome` never read `demonstrated` (`pending` while the run is open, `not-demonstrated` once it is stopped or failed): whether the replay is kept is read from `rustTest.history` (`sealed`), and what it lacks from `rustTest.captureMissing`.",
     ),
     true,
   )

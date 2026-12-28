@@ -29,6 +29,8 @@ export function describePhpTestViewStatus(
 ): string {
   const { result } = view
   return describeRustCommonViewStatus(view, PHP_TEST_STATE_WORDS, () =>
-    result ? `Ended with ${describeObservedExitCode(result)}` : 'PHPUnit ended',
+    result
+      ? `Ended with ${describeObservedExitCode(result)}`
+      : 'The test ended',
   )
 }

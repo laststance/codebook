@@ -306,7 +306,7 @@ test('the study writer saves a live preparation module pause as format 12 withou
     () => harness.navigations.length >= 1,
     'the entry navigation started',
   )
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await waitUntil(() => state().state === 'paused-server', 'the entry pause')
   for (const snapshot of harness.run.view().snapshots) {
     snapshot.attribution = 'preparation'

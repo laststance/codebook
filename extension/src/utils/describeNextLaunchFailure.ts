@@ -26,7 +26,7 @@ type NextLaunchFailureFacts = {
  * - then {@link NEXT_WEBPACK_COMPATIBILITY_SENTENCE} and the command sentence when `scripts.dev` has no `--webpack`
  * @example
  * await describeNextLaunchFailure({ nextPackage: rootNextPackage('/repo'), nextVersion: '16.4.3', port: 3000 })
- * // => ['Codebook runs your Next app with webpack (`next dev --webpack`) even when …', 'Codebook ran Next 16.4.3 as `next dev --webpack --hostname 127.0.0.1 --port 3000`.']
+ * // => ['Codebook runs your Next app with webpack even when …', 'Codebook ran Next 16.4.3 as `next dev --webpack --hostname localhost --port 3000`.']
  * // for "NODE_OPTIONS=--max-old-space-size=8192 next dev": ['Codebook does not apply these environment settings from scripts.dev: NODE_OPTIONS.', 'Codebook runs your Next app with webpack …', 'Codebook ran Next 16.4.3 as …']
  */
 export async function describeNextLaunchFailure(
@@ -38,7 +38,10 @@ export async function describeNextLaunchFailure(
   )
   if (await devScriptRequestsWebpack(facts.nextPackage.packageRoot))
     return sentences
-  const command = ['next', ...nextDevArguments(facts.port)].join(' ')
+  const command = [
+    'next',
+    ...nextDevArguments(facts.port, facts.nextVersion),
+  ].join(' ')
   return [
     ...sentences,
     NEXT_WEBPACK_COMPATIBILITY_SENTENCE,

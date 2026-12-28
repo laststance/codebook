@@ -16,10 +16,6 @@ import { runInNewContext } from 'node:vm'
 import type { Protocol } from 'devtools-protocol'
 
 import { configuredDefinitionSchema } from '../configuredStudySchemas'
-import {
-  REPOSITORY_CHUNK_LIMIT_BYTES,
-  REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
-} from '../constants'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { assertConfiguredSourceDocuments } from '../utils/assertConfiguredSourceDocuments'
 import { assertDevelopmentWorkspace } from '../utils/assertDevelopmentWorkspace'
@@ -124,6 +120,10 @@ for (const path of ['src/ordinary.tsx', 'components/deep/another.ts'])
       manifestPath,
       `globalThis.__RSC_MANIFEST["/page"]=${JSON.stringify(manifest)};`,
     )
+    await writeFile(
+      join(build, 'server/app-paths-manifest.json'),
+      '{"/page":"app/page.js"}',
+    )
     // Act
     const acquired = await readDevelopmentBundle(directory, {
         path,
@@ -171,11 +171,55 @@ for (const path of ['src/ordinary.tsx', 'components/deep/another.ts'])
   })
 
 // Value: protects=a stop in another page's component is refused before browser input with a sentence that names the stop's file, the launched page and where a stop can go (the launched page's own code, or a run started at the stop's page), so the agent does not retry blind; fails_when=the refusal names neither the file nor the page and only says to verify the page, as N51's Cursor run retried three times (Cycle 0052 task 7b); why_new=the boundary stays (a browser stop is armed before input in the code the launched page loads) and its sentence now says so; seam=a development build whose root page loads another component; no_claim=a stop armed after a client-side navigation, which the profile does not support
+// Value: protects=an app whose first page stands in a route group, and an app with localized routes, where a middleware answers `/` with the page of a locale: a stop in that page is found; fails_when=the page of `/` is taken to be app/page, whose files do not exist; seam=a development build with the files Next writes; no_claim=that Next lists only the page that answered (measured with Next 13.5 to 16)
+for (const [route, file] of [
+  ['/(site)/page', 'app/(site)/page'],
+  ['/[locale]/(site)/page', 'app/[locale]/(site)/page'],
+] as const)
+  test(`a stop of the page that answers / is found when Next lists it as ${route}`, async (context) => {
+    // Arrange
+    const { directory, track } = await repositoryHarness(context)
+    const path = 'src/components/Greeting.tsx',
+      source = 'export const greeting = "Hello";\n'
+    await track(path, source)
+    const build = join(directory, '.next/dev')
+    const map = JSON.stringify({
+      version: 3,
+      sources: [join(await realpath(directory), path)],
+      sourcesContent: [source],
+      names: [],
+      mappings: 'AAAA',
+    })
+    const script = `${source}//# sourceMappingURL=data:application/json;base64,${Buffer.from(map).toString('base64')}\n//# sourceURL=webpack-internal:///(app-pages-browser)/./${path}\n`
+    await mkdir(dirname(join(build, 'server', file)), { recursive: true })
+    await writeFile(join(build, 'page.js'), `eval(${JSON.stringify(script)});`)
+    await writeFile(
+      join(build, `server/${file}_client-reference-manifest.js`),
+      `globalThis.__RSC_MANIFEST[${JSON.stringify(route)}]=${JSON.stringify({ clientModules: { [path]: { chunks: ['page.js'] } } })};`,
+    )
+    await writeFile(
+      join(build, 'server/app-paths-manifest.json'),
+      JSON.stringify({ [route]: `${file}.js` }),
+    )
+    // Act
+    const { bundle } = await readDevelopmentBundle(directory, {
+      path,
+      hash: sha256(source),
+      line: 1,
+      column: 1,
+    })
+    // Assert
+    assert.equal(
+      bundle.scriptUrl,
+      'webpack-internal:///(app-pages-browser)/./src/components/Greeting.tsx',
+    )
+  })
+
 test('a source from another route reports the root-page mismatch before browser input', async (context) => {
   // Arrange
   const { directory, track } = await repositoryHarness(context)
-  const selectedPath = 'src/dashboard/Header.tsx',
-    selectedSource = 'export const dashboard = true;\n'
+  const selectedPath = 'src/reception/Header.tsx',
+    selectedSource = 'export const reception = true;\n'
   const rootPath = 'src/home/HeaderNav.tsx',
     rootSource = 'export const home = true;\n'
   await track(selectedPath, selectedSource)
@@ -196,6 +240,10 @@ test('a source from another route reports the root-page mismatch before browser 
     manifestPath,
     `globalThis.__RSC_MANIFEST["/page"]=${JSON.stringify({ clientModules: { [rootPath]: { chunks: ['root.js'] } } })};`,
   )
+  await writeFile(
+    join(build, 'server/app-paths-manifest.json'),
+    '{"/page":"app/page.js"}',
+  )
   // Act / Assert
   await assert.rejects(
     readDevelopmentBundle(directory, {
@@ -206,24 +254,24 @@ test('a source from another route reports the root-page mismatch before browser 
     }),
     {
       message:
-        'Selected source src/dashboard/Header.tsx is not in the client code that the launched page (entryPath "/") loads, and a browser stop can only be armed in that code before input; start the run at the page whose component holds the stop (set entryPath to it) or choose a stop in the launched page\'s own components',
+        'Selected source src/reception/Header.tsx is not in the client code that the launched page (entryPath "/") loads, and a browser stop can only be armed in that code before input; start the run at the page whose component holds the stop (set entryPath to it) or choose a stop in the launched page\'s own components',
     },
   )
 })
 
-// Value: protects=a browser stop in a client component of a dynamic App route is sealed from the chunk Next writes under the route folder's own name ([id]); fails_when=the chunk is read under the client reference manifest's encoded name (%5Bid%5D) and the seal fails with ENOENT, as Devin Desktop's run on the invoice edit page did (Cycle 0158 Task 23); why_new=Next 16 writes each chunk entry of that manifest URI-encoded (encodeURIPath); seam=a development build whose dynamic route's manifest names its chunk encoded; no_claim=a real Next dev server, or a chunk Next serves only from memory
+// Value: protects=a browser stop in a client component of a dynamic App route is sealed from the chunk Next writes under the route folder's own name ([id]); fails_when=the chunk is read under the client reference manifest's encoded name (%5Bid%5D) and the seal fails with ENOENT, as Devin Desktop's run on the booking edit page did (Cycle 0158 Task 23); why_new=Next 16 writes each chunk entry of that manifest URI-encoded (encodeURIPath); seam=a development build whose dynamic route's manifest names its chunk encoded; no_claim=a real Next dev server, or a chunk Next serves only from memory
 test('a browser stop on a dynamic App route is sealed from the chunk Next writes under [id]', async (context) => {
   // Arrange
   const { directory, track } = await repositoryHarness(context),
-    path = 'app/ui/invoices/edit-form.tsx',
+    path = 'app/view/bookings/edit-form.tsx',
     source = 'export const editForm = true;\n'
   await track(path, source)
   const build = join(directory, '.next/dev'),
     manifestPath = join(
       build,
-      'server/app/invoices/[id]/edit/page_client-reference-manifest.js',
+      'server/app/bookings/[id]/edit/page_client-reference-manifest.js',
     ),
-    chunkPath = join(build, 'static/chunks/app/invoices/[id]/edit/page.js')
+    chunkPath = join(build, 'static/chunks/app/bookings/[id]/edit/page.js')
   await mkdir(dirname(manifestPath), { recursive: true })
   await mkdir(dirname(chunkPath), { recursive: true })
   const map = JSON.stringify({
@@ -238,24 +286,24 @@ test('a browser stop on a dynamic App route is sealed from the chunk Next writes
   await writeFile(
     join(build, 'server/app-paths-manifest.json'),
     JSON.stringify({
-      '/invoices/[id]/edit/page': 'app/invoices/[id]/edit/page.js',
+      '/bookings/[id]/edit/page': 'app/bookings/[id]/edit/page.js',
     }),
   )
   await writeFile(
     manifestPath,
-    `globalThis.__RSC_MANIFEST["/invoices/[id]/edit/page"]=${JSON.stringify({ clientModules: { [path]: { chunks: ['app/invoices/[id]/edit/page', 'static/chunks/app/invoices/%5Bid%5D/edit/page.js'] } } })};`,
+    `globalThis.__RSC_MANIFEST["/bookings/[id]/edit/page"]=${JSON.stringify({ clientModules: { [path]: { chunks: ['app/bookings/[id]/edit/page', 'static/chunks/app/bookings/%5Bid%5D/edit/page.js'] } } })};`,
   )
   // Act
   const acquired = await readDevelopmentBundle(
     directory,
     { path, hash: sha256(source), line: 1, column: 1 },
     undefined,
-    '/invoices/05294344/edit',
+    '/bookings/05294344/edit',
   )
   // Assert
   assert.equal(acquired.bundle.javascript, script)
   assert.deepEqual(acquired.discovery.candidates, [
-    'static/chunks/app/invoices/[id]/edit/page.js',
+    'static/chunks/app/bookings/[id]/edit/page.js',
   ])
 })
 
@@ -302,6 +350,10 @@ test('a client manifest chunk entry whose encoded .. segments leave .next/dev is
     manifestPath,
     `globalThis.__RSC_MANIFEST["/page"]=${JSON.stringify({ clientModules: { [path]: { chunks: ['static/chunks/%2E%2E/%2E%2E/%2E%2E/outside.js'] } } })};`,
   )
+  await writeFile(
+    join(build, 'server/app-paths-manifest.json'),
+    '{"/page":"app/page.js"}',
+  )
   // Act
   const acquisition = readDevelopmentBundle(directory, {
     path,
@@ -332,11 +384,15 @@ test('a large root chunk yields its bounded selected module without executing un
     mappings: 'AAAA',
   })
   const script = `${source}//# sourceMappingURL=data:application/json;base64,${Buffer.from(map).toString('base64')}\n//# sourceURL=webpack-internal:///(app-pages-browser)/./${path}\n`
-  const chunk = `/*${'x'.repeat(REPOSITORY_JAVASCRIPT_LIMIT_BYTES)}*/\neval(${JSON.stringify(script)});`
+  const chunk = `/*${'x'.repeat(9_000_000)}*/\neval(${JSON.stringify(script)});`
   await writeFile(join(build, 'large.js'), chunk)
   await writeFile(
     manifestPath,
     `globalThis.__RSC_MANIFEST["/page"]=${JSON.stringify({ clientModules: { [path]: { chunks: ['large.js'] } } })};`,
+  )
+  await writeFile(
+    join(build, 'server/app-paths-manifest.json'),
+    '{"/page":"app/page.js"}',
   )
   // Act
   const acquired = await readDevelopmentBundle(directory, {
@@ -346,11 +402,6 @@ test('a large root chunk yields its bounded selected module without executing un
     column: 1,
   })
   // Assert
-  assert.equal(
-    Buffer.byteLength(chunk) > REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
-    true,
-  )
-  assert.equal(Buffer.byteLength(chunk) < REPOSITORY_CHUNK_LIMIT_BYTES, true)
   assert.equal(acquired.bundle.javascript, script)
   assert.equal(acquired.bundle.chunkHash, sha256(chunk))
 })
@@ -454,7 +505,7 @@ test('a Next development lock created anew under a file id that differs from the
   const answer = await assertOnLargeIds(
     directory,
     new AbortController().signal,
-    { dev: owned.dev, ino: owned.ino },
+    { path: lock, dev: owned.dev, ino: owned.ino },
   ).then(
     () => 'taken for the owned lock',
     (error: unknown) => (error instanceof Error ? error.message : error),
@@ -478,7 +529,7 @@ test('the Next development lock a run owns is still taken for its own when its f
   const answer = await assertOnLargeIds(
     directory,
     new AbortController().signal,
-    { dev: owned.dev, ino: owned.ino },
+    { path: lock, dev: owned.dev, ino: owned.ino },
   ).then(
     () => 'taken for the owned lock',
     (error: unknown) => (error instanceof Error ? error.message : error),
@@ -754,7 +805,7 @@ test('DOM configuration compares literal text and attributes and refuses duplica
   })
 })
 
-// Value: protects=a declared click on a button below the fold (a "Load Newer" button under a long list) being sent at the button's scrolled centre; fails_when=the click target is hit-tested where it lies before scrolling, so every target below the viewport reads click-target-obscured; why_new=N65 Cursor trial on the TanStack Query load-more Pages example (Cycle 0065); seam=none
+// Value: protects=a declared click on a button below the fold (a "Load Newer" button under a long list) being sent at the button's scrolled centre; fails_when=the click target is hit-tested where it lies before scrolling, so every target below the viewport reads click-target-obscured; seam=none
 // Cycle 0066 task 13: the click step runs the scroll expression once and then reads the point, so this test runs the two in that order.
 test('a click target below the visible page is scrolled to the middle of the viewport and clicked there instead of being refused as obscured', () => {
   // Arrange: a 1280 × 720 viewport and a button whose centre starts 1,500 px down; the page answers a point only inside the viewport, as a browser does.
@@ -917,7 +968,7 @@ test('a click target already inside the viewport is clicked where it is, without
   assert.deepEqual(scrollRequests, [])
 })
 
-// Value: protects=a text condition an agent derives from JSX holding on the first run although the element's text carries the whitespace JSX keeps beside a child element; fails_when=the comparison goes back to exact textContent, or collapses only one side; why_new=the exact comparison ended a natural run on the dashboard's "Log in " button (Cycle 0039, N8-a); seam=none
+// Value: protects=a text condition an agent derives from JSX holding on the first run although the element's text carries the whitespace JSX keeps beside a child element; fails_when=the comparison goes back to exact textContent, or collapses only one side; why_new=the exact comparison ended a run on a button whose text is "Log in "; seam=none
 // Extended by the Cycle 0041 /ship coverage audit with the non-breaking space and tab row.
 // Value: protects=a label written with a non-breaking space or a tab holding against the literal an agent types with plain spaces; fails_when=the collapse is narrowed to spaces and line breaks; why_new=the other rows hold only spaces and one line break; seam=none
 test('a text condition holds when the element’s text and the declared text differ only in whitespace', () => {

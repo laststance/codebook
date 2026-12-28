@@ -15,15 +15,15 @@ import {
 } from './utils/reactScriptsFixture'
 
 const LIBRARY_TEXT = [
-  'export function createStore() {',
+  'export function createBox() {',
   '  const state = 1',
   '  return state',
   '}',
   '',
 ].join('\n')
-const STOP_FILE = 'src/createStore.ts'
+const STOP_FILE = 'src/createBox.ts'
 
-/** Stages a library at the repository root with an Example below it (P03's shape), a packed copy, and a served map that names the checked-out file. */
+/** Stages a library at the repository root with an Example below it, a packed copy, and a served map that names the checked-out file. */
 async function stageRootLibrary(context: TestContext) {
   const repository = await createReactScriptsRepository(context)
   const checkedOut = join(repository.root, STOP_FILE)

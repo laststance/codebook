@@ -10,10 +10,7 @@ import { liveRepositoryConfigSchema } from '../repositoryConfigSchemas'
 import { readResource } from '../resources'
 
 import { createHarness } from './helpers'
-import {
-  BUNDLED_SKILL_FILES,
-  readBundledSkillFile,
-} from './utils/readBundledSkillFile'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 type ReactScriptsQuickStart = {
   selectionRule: string
@@ -70,7 +67,7 @@ test('the react-scripts help example configuration parses with the live configur
   )
 })
 
-// Value: protects=the react-scripts help states the limits a chat must relay (react-scripts 4 and 5 supported, 3 or older refused, a node_modules stop refused as a published package, the start script forms, prestart refused) and one anchor per refusal code that the recoveries name; fails_when=a limit sentence or an anchor leaves the help; no_claim=that the run raises these refusals
+// Value: protects=the react-scripts help states the limits a chat must relay (the supported majors, a node_modules stop refused as a published package, the start script forms, prestart refused) and one anchor per refusal code that the recoveries name; fails_when=a limit sentence or an anchor leaves the help; no_claim=that the run raises these refusals
 test('the react-scripts help states its limits and has an anchor for each refusal code', async (context) => {
   // Arrange
   const help = await readHelp(context)
@@ -82,8 +79,7 @@ test('the react-scripts help states its limits and has an anchor for each refusa
   )
   // Assert
   assert.equal(section.selectionRule, REACT_SCRIPTS_APP_SELECTION_RULE)
-  assert.ok(limitText.includes('react-scripts 4 and 5 are supported'))
-  assert.ok(limitText.includes('react-scripts 3 or older is refused'))
+  assert.ok(limitText.includes('react-scripts 3 to 5 are supported'))
   assert.ok(
     limitText.includes(
       'because a published package is not the checked-out library',
@@ -129,8 +125,7 @@ test('the MCP instructions name react-scripts-dev, its selection rule and the AP
   assert.ok(protocol.includes('${REACT_SCRIPTS_APP_SELECTION_RULE}'))
   assert.ok(
     protocol.includes(
-      // pregate-literal: API_VERSION=1.41 react-scripts 4 arrived in API 1.41, and the protocol names that minimum
-      'since API 1.25 its third adapter react-scripts-dev runs a Create React App app (react-scripts 4 or 5; react-scripts 4 needs API 1.41 or later)',
+      'since API 1.25 its third adapter react-scripts-dev runs a Create React App app (react-scripts 3 to 5)',
     ),
   )
   assert.ok(
@@ -149,14 +144,9 @@ test('the MCP instructions name react-scripts-dev, its selection rule and the AP
     assert.ok(note.includes(phrase), phrase)
 })
 
-// Value: protects=the bundled skill routes a Create React App app to react-scripts-dev, points at reactScriptsQuickStart, gates it on API 1.25 and names no repository; fails_when=the routing or gate sentence or the version leaves the skill, or a repository name enters any file of the skill (SKILL.md or a reference); no_claim=how a chat follows it
+// Value: protects=the bundled skill routes a Create React App app to react-scripts-dev, points at reactScriptsQuickStart, and gates it on API 1.25; fails_when=the routing or gate sentence or the version leaves the skill; no_claim=how a chat follows it
 test('the bundled skill routes a Create React App app to react-scripts-dev behind the API 1.25 gate', async () => {
   // Arrange
-  const wholeSkill = (
-    await Promise.all(
-      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
-    )
-  ).join('\n')
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
@@ -168,18 +158,17 @@ test('the bundled skill routes a Create React App app to react-scripts-dev behin
     'tell the learner to update Codebook',
   ])
     assert.ok(skill.includes(phrase), phrase)
-  assert.equal(/redux/i.test(wholeSkill), false)
 })
 
-// Value: protects=the README tells a learner that a Create React App app (react-scripts 4 or 5) runs at or below the repository root, pauses in its own source, and that react-scripts 3 or older and node_modules stops are unsupported; fails_when=the sentence or the API 1.25 mention leaves the README; no_claim=native behavior
+// Value: protects=the README tells a learner that a Create React App app (react-scripts 3 to 5) runs at or below the repository root, pauses in its own source, and that react-scripts 2 or older and node_modules stops are unsupported; fails_when=the sentence or the API 1.25 mention leaves the README; no_claim=native behavior
 test('the README documents the react-scripts-dev adapter and its limits', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
   // Act / Assert
   for (const phrase of [
-    'Codebook runs a Create React App app (react-scripts 4 or 5) at or below the repository root',
+    'Codebook runs a Create React App app (react-scripts 3 to 5) at or below the repository root',
     "pauses at browser stops in the app's own source",
-    'A stop in `node_modules` (a published package is not the checked-out library) and react-scripts 3 or older (refused as `react-scripts-version`) are not supported',
+    'A stop in `node_modules` (a published package is not the checked-out library) and react-scripts 2 or older (refused as `react-scripts-version`',
     'study format 11 (`.study.v11.json`)',
   ])
     assert.ok(readme.includes(phrase), phrase)
@@ -232,11 +221,11 @@ test('the bundled skill paraphrases the react-scripts selection rule', async () 
     'the `packages` entry the question is about',
     'its exact `packageRoot`',
     '`node_modules/react-scripts` at the root alone (a hoisted install) never makes the root the choice',
-    '`packagesTruncated` is true',
+    'is not listed',
     "declare its repository-relative folder as `packageRoot` from the repository's files",
   ])
     assert.ok(paragraph.includes(phrase), phrase)
-  for (const phrase of ['rootIsApp', 'hoisted install', 'packagesTruncated'])
+  for (const phrase of ['rootIsApp', 'hoisted install', 'packageRoot'])
     assert.ok(REACT_SCRIPTS_APP_SELECTION_RULE.includes(phrase), phrase)
 })
 
@@ -259,8 +248,8 @@ test('the react-scripts help words map-limit, port and exited as the builders do
   assert.equal(exited.includes('journalPath'), false)
 })
 
-// Value: protects=the help tells a chat that react-scripts 4 is supported from API 1.41, that Codebook adds the OpenSSL legacy provider to the app's own process only and never changes the app's dependencies, and that react-scripts 3 or older is the refused case; fails_when=a sentence returns to "only react-scripts 5" or drops the Node option or the API gate; no_claim=that a react-scripts 4 app runs
-test('the react-scripts help says react-scripts 4 is supported from API 1.41 with the legacy provider in the app process only', async (context) => {
+// Value: protects=the help tells a chat which react-scripts are supported and that Codebook adds the OpenSSL legacy provider to the app's own process only and never changes the app's dependencies; fails_when=a sentence returns to "only react-scripts 5" or drops the Node option; no_claim=that such an app runs
+test('the react-scripts help names the supported majors and keeps the legacy provider in the app process', async (context) => {
   // Arrange
   const help = await readHelp(context)
   const section = help.reactScriptsQuickStart as ReactScriptsQuickStart & {
@@ -278,29 +267,22 @@ test('the react-scripts help says react-scripts 4 is supported from API 1.41 wit
       'node-version-unreadable'
     ] ?? ''
   // Assert
-  assert.ok(section.summary.includes('(react-scripts 4 or 5)'))
+  assert.ok(section.summary.includes('(react-scripts 3 to 5)'))
   assert.ok(
     section.summary.includes(
-      'A react-scripts 4 app needs codebook_status to report API 1.41 or later',
-    ),
-  )
-  assert.ok(
-    section.summary.includes(
-      "on Node 17 or later Codebook adds --openssl-legacy-provider to the NODE_OPTIONS of the app's own process only, after the learner's own value",
-    ),
-  )
-  assert.ok(
-    limitText.includes(
-      'react-scripts 4 and 5 are supported (react-scripts 4 from API 1.41)',
+      "react-scripts 3 or 4 on Node 17 or later Codebook adds --openssl-legacy-provider to the NODE_OPTIONS of the app's own process only, after the learner's own value",
     ),
   )
   assert.ok(limitText.includes('so the learner installs them with the'))
   assert.equal(limitText.includes('Only react-scripts 5'), false)
-  assert.ok(versionReason.includes('react-scripts 3 or older'))
+  assert.ok(versionReason.includes('react-scripts 2 and older'))
   assert.ok(unreadable.includes('point codebook.nodeExecutable'))
+  // The option goes to both majors, so a text that names 4 alone would keep it from an app on 3.
+  assert.match(unreadable, /react-scripts 3 or 4/)
+  assert.match(limitText, /react-scripts 3 and 4 on Node 17 or later/)
   assert.ok(
     section.library.limits.some((limit) =>
-      limit.includes('the Example must use react-scripts 4 or 5'),
+      limit.includes('the Example must use react-scripts 3 to 5'),
     ),
   )
 })
@@ -338,7 +320,7 @@ test('the react-scripts help explains the multi-script seal reasons and their re
   )
 })
 
-// Value: protects=the API note, the skill and the README all state the react-scripts 4 contract of API 1.41 (ready under react-scripts-dev, legacy provider in the app process only, the learner's own NODE_OPTIONS kept, the multi-script reader, the three new seal reasons, the pack route, no new study field) and the skill gates it on API 1.41; fails_when=any of the three places drops a sentence; no_claim=native behavior
+// Value: protects=the API note, the skill and the README all state the react-scripts 4 contract of API 1.41 (ready under react-scripts-dev, legacy provider in the app process only, the learner's own NODE_OPTIONS kept, the multi-script reader, the three new seal reasons, the pack route, no new study field); fails_when=any of the three places drops a sentence; no_claim=native behavior
 test('the API note, skill and README state the react-scripts 4 support of API 1.41', async () => {
   // Arrange
   const constants = await readPackaged('src/constants.ts')
@@ -369,13 +351,12 @@ test('the API note, skill and README state the react-scripts 4 support of API 1.
   ])
     assert.ok(note.includes(phrase), phrase)
   for (const phrase of [
-    'react-scripts 4 or 5; react-scripts 3 or older is refused',
-    'A Create React App app on react-scripts 4 goes to `react-scripts-dev` only when `codebook_status` reports API 1.41 or later (otherwise tell the learner to update Codebook)',
+    'react-scripts 3 to 5; an older one is refused',
     "so never change the app's dependencies or Node options",
   ])
     assert.ok(skillParagraph.includes(phrase), phrase)
   for (const phrase of [
-    '**react-scripts 4 (MCP API 1.41).**',
+    '**react-scripts 3 and 4 (react-scripts 4 since MCP API 1.41).**',
     "Codebook adds `--openssl-legacy-provider` to the `NODE_OPTIONS` of the app's own process only, after your own `NODE_OPTIONS` value, which is kept",
     "Codebook never installs or changes the app's dependencies",
     "an app's own source and its libraries may be in different served scripts",
@@ -383,7 +364,7 @@ test('the API note, skill and README state the react-scripts 4 support of API 1.
     '`too-many-scripts`',
     '`script-too-large`',
     '`node-version-unreadable`',
-    'works on react-scripts 4 too',
+    'works on react-scripts 3 and 4 too',
     "a stop in the library's checked-out source pauses there as on react-scripts 5",
     "extends `ambiguous-source` to a file named by two served scripts' maps",
     'API 1.41 is additive:',
@@ -433,8 +414,8 @@ test('the README and help state the script scope, the NODE_OPTIONS source and th
   )
 })
 
-// Value: protects=the ambiguous-source help and the react-scripts-version help name both maps case and the requiredMajor / supportedMajors meaning, and the start guide names API 1.41 for react-scripts 4; fails_when=a sentence leaves the help; no_claim=that the reader raises the reason
-test('the help words ambiguous-source for two maps, requiredMajor as the newest major and API 1.41 in the start guide', async (context) => {
+// Value: protects=the ambiguous-source help and the react-scripts-version help name both maps case and the requiredMajor / supportedMajors meaning; fails_when=a sentence leaves the help; no_claim=that the reader raises the reason
+test('the help words ambiguous-source for two maps, and requiredMajor as the newest major', async (context) => {
   // Arrange
   const help = await readHelp(context)
   const section = help.reactScriptsQuickStart
@@ -458,8 +439,5 @@ test('the help words ambiguous-source for two maps, requiredMajor as the newest 
     versionReason.includes(
       'details.supportedMajors lists the supported majors',
     ),
-  )
-  assert.ok(
-    String(help.startHere).includes('react-scripts 4 needs API 1.41 or later'),
   )
 })

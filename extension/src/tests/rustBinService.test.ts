@@ -208,7 +208,7 @@ test('confirmed rust-bin run records lazily, omits raw CLI args from manifest/ru
   await service.stop({ instanceId: service.instanceId, runId: record.id })
 
   // Assert
-  assert.equal(savedState.rustBin.learningCoverage, 'complete')
+  assert.equal(savedState.rustBin.learningCoverage, 'saved')
   assert.deepEqual(savedState.rustBin.learningMissing, [])
   assert.equal(headerText.includes('super-secret-value-42'), false)
   assert.equal(headerText.includes('positional-secret-xyz'), false)

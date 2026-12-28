@@ -94,7 +94,7 @@ function pathOfStop(
  * Called by {@link nameOf}; other observations carry none.
  * @param fields - The observation's fields.
  * @returns `{ routeHandler: { method, route } }` when both are strings, else an empty object.
- * @example routeHandlerOf({ routeHandler: { method: 'POST', route: '/api/todos', path: '/api/todos' } }) // => { routeHandler: { method: 'POST', route: '/api/todos' } }
+ * @example routeHandlerOf({ routeHandler: { method: 'POST', route: '/api/items', path: '/api/items' } }) // => { routeHandler: { method: 'POST', route: '/api/items' } }
  */
 function routeHandlerOf(fields: PauseFields): {
   routeHandler?: { method: string; route: string }
@@ -112,7 +112,7 @@ function routeHandlerOf(fields: PauseFields): {
  * Called by {@link nameOf}; other observations carry none.
  * @param fields - The observation's fields.
  * @returns `{ apiRoute: { method, route } }` when both are strings, else an empty object.
- * @example apiRouteOf({ apiRoute: { method: 'GET', route: '/api/data', path: '/api/data' } }) // => { apiRoute: { method: 'GET', route: '/api/data' } }
+ * @example apiRouteOf({ apiRoute: { method: 'GET', route: '/api/items', path: '/api/items' } }) // => { apiRoute: { method: 'GET', route: '/api/items' } }
  */
 function apiRouteOf(fields: PauseFields): {
   apiRoute?: { method: string; route: string }

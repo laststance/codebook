@@ -36,7 +36,7 @@ export type PagesServerStopSealRequest = {
   signal?: AbortSignal
   /** The run's discovery cache, shared by every stop of the run: the server seal and the page's browser seal spend one budget. */
   cache: NextPagesDiscoveryCache
-  /** Fetches a listed browser chunk from the owned server when no file of it exists in `.next/dev`. */
+  /** Fetches a listed browser chunk from the owned server when no file of it exists in the build folder. */
   fetchChunk?: NextPagesChunkFetcher
 }
 

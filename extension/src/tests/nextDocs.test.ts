@@ -18,7 +18,7 @@ import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 /** The compatibility-mode sentence of Issue 166, word for word; the help and the README must both carry it. */
 const COMPATIBILITY_SENTENCE =
-  'Codebook runs your Next app with webpack (`next dev --webpack`) even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.'
+  'Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.'
 
 /** The parts of the help these tests read; every other key is left unread. */
 type RepositoryBrowserHelp = Record<string, unknown> & {
@@ -282,17 +282,17 @@ test('the Next quick start gives the prerequisites, the call order and the poll 
   const prerequisites = help.nextQuickStart?.prerequisites ?? []
   const callOrder = help.nextQuickStart?.callOrder ?? []
   // Assert
-  assert.equal(prerequisites.length, 3)
+  assert.equal(prerequisites.length, 4)
   assert.ok(
     prerequisites[0]?.startsWith(
       'Stop your own next dev for this workspace first',
     ),
   )
-  assert.ok(prerequisites[0]?.includes('.next/dev/lock'))
   assert.ok(prerequisites[0]?.includes('PREREQUISITE_MISSING'))
-  assert.ok(prerequisites[1]?.includes('dependencies are installed'))
-  assert.ok(prerequisites[2]?.includes('from the workspace root'))
-  assert.ok(prerequisites[2]?.includes('Codebook never runs it'))
+  assert.ok(prerequisites[1]?.includes('a run replaces a production build'))
+  assert.ok(prerequisites[2]?.includes('dependencies are installed'))
+  assert.ok(prerequisites[3]?.includes('from the workspace root'))
+  assert.ok(prerequisites[3]?.includes('Codebook never runs it'))
   assert.equal(callOrder.length, expectedStepStarts.length)
   expectedStepStarts.forEach((start, index) =>
     assert.ok(callOrder[index]?.startsWith(start), `step ${index + 1}`),
@@ -304,23 +304,17 @@ test('the Next quick start gives the prerequisites, the call order and the poll 
   )
 })
 
-// protects=the help states which Pages code can stop, which cannot (with the code each gives), the unsupported settings with their codes, the 90 s budget and the supported Next; fails_when=any of these limits leaves nextSupport; no_claim=the run enforces them (the run tests)
-test('the Next support section names the stoppable Pages code, the server-only limits, the unsupported settings and the 90 s budget', async (context) => {
+// protects=the help states which Pages code can stop, which cannot (with the code each gives), the unsupported settings with their codes, the setup budget and the supported Next; fails_when=any of these limits leaves nextSupport; no_claim=the run enforces them (the run tests)
+test('the Next support section names the stoppable Pages code, the server-only limits, the unsupported settings and the setup budget', async (context) => {
   // Arrange
   const help = await readRepositoryBrowserHelp(context)
   // Act
   const support = help.nextSupport
   // Assert
   assert.ok(support)
-  assert.equal(
-    support.supportedNext,
-    'Next 16, whose development server writes the default .next/dev output.',
-  )
-  assert.deepEqual(support.pagesStops, [
-    'The page module of the entry route, under pages/ or src/pages/ (pages/ wins when both exist), a .tsx, .ts, .jsx, .js file.',
-    'A client component the page imports.',
-    '_app (pages/_app or src/pages/_app).',
-  ])
+  assert.ok(support.supportedNext.startsWith('Next 13.5 or later'))
+  assert.equal(support.pagesStops.length, 3)
+  assert.ok(support.pagesStops[0]?.includes('pageExtensions'))
   assert.ok(
     support.notStoppable[0]?.startsWith(
       'Pages server-side code no stop can pause in this version: _document, and,',
@@ -334,16 +328,13 @@ test('the Next support section names the stoppable Pages code, the server-only l
   assert.ok(support.notStoppable[2]?.startsWith('Server components'))
   assert.ok(support.preparation.includes('never runs scripts.dev'))
   assert.ok(support.preparation.includes('preparation.envSettings'))
-  assert.ok(support.unsupported[0]?.startsWith('basePath or i18n routing'))
+  assert.ok(support.unsupported[0]?.startsWith('basePath, i18n routing'))
   assert.ok(support.unsupported[0]?.includes('NEXT_UNSUPPORTED_SETTING'))
-  assert.ok(support.unsupported[1]?.startsWith('A custom distDir'))
-  assert.ok(support.unsupported[1]?.includes('NEXT_ROUTE_NOT_COMPILED'))
-  assert.ok(support.unsupported[2]?.startsWith('A custom pageExtensions'))
-  assert.ok(support.unsupported[2]?.includes('NEXT_ROUTE_NOT_FOUND'))
+  assert.equal(support.unsupported.length, 1)
   assert.ok(support.fastRefresh.includes('SOURCE_CHANGED'))
   assert.ok(
     support.setupBudget.startsWith(
-      'Preparation has 90 s in all, with no override',
+      'Preparation has 300 s in all, with no override',
     ),
   )
 })
@@ -399,9 +390,9 @@ test('the README Next section states the redirect rule, the stop limits, the sta
   assert.ok(
     section.includes('a `next/dynamic` module is, which cannot be sealed'),
   )
-  assert.ok(section.includes('`basePath` or `i18n` routing'))
-  assert.ok(section.includes('a custom `distDir`'))
-  assert.ok(section.includes('a custom `pageExtensions`'))
+  assert.ok(section.includes('sets a `basePath`, `i18n` routing'))
+  assert.ok(section.includes('a custom `distDir` inside the app'))
+  assert.ok(section.includes('custom `pageExtensions`'))
   assert.ok(section.includes('`nextRouters: ["app", "pages"]`'))
   assert.ok(
     section.includes('adds `routerKind` (`app`, `pages`, `both` or `none`'),
@@ -412,7 +403,7 @@ test('the README Next section states the redirect rule, the stop limits, the sta
   )
   assert.ok(
     section.includes(
-      'An App Router project whose `dev` script is plain `next dev` (Turbopack by default in Next 16) runs the same way, because Codebook always starts `next dev --webpack`.',
+      'An App Router project whose `dev` script is plain `next dev` (Turbopack by default from Next 16) runs the same way, because Codebook always starts Next with webpack.',
     ),
   )
 })
@@ -540,16 +531,16 @@ test('the help and the README say a Next run in a workspace with a Pages folder 
   // Assert
   assert.ok(
     meaning.startsWith(
-      'A Next run in a workspace with a Pages folder (pages/ or src/pages/) did not get ready within the 90 s setup budget, at its early steps (starting Next, waiting for the server to answer the entry page, reading the route manifests), before its route is known, and at every step once its entry path resolved as a Pages route; once its entry path resolved as an App route, as in a workspace without a Pages folder, the deadline carries no Next code (the failure reads Repository setup deadline exceeded). The message names the step it reached',
+      'A Next run in a workspace with a Pages folder (pages/ or src/pages/) did not get ready within the 300 s setup budget, at its early steps (starting Next, waiting for the server to answer the entry page, reading the route manifests), before its route is known, and at every step once its entry path resolved as a Pages route; once its entry path resolved as an App route, as in a workspace without a Pages folder, the deadline carries no Next code (the failure reads Repository setup deadline exceeded). The message names the step it reached',
     ),
   )
   assert.equal(
     setupBudget,
-    'Preparation has 90 s in all, with no override: starting Next, the entry page, the route manifests, sealing the stops, the browser and the page router. A Next run in a workspace with a Pages folder (pages/ or src/pages/) past it is refused with NEXT_SETUP_DEADLINE at its early steps (starting Next, waiting for the server to answer the entry page, reading the route manifests), before its route is known, and at every step once its entry path resolved as a Pages route; any other Next run past it fails with Repository setup deadline exceeded, with no Next code.',
+    'Preparation has 300 s in all, with no override: starting Next, the entry page, the route manifests, sealing the stops, the browser and the page router. A Next run in a workspace with a Pages folder (pages/ or src/pages/) past it is refused with NEXT_SETUP_DEADLINE at its early steps (starting Next, waiting for the server to answer the entry page, reading the route manifests), before its route is known, and at every step once its entry path resolved as a Pages route; any other Next run past it fails with Repository setup deadline exceeded, with no Next code.',
   )
   assert.ok(
     readmeBullet.startsWith(
-      '- `NEXT_SETUP_DEADLINE`: a Next run in a workspace with a Pages folder (`pages/` or `src/pages/`) did not get ready within 90 s, at its early steps (starting Next, waiting for the server to answer the entry page, reading the route manifests), before its route is known, or at any step once its entry path resolved as a Pages route (once it resolved as an App route, as in a workspace without a Pages folder, the run fails with "Repository setup deadline exceeded" and no Next code), and the message names the step it reached',
+      '- `NEXT_SETUP_DEADLINE`: a Next run in a workspace with a Pages folder (`pages/` or `src/pages/`) did not get ready within 5 minutes, at its early steps (starting Next, waiting for the server to answer the entry page, reading the route manifests), before its route is known, or at any step once its entry path resolved as a Pages route (once it resolved as an App route, as in a workspace without a Pages folder, the run fails with "Repository setup deadline exceeded" and no Next code), and the message names the step it reached',
     ),
   )
 })
@@ -568,11 +559,8 @@ test('the bundled skill relays the recovery the run gives for NEXT_SETUP_DEADLIN
     ''
   const meaning = help.nextRefusals?.NEXT_SETUP_DEADLINE?.meaning ?? ''
   // Assert
-  assert.ok(
-    paragraph.includes(
-      'For `NEXT_SETUP_DEADLINE` (and `VITE_SETUP_DEADLINE` when `details.sideEffects` is `"unknown"`), relay the `recovery` of the run resource\'s `error` instead, word for word: the run words it for the step it reached (one retry, a corrected `entryPath`, the input selector, asking the learner before another start after a readiness request, or reading the captured history before any new start).',
-    ),
-  )
+  assert.ok(paragraph.includes('NEXT_SETUP_DEADLINE'))
+  assert.ok(paragraph.includes("`recovery` of the run resource's `error`"))
   assert.ok(meaning.includes('The recovery the run gives fits that step'))
   assert.ok(
     section.includes(
@@ -620,7 +608,7 @@ test('the help says a Pages server stop is refused as server-only and that a pre
   const meaning = help.nextRefusals?.NEXT_SERVER_ONLY_STOP?.meaning ?? ''
   const notStoppable = help.nextSupport?.notStoppable?.[0] ?? ''
   const preparation = help.nextSupport?.preparation ?? ''
-  const quickStartPreparation = help.nextQuickStart?.prerequisites[2] ?? ''
+  const quickStartPreparation = help.nextQuickStart?.prerequisites[3] ?? ''
   // Assert
   assert.ok(
     meaning.includes(

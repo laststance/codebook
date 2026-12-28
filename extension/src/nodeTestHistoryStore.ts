@@ -481,7 +481,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * Lists the histories of the current workspace, newest first, without exposing the private storage directory: one summary per history ({@link summarize}), a history whose journal verifies and one whose header alone can be read ({@link listedHeader}) as unavailable; called by the Study workspace's refresh every 250 ms and by the `codebook://node-history` catalog.
    * A history whose files did not change since the last list is not read again: only a new folder, a history this window still writes, a journal or seal that changed and a changed learning material are read, at most {@link NODE_HISTORY_SUMMARY_READ_CONCURRENCY} at a time.
    * @returns The summaries of the listed histories.
-   * @example await store.list() // => [{ studyId, status: 'complete', verdict: 'Test passed · exit code 0', learningCoverage: 'partial', … }]
+   * @example await store.list() // => [{ studyId, status: 'complete', verdict: 'Test passed · exit code 0', learningCoverage: 'saved', … }]
    */
   async list(): Promise<Types['Summary'][]> {
     const names = await readdir(this.directory).catch((error) => {
@@ -547,7 +547,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * A sealed journal is immutable, so an unchanged journal and seal keep their summary; a changed learning material alone is read and checked against the citable events the summary keeps, without reading the journal again.
    * @param studyId - The history's study id.
    * @returns The history's summary, or `undefined` for a folder that holds no history of this workspace.
-   * @example await store.summarize(studyId) // => { status: 'complete', learningCoverage: 'complete', learningMissing: [], … }
+   * @example await store.summarize(studyId) // => { status: 'complete', learningCoverage: 'saved', learningMissing: [], … }
    */
   summarize(studyId: StudyId): Promise<Types['Summary'] | undefined> {
     // One read per history at a time, as the material writes are: two reads of a recording would continue its shared scan from one offset and apply the same entries twice (F216). A later call finds the memo the earlier one made.

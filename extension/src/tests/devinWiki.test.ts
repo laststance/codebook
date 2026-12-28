@@ -171,7 +171,7 @@ test('browser Update LLM Wiki link in Devin Desktop confirms with Devin Local co
     realFreshnessCheck: true,
   })
   context.after(() => project.close())
-  const updatedSourceText = 'export const invoiceTotal = 42\n'
+  const updatedSourceText = 'export const bookingTotal = 42\n'
   await mkdir(join(project.projectRoot, 'src'), { recursive: true })
   await writeFile(join(project.projectRoot, 'src/a.ts'), updatedSourceText)
   await publishGeneratedWiki(externalOutput, project.projectRoot)
@@ -694,7 +694,7 @@ test('Devin Desktop status, notice, leftover, view, and browser reader wording c
       state: 'running',
       host: 'devin',
       startedAt: '2026-12-17T12:10:00.000Z',
-      timeoutMs: 900_000,
+      timeoutMs: 1_200_000,
       candidateStaged: false,
       ...output,
     },
@@ -741,7 +741,8 @@ test('Devin Desktop status, notice, leftover, view, and browser reader wording c
       state: 'timed-out',
       host: 'devin',
       finishedAt: '2026-12-17T12:10:00.000Z',
-      timeoutMs: 900_000,
+      timeoutMs: 1_200_000,
+      wasSilent: true,
       site: 'kept',
       ...output,
     },
@@ -1056,29 +1057,29 @@ test('an unexpired running Devin Desktop marker stays live after its extension h
     readStart: async () => undefined,
   }
 
-  // Act & Assert: update marker stays live inside 15 min bound and frees at/after 15 min
+  // Act & Assert: the marker stays live for 20 minutes and frees the Wiki then
   const updateInside = await readLiveWikiUpdateMarker(updateOutput, 'own', {
     ...deadOwnerJudgement,
-    nowMs: startedAtMs + 14 * 60_000,
+    nowMs: startedAtMs + 19 * 60_000,
   })
   const updateExpired = await readLiveWikiUpdateMarker(updateOutput, 'own', {
     ...deadOwnerJudgement,
-    nowMs: startedAtMs + 15 * 60_000,
+    nowMs: startedAtMs + 20 * 60_000,
   })
   assert.equal(updateInside.kind, 'live')
   assert.equal(updateExpired.kind, 'unowned')
 
-  // Act & Assert: generate marker stays live inside 55 min bound and frees at/after 55 min
+  // Act & Assert: so does a generation's
   const generateInside = await readLiveWikiUpdateMarker(generateOutput, 'own', {
     ...deadOwnerJudgement,
-    nowMs: startedAtMs + 54 * 60_000,
+    nowMs: startedAtMs + 19 * 60_000,
   })
   const generateExpired = await readLiveWikiUpdateMarker(
     generateOutput,
     'own',
     {
       ...deadOwnerJudgement,
-      nowMs: startedAtMs + 55 * 60_000,
+      nowMs: startedAtMs + 20 * 60_000,
     },
   )
   assert.equal(generateInside.kind, 'live')

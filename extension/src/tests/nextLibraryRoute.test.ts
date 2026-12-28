@@ -21,7 +21,6 @@ import type {
 } from '../libraryPackage'
 import type { LibraryRouteDependencies } from '../libraryRoute'
 import { NextLibraryRoute } from '../nextLibraryRoute'
-import type { LibraryDependencyRelation } from '../utils/assertLibraryRouteSupported'
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -30,7 +29,7 @@ const PAGE_HASH = 'a'.repeat(64)
 const SERVER_HASH = 'b'.repeat(64)
 const OTHER_HASH = 'c'.repeat(64)
 const PAGE_ASSET = 'static/chunks/main-app.js'
-const SERVER_ASSET = 'vendor-chunks/react-redux.js'
+const SERVER_ASSET = 'vendor-chunks/react-statebox.js'
 
 /** Tells the route the test page's origin is the run's own. */
 const isOwned = (origin: string): boolean => origin === ORIGIN
@@ -39,7 +38,7 @@ const isOwned = (origin: string): boolean => origin === ORIGIN
 const hasNoOrigin = (): boolean => false
 
 const FACTS: LibraryPackageFacts = {
-  package: 'react-redux',
+  package: 'react-statebox',
   version: '9.3.1',
   packageRoot: '.',
   revision: 'a'.repeat(40),
@@ -79,7 +78,7 @@ async function buildRoute(context: TestContext) {
     await mkdtemp(join(tmpdir(), 'codebook-next-route-')),
   )
   context.after(() => removeTestFolder(root))
-  const appRoot = join(root, 'examples', 'rr-rsc-context')
+  const appRoot = join(root, 'examples', 'server-page')
   const libraryRoot = root
   const privateFolder = join(
     root,
@@ -95,20 +94,18 @@ async function buildRoute(context: TestContext) {
   const edgeOutput = join(appRoot, '.next', 'dev', 'server', 'edge')
   await mkdir(serverOutput, { recursive: true })
   const journal: { type: string; detail?: unknown }[] = []
-  const relations: (LibraryDependencyRelation | undefined)[] = []
-  const packedRoot = join(realPrivateFolder, 'node_modules', 'react-redux')
+  const packedRoot = join(realPrivateFolder, 'node_modules', 'react-statebox')
   const dependencies: LibraryRouteDependencies = {
     confirm: async () => true,
     resolveNode: async () => ({
       executable: process.execPath,
       version: '24.0.0',
     }),
-    assertSupported: async (inputs) => {
-      relations.push(inputs.dependencyRelation)
+    assertSupported: async () => {
       return {
         libraryRoot,
         relativeRoot: '.',
-        name: 'react-redux',
+        name: 'react-statebox',
         version: '9.3.1',
         peers: [],
         packageManager: {
@@ -116,13 +113,14 @@ async function buildRoute(context: TestContext) {
           name: 'pnpm',
           version: '11.23.0',
           executable: '/bin/pnpm',
+          packsWithScripts: false,
         },
+        build: { script: 'build', owner: 'library' },
       }
     },
     readManifest: async () => ({ peers: [] }),
     allocatePrivateFolder: async () => realPrivateFolder,
-    prepareCore: async (_declared, _roots, prepareDependencies) => {
-      relations.push(prepareDependencies.dependencyRelation)
+    prepareCore: async () => {
       await mkdir(packedRoot, { recursive: true })
       const prepared: PreparedLibraryCore = {
         facts: FACTS,
@@ -147,7 +145,7 @@ async function buildRoute(context: TestContext) {
     declared: '.',
     workspace: root,
     appRoot,
-    appRootRelative: 'examples/rr-rsc-context',
+    appRootRelative: 'examples/server-page',
     record: (type, detail) => journal.push({ type, detail }),
     dependencies,
   })
@@ -161,7 +159,6 @@ async function buildRoute(context: TestContext) {
     reportPath: join(realPrivateFolder, 'report.jsonl'),
     route,
     journal,
-    relations,
     controller: new AbortController(),
   }
 }
@@ -246,15 +243,14 @@ async function thrownBy(action: () => unknown): Promise<unknown> {
 }
 
 // Value: protects=a Next library run asks for the direct relation twice and writes a preload that hooks Next's webpack-config module into the private folder; fails_when=the relation is left at direct-or-installed or the react-scripts preload is written; why_new=the Next flavor is new; seam=none; no_claim=a real Next start
-test('plans with the direct relation and writes the Next preload into the private folder', async (context) => {
+test('writes the Next preload into the private folder', async (context) => {
   // Arrange
   const run = await stage(context)
   // Act
   const preload = await readFile(run.route.preloadPath(), 'utf8')
   // Assert
-  assert.deepEqual(run.relations, ['direct', 'direct'])
   assert.equal(run.route.preloadPath(), join(run.privateFolder, 'preload.cjs'))
-  assert.match(preload, /^const CONFIG = \{"packageName":"react-redux"/)
+  assert.match(preload, /^const CONFIG = \{"packageName":"react-statebox"/)
   assert.match(preload, /webpack-config/)
 })
 
@@ -315,7 +311,7 @@ test('reports an installed copy the server loaded outside webpack as another cop
   const packed = await put(join(run.packedRoot, 'dist', 'rsc.mjs'))
   await writeCompilations(run, [packed])
   const installed = await put(
-    join(run.appRoot, 'node_modules', 'react-redux', 'dist', 'index.cjs'),
+    join(run.appRoot, 'node_modules', 'react-statebox', 'dist', 'index.cjs'),
   )
   // Act
   run.route.serverAttached()
@@ -370,7 +366,7 @@ test('reports an installed copy inside a matched server chunk beside the packed 
   const run = await stage(context)
   const packed = await put(join(run.packedRoot, 'dist', 'rsc.mjs'))
   const installed = await put(
-    join(run.appRoot, 'node_modules', 'react-redux', 'dist', 'rsc.mjs'),
+    join(run.appRoot, 'node_modules', 'react-statebox', 'dist', 'rsc.mjs'),
   )
   await writeCompilations(run, [packed, installed])
   // Act
@@ -450,7 +446,7 @@ test('marks the observation unreadable when the package is an external module', 
   // Arrange
   const run = await stage(context)
   const packed = await put(join(run.packedRoot, 'dist', 'rsc.mjs'))
-  await writeCompilations(run, [packed], { externals: ['react-redux'] })
+  await writeCompilations(run, [packed], { externals: ['react-statebox'] })
   // Act
   run.route.serverAttached()
   run.route.observeParsedScript(pageScript())
@@ -461,7 +457,7 @@ test('marks the observation unreadable when the package is an external module', 
   assert.deepEqual(
     run.journal.find((entry) => entry.type === 'library.observation-unreadable')
       ?.detail,
-    { cause: 'library-externalized: react-redux' },
+    { cause: 'library-externalized: react-statebox' },
   )
 })
 

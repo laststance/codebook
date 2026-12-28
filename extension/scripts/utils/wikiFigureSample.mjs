@@ -14,202 +14,208 @@ function fileWithLines(lines) {
   ).join('')
 }
 
-/** The files the sample figures cite. The lines and their numbers are those of the working examples of Decision Table, Code Step Tour and Numbered Callouts on the pinned Explainer Pattern page, so the Reader DOM check compares what a press does with what it does there. */
+/** The files the sample figures cite: the desk of an invented library, where a visitor borrows books and writes notes about them. Only the lines a figure names are written; the others are comments. */
 export const FIGURE_SOURCES = {
-  'auth.config.ts': fileWithLines({
-    8: '    authorized({ auth, request: { nextUrl } }) {',
-    9: '      const isLoggedIn = !!auth?.user',
-    10: "      const isOnDashboard = nextUrl.pathname.startsWith('/dashboard')",
-    11: '      if (isOnDashboard) {',
-    12: '        if (isLoggedIn) return true',
-    13: '        return false',
-    14: '      } else if (isLoggedIn) {',
-    15: "        return Response.redirect(new URL('/dashboard', nextUrl))",
-    16: '      }',
-    17: '      return true',
-    18: '    },',
+  'desk/lending.ts': fileWithLines({
+    4: 'export function mayTakeHome(book, visitor) {',
+    5: '  const hasCard = Boolean(visitor.card)',
+    6: "  const isRare = book.shelf.startsWith('rare/')",
+    7: '  if (isRare) {',
+    8: "    if (hasCard) return 'read it here'",
+    9: "    return 'ask at the desk'",
+    10: '  }',
+    11: "  if (hasCard) return 'take it home'",
+    12: '  offerCard(visitor)',
+    13: "  return 'read it here'",
+    14: '}',
   }),
-  'app/ui/search.tsx': fileWithLines({
-    6: 'export default function Search({ placeholder }) {',
-    10: '  const handleSearch = useDebouncedCallback((term: string) => {',
-    11: '    const params = new URLSearchParams(searchParams)',
-    12: "    params.set('page', '1')",
-    13: '    if (term) {',
-    14: "      params.set('query', term)",
-    15: '    } else {',
-    16: "      params.delete('query')",
-    17: '    }',
-    18: '    replace(`${pathname}?${params.toString()}`)',
-    19: '  }, 300)',
-    26: '      <input',
-    29: '        onChange={(e) => {',
-    30: '          handleSearch(e.target.value)',
-    31: '        }}',
+  'desk/note-field.ts': fileWithLines({
+    8: 'export function NoteField(book, page) {',
+    14: '  const keepNote = afterPause(async (text) => {',
+    15: '    const note = text.trim()',
+    16: '    if (note.length > LONGEST) {',
+    17: '      return page.say(`${note.length - LONGEST} letters too many`)',
+    18: '    }',
+    19: '    const kept = await notes.put(book.id, note)',
+    20: '    if (kept.before === note) return',
+    21: "    page.show(book, { mark: 'kept' })",
+    22: '    await tellReadersOf(book, kept)',
+    23: '  }, 300)',
+    29: "  field.addEventListener('input', () => {",
+    30: '    keepNote(field.value)',
+    31: '  })',
   }),
-  'app/dashboard/invoices/page.tsx': fileWithLines({
-    20: 'export default async function Page(props) {',
-    25: '  const totalPages = await fetchInvoicesPages(query)',
-    36: '        <Table query={query} currentPage={currentPage} />',
+  'desk/book-page.ts': fileWithLines({
+    12: 'export async function BookPage(id) {',
+    17: '  const count = await countNotesOfTheBook(id)',
+    24: '  page.append(await NotesOfTheBook({ id, first: 0 }))',
   }),
-  'app/ui/invoices/table.tsx': fileWithLines({
-    8: 'export default async function InvoicesTable({ query, currentPage }) {',
-    15: '  const invoices = await fetchFilteredInvoices(query, currentPage)',
+  'desk/notes-of-the-book.ts': fileWithLines({
+    6: 'export async function NotesOfTheBook({ id, first }) {',
+    9: '  const notes = await readNotesOfTheBook(id, first)',
   }),
-  'app/lib/data.ts': fileWithLines({
-    1: "import { db } from '@/db'",
-    120: 'export async function fetchFilteredInvoices(query, currentPage) {',
-    129: '    const data = await db',
-    154: '    return data.map((row) => ({',
+  'desk/notes.ts': fileWithLines({
+    2: "import { db } from './open-database'",
+    44: 'export async function readNotesOfTheBook(id, first) {',
+    47: '  const rows = await db.all(NOTES_OF_A_BOOK, id, first)',
+    58: '  return rows.map((row) => ({',
   }),
-  'app/lib/retry.ts': fileWithLines({
-    3: 'export async function fetchWithRetry(url) {',
+  'desk/retry.ts': fileWithLines({
+    3: 'export async function askTheCatalogue(title) {',
     4: '  for (let attempt = 0; attempt < 5; attempt += 1) {',
     7: '    await sleep(100 * 2 ** attempt)',
   }),
-  'app/lib/queue.ts': fileWithLines({
+  'desk/queue.ts': fileWithLines({
     2: 'const LIMIT = 10',
     5: '  if (waiting.length >= LIMIT) return drop(job)',
     9: 'setInterval(() => run(waiting.splice(0, 2)), 1000)',
   }),
 }
 
-/** One record of each pattern, with the conditions, steps and callouts of the pinned page's examples. */
+/** One record of each pattern that is drawn from source. */
 export const FIGURE_RECORDS = [
   {
-    id: 'who-may-open',
+    id: 'who-may-take-it-home',
     kind: 'decision-table',
-    title: 'Who may open which page',
-    point: 'Two questions decide every request.',
+    title: 'Who may take which book home',
+    point: 'Two questions decide it at the desk.',
     conditions: [
       {
-        id: 'dashboard',
-        label: 'Page under /dashboard',
-        path: 'auth.config.ts',
-        line: 10,
-        has: "startsWith('/dashboard')",
+        id: 'rare',
+        label: 'Book from rare/',
+        path: 'desk/lending.ts',
+        line: 6,
+        has: "startsWith('rare/')",
       },
       {
-        id: 'signedIn',
-        label: 'Signed in',
-        path: 'auth.config.ts',
-        line: 9,
-        has: '!!auth?.user',
+        id: 'card',
+        label: 'Has a card',
+        path: 'desk/lending.ts',
+        line: 5,
+        has: 'Boolean(visitor.card)',
       },
     ],
     rows: [
       {
-        when: { dashboard: true, signedIn: true },
-        result: 'The page opens.',
-        path: 'auth.config.ts',
-        line: 12,
-        has: 'return true',
+        when: { rare: true, card: true },
+        result: 'The visitor reads it here.',
+        path: 'desk/lending.ts',
+        line: 8,
+        has: "return 'read it here'",
       },
       {
-        when: { dashboard: true, signedIn: false },
-        result: 'Sent to the sign-in page.',
-        path: 'auth.config.ts',
+        when: { rare: true, card: false },
+        result: 'The visitor is sent to the desk.',
+        path: 'desk/lending.ts',
+        line: 9,
+        has: "return 'ask at the desk'",
+        inferred: 'only the desk holds the key of rare/',
+      },
+      {
+        when: { rare: false, card: true },
+        result: 'The visitor takes it home.',
+        path: 'desk/lending.ts',
+        line: 11,
+        has: "return 'take it home'",
+      },
+      {
+        when: { rare: false, card: false },
+        result: 'The visitor reads it here and is offered a card.',
+        path: 'desk/lending.ts',
         line: 13,
-        has: 'return false',
-        inferred: 'Auth.js redirects when it gets false',
-      },
-      {
-        when: { dashboard: false, signedIn: true },
-        result: 'Sent to /dashboard.',
-        path: 'auth.config.ts',
-        line: 15,
-        has: 'Response.redirect(',
-      },
-      {
-        when: { dashboard: false, signedIn: false },
-        result: 'The page opens for a visitor.',
-        path: 'auth.config.ts',
-        line: 17,
-        has: 'return true',
+        has: "return 'read it here'",
       },
     ],
   },
   {
-    id: 'search-tour',
+    id: 'note-tour',
     kind: 'code-step-tour',
-    title: 'From a typed letter to rows',
-    point: 'The URL is the only link between the search box and the query.',
+    title: 'From a typed letter to the notes of a book',
+    point:
+      'The field and the list never talk to each other; the page reads the notes again.',
     parts: [
-      ['user', 'User', 'app/ui/search.tsx', 26, '<input'],
-      ['search', 'Search', 'app/ui/search.tsx', 6, 'function Search'],
-      ['page', 'Page', 'app/dashboard/invoices/page.tsx', 20, 'function Page'],
       [
-        'table',
-        'InvoicesTable',
-        'app/ui/invoices/table.tsx',
-        8,
-        'function InvoicesTable',
+        'visitor',
+        'Visitor',
+        'desk/note-field.ts',
+        29,
+        'field.addEventListener',
+      ],
+      ['field', 'NoteField', 'desk/note-field.ts', 8, 'function NoteField'],
+      ['page', 'BookPage', 'desk/book-page.ts', 12, 'function BookPage'],
+      [
+        'list',
+        'NotesOfTheBook',
+        'desk/notes-of-the-book.ts',
+        6,
+        'function NotesOfTheBook',
       ],
       [
-        'data',
-        'fetchFilteredInvoices',
-        'app/lib/data.ts',
-        120,
-        'function fetchFilteredInvoices',
+        'notes',
+        'readNotesOfTheBook',
+        'desk/notes.ts',
+        44,
+        'function readNotesOfTheBook',
       ],
-      ['db', 'PostgreSQL', 'app/lib/data.ts', 1, "from '@/db'"],
+      ['db', 'SQLite', 'desk/notes.ts', 2, "from './open-database'"],
     ].map(([id, label, path, line, has]) => ({ id, label, path, line, has })),
     steps: [
       [
-        'user',
-        'search',
+        'visitor',
+        'field',
         'types a letter',
-        'app/ui/search.tsx',
+        'desk/note-field.ts',
         29,
-        'onChange=',
+        "'input'",
       ],
       [
-        'search',
-        'search',
+        'field',
+        'field',
         'waits 300 ms',
-        'app/ui/search.tsx',
-        10,
-        'useDebouncedCallback(',
+        'desk/note-field.ts',
+        14,
+        'afterPause(',
       ],
       [
-        'search',
+        'field',
         'page',
-        'changes the URL',
-        'app/ui/search.tsx',
-        18,
-        'replace(`${pathname}',
-      ],
-      [
-        'page',
-        'data',
-        'asks for the page count',
-        'app/dashboard/invoices/page.tsx',
-        25,
-        'fetchInvoicesPages(query)',
+        'marks the book',
+        'desk/note-field.ts',
+        21,
+        'page.show(book',
       ],
       [
         'page',
-        'table',
-        'passes query',
-        'app/dashboard/invoices/page.tsx',
-        36,
-        '<Table query={query}',
+        'notes',
+        'asks how many there are',
+        'desk/book-page.ts',
+        17,
+        'countNotesOfTheBook(id)',
       ],
       [
-        'table',
-        'data',
-        'asks for six rows',
-        'app/ui/invoices/table.tsx',
-        15,
-        'fetchFilteredInvoices(query',
+        'page',
+        'list',
+        'passes the id',
+        'desk/book-page.ts',
+        24,
+        'NotesOfTheBook({ id',
       ],
-      ['data', 'db', 'SELECT', 'app/lib/data.ts', 129, 'await db'],
       [
-        'data',
-        'table',
-        'returns the rows',
-        'app/lib/data.ts',
-        154,
-        'return data.map(',
+        'list',
+        'notes',
+        'asks for ten notes',
+        'desk/notes-of-the-book.ts',
+        9,
+        'readNotesOfTheBook(id',
+      ],
+      ['notes', 'db', 'SELECT', 'desk/notes.ts', 47, 'await db.all'],
+      [
+        'notes',
+        'list',
+        'returns the notes',
+        'desk/notes.ts',
+        58,
+        'return rows.map(',
       ],
     ].map(([from, to, label, path, line, has]) => ({
       from,
@@ -221,35 +227,35 @@ export const FIGURE_RECORDS = [
     })),
   },
   {
-    id: 'search-callouts',
+    id: 'note-callouts',
     kind: 'numbered-callouts',
-    title: 'How the search box writes the URL',
+    title: 'How the field keeps a note',
     point:
-      'Typing never fetches; it replaces the URL 300 ms after the last key.',
-    code: { path: 'app/ui/search.tsx', line: 10, endLine: 19 },
+      'A note is kept 300 ms after the last letter, and only when it changed.',
+    code: { path: 'desk/note-field.ts', line: 14, endLine: 23 },
     callouts: [
       {
-        line: 11,
-        has: 'new URLSearchParams(searchParams)',
-        text: 'Copies the current URL.',
-        inferred: 'the value of useSearchParams() is read-only',
-      },
-      {
-        line: 12,
-        has: "params.set('page', '1')",
-        text: 'Back to page 1: page 3 of a new search may be empty.',
+        line: 15,
+        has: 'text.trim()',
+        text: 'Spaces at both ends are not part of the note.',
       },
       {
         line: 16,
-        has: "params.delete('query')",
-        text: 'An empty box removes the key and leaves no ?query=.',
+        has: 'note.length > LONGEST',
+        text: 'A note that is too long is not kept; the page says by how much.',
       },
       {
-        line: 18,
-        has: 'replace(',
-        text: 'Replaces the history entry, so Back does not walk through letters.',
+        line: 19,
+        has: 'notes.put(book.id, note)',
+        text: 'One note for each book, so a second text replaces the first.',
+        inferred: 'put() has no key but the book',
       },
-      { line: 19, has: '}, 300)', text: 'Waits 300 ms after the last key.' },
+      {
+        line: 20,
+        has: 'kept.before === note',
+        text: 'The same text again changes nothing, so nobody hears of it.',
+      },
+      { line: 23, has: '}, 300)', text: 'Waits 300 ms after the last letter.' },
     ],
   },
 ]
@@ -260,7 +266,7 @@ export const FIGURES_PAGE = {
   title: 'Figures the reader operates',
   section: 'Guide',
   contentHtml: `<h2 id="figures">Figures</h2>${FIGURE_RECORDS.map(({ id }) => `<figure data-codebook-explainer="${id}"></figure>`).join('')}`,
-  sources: [{ path: 'auth.config.ts', line: 8 }],
+  sources: [{ path: 'desk/lending.ts', line: 4 }],
   outline: [{ id: 'figures', label: 'Figures' }],
   explainers: { version: 1, records: FIGURE_RECORDS },
 }
@@ -278,7 +284,7 @@ const DRAWN_SOURCE = {
  * Called below for {@link DIAGRAMS_PAGE}.
  * @param {string} id - The diagram's id.
  * @param {'flow' | 'sequence'} kind - What it draws.
- * @param {(string | number)[][]} nodes - Each node's name with, for a flow, its row and its column.
+ * @param {(string | number)[][]} nodes - Each node's name with, for a flow of an older record, its row and its column.
  * @param {string[][]} arrows - Each arrow's start, end, label and, for a branch, its condition.
  * @returns {object} The record.
  * @example
@@ -292,7 +298,7 @@ const drawingRecord = (id, kind, nodes, arrows) => ({
   nodes: nodes.map(([name, row, column]) => ({
     id: name,
     label: name,
-    ...(kind === 'flow' ? { row, column } : {}),
+    ...(row === undefined ? {} : { row, column }),
     sources: [DRAWN_SOURCE],
   })),
   edges: arrows.map(([from, to, label, condition], index) => ({
@@ -306,37 +312,35 @@ const drawingRecord = (id, kind, nodes, arrows) => ({
   })),
 })
 
-/** The drawings of {@link DIAGRAMS_PAGE}: four steps in three columns, as a script that fills many pages lays every flow; a grid that leads one arrow behind a node; and four parts that talk to each other. */
+/** The drawings of {@link DIAGRAMS_PAGE}: a flow of an older record, whose grid leads one arrow behind a node; a flow with a decision, a way back and conditions in Japanese; four parts that talk to each other; and eight, which are wider than a narrow article. */
 const DRAWING_RECORDS = [
   drawingRecord(
-    'three-columns',
-    'flow',
-    [
-      ['Request', 0, 0],
-      ['RequestDispatcher', 0, 1],
-      ['StoredEntry', 0, 2],
-      ['Answer', 1, 0],
-    ],
-    [
-      ['Request', 'RequestDispatcher', 'METHOD NOT ALLOWED'],
-      ['RequestDispatcher', 'StoredEntry', 'reads the entry', 'it is stored'],
-      ['StoredEntry', 'Answer', 'returns the stored value'],
-    ],
-  ),
-  drawingRecord(
-    'behind-a-node',
+    'older-grid',
     'flow',
     [
       ['Map', 0, 0],
-      ['State', 0, 1],
+      ['StateOfTheStore', 0, 1],
       ['Actions', 0, 2],
       ['Result', 1, 0],
     ],
     [
-      ['Map', 'State', 'gives the state'],
+      ['Map', 'StateOfTheStore', 'METHOD NOT ALLOWED'],
       ['Map', 'Actions', 'gives the actions'],
-      ['State', 'Result', 'is read'],
+      ['StateOfTheStore', 'Result', 'is read', 'it is stored'],
       ['Actions', 'Result', 'are accepted'],
+    ],
+  ),
+  drawingRecord(
+    'way-back',
+    'flow',
+    [['TakeNext'], ['SendMail'], ['MarkAsSent'], ['WaitAndRetry'], ['GiveUp']],
+    [
+      ['TakeNext', 'SendMail', 'メールを渡す'],
+      ['SendMail', 'MarkAsSent', '時刻を書き残す', 'サーバーが受け取った'],
+      ['SendMail', 'WaitAndRetry', 'あとで試す', 'サーバーが混んでいる'],
+      ['WaitAndRetry', 'SendMail', 'もう一度送る', '試したのが五回より少ない'],
+      ['WaitAndRetry', 'GiveUp', 'あきらめる', '五回目も失敗した'],
+      ['MarkAsSent', 'TakeNext', '次のメールへ進む'],
     ],
   ),
   drawingRecord(
@@ -348,6 +352,26 @@ const DRAWING_RECORDS = [
       ['Server', 'Session', 'METHOD NOT ALLOWED'],
       ['Session', 'Database', 'reads the user by e-mail'],
       ['Session', 'Form', 'sets the cookie', 'the password fits'],
+    ],
+  ),
+  drawingRecord(
+    'eight-parts',
+    'sequence',
+    [
+      ['Browser'],
+      ['EdgeProxy'],
+      ['Session'],
+      ['Authorization'],
+      ['Notes'],
+      ['Database'],
+      ['MailQueue'],
+      ['AuditLog'],
+    ],
+    [
+      ['Browser', 'EdgeProxy', 'asks for the notes'],
+      ['EdgeProxy', 'Notes', 'hands the request on'],
+      ['Notes', 'AuditLog', 'writes who read them'],
+      ['AuditLog', 'AuditLog', 'removes old entries'],
     ],
   ),
 ]
@@ -363,25 +387,25 @@ export const DIAGRAMS_PAGE = {
   diagrams: DRAWING_RECORDS,
 }
 
-/** Two sources the small models cite: the wait before the search replaces the URL, and the timer that a new letter clears. */
+/** The source most small models cite: the wait before a typed note is kept. */
 const WAIT_SOURCE = {
-  path: 'app/ui/search.tsx',
-  line: 10,
-  has: 'useDebouncedCallback(',
+  path: 'desk/note-field.ts',
+  line: 14,
+  has: 'afterPause(',
 }
-/** The letters of the pinned page's Live Figure and the moments they are typed at. */
-const TYPED = { times: [0, 130, 250, 430, 900, 1010, 1160], word: 'invoice' }
+/** Seven typed letters and the moments they are typed at: two groups with a pause between them that is longer than the wait in the source. */
+const TYPED = { times: [0, 140, 260, 410, 880, 1020, 1170], word: 'gardens' }
 
-/** One record of each small model. The Live Figure and the Reactive Document have the numbers of the pinned Explainer Pattern page's examples, so the Reader DOM check compares what they calculate with what those examples do. */
+/** One record of each small model. The Reader DOM check calculates the same results by rules of its own and compares them. */
 export const MODEL_RECORDS = [
   {
-    id: 'search-wait',
+    id: 'note-wait',
     kind: 'live-figure',
-    title: 'How often the search box replaces the URL',
+    title: 'How often a typed note is kept',
     point: 'Only a pause as long as the wait lets a call through.',
     sources: [
       WAIT_SOURCE,
-      { path: 'app/ui/search.tsx', line: 19, has: '}, 300)' },
+      { path: 'desk/note-field.ts', line: 23, has: '}, 300)' },
     ],
     simplifies:
       'Seven letters typed at fixed moments. The source waits 300 ms; here you can change that.',
@@ -420,7 +444,7 @@ export const MODEL_RECORDS = [
             marks: { rows: 'keys', at: 'it', text: '{word[row]}' },
           },
           {
-            label: 'replace()',
+            label: 'put()',
             marks: {
               rows: 'keys',
               at: 'fires',
@@ -432,11 +456,11 @@ export const MODEL_RECORDS = [
         ],
       },
     ],
-    say: "Seven letters make {calls} {calls == 1 ? 'call' : 'calls'} of replace(). The URL changes {wait} ms after the last letter.",
+    say: "Seven letters make {calls} {calls == 1 ? 'call' : 'calls'} of put(). The whole note is kept {wait} ms after the last letter.",
     expect: [
       { with: { wait: 300 }, is: 'calls == 2' },
       { with: { wait: 0 }, is: 'calls == 7' },
-      { with: { wait: 600 }, is: 'calls == 1 and keys[6].fires == 1760' },
+      { with: { wait: 600 }, is: 'calls == 1 and keys[6].fires == 1770' },
     ],
   },
   {
@@ -445,8 +469,8 @@ export const MODEL_RECORDS = [
     title: 'How long all the tries take',
     point: 'The last wait alone is longer than all waits before it.',
     sources: [
-      { path: 'app/lib/retry.ts', line: 4, has: 'attempt < 5' },
-      { path: 'app/lib/retry.ts', line: 7, has: 'sleep(100 * 2 ** attempt)' },
+      { path: 'desk/retry.ts', line: 4, has: 'attempt < 5' },
+      { path: 'desk/retry.ts', line: 7, has: 'sleep(100 * 2 ** attempt)' },
     ],
     simplifies: 'Counts the waits alone, not the time of the requests',
     inputs: [
@@ -525,8 +549,8 @@ export const MODEL_RECORDS = [
     title: 'When the queue begins to drop jobs',
     point: 'One job too many a second fills any queue.',
     sources: [
-      { path: 'app/lib/queue.ts', line: 5, has: 'waiting.length >= LIMIT' },
-      { path: 'app/lib/queue.ts', line: 9, has: 'waiting.splice(0, 2)' },
+      { path: 'desk/queue.ts', line: 5, has: 'waiting.length >= LIMIT' },
+      { path: 'desk/queue.ts', line: 9, has: 'waiting.splice(0, 2)' },
     ],
     simplifies: 'Jobs come evenly, all at the start of a second.',
     inputs: [
@@ -646,7 +670,7 @@ export const MODEL_RECORDS = [
         unit: 'ms',
         lanes: [
           {
-            label: 'replace()',
+            label: 'put()',
             marks: {
               rows: 'keys',
               at: 'fires',
@@ -716,7 +740,7 @@ export const MODEL_RECORDS = [
             marks: { rows: 'keys', at: 'it', text: '{word[row]}' },
           },
           {
-            label: 'replace()',
+            label: 'put()',
             marks: {
               rows: 'keys',
               at: 'fires',
@@ -743,7 +767,7 @@ export const MODELS_PAGE = {
   title: 'Small models the reader operates',
   section: 'Guide',
   contentHtml: `<h2 id="models">Small models</h2>${MODEL_RECORDS.map(({ id }) => `<figure data-codebook-explainer="${id}"></figure>`).join('')}`,
-  sources: [{ path: 'app/lib/retry.ts', line: 3 }],
+  sources: [{ path: 'desk/retry.ts', line: 3 }],
   outline: [{ id: 'models', label: 'Small models' }],
   explainers: { version: 2, records: MODEL_RECORDS },
 }

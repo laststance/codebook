@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { constants, type BigIntStats } from 'node:fs'
 import { type FileHandle, lstat, open, realpath } from 'node:fs/promises'
 import { devNull } from 'node:os'
-import { dirname, join, relative, sep } from 'node:path'
+import { dirname, join, posix, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 import {
@@ -10,28 +10,23 @@ import {
   BOOK_PREPARE_TIMEOUT_MS,
   BOOK_SOURCE_CONCURRENCY,
   GIT_CONFIGURATION_IN_OPENED_FOLDER,
+  GIT_GENERATED_FILES,
+  MILLISECONDS_PER_SECOND,
   REPOSITORY_GIT_LIMIT_BYTES,
-  REPOSITORY_GIT_TIMEOUT_MS,
+  REPOSITORY_LISTING_TIMEOUT_MS,
   REPOSITORY_MAX_TRACKED_FILES,
+  REPOSITORY_SOURCE_LIMIT_BYTES,
   REPOSITORY_SOURCE_PAGE_SIZE,
 } from './constants'
 import { StudyError } from './errors'
-import {
-  repositoryPathSchema,
-  type RepositorySource,
-} from './repositorySchemas'
+import type { RepositorySource } from './repositorySchemas'
 import { sha256 } from './runtimeSupport/utils/sha256'
-import { ShellSourceFinder } from './shellSourceFinder'
 import type { BookAnchor } from './sourceSchemas'
 import { describeNestedWorkspaceRefusal } from './utils/describeNestedWorkspace'
+import { foldersWithVendor } from './utils/foldersWithVendor'
+import { generatedMarkLineOf } from './utils/generatedMarkLineOf'
 import { gitEnvironmentWithoutInherited } from './utils/gitEnvironmentWithoutInherited'
 import { gitExecutablePath } from './utils/gitExecutablePath'
-import { isNamedForSecrets } from './utils/isNamedForSecrets'
-import {
-  NAMED_SOURCE_LIMITS,
-  shellKindOfPath,
-  sourceLimitBytesOf,
-} from './utils/isShellSource'
 import { sourceExclusion } from './utils/sourceExclusion'
 import { unchangedSource } from './utils/unchangedSource'
 
@@ -43,39 +38,116 @@ type SourceCatalog = {
   gitIdentity: BigIntStats
   indexPath: string
   indexIdentity?: BigIntStats
+  /** Git's list of the tracked names, each between two NULs; it is taken apart only for a page of names ({@link judgedNames}). */
+  listing: string
+  /** The same of those that the repository's Git attributes call generated. */
+  generated: string
+  /** Names what keeps a tracked file from being a source. */
+  exclusionOf: (path: string) => string | undefined
+}
+
+/** Tells whether Git tracks a path. One search in the text answers a read; the names of a large repository would take a second to take apart. Called by {@link assertCitablePath} and {@link exclusionOfTracked}. @example isListed('\0a.ts\0', 'a.ts') // => true */
+const isListed = (listing: string, path: string): boolean =>
+  listing.includes(`\0${path}\0`)
+
+/**
+ * Makes the judgement of tracked names: what a path alone tells ({@link sourceExclusion}), the packages Composer installed beside a tracked `composer.json`, and the files Git's attributes call generated.
+ * Called by {@link RepositorySourceService.catalog}.
+ * @param listing - Git's list of the tracked names.
+ * @param generated - The same of those that the attributes call generated.
+ * @example exclusionOfTracked('\0composer.json\0vendor/a.php\0', '\0')('vendor/a.php') // => 'generated-or-dependency'
+ */
+function exclusionOfTracked(
+  listing: string,
+  generated: string,
+): SourceCatalog['exclusionOf'] {
+  const generatedPaths = new Set(generated.split('\0'))
+  const hasComposer = new Map<string, boolean>()
+  const isComposerFolder = (folder: string): boolean => {
+    const known =
+      hasComposer.get(folder) ??
+      isListed(listing, posix.join(folder, 'composer.json'))
+    hasComposer.set(folder, known)
+    return known
+  }
+  return (path) =>
+    generatedPaths.has(path) || foldersWithVendor(path).some(isComposerFolder)
+      ? 'generated-or-dependency'
+      : sourceExclusion(path)
+}
+
+/**
+ * Sorts the tracked names into the sources, in Git's order, and a count of the others by reason.
+ * Called by {@link RepositorySourceService.list}.
+ * @throws `LIMIT_EXCEEDED` above {@link REPOSITORY_MAX_TRACKED_FILES}.
+ * @example judgedNames({ ...catalog, listing: '\0a.ts\0yarn.lock\0' }) // => { paths: ['a.ts'], excluded: { lockfile: 1 }, trackedCount: 2 }
+ */
+function judgedNames({ listing, exclusionOf }: SourceCatalog): {
   paths: string[]
   excluded: Record<string, number>
   trackedCount: number
+} {
+  const tracked = listing.split('\0').slice(1, -1)
+  if (tracked.length > REPOSITORY_MAX_TRACKED_FILES)
+    throw new StudyError(
+      'LIMIT_EXCEEDED',
+      `Repository contains more than ${REPOSITORY_MAX_TRACKED_FILES} tracked files, more than one source list holds, so no part of it was returned. codebook_source still reads each file by its path: find the path with your own search.`,
+    )
+  const excluded: Record<string, number> = {}
+  const paths: string[] = []
+  for (const path of tracked) {
+    const reason = exclusionOf(path)
+    if (reason !== undefined) excluded[reason] = (excluded[reason] ?? 0) + 1
+    // A file in a merge conflict stands in the index up to three times in a row and is one source.
+    else if (path !== paths.at(-1)) paths.push(path)
+  }
+  return { paths, excluded, trackedCount: tracked.length }
 }
 
-/** The files a live explanation may cite. */
-const LIVE_SOURCES = { includeComponents: true, includeShell: true } as const
-
-/** Whether only its first line can tell what a tracked file is; `scripts/gui-lock` is named like a lock file and is a script. */
-function mayBeShellWithoutExtension(path: string, exclusion: string): boolean {
-  return (
-    (exclusion === 'unsupported-extension' || exclusion === 'lockfile') &&
-    shellKindOfPath(path) === 'unknown' &&
-    !isNamedForSecrets(path)
+/**
+ * Words a Git command that crossed one of its limits, so nobody looks for a missing Git.
+ * Called by {@link RepositorySourceService.catalog} for every Git command.
+ * @param error - What the command threw.
+ * @param timeoutMs - How long it was given.
+ * @returns The refusal; `undefined` for any other failure.
+ * @example gitLimitRefusal({ killed: true }, 30_000)?.message // => 'Git did not answer within 30 seconds, …'
+ */
+function gitLimitRefusal(
+  error: unknown,
+  timeoutMs: number,
+): StudyError | undefined {
+  if (typeof error !== 'object' || error === null) return undefined
+  if ('code' in error && error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
+    return new StudyError(
+      'LIMIT_EXCEEDED',
+      `Repository's tracked file listing is larger than ${REPOSITORY_GIT_LIMIT_BYTES} bytes, more than Codebook holds in memory, so its files cannot be read or cited here. Tell the learner, and explain from your own reading.`,
+    )
+  // Node marks a program it ended for the time limit as killed; a cancelled one ends with the signal's own error.
+  if (!('killed' in error) || error.killed !== true) return undefined
+  const seconds = Math.ceil(timeoutMs / MILLISECONDS_PER_SECOND)
+  const next =
+    'Call the tool once more. If the time passes again, tell the learner that Git is slow in this folder; "git status" in a terminal there shows it.'
+  return new StudyError(
+    'LIMIT_EXCEEDED',
+    `Git did not answer within ${seconds} seconds, for example because the disk is slow or busy, so the repository's files are not known. Nothing was changed. ${next}`,
+    undefined,
+    next,
   )
 }
 
 /** Refuses a path no article may cite: no path of a repository, an excluded kind of file, or one Git does not track here. */
 function assertCitablePath(catalog: SourceCatalog, path: string): void {
-  const isValid = repositoryPathSchema.safeParse(path).success
-  // The catalog has judged a listed path; a Bash file without an extension is one by its first line.
-  const isListed = catalog.paths.includes(path)
-  if (isValid && isListed) return
-  const exclusion = isListed ? undefined : sourceExclusion(path, LIVE_SOURCES)
+  const exclusion = catalog.exclusionOf(path)
+  if (exclusion === undefined && isListed(catalog.listing, path)) return
   throw new StudyError(
     'SOURCE_UNAVAILABLE',
-    isValid && !exclusion
+    exclusion === undefined
       ? `Source is not in this workspace's eligible tracked set: ${path}`
-      : `Source path is unavailable: ${exclusion ?? 'invalid-path'}.`,
+      : `Source path is unavailable: ${exclusion}.`,
   )
 }
 
-/** Refuses an opened source that is another file than the one inspected before, or a file above its language's bound. */
+/** Refuses an opened source that is another file than the one inspected before, or a file above {@link REPOSITORY_SOURCE_LIMIT_BYTES}. */
 function assertReadable(
   path: string,
   before: BigIntStats,
@@ -86,11 +158,20 @@ function assertReadable(
       'SOURCE_CHANGED',
       `Source identity changed before reading: ${path}`,
     )
-  const limitBytes = sourceLimitBytesOf(path)
-  if (opened.size > BigInt(limitBytes))
+  if (opened.size > BigInt(REPOSITORY_SOURCE_LIMIT_BYTES))
     throw new StudyError(
       'SOURCE_UNAVAILABLE',
-      `Source exceeds ${limitBytes} bytes: ${path}`,
+      `Source exceeds ${REPOSITORY_SOURCE_LIMIT_BYTES} bytes: ${path}`,
+    )
+}
+
+/** Refuses a source that says itself that a tool wrote it ({@link generatedMarkLineOf}). */
+function assertWrittenByHand(path: string, text: string): void {
+  const markLine = generatedMarkLineOf(text)
+  if (markLine !== undefined)
+    throw new StudyError(
+      'SOURCE_UNAVAILABLE',
+      `Source says in line ${markLine} that a tool generated it: ${path}. Cite the file it was generated from, or the code that uses it.`,
     )
 }
 
@@ -122,8 +203,6 @@ export class RepositorySourceService {
     private readonly now = Date.now,
   ) {}
 
-  private readonly shellSources = new ShellSourceFinder()
-
   /** Latest receipt time handed out, so receipts never run backward when the wall clock does. */
   private lastReceiptMs = Number.NEGATIVE_INFINITY
 
@@ -146,13 +225,14 @@ export class RepositorySourceService {
   /** Lists a stable bounded path snapshot for MCP discovery; changed pagination requires explicit rediscovery. @example await sources.list() */
   async list(cursor?: string) {
     const catalog = await this.catalog(),
+      names = judgedNames(catalog),
+      // The names themselves would be copied twice more to be hashed as JSON.
       catalogHash = sha256(
-        JSON.stringify({
-          root: catalog.root,
-          paths: catalog.paths,
-          excluded: catalog.excluded,
-          trackedCount: catalog.trackedCount,
-        }),
+        JSON.stringify([
+          catalog.root,
+          sha256(catalog.listing),
+          sha256(catalog.generated),
+        ]),
       )
     const [expectedHash, offsetText] = cursor?.split(':') ?? []
     const offset = offsetText === undefined ? 0 : Number(offsetText)
@@ -161,33 +241,33 @@ export class RepositorySourceService {
       (!/^[a-f0-9]{64}:(0|[1-9]\d*)$/.test(cursor) ||
         expectedHash !== catalogHash ||
         !Number.isSafeInteger(offset) ||
-        offset >= catalog.paths.length ||
+        offset >= names.paths.length ||
         offset % REPOSITORY_SOURCE_PAGE_SIZE !== 0)
     )
       throw new StudyError(
         'STALE_SOURCE_CATALOG',
         'Source catalog cursor is invalid or names a changed tracked path set.',
       )
-    const files = catalog.paths.slice(
+    const files = names.paths.slice(
       offset,
       offset + REPOSITORY_SOURCE_PAGE_SIZE,
     )
     return {
       catalogHash,
       files,
-      excluded: catalog.excluded,
-      trackedCount: catalog.trackedCount,
-      eligibleCount: catalog.paths.length,
+      excluded: names.excluded,
+      trackedCount: names.trackedCount,
+      eligibleCount: names.paths.length,
       nextCursor:
-        offset + files.length < catalog.paths.length
+        offset + files.length < names.paths.length
           ? `${catalogHash}:${offset + files.length}`
           : undefined,
       qualification:
-        'Tracked eligible names only. Each read separately verifies regular-file ownership, size, UTF-8 and current bytes.',
+        'Tracked eligible names only. Each read separately verifies regular-file ownership, size, UTF-8 text without a mark that a tool generated it, and current bytes.',
       limits: {
         pageSize: REPOSITORY_SOURCE_PAGE_SIZE,
         trackedFiles: REPOSITORY_MAX_TRACKED_FILES,
-        ...NAMED_SOURCE_LIMITS,
+        sourceBytes: REPOSITORY_SOURCE_LIMIT_BYTES,
       },
     }
   }
@@ -425,6 +505,7 @@ export class RepositorySourceService {
             `Source changed while reading: ${path}`,
           )
         const text = losslessSourceText(path, content)
+        assertWrittenByHand(path, text)
         const hash = sha256(content)
         if (expectedHash !== undefined && expectedHash !== hash)
           throw new StudyError(
@@ -507,19 +588,19 @@ export class RepositorySourceService {
       }
       const git = (arguments_: string[]) => {
         this.assertActive(control)
+        const timeout = Math.min(
+          REPOSITORY_LISTING_TIMEOUT_MS,
+          control
+            ? Math.max(1, control.deadlineAt - this.now())
+            : REPOSITORY_LISTING_TIMEOUT_MS,
+        )
         return executeFile(
           gitProgram,
           [...GIT_CONFIGURATION_IN_OPENED_FOLDER, ...arguments_],
-          {
-            ...options,
-            timeout: Math.min(
-              REPOSITORY_GIT_TIMEOUT_MS,
-              control
-                ? Math.max(1, control.deadlineAt - this.now())
-                : REPOSITORY_GIT_TIMEOUT_MS,
-            ),
-          },
-        )
+          { ...options, timeout },
+        ).catch((error: unknown) => {
+          throw gitLimitRefusal(error, timeout) ?? error
+        })
       }
       const top = await git(['rev-parse', '--show-toplevel'])
       const gitRoot = await realpath(top.stdout.replace(/\n$/, ''))
@@ -541,78 +622,35 @@ export class RepositorySourceService {
           'Git metadata must be a regular directory or worktree pointer.',
         )
       this.assertActive(control)
-      const result = await git(['ls-files', '--cached', '-z', '--']).catch(
-        (error: unknown) => {
-          // A listing past the output buffer is an oversized repository like one past the entry cap (long names reach it with fewer entries), not a missing Git.
-          if (
-            error instanceof Error &&
-            'code' in error &&
-            error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
-          )
-            throw new StudyError(
-              'LIMIT_EXCEEDED',
-              `Repository's tracked file listing is larger than ${REPOSITORY_GIT_LIMIT_BYTES} bytes; no partial source catalog was returned.`,
-            )
-          throw error
-        },
+      const [listing, generated] = await Promise.all(
+        [[], GIT_GENERATED_FILES].map(
+          async (pathspecs) =>
+            `\0${(await git(['ls-files', '--cached', '-z', '--', ...pathspecs])).stdout}`,
+        ),
       )
-      const paths = result.stdout.split('\0').filter(Boolean)
-      if (paths.length > REPOSITORY_MAX_TRACKED_FILES)
-        throw new StudyError(
-          'LIMIT_EXCEEDED',
-          `Repository contains more than ${REPOSITORY_MAX_TRACKED_FILES} tracked entries; no partial source catalog was returned.`,
-        )
-      const { eligible, excluded } = await this.judgePaths(root, paths)
       const catalog = {
         root,
         rootIdentity,
         gitIdentity,
         indexPath,
         indexIdentity,
-        paths: [...eligible].sort(),
-        excluded,
-        trackedCount: paths.length,
+        listing: listing!,
+        generated: generated!,
+        exclusionOf: exclusionOfTracked(listing!, generated!),
       }
       await this.verifyCatalog(catalog)
       this.assertActive(control)
       return catalog
     } catch (error) {
       if (error instanceof StudyError) throw error
+      // A cancelled command says nothing about Git.
+      this.assertActive(control)
       throw new StudyError(
         'PREREQUISITE_MISSING',
         'Repository source discovery requires Git, a working-tree root and a bounded readable index.',
         error instanceof Error ? error.message : String(error),
       )
     }
-  }
-
-  /**
-   * Sorts tracked names into those a live explanation may cite and a count of the others by reason; a file without an extension is opened for its first line.
-   * Called by {@link RepositorySourceService.catalog}.
-   * @param root - The repository's root.
-   * @param paths - The tracked names; duplicate merge-stage entries name one source.
-   */
-  private async judgePaths(
-    root: string,
-    paths: readonly string[],
-  ): Promise<{ eligible: Set<string>; excluded: Record<string, number> }> {
-    const excluded: Record<string, number> = {},
-      eligible = new Set<string>()
-    // Reject excluded names before filesystem access; duplicate merge-stage entries name one source.
-    const refused: Array<{ path: string; reason: string }> = []
-    for (const path of paths) {
-      const reason = sourceExclusion(path, LIVE_SOURCES)
-      if (reason) refused.push({ path, reason })
-      else eligible.add(path)
-    }
-    const withoutExtension = refused.flatMap(({ path, reason }) =>
-      mayBeShellWithoutExtension(path, reason) ? [path] : [],
-    )
-    for (const path of await this.shellSources.find(root, withoutExtension))
-      eligible.add(path)
-    for (const { path, reason } of refused)
-      if (!eligible.has(path)) excluded[reason] = (excluded[reason] ?? 0) + 1
-    return { eligible, excluded }
   }
 
   /** Verifies prepared root/index ownership without a Git subprocess while the publication lock is held. @example await this.verifyCatalog(catalog) */

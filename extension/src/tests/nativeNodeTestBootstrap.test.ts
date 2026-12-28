@@ -17,9 +17,9 @@ import { test, type TestContext } from 'node:test'
 import type * as NativeNodeTestBootstrapModule from '../nativeNodeTestBootstrap'
 import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
 import type {
-  RetryVitestListingRelease,
-  VitestListingReleaseFailure,
-} from '../utils/listVitestTestFiles'
+  RetryRunnerListingRelease,
+  RunnerListingReleaseFailure,
+} from '../utils/listWithTestRunner'
 
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -92,8 +92,8 @@ test('a native trial releases a root listing that was not released before it end
           _request: unknown,
           run: {
             onReleaseFailed?: (
-              failure: VitestListingReleaseFailure,
-              retryRelease: RetryVitestListingRelease,
+              failure: RunnerListingReleaseFailure,
+              retryRelease: RetryRunnerListingRelease,
             ) => void
           },
         ) => {
@@ -132,7 +132,7 @@ test('a native trial releases a root listing that was not released before it end
   assert.equal(releases, 1)
 })
 
-const FAILED_RELEASE: VitestListingReleaseFailure = {
+const FAILED_RELEASE: RunnerListingReleaseFailure = {
   processGroup: 4242,
   directory: '/tmp/codebook-vitest-list-x',
   reason: 'Error: kill EPERM',
@@ -158,7 +158,7 @@ const PLAN_REFUSAL = new Error(
 async function loadTrial(
   context: TestContext,
   standIns: {
-    listingRetry?: RetryVitestListingRelease
+    listingRetry?: RetryRunnerListingRelease
     planRefusal?: Error
     OwnedNodeTestRun?: new () => unknown
     unwritableReport?: boolean
@@ -234,8 +234,8 @@ async function loadTrial(
           _request: unknown,
           run: {
             onReleaseFailed?: (
-              failure: VitestListingReleaseFailure,
-              retryRelease: RetryVitestListingRelease,
+              failure: RunnerListingReleaseFailure,
+              retryRelease: RetryRunnerListingRelease,
             ) => void
           },
         ) => {

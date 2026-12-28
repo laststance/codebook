@@ -10,6 +10,7 @@ import {
   isYarnBerryProject,
   type LineScope,
   nextArguments,
+  nextDevWords,
   projectMarkerFolders,
   readProjectFile,
 } from './readDeclaredDevelopmentPort'
@@ -213,7 +214,7 @@ function readStatement(
     return { kind: 'environment', names: prefix.names }
   const nextWords = nextArguments(prefix.program, scope)
   if (nextWords)
-    return nextWords[0] === 'dev'
+    return nextDevWords(nextWords)
       ? {
           kind: 'next-dev',
           statementsBefore: 0,

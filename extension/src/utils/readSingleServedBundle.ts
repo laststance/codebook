@@ -8,6 +8,7 @@ import {
 } from '../constants'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { SingleBundleProfile } from '../singleBundleProfile'
+import { DEFAULT_SOURCE_MAP_LIMITS } from '../sourceMapLimits'
 
 import { fetchOwnedServer } from './fetchOwnedServer'
 import { findSingleBundleUrl } from './findSingleBundleUrl'
@@ -253,9 +254,9 @@ function sourceMappingUrlOf(javascript: string): string | undefined {
 /**
  * Parses a served map's text into the flat version 3 map the seal reads, flattening ECMA-426 indexed source maps when `profile.allowIndexedMap` is enabled.
  * @param mapText - The map as served.
- * @param profile - The adapter's profile, which words a map it cannot read and supplies size limits.
+ * @param profile - The adapter's profile, which words a map it cannot read.
  * @returns The parsed flat version 3 map.
- * @throws The profile's `mapUnreadable` refusal for text that is not JSON or not an accepted version 3 map, and `mapLimit` when indexed flattening exceeds `profile.limits`.
+ * @throws The profile's `mapUnreadable` refusal for text that is not JSON or not an accepted version 3 map, and `mapLimit` when indexed flattening exceeds {@link DEFAULT_SOURCE_MAP_LIMITS}.
  * @example parseServedMap('{"version":3,"sources":["a"],"mappings":"AAAA"}', profile).version // => 3
  */
 function parseServedMap(
@@ -274,7 +275,11 @@ function parseServedMap(
       throw profile.refusals.mapUnreadable(
         'the source map is not a flat version 3 map',
       )
-    return flattenIndexedSourceMap(parsed, profile.limits, profile.refusals)
+    return flattenIndexedSourceMap(
+      parsed,
+      DEFAULT_SOURCE_MAP_LIMITS,
+      profile.refusals,
+    )
   }
   const map = servedMapSchema.safeParse(parsed)
   if (!map.success)
@@ -291,7 +296,7 @@ function parseServedMap(
  * @param origin - The owned origin, `http://127.0.0.1:<port>`.
  * @param signal - Ends the read when the run is cancelled.
  * @param cache - The run's cache; a hit for the served bundle's hash returns its entry and fetches no map. Its `entryPath` says where the entry page is served.
- * @param profile - The adapter's profile: bundle selection, map address, limits and refusal wording.
+ * @param profile - The adapter's profile: bundle selection, map address and refusal wording.
  * @param deadlineAtMs - The `performance.now()` the caller's budget ends at; each request is bounded by what is left of it.
  * @param onProgress - Told when the entry page named the bundle, when the bundle was read and when the map was read, so a caller can journal the steps and their times.
  * @returns The served bundle and its parsed map.
@@ -359,7 +364,8 @@ export async function readServedBundleAt(
   onProgress: ((step: SingleBundleProgress) => void) | undefined,
   skipUnmapped: boolean,
 ): Promise<SingleServedBundle | undefined> {
-  const { limits, refusals } = profile
+  const { refusals } = profile
+  const limits = DEFAULT_SOURCE_MAP_LIMITS
   // The Host the browser asked with (Metro writes it into the bundle), so the sealed bytes are the executed bytes.
   const requestHost = profile.requestHostOf?.(origin)
   const javascript = await readServedText(

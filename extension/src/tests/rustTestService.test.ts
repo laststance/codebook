@@ -106,7 +106,7 @@ test('a rust-test declaration with two violations is refused naming both fields'
   const refusal = refusedStart(harness, {
     ...harness.configuration,
     testName: 'tests::has space',
-    package: '-fallow',
+    package: '-pantry',
   })
 
   // Assert

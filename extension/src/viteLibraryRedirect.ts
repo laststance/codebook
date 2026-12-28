@@ -3,6 +3,7 @@ import { isBuiltin } from 'node:module'
 import { dirname, join, relative, resolve } from 'node:path'
 
 import { isInsideFolder } from './utils/isInsideFolder'
+import { packageMapTarget } from './utils/packageMapTarget'
 
 /**
  * The conditions an `imports` entry is matched with before the plugin's `configResolved` hook has run, or when the resolved config carries none: Vite's default client conditions (`module`, `browser`, a development build) plus `import`. `default` always matches.
@@ -80,7 +81,7 @@ export type LibraryImportRoute = 'library' | 'peer' | 'dependency' | 'untouched'
 
 /** What {@link createLibraryRedirectPlugin} needs to know; every path is absolute, and `packedRoot` and `libraryRoot` are real paths. */
 export type LibraryRedirectOptions = {
-  /** The checked-out library's package name (for example `@reduxjs/toolkit`). */
+  /** The checked-out library's package name (for example `@acme/widgets`). */
   packageName: string
   /** The real path of the unpacked package folder (`<private>/node_modules/<name>`); it may still be empty or absent when the plugin is created. */
   packedRoot: string
@@ -166,123 +167,6 @@ function isBareSpecifier(specifier: string): boolean {
 }
 
 /**
- * Picks the entry of an `imports` map for a specifier: an exact key, else the single-star key Node's PATTERN_KEY_COMPARE ranks first (longest prefix, then longest whole key).
- *
- * Why it exists: Node's `imports` matching decides which `#` imports of the packed package point at another package. Called by {@link externalImportsTarget}.
- *
- * @param imports - The packed package's `imports` field.
- * @param specifier - A `#` specifier.
- * @returns The target and the part of the specifier a `*` matched; `undefined` when no key matches.
- * @example
- * matchImportsKey({ '#lib/*': 'lib/*' }, '#lib/a') // => { target: 'lib/*', matched: 'a' }
- */
-function matchImportsKey(
-  imports: Readonly<Record<string, unknown>>,
-  specifier: string,
-): { target: unknown; matched: string } | undefined {
-  if (Object.hasOwn(imports, specifier) && !specifier.includes('*'))
-    return { target: imports[specifier], matched: '' }
-  let best: (ImportsPatternMatch & { target: unknown }) | undefined
-  for (const key of Object.keys(imports)) {
-    const match = matchImportsPattern(key, specifier)
-    // Node's PATTERN_KEY_COMPARE: the longer prefix wins, and on a tie the longer whole key (so `#a/*.js` beats `#a/*` whatever the JSON order).
-    if (
-      match &&
-      (best === undefined ||
-        match.prefixLength > best.prefixLength ||
-        (match.prefixLength === best.prefixLength &&
-          match.keyLength > best.keyLength))
-    )
-      best = { ...match, target: imports[key] }
-  }
-  return best && { target: best.target, matched: best.matched }
-}
-
-/** What one single-star `imports` key matched in a specifier. */
-type ImportsPatternMatch = {
-  prefixLength: number
-  keyLength: number
-  matched: string
-}
-
-/**
- * Matches one `imports` key with exactly one `*` against a `#` specifier, as Node's pattern rule does.
- *
- * Why it exists: {@link matchImportsKey} compares every pattern key and keeps the one with the longest prefix. Called by {@link matchImportsKey} once per key.
- *
- * @param key - One key of the `imports` map.
- * @param specifier - A `#` specifier.
- * @returns The prefix length, the key length and the part the `*` matched; `undefined` for a key without exactly one `*` or one that does not match.
- * @example
- * matchImportsPattern('#lib/*.js', '#lib/a.js') // => { prefixLength: 5, keyLength: 8, matched: 'a' }
- * matchImportsPattern('#lib/*', '#other/a') // => undefined
- */
-function matchImportsPattern(
-  key: string,
-  specifier: string,
-): ImportsPatternMatch | undefined {
-  const star = key.indexOf('*')
-  // Only keys with exactly one star are patterns.
-  if (star === -1 || star !== key.lastIndexOf('*')) return undefined
-  const prefix = key.slice(0, star)
-  const suffix = key.slice(star + 1)
-  const fits =
-    specifier.length >= key.length &&
-    specifier.startsWith(prefix) &&
-    specifier.endsWith(suffix)
-  return fits
-    ? {
-        prefixLength: prefix.length,
-        keyLength: key.length,
-        matched: specifier.slice(
-          prefix.length,
-          specifier.length - suffix.length,
-        ),
-      }
-    : undefined
-}
-
-/**
- * Applies Node's target forms of an `imports` entry: a string, a conditions object (first key that is `default` or an active condition, recursively) or an array (first entry that yields a string).
- *
- * Why it exists: the target of a `#` import may depend on conditions. Called by {@link externalImportsTarget}.
- *
- * @param target - One target value of the `imports` map.
- * @param conditions - The active conditions.
- * @returns The target string; `''` when nothing applies.
- * @example
- * pickImportsTarget({ import: 'react', default: './x.js' }, ['import']) // => 'react'
- */
-function pickImportsTarget(
-  target: unknown,
-  conditions: readonly string[],
-): string {
-  if (typeof target === 'string') return target
-  if (Array.isArray(target)) return pickFirstTarget(target, conditions)
-  if (target !== null && typeof target === 'object')
-    return pickFirstTarget(
-      // Only `default` and the active conditions apply, in the map's key order.
-      Object.entries(target)
-        .filter(([key]) => key === 'default' || conditions.includes(key))
-        .map(([, value]: [string, unknown]) => value),
-      conditions,
-    )
-  return ''
-}
-
-/** The first target of a list that yields a string, `''` when none does. */
-function pickFirstTarget(
-  targets: readonly unknown[],
-  conditions: readonly string[],
-): string {
-  for (const entry of targets) {
-    const picked = pickImportsTarget(entry, conditions)
-    if (picked !== '') return picked
-  }
-  return ''
-}
-
-/**
  * Finds the bare package specifier a `#` import of the packed package points at.
  *
  * Why it exists: a `#` import whose `imports` target is another package resolves like that package imported directly from the packed copy, as the Node hook documents. Called by {@link routeLibraryImport}.
@@ -300,10 +184,7 @@ function externalImportsTarget(
   conditions: readonly string[],
 ): string {
   if (imports === undefined) return ''
-  const match = matchImportsKey(imports, specifier)
-  if (match === undefined) return ''
-  const picked = pickImportsTarget(match.target, conditions)
-  const target = picked.split('*').join(match.matched)
+  const target = packageMapTarget(imports, specifier, conditions)
   return isBareSpecifier(target) ? target : ''
 }
 

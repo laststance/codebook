@@ -155,7 +155,7 @@ export function greet(name: string): Greeting {
 }
 `
 
-/** A TypeScript server entry, as `server.ts` of the Remix template, that answers through {@link HANDLER}. */
+/** A TypeScript server entry that answers through {@link HANDLER}. */
 const serverText = (handler: string, port: number): string => `
 import { createServer } from 'node:http'
 import { greet } from './${handler}'
@@ -166,7 +166,7 @@ createServer((request, response) => {
 }).listen(port, '127.0.0.1')
 `
 
-// Protects from: the template and the twelve demos of remix-run/remix (`node --import remix/node-tsx server.ts`) and the Nest playground of middleapi/orpc, refused for a missing tsx because no declaration could name their loader.
+// Protects from: a project whose start command names a loader of its own (`node --import remix/node-tsx server.ts`), refused for a missing tsx because no declaration could name that loader.
 test("a TypeScript server behind its project's own --import loader pauses in a .tsx handler", async (context) => {
   // Arrange: the loader is a workspace package, linked into node_modules as pnpm links it.
   const port = await freeLoopbackPort()
@@ -214,7 +214,7 @@ test("a TypeScript server behind its project's own --import loader pauses in a .
   )
 })
 
-// Protects from: a repository that starts its TypeScript server with plain node (packages/fetch-router/demos/node of remix-run/remix) needing a tsx it does not install.
+// Protects from: a repository that starts its TypeScript server with plain node needing a tsx it does not install.
 test('a TypeScript server runs on plain Node when its declaration says so', async (context) => {
   // Arrange
   const port = await freeLoopbackPort()
@@ -281,9 +281,9 @@ async function printedBy(
   return { stdout: stdout.trim(), journaled: journaledLaunchOf(launch) }
 }
 
-// Protects from: `node --no-experimental-require-module test-require-cjs.cjs` of reduxjs/redux-toolkit and `node --conditions=development ssr-dev.js` of sveltejs/svelte running with other files than the project's own command loads.
+// Protects from: a command with a Node option that changes which file a package gives (`--no-experimental-require-module`, `--conditions=development`) running with other files than the project's own command loads.
 test('a declared flag and condition choose the same package files as in the command of the project', async (context) => {
-  // Arrange: a package whose export depends on both, as @reduxjs/toolkit and svelte have.
+  // Arrange: a package whose export depends on both, as libraries with a development build have.
   const root = await createRepository(context, {
     'node_modules/dual/package.json': JSON.stringify({
       name: 'dual',
@@ -326,7 +326,7 @@ test('a declared flag and condition choose the same package files as in the comm
   ])
 })
 
-// Protects from: the tests of vercel/eve that need `--import ./test/setup.ts` and `--experimental-test-module-mocks` failing in their first import, and from a setup file that gets an unwatched node:test.
+// Protects from: tests that need `--import ./test/setup.ts` and `--experimental-test-module-mocks` failing in their first import, and from a setup file that gets an unwatched node:test.
 test('a node --test run loads the declared setup file, which may mock a module for the cited test', async (context) => {
   // Arrange
   const testText = `import assert from 'node:assert/strict'

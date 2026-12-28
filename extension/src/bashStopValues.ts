@@ -97,7 +97,7 @@ function withKey(
  *
  * @example
  * const values = new BashStopValues(shell, ['PATH', 'HOME'], sanitize)
- * await values.at('usage') // => { variable: { name: 'usage', value: '"usage: dw effort"', type: 'text', children: [] } }
+ * await values.at('usage') // => { variable: { name: 'usage', value: '"usage: deploy target"', type: 'text', children: [] } }
  */
 export class BashStopValues {
   private readonly inherited: ReadonlySet<string>

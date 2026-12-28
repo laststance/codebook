@@ -51,7 +51,7 @@ test('a nested Example, a run without library and vite-dev pass the check', () =
     {
       version: 3,
       adapter: 'next-dev-webpack',
-      packageRoot: 'examples/publish-ci/rr-rsc-context',
+      packageRoot: 'examples/release-check/server-page',
       library: { packageRoot: '.' },
     },
     { version: 3, adapter: 'next-dev-webpack', packageRoot: '.' },

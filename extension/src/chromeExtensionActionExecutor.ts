@@ -1,8 +1,11 @@
+import { setTimeout as delay } from 'node:timers/promises'
+
 import { z } from 'zod'
 
 import type {
   FlatCdpConnection,
   ResolvedExtensionClick,
+  ResolvedExtensionOperation,
 } from './chromeExtensionContracts'
 import type { ExtensionPauseState } from './chromeExtensionDebugger'
 import {
@@ -13,6 +16,11 @@ import {
 } from './constants'
 import type { CdpSessionId } from './domainTypes'
 import { StudyError } from './errors'
+import {
+  isExtensionOperation,
+  operationFailureOf,
+  prepareExtensionOperation,
+} from './extensionOperation'
 import { frameDocumentOf } from './utils/frameDocumentOf'
 import {
   controlReadinessSchema,
@@ -35,10 +43,10 @@ import {
 import { withoutFragment } from './utils/withoutFragment'
 import { withPausableDeadline } from './utils/withPausableDeadline'
 
-/** What one input or the click may have changed in the extension: nothing, a confirmed effect, or a request was sent whose answer is unknown (ER15). */
+/** What one input or the click may have changed in the extension: nothing, a confirmed effect, or a request was sent whose answer is unknown. */
 export type ExtensionSideEffect = 'none' | 'confirmed' | 'unknown'
 
-/** How a click call returned (SR2, DXR5). */
+/** How a click call returned. */
 export type ExtensionClickOutcome = 'paused' | 'settled' | 'running'
 
 /** What a click has done so far; read live from the receipt. */
@@ -91,9 +99,9 @@ export type ExtensionExecutorInput = {
   /** Called when a `reload` action finishes (committed or aborted) so any speculative reload generation clears. */
   onDocumentReloadEnded?: () => void
   pauseState: ExtensionPauseState
-  /** Called before and after each step; throws when the run's worker restarted (ER17) or ended. */
+  /** Called before and after each step; throws when the run's worker restarted or ended. */
   assertActionCurrent(): void
-  /** Refuses with `SOURCE_CHANGED` while the pinned sources differ from disk or an open editor document (ER20); called before each input step and before the press, so a change between two steps stops the click before the next one is sent. Absent → no per-step check. */
+  /** Refuses with `SOURCE_CHANGED` while the pinned sources differ from disk or an open editor document; called before each input step and before the press, so a change between two steps stops the click before the next one is sent. Absent → no per-step check. */
   assertSourcesUnchanged?: () => void | Promise<void>
   record: (type: string, detail?: unknown) => unknown
   /** The private roots a journaled dialog message and a failure cause must not show. */
@@ -193,8 +201,8 @@ class ClickOutcomeWaiter {
 }
 
 /**
- * One click's inputs and press as steps (`focusing`, `inserting`, `verifying`, `clicking`, ER14) over the flat CDP connection, with side effects tracked per step (ER15).
- * Created by the executor for each declared click; reuses the in-page functions of {@link prepareRepositoryInputs} and sends selectors and texts only as JSON literals or call arguments (CR13).
+ * One click's inputs and press as steps (`focusing`, `inserting`, `verifying`, `clicking`) over the flat CDP connection, with side effects tracked per step.
+ * Created by the executor for each declared click; reuses the in-page functions of {@link prepareRepositoryInputs} and sends selectors and texts only as JSON literals or call arguments.
  */
 class ClickExecution {
   readonly progressState: ExtensionClickProgress
@@ -415,7 +423,7 @@ class ClickExecution {
       .catch(() => {})
   }
 
-  /** Focuses, inserts and verifies one input; a lost answer after a sent request is a partial input (ER15). */
+  /** Focuses, inserts and verifies one input; a lost answer after a sent request is a partial input. */
   private async typeInput(
     index: number,
     input: ResolvedExtensionClick['inputs'][number],
@@ -526,8 +534,10 @@ class ClickExecution {
   /** Finds the click's centre and presses the mouse there; a double click sends two press-release pairs with click counts 1 and 2. */
   private async press(waiter: ClickOutcomeWaiter): Promise<void> {
     if (this.click.kind === 'reload') return this.reloadPage(waiter)
+    if (isExtensionOperation(this.click))
+      return this.performOperation(this.click, waiter)
     await this.assertSourcesCurrent('click')
-    const selector = this.click.selector
+    const { selector } = this.click
     const objectId = await this.select(selector)
     if (!objectId) throw this.selectorFailure(selector, 'click')
     let centre
@@ -552,6 +562,54 @@ class ClickExecution {
       await this.pressOnce(centre.x, centre.y, clickCount)
     this.progressState.clickEffect = 'confirmed'
     this.progressState.clickDispatched = true
+    waiter.clickAnswered()
+  }
+
+  /** Performs a `text`, `choose` or `press` action through the page run's engine; its text is told secret or plain before it is typed, as an input's is. */
+  private async performOperation(
+    operation: ResolvedExtensionOperation,
+    waiter: ClickOutcomeWaiter,
+  ): Promise<void> {
+    await this.assertSourcesCurrent('click')
+    const classify = (secret: boolean): void => {
+      if (operation.kind === 'text')
+        this.input.onInputClassified?.(operation.index, 1, secret)
+    }
+    // A dialog that opens while the engine reads, focuses or sends belongs to this action.
+    this.effectfulInFlight += 1
+    try {
+      const prepared = await prepareExtensionOperation(operation, {
+        send: (method, params) => this.send(method, params),
+        origin: this.origins[0]!,
+        allowShadowDom: this.input.allowShadowDom === true,
+        pauseState: this.input.pauseState,
+        assertCurrent: () => this.input.assertActionCurrent(),
+        sleep: (delayMs) => Promise.race([delay(delayMs), this.dialogFailed]),
+      })
+      // The engine prepares no text for a control that reads as secret.
+      classify(false)
+      await prepared.send({
+        beforeInput: () => {
+          this.progressState.clickEffect = 'unknown'
+          waiter.clickSent()
+        },
+        acknowledged: () => {
+          this.progressState.clickEffect = 'confirmed'
+          this.progressState.clickDispatched = true
+        },
+        valueChecked: () => {},
+      })
+    } catch (error) {
+      const failure = operationFailureOf(error, operation.title)
+      if (
+        failure instanceof StudyError &&
+        failure.code === 'SECRET_INPUT_FROM_CHAT'
+      )
+        classify(true)
+      throw failure
+    } finally {
+      this.effectfulInFlight -= 1
+    }
     waiter.clickAnswered()
   }
 
@@ -769,7 +827,7 @@ function nameClicks(executions: ClickExecution[]): string {
 }
 
 /**
- * Answers or refuses every dialog of the run through one listener (TZ11).
+ * Answers or refuses every dialog of the run through one listener.
  * A dialog blocks the page, so one that opens while a click's effectful request is unanswered belongs to that click; one that opens with no request in flight is "late" and is answered only when the clicks that reached the page agree.
  * Created once by {@link createChromeExtensionActionExecutor}; stopped by its `dispose`.
  */
@@ -932,7 +990,7 @@ class DialogResponder {
 }
 
 /**
- * Creates the pause-aware executor of a chrome-extension run's declared clicks (ER14, ER15, TZ11).
+ * Creates the pause-aware executor of a chrome-extension run's declared clicks.
  * Called by the run when it reaches `ready`; the debugger supplies the pause state and the worker watch.
  * @param input - The flat CDP connection and surface session, the extension id, the pause state and the journal.
  * @returns An executor whose `run` performs one declared click per call.

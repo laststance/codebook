@@ -39,7 +39,7 @@ test('a browser stop at the entry load is armed before the first navigation, pau
   await armedBrowserEntry(harness)
   const requestedBeforeLoad = harness.ownedBreakpointsRequested()
   // The browser commits the entry document, whose scripts then run.
-  harness.commitMainFrame('/dashboard')
+  harness.commitMainFrame('/reception')
   // Act: the page's code that runs on mount reaches the stop while the document loads
   harness.emitPause(1, 1)
   const pause = await waitUntil(
@@ -85,9 +85,9 @@ test('a server stop and a browser stop at the entry load pause in that order, an
   harness.suppressNextPause()
   const prepared = harness.run.prepare()
   await armedServerThenBrowser(harness)
-  harness.commitMainFrame('/dashboard')
+  harness.commitMainFrame('/reception')
   // Act: the server render pauses, then the page's client code reaches the browser stop
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   const serverPause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published server pause',
@@ -135,7 +135,7 @@ test('a server stop of the entry render that holds the page’s navigation conti
   harness.suppressNextPause()
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedServerThenBrowser(harness)
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   const serverPause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published server pause',
@@ -190,7 +190,7 @@ test('a browser stop at the entry load that the page never reaches fails 20 s af
   const harness = await entryBrowserHarness(context)
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedBrowserEntry(harness)
-  harness.commitMainFrame('/dashboard')
+  harness.commitMainFrame('/reception')
   // Act: the document completes and the page's code never runs the stop's line
   const readsBeforeLoaded = harness.readyStateReads()
   harness.setDocumentReadyState('complete')
@@ -226,8 +226,8 @@ test('a server-session pause at the line of a browser stop of the entry load is 
   harness.suppressNextPause()
   const prepared = harness.run.prepare()
   await armedServerThenBrowser(harness)
-  harness.commitMainFrame('/dashboard')
-  harness.server!.hit({ route: '/dashboard' })
+  harness.commitMainFrame('/reception')
+  harness.server!.hit({ route: '/reception' })
   const serverPause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published server pause',
@@ -240,7 +240,7 @@ test('a server-session pause at the line of a browser stop of the entry load is 
   )!.id
   // Act: the server renders the client component, and the editor's browser-stop breakpoint pauses there too
   harness.server!.hit({
-    route: '/dashboard',
+    route: '/reception',
     generated: { line: 2, column: 0 },
     source: { line: 3, column: 1 },
     hitBreakpoints: [browserStopBreakpointId],
@@ -352,7 +352,7 @@ test('a pause at another column of the declared line is not recorded as the entr
   harness.rejectBreakpointBinding()
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedBrowserEntry(harness)
-  harness.commitMainFrame('/dashboard')
+  harness.commitMainFrame('/reception')
   // Act: a pause on line 1 at column 5, not where the run's own breakpoint was verified
   harness.emitPause(5, 1)
   await waitUntil(
@@ -376,7 +376,7 @@ test('a stale stack answer for an earlier server copy pause does not resume the 
     await serverStopContinued(context)
   const resumesBefore = harness.server!.continues.length
   const copyHit = {
-    route: '/dashboard',
+    route: '/reception',
     generated: { line: 2, column: 0 },
     source: { line: 3, column: 1 },
     hitBreakpoints: [browserStopBreakpointId],
@@ -428,7 +428,7 @@ test('a held server pause after the entry browser stop was continued is not clas
   ).length
   // Act: a repeat hit of the server stop's place (held by the run) that also names the browser stop's breakpoint, after every entry stop is behind the run
   harness.server!.hit({
-    route: '/dashboard',
+    route: '/reception',
     source: { line: 1, column: 1 },
     hitBreakpoints: [browserStopBreakpointId],
   })
@@ -459,8 +459,8 @@ test('a server pause of the entry load held for 3.5 s moves the setup budget by 
   harness.suppressNextPause()
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedServerThenBrowser(harness)
-  harness.commitMainFrame('/dashboard')
-  harness.server!.hit({ route: '/dashboard' })
+  harness.commitMainFrame('/reception')
+  harness.server!.hit({ route: '/reception' })
   const serverPause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published server pause',
@@ -504,8 +504,8 @@ test('a held server pause of the entry load reports its hold as held preparation
   harness.suppressNextPause()
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedServerThenBrowser(harness)
-  harness.commitMainFrame('/dashboard')
-  harness.server!.hit({ route: '/dashboard' })
+  harness.commitMainFrame('/reception')
+  harness.server!.hit({ route: '/reception' })
   const serverPause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published server pause',
@@ -548,7 +548,7 @@ test('a second browser pause during the continuation of the last entry browser s
   const harness = await entryBrowserHarness(context)
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedBrowserEntry(harness)
-  harness.commitMainFrame('/dashboard')
+  harness.commitMainFrame('/reception')
   harness.emitPause(1, 1)
   const pause = await waitUntil(
     () => harness.run.view().participants.browser.snapshot,
@@ -578,7 +578,7 @@ test('an entry page that does not load after the last entry browser stop was con
   const harness = await entryBrowserHarness(context)
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedBrowserEntry(harness)
-  harness.commitMainFrame('/dashboard')
+  harness.commitMainFrame('/reception')
   harness.emitPause(1, 1)
   const pause = await waitUntil(
     () => harness.run.view().participants.browser.snapshot,

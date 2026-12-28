@@ -22,7 +22,7 @@ const SNAPSHOT: ReplayDebugSnapshot = {
   version: 1,
   frames: [
     {
-      name: 'closest_match_finds_typo',
+      name: 'nearest_label_finds_typo',
       line: 18,
       column: 9,
       scopes: [{ name: 'Locals', variables: [0] }],
@@ -176,8 +176,8 @@ test('the target is reported once before the launch with the toolchain and the f
         kind: 'target',
         elapsedMs: 0,
         detail: {
-          packageName: 'fallow-types',
-          target: { kind: 'lib', name: 'fallow_types' },
+          packageName: 'pantry-types',
+          target: { kind: 'lib', name: 'pantry_types' },
           toolchain: {
             cargoVersion: 'cargo 1.100.0 (8f1c2a3b4 2026-11-14)',
             rustcVersion: 'rustc 1.100.0 (3c1a2b9d4 2026-11-20)',

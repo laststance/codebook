@@ -23,14 +23,26 @@ export const SWIFT_TEST_ENDED_STATES: ReadonlySet<SwiftTestState> = new Set([
   'stopped',
 ])
 
-/** What the learner is asked before the project's command starts. */
-export type SwiftTestRunQuestion = {
-  runId: RunId
-  /** Repository-relative path of the project's command. */
-  command: string
-  testName: string
-  testFile: string
-}
+/** Which test a run is about and how it is built: the fields of its declaration that the learner, the run resource and the saved replay name. */
+export type SwiftTestIdentity =
+  | {
+      adapter: 'swift-package'
+      /** The folder that holds the `Package.swift`, repository-relative; `.` for the root. */
+      packageRoot: string
+      /** The test's name as `swift test list` prints it. */
+      testName: string
+    }
+  | {
+      adapter: 'swiftc-command'
+      /** Repository-relative path of the project's command. */
+      command: string
+      testFile: string
+      testName: string
+      testLine: number
+    }
+
+/** What the learner is asked before anything of the project runs. */
+export type SwiftTestRunQuestion = SwiftTestIdentity & { runId: RunId }
 
 /** Opens the editor's confirmation dialog; resolves `true` only when the learner confirms while the run still waits. */
 export type SwiftTestRunAsker = (
@@ -41,18 +53,18 @@ export type SwiftTestRunAsker = (
 /** What the run used, told to its history right before the program starts. */
 export type SwiftTestTargetFacts = {
   toolchain: { swiftVersion?: string; lldbDapVersion?: string }
-  /** How many Swift files the program was compiled from. */
-  sourceFileCount: number
+  /** How many Swift files the program was compiled from; unknown for a package, which SwiftPM builds. */
+  sourceFileCount?: number
 }
 
-/** What was observed once the program exited by itself. The program runs every test it holds, so its exit code speaks for all of them, and Codebook gives no verdict of its own. */
+/** What was observed once the program exited by itself. A program that holds its own tests runs every one of them, so its exit code speaks for all; a package's runner runs the declared test alone. Codebook gives no verdict of its own. */
 export type SwiftTestResult = {
-  /** Whether the program reached the declared test's first statement. */
+  /** Whether the program reached the declared test: its first statement, or the runner's own word that it started. */
   testReached: boolean
-  /** The function that holds the test's body, as the debugger names it. */
+  /** The function that holds the test's body, as the debugger names it; not known for a package's test. */
   testFunction?: string
   exitCode: number | null
-  /** The output lines that hold the test's name, as shown. */
+  /** The output lines that speak of the test, as shown. */
   testLines: string[]
 }
 
@@ -81,12 +93,8 @@ export interface SwiftTestHistorySink {
 }
 
 /** What a live `swift-test` run shows the service; a plain snapshot. */
-export type SwiftTestView = {
+export type SwiftTestView = SwiftTestIdentity & {
   state: SwiftTestState
-  command: string
-  testFile: string
-  testName: string
-  testLine: number
   /** The function that holds the test's body, once the program reached it. */
   testFunction?: string
   stops: LldbRunStop[]
@@ -110,7 +118,7 @@ export type SwiftTestView = {
 /** The `swift-test` run the service drives; created by `StudyEnvironment.createSwiftTestRun`. */
 export interface SwiftTestRuntime {
   readonly id: string
-  /** Checks the tools and the declaration, asks the learner, reads and repeats the project's build, and starts the program under `codebook-lldb`. */
+  /** Checks the tools and the declaration, asks the learner, builds the way the project does, and starts the test under `codebook-lldb`. */
   prepare(): Promise<void>
   view(): SwiftTestView
   onDidChange(listener: () => void): { dispose(): void }
@@ -136,5 +144,7 @@ export type SwiftToolchainStatus = {
 export type SwiftTools = {
   /** The canonical folder `xcode-select -p` names: Xcode's `Contents/Developer`, or the Command Line Tools. */
   developerDirectory: string
+  /** The `usr` folder of the toolchain whose `swiftc` was found; it holds SwiftPM's own helpers too. */
+  toolchain: string
   lldbDap: string
 }

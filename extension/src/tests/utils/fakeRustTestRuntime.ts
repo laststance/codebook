@@ -57,7 +57,7 @@ export class FakeRustTestRuntime implements RustTestRuntime {
   private current: RustTestView = {
     state: 'preparing',
     testFile: 'src/lib.rs',
-    testName: 'tests::closest_match_finds_typo',
+    testName: 'tests::nearest_label_finds_typo',
     prettyPrintersLoaded: true,
     stops: [
       { index: 0, path: 'src/lib.rs', line: 3 },
@@ -168,7 +168,7 @@ export class FakeRustTestRuntime implements RustTestRuntime {
         line,
         column: 5,
       },
-      frame: { name: 'fixture_crate::closest_match', line, column: 5 },
+      frame: { name: 'fixture_crate::nearest_label', line, column: 5 },
       facts: [{ path: 'distance', mode: 'value', display, type: 'usize' }],
       unavailableFacts: options.unavailable ?? [],
       capturedAtMs: 10,

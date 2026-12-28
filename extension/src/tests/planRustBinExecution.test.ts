@@ -54,15 +54,15 @@ async function createBinFixture(context: {
   await mkdir(cargoHome, { recursive: true })
   const files: Record<string, string> = {
     'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\n',
-    'crates/cli/Cargo.toml': '[package]\nname = "fallow-cli"\n',
+    'crates/cli/Cargo.toml': '[package]\nname = "pantry-cli"\n',
     'crates/cli/src/main.rs':
       'fn main() {\n    let x = 1;\n    println!("{x}");\n}\n',
     'crates/cli/src/list.rs': 'pub fn run_list() -> u8 {\n    42\n}\n',
     'crates/cli/src/bin/schema.rs': 'fn main() {}\n',
     'crates/cli/src/bin/default_feat.rs': 'fn main() {}\n',
-    'crates/lsp/Cargo.toml': '[package]\nname = "fallow-lsp"\n',
+    'crates/lsp/Cargo.toml': '[package]\nname = "pantry-lsp"\n',
     'crates/lsp/src/main.rs': 'fn main() {}\n',
-    'crates/core/Cargo.toml': '[package]\nname = "fallow-core"\n',
+    'crates/core/Cargo.toml': '[package]\nname = "pantry-core"\n',
     'crates/core/src/lib.rs': 'pub fn walk() -> u8 {\n    7\n}\n',
     'scripts/outside.rs': 'pub fn outside() {}\n',
   }
@@ -74,8 +74,8 @@ async function createBinFixture(context: {
   await mkdir(targetDirectory, { recursive: true })
   const packages = [
     {
-      id: 'path+file:///ws/crates/cli#fallow-cli@0.1.0',
-      name: 'fallow-cli',
+      id: 'path+file:///ws/crates/cli#pantry-cli@0.1.0',
+      name: 'pantry-cli',
       manifest_path: join(root, 'crates/cli/Cargo.toml'),
       features: {
         default: ['bundle'],
@@ -85,19 +85,19 @@ async function createBinFixture(context: {
       },
       targets: [
         {
-          name: 'fallow',
+          name: 'pantry',
           kind: ['bin'],
           src_path: join(root, 'crates/cli/src/main.rs'),
           'required-features': [],
         },
         {
-          name: 'fallow-schema-emit',
+          name: 'pantry-schema-emit',
           kind: ['bin'],
           src_path: join(root, 'crates/cli/src/bin/schema.rs'),
           'required-features': ['schema-emit'],
         },
         {
-          name: 'fallow-default-feat',
+          name: 'pantry-default-feat',
           kind: ['bin'],
           src_path: join(root, 'crates/cli/src/bin/default_feat.rs'),
           'required-features': ['trans-feat'],
@@ -105,13 +105,13 @@ async function createBinFixture(context: {
       ],
     },
     {
-      id: 'path+file:///ws/crates/lsp#fallow-lsp@0.1.0',
-      name: 'fallow-lsp',
+      id: 'path+file:///ws/crates/lsp#pantry-lsp@0.1.0',
+      name: 'pantry-lsp',
       manifest_path: join(root, 'crates/lsp/Cargo.toml'),
       features: {},
       targets: [
         {
-          name: 'fallow-lsp',
+          name: 'pantry-lsp',
           kind: ['bin'],
           src_path: join(root, 'crates/lsp/src/main.rs'),
           'required-features': [],
@@ -119,13 +119,13 @@ async function createBinFixture(context: {
       ],
     },
     {
-      id: 'path+file:///ws/crates/core#fallow-core@0.1.0',
-      name: 'fallow-core',
+      id: 'path+file:///ws/crates/core#pantry-core@0.1.0',
+      name: 'pantry-core',
       manifest_path: join(root, 'crates/core/Cargo.toml'),
       features: {},
       targets: [
         {
-          name: 'fallow_core',
+          name: 'pantry_core',
           kind: ['lib'],
           src_path: join(root, 'crates/core/src/lib.rs'),
         },
@@ -202,8 +202,8 @@ function makeConfig(
     version: 1,
     adapter: 'cargo-bin',
     book: { bookId: 'book-1', revision: 1, nodeId: 'node-1', anchorIndex: 0 },
-    package: 'fallow-cli',
-    bin: 'fallow',
+    package: 'pantry-cli',
+    bin: 'pantry',
     args: ['list', '--format', 'json'],
     cwd: '.',
     source: {
@@ -251,12 +251,12 @@ test('planRustBinExecution resolves explicit package/bin, collects cross-crate d
 
   // Assert
   assert.equal(plan.hostTriple, 'aarch64-apple-darwin')
-  assert.equal(plan.packageName, 'fallow-cli')
-  assert.equal(plan.bin.name, 'fallow')
+  assert.equal(plan.packageName, 'pantry-cli')
+  assert.equal(plan.bin.name, 'pantry')
   assert.equal(plan.bin.srcRealPath, fixture.file('crates/cli/src/main.rs'))
   assert.equal(plan.cwd.declaredPath, 'crates/cli')
   assert.equal(plan.cwd.realPath, fixture.file('crates/cli'))
-  assert.deepEqual(plan.debugInfoPackages, ['fallow-cli', 'fallow-core'])
+  assert.deepEqual(plan.debugInfoPackages, ['pantry-cli', 'pantry-core'])
   assert.deepEqual(plan.args, ['list', '--format', 'json'])
   assert.equal(
     requests.every((r) => r.cwd === fixture.root),
@@ -282,7 +282,7 @@ test('a binary with a stop outside the workspace is planned from manifests alone
     fixture.root,
     { cargo: 'cargo', rustc: 'rustc' },
     makeConfig(fixture, {
-      bin: 'fallow',
+      bin: 'pantry',
       cargoFolder: 'crates/cli',
       source: {
         path: 'vendor/lock/src/lib.rs',
@@ -346,31 +346,31 @@ test('a program whose required features are off is refused before the learner is
 
   // Act
   const refused = await planWith({
-    bin: 'fallow-schema-emit',
+    bin: 'pantry-schema-emit',
     features: ['bundle'],
   }).catch((error: unknown) => error)
   const declared = await planWith({
-    bin: 'fallow-schema-emit',
+    bin: 'pantry-schema-emit',
     features: ['schema-emit'],
   })
-  const byDefault = await planWith({ bin: 'fallow-default-feat' })
+  const byDefault = await planWith({ bin: 'pantry-default-feat' })
 
   // Assert
   assert.ok(refused instanceof StudyError, String(refused))
   assert.equal(refused.code, 'RUST_BIN_SOURCE_REFUSED')
   assert.equal(
     refused.message,
-    'The binary "fallow-schema-emit" of package "fallow-cli" requires Cargo features that are off: schema-emit. Declare features: ["bundle","schema-emit"]. Nothing was built or run.',
+    'The binary "pantry-schema-emit" of package "pantry-cli" requires Cargo features that are off: schema-emit. Declare features: ["bundle","schema-emit"]. Nothing was built or run.',
   )
   assert.deepEqual(refused.details, {
     reason: 'required-features',
     sideEffects: 'none',
-    package: 'fallow-cli',
-    bin: 'fallow-schema-emit',
+    package: 'pantry-cli',
+    bin: 'pantry-schema-emit',
     features: ['bundle', 'schema-emit'],
   })
-  assert.equal(declared.bin.name, 'fallow-schema-emit')
-  assert.equal(byDefault.bin.name, 'fallow-default-feat')
+  assert.equal(declared.bin.name, 'pantry-schema-emit')
+  assert.equal(byDefault.bin.name, 'pantry-default-feat')
 })
 
 test('planRustBinExecution refuses ambiguous bin selection with candidates and resolves unique bin without package', async (context) => {
@@ -405,12 +405,12 @@ test('planRustBinExecution refuses ambiguous bin selection with candidates and r
   const inferred = await planRustBinExecution(
     fixture.root,
     { cargo: 'cargo', rustc: 'rustc' },
-    makeConfig(fixture, { package: undefined, bin: 'fallow-lsp' }),
+    makeConfig(fixture, { package: undefined, bin: 'pantry-lsp' }),
     new AbortController().signal,
     deps,
   )
-  assert.equal(inferred.packageName, 'fallow-lsp')
-  assert.equal(inferred.bin.name, 'fallow-lsp')
+  assert.equal(inferred.packageName, 'pantry-lsp')
+  assert.equal(inferred.bin.name, 'pantry-lsp')
 })
 
 test('planRustBinExecution refuses stops outside any Cargo workspace member and duplicate stops on the same line', async (context) => {
@@ -545,13 +545,13 @@ test('planRustBinExecution previews the arguments for the dialog and refuses ove
   const metadataJson = JSON.stringify({
     packages: [
       {
-        id: 'path+file:///ws/crates/cli#fallow-cli@0.1.0',
-        name: 'fallow-cli',
+        id: 'path+file:///ws/crates/cli#pantry-cli@0.1.0',
+        name: 'pantry-cli',
         manifest_path: join(fixture.root, 'crates/cli/Cargo.toml'),
         features: { default: [] },
         targets: [
           {
-            name: 'fallow',
+            name: 'pantry',
             kind: ['bin'],
             src_path: join(fixture.root, 'crates/cli/src/main.rs'),
             'required-features': ['default'],
@@ -559,7 +559,7 @@ test('planRustBinExecution previews the arguments for the dialog and refuses ove
         ],
       },
     ],
-    workspace_members: ['path+file:///ws/crates/cli#fallow-cli@0.1.0'],
+    workspace_members: ['path+file:///ws/crates/cli#pantry-cli@0.1.0'],
     target_directory: join(fixture.root, 'target'),
     workspace_root: fixture.root,
   })
@@ -581,7 +581,7 @@ test('planRustBinExecution previews the arguments for the dialog and refuses ove
   )
 
   // Assert
-  assert.equal(plan.bin.name, 'fallow')
+  assert.equal(plan.bin.name, 'pantry')
   assert.equal(plan.argsPreview, ', 3 arguments ["list", "--format", "json"]')
 
   // Act / Assert — oversized args preview is refused before confirmation so no trailing flag can be hidden
@@ -758,8 +758,8 @@ test('planRustBinExecution accepts leading-underscore binary names (_cli) and re
   const metadataJson = JSON.stringify({
     packages: [
       {
-        name: 'fallow-cli',
-        id: 'path+file:///ws/crates/cli#fallow-cli@0.1.0',
+        name: 'pantry-cli',
+        id: 'path+file:///ws/crates/cli#pantry-cli@0.1.0',
         manifest_path: join(fixture.root, 'crates/cli/Cargo.toml'),
         features: {},
         dependencies: [],
@@ -777,7 +777,7 @@ test('planRustBinExecution accepts leading-underscore binary names (_cli) and re
         ],
       },
     ],
-    workspace_members: ['path+file:///ws/crates/cli#fallow-cli@0.1.0'],
+    workspace_members: ['path+file:///ws/crates/cli#pantry-cli@0.1.0'],
     target_directory: join(fixture.root, 'target'),
     workspace_root: fixture.root,
   })

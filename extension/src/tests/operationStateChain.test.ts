@@ -270,7 +270,7 @@ test('a member both stops read by itself is compared although the object was not
       functionName,
       sourceText,
       line: 12,
-      values: { 'state.message': '"Missing Fields."', 'state.tries': '1' },
+      values: { 'state.message': '"The form fails."', 'state.tries': '1' },
       scopes: [
         [
           'Local: Form',
@@ -278,7 +278,7 @@ test('a member both stops read by itself is compared although the object was not
             state: {
               value: '{…}',
               members: {
-                message: "'Missing Fields.'",
+                message: "'The form fails.'",
                 tries: '1',
                 errors: '{…}',
               },
@@ -294,7 +294,7 @@ test('a member both stops read by itself is compared although the object was not
         {
           ...HISTORY,
           fact: 'state',
-          states: [{ stop: 2 }, { stop: 4, operation: 'createInvoice()' }],
+          states: [{ stop: 2 }, { stop: 4, operation: 'createBooking()' }],
         },
         submitted(2, functionName),
       ),
@@ -304,11 +304,11 @@ test('a member both stops read by itself is compared although the object was not
   // Act and assert
   assert.equal(
     lastOf('Form'),
-    "stop 4 after createInvoice(): state = message: 'Missing Fields.' (new) | tries: 1 | errors: {…}; not compared with the state before: errors",
+    "stop 4 after createBooking(): state = message: 'The form fails.' (new) | tries: 1 | errors: {…}; not compared with the state before: errors",
   )
   assert.equal(
     lastOf('<anonymous>'),
-    "stop 4 after createInvoice(): state = message: 'Missing Fields.' | tries: 1 | errors: {…}; not compared with the state before",
+    "stop 4 after createBooking(): state = message: 'The form fails.' | tries: 1 | errors: {…}; not compared with the state before",
   )
 })
 

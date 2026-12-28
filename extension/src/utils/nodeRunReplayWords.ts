@@ -147,7 +147,7 @@ const NODE_RUN_REPLAY_TRAITS: Record<NodeRunProfile, NodeRunReplayTraits> = {
     end: {
       notYet: PHP_TEST_REPLAY_TEXT.noEndYet,
       notRecorded:
-        'No end was recorded: the history ended before PHPUnit ended.',
+        'No end was recorded: the history ended before the test ended.',
     },
     foldsNodeInspectorLines: false,
   },

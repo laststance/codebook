@@ -29,7 +29,7 @@ import { isNextClientReferenceStub } from './isNextClientReferenceStub'
 import { isRscScriptUrl } from './isRscScriptUrl'
 import { readAppClientChunks } from './readAppClientChunks'
 import { readNextChunkModules } from './readNextChunkModules'
-import { resolveNextClientManifest } from './resolveNextClientManifest'
+import { servedNextPageOf } from './resolveNextClientManifest'
 import type { ResolvedNextPackage } from './resolveNextPackage'
 import { sameScriptUrl } from './sameScriptUrl'
 import { serverChunkOfRoute } from './serverChunkOfRoute'
@@ -39,6 +39,7 @@ import {
   spendNextPagesDiscovery,
   type NextPagesDiscoveryStep,
 } from './spendNextPagesDiscovery'
+import { webpackNamedOriginalOf } from './webpackModulePathOf'
 import { wordPagesSealFailure } from './wordPagesSealFailure'
 
 /** The webpack layer an App Router library stop is sealed from: the browser's client chunks, or the `(rsc)` modules of the entry route's server compile. */
@@ -74,9 +75,9 @@ const appPathsManifestSchema = z.record(z.string(), z.string())
  * @throws `NEXT_STOP_NOT_SEALED` (`library-not-in-build`, `library-place-ambiguous`, and for a server stop in a `'use client'` file `client-component`) and `RUNTIME_FAILED` (`library-build-changed`), the library ones with `details.router` `app` and `sideEffects` `unknown`; any other failure as `RUNTIME_FAILED` with the Pages details; the run's abort unchanged.
  * @example
  * await sealAppLibraryStop({ layer: 'app-pages-browser', nextPackage, library, appBrowser, entryPath: '/' })
- * // => { bundle: { sourcePath: '/repo/packages/lib/src/core.ts', scriptUrl: 'webpack-internal:///(app-pages-browser)/../../../packages/lib/build/modern/core.js', … }, discovery: { … } }
+ * // => { bundle: { sourcePath: '/repo/packages/lib/src/core.ts', scriptUrl: 'webpack-internal:///(app-pages-browser)/../../../packages/lib/dist/esm/core.js', … }, discovery: { … } }
  * await sealAppLibraryStop({ layer: 'rsc', nextPackage, library, appBrowser, entryPath: '/' })
- * // => { bundle: { scriptUrl: 'webpack-internal:///(rsc)/../../../packages/lib/build/modern/core.js', … }, layer: 'rsc', discovery: { … } }
+ * // => { bundle: { scriptUrl: 'webpack-internal:///(rsc)/../../../packages/lib/dist/esm/core.js', … }, layer: 'rsc', discovery: { … } }
  */
 export async function sealAppLibraryStop(
   request: AppLibraryStopSealRequest,
@@ -85,7 +86,7 @@ export async function sealAppLibraryStop(
   return wordPagesSealFailure(request.signal, () => sealWithin(request), 'app')
 }
 
-/** Builds the `library-not-in-build` refusal of a request's stop. @example throw notInBuildOf(request, ['packages/lib/build/modern/core.js']) */
+/** Builds the `library-not-in-build` refusal of a request's stop. @example throw notInBuildOf(request, ['packages/lib/dist/esm/core.js']) */
 function notInBuildOf(
   request: AppLibraryStopSealRequest,
   candidates: readonly string[],
@@ -117,7 +118,7 @@ function notInBuildOf(
  * @param deadline - The discovery step's deadline.
  * @returns A bundle (built terms, the module's own map) for each module text of the chunk with that address.
  * @throws `Module discovery deadline exceeded`, an oversized module, or a module without exactly one inline map.
- * @example moduleCopiesIn(chunk, 'webpack-internal:///(app-pages-browser)/../../../packages/lib/build/modern/core.js', '/repo/packages/lib/build/modern/core.js', deadline)
+ * @example moduleCopiesIn(chunk, 'webpack-internal:///(app-pages-browser)/../../../packages/lib/dist/esm/core.js', '/repo/packages/lib/dist/esm/core.js', deadline)
  */
 function moduleCopiesIn(
   indexed: IndexedChunk,
@@ -185,13 +186,18 @@ function finalSourceUrlOf(javascript: string): string | undefined {
  * Tells whether a module's own inline map may name one of the given files, for the ambiguity check of {@link sealWithin}; it fails closed.
  * @param javascript - A module text of the chunk set.
  * @param paths - Every path that would bind the stop file: the app-resolved paths of all frozen flavours and the checked-out real path.
+ * @param packageRoot - The app's folder, from which webpack names an original.
  * @returns
  * - `true` when the map's `sources` has one of the paths
  * - `true` when the module has an inline map that cannot be read (over the byte limit, several maps, malformed encoding, not JSON), since it may name the file
  * - `false` for a module without any inline map and for a readable map that names none of the paths
- * @example mapMayNameAny(moduleText, ['/repo/examples/src/core.ts']) // => false for react-query's own module
+ * @example mapMayNameAny(moduleText, ['/repo/examples/src/core.ts'], '/repo/examples/app') // => false for a module of another library
  */
-function mapMayNameAny(javascript: string, paths: readonly string[]): boolean {
+function mapMayNameAny(
+  javascript: string,
+  paths: readonly string[],
+  packageRoot: string,
+): boolean {
   let mapText: string
   try {
     mapText = inlineSourceMapOf(javascript)
@@ -201,7 +207,7 @@ function mapMayNameAny(javascript: string, paths: readonly string[]): boolean {
   }
   // The map is always parsed: a text pre-filter would skip a path written with JSON escapes and a map that is not JSON.
   // Absolute, file://, sourceRoot-joined and indexed-map sources are all normalized there; unreadable shapes fail closed.
-  return sourceMapTextMayNamePath(mapText, paths)
+  return sourceMapTextMayNamePath(mapText, paths, packageRoot)
 }
 
 /**
@@ -217,14 +223,15 @@ async function chunkSetOf(
   step: NextPagesDiscoveryStep,
   request: AppLibraryStopSealRequest,
 ): Promise<{ files: NextPagesChunkModules[]; manifestHash: string }> {
-  const read = (path: string, limit: number) => step.readBuildText(path, limit)
+  const read = (path: string, limit: number) =>
+    step.readBuildText(`${step.buildFolder}/${path}`, limit)
   // Every entry path, `/` included, goes through the App paths manifest, so a top page in a route group is found.
   const routesText = await read(
-    '.next/dev/server/app-paths-manifest.json',
+    'server/app-paths-manifest.json',
     REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
   )
   const routes = appPathsManifestSchema.parse(JSON.parse(routesText))
-  const route = resolveNextClientManifest(routes, request.entryPath)
+  const route = servedNextPageOf(routes, request.entryPath)
   // A server stop runs in the entry route's server compile, one chunk.
   const { candidates, manifestHash } =
     request.layer === 'rsc'
@@ -258,7 +265,7 @@ async function chunkSetOf(
  * @param deadline - The discovery step's deadline.
  * @returns Whether any module at that address is a stub.
  * @throws `Module discovery deadline exceeded`.
- * @example isClientStubIn(files, 'webpack-internal:///(rsc)/../../../packages/lib/build/modern/core.js', deadline) // => false
+ * @example isClientStubIn(files, 'webpack-internal:///(rsc)/../../../packages/lib/dist/esm/core.js', deadline) // => false
  */
 function isClientStubIn(
   files: readonly IndexedChunk[],
@@ -287,7 +294,7 @@ function isClientStubIn(
  * @param deadline - The discovery step's deadline.
  * @returns The flavour's built path and its module (identical copies are one).
  * @throws `library-not-in-build` when no flavour, several flavours or differing copies are present; `client-component` for a server stop whose `(rsc)` module is a client reference stub.
- * @example oneFlavourOf(files, request, step.deadline) // => { builtPath: 'packages/lib/build/modern/core.js', bundle }
+ * @example oneFlavourOf(files, request, step.deadline) // => { builtPath: 'packages/lib/dist/esm/core.js', bundle }
  */
 function oneFlavourOf(
   files: readonly IndexedChunk[],
@@ -339,7 +346,11 @@ function checkedMapOf(
   const { frozen, packageRootRelative } = request.library
   const parsed = mapSchema.safeParse(JSON.parse(found.bundle.sourceMap))
   const expected = request.appBrowser.appResolvedPaths[found.builtPath] ?? []
-  const [mapSource] = parsed.success ? parsed.data.sources : []
+  const [named] = parsed.success ? parsed.data.sources : []
+  const mapSource =
+    named === undefined
+      ? undefined
+      : webpackNamedOriginalOf(request.nextPackage.packageRoot, named)
   // The one source must be the path Next writes for this flavour.
   if (
     !parsed.success ||
@@ -370,7 +381,7 @@ async function sealWithin(
     bytesBefore = appBrowser.cache.readBytes
   return spendNextPagesDiscovery(
     appBrowser.cache,
-    request.nextPackage.packageRoot,
+    request.nextPackage,
     request.signal,
     async (step) => {
       // The disk check stands in for the Pages seal's built-entry comparison: the dev server compiles after the freeze, so an unchanged frozen build on disk means the chunk came from it.
@@ -416,7 +427,11 @@ async function sealWithin(
           return (
             (finalUrl === undefined ||
               !sameScriptUrl(found.bundle.scriptUrl, finalUrl)) &&
-            mapMayNameAny(javascript, competing)
+            mapMayNameAny(
+              javascript,
+              competing,
+              request.nextPackage.packageRoot,
+            )
           )
         }),
       )

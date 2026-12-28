@@ -3,6 +3,7 @@ import { readdir } from 'node:fs/promises'
 import { before, test } from 'node:test'
 
 import { BashScriptLearningSave } from '../bashScriptLearningSave'
+import { EXPLAIN_STOP_BEFORE_CONTINUING } from '../constants'
 import { StudyError } from '../errors'
 import { readResource } from '../resources'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
@@ -167,7 +168,7 @@ test('a confirmed Bash script run pauses twice with its values, ends with its ow
     expectedExitCode: 0,
   })
   assert.deepEqual(ended.bashScript.captureMissing, [])
-  assert.equal(saved.bashScript.learningCoverage, 'complete')
+  assert.equal(saved.bashScript.learningCoverage, 'saved')
   assert.equal(header.script, 'scripts/count')
   assert.equal(header.argCount, 2)
   assert.equal('args' in header, false)
@@ -258,8 +259,7 @@ test('a waiting read of a Bash script run answers at its question, at each stop,
     [first.bashScript.pause.stopIndex, second.bashScript.pause.stopIndex],
     [0, 1],
   )
-  const explainFirst =
-    'The learner is looking at this stop now. First write in the chat what it shows: the line, its values, and what they mean for their question. Then send continueArguments.'
+  const explainFirst = EXPLAIN_STOP_BEFORE_CONTINUING
   assert.deepEqual(
     [asking, first, second, ended].map(
       (run) => run.bashScript.beforeContinuing,

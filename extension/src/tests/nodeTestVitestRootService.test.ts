@@ -17,10 +17,10 @@ import type { CauseRoots } from '../utils/sanitizeCause'
 import { createHarness } from './helpers'
 import { ROOT_MODE_EXECUTION_PLAN } from './utils/rootModeExecutionPlan'
 
-/** The plan of a TanStack-query-shaped package test whose package config and hoisted Vitest the pre-history check found. */
+/** The plan of a workspace package's test whose package config and hoisted Vitest the pre-history check found. */
 const PACKAGE_MODE_EXECUTION_PLAN: NodeTestExecutionPlan = {
-  vitestRoot: '/repo/packages/query-core',
-  nearestConfigDirectory: '/repo/packages/query-core',
+  vitestRoot: '/repo/packages/cache-core',
+  nearestConfigDirectory: '/repo/packages/cache-core',
   vitest: {
     major: 5,
     version: '5.0.5',
@@ -30,7 +30,7 @@ const PACKAGE_MODE_EXECUTION_PLAN: NodeTestExecutionPlan = {
   },
   filter: 'src/__tests__/queryObserver.test.tsx',
   summary: {
-    vitestRoot: 'packages/query-core',
+    vitestRoot: 'packages/cache-core',
     vitestRootReason: 'nearest-config',
     rootClaim: 'not-applicable',
     vitestConfigFiles: ['vite.config.ts'],
@@ -75,7 +75,7 @@ async function nodeTestService(plan: NodeTestExecutionPlan) {
     elapsedMs: 10,
     worker: {},
     source: configuration.source,
-    frame: { id: 10, name: 'notifyManager', line: 1, column: 1 },
+    frame: { id: 10, name: 'batchQueue', line: 1, column: 1 },
     variables: [{ name: 'listener', value: '() => undefined' }],
     facts: [
       { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -84,7 +84,7 @@ async function nodeTestService(plan: NodeTestExecutionPlan) {
       version: 1,
       frames: [
         {
-          name: 'notifyManager',
+          name: 'batchQueue',
           line: 1,
           column: 1,
           scopes: [{ name: 'Local', variables: [0] }],
@@ -180,7 +180,7 @@ test('a package-mode test run names its Vitest root in the manifest and seals it
         skippedConfigFiles: manifest.skippedConfigFiles,
       },
       {
-        vitestRoot: 'packages/query-core',
+        vitestRoot: 'packages/cache-core',
         vitestRootReason: 'nearest-config',
         rootClaim: 'not-applicable',
         vitestConfigFiles: ['vite.config.ts'],
@@ -411,7 +411,7 @@ test('a stop during the pre-history check cancels the signal the root-claim list
     const before = {
       aborted: control?.signal.aborted,
       deadlineWithinSetup:
-        (control?.deadlineAt ?? Infinity) <= Date.now() + 90_000 &&
+        (control?.deadlineAt ?? Infinity) <= Date.now() + 300_000 &&
         (control?.deadlineAt ?? 0) > Date.now(),
     }
     await service.stop({
@@ -438,8 +438,8 @@ test('a started test run journals its Vitest root and root claim without the hos
   service.environment.createNodeTestRun = async (...input) => {
     await input[1]('node-test.started', {
       pid: 4242,
-      cwd: '/private/workspace/packages/query-core',
-      vitestRoot: 'packages/query-core',
+      cwd: '/private/workspace/packages/cache-core',
+      vitestRoot: 'packages/cache-core',
       rootClaim: 'not-applicable',
       secretEnvironmentInherited: false,
     })
@@ -462,7 +462,7 @@ test('a started test run journals its Vitest root and root claim without the hos
     ).events.find((event) => event.type === 'node-test.started')
     assert.deepEqual(started?.detail, {
       started: true,
-      vitestRoot: 'packages/query-core',
+      vitestRoot: 'packages/cache-core',
       rootClaim: 'not-applicable',
     })
     assert.doesNotMatch(events.text, /\/private\/workspace/)

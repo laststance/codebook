@@ -941,7 +941,7 @@ function groupRole(tabRoles: string[]): string {
  * @param options - Tabs the fixture adds that the take lacks, dropped from the state.
  * @returns The role-normalized state, groups in column order.
  * @example
- * roleNormalize({ snapshot, layout }, { dropTabLabels: ['article-source.ts'] }).groups[0]!.tabs // => ['text:data.ts', 'application']
+ * roleNormalize({ snapshot, layout }, { dropTabLabels: ['article-source.ts'] }).groups[0]!.tabs // => ['text:stock.ts', 'application']
  */
 export function roleNormalize(
   state: HostStateRecord,

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
-import { RUST_TEST_RUN_TIMEOUT_MS } from '../constants'
+import { PROGRAM_RUNNING_TIMEOUT_MS } from '../constants'
 import {
   OwnedRustTestRun,
   type OwnedRustTestRunDependencies,
@@ -82,12 +82,12 @@ function captureWith(facts: NodeTestFact[]): RustTestCapture {
   return {
     stopIndex: 0,
     source: {
-      path: 'crates/types/src/levenshtein.rs',
+      path: 'crates/types/src/near_misses.rs',
       hash: 'a'.repeat(64),
       line: 18,
       column: 9,
     },
-    frame: { name: 'closest_match_finds_typo', line: 18, column: 9 },
+    frame: { name: 'nearest_label_finds_typo', line: 18, column: 9 },
     facts,
     unavailableFacts: [],
     capturedAtMs: 0,
@@ -251,7 +251,7 @@ test('output the redactor still holds when the run fails reaches the terminal, a
   harness.debug.output('step=3 reached')
 
   // Act
-  harness.clock.advance(RUST_TEST_RUN_TIMEOUT_MS)
+  harness.clock.advance(PROGRAM_RUNNING_TIMEOUT_MS)
 
   // Assert
   const view = harness.run.view()
@@ -352,7 +352,7 @@ test('a stderr line split across two output events reads as one tail line', asyn
 })
 
 // protects=the run-timeout failure says what the limit counts: the test's running time in all, its pauses left out; fails_when=the message says the test ran that long without pausing, which a test that paused between two shorter runs never did; no_claim=the 60 s value itself
-test('the run-timeout failure says the test ran 60 seconds in all outside its pauses', async (context) => {
+test('the run-timeout failure says how long the test ran in all outside its pauses', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
   const harness = rustTestRunHarness(workspace)
@@ -362,14 +362,14 @@ test('the run-timeout failure says the test ran 60 seconds in all outside its pa
   await harness.run.continue(identity)
 
   // Act
-  harness.clock.advance(20_000)
+  harness.clock.advance(260_000)
 
   // Assert
   const failure = harness.run.view().runFailure
   assert.equal(failure?.details?.reason, 'run-timeout')
   assert.equal(
     failure?.message,
-    'The Rust test ran for 60 seconds in all, outside its pauses, without ending.',
+    'The Rust test ran for 300 seconds in all, outside its pauses, without ending.',
   )
 })
 
@@ -378,7 +378,7 @@ test('the projection quotes the output tail as the run kept it, with no cause re
   // Arrange
   const view: RustTestView = {
     state: 'ended',
-    testFile: 'crates/types/src/levenshtein.rs',
+    testFile: 'crates/types/src/near_misses.rs',
     testName: RUST_TEST_NAME,
     prettyPrintersLoaded: true,
     stops: [],
@@ -423,7 +423,7 @@ test('a captured string keeps its line break, tab and repeated spaces in the run
 
   // Act
   const facts = await inspectSource(
-    '"// fallow-ignore-next-line unused-export\nexport const foo = 1;\n\tx  y"',
+    '"// eslint-disable-next-line no-console\nexport const foo = 1;\n\tx  y"',
   )
   harness.debug.input?.onDeclaredStop(FIRST_PAUSE, captureWith(facts))
   const projected = projectRustTestState({
@@ -440,7 +440,7 @@ test('a captured string keeps its line break, tab and repeated spaces in the run
 
   // Assert
   const shown =
-    '"// fallow-ignore-next-line unused-export\\nexport const foo = 1;\\n\\tx  y"'
+    '"// eslint-disable-next-line no-console\\nexport const foo = 1;\\n\\tx  y"'
   assert.equal(projected.rustTest?.pause?.facts[0]?.display, shown)
   assert.equal(projected.rustTest?.captures[0]?.facts[0]?.display, shown)
 })

@@ -17,7 +17,6 @@ import type * as vscode from 'vscode'
 
 import * as constants from '../constants'
 import {
-  EXPO_WEB_58_MINIMUM_API,
   NODE_TEST_MINIMUM_VITEST_MAJOR,
   VITEST_3_MINIMUM_API,
 } from '../constants'
@@ -1504,8 +1503,8 @@ test('OwnedNodeTestRun skips Vitest hook pauses, recovers vm pools on frame, res
   await assert.rejects(learnerPrepare)
 })
 
-// Value: protects=Cycle 0191 cross-surface API 1.61 parity across constants, protocol, resources, README, and bundled skill; fails_when=any public surface drops Vitest 3 / Expo SDK 58 / API 1.61 documentation or regresses to non-historical Vitest 4 wording; seam=real workspace files
-test('constants, protocol, resources, README, and bundled skill stay aligned on Expo SDK 58 and Vitest 3', async () => {
+// Value: protects=API 1.61 told alike in constants, protocol, resources, README, and bundled skill; fails_when=any public surface drops Vitest 3 / Expo / API 1.61 documentation or regresses to non-historical Vitest 4 wording; seam=real workspace files
+test('constants, protocol, resources, README, and bundled skill stay aligned on Expo and Vitest 3', async () => {
   // Arrange
   const root = resolve(__dirname, '../..')
   const [constantsSrc, protocolSrc, resourcesSrc, readme, browserRef, testRef] =
@@ -1519,7 +1518,6 @@ test('constants, protocol, resources, README, and bundled skill stay aligned on 
     ])
 
   // Act & Assert
-  assert.equal(EXPO_WEB_58_MINIMUM_API, '1.61')
   assert.equal(VITEST_3_MINIMUM_API, '1.61')
   assert.equal(NODE_TEST_MINIMUM_VITEST_MAJOR, 3)
   // Newest-first 1.61 additive notes in constants.ts and README.md
@@ -1539,15 +1537,11 @@ test('constants, protocol, resources, README, and bundled skill stay aligned on 
   )
   assert.ok(resourcesSrc.includes('VITEST_3_MINIMUM_API'))
   assert.ok(
-    readme.includes('with `supportedMajors` (`[57, 58]` since MCP API 1.61)'),
-  )
-  assert.ok(
     readme.includes('It needs Vitest 3 or later (Vitest 3 since MCP API 1.61)'),
   )
   // pregate-literal: NODE_TEST_MINIMUM_VITEST_MAJOR=4 asserts stale pre-1.61 Vitest 4 wording is gone
   assert.equal(readme.includes('It needs Vitest 4 or later'), false)
-  assert.ok(browserRef.includes('Expo SDK 57 or 58'))
-  assert.ok(browserRef.includes('API 1.61'))
+  assert.ok(browserRef.includes('Expo web app on SDK 51 to 59'))
   assert.ok(
     testRef.includes(
       'for a Vitest 3 workspace, declare it only when `codebook_status` reports API 1.61 or later',

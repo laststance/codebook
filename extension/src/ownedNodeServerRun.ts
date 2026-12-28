@@ -1,5 +1,6 @@
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
+  LONE_SECRET_MAX_CHARS,
   MS_PER_MINUTE,
   NODE_SERVER_DEBUGGER_DISCONNECT_NOTICE,
   NODE_SERVER_PAUSE_BEING_READ_TEXT,
@@ -7,6 +8,8 @@ import {
   NODE_SERVER_REQUEST_TIMEOUT_MS,
   NODE_SERVER_REQUEST_WALL_LIMIT_MS,
   NODE_SERVER_STOP_DEADLINE_MS,
+  NODE_SERVER_WINDOW_SECRET_MIN_CHARS,
+  REDACTION_MASK,
 } from './constants'
 import type { RunId, StopIndex } from './domainTypes'
 import { StudyError } from './errors'
@@ -70,11 +73,14 @@ import {
 import { expandLearnerSecretForms } from './utils/expandLearnerSecretForms'
 import type { PortOccupant } from './utils/findPortOccupant'
 import { HeldServerHistory } from './utils/heldServerHistory'
+import { loneTextPattern } from './utils/loneTextPattern'
 import { describeLongHold, hasFailedAfterLongHold } from './utils/longHold'
 import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
+import { maskNodeServerConfiguration } from './utils/maskNodeServerConfiguration'
 import { maskRunSecrets } from './utils/maskRunSecrets'
 import { maskSecretQueryValues } from './utils/maskSecretQueryValues'
 import { masksKnownSoFar } from './utils/masksKnownSoFar'
+import { maskTakenIntoPath } from './utils/maskTakenIntoPath'
 import { createNodeRunHistoryHooks } from './utils/nodeRunHistoryHooks'
 import { declaresRequestFields } from './utils/nodeServerHistoryHeaderFormat'
 import { RequestExchange } from './utils/nodeServerRequestExchange'
@@ -344,6 +350,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   // The declared requests.
   /** Every request of the declaration, in the order they are sent. */
   private readonly declaredRequests: readonly NodeServerRequestDeclaration[]
+  /** Their paths as the saved declaration has them, without what it hides itself. */
+  private readonly savedPaths: readonly string[]
   /** The requests sent so far, in that order; one refused before its first byte is taken out again. */
   private readonly exchanges: RequestExchange[] = []
   /** The declared stops that go on by themselves once they are recorded. */
@@ -358,6 +366,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private readonly localSecrets = new Set<string>()
   /** The subset of {@link OwnedNodeServerRun.localSecrets} already registered on {@link SecretWriteGate}, exposed window-wide through {@link learnerSecrets} only once `secretEpoch` has advanced. */
   private readonly publishedSecrets = new Set<string>()
+  /** Finds a typed password of three characters or fewer where it stands alone; hidden inside words too, it would make every text of the run unreadable. */
+  private loneSecret?: RegExp
   /** The expanded masking forms of {@link OwnedNodeServerRun.localSecrets}, rebuilt only when the set changes. */
   private maskCache?: MaskCache
   private signInView: NodeServerSignInView = { state: 'none' }
@@ -396,6 +406,10 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       configuration.request,
       ...(configuration.additionalRequests ?? []),
     ]
+    const saved = maskNodeServerConfiguration(configuration)
+    this.savedPaths = [saved.request, ...(saved.additionalRequests ?? [])].map(
+      ({ path }) => path,
+    )
     this.recordingStops = recordingStopsOf(configuration)
     this.carried = new CarriedValues(configuration)
     this.declaredSecrets = declaredBodySecretsOf(configuration)
@@ -485,6 +499,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       {
         text: (text) => this.maskText(text),
         data: (value) => maskLearnerSecretData(value, this.localSecrets),
+        path: (path, requestNumber) => this.maskPath(path, requestNumber),
         outputStage: () =>
           createKnownValueMaskStage(masksKnownSoFar(this.knownValues())),
       },
@@ -587,6 +602,21 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     })
   }
 
+  /**
+   * Hides the password the learner typed: in the whole window when it is long enough to be no ordinary word, else in what this run shows and saves.
+   * Called once, before the first byte of the sign-in.
+   * @param secret - The typed password, not empty.
+   * @returns What {@link registerSecrets} returns; `undefined` for a short password, which nothing outside the run has to learn.
+   */
+  private registerTypedSecret(secret: string): Promise<void> | undefined {
+    if (secret.length >= NODE_SERVER_WINDOW_SECRET_MIN_CHARS)
+      return this.registerSecrets([secret])
+    if (secret.length <= LONE_SECRET_MAX_CHARS)
+      this.loneSecret = loneTextPattern(secret)
+    else this.addLocalSecrets([secret])
+    return undefined
+  }
+
   /** Adds values to this run's local masking set; the masking forms are rebuilt only when the set grew. */
   private addLocalSecrets(values: readonly string[]): void {
     const before = this.localSecrets.size
@@ -620,8 +650,20 @@ class OwnedNodeServerRun implements NodeServerRuntime {
    * @returns The text itself when the run holds no secret.
    */
   private maskText(text: string): string {
-    if (this.localSecrets.size === 0) return text
-    return maskRunSecrets(text, this.maskForms().forms)
+    const shown = this.loneSecret
+      ? text.replace(this.loneSecret, REDACTION_MASK)
+      : text
+    if (this.localSecrets.size === 0) return shown
+    return maskRunSecrets(shown, this.maskForms().forms)
+  }
+
+  /** Masks what a request took into its path ({@link maskTakenIntoPath}); a run with one request leaves its number out. */
+  private maskPath(path: string, requestNumber = 1): string {
+    return maskTakenIntoPath(
+      path,
+      this.savedPaths[requestNumber - 1] ?? '',
+      (text) => this.maskText(text),
+    )
   }
 
   /** The mask the launcher applies to the server's output; every member is read at call time because the set grows during the sign-in. */
@@ -806,7 +848,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
 
   /**
    * Lists the stops with `hold: "record"` that are over, each once its request is answered or over: until then the chat has nothing to explain, and the server is still at work. One that stood for somebody to continue is the run's pause meanwhile, and is listed too once it ended: the learner may have continued it before the chat read it.
-   * Called by {@link view}. The values an answer named meanwhile are masked here, as they are at a pause.
+   * Called by {@link view}. The values an answer named meanwhile are masked here, as they are at a pause; the stop's file and the names of its inspected values are the declaration's own words and stay.
    * @param snapshot - The core's state.
    * @returns The stops in the order the server reached them, without the debugger's snapshots.
    */
@@ -816,9 +858,11 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   }: NodeProcessSnapshot): NodeServerRecordedStop[] {
     return captures
       .filter((stop) => this.isRecordedStopOver(stop, lifecycle === 'live'))
-      .map(({ snapshot: _snapshot, goesOn: _goesOn, ...stop }) =>
-        maskLearnerSecretData(stop, this.localSecrets),
-      )
+      .map(({ snapshot: _snapshot, goesOn: _goesOn, ...stop }) => ({
+        ...maskLearnerSecretData(stop, this.localSecrets),
+        path: stop.path,
+        unavailable: stop.unavailable,
+      }))
   }
 
   /** Whether a capture is a stop with `hold: "record"` that went on, by itself or continued by somebody, and whose request is answered; once the run is over each of them is. */
@@ -879,11 +923,14 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     }
   }
 
-  /** The request sent, its path and the values it took masked anew at each read: an answer after it may have named one of them a secret. */
-  private shownRequest({ sent }: RequestExchange): NodeServerSentRequest {
+  /** The request sent, with what it took into its path and the values themselves masked anew at each read: an answer after it may have named one of them a secret. */
+  private shownRequest({
+    number,
+    sent,
+  }: RequestExchange): NodeServerSentRequest {
     return {
       ...sent,
-      path: this.maskText(sent.path),
+      path: this.maskPath(sent.path, number),
       ...(sent.carriedValues
         ? {
             carriedValues: maskLearnerSecretData(
@@ -1497,7 +1544,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         undefined,
         { question: 'secret' },
       )
-    const registered = this.registerSecrets([secret])
+    const registered = this.registerTypedSecret(secret)
     let activeReady = ready
     if (registered) {
       this.registeringSignInSecret = true
@@ -1834,9 +1881,10 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   /** Journals the request as its bytes are handed to the socket, after the last check that may refuse it: a refused request never reads as sent, and a stop it reaches never stands before its mark. */
   private recordSentRequest(exchange: RequestExchange): void {
     if (!this.exchanges.includes(exchange)) return
-    const { sent } = exchange
+    const sent = this.shownRequest(exchange)
     this.history?.markRequestSent(this.elapsedSinceLaunchMs(), exchange.number)
-    this.record('node-server.request', {
+    // Masked already: a second mask of the whole entry would reach the declared path.
+    this.input.record('node-server.request', {
       ...this.eventNumberOf(exchange),
       method: sent.method,
       path: sent.path,

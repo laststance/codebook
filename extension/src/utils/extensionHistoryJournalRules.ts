@@ -2,6 +2,7 @@ import type {
   ExtensionHistoryEntry,
   ExtensionHistoryHeader,
 } from '../chromeExtensionHistorySchemas'
+import { CHROME_EXTENSION_HISTORY_HEADER_FORMATS } from '../constants'
 import type { StopNumber } from '../domainTypes'
 
 /** One pause as the rules track it: its declared stop, whether it is still open, and whether it has its capture and its pin. */
@@ -14,7 +15,7 @@ type ExtensionJournalPause = {
   isOpen: boolean
   /** The run-clock time the pause opened: a close dated by `endedAtMs` is never earlier. */
   openedMs: number
-  /** Format-3 host-page document generation recorded when the pause opened. */
+  /** The host page's document generation when the pause opened; a `content-script` surface only. */
   documentGeneration?: number
   isCaptured: boolean
   isPinned: boolean
@@ -26,7 +27,7 @@ export type ExtensionJournalProgress = {
   lastElapsedMs: number
   /** The run-clock time of the latest `frame`; frames keep their order. */
   lastFrameCapturedMs: number
-  /** Highest `documentGeneration` seen on format-3 stream frames; never moves backward. */
+  /** Highest `documentGeneration` seen on stream frames; never moves backward. */
   lastStreamDocumentGeneration: number
   /** Each pause by id: the declared stop it opened, whether it is still open, and whether it has its capture and its pin. */
   pauses: Map<string, ExtensionJournalPause>
@@ -76,26 +77,32 @@ export function cloneExtensionJournalProgress(
  * @example acceptExtensionHistoryEntry(progress, pauseOpenEntry, header) // progress.pauses.size => 1
  */
 type ExtensionRuleHeader = Pick<ExtensionHistoryHeader, 'declaredStops'> &
-  Partial<Pick<ExtensionHistoryHeader, 'formatVersion'>>
+  Partial<Pick<ExtensionHistoryHeader, 'formatVersion' | 'surface'>>
 
-/** Validates `documentGeneration` presence against header format (forbidden on formats 1–2, required on format-3 pauses/frames). */
-function checkDocumentGeneration(
-  formatVersion: 1 | 2 | 3 | undefined,
-  documentGeneration: number | undefined,
-  requiredOnFormat3: boolean,
-): void {
-  if (formatVersion === undefined) return
-  if (formatVersion !== 3 && documentGeneration !== undefined)
-    throw new Error(
-      'Chrome extension history records documentGeneration outside format 3.',
-    )
-  if (
-    formatVersion === 3 &&
-    requiredOnFormat3 &&
-    documentGeneration === undefined
+/** Whether the run's page can be reloaded, so its pauses and frames name the document they belong to: a `content-script` surface, which format 3 is made for and format 4 may hold. */
+function hasDocumentGenerations(header: ExtensionRuleHeader): boolean {
+  return (
+    header.formatVersion ===
+      CHROME_EXTENSION_HISTORY_HEADER_FORMATS.contentScript ||
+    header.surface?.kind === 'content-script'
   )
+}
+
+/** Validates that `documentGeneration` stands where the header's surface has one and nowhere else. */
+function checkDocumentGeneration(
+  header: ExtensionRuleHeader,
+  documentGeneration: number | undefined,
+  isRequired: boolean,
+): void {
+  if (header.formatVersion === undefined) return
+  const isRecorded = hasDocumentGenerations(header)
+  if (!isRecorded && documentGeneration !== undefined)
     throw new Error(
-      'Chrome extension history format 3 requires documentGeneration.',
+      'Chrome extension history records documentGeneration without a content-script surface.',
+    )
+  if (isRecorded && isRequired && documentGeneration === undefined)
+    throw new Error(
+      'Chrome extension history of a content-script surface requires documentGeneration.',
     )
 }
 
@@ -130,7 +137,7 @@ function applyPauseOpenRule(
   entry: Extract<ExtensionHistoryEntry, { type: 'pause-open' }>,
   header: ExtensionRuleHeader,
 ): void {
-  checkDocumentGeneration(header.formatVersion, entry.documentGeneration, true)
+  checkDocumentGeneration(header, entry.documentGeneration, true)
   if (progress.pauses.has(entry.pauseId))
     throw new Error('Chrome extension history opens a pause twice.')
   const declared = header.declaredStops.find(
@@ -199,18 +206,14 @@ function applyEntryRule(
       applyFrameRule(progress, entry, header)
       return
     case 'result':
-      checkDocumentGeneration(
-        header.formatVersion,
-        entry.documentGeneration,
-        false,
-      )
+      checkDocumentGeneration(header, entry.documentGeneration, false)
       if (progress.hasResult)
         throw new Error('Chrome extension history has two results.')
       progress.hasResult = true
   }
 }
 
-/** Validates pin-frame rules (names an opened pause once, matching its format-3 `documentGeneration`). */
+/** Validates pin-frame rules (names an opened pause once, matching its `documentGeneration` when it has one). */
 function applyPinFrameRule(
   progress: ExtensionJournalProgress,
   entry: Extract<ExtensionHistoryEntry, { type: 'frame' }>,
@@ -223,7 +226,7 @@ function applyPinFrameRule(
   if (pause.isPinned)
     throw new Error('Chrome extension history pins a pause twice.')
   if (
-    header.formatVersion === 3 &&
+    hasDocumentGenerations(header) &&
     pause.documentGeneration !== undefined &&
     entry.documentGeneration !== pause.documentGeneration
   )
@@ -239,7 +242,7 @@ function applyFrameRule(
   entry: Extract<ExtensionHistoryEntry, { type: 'frame' }>,
   header: ExtensionRuleHeader,
 ): void {
-  checkDocumentGeneration(header.formatVersion, entry.documentGeneration, true)
+  checkDocumentGeneration(header, entry.documentGeneration, true)
   if (entry.capturedAtMs > entry.elapsedMs)
     throw new Error('Chrome extension history frame is dated after its entry.')
   if (entry.capturedAtMs < progress.lastFrameCapturedMs)

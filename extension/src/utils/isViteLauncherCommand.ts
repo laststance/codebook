@@ -33,32 +33,41 @@ export function isViteLauncherCommand(
   )
 }
 
+/** Tells whether a value is an address below the server's root, as `/src/main.tsx`. */
+function isServedPath(value: unknown): boolean {
+  return typeof value === 'string' && value.startsWith('/')
+}
+
+/** Tells whether a value is an absolute path of this system. */
+function isAbsolutePath(value: unknown): boolean {
+  return typeof value === 'string' && isAbsolute(value)
+}
+
 /**
  * Checks every field of a `vite-library-modules` command, because the walk trusts them.
  *
  * Why it exists: the command carries data the launcher walks and compares paths with, so one malformed field must make the whole command a refusal. Called by {@link isViteLauncherCommand} for that command type only.
  *
  * @param message - A non-null object whose `type` is the library-modules command.
- * @returns `true` when `requestId` is an integer, `entries` a short array of strings that start with "/" and `libraryFolder` an absolute path.
+ * @returns `true` when `requestId` is an integer, `entries` a short array of strings that start with "/" and `libraryFolder` and each of `stopFiles`, when given, an absolute path.
  * @example
- * isLibraryModulesCommand({ type: 'vite-library-modules', requestId: 1, entries: ['/src/main.tsx'], libraryFolder: '/repo/lib' }) // => true
+ * isLibraryModulesCommand({ type: 'vite-library-modules', requestId: 1, entries: ['/src/main.tsx'], libraryFolder: '/repo/lib'}) // => true
  */
 function isLibraryModulesCommand(message: object): boolean {
-  const { requestId, entries, libraryFolder } = message as {
+  const { requestId, entries, libraryFolder, stopFiles } = message as {
     requestId?: unknown
     entries?: unknown
     libraryFolder?: unknown
+    stopFiles?: unknown
   }
   return (
     Number.isInteger(requestId) &&
     Array.isArray(entries) &&
     entries.length <= VITE_LIBRARY_WALK_ENTRY_LIMIT_COUNT &&
-    // Each entry is a served URL path.
-    entries.every(
-      (entry) => typeof entry === 'string' && entry.startsWith('/'),
-    ) &&
-    typeof libraryFolder === 'string' &&
-    isAbsolute(libraryFolder)
+    entries.every(isServedPath) &&
+    isAbsolutePath(libraryFolder) &&
+    (stopFiles === undefined ||
+      (Array.isArray(stopFiles) && stopFiles.every(isAbsolutePath)))
   )
 }
 
@@ -92,10 +101,8 @@ function isModuleTransformEvidenceCommand(message: object): boolean {
   }
   return (
     isPositiveRequestId(requestId) &&
-    typeof modulePath === 'string' &&
-    modulePath.startsWith('/') &&
-    typeof expectedRealPath === 'string' &&
-    isAbsolute(expectedRealPath) &&
+    isServedPath(modulePath) &&
+    isAbsolutePath(expectedRealPath) &&
     isSha256Hex(expectedPreHash) &&
     isSha256Hex(expectedPostHash)
   )

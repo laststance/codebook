@@ -42,10 +42,10 @@ const TOOLCHAIN = ((): { cargo: string; rustc: string } | undefined => {
 })()
 const SKIP = TOOLCHAIN ? false : 'no Rust toolchain on this machine'
 
-/** One repository with two Cargo workspaces, as nubjs/nub has: the root one (resolver 1, with a root package, dependencies optimized) and `vendor/engine` with its own settings, whose `engine-lock` a root crate depends on. No package comes from a registry, so Cargo needs no network. */
+/** One repository with two Cargo workspaces: the root one (resolver 1, with a root package, its tests and dependencies optimized) and `vendor/engine` with its own settings, whose `engine-lock` a root crate depends on. No package comes from a registry, so Cargo needs no network. */
 const FILES: Record<string, string> = {
   'Cargo.toml':
-    '[package]\nname = "rooty"\nversion = "0.1.0"\nedition = "2018"\n\n[workspace]\nmembers = ["crates/cli"]\nexclude = ["vendor"]\nresolver = "1"\n\n[patch.crates-io]\nunused = { path = "vendor/unused" }\n\n[profile.dev]\ndebug = false\n\n[profile.dev.package."*"]\nopt-level = 3\n',
+    '[package]\nname = "rooty"\nversion = "0.1.0"\nedition = "2018"\n\n[workspace]\nmembers = ["crates/cli"]\nexclude = ["vendor"]\nresolver = "1"\n\n[patch.crates-io]\nunused = { path = "vendor/unused" }\n\n[profile.dev]\ndebug = false\n\n[profile.dev.package."*"]\nopt-level = 3\n\n[profile.test]\nopt-level = 3\ndebug = 0\n',
   'src/lib.rs': '',
   'crates/cli/Cargo.toml':
     '[package]\nname = "cli"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\nengine-lock = { path = "../../vendor/engine/crates/lock" }\n\n[dev-dependencies]\nengine-check = { path = "../../vendor/engine/crates/check" }\n\n[features]\nfancy = []\n\n[[test]]\nname = "gated"\nrequired-features = ["fancy"]\n',
@@ -175,7 +175,7 @@ test(
   },
 )
 
-// protects=in a workspace whose dependencies are optimized and without debug information, a stop in the vendored crate has both the line and its variables, and a declared feature is really on although resolver 1 ignores it for a package that is not the root's; fails_when=an override or the package's manifest is missing
+// protects=in a workspace whose tests and dependencies are optimized and without debug information, the test's own package and the vendored crate with the stop have both their lines and their variables, and a declared feature is really on although resolver 1 ignores it for a package that is not the root's; fails_when=an override or the package's manifest is missing
 test(
   'a real test of the root workspace compiles the vendored crate for the debugger with the declared feature on',
   { skip: SKIP },
@@ -212,11 +212,14 @@ test(
         timeout: REAL_CARGO_TIMEOUT_MS,
       },
     )
-    const vendored = messages.stdout
+    const compiled = messages.stdout
       .split('\n')
       .filter((line) => line.includes('"compiler-artifact"'))
       .map((line) => JSON.parse(line))
-      .find(({ target }) => target.name === 'engine_lock')
+    const vendored = compiled.find(
+      ({ target }) => target.name === 'engine_lock',
+    )
+    const tested = compiled.find(({ target }) => target.name === 'gated')
 
     // Assert
     assert.deepEqual(
@@ -228,6 +231,8 @@ test(
     assert.equal(vendored.fresh, true)
     assert.equal(vendored.profile.opt_level, '0')
     assert.equal(vendored.profile.debuginfo, 2)
+    assert.equal(tested.profile.opt_level, '0')
+    assert.equal(tested.profile.debuginfo, 2)
   },
 )
 

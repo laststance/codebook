@@ -243,6 +243,8 @@ test('the Pages quick start states the unobserved readiness request, its journal
       'a failure of a Pages run that reports details.sideEffects reports unknown, never none',
     ),
   )
+  // An unsupported setting is refused before anything starts, so it is no failure after the request.
+  assert.doesNotMatch(sideEffects, /NEXT_UNSUPPORTED_SETTING/)
   assert.ok(sideEffects.includes('fails the run with RUNTIME_FAILED'))
   assert.ok(
     sideEffects.includes(
@@ -363,11 +365,6 @@ test('serverRenderErrors.pagesReasons has an anchor for each Pages reason and jo
   assert.ok(
     pagesReasons['no-renderer-frame'].meaning.includes(
       'never reported as outside-data-function',
-    ),
-  )
-  assert.ok(
-    pagesReasons['no-renderer-frame'].meaning.includes(
-      'Next 16.1.4 and 16.4.4',
     ),
   )
   assert.ok(
@@ -780,13 +777,11 @@ test('the README and the help say a setup deadline after the readiness request r
   )
   assert.ok(
     sideEffects.includes(
-      "The 90 s setup deadline comes before the request's own time limit: a setup deadline after the request was sent, while it waits for the answer or after it, fails with NEXT_SETUP_DEADLINE",
+      "The setup deadline comes before the request's own time limit: a setup deadline after the request was sent, while it waits for the answer or after it, fails with NEXT_SETUP_DEADLINE",
     ),
   )
   assert.ok(
-    readiness.includes(
-      'timeout when the 90 s setup deadline came before an answer',
-    ),
+    readiness.includes('timeout when the setup deadline came before an answer'),
   )
   assert.ok(
     deadlineMeaning.includes(
@@ -1079,10 +1074,9 @@ test('serverRenderErrors.pagesReasons has anchors for the journal events breakpo
   )
   assert.ok(
     unrecognised.meaning.startsWith(
-      "Journal event pages.renderer-unrecognised ({ nextVersion }), written once per run: the script Codebook takes for Next's page renderer holds none of the data-function call shapes it knows",
+      "Journal event pages.renderer-unrecognised ({ nextVersion }), written once per run: the script Codebook takes for Next's page renderer does not hold the traced call it recognizes the data functions by",
     ),
   )
-  assert.ok(unrecognised.meaning.includes('Next 16.1.4 and 16.4.4'))
   assert.ok(
     unrecognised.meaning.includes(
       'pauses unconfirmed with reason no-renderer-frame and is never resumed as outside-data-function',
@@ -1203,6 +1197,7 @@ test("the help and the README call a pause that only the browser's request names
   const page = await readPagesRenderedPage(
     {
       pathnameCallFrameId: undefined,
+      pageExpression: 'pathname',
       insideFrameUrls: [],
       entryRoute: '/',
     },

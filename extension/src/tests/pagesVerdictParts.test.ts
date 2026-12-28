@@ -136,6 +136,7 @@ test('a page-module frame of a folder index page reads as that page through the 
   const page = await readPagesRenderedPage(
     {
       pathnameCallFrameId: undefined,
+      pageExpression: 'pathname',
       insideFrameUrls: [
         'webpack-internal:///(pages-dir-node)/./pages/products/index.tsx',
       ],
@@ -165,6 +166,7 @@ test("the browser's one outstanding request for the entry route alone names the 
   const page = await readPagesRenderedPage(
     {
       pathnameCallFrameId: undefined,
+      pageExpression: 'pathname',
       insideFrameUrls: ['webpack-internal:///(pages-dir-node)/./lib/shared.js'],
       entryRoute: '/',
     },

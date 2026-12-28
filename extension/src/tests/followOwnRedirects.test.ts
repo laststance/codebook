@@ -113,7 +113,7 @@ test('ready accepts a root that redirects to the declared origin as an answer', 
 http.createServer((request, response) => {
   response.writeHead(308, { location: 'https://app.example.test/' })
   response.end()
-}).listen(${port}, '127.0.0.1', () => console.log('http://127.0.0.1:${port}'))
+}).listen(${port}, '127.0.0.1', () => console.log('Local: http://localhost:${port}'))
 `,
   )
   const app = launchDevelopmentServer(

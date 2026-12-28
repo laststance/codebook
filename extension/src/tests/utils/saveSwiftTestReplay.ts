@@ -12,11 +12,11 @@ import { swiftTestDeclaration } from './swiftTestHarness'
 
 const PRICE_HASH = sha256(SWIFT_PRICE_SOURCE)
 
-/** Saves a sealed Swift test run with two stops and the chat's explanation of both and of the end; `atPause` saves it before the program ended, after a hit nobody can call the test's. Called by the window tests of a Swift replay and of every kind of replay. @example await saveSwiftTestReplay(repositoryOf(harness), harness.directory) */
+/** Saves a sealed Swift test run with two stops and the chat's explanation of both and of the end; `atPause` saves it before the program ended, after a hit nobody can call the test's; `configuration` declares a package's test instead. Called by the window tests of a Swift replay and of every kind of replay. @example await saveSwiftTestReplay(repositoryOf(harness), harness.directory) */
 export async function saveSwiftTestReplay(
   repository: NodeHistoryRepository,
   workspace: string,
-  { atPause = false } = {},
+  { atPause = false, configuration = swiftTestDeclaration() } = {},
 ) {
   const instanceId = randomUUID()
   const runId = randomUUID()
@@ -29,7 +29,7 @@ export async function saveSwiftTestReplay(
       runId,
       createdAtMs: Date.UTC(2026, 11, 24, 2, 0, 0),
       question: 'How does a discount cut the price?',
-      configuration: swiftTestDeclaration(),
+      configuration,
       configurationHash: 'a'.repeat(64),
     },
     hideRoots: (text) => text,
@@ -38,7 +38,7 @@ export async function saveSwiftTestReplay(
   })
   assert.ok('recorder' in begun)
   const { sink } = begun.recorder
-  sink.target(0, { toolchain: {}, sourceFileCount: 2 })
+  sink.target(0, { toolchain: {} })
   sink.output(10, 'stdout', 'ok P1 no discount keeps the price\n')
   const first = swiftStopCapture(0, '200')
   sink.stop(20, 1, first.capture, first.snapshot)

@@ -219,7 +219,7 @@ else if (mode === 'fork' && !isForkChild) {
     console.log(`fixture listening on ${host}:${listeningPort}`)
   })
 
-// A graceful shutdown, as switch-time's server.ts has: with a debugger still attached, node waits for it before exiting.
+// A graceful shutdown, as an ordinary server has: with a debugger still attached, node waits for it before exiting.
 // In `ignore-sigterm` mode the server swallows SIGTERM, as a server stuck in its own shutdown does, so only SIGKILL ends it.
 process.on('SIGTERM', () => {
   if (mode === 'ignore-sigterm') return

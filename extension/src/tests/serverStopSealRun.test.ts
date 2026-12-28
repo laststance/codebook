@@ -9,7 +9,7 @@ import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
 
 const submit: RepositoryOperation = {
   kind: 'click',
-  title: 'Create Invoice',
+  title: 'Create Booking',
   selector: 'button[type=submit]',
 }
 
@@ -36,7 +36,7 @@ function serverStopHarness(
   return configuredRuntimeHarness(context, controlOf(context), [], {
     participant: 'server',
     serverSeal,
-    entryPath: '/dashboard/invoices',
+    entryPath: '/reception/bookings',
     ...(savedSession ? { savedSession: { admission: 'saved' } } : {}),
     operations: {
       operations: [submit],

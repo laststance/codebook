@@ -19,7 +19,7 @@ const addTodo: RepositoryOperation = {
   title: 'Add the todo',
   selector: '#add',
 }
-/** The condition two chats wrote after a typed text (Solid's todos and Remix's demos/spa, 2026-12-25). */
+/** The condition two chats wrote after a typed text. */
 const TYPED_VALUE = {
   kind: 'visible',
   selector: '#new[value="Buy milk"]',

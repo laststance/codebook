@@ -52,7 +52,7 @@ test('a passing Node test run with every declared stop is demonstrated and seale
     elapsedMs: 10 + index * 10,
     worker: {},
     source: index ? configuration.additionalStops![0]! : configuration.source,
-    frame: { id: 10 + index, name: 'notifyManager', line: 1, column: 1 },
+    frame: { id: 10 + index, name: 'batchQueue', line: 1, column: 1 },
     variables: [{ name: 'listener', value: '() => undefined' }],
     facts: [
       { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -61,7 +61,7 @@ test('a passing Node test run with every declared stop is demonstrated and seale
       version: 1,
       frames: [
         {
-          name: 'notifyManager',
+          name: 'batchQueue',
           line: 1,
           column: 1,
           scopes: [{ name: 'Local', variables: [0] }],
@@ -533,7 +533,7 @@ test('a Node test continuation that the editor’s changed document of a cited s
     elapsedMs: 10,
     worker: {},
     source: configuration.source,
-    frame: { id: 10, name: 'notifyManager', line: 1, column: 1 },
+    frame: { id: 10, name: 'batchQueue', line: 1, column: 1 },
     variables: [{ name: 'listener', value: '() => undefined' }],
     facts: [
       { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -542,7 +542,7 @@ test('a Node test continuation that the editor’s changed document of a cited s
       version: 1,
       frames: [
         {
-          name: 'notifyManager',
+          name: 'batchQueue',
           line: 1,
           column: 1,
           scopes: [{ name: 'Local', variables: [0] }],
@@ -711,7 +711,7 @@ test('a failed advance to the next Node stop releases the test and seals its rec
     elapsedMs: 10,
     worker: {},
     source: configuration.source,
-    frame: { id: 10, name: 'notifyManager', line: 1, column: 1 },
+    frame: { id: 10, name: 'batchQueue', line: 1, column: 1 },
     variables: [{ name: 'listener', value: '() => undefined' }],
     facts: [
       { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -720,7 +720,7 @@ test('a failed advance to the next Node stop releases the test and seals its rec
       version: 1,
       frames: [
         {
-          name: 'notifyManager',
+          name: 'batchQueue',
           line: 1,
           column: 1,
           scopes: [{ name: 'Local', variables: [0] }],
@@ -822,7 +822,7 @@ test('a failed advance to the next Node stop names that failure in the continuat
     elapsedMs: 10,
     worker: {},
     source: configuration.source,
-    frame: { id: 10, name: 'notifyManager', line: 1, column: 1 },
+    frame: { id: 10, name: 'batchQueue', line: 1, column: 1 },
     variables: [{ name: 'listener', value: '() => undefined' }],
     facts: [
       { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -831,7 +831,7 @@ test('a failed advance to the next Node stop names that failure in the continuat
       version: 1,
       frames: [
         {
-          name: 'notifyManager',
+          name: 'batchQueue',
           line: 1,
           column: 1,
           scopes: [{ name: 'Local', variables: [0] }],
@@ -954,14 +954,14 @@ test('a Node test continuation that reaches a stop without its required fact is 
       elapsedMs: 10 + index,
       worker: {},
       source: configuration.source,
-      frame: { id: 10 + index, name: 'notifyManager', line: 1, column: 1 },
+      frame: { id: 10 + index, name: 'batchQueue', line: 1, column: 1 },
       variables: [{ name: 'listener', value: '() => undefined' }],
       facts,
       debuggerSnapshot: {
         version: 1,
         frames: [
           {
-            name: 'notifyManager',
+            name: 'batchQueue',
             line: 1,
             column: 1,
             scopes: [{ name: 'Local', variables: [0] }],
@@ -1113,14 +1113,14 @@ test('a Node test run that went on without a required fact seals its history par
       elapsedMs: 10 + index,
       worker: {},
       source: configuration.source,
-      frame: { id: 10 + index, name: 'notifyManager', line: 1, column: 1 },
+      frame: { id: 10 + index, name: 'batchQueue', line: 1, column: 1 },
       variables: [{ name: 'listener', value: '() => undefined' }],
       facts,
       debuggerSnapshot: {
         version: 1,
         frames: [
           {
-            name: 'notifyManager',
+            name: 'batchQueue',
             line: 1,
             column: 1,
             scopes: [{ name: 'Local', variables: [0] }],
@@ -1248,7 +1248,7 @@ test('a Node test run goes on to the stop after the one that could not be placed
       elapsedMs: 10 + index,
       worker: {},
       source: configuration.source,
-      frame: { id: 10 + index, name: 'notifyManager', line: 1, column: 1 },
+      frame: { id: 10 + index, name: 'batchQueue', line: 1, column: 1 },
       variables: [{ name: 'nextTheme', value: 'dark' }],
       facts: [
         { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -1257,7 +1257,7 @@ test('a Node test run goes on to the stop after the one that could not be placed
         version: 1,
         frames: [
           {
-            name: 'notifyManager',
+            name: 'batchQueue',
             line: 1,
             column: 1,
             scopes: [{ name: 'Local', variables: [0] }],
@@ -1409,14 +1409,14 @@ test('a Node test continuation that reaches a stop without two required facts is
       elapsedMs: 10 + index,
       worker: {},
       source: configuration.source,
-      frame: { id: 10 + index, name: 'notifyManager', line: 1, column: 1 },
+      frame: { id: 10 + index, name: 'batchQueue', line: 1, column: 1 },
       variables: [{ name: 'listener', value: '() => undefined' }],
       facts,
       debuggerSnapshot: {
         version: 1,
         frames: [
           {
-            name: 'notifyManager',
+            name: 'batchQueue',
             line: 1,
             column: 1,
             scopes: [{ name: 'Local', variables: [0] }],

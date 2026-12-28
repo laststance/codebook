@@ -10,11 +10,11 @@ import {
 const BOOK = {
   bookId: 'interface',
   revision: 1,
-  nodeId: 'dashboard-cards',
+  nodeId: 'reception-cards',
   anchorIndex: 0,
 }
 const SOURCE = {
-  path: 'app/lib/data.ts',
+  path: 'app/desk/data.ts',
   hash: 'a'.repeat(64),
   line: 91,
   column: 3,

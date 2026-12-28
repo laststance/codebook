@@ -31,13 +31,17 @@ export async function loadExplainerFamilies(
 }
 
 /**
- * Tells the newest version of a page's `explainers` field, in which every sample may be drawn.
+ * Tells the newest version of a page's `explainers` field, in which every sample and every field may be drawn.
  * Called by the tests that draw a record of each family.
- * @returns The version of the newest family.
- * @example await newestExplainerVersion() // => 3
+ * @returns The version `explainer-patterns.mjs` draws at most.
+ * @example await newestExplainerVersion() // => 4
  */
-export const newestExplainerVersion = async (): Promise<number> =>
-  Math.max(...(await loadExplainerFamilies()).map(({ since }) => since))
+export async function newestExplainerVersion(): Promise<number> {
+  const { EXPLAINER_VERSION } = (await import(
+    pathToFileURL(join(SKILL_FOLDER, 'explainer-patterns.mjs')).href
+  )) as { EXPLAINER_VERSION: number }
+  return EXPLAINER_VERSION
+}
 
 /**
  * Loads one family by its module.

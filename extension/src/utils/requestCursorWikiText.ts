@@ -43,7 +43,7 @@ export function ignoreCursorAgentDiagnostics(
 /**
  * Writes the two project-level permission files that deny the Cursor CLI every tool into a Wiki question's temporary workspace.
  *
- * Runs in {@link requestCursorWikiText} before the agent spawns, so the agent never starts with access to anything but the excerpt Codebook sends (Cycle 0125 C1). Two files, because the CLI built on Grok Build keeps web search, subagents and the learner's MCP servers open unless its own file closes them.
+ * Runs in {@link requestCursorWikiText} before the agent spawns, so the agent never starts with access to anything but the excerpt Codebook sends. Two files, because the CLI built on Grok Build keeps web search, subagents and the learner's MCP servers open unless its own file closes them.
  *
  * @param workspace - The question's fresh temporary workspace, also the agent's working directory.
  * @returns Resolves once `.cursor/cli.json` holds {@link WIKI_CURSOR_QUESTION_PERMISSIONS} and `.grok/config.toml` holds {@link WIKI_CURSOR_QUESTION_ENGINE_CONFIG}.
@@ -122,8 +122,9 @@ export async function requestCursorWikiText(
       )
       let failure: Error | undefined
       let killTimer: NodeJS.Timeout | undefined
-      const stop = (error: Error): void => {
-        if (failure) return
+      /** Ends the agent: with the error the question fails with, or without one when its answer is full. */
+      const stop = (error?: Error): void => {
+        if (killTimer) return
         failure = error
         terminateCursorAgentProcess(child)
         killTimer = setTimeout(() => {
@@ -152,9 +153,10 @@ export async function requestCursorWikiText(
       )
       child.stdout.on('data', (bytes: Buffer) => {
         // What the agent still writes while it is being stopped is not read.
-        if (failure) return
+        if (killTimer) return
         try {
           stream.push(bytes)
+          if (stream.isFull()) stop()
         } catch (error) {
           stop(error instanceof Error ? error : new Error(String(error)))
         }
@@ -178,7 +180,8 @@ export async function requestCursorWikiText(
           reject(failure)
           return
         }
-        if (code !== 0) {
+        // An agent whose answer is full was stopped by Codebook.
+        if (code !== 0 && !stream.isFull()) {
           reject(
             new Error(
               'Cursor Agent could not answer this Wiki question. Check its sign-in and retry.',

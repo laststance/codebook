@@ -654,6 +654,49 @@ test('a stop whose fact display and frame name hold the typed password reads [ma
   assert.equal(JSON.stringify([paused, history.log]).includes(SECRET), false)
 })
 
+// protects=a test account with a short password (`admin`) can be signed in to, its password is hidden in what the run shows and saves, and the word stays readable in the rest of the window; fails_when=the run shows or saves the password, or gives it to the window's mask, where it would hide a file named admin.ts; no_claim=the launcher's output stage
+test('a short password is hidden in the view, the journal and the history of its run and is not given to the window', async () => {
+  // Arrange
+  const history = recordingHistory()
+  const harness = await readyHarness({
+    ...SIGN_IN_OPTIONS,
+    history: history.sink,
+  })
+  await harness.run.sendRequest('key-1', { secret: 'admin' })
+  // Act
+  answerSignIn(harness)
+  await harness.emitOutput('checked admin for a@example.test\n')
+  await declaredRequestSent(harness)
+  const declaredExchange = harness.sender.exchanges[1]
+  declaredExchange?.response.resolve({
+    ...RESPONSE_200,
+    body: declaredExchange.sanitize?.('{"typed":"admin"}') ?? '',
+  })
+  const view = await until(harness, (current) => current.state === 'responded')
+  // Assert
+  assert.equal(view.response?.body, '{"typed":"[masked]"}')
+  assert.equal(
+    JSON.stringify([harness.events, view, history.log]).includes('admin'),
+    false,
+  )
+  assert.equal(harness.run.learnerSecrets?.has('admin'), false)
+})
+
+// protects=a password of 3 characters is hidden where it stands alone and the words that hold those letters stay readable; fails_when=the run shows the password, or every word that holds the three letters is masked; no_claim=a password written with no gap to a letter
+test('a password of 3 characters is hidden only where it stands alone', async () => {
+  // Arrange
+  const harness = await readyHarness(SIGN_IN_OPTIONS)
+  await harness.run.sendRequest('key-1', { secret: 'a+1' })
+  // Act
+  answerSignIn(harness)
+  await declaredRequestSent(harness)
+  const shown = harness.sender.exchanges[1]?.sanitize?.(
+    '{"typed":"a+1","file":"data+10.txt"}',
+  )
+  // Assert
+  assert.equal(shown, '{"typed":"[masked]","file":"data+10.txt"}')
+})
+
 // protects=the run lists the typed password and every cookie form for the service's protocol masking; fails_when=the password, the whole value, its decoded form, its parts or the JSON-escaped forms are missing; no_claim=the service merging the set (service test)
 test('learnerSecrets holds the password and the session cookie forms', async () => {
   // Arrange
@@ -825,35 +868,30 @@ test('Cancel at the password box is REQUEST_NOT_CONFIRMED for the secret and sen
   assert.equal(service.state(record).state, 'ready')
 })
 
-// protects=the sign-in box is asked for at least 8 characters and an answer of 7 is no answer, so a short value is never masked service-wide; fails_when=the question lacks minChars 8 or a 7-character answer reaches the run; no_claim=the box's own validation (asker test); the stand-in ignores validateInput on purpose
-test('the sign-in box asks for 8 characters and a 7-character answer sends nothing', async (context) => {
+// protects=the sign-in box takes a password of any length, as a local test account has it; fails_when=the question asks for a least length or a 5-character answer does not reach the run; no_claim=the box's own validation (operationErrors tests)
+test('a sign-in password of 5 characters is sent to the run', async (context) => {
   // Arrange
   const harness = await createServiceHarness()
   context.after(() => harness.close())
-  const minimums: (number | undefined)[] = []
+  const lengths: (true | undefined)[] = []
   const { service, record, run } = await startFakeNodeServerRun(harness, {
     signIn: SERVICE_SIGN_IN,
     confirm: async () => true,
     ask: async (question) => {
-      minimums.push(question.minChars)
-      return 'pausedx'
+      lengths.push(question.takesAnyLength)
+      return 'admin'
     },
   })
   // Act
-  const refusal = await refusalOf(() =>
-    service.performAction({
-      instanceId: service.instanceId,
-      runId: record.id,
-      key: 'send-1',
-      action: 'http-request',
-    }),
-  )
+  await service.performAction({
+    instanceId: service.instanceId,
+    runId: record.id,
+    key: 'send-1',
+    action: 'http-request',
+  })
   // Assert
-  assert.deepEqual(minimums, [8])
-  assert.ok(refusal instanceof StudyError)
-  assert.equal(refusal.code, 'REQUEST_NOT_CONFIRMED')
-  assert.deepEqual(refusal.details, { question: 'secret' })
-  assert.deepEqual(run.calls, ['prepare'])
+  assert.deepEqual(lengths, [true])
+  assert.deepEqual(run.lastSecret, 'admin')
 })
 
 // protects=an editor without the password box cannot sign in: PREREQUISITE_MISSING and nothing is sent; fails_when=the sign-in is sent without a typed password; no_claim=none

@@ -13,7 +13,7 @@ const NPM_PACKAGE_NAME = new RegExp(`^(?:@${NAME_PART}/)?${NAME_PART}$`)
  * @param value - The `name` field read from a `package.json`.
  * @returns `true` when the text is a valid package name shape.
  * @example
- * isNpmPackageName('@reduxjs/toolkit') // => true
+ * isNpmPackageName('@acme/widgets') // => true
  * isNpmPackageName('../evil')          // => false
  */
 export function isNpmPackageName(value: string): boolean {

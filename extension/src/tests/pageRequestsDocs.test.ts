@@ -26,47 +26,31 @@ function readPackaged(...segments: string[]): Promise<string> {
 
 // pregate-literal: API_VERSION=1.48 the paragraph's title and gate name API 1.48, the API that added the live fact, which stays 1.48 after the current API moved on
 // pregate-literal: API_VERSION=1.49 the card names API 1.49, the API from which the request path rule and the saved study hold
-// Value: protects=the bundled skill tells the chat, in its browser and server runs reference (references/browser-and-server-runs.md), to say the page sent a request only when pageRequests lists it, that a listed request was sent before the pause, never to say what /[masked] held (the request path rule itself, a path listed as sent or read /[masked], never in part, is pinned fact by fact in the README's, the help's and this paragraph's words by the same-words test below; Cycle 0167 ship review, third pass), that the rule holds from API 1.49 while on API 1.48 a path may hold a [masked] segment or be cut at 2,048 characters and the chat follows that Codebook's own help (a user-level skill file can meet a Codebook of API 1.48 in another window), that a listed request with the method in question whose path reads /[masked] may be that request, so the chat says a request with that method was observed whose path Codebook does not show and never that the request in question was not observed or is not among the listed ones (Cycle 0167, the ship workflow's final focused Codex check, decision D21), to say "not observed yet" (never "none was sent") at a pause before the request and only "not among the listed ones" when requests are omitted, to keep that wording in the chat, the saved explanation, the closing answer and the saved summary and which wordings state an absence as a fact (Cycle 0166 Task 5.1: two chats wrote "has not been reached yet" and "never sent a request until" beside the relayed sentence), that answered is no completed response, that, when answeredBy reads browser-cache or service-worker, Codebook did not observe whether the server was asked (never that the server answered, never that it was not asked), that the absence of a request to another origin says nothing, to say Codebook did not observe the requests when the fact is unavailable or the API is older, to keep a listed request apart from the line that caused it, and that from API 1.49 the saved study keeps the fact as format 26 when at least one pause's fact was kept and its replay shows its sentence (Cycle 0167; the second ship review pass found the paragraph promising format 26 for every study, while a study none of whose facts was kept keeps its older format); fails_when=one of these rules, the API 1.48 gate, the unsettled-list clause, the API 1.49 saved-study sentence, the API 1.49 qualifier of the path rule, the API 1.48 path sentence or the hidden-path rule leaves the paragraph, the paragraph says the fact is live only or again ties a [masked] segment to one cause, or the paragraph moves out of the browser-run guidance (or the Browser runs paragraph it follows is gone); no_claim=that a chat follows the paragraph (native checks own that), or that the reference fits one Antigravity read of 46,080 bytes (skillStructure.test.ts pins that limit)
-// pregate-literal: API_VERSION=1.49 the title names API 1.49, the API from which the request path rule and the saved study hold
-test('the bundled skill states the pageRequests rules for a browser pause, that its request path rule and the saved study hold from API 1.49, and that a /[masked] path may be the request in question', async () => {
+// Value: protects=a chat that names an observed request, never tells an unobserved one as not sent, and never says what a hidden path held; fails_when=one of these rules leaves the skill's reference; no_claim=that a chat follows it (native checks)
+test('the bundled skill says what a request in pageRequests proves, and what one that is not listed does not', async () => {
   // Arrange
   const skill = await readBundledSkillFile(
     'references/browser-and-server-runs.md',
   )
   // pregate-literal: API_VERSION=1.48 the paragraph's title names API 1.48, the API that added the live fact
   const start = skill.indexOf('**Page requests (API 1.48).**')
-  const end = skill.indexOf('\n', start)
+  const end = skill.indexOf('**A Next app below the repository root', start)
   const paragraph = skill.slice(start, end)
   // Act
   const missing = [
     // pregate-literal: API_VERSION=1.48 the skill's gate for the live fact names its minimum API, 1.48
     'When `codebook_status` reports API 1.48 or later (compare the number after the dot as a whole number)',
-    'each pause of a browser run with operations carries `pageRequests`',
-    'Say the page sent a request only when `pageRequests.requests` lists it',
-    'relay `pageRequests.sentence` as it is',
-    // pregate-literal: API_VERSION=1.49 the skill's sentence names API 1.49, the API from which the saved study keeps the fact
-    "From API 1.49 the saved study keeps the fact as format 26 when at least one pause's fact was kept, and its replay shows that sentence with the selected moment.",
-    'Every listed request was sent at or before the pause, so at a browser pause none of them is the request the paused line is about to send',
-    'When it lists no request for what the paused code is about to do (an empty list, or a list without that path) and `omitted` is 0',
-    'say that no such request was observed yet at this pause, never that none was sent',
+    'A listed request was observed: name it by method and path',
+    'so at a browser pause it is never the one the paused line is about to send',
+    "In an `apiServer` run the pause's `apiRequest` names an observed request too",
+    'A request that is not listed was only not observed, which does not say that it was not sent',
     'a source line alone never proves a sent request',
-    'when `omitted` is above 0, say only that the request is not among the listed ones',
-    "In an `apiServer` run the pause's `apiRequest` names an observed request too, also when `pageRequests` does not list it (only the window's first eight are listed).",
-    'compare two requests by their paths only when both are listed, and never say what `/[masked]` held.',
-    // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
-    'From API 1.49 a path is listed exactly as the page sent it, or it reads `/[masked]`; it is never listed in part.',
-    // pregate-literal: API_VERSION=1.48 the skill tells a chat what a path reads on a Codebook of API 1.48, the API before the path rule
-    "On API 1.48 a path may hold a `[masked]` segment or be cut at 2,048 characters, and such a path may be the request in question too; follow that Codebook's own help, `codebook://help/repository-browser`.",
-    'When a listed request has the method of the request in question and its path reads `/[masked]`, it may be that request: say that a request with that method was observed whose path Codebook does not show, and never say that the request in question was not observed or that it is not among the listed ones.',
-    'Both wordings hold wherever you write about that pause: in the chat, in the explanation you save for it, in your closing answer and in the summary you save.',
-    '"Has not sent it yet", "the server has not been reached yet", "has not started talking to the server" and "never sent a request until this line ran" each state an absence as a fact; write that no such request was observed (when `omitted` is above 0, that it is not among the listed ones) instead.',
+    '`omitted` is above 0',
+    '`settled` or `available` is `false`',
+    'say that its path is hidden, never what it held or that it is another request',
     "`answered` means that the response's status arrived, not that the response is complete",
-    'When `answeredBy` reads `browser-cache` or `service-worker`, the answer came from there, and Codebook did not observe whether the server was asked: never say that the server answered it, and never that it was not asked.',
-    'When `settled` is `false` the list may be incomplete: say so',
-    // pregate-literal: API_VERSION=1.48 the skill names the live fact's minimum API, 1.48, for an older Codebook
-    "When `available` is `false` or the API is older than 1.48, say that Codebook did not observe the page's requests",
-    'and a request to another origin is never listed, so its absence says nothing.',
-    'A listed request is an observed fact; which line of code caused it is source reasoning',
+    '`browser-cache` or `service-worker`',
+    'Which line of code caused a request is source reasoning',
   ].filter((phrase) => !paragraph.includes(phrase))
   const browserRunsStart = skill.indexOf('**Browser runs.**')
   // Assert
@@ -103,31 +87,19 @@ test('the served repository-browser help documents the pageRequests fact, its wi
     "When no pause's fact was kept, the study keeps its older format and its replay shows no page-request line.",
     'A moment of such a study whose pause carried no fact reads: Page requests were not recorded at this moment.',
     'A study saved by an older Codebook holds no pageRequests, and its replay shows no page-request line, which says nothing about requests.',
-    'relay pageRequests.sentence as it is',
-    'Every listed request was sent at or before the pause',
-    'and omitted is 0, say that no such request was observed yet at this pause. Never say that none was sent',
-    'When omitted is above 0, say only that the request is not among the listed ones',
     // The served text is read as JSON, where a double quote is escaped, so these pins hold no quote.
-    "In a run with an apiServer the pause's apiRequest names an observed request too, also when pageRequests does not list it (only the window's first eight are listed).",
-    'compare two requests by their paths only when both are listed, and never say what /[masked] held.',
-    'When a listed request has the method of the request in question and its path reads /[masked], it may be that request: say that a request with that method was observed whose path Codebook does not show, and never say that the request in question was not observed or that it is not among the listed ones.',
-    'Both wordings (no such request was observed yet; not among the listed ones when omitted is above 0) hold wherever you write about that pause: in the chat, in the explanation you save for it, in your closing answer and in the summary you save.',
-    'has not sent it yet',
-    'the server has not been reached yet',
-    'has not started talking to the server',
-    'never sent a request until this line ran',
-    'states an absence as a fact, which Codebook did not observe.',
+    'A request in pageRequests.requests was observed',
+    'A request that is not listed was not observed, which does not say that it was not sent',
+    '/[masked] hides a path',
     "answered says that the response's status arrived, not that the response is complete",
-    'When answeredBy is present, say where the answer came from; never say that the server answered the request, and never that the server was not asked.',
+    'whether the server was asked was not observed',
+    'Which line of code caused a listed request is source reasoning',
     "Present only when the answer did not come straight from the network: browser-cache (the browser's own cache gave the answer; it may have confirmed it with the server) or service-worker (a service worker gave the answer; it may have passed the request on). Codebook did not observe whether the server was asked.",
     "How many accepted requests of the window lie beyond its first eight. It is counted only when all of those first eight are listed at this pause; when the pause's own time left one of them out, every later request was sent after the pause too, and omitted is 0. A request you look for may be among the omitted ones.",
     "the last operation whose input was sent at or before the pause's own time",
     'Each is { method, path, type, sentAfterMs, state, status?, answeredBy? }.',
     'A request to any other origin is never listed, so its absence says nothing',
     "A pause before the page's entry load was requested",
-    'When settled is false, say that the list may be incomplete',
-    "say that Codebook did not observe the page's requests",
-    'which line of code caused it is source reasoning',
     "The response's status code, present only when state is answered and the code is a whole number from 100 to 999: an answered request without status got a code outside that range.",
     'the first line of the refusal is in sentence, at most its first 300 characters: a longer line is cut and ends with …',
   ].filter((phrase) => !text.includes(phrase))
@@ -159,18 +131,14 @@ test('the served repository-browser help documents the pageRequests fact, its wi
 
 // pregate-literal: API_VERSION=1.48 the card names the README bullet titled with API 1.48, the API that added the live fact
 // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
-// Value: protects=the README's Page requests at each pause (MCP API 1.48) bullet, the served pageRequests help section and the bundled skill's Page requests paragraph state one request path rule in the same words (the help without backticks): a path is listed exactly as the page sent it or reads /[masked], never in part; it is listed only in plain characters (ASCII letters, digits and . _ ~ - , @ : =), at most 2,048 characters long (16,384 with its query and fragment), and when Codebook finds no learner secret and no value the run's mask hides in the request's URL after its origin: in its path, its query or its fragment; a learner secret of an earlier run of the editor window counts too, and a learner secret with a . or .. segment makes every path read /[masked]; /[masked] does not say what it hides, so two requests are compared by their paths only when both are listed; and a listed request with the method in question whose path reads /[masked] may be that request, so the chat says a request with that method was observed whose path Codebook does not show, never that the request in question was not observed (Cycle 0167 ship review, third pass, decisions D19 and D20: the path is kept as sent or not at all, and the older wording, a path cut from a learner secret's segment, a path kept as /[masked]/… and paths compared by their other segments, described a partly kept path; the ship workflow's final focused Codex check, decision D21: a hidden value anywhere after the origin now hides the path, where the older wording named only the path and a part of the URL that touches it, and the texts let a chat say that no POST /orders was observed beside a listed POST /[masked]); fails_when=one of the three texts drops a fact of the rule, words it differently from the others, or still holds the older wording, "in a part of the request's URL that touches it" included; no_claim=that the run lists paths by this rule (the page request log and attribution tests own that), and that the skill's API 1.49 qualifier holds (the skill test above owns that)
-test('the README, the served help and the bundled skill state the request path rule in the same words: a path is listed as sent or reads /[masked], never in part, a hidden value anywhere after its origin hides it, and a /[masked] path may be the request in question', async (context) => {
+// Value: protects=one request path rule for the learner and the chat: a path is listed exactly as the page sent it or reads /[masked], never in part, and a hidden value anywhere after its origin hides it; fails_when=the README bullet or the served help says it otherwise; no_claim=the rule itself (the masking tests)
+test('the README and the served help state one request path rule: a path is listed as sent or reads /[masked], never in part', async (context) => {
   // Arrange
   const harness = await createHarness()
   context.after(() => harness.close())
   const readme = await readPackaged('README.md')
-  const skill = await readBundledSkillFile(
-    'references/browser-and-server-runs.md',
-  )
   const ruleFacts = [
     // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
-    // The skill opens this sentence with "From API 1.49", the README and the help with "A".
     'path is listed exactly as the page sent it, or it reads `/[masked]`;',
     'it is never listed in part.',
     'It is listed only when each of its segments is written in plain characters (ASCII letters, digits and `.` `_` `~` `-` `,` `@` `:` `=`),',
@@ -178,10 +146,6 @@ test('the README, the served help and the bundled skill state the request path r
     "and Codebook finds no learner secret and no value the run's mask hides (an env-file value such as `/api/v1`) in the request's URL after its origin: in its path, its query or its fragment.",
     'A learner secret typed in an earlier run since this editor window loaded counts too,',
     'and while a learner secret holds a `.` or `..` segment every path reads `/[masked]`.',
-    '`/[masked]` does not say what it hides, so compare two requests by their paths only when both are listed',
-    'When a listed request has the method of the request in question and its path reads `/[masked]`, it may be that request',
-    'that a request with that method was observed whose path Codebook does not show',
-    'that the request in question was not observed',
   ]
   const olderWording =
     /From the segment that holds a learner secret onward|is kept as `?\/\[masked\]\/…|by their other segments|in a part of the request's URL that touches it/
@@ -194,12 +158,6 @@ test('the README, the served help and the bundled skill state the request path r
     bulletStart,
     readme.indexOf('\n', bulletStart),
   )
-  // pregate-literal: API_VERSION=1.48 the skill paragraph's title names API 1.48, the API that added the live fact
-  const paragraphStart = skill.indexOf('**Page requests (API 1.48).**')
-  const skillParagraph = skill.slice(
-    paragraphStart,
-    skill.indexOf('\n', paragraphStart),
-  )
   const resource = await readResource(
     harness.service,
     'codebook://help/repository-browser/all',
@@ -210,7 +168,6 @@ test('the README, the served help and the bundled skill state the request path r
   const helpSection = JSON.stringify(help.pageRequests ?? {})
   const missing = ruleFacts.flatMap((fact) => [
     ...(readmeBullet.includes(fact) ? [] : [`README: ${fact}`]),
-    ...(skillParagraph.includes(fact) ? [] : [`skill: ${fact}`]),
     // The served help writes no backticks.
     ...(helpSection.includes(fact.replaceAll('`', ''))
       ? []
@@ -219,7 +176,6 @@ test('the README, the served help and the bundled skill state the request path r
   // Assert
   assert.deepEqual(missing, [])
   assert.doesNotMatch(readmeBullet, olderWording)
-  assert.doesNotMatch(skillParagraph, olderWording)
   assert.doesNotMatch(helpSection, olderWording)
 })
 
@@ -442,12 +398,10 @@ test('the README describes the pageRequests fact, what the chat says with it, an
     "Only `http` and `https` requests to the application's own origin count, and in a run with an `apiServer` those to that API server; a request to another origin is never listed.",
     "A request is listed by method and path only, never with its query, a header or a body, oldest first, as the window's first eight requests sent at or before the pause",
     "its response's status arrived (the response itself may still be arriving), or it failed or was cancelled, and when the browser's own cache or a service worker gave the answer, it says so, because Codebook then did not observe whether the server was asked;",
-    'when the window holds more than the eight listed, it says only that the request is not among the listed ones',
     'When a listed request has the method of the request in question and its path reads `/[masked]`, it may be that request, and the chat then says that a request with that method was observed whose path Codebook does not show, never that the request in question was not observed.',
     'An env-file value that is a URL counts in the spelling the browser sends it in too (a lower-case host, no default port).',
-    "The chat says the page sent a request only when the list shows it and relays the fact's sentence as it is",
-    'it says that no such request was observed yet, never that none was sent, because a source line alone does not prove a sent request',
-    'and it keeps that wording in the explanation it saves, in its closing answer and in the summary it saves, where it never writes that the page has not sent a request or that the server has not been reached;',
+    'The chat says the page sent a request only when the list shows it.',
+    'that none was observed, never that none was sent, because a source line alone does not prove a sent request',
     "In a run with an `apiServer`, a request that the pause's `apiRequest` names counts as observed too.",
     "A secret the learner typed for the run is not saved with that request: the request's path reads `/[masked]` whole, by the rule of **Page requests at each pause**, in the live `apiRequest` fact and in the saved study alike;",
     'a study saved by Codebook 0.2.162.0 or older may still show such a path cut at the secret, with a `[masked]` segment.',

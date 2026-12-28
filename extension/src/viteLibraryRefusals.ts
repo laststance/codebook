@@ -72,7 +72,7 @@ const UNMAPPED_CAUSE_SENTENCES: Record<ViteLibraryBuildUnmappedCause, string> =
     'lazy-import':
       'the library module is not loaded by the entry page itself; only the operation loads it, so the debugger cannot be armed on it before the operation is sent',
     'unverified-transform':
-      'the library serves this file through a Vite transform Codebook could not verify as source-preserving (an unbuilt JavaScript file whose rewrite was not an import-specifier-only rewrite or shifted an import specifier on the citation lines, a split SFC sub-module such as ?vue&type=script&lang.tsx, or a direct .svelte file whose dev <style> HMR shift touched executable citation columns)',
+      'the library serves this file through a Vite transform Codebook could not verify as source-preserving (an unbuilt JavaScript file that a plugin rewrote, or whose citation lines Vite itself rewrote, a split SFC sub-module such as ?vue&type=script&lang.tsx, or a direct .svelte file whose dev <style> HMR shift touched executable citation columns)',
   }
 
 /** Static recovery for a workspace library module refused with `cause: "unverified-transform"` (never advises rebuilding an unbuilt library). */
@@ -113,7 +113,7 @@ const MAP_FIXED_BY_REBUILD: ReadonlySet<ViteLibraryBuildUnmappedCause> =
  * @param request - The reason, the stop's identity, the cause of an unmapped refusal and the candidate module URLs of a not-in-build refusal (only the first {@link VITE_LIBRARY_CANDIDATE_LIST_LIMIT_COUNT} are listed).
  * @returns The refusal: `details.reason`, `details.library`, `details.file`, `details.packageRoot`, `details.sideEffects` and, where the reason has them, `details.cause` or `details.candidates`.
  * @example
- * throw viteLibraryRefusal({ reason: 'library-build-stale', packageRoot: 'examples/react/basic', library: '@scope/core', file: 'packages/core/src/a.ts' })
+ * throw viteLibraryRefusal({ reason: 'library-build-stale', packageRoot: 'examples/widgets-vite', library: '@scope/core', file: 'packages/core/src/a.ts' })
  */
 export function viteLibraryRefusal(
   request: ViteLibraryStopIdentity & {
@@ -260,7 +260,7 @@ function viteLibraryPackedRecoveryOf(
  * @param packed - Set for a stop on the packed route: the sentence names the packed build instead of telling the learner to rebuild.
  * @returns The `RUNTIME_FAILED` error: `details.reason: "library-build-changed"`, `details.sideEffects: "unknown"` (the page had loaded).
  * @example
- * throw viteLibraryBuildChangedFailure({ packageRoot: 'examples/react/basic', library: '@scope/core', file: 'packages/core/src/a.ts' })
+ * throw viteLibraryBuildChangedFailure({ packageRoot: 'examples/widgets-vite', library: '@scope/core', file: 'packages/core/src/a.ts' })
  */
 export function viteLibraryBuildChangedFailure(
   identity: ViteLibraryStopIdentity,

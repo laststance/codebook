@@ -1,3 +1,5 @@
+import { join, posix } from 'node:path'
+
 import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 
 import type { WorkspaceLibrary } from './libraryBuildStop'
@@ -30,7 +32,10 @@ type PackedRoute = Readonly<{
  * registry.libraryOf({ path: 'packages/core/src/a.ts', line: 3, column: 1 })?.name // => '@scope/core'
  */
 export class ViteLibraryRegistry {
-  private readonly libraries = new Map<string, WorkspaceLibrary>()
+  private readonly libraries = new Map<
+    string,
+    { library: WorkspaceLibrary; path: string }
+  >()
   private readonly moduleSources = new Map<
     string,
     { generation: number; source: ViteLibraryModuleSource }
@@ -48,7 +53,26 @@ export class ViteLibraryRegistry {
    * @example registry.register(stop.source, library)
    */
   register(place: StopPlace, library: WorkspaceLibrary): void {
-    this.libraries.set(ViteLibraryRegistry.keyOf(place), library)
+    this.libraries.set(ViteLibraryRegistry.keyOf(place), {
+      library,
+      path: place.path,
+    })
+  }
+
+  /**
+   * Lists the files that hold the declared stops of one library, so the walk of Vite's graph can end once it met them.
+   * Called when the run builds the library's module source.
+   * @param library - The library.
+   * @returns The real absolute path of each file, once.
+   * @example registry.stopFilesOf(library) // => ['/repo/packages/core/src/a.ts']
+   */
+  stopFilesOf(library: WorkspaceLibrary): string[] {
+    const files = [...this.libraries.values()]
+      .filter((stop) => stop.library.realFolder === library.realFolder)
+      .map(({ path }) =>
+        join(library.realFolder, posix.relative(library.folder, path)),
+      )
+    return [...new Set(files)]
   }
 
   private readonly packedPlaces = new Set<string>()
@@ -95,7 +119,7 @@ export class ViteLibraryRegistry {
    */
   libraryOf(place: StopPlace): WorkspaceLibrary | undefined {
     const key = ViteLibraryRegistry.keyOf(place)
-    const library = this.libraries.get(key)
+    const library = this.libraries.get(key)?.library
     if (!library || !this.packedPlaces.has(key) || !this.packedRoute)
       return library
     return {

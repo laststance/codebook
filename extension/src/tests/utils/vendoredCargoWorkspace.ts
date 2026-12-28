@@ -9,7 +9,7 @@ import type { RustWorkspace } from './rustWorkspaceFixture'
 /** A library file whose second line a stop can name. */
 const LIBRARY = 'pub fn answer() -> u8 {\n    7\n}\n'
 
-/** The files beside the root workspace: a vendored workspace with its own settings, and a crate of its own inside the folder of `fallow-types`. */
+/** The files beside the root workspace: a vendored workspace with its own settings, and a crate of its own inside the folder of `pantry-types`. */
 const VENDORED_FILES: Record<string, string> = {
   'Cargo.toml':
     '[workspace]\nmembers = ["crates/*"]\nexclude = ["vendor/engine", "crates/types/other"]\n',
@@ -44,11 +44,11 @@ export type VendoredRepository = {
 }
 
 /**
- * Adds two Cargo workspaces to the fixture workspace: `vendor/engine` with `engine-lock` and `engine-util`, and the crate `crates/types/other`, which stands inside the folder of `fallow-types` and is none of its files.
+ * Adds two Cargo workspaces to the fixture workspace: `vendor/engine` with `engine-lock` and `engine-util`, and the crate `crates/types/other`, which stands inside the folder of `pantry-types` and is none of its files.
  * @param workspace - The fixture workspace, whose root manifest is replaced by one that excludes both.
  * @param changes - What the answer about a package of the root workspace says beside its name and targets, by package name.
  * @returns The repository.
- * @example const repository = await addVendoredWorkspace(workspace, { 'fallow-types': { targets: [] } })
+ * @example const repository = await addVendoredWorkspace(workspace, { 'pantry-types': { targets: [] } })
  */
 export async function addVendoredWorkspace(
   workspace: RustWorkspace,

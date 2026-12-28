@@ -28,8 +28,8 @@ const MOMENT_CLAUSES: Record<NextEntryLeftMoment, string> = {
  * @param moment - When it was read.
  * @returns The message.
  * @example
- * nextEntryLeftMessage('/dashboard', '/login', 'before-click-no-inputs')
- * // => 'The page left the entry path /dashboard for /login before the click was sent (a client redirect), so Codebook sent no click; the browser Codebook opened is closed with the run.'
+ * nextEntryLeftMessage('/shop', '/login', 'before-click-no-inputs')
+ * // => 'The page left the entry path /shop for /login before the click was sent (a client redirect), so Codebook sent no click; the browser Codebook opened is closed with the run.'
  */
 export function nextEntryLeftMessage(
   entryPath: string,

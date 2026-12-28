@@ -7,7 +7,7 @@ import {
 /**
  * Says why a page stop has no place when the page has not loaded its file, for a run that goes on without it.
  *
- * Why it exists: a chat takes a component that only the server renders for page code, and a run that ended there explained nothing (Solid's todos-server, 2026-12-26). The sentence claims only what Codebook knows at that moment, so it stays true when the page loads the file later. Called by {@link ConfiguredBrowserRun} when its wait for the file is over.
+ * Why it exists: a chat takes a component that only the server renders for page code, and a run that ended there explained nothing. The sentence claims only what Codebook knows at that moment, so it stays true when the page loads the file later. Called by {@link ConfiguredBrowserRun} when its wait for the file is over.
  *
  * @param stop - The declared stop: its place as the run names it, and its position among the declared stops.
  * @param configuration - The run's configuration.

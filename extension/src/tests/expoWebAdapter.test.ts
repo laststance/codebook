@@ -7,7 +7,6 @@ import { StudyError } from '../errors'
 import { EXPO_WEB_DEV_ADAPTER } from '../expoWebDevAdapter'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { WaitTimeoutError } from '../runtimeSupport/utils/waitTimeoutError'
-import { EXPO_WEB_SOURCE_MAP_LIMITS } from '../sourceMapLimits'
 import { createBundleVerifier } from '../utils/createBundleVerifier'
 import { fetchOwnedServer } from '../utils/fetchOwnedServer'
 import { isProcessGone } from '../utils/isProcessGone'
@@ -318,7 +317,6 @@ test('a stop in the app seals from the served bundle and map under the Expo limi
     sealed.bundle.scriptUrl,
     `http://127.0.0.1:${port}${FAKE_BUNDLE_PATH}`,
   )
-  assert.equal(sealed.limits, EXPO_WEB_SOURCE_MAP_LIMITS)
 })
 
 // Value: protects=a stale cleanup of an earlier run on the same port must not drop the newer run's bundle cache; fails_when=the cleanup deletes the origin's entry without checking it is its own, so each stop reads the map again through a throwaway cache; why_new=Cycle 0089 ship review F6; seam=real launcher, fake Metro, the first run's cleanup fired late by hand; no_claim=the launcher's own ordering of port release and cleanup
@@ -400,18 +398,18 @@ test('a stop in a file the entry bundle does not include is refused as not-in-en
   assert.equal(refusal.code, 'EXPO_WEB_SEAL_FAILED')
   assert.deepEqual(
     { reason: refusal.details?.reason, file: refusal.details?.file },
-    { reason: 'not-in-entry-bundle', file: 'apps/app/src/app/lazy.tsx' },
+    { reason: 'not-in-entry-bundle', file: 'apps/mobile/src/app/lazy.tsx' },
   )
 })
 
 // Value: protects=E-7: the js-debug launch fields are the app folder as webRoot with source maps and no override; fails_when=a resolveSourceMapLocations or path override appears (E1c showed the defaults bind); why_new=settled by E1c; seam=pure; no_claim=js-debug itself
 test('the browser debug fields are the app folder as webRoot with source maps and nothing else', () => {
   // Arrange
-  const workspace = '/repo/apps/app'
+  const workspace = '/repo/apps/mobile'
   // Act
   const fields = EXPO_WEB_DEV_ADAPTER.browserDebugFields(workspace)
   // Assert
-  assert.deepEqual(fields, { webRoot: '/repo/apps/app', sourceMaps: true })
+  assert.deepEqual(fields, { webRoot: '/repo/apps/mobile', sourceMaps: true })
 })
 
 // Value: protects=AC 2: closing the run ends the Expo CLI and its worker in one process group; fails_when=a process of the fixture outlives close; why_new=ownership; seam=real launcher; no_claim=Windows process trees
@@ -487,7 +485,7 @@ test('the sealed Expo bundle ends with the browser host the way Chrome receives 
   assert.equal(sealed.bundle.javascript, browserBytes)
   assert.ok(
     sealed.bundle.javascript.includes(
-      `//# sourceMappingURL=http://localhost:${port}/apps/app/`,
+      `//# sourceMappingURL=http://localhost:${port}/apps/mobile/`,
     ),
   )
 })
@@ -511,6 +509,6 @@ test('the verifier of a sealed Expo bundle accepts the bytes the browser execute
   // Assert
   assert.equal(
     sha256(executed),
-    createBundleVerifier(sealed.bundle, sealed.limits).hashes.javascript,
+    createBundleVerifier(sealed.bundle).hashes.javascript,
   )
 })

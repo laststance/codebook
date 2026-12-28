@@ -18,9 +18,11 @@ type CursorStreamEvent = {
 
 /** Reads the event stream of one request to the Cursor CLI. */
 type CursorStreamReader = {
-  /** Takes the next bytes. @throws When one line or the answer grows past its limit. */
+  /** Takes the next bytes. @throws When one line grows past its limit. */
   push(bytes: Buffer): void
-  /** Ends the reading. @returns The whole text of the answer. @throws When the run wrote no result, or a failed or empty one. */
+  /** Tells whether more than {@link WIKI_ANSWER_LIMIT_CHARS} characters of the answer came, so the run need not go on. */
+  isFull(): boolean
+  /** Ends the reading. @returns The whole text of the answer, or what came of it when it is full. @throws When a run that is not full wrote no result, or a failed or empty one. */
   end(): string
 }
 
@@ -49,7 +51,7 @@ function chunkOf(event: CursorStreamEvent): string {
     .join('')
 }
 
-/** Reads the final text out of the event that ends a run. Called by {@link createCursorStreamReader}. @throws When the run failed, or its answer is empty or too long. @example finalTextOf({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }) // => 'ok' */
+/** Reads the final text out of the event that ends a run. Called by {@link createCursorStreamReader}. @throws When the run failed, or its answer is empty. @example finalTextOf({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }) // => 'ok' */
 function finalTextOf(event: CursorStreamEvent | undefined): string {
   if (
     event?.subtype !== 'success' ||
@@ -59,10 +61,8 @@ function finalTextOf(event: CursorStreamEvent | undefined): string {
     throw new Error(
       'Cursor Agent could not answer this Wiki question. Check its sign-in and retry.',
     )
-  if (!event.result.trim() || event.result.length > WIKI_ANSWER_LIMIT_CHARS)
-    throw new Error(
-      'Cursor Agent returned an empty or oversized Wiki answer. Ask again with a narrower question.',
-    )
+  if (!event.result.trim())
+    throw new Error('Cursor Agent returned an empty Wiki answer. Ask again.')
   return event.result
 }
 
@@ -132,18 +132,17 @@ export function createCursorStreamReader(
   let part = ''
   /** A line that holds exactly the part so far: the part once more, when no other text follows it, else a repeated word. */
   let repeated = ''
+  const isFull = (): boolean =>
+    kept.length + current.length > WIKI_ANSWER_LIMIT_CHARS
   const add = (chunk: string): void => {
+    if (isFull()) return
     current += chunk
     part += chunk
-    if (kept.length + current.length > WIKI_ANSWER_LIMIT_CHARS)
-      throw new Error(
-        'Cursor Agent exceeded the Wiki response limit. Ask a narrower question.',
-      )
     onText(kept + current)
   }
   /** Ends the part before a tool call, and takes it back when it was a plan. */
   const endPart = (): void => {
-    if (!current) return
+    if (!current || isFull()) return
     const isPlan = !ANSWER_SIGN.test(current)
     parts.push({ text: current, isPlan })
     if (!isPlan) kept += current
@@ -180,9 +179,65 @@ export function createCursorStreamReader(
         )
       for (const line of lines) read(line)
     },
+    isFull,
     end(): string {
+      if (isFull()) return kept + current
       read(unfinished + decoder.end())
+      if (isFull()) return kept + current
       return withoutPlans(finalTextOf(result), parts, current)
+    },
+  }
+}
+
+/** Reads how a run of the Cursor CLI ended. */
+type CursorResultReader = {
+  /** Takes the next bytes. */
+  push(bytes: Buffer): void
+  /** Ends the reading. @returns The line of the `result` event as it came; an empty text when the run wrote none. */
+  end(): string
+}
+
+/**
+ * Keeps, of the event stream of a run that works on files, only the line that says how it ended.
+ *
+ * Why: the stream holds each file the agent reads, so it can be of any size, and nobody reads the rest of it. A line longer than {@link WIKI_CURSOR_STREAM_LINE_LIMIT_BYTES} is dropped, since such a line is a file and no result.
+ * Called by {@link runCursorWikiUpdate} for each run.
+ *
+ * @returns The reader.
+ * @example
+ * const reader = createCursorResultReader()
+ * child.stdout.on('data', (bytes) => reader.push(bytes))
+ */
+export function createCursorResultReader(): CursorResultReader {
+  const decoder = new StringDecoder('utf8')
+  let unfinished = ''
+  let isTooLong = false
+  let result = ''
+  const endLine = (): void => {
+    if (!isTooLong && eventOf(unfinished)?.type === 'result')
+      result = unfinished
+    unfinished = ''
+    isTooLong = false
+  }
+  const add = (text: string): void => {
+    if (!isTooLong) unfinished += text
+    if (unfinished.length <= WIKI_CURSOR_STREAM_LINE_LIMIT_BYTES) return
+    isTooLong = true
+    unfinished = ''
+  }
+  return {
+    push(bytes): void {
+      const [first = '', ...more] = decoder.write(bytes).split('\n')
+      add(first)
+      for (const part of more) {
+        endLine()
+        add(part)
+      }
+    },
+    end(): string {
+      add(decoder.end())
+      endLine()
+      return result
     },
   }
 }

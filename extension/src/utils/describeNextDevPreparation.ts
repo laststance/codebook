@@ -17,7 +17,7 @@ const UNCERTAIN_PRE_SCRIPT_NOTE =
  * - then, when environment settings are named, the sentence that lists their names
  * @example
  * describeNextDevPreparation({ preparation: { status: 'skipped', statements: 1, envSettings: ['NODE_OPTIONS'] }, preScriptUncertain: false })
- * // => ['Codebook starts Next with --webpack and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.', 'Codebook does not apply these environment settings from scripts.dev: NODE_OPTIONS.']
+ * // => ['Codebook starts Next itself, with webpack, and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.', 'Codebook does not apply these environment settings from scripts.dev: NODE_OPTIONS.']
  */
 export function describeNextDevPreparation(
   reading: NextDevPreparationReading,
@@ -26,11 +26,11 @@ export function describeNextDevPreparation(
   const sentences: string[] = []
   if (preparation.status === 'unknown')
     return [
-      'Codebook starts Next with --webpack and could not read package.json scripts.dev; whether it runs preparation before `next dev` has not been checked.',
+      'Codebook starts Next itself, with webpack, and could not read package.json scripts.dev; whether it runs preparation before `next dev`, or a server of its own, has not been checked.',
     ]
   if (preparation.status === 'skipped')
     sentences.push(
-      `Codebook starts Next with --webpack and skips ${preparation.statements} statement(s) before \`next dev\` in package.json scripts.dev. Whether that preparation is done has not been checked.`,
+      `Codebook starts Next itself, with webpack, and skips ${preparation.statements} statement(s) before \`next dev\` in package.json scripts.dev. Whether that preparation is done has not been checked.`,
     )
   if (reading.preScriptUncertain) sentences.push(UNCERTAIN_PRE_SCRIPT_NOTE)
   if (preparation.envSettings?.length)

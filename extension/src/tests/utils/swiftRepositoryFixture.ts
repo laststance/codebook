@@ -1,11 +1,13 @@
+import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { sha256 } from '../../runtimeSupport/utils/sha256'
 import {
-  type SwiftTestConfiguration,
+  type SwiftCommandConfiguration,
   swiftTestConfigSchema,
 } from '../../swiftTestConfigSchemas'
 
@@ -55,7 +57,7 @@ export type SwiftRepository = {
   root: string
   write(path: string, text: string, mode?: number): Promise<void>
   /** A declaration of test `P2` with one stop in `discounted`, hashes of the files as they were written; a test changes fields. */
-  declaration(overrides?: Record<string, unknown>): SwiftTestConfiguration
+  declaration(overrides?: Record<string, unknown>): SwiftCommandConfiguration
   remove(): Promise<void>
 }
 
@@ -90,8 +92,8 @@ export async function swiftRepository(
   return {
     root,
     write,
-    declaration: (overrides = {}) =>
-      swiftTestConfigSchema.parse({
+    declaration: (overrides = {}) => {
+      const parsed = swiftTestConfigSchema.parse({
         version: 1,
         adapter: 'swiftc-command',
         book: {
@@ -113,7 +115,10 @@ export async function swiftRepository(
         },
         inspections: [{ path: 'cut', mode: 'value', required: true }],
         ...overrides,
-      }),
+      })
+      assert.ok(parsed.adapter === 'swiftc-command')
+      return parsed
+    },
     remove: (): Promise<void> => removeTestFolder(root),
   }
 }
@@ -127,4 +132,19 @@ export function noSwiftTools(): string | false {
   return spawnSync('/usr/bin/xcode-select', ['-p']).status === 0
     ? false
     : 'no Apple developer tools'
+}
+
+/**
+ * Why a package's tests cannot be built here, or `false` when they can: XCTest needs Xcode, which the Command Line Tools do not replace.
+ * @example test('…', { skip: noXctest() }, async () => {})
+ */
+export function noXctest(): string | false {
+  const missing = noSwiftTools()
+  if (missing) return missing
+  const selected = spawnSync('/usr/bin/xcode-select', ['-p'], {
+    encoding: 'utf8',
+  }).stdout.trim()
+  return existsSync(join(selected, 'usr/bin/xctest'))
+    ? false
+    : 'Xcode is not selected'
 }

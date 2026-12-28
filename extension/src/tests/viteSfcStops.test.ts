@@ -1014,7 +1014,7 @@ test('workspace library sealing accepts direct unpacked .svelte HMR, rejects spl
     allowDirectSvelteHmr: false,
   })
 
-  // Act 4: virtual SFC style chunks skipped BEFORE walk budget accounting (moduleLimitCount: 2 fits entry + real Counter.svelte despite 3 virtual style chunks)
+  // Act 4: virtual SFC style chunks are never transformed by the walk
   const transformedUrls: string[] = []
   const walked = await walkViteLibraryModules(
     {
@@ -1038,7 +1038,7 @@ test('workspace library sealing accepts direct unpacked .svelte HMR, rejects spl
       },
     },
     { entries: ['/src/main.ts'], libraryFolder: libRoot },
-    { moduleLimitCount: 2, codeLimitBytes: 64_000, deadlineMs: 5_000 },
+    { codeLimitBytes: 64_000, deadlineMs: 5_000 },
   )
 
   // Assert
@@ -1240,7 +1240,6 @@ test('SFC stop region containment enforces <script> vs <template> boundaries, re
     1,
     2,
     () => true,
-    undefined,
     sharedTemplate.positionFilter,
   )
   const scriptScan = sourceMapMappedPositions(
@@ -1249,7 +1248,6 @@ test('SFC stop region containment enforces <script> vs <template> boundaries, re
     1,
     1,
     () => true,
-    undefined,
     sharedScript.positionFilter,
   )
   assert.deepEqual(templateScan.positions, [{ line: 1, column: 29 }])
@@ -1299,7 +1297,7 @@ test('Issue #479 follow-ups: debugger regex is not a comment, custom HTML readin
   const customChildScript = [
     `const http = require('node:http');`,
     `const s = http.createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('not html'); });`,
-    `s.listen(${childPort}, '127.0.0.1', () => console.log('listening http://127.0.0.1:${childPort} '));`,
+    `s.listen(${childPort}, '127.0.0.1', () => console.log('Local: http://localhost:${childPort} '));`,
   ].join(' ')
   const app = launchDevelopmentServer(
     tmpdir(),
@@ -1448,11 +1446,7 @@ test('bundled skill, help, protocol, configuredProfile, and README stay aligned 
   // pregate-literal: API_VERSION=1.60 README retains historical API 1.60 additive entry
   assert.ok(readme.includes('API 1.60 is additive:'))
   assert.ok(browserRef.includes('`.svelte` and `.vue` Single-File Component'))
-  assert.ok(
-    browserRef.includes(
-      'For `NEXT_SETUP_DEADLINE` (and `VITE_SETUP_DEADLINE` when `details.sideEffects` is `"unknown"`), relay the `recovery`',
-    ),
-  )
+  assert.ok(browserRef.includes('`VITE_SETUP_DEADLINE`'))
   assert.ok(
     browserRef.includes(
       'and read the help section of `details.reason` for the others.',

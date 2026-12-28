@@ -11,12 +11,12 @@ import { EXPLAINER_FAMILIES, EXPLAINER_KINDS } from './explainer-families.mjs';
 import { behindGate, checkFields, createReport, element, elementCountOf, excerptOf, IDENTIFIER, isRecord, MASK, printed, TEXT_LIMITS, textOf } from './explainer-kit.mjs';
 import { contentIdsOf, figureSlotsOf, isFigureIdTaken, slotAncestorsOf, withFilledSlots } from './render-wiki-diagrams.mjs';
 
-/** The version of the `explainers` field this module knows: that of its newest family. A family that is added later raises it, so an older Codebook tells a record it cannot know from a mistake ({@link isFromNewerCodebook}). */
-const EXPLAINER_VERSION = Math.max(...EXPLAINER_FAMILIES.map(({ since }) => since));
+/** The version of the `explainers` field this module knows. A family (`since`) or a field (`newerField` of `explainer-kit.mjs`) that is added later raises it, so an older Codebook tells a record it cannot know from a mistake ({@link isFromNewerCodebook}). */
+export const EXPLAINER_VERSION = 4;
 /** The attribute of the empty figure an agent writes where a figure belongs. */
 const EXPLAINER_SLOT = 'data-codebook-explainer';
-/** Bounds of one page: its records, the characters of all of them as JSON, and the elements Codebook draws for them. */
-const PAGE_LIMITS = { records: 24, characters: 100_000, elements: 6_000 };
+/** Bounds of one page: the characters of all its records as JSON, and the elements Codebook draws for them. They protect the browser that opens the page and the size of its file; how many figures there are makes no difference to either, so nothing counts them. A page above them is refused with its number and the bound. */
+const PAGE_LIMITS = { characters: 100_000, elements: 6_000 };
 /** The characters, as JSON, that the records of a page may hold which only a newer Codebook knows: nobody can check them here, so the page keeps a few and not as much as its own figures. */
 const NEWER_CHARACTERS = 16_000;
 /** How many problems one refusal names; the rest are counted. */
@@ -64,7 +64,7 @@ const fileNamedBy = (word, isIndexed) => [word, word.replace(/[:#]L?\d[\dL:,–-
 const filesNamedIn = (value, isIndexed) => [...new Set(textsIn(value, '', () => false).flatMap(({ text }) => [text, ...text.split(/[\s"'`()<>,;]+/)]).map(word => fileNamedBy(word, isIndexed)).filter(path => path !== undefined))];
 /**
  * Refuses every word of a value that repeats what Codebook hides in a source of the page, before anything of it is drawn, kept or repeated by a sentence. The words of one figure can repeat a value of the next one's file, or of a file a figure only reads.
- * Called by {@link renderWikiExplainers} for each record, whatever its version, and for what else the field holds; and by {@link checkMeaning} for the words a kind puts together, and for pieces of a value that stand in the record beside each other. A refusal names the place and the source's line, never the value.
+ * Called by {@link renderWikiExplainers} for each record, whatever its version, and for what else the field holds; and by {@link repeatsOf} for the words a kind puts together, and for pieces of a value that stand in the record beside each other. A refusal names the place and the source's line, never the value.
  * @param read - The sources behind their gate ({@link readBehindGate}).
  * @param isMeant - Which repeated values count; pieces are left to the kind, which names what it makes of them.
  * @returns The sentences.
@@ -165,11 +165,17 @@ function drawNotice({ id, kind, title, point }) {
   // The answer of a kind that asks first never stands without its question.
   const isAnswer = EXPLAINER_KINDS.get(kind)?.isAnsweredFirst;
   const isText = (value, most) => { const report = createReport(); textOf(most)(value, '', report); return !report.problems.length; };
-  const words = { id, title: isText(title, TEXT_LIMITS.title) ? title : 'Figure', point: !isAnswer && isText(point, TEXT_LIMITS.point) ? point : undefined };
+  const words = { id, title: isText(title, TEXT_LIMITS.title) ? title : 'Figure', point: !isAnswer && isText(point, TEXT_LIMITS.text) ? point : undefined };
   return drawFigure(words, 'unknown', [element('p', {}, `${kindNameOf(kind)}: this figure needs a newer Codebook.`)]);
 }
+/** Lists where a figure would repeat what Codebook hides: in the words its kind puts together, or else in the record's own. Called by {@link checkMeaning}. @example repeatsOf(record, EXPLAINER_KINDS.get('quiz'), read) // => ['question repeats a text that Codebook hides on line 3 of a.ts, …'] */
+function repeatsOf(record, kind, read) {
+  const inShownWords = kind.wordsOf ? hiddenRepeatsIn(kind.wordsOf(record, read), 'what the figure shows', read) : [];
+  if (inShownWords.length) return inShownWords;
+  return hiddenRepeatsIn(record, '', read, () => true).map(sentence => sentence.replace(/^\./, ''));
+}
 /**
- * Checks what the fields of a record say together: once each has its form, or beside other mistakes for a kind that names all at once. The words such a kind puts together itself are compared with what Codebook hides, too.
+ * Checks what the fields of a record say together: once each has its form, or beside other mistakes for a kind that names all at once. A record without a mistake is then compared with what Codebook hides ({@link repeatsOf}).
  * Called by {@link readRecord} for a record of a known kind.
  * @param page - The version of the page's field, and the sources behind their gate.
  * @example checkMeaning(record, EXPLAINER_KINDS.get('live-figure'), { version: 1, read }, report) // notes "kind: “live-figure” needs "version": 2 in explainers."
@@ -177,9 +183,9 @@ function drawNotice({ id, kind, title, point }) {
 function checkMeaning(record, kind, { version, read }, report) {
   const isReadable = kind.namesAllAtOnce || !report.problems.length, { since } = kind.family;
   if (version < since) report.add('kind', `“${record.kind}” needs "version": ${since} in explainers.`);
+  for (const { place, version: needed } of report.newer) if (version < needed) report.add(place, `needs "version": ${needed} in explainers.`);
   if (isReadable) kind.check(record, read, report);
-  if (kind.wordsOf && !report.problems.length) report.problems.push(...hiddenRepeatsIn(kind.wordsOf(record, read), 'what the figure shows', read));
-  if (!report.problems.length) report.problems.push(...hiddenRepeatsIn(record, '', read, () => true).map(sentence => sentence.replace(/^\./, '')));
+  if (!report.problems.length) report.problems.push(...repeatsOf(record, kind, read));
 }
 /**
  * Checks one record and draws it.
@@ -236,8 +242,8 @@ function recordsOf(explainers) {
   if (!hasFieldForm(explainers)) throw new Error(`explainers must be { "version": ${EXPLAINER_VERSION}, "records": [ … ] }.`);
   const { version, records, ...rest } = explainers;
   if (version <= EXPLAINER_VERSION && Object.keys(rest).length) throw new Error('explainers holds only version and records.');
-  if (records.length > PAGE_LIMITS.records) throw new Error(`a page holds at most ${PAGE_LIMITS.records} figures; this one has ${records.length}.`);
-  if (JSON.stringify(records).length > PAGE_LIMITS.characters) throw new Error(`the records of a page hold at most ${PAGE_LIMITS.characters} characters; write shorter texts or split the page.`);
+  const { length } = JSON.stringify(records);
+  if (length > PAGE_LIMITS.characters) throw new Error(`the records of this page hold ${length} characters; at most ${PAGE_LIMITS.characters} fit. Move a figure to another page, or write shorter texts.`);
   if (!records.every(record => isRecord(record) && typeof record.id === 'string' && IDENTIFIER.test(record.id))) throw new Error('every record needs an id that starts with a letter and holds only letters, digits, “-” or “_”, at most 48.');
   return { version, records, rest };
 }
@@ -255,9 +261,9 @@ function requireNone(problems, isHidden) {
   const more = problems.length > NAMED_PROBLEMS ? `\n- and ${problems.length - NAMED_PROBLEMS} more` : '';
   throw new Error(`${problems.length} ${problems.length === 1 ? 'place' : 'places'} in the figures (explainers) must be corrected:\n${named}${more}`);
 }
-/** Checks what the figures of a page need together: the elements of all of them, and the characters of what only a newer Codebook knows. Called by {@link renderWikiExplainers}. @returns The sentences of what is too much. @example pageProblemsOf(7_000, 0) // => ['the figures of this page need 7000 elements; at most 6000 fit. Move some to another page.'] */
+/** Checks what the figures of a page need together: the elements of all of them, and the characters of what only a newer Codebook knows. Called by {@link renderWikiExplainers}. @returns The sentences of what is too much. @example pageProblemsOf(7_000, 0) // => ['the figures of this page need 7000 elements; at most 6000 fit. Move a figure to another page, or show less in the largest one.'] */
 const pageProblemsOf = (elements, newerCharacters) => [
-  elements > PAGE_LIMITS.elements && `the figures of this page need ${elements} elements; at most ${PAGE_LIMITS.elements} fit. Move some to another page.`,
+  elements > PAGE_LIMITS.elements && `the figures of this page need ${elements} elements; at most ${PAGE_LIMITS.elements} fit. Move a figure to another page, or show less in the largest one.`,
   newerCharacters > NEWER_CHARACTERS && `what only a newer Codebook knows of this page’s figures holds ${newerCharacters} characters; this version keeps at most ${NEWER_CHARACTERS}. Update Codebook before you update this Wiki.`,
 ].filter(Boolean);
 /** Lists the files a drawn record cites: the `path` of every object, however deep, that names a line as well. Where an author chose the names of the fields, one may be “path” and cites nothing. Called by {@link countedOf}. @example citedPathsIn([{ path: 'a.ts', line: 3 }], { fields: { path: {}, line: {} } }) // => ['a.ts'] */
@@ -268,10 +274,10 @@ function citedPathsIn(value, form) {
   const isCitation = fields.path && fields.line && value.line !== undefined;
   return [...(isCitation ? [value.path] : []), ...Object.entries(fields).flatMap(([name, nested]) => citedPathsIn(value[name], nested))];
 }
-/** The paths and the sentences of a drawn record: its cited files, which the check has verified, for the coverage rule, and the words that explain, never quoted code, for the depth rule. Called by {@link renderWikiExplainers}. @example countedOf(record) // => { citedPaths: ['src/a.ts'], sentences: ['Only ok may.', 'Yes.'], family: LINES } */
+/** The cited files of a drawn record, which the check has verified, and its family. Called by {@link renderWikiExplainers}. @example countedOf(record) // => { citedPaths: ['src/a.ts'], family: LINES } */
 function countedOf(record) {
-  const { family, form, explanationOf } = EXPLAINER_KINDS.get(record.kind);
-  return { citedPaths: citedPathsIn(record, form), sentences: [record.point, ...explanationOf(record)].filter(text => text !== undefined), family };
+  const { family, form } = EXPLAINER_KINDS.get(record.kind);
+  return { citedPaths: citedPathsIn(record, form), family };
 }
 /**
  * Draws the Explainer Patterns of a page into their slots.
@@ -284,10 +290,10 @@ function countedOf(record) {
  * @returns
  * - `contentHtml`: the content with its figures
  * - `families`: the families whose style and script the page needs, in the order of the list; none for a page without a figure
- * - `citedPaths`, `sentences`: what the drawn figures count for the coverage rule and the depth rule
+ * - `citedPaths`: the files the drawn figures cite
  * @throws Naming each place that is wrong and, for a cited line, the right one.
  * @example
- * renderWikiExplainers({ contentHtml: '<p>Text</p>' }, read) // => { contentHtml: '<p>Text</p>', families: [], citedPaths: [], sentences: [] }
+ * renderWikiExplainers({ contentHtml: '<p>Text</p>' }, read) // => { contentHtml: '<p>Text</p>', families: [], citedPaths: [] }
  */
 export function renderWikiExplainers({ contentHtml, explainers }, sources) {
   const { version, records, rest } = recordsOf(explainers), read = readBehindGate(explainers, sources);
@@ -306,7 +312,7 @@ export function renderWikiExplainers({ contentHtml, explainers }, sources) {
   requireNone([...problems, ...pageProblemsOf(elements, newerCharacters)], read.isHidden);
   return {
     contentHtml: withFilledSlots(contentHtml, EXPLAINER_SLOT, figures), families: records.length ? EXPLAINER_FAMILIES.filter(family => family.isInEveryPage || counted.some(record => record.family === family)) : [],
-    citedPaths: counted.flatMap(({ citedPaths }) => citedPaths), sentences: counted.flatMap(({ sentences }) => sentences),
+    citedPaths: counted.flatMap(({ citedPaths }) => citedPaths),
   };
 }
 /** The records of a page's field, whatever else it holds. Called by {@link explainerPathsOf} and {@link askedBy}. @example recordListOf({ records: 7 }) // => [] */

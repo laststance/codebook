@@ -3045,7 +3045,7 @@
         "Stop watching shows Waiting for chat although the reservation is written after the view read the run end and no file event is reported": 211,
         "a Cursor generation shows cursor-agent progress with Cancel and Show Output and no watching message, and Cancel ends it": 112,
         "a Cursor generation that ends with exit code 1 shows Last generation stopped, its sentence on click and Try again": 64,
-        "a Cursor generation that runs past its bound shows Last generation stopped after 55 minutes": 105,
+        "a Cursor generation that stood still shows that nothing was written for 20 minutes": 105,
         "a VS Code generation shows Generating… waiting for the chat, with its three inline actions and the watching message": 62,
         "a Wiki published after Stop watching shows the notice with Open in Browser and replaces the reservation and the last attempt": 193,
         "a Wiki published after one failed read still shows the late-publication notice": 139,
@@ -4045,9 +4045,6 @@
     "ownedNodeScriptRunLibrary.test.js": {
       "totalMs": 13
     },
-    "ownedNodeServerRun.pinnedClones.test.js": {
-      "totalMs": 0
-    },
     "ownedNodeServerRun.process.test.js": {
       "totalMs": 2151
     },
@@ -4559,7 +4556,7 @@
     "refusalFailureOf.test.js": {
       "totalMs": 3
     },
-    "releaseVitestListings.test.js": {
+    "releaseRunnerListings.test.js": {
       "totalMs": 1
     },
     "removeAbandonedProfiles.test.js": {
@@ -5392,9 +5389,6 @@
     },
     "selectViteLibraryCandidate.test.js": {
       "totalMs": 199
-    },
-    "selectWikiSourceLines.test.js": {
-      "totalMs": 48
     },
     "selectedLearningStep.test.js": {
       "totalMs": 1
@@ -8851,9 +8845,6 @@
     "wikiReaderShell.test.js": {
       "totalMs": 372
     },
-    "wikiRunBoundMs.test.js": {
-      "totalMs": 1
-    },
     "wikiRunLifecycleFlow.test.js": {
       "totalMs": 8771,
       "tests": {
@@ -8870,7 +8861,7 @@
         "Stop LLM Wiki Run while a second step waits for a hung earlier deploy tells the cancellation, not that an earlier step is running": 162,
         "Update LLM Wiki pressed while a Generate’s start checks run says once that the press joins the generation": 136,
         "Update anyway over another window’s reservation, with this window closing during the claim, writes the reservation back as it was": 66,
-        "a Cursor generation whose agent reaches the 55 minute bound ends as timed out with the bound sentence and removes its marker": 12,
+        "a Cursor generation whose agent writes nothing for 20 minutes ends as timed out with the bound sentence and removes its marker": 12,
         "a Cursor skill deploy that settles after Stop LLM Wiki Run starts no agent and tells nothing more": 68,
         "a Cursor skill verify that fails after Stop LLM Wiki Run does not go on to deploy": 62,
         "a Generate pressed after Stop waits for the stopped deploy to settle, so two deploys never run at once": 163,
@@ -8931,7 +8922,7 @@
         "a VS Code update that ends at its start at a moment the Wiki folder cannot be read does not stay running: the press returns, the update ends with the sentence that Codebook could not read how it ended, and the next press sends a request": 17,
         "a VS Code update that publishes the same sources and revision again still ends as succeeded": 63,
         "a VS Code watch that itself breaks off ends the update with the sentence that Codebook stopped watching while the chat can still publish, and the next press is answered with the wait for that chat and Update anyway, not with a second request": 64,
-        "a VS Code watch that passes its 15 minutes while the chat still works says what held then and what each state of the chat asks for; a press before the chat publishes is refused with Update anyway, as the notice says, and after the chat’s publish nothing the notice says is untrue and a press finds the Wiki current": 122,
+        "a VS Code watch that passes its 20 minutes while the chat still works says what held then and what each state of the chat asks for; a press before the chat publishes is refused with Update anyway, as the notice says, and after the chat’s publish nothing the notice says is untrue and a press finds the Wiki current": 122,
         "a VS Code watch that saw the chat’s candidate goes on waiting for that chat after a publish that left the candidate beside the Wiki, and stops waiting once the candidate is gone and a site was published after the watch’s end": 149,
         "a VS Code watch that was stopped before the chat staged anything still refuses the next press, until the learner chooses Update anyway": 93,
         "a VS Code watch the learner cancels at a moment the Wiki folder cannot be read does not stay running: the update ends with the sentence that Codebook could not read how it ended, claims nothing about the site, and the next press is answered with the wait for the chat and Update anyway": 76,
@@ -8961,7 +8952,7 @@
         "a file the learner opens, a terminal that opens and a command the learner runs while the chat does not answer are not taken for the chat’s work: the update still ends at the 30 seconds": 25,
         "a folder the publisher prepares beside the Wiki counts as the chat’s work although the editor reported no step, and the update is watched": 39,
         "a learner who moved to another chat during the 30 seconds keeps the request in progress there: Codebook runs no Cancel and no queue command, and reports its own request as possibly still in the chat": 29,
-        "a marker a killed editor of 0.2.29.0 left twenty-two minutes ago does not refuse the update, although a process has its id": 15,
+        "a marker a killed editor of 0.2.29.0 left five hours ago does not refuse the update, although a process has its id": 15,
         "a marker file another window is writing refuses an Update before this window’s own stopped watch is weighed, so Update anyway is not offered": 70,
         "a new publish whose manifest stays unreadable ends the run after its grace with the recovery request, and the next press names the same step": 167,
         "a press after a publish stopped inside its swap names the unfinished publish, not a missing Wiki": 12,
@@ -8990,8 +8981,8 @@
         "a window that closes within a stopped watch’s bound keeps that watch’s reservation on disk when a later finished update of another output took its record’s place in storage": 128,
         "a window that is reloaded after its VS Code watch was stopped still answers the next press with the wait for that chat and Update anyway, from the record of the run in its workspace state": 83,
         "a window that was reloaded while it watched a VS Code update starts the next update at once": 27,
-        "after a VS Code watch passed its 15 minutes, a press on Update LLM Wiki followed by Update anyway in the notification of the refusal starts the update again, the step the notice of the bound names for a chat that stopped": 131,
-        "after a VS Code watch stopped at its 15 minutes, a press before the chat published is refused with the sentence that Codebook waits for that chat and with Update anyway; after the chat’s publish a press for a source that changed again starts the update with no refusal": 123,
+        "after a VS Code watch passed its 20 minutes, a press on Update LLM Wiki followed by Update anyway in the notification of the refusal starts the update again, the step the notice of the bound names for a chat that stopped": 131,
+        "after a VS Code watch stopped at its 20 minutes, a press before the chat published is refused with the sentence that Codebook waits for that chat and with Update anyway; after the chat’s publish a press for a source that changed again starts the update with no refusal": 123,
         "after a stopped watch on one Wiki output and an update of another output, a press on the first output again within the watch bound is refused for the chat that may still work there and offers Update anyway": 128,
         "an Update beside a marker file this user may not read, written 3 s before, is refused with the sentence that names the file, what can make it readable and when the refusal ends, and the file stays": 12,
         "an Update is refused with the sentence of a starting update while another window’s marker file has no content yet, and the file stays": 12,
@@ -9066,7 +9057,7 @@
         "a staged-candidate look that returns after its run ended does not show the next run as preparing a new site": 199,
         "a watched VS Code run parses the candidates once while nothing is written, not at every look": 478,
         "a watched VS Code run says the chat is preparing a new site once the real publisher staged a candidate": 169,
-        "a watched run in which nothing is published ends as timed out when its fifteen minutes have passed, warns in the editor and leaves the Wiki folder byte-identical": 205,
+        "a watched run in which nothing is published ends as timed out when its twenty minutes have passed, warns in the editor and leaves the Wiki folder byte-identical": 205,
         "after a VS Code watch ended on a learner’s file while the chat still works, the learner moves the file and presses: no second request is sent, the press is answered with the wait for that chat and Update anyway, and the chat can still publish its site": 264,
         "after a VS Code watch ended on a learner’s file, Update anyway on the one refusal of the next press starts the update again, and the new run does not take the earlier chat’s candidate for its own": 298,
         "after a start refused for a candidate an earlier chat left, choosing Update anyway starts the update without deleting the folder": 106,

@@ -79,7 +79,7 @@ async function createBinBuildHarness(context: {
   const cargoHome = join(outer, 'cargo-home')
   const srcPath = join(workspace, 'crates/cli/src/main.rs')
   const targetDirectory = join(workspace, 'target')
-  const binary = join(targetDirectory, 'debug', 'fallow')
+  const binary = join(targetDirectory, 'debug', 'pantry')
   await mkdir(dirname(srcPath), { recursive: true })
   await mkdir(dirname(binary), { recursive: true })
   await mkdir(cargoHome, { recursive: true })
@@ -87,7 +87,7 @@ async function createBinBuildHarness(context: {
   await writeFile(srcPath, sourceText)
   await writeFile(
     join(workspace, 'crates/cli/Cargo.toml'),
-    '[package]\nname = "fallow-cli"\n',
+    '[package]\nname = "pantry-cli"\n',
   )
   await writeFile(
     join(workspace, 'Cargo.toml'),
@@ -108,12 +108,12 @@ async function createBinBuildHarness(context: {
       packageManifests: [join(workspace, 'crates/cli/Cargo.toml')],
     }),
     hostTriple: 'aarch64-apple-darwin',
-    packageId: 'path+file:///ws/crates/cli#fallow-cli@0.1.0',
-    packageName: 'fallow-cli',
+    packageId: 'path+file:///ws/crates/cli#pantry-cli@0.1.0',
+    packageName: 'pantry-cli',
     packageRoot: join(workspace, 'crates/cli'),
     manifestPath: join(workspace, 'crates/cli/Cargo.toml'),
     targetDirectory,
-    bin: { kind: 'bin', name: 'fallow', srcRealPath: await realpath(srcPath) },
+    bin: { kind: 'bin', name: 'pantry', srcRealPath: await realpath(srcPath) },
     cwd,
     args: ['list', '--secret-token', 'do-not-pass-to-cargo-run'],
     argsPreview: ', 3 arguments ["list", "--secret-token", [masked]]',
@@ -129,7 +129,7 @@ async function createBinBuildHarness(context: {
         inspections: [],
       },
     ],
-    debugInfoPackages: ['fallow-cli'],
+    debugInfoPackages: ['pantry-cli'],
     stopDependencies: [],
   }
   return { outer, workspace, cargoHome, binary: await realpath(binary), plan }
@@ -187,7 +187,7 @@ function createBinBuildSpawner(
         control.stdout(
           artifactLine({
             packageId: harness.plan.packageId,
-            name: 'fallow',
+            name: 'pantry',
             kind: 'bin',
             srcPath: harness.plan.bin.srcRealPath,
             executable: harness.binary,
@@ -213,14 +213,14 @@ function createBinBuildSpawner(
           await scripts.capture(control)
           return
         }
-        // Emulate real `cargo run` from workspace root passing relative `argv[0] = "target/debug/fallow"`!
+        // Emulate real `cargo run` from workspace root passing relative `argv[0] = "target/debug/pantry"`!
         await writeCaptureRecord(request, {
           folder: harness.workspace,
-          arguments: ['target/debug/fallow'],
+          arguments: ['target/debug/pantry'],
           environment: {
             PATH: '/usr/bin',
             CARGO_MANIFEST_DIR: harness.plan.packageRoot,
-            CARGO_PKG_NAME: 'fallow-cli',
+            CARGO_PKG_NAME: 'pantry-cli',
             DYLD_FALLBACK_LIBRARY_PATH: '/opt/rust/lib',
           },
         })
@@ -299,7 +299,7 @@ test('buildAndVerifyRustBinBinary refuses cross-target binary output outside hos
     harness.plan.targetDirectory,
     'wasm32-unknown-unknown',
     'debug',
-    'fallow',
+    'pantry',
   )
   await mkdir(dirname(foreignBinary), { recursive: true })
   await writeFile(foreignBinary, '#!/bin/sh\nexit 0\n')
@@ -309,7 +309,7 @@ test('buildAndVerifyRustBinBinary refuses cross-target binary output outside hos
       control.stdout(
         artifactLine({
           packageId: harness.plan.packageId,
-          name: 'fallow',
+          name: 'pantry',
           kind: 'bin',
           srcPath: harness.plan.bin.srcRealPath,
           executable: foreignBinary,
@@ -452,7 +452,7 @@ test('buildAndVerifyRustBinBinary detects source file drift during build and bin
       control.stdout(
         artifactLine({
           packageId: harness.plan.packageId,
-          name: 'fallow',
+          name: 'pantry',
           kind: 'bin',
           srcPath: harness.plan.bin.srcRealPath,
           executable: harness.binary,
@@ -512,7 +512,7 @@ test('buildAndVerifyRustBinBinary surfaces masked compiler-message diagnostics f
         })}\n`,
       )
       control.stderr(
-        'error: could not compile `fallow-cli` (bin "fallow") due to 1 previous error\n',
+        'error: could not compile `pantry-cli` (bin "pantry") due to 1 previous error\n',
       )
       control.exit(101)
     },
@@ -604,7 +604,7 @@ test('captureRustBinEnvironment sets both host and cfg(all()) runners, rechecks 
       capturedFolderPath = join(recordPath, '..')
       await writeCaptureRecord(control.request, {
         folder: harness2.workspace,
-        arguments: ['target/debug/fallow'],
+        arguments: ['target/debug/pantry'],
         environment: { PATH: '/usr/bin' },
       })
       // Swap the private capture directory with an unrelated directory before capture cleanup runs.
@@ -773,7 +773,7 @@ test('buildAndVerifyRustBinBinary reports recorder compile failures, capture exi
         capture: async (control) => {
           const rec = {
             folder: harness.workspace,
-            arguments: ['target/debug/fallow'],
+            arguments: ['target/debug/pantry'],
             environment: { PATH: '/usr/bin' },
           }
           await writeCaptureRecord(control.request, rec)
@@ -864,7 +864,7 @@ test('buildAndVerifyRustBinBinary redacts multi-line PEM private keys in Cargo c
       captureDir = dirname(captureRecordFile(control.request))
       await writeCaptureRecord(control.request, {
         folder: harness2.workspace,
-        arguments: ['target/debug/fallow'],
+        arguments: ['target/debug/pantry'],
         environment: { PATH: '/usr/bin' },
       })
       await symlink(externalDir, join(captureDir, 'sneaky-link'))
@@ -927,7 +927,7 @@ test('a Cargo folder or manifest that changed while the learner was asked is ref
   const edited = await createBinBuildHarness(context)
   await writeFile(
     join(edited.workspace, 'crates/cli/Cargo.toml'),
-    '[package]\nname = "fallow-cli"\nbuild = "other.rs"\n',
+    '[package]\nname = "pantry-cli"\nbuild = "other.rs"\n',
   )
   const replaced = await createBinBuildHarness(context)
   await rename(replaced.workspace, `${replaced.workspace}-old`)

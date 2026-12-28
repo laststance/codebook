@@ -206,7 +206,7 @@ test(
       capture: (control) =>
         runCaptureRunner(control, workspace, {
           DYLD_FALLBACK_LIBRARY_PATH: libraryPath,
-          CARGO_MANIFEST_DIR: workspace.packageRoots['fallow-types'] ?? '',
+          CARGO_MANIFEST_DIR: workspace.packageRoots['pantry-types'] ?? '',
         }),
     })
 
@@ -371,7 +371,7 @@ test(
       [],
     )
     const workspace = await createRustWorkspace(context)
-    const packageRoot = workspace.packageRoots['fallow-types'] ?? ''
+    const packageRoot = workspace.packageRoots['pantry-types'] ?? ''
     let recordedBytes = Buffer.alloc(0)
 
     // Act
@@ -482,7 +482,7 @@ const UNREADABLE_RECORDS: Array<{
     write: (workspace, request) =>
       fixtureRecord(workspace, request, {
         folder: Buffer.concat([
-          Buffer.from(workspace.packageRoots['fallow-types'] ?? ''),
+          Buffer.from(workspace.packageRoots['pantry-types'] ?? ''),
           Buffer.from([0xff]),
         ]),
         environment: ['PATH=/usr/bin:/bin'],
@@ -625,7 +625,7 @@ async function captureWith(
         cargoExecutable: '/opt/cargo/bin/cargo',
         rustcExecutable: '/opt/rust/bin/rustc',
         plan: rustPlan(workspace, { targetDirectory }),
-        selectionArgs: ['--package', 'fallow-types', '--lib'],
+        selectionArgs: ['--package', 'pantry-types', '--lib'],
         executable: workspace.binary,
         signal: new AbortController().signal,
       },
@@ -748,7 +748,7 @@ test('Cargo that could not start the recorder at all says the test did not run',
         control.request,
       ).arguments.join(' ')
       control.stderr(
-        `error: test failed, to rerun pass \`-p fallow-types --lib\`\n\nCaused by:\n  could not execute process \`${runner} ${testArguments}\` (never executed)\n\nCaused by:\n  Permission denied (os error 13)\n`,
+        `error: test failed, to rerun pass \`-p pantry-types --lib\`\n\nCaused by:\n  could not execute process \`${runner} ${testArguments}\` (never executed)\n\nCaused by:\n  Permission denied (os error 13)\n`,
       )
       control.exit(101)
     },
@@ -782,7 +782,7 @@ test('a never executed line about another runner still says the test may have ru
         control.request,
       ).arguments.join(' ')
       control.stderr(
-        `error: test failed, to rerun pass \`-p fallow-types --lib\`\n\nCaused by:\n  could not execute process \`/opt/workspace-runner ${testArguments}\` (never executed)\n\nCaused by:\n  No such file or directory (os error 2)\n`,
+        `error: test failed, to rerun pass \`-p pantry-types --lib\`\n\nCaused by:\n  could not execute process \`/opt/workspace-runner ${testArguments}\` (never executed)\n\nCaused by:\n  No such file or directory (os error 2)\n`,
       )
       control.exit(101)
     },

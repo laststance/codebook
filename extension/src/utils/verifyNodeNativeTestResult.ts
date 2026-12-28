@@ -7,6 +7,10 @@ import {
   NODE_NATIVE_TEST_LISTED_TITLES_LIMIT_CHARS,
   NODE_NATIVE_TEST_REPORT_LIMIT_BYTES,
 } from '../nodeTestNativeConstants'
+import {
+  FOLLOWED_TEST_RUNNER_NAMES,
+  type FollowedTestRunner,
+} from '../packageTestRunnerConstants'
 
 import { isMissingEntryError } from './isMissingEntryError'
 import { openWithoutFollowing } from './openWithoutFollowing'
@@ -59,6 +63,8 @@ const ndjsonRecordSchema = z.discriminatedUnion('type', [
     hasChildren: z.boolean(),
     skip: z.literal(true).optional(),
     todo: z.literal(true).optional(),
+    // Jest's and Mocha's report: an earlier attempt of the test failed.
+    retried: z.literal(true).optional(),
   }),
   z.strictObject({
     type: z.literal('test:fail'),
@@ -92,47 +98,78 @@ type ReportFileRead =
   | { kind: 'too-large' }
   | { kind: 'unreadable' }
 
+/** What each runner adds to the sentence about a title pattern that matched no test, and how a test of it is skipped or left to do. */
+const RUNNER_WORDS: Readonly<
+  Record<FollowedTestRunner, { noMatch: string; skipped: string; todo: string }>
+> = {
+  'node-native': {
+    noMatch:
+      "Check that testTitles names the enclosing describe/suite titles and test title exactly; if the test uses imperative t.test() subtests inside test(), Node's --test-name-pattern skips the parent test before subtests register—cite a standalone top-level test() or group tests with describe()/suite().",
+    skipped: 'skip/t.skip',
+    todo: 'todo/t.todo',
+  },
+  jest: {
+    noMatch:
+      'Check that testTitles names the enclosing describe titles and the test title exactly as Jest prints them; a title made by test.each has its values filled in.',
+    skipped: 'test.skip, describe.skip, or a test.only beside it',
+    todo: 'test.todo',
+  },
+  mocha: {
+    noMatch:
+      'Check that testTitles names the enclosing describe/suite titles and the test title exactly as Mocha prints them.',
+    skipped:
+      'it.skip, describe.skip, this.skip(), an it() without a function, or an it.only beside it',
+    todo: 'an it() without a function',
+  },
+}
+
 /**
- * Canonical refusal sentences for {@link verifyNodeNativeTestResult}, shared with `nodeTestNativeHelp` so documentation and runtime refusals stay identical.
+ * Gives the refusal sentences of {@link verifyNodeNativeTestResult} in the words of a runner.
+ * Called for each report, and by the help, so documentation and refusals stay identical.
  *
- * @example
- * ```ts
- * NODE_NATIVE_REPORT_REFUSAL.noMatch('scripts/rate.test.mts')
- * ```
+ * @param adapter - The run's adapter.
+ * @returns The sentences.
+ * @example testReportRefusalsOf('jest').noReport // => 'Jest wrote no test report, so Codebook cannot confirm that the cited test ran.'
  */
-export const NODE_NATIVE_REPORT_REFUSAL = {
-  noReport:
-    'Node wrote no test report, so Codebook cannot confirm that the cited test ran.',
-  tooLarge: (limitBytes: number) =>
-    `Node's test report is larger than ${limitBytes % BYTES_PER_MIB === 0 ? `${limitBytes / BYTES_PER_MIB} MiB` : `${limitBytes} bytes`}.`,
-  unreadable: 'Node wrote an unreadable test report.',
-  incomplete:
-    'Node test report ended before the terminal test:complete summary (for example because the test exited early with process.exit()), so Codebook cannot confirm that the cited test finished.',
-  missingFile:
-    'Node reported a test event without a file path, so Codebook cannot confirm that only the cited file ran.',
-  otherFile: (file: string) =>
-    `Node reported another test file, ${file}, beside the cited one.`,
-  hookFailed: (testFile: string) =>
-    `A before or after suite hook failed while Node ran ${testFile}, so Codebook cannot confirm the cited test's result.`,
-  cancelled: (testFile: string) =>
-    `Node cancelled a test while running ${testFile}, so Codebook cannot confirm the cited test's result.`,
-  skipped: (testFile: string) =>
-    `Node skipped the cited test in ${testFile} (skip/t.skip), so Codebook cannot confirm the cited test's result.`,
-  todo: (testFile: string) =>
-    `Node marked the cited test in ${testFile} as TODO (todo/t.todo), so Codebook cannot confirm the cited test's result.`,
-  noMatch: (testFile: string) =>
-    `The title pattern matched no test in ${testFile}. Check that testTitles names the enclosing describe/suite titles and test title exactly; if the test uses imperative t.test() subtests inside test(), Node's --test-name-pattern skips the parent test before subtests register—cite a standalone top-level test() or group tests with describe()/suite().`,
-  severalTests: (
-    count: number | string,
-    testFile: string,
-    titlePaths: string,
-  ) =>
-    `The title pattern matched ${count} tests in ${testFile}: ${titlePaths}; Codebook requires exactly the cited test.`,
-  differentTest: (titlePath: string) =>
-    `Node ran a different test instead of the cited test: ${titlePath}.`,
-  countMismatch:
-    'Node test report summary counts disagree with the reported test outcomes.',
-} as const
+export function testReportRefusalsOf(adapter: FollowedTestRunner) {
+  const runner = FOLLOWED_TEST_RUNNER_NAMES[adapter]
+  const words = RUNNER_WORDS[adapter]
+  return {
+    noReport: `${runner} wrote no test report, so Codebook cannot confirm that the cited test ran.`,
+    tooLarge: (limitBytes: number) =>
+      `${runner}'s test report is larger than ${limitBytes % BYTES_PER_MIB === 0 ? `${limitBytes / BYTES_PER_MIB} MiB` : `${limitBytes} bytes`}.`,
+    unreadable: `${runner} wrote an unreadable test report.`,
+    incomplete: `${runner} test report ended before the terminal test:complete summary (for example because the test exited early with process.exit()), so Codebook cannot confirm that the cited test finished.`,
+    missingFile: `${runner} reported a test event without a file path, so Codebook cannot confirm that only the cited file ran.`,
+    otherFile: (file: string) =>
+      `${runner} reported another test file, ${file}, beside the cited one.`,
+    hookFailed: (testFile: string) =>
+      `A before or after suite hook failed while ${runner} ran ${testFile}, so Codebook cannot confirm the cited test's result.`,
+    cancelled: (testFile: string) =>
+      `${runner} cancelled a test while running ${testFile}, so Codebook cannot confirm the cited test's result.`,
+    skipped: (testFile: string) =>
+      `${runner} skipped the cited test in ${testFile} (${words.skipped}), so Codebook cannot confirm the cited test's result.`,
+    todo: (testFile: string) =>
+      `${runner} marked the cited test in ${testFile} as TODO (${words.todo}), so Codebook cannot confirm the cited test's result.`,
+    noMatch: (testFile: string) =>
+      `The title pattern matched no test in ${testFile}. ${words.noMatch}`,
+    severalTests: (
+      count: number | string,
+      testFile: string,
+      titlePaths: string,
+    ) =>
+      `The title pattern matched ${count} tests in ${testFile}: ${titlePaths}; Codebook requires exactly the cited test.`,
+    differentTest: (titlePath: string) =>
+      `${runner} ran a different test instead of the cited test: ${titlePath}.`,
+    retried: (testFile: string) =>
+      `The cited test in ${testFile} passed only after ${runner} ran it again: an earlier attempt failed, and Codebook cannot say which attempt its stops belong to.`,
+    countMismatch: `${runner} test report summary counts disagree with the reported test outcomes.`,
+  }
+}
+type ReportRefusals = ReturnType<typeof testReportRefusalsOf>
+
+/** The sentences for Node's own test runner. @example NODE_NATIVE_REPORT_REFUSAL.noMatch('scripts/rate.test.mts') */
+export const NODE_NATIVE_REPORT_REFUSAL = testReportRefusalsOf('node-native')
 
 /**
  * Formats title paths as a bounded comma-separated JSON list for collision refusals.
@@ -209,18 +246,18 @@ async function readOpenReportHandle(
  *
  * @param line - Non-empty NDJSON line.
  * @returns Validated record.
- * @throws `NODE_NATIVE_REPORT_REFUSAL.unreadable` on invalid JSON or unknown schema.
+ * @throws `unreadable` on invalid JSON or unknown schema.
  * @example parseNdjsonLine('{"type":"test:complete","success":true,"counts":{...}}')
  */
-function parseNdjsonLine(line: string): NdjsonRecord {
+function parseNdjsonLine(line: string, refusals: ReportRefusals): NdjsonRecord {
   let raw: unknown
   try {
     raw = JSON.parse(line)
   } catch {
-    throw new Error(NODE_NATIVE_REPORT_REFUSAL.unreadable)
+    throw new Error(refusals.unreadable)
   }
   const parsed = ndjsonRecordSchema.safeParse(raw)
-  if (!parsed.success) throw new Error(NODE_NATIVE_REPORT_REFUSAL.unreadable)
+  if (!parsed.success) throw new Error(refusals.unreadable)
   return parsed.data
 }
 
@@ -233,21 +270,22 @@ function parseNdjsonLine(line: string): NdjsonRecord {
  * @throws `incomplete` when the terminal `test:complete` sentinel is missing (e.g. early `process.exit(0)`), or `unreadable` on malformed/out-of-order records.
  * @example parseNodeNativeReport(ndjsonText)
  */
-function parseNodeNativeReport(text: string): ParsedNodeNativeReport {
+function parseNodeNativeReport(
+  text: string,
+  refusals: ReportRefusals,
+): ParsedNodeNativeReport {
   const lines = text.split('\n').filter((line) => line.length > 0)
-  if (lines.length === 0) throw new Error(NODE_NATIVE_REPORT_REFUSAL.incomplete)
-  const records = lines.map(parseNdjsonLine)
+  if (lines.length === 0) throw new Error(refusals.incomplete)
+  const records = lines.map((line) => parseNdjsonLine(line, refusals))
   const last = records.at(-1)
-  if (last?.type !== 'test:complete')
-    throw new Error(NODE_NATIVE_REPORT_REFUSAL.incomplete)
+  if (last?.type !== 'test:complete') throw new Error(refusals.incomplete)
   const files = new Set<string>()
   let hasMissingFile = false
   const outcomes: OutcomeRecord[] = []
   for (let index = 0; index < records.length - 1; index += 1) {
     const record = records[index]!
     // A second test:complete before EOF is malformed.
-    if (record.type === 'test:complete')
-      throw new Error(NODE_NATIVE_REPORT_REFUSAL.unreadable)
+    if (record.type === 'test:complete') throw new Error(refusals.unreadable)
     if (record.file === null) hasMissingFile = true
     else files.add(record.file)
     if (record.type === 'test:pass' || record.type === 'test:fail')
@@ -270,13 +308,13 @@ async function assertOnlyCitedFile(
   files: ReadonlySet<string>,
   hasMissingFile: boolean,
   testFile: string,
+  refusals: ReportRefusals,
 ): Promise<void> {
-  if (hasMissingFile) throw new Error(NODE_NATIVE_REPORT_REFUSAL.missingFile)
+  if (hasMissingFile) throw new Error(refusals.missingFile)
   for (const reported of files) {
     if (reported === testFile) continue
     const canonical = await realpath(reported).catch(() => undefined)
-    if (canonical !== testFile)
-      throw new Error(NODE_NATIVE_REPORT_REFUSAL.otherFile(reported))
+    if (canonical !== testFile) throw new Error(refusals.otherFile(reported))
   }
 }
 
@@ -317,6 +355,20 @@ function hasExtraNonSuiteHookFailure(report: ParsedNodeNativeReport): boolean {
   )
 }
 
+/** What leaves a test without a result: the count of the report that says so, which also names the refusal, and the record of such a test, for a report whose count does not. Read by {@link assertNoHookCancelSkipOrTodo}, in this order. */
+const TESTS_WITHOUT_RESULT: readonly {
+  count: 'cancelled' | 'skipped' | 'todo'
+  isOne: (item: OutcomeRecord) => boolean
+}[] = [
+  {
+    count: 'cancelled',
+    isOne: (item) =>
+      item.type === 'test:fail' && item.failureType === 'cancelledByParent',
+  },
+  { count: 'skipped', isOne: (item) => item.skip === true },
+  { count: 'todo', isOne: (item) => item.todo === true },
+]
+
 /**
  * Checks suite/top-level hook failures, cancellations, skips, and TODOs before file and leaf verification.
  * Called by {@link verifyNodeNativeTestResult}.
@@ -329,23 +381,14 @@ function hasExtraNonSuiteHookFailure(report: ParsedNodeNativeReport): boolean {
 function assertNoHookCancelSkipOrTodo(
   report: ParsedNodeNativeReport,
   citedFile: string,
+  refusals: ReportRefusals,
 ): void {
-  const { counts } = report.complete
   // Check suite and top-level hook failures BEFORE cancellation so a throwing describe() before() hook reports hookFailed rather than cancelledByParent.
   if (hasSuiteHookFailure(report) || hasExtraNonSuiteHookFailure(report))
-    throw new Error(NODE_NATIVE_REPORT_REFUSAL.hookFailed(citedFile))
-  if (
-    counts.cancelled > 0 ||
-    report.outcomes.some(
-      (item) =>
-        item.type === 'test:fail' && item.failureType === 'cancelledByParent',
-    )
-  )
-    throw new Error(NODE_NATIVE_REPORT_REFUSAL.cancelled(citedFile))
-  if (counts.skipped > 0 || report.outcomes.some((item) => item.skip === true))
-    throw new Error(NODE_NATIVE_REPORT_REFUSAL.skipped(citedFile))
-  if (counts.todo > 0 || report.outcomes.some((item) => item.todo === true))
-    throw new Error(NODE_NATIVE_REPORT_REFUSAL.todo(citedFile))
+    throw new Error(refusals.hookFailed(citedFile))
+  for (const { count, isOne } of TESTS_WITHOUT_RESULT)
+    if (report.complete.counts[count] > 0 || report.outcomes.some(isOne))
+      throw new Error(refusals[count](citedFile))
 }
 
 /**
@@ -356,26 +399,30 @@ function assertNoHookCancelSkipOrTodo(
  * @param complete - Terminal `test:complete` record.
  * @param citedFile - Repository-relative `testFile` for hook-failure wording.
  * @returns `'passed'` or `'failed'`.
- * @throws `countMismatch` or `hookFailed` on any discrepancy.
+ * @throws `countMismatch`, `hookFailed` or `retried` on any discrepancy.
  * @example assertSingleLeafCounts(ran, complete, 'scripts/a.test.mjs')
  */
 function assertSingleLeafCounts(
   ran: OutcomeRecord,
   complete: CompleteRecord,
   citedFile: string,
+  refusals: ReportRefusals,
 ): SingleTestResult {
-  const { counts } = complete
-  if (counts.tests !== 1)
-    throw new Error(NODE_NATIVE_REPORT_REFUSAL.countMismatch)
-  if (ran.type === 'test:fail') {
-    if (counts.failed !== 1 || counts.passed !== 0)
-      throw new Error(NODE_NATIVE_REPORT_REFUSAL.countMismatch)
-    return 'failed'
-  }
-  if (counts.passed !== 1 || counts.failed !== 0)
-    throw new Error(NODE_NATIVE_REPORT_REFUSAL.countMismatch)
-  if (!complete.success)
-    throw new Error(NODE_NATIVE_REPORT_REFUSAL.hookFailed(citedFile))
+  const { counts, success } = complete
+  // The one test is counted once, under what its own record says.
+  const expected =
+    ran.type === 'test:fail'
+      ? { failed: 1, passed: 0 }
+      : { failed: 0, passed: 1 }
+  if (
+    counts.tests !== 1 ||
+    counts.failed !== expected.failed ||
+    counts.passed !== expected.passed
+  )
+    throw new Error(refusals.countMismatch)
+  if (ran.type === 'test:fail') return 'failed'
+  if (!success) throw new Error(refusals.hookFailed(citedFile))
+  if (ran.retried) throw new Error(refusals.retried(citedFile))
   return 'passed'
 }
 
@@ -396,19 +443,18 @@ function verifySingleLeafOutcome(
   complete: CompleteRecord,
   testTitles: readonly string[],
   citedFile: string,
+  refusals: ReportRefusals,
 ): SingleTestResult {
   const titlesMatch =
     ran.titlePath.length === testTitles.length &&
     ran.titlePath.every((title, index) => title === testTitles[index])
   if (!titlesMatch)
-    throw new Error(
-      NODE_NATIVE_REPORT_REFUSAL.differentTest(formatTitlePaths([ran])),
-    )
-  return assertSingleLeafCounts(ran, complete, citedFile)
+    throw new Error(refusals.differentTest(formatTitlePaths([ran])))
+  return assertSingleLeafCounts(ran, complete, citedFile, refusals)
 }
 
 /**
- * Verifies from Codebook's private NDJSON report that a finished `adapter: "node-native"` (`node --test`) run executed **exactly one leaf** matching the exact `testTitles` array and canonical `testFile`, with a complete terminal `test:complete` summary and no skips, TODOs, cancellations, collisions, or foreign files.
+ * Verifies from the private NDJSON report of Codebook's reporter or preload that a finished run of Node's test runner, Jest or Mocha executed **exactly one leaf** matching the exact `testTitles` array and canonical `testFile`, with a complete terminal `test:complete` summary and no skips, TODOs, cancellations, collisions, or foreign files.
  *
  * Why it exists: `node --test --test-name-pattern=^A B$` can match colliding titles (e.g. `describe('A') > it('B')` vs top-level `it('A B')`), skip imperative `t.test()` subtests with 0 matches, or exit early via `process.exit(0)`; only verifying the private structured NDJSON report confirms exclusive execution of the cited leaf.
  * Called by {@link OwnedNodeTestRun.verifyResult} after process-group exit, and by `nodeNativeTest.test.ts`.
@@ -427,29 +473,34 @@ function verifySingleLeafOutcome(
  * ```
  */
 export async function verifyNodeNativeTestResult(input: {
+  /** The run's adapter, which names the runner in a refusal; Node's own runner by default. */
+  runner?: FollowedTestRunner
   reportFile: string
   testFile: string
   citedFile: string
   testTitles: readonly string[]
   limitBytes?: number
 }): Promise<SingleTestResult> {
+  const refusals = testReportRefusalsOf(input.runner ?? 'node-native')
   const limitBytes = input.limitBytes ?? NODE_NATIVE_TEST_REPORT_LIMIT_BYTES
   const read = await readNodeNativeReportFile(input.reportFile, limitBytes)
-  if (read.kind === 'missing')
-    throw new Error(NODE_NATIVE_REPORT_REFUSAL.noReport)
-  if (read.kind === 'too-large')
-    throw new Error(NODE_NATIVE_REPORT_REFUSAL.tooLarge(limitBytes))
-  if (read.kind === 'unreadable')
-    throw new Error(NODE_NATIVE_REPORT_REFUSAL.unreadable)
-  const report = parseNodeNativeReport(read.text)
-  assertNoHookCancelSkipOrTodo(report, input.citedFile)
-  await assertOnlyCitedFile(report.files, report.hasMissingFile, input.testFile)
+  if (read.kind === 'missing') throw new Error(refusals.noReport)
+  if (read.kind === 'too-large') throw new Error(refusals.tooLarge(limitBytes))
+  if (read.kind === 'unreadable') throw new Error(refusals.unreadable)
+  const report = parseNodeNativeReport(read.text, refusals)
+  assertNoHookCancelSkipOrTodo(report, input.citedFile, refusals)
+  await assertOnlyCitedFile(
+    report.files,
+    report.hasMissingFile,
+    input.testFile,
+    refusals,
+  )
   const leaves = report.outcomes.filter((item) => !item.isSuite)
   if (leaves.length === 0 || report.complete.counts.tests === 0)
-    throw new Error(NODE_NATIVE_REPORT_REFUSAL.noMatch(input.citedFile))
+    throw new Error(refusals.noMatch(input.citedFile))
   if (leaves.length > 1)
     throw new Error(
-      NODE_NATIVE_REPORT_REFUSAL.severalTests(
+      refusals.severalTests(
         leaves.length,
         input.citedFile,
         formatTitlePaths(leaves),
@@ -460,5 +511,6 @@ export async function verifyNodeNativeTestResult(input: {
     report.complete,
     input.testTitles,
     input.citedFile,
+    refusals,
   )
 }

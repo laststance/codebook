@@ -42,7 +42,7 @@ export async function entryBrowserHarness(
 ): Promise<ConfiguredRuntimeHarness> {
   return configuredRuntimeHarness(context, entryControl(context), [], {
     participant: 'browser',
-    entryPath: '/dashboard',
+    entryPath: '/reception',
     documentReadyState: 'loading',
     operations: {
       operations: [],
@@ -97,8 +97,8 @@ export async function serverThenBrowserHarness(
     {
       participant: 'server',
       serverSeal: 'rsc',
-      serverRuntime: { route: '/dashboard' },
-      entryPath: '/dashboard',
+      serverRuntime: { route: '/reception' },
+      entryPath: '/reception',
       documentReadyState: 'loading',
       mappings: THREE_LINE_MAP,
       fixture: { source: THREE_LINE_SOURCE, citationEndLine: 3 },
@@ -146,8 +146,8 @@ export async function serverStopContinued(context: TestContext) {
   harness.suppressNextPause()
   const prepared = harness.run.prepare()
   await armedServerThenBrowser(harness)
-  harness.commitMainFrame('/dashboard')
-  harness.server!.hit({ route: '/dashboard' })
+  harness.commitMainFrame('/reception')
+  harness.server!.hit({ route: '/reception' })
   const serverPause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published server pause',

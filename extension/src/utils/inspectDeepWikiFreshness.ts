@@ -5,19 +5,21 @@ import { promisify } from 'node:util'
 
 import {
   GIT_CONFIGURATION_IN_OPENED_FOLDER,
+  REPOSITORY_GIT_LIMIT_BYTES,
+  REPOSITORY_LISTING_TIMEOUT_MS,
   WIKI_FRESHNESS_HASH_CONCURRENCY,
-  WIKI_GIT_OUTPUT_LIMIT_BYTES,
-  WIKI_GIT_TIMEOUT_MS,
 } from '../constants'
 
 import type { WikiIncludedSource } from './answerDeepWikiQuestion'
 import { fullCommitHash } from './fullCommitHash'
+import { generatedByAttributes } from './generatedByAttributes'
 import { gitExecutablePath } from './gitExecutablePath'
 import { hashFileSha256 } from './hashFileSha256'
 import { isAddedWikiSource } from './isAddedWikiSource'
 import { isWikiSourceCandidate } from './isWikiSourceCandidate'
 import { mapWithConcurrencyLimit } from './mapWithConcurrencyLimit'
 import { systemErrorCode } from './systemErrorCode'
+import { wikiSourceExtensionsOf } from './wikiSourceExtensionsOf'
 
 const runGit = promisify(execFile)
 
@@ -182,10 +184,11 @@ function listingFailure(error: unknown): AdditionCheck {
  * @param projectRoot - Canonical opened folder, which the listed paths are relative to.
  * @param includedSources - The sources the Wiki indexes.
  * @param excludedPaths - Manifest exclusions.
+ * @param sourceExtensions - The extensions of this Wiki's source ({@link wikiSourceExtensionsOf}).
  * @param outputDirectory - Resolved Wiki output folder, whose own files are no added source; `undefined` when the caller named none.
  * @returns The uncovered paths, each once, sorted.
  * @example
- * uncoveredAddedPaths('src/new.ts\0src/gone.ts\0', 'src/gone.ts\0', '', '/repo', [], [], '/repo/.codebook/wiki') // => ['src/new.ts']
+ * uncoveredAddedPaths('src/new.ts\0src/gone.ts\0', 'src/gone.ts\0', '', '/repo', [], [], wikiSourceExtensionsOf([]), '/repo/.codebook/wiki') // => ['src/new.ts']
  */
 function uncoveredAddedPaths(
   committedListing: string,
@@ -194,6 +197,7 @@ function uncoveredAddedPaths(
   projectRoot: string,
   includedSources: WikiIncludedSource[],
   excludedPaths: string[],
+  sourceExtensions: ReadonlySet<string>,
   outputDirectory: string | undefined,
 ): string[] {
   const indexedPaths = new Set(includedSources.map((source) => source.path))
@@ -213,7 +217,12 @@ function uncoveredAddedPaths(
       (path) =>
         path &&
         !indexedPaths.has(path) &&
-        isWikiSourceCandidate(path, outputPath, excludedPaths),
+        isWikiSourceCandidate(
+          path,
+          outputPath,
+          excludedPaths,
+          sourceExtensions,
+        ),
     )
     .sort()
 }
@@ -241,8 +250,8 @@ async function findAddedSources(
 ): Promise<AdditionCheck> {
   const options = {
     cwd: projectRoot,
-    timeout: WIKI_GIT_TIMEOUT_MS,
-    maxBuffer: WIKI_GIT_OUTPUT_LIMIT_BYTES,
+    timeout: REPOSITORY_LISTING_TIMEOUT_MS,
+    maxBuffer: REPOSITORY_GIT_LIMIT_BYTES,
     // Git's own words decide "no repository", so they must not be translated.
     env: { ...process.env, LC_ALL: 'C' },
   }
@@ -285,6 +294,9 @@ async function findAddedSources(
       gitInFolder(['ls-files', '--deleted', '-z']),
       gitInFolder(['ls-files', '--others', '--exclude-standard', '-z']),
     ])
+    const sourceExtensions = wikiSourceExtensionsOf(
+      includedSources.map((source) => source.path),
+    )
     const candidatePaths = uncoveredAddedPaths(
       committed.stdout,
       deleted.stdout,
@@ -292,12 +304,16 @@ async function findAddedSources(
       projectRoot,
       includedSources,
       excludedPaths,
+      sourceExtensions,
       outputDirectory,
     )
+    const generated = await generatedByAttributes(projectRoot, candidatePaths)
     const isAdded = await mapWithConcurrencyLimit(
       candidatePaths,
       WIKI_FRESHNESS_HASH_CONCURRENCY,
-      async (path) => isAddedWikiSource(projectRoot, path, excludedPaths),
+      async (path) =>
+        !generated.has(path) &&
+        isAddedWikiSource(projectRoot, path, excludedPaths, sourceExtensions),
     )
     const addedPaths = candidatePaths.filter((_path, index) => isAdded[index])
     return { kind: 'checked', addedPaths }

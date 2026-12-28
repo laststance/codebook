@@ -19,7 +19,8 @@ const PASSING_CALLS: Readonly<Record<string, RegExp>> = {
   observer: /^mobx-react(?:-lite)?$/,
   'inject()': /^mobx-react$/,
   action: /^mobx$/,
-  styled: /^(?:styled-components|@emotion\/styled|@mui\/)/,
+  // Many styling libraries name it so, and a project often exports its own: whichever it is, the component comes back with a look.
+  styled: /./,
   debounce: LODASH,
   throttle: LODASH,
   memoize: LODASH,

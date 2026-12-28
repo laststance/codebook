@@ -59,7 +59,7 @@ function noticeOfSentence(
       message: `${sentence} Reload the browser reader to read the new pages.`,
       actions: [],
     }
-  // An update runs up to 15 minutes, so the learner is rarely looking when it ends: an ending that asks for a step must stay on screen.
+  // An update takes minutes, so the learner is rarely looking when it ends: an ending that asks for a step must stay on screen.
   if (asksForStep(state))
     return { severity: 'error', message: sentence, actions: [OPEN_WIKI_ACTION] }
   return { severity: 'information', message: sentence, actions: [] }

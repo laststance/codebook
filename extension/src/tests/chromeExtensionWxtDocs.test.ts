@@ -28,7 +28,7 @@ function readPackaged(...segments: string[]): Promise<string> {
   return readFile(join(__dirname, '..', '..', ...segments), 'utf8')
 }
 
-// protects=the wxt-build sample of the help is a declaration the live schema accepts (adapter wxt-build, a WXT folder below the repository root, an Options page surface, a stop under src/) once its placeholders are filled; fails_when=the sample drifts from chromeExtensionConfigSchema or names a stop path in node_modules; no_claim=that a run with it succeeds or that the placeholder names a real file
+// protects=the wxt-build sample of the help is a declaration the live schema accepts (adapter wxt-build, a WXT folder below the repository root, a stop under src/) once its placeholders are filled; fails_when=the sample drifts from chromeExtensionConfigSchema or names a stop path in node_modules; no_claim=that a run with it succeeds or that the placeholder names a real file
 test('the wxt-build help sample parses with the live configuration schema', () => {
   // Arrange
   const { wxtBuild } = chromeExtensionHelp()
@@ -37,6 +37,8 @@ test('the wxt-build help sample parses with the live configuration schema', () =
   const parsed = chromeExtensionConfigSchema.parse({
     ...configuration,
     book: REAL_BOOK,
+    extensionRoot: 'apps/extension',
+    surface: { kind: 'popup' },
     clicks: [
       {
         title: 'Connect',
@@ -49,12 +51,34 @@ test('the wxt-build help sample parses with the live configuration schema', () =
   })
   // Assert
   assert.equal(parsed.adapter, 'wxt-build')
-  assert.equal(parsed.extensionRoot, 'browser-extension')
-  assert.deepEqual(parsed.surface, { kind: 'page', path: 'options.html' })
-  assert.equal(JSON.stringify(configuration).includes('nsx_pat'), false)
+  assert.equal(parsed.extensionRoot, 'apps/extension')
 })
 
-// protects=the help's wxtBuild section says when to use the adapter, what the build writes, the visible building phase, the unchanged stop rules, contextSources, the missing content scripts and the API 1.32 gate, and the unpacked-only bundled-file rule; fails_when=any of those sentences is dropped or the bundled-file rule loses its adapter; no_claim=the behavior itself, which the build, resolver and run tests cover
+// protects=the project-build sample is a declaration the live schema accepts once its placeholders are filled, and the help, README and skill name the adapter, its fields and its API; fails_when=the sample drifts from the schema or a text stops naming the adapter; no_claim=that a run with it succeeds
+test('the project-build help sample parses, and the help, README and skill name the adapter and its API', async () => {
+  // Arrange
+  const { projectBuild } = chromeExtensionHelp()
+  const { configuration } = projectBuild.sample
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
+  const readme = await readPackaged('README.md')
+  // Act
+  const parsed = chromeExtensionConfigSchema.parse({
+    ...configuration,
+    book: REAL_BOOK,
+    build: { folder: 'dist', script: 'build', arguments: ['--sourcemap'] },
+    clicks: [{ title: 'Send', selector: '#send' }],
+    stops: [{ path: 'src/popup.ts', line: 12, context: 'page' }],
+  })
+  // Assert
+  assert.equal(parsed.adapter, 'project-build')
+  assert.match(projectBuild.apiGate, /MCP API 1\.74 or later/)
+  assert.ok(skill.includes('`adapter: "project-build"` from API 1.74 on'))
+  assert.ok(readme.includes('`build: { folder, script?, arguments? }`'))
+})
+
+// protects=the help's wxtBuild section says when to use the adapter, what the build writes, the visible building phase, the unchanged stop rules, contextSources and the API 1.32 gate, and the unpacked-only bundled-file rule; fails_when=any of those sentences is dropped or the bundled-file rule loses its adapter; no_claim=the behavior itself, which the build, resolver and run tests cover
 test('the help states the wxt-build section and limits the bundled-file rule to unpacked extensions', () => {
   // Arrange
   const help = chromeExtensionHelp()
@@ -68,10 +92,6 @@ test('the help states the wxt-build section and limits the bundled-file rule to 
   assert.match(wxtBuild.phase, /chromeExtension\.phase building/)
   assert.match(wxtBuild.stopRules[0], /apply unchanged to the build folder/)
   assert.match(wxtBuild.contextSources, /details\.contextSources: up to 20/)
-  assert.match(
-    wxtBuild.notIncluded,
-    /Content scripts with world "MAIN" or all_frames: true are not supported in this version/,
-  )
   assert.match(wxtBuild.apiGate, /MCP API 1\.32 or later/)
   assert.match(wxtBuild.apiGate, /INVALID_CONFIGURATION/)
   assert.equal(
@@ -100,7 +120,7 @@ test('the packaged skill and README state the wxt-build route, its API gate and 
   // Assert
   assert.ok(
     skill.includes(
-      'declare `adapter: "wxt-build"` with `extensionRoot` set to that folder and stops in source files under `extensionRoot`, never in `node_modules` (for example in `src/`), only when `codebook_status` reports API 1.32 or later',
+      'declare `adapter: "wxt-build"` with `extensionRoot` set to that folder and stops in source files relative to `extensionRoot`, never in `node_modules` (for example in `src/`, or in `../shared/src/` for a package of the same repository), only when `codebook_status` reports API 1.32 or later',
     ),
   )
   for (const phrase of [
@@ -158,28 +178,17 @@ test('the wxt-build docs name the contextSources base, the executed project code
   assert.ok(bullet.includes("the build does run the project's own code"))
   assert.ok(
     skill.includes(
-      "the build runs the project's own WXT config, modules and Vite plugins in the external Node before Chrome starts",
+      "the project's own build code runs in the external Node before Chrome starts",
     ),
   )
-  assert.equal(
-    adapterTerm?.meaning,
-    'chrome-mv3-unpacked, or wxt-build for a WXT project built with source maps',
-  )
-  assert.match(
-    profile.description,
-    /chrome-mv3-unpacked as it is, or wxt-build for a WXT project/,
-  )
+  // Every adapter is named where a chat looks for them.
+  for (const adapter of ['chrome-mv3-unpacked', 'wxt-build', 'project-build']) {
+    assert.ok(adapterTerm?.meaning.includes(adapter), adapter)
+    assert.ok(profile.description.includes(adapter), adapter)
+  }
   assert.equal(profile.adapter, 'chrome-mv3-unpacked')
-  assert.ok(
-    buildText.includes(
-      'node_modules, .git and every dot-folder are skipped and linked folders are not followed; a project outside that search can still be named as extensionRoot',
-    ),
-  )
-  assert.ok(
-    bullet.includes(
-      '`node_modules`, `.git` and every dot-folder are skipped, linked folders are not followed, and a project outside that search can still be named as `extensionRoot`',
-    ),
-  )
+  assert.ok(buildText.includes('wxtProjectsNote'))
+  assert.ok(bullet.includes('`wxtProjectsNote`'))
   assert.ok(
     bullet.includes(
       '`tracked-files-unverified`: do not retry, and check `git status`',

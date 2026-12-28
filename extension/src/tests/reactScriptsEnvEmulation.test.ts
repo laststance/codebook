@@ -215,6 +215,12 @@ test('react-scripts 4 on Node 24 gets the OpenSSL legacy provider after the lear
   const runtime = { reactScriptsMajor: 4, nodeMajor: 24 }
   // Act
   const none = buildReactScriptsEnvironment({}, 3000, runtime, {})
+  const major3 = buildReactScriptsEnvironment(
+    {},
+    3000,
+    { reactScriptsMajor: 3, nodeMajor: 24 },
+    {},
+  )
   const withOwn = buildReactScriptsEnvironment(
     { NODE_OPTIONS: '--max-old-space-size=4096' },
     3000,
@@ -229,6 +235,7 @@ test('react-scripts 4 on Node 24 gets the OpenSSL legacy provider after the lear
   )
   // Assert
   assert.equal(none.NODE_OPTIONS, '--openssl-legacy-provider')
+  assert.equal(major3.NODE_OPTIONS, '--openssl-legacy-provider')
   assert.equal(
     withOwn.NODE_OPTIONS,
     '--max-old-space-size=4096 --openssl-legacy-provider',

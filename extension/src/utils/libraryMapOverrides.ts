@@ -1,4 +1,7 @@
+import { NEXT_MODULE_SOURCE_PREFIX } from '../constants'
 import type { Participant } from '../domainTypes'
+
+import { webpackModulePathOf } from './webpackModulePathOf'
 
 /** One library stop's app-resolved paths and the checked-out file they lead to. */
 type LibraryMapEntry = {
@@ -43,7 +46,7 @@ export function appLibraryPathConflictOf(
 /**
  * Builds the exact `sourceMapPathOverrides` entries that map the paths a nested App Router app's browser maps name onto the checked-out library files.
  *
- * Why it exists: js-debug can bind a breakpoint on the checked-out library file only when the path the map names (a file that does not exist) is mapped onto it. A wildcard key is wrong, because it would map a sibling library file onto the wrong checked-out file (E1 of Cycle 0080 saw react-query's file land on query-core's), so every key is one exact path. Called by {@link ConfiguredBrowserRun} when it launches the owned browser, from the run's frozen stops.
+ * Why it exists: js-debug can bind a breakpoint on the checked-out library file only when the path the map names (a file that does not exist) is mapped onto it. A wildcard key is wrong: two libraries of one repository can hold files of one name, and it would map the file of one library onto the other's, so every key is one exact path. Called by {@link ConfiguredBrowserRun} when it launches the owned browser, from the run's frozen stops.
  * @param entries - For each frozen stop, the app-resolved paths ({@link appResolvedPathsOf}) and the checked-out file they lead to.
  * @returns One `{ <app-resolved path>: <checked-out file> }` entry per distinct path. A path with a `*` is left out, since js-debug would read it as a wildcard.
  * @example
@@ -83,5 +86,38 @@ export function libraryMapOverridesFor(
 ): Record<string, string> {
   return libraryMapOverrides(
     entries.filter((entry) => entry.participants.has(participant)),
+  )
+}
+
+/** A file of a workspace library that a module's map may name as its original, and the file the debugger has to open for it. */
+type LibraryOriginal = {
+  /** The path the map means, absolute: the built file, or a path that exists nowhere ({@link appResolvedPathsOf}). */
+  named: string
+  /** The file it stands for. */
+  file: string
+}
+
+/**
+ * Builds the exact `sourceMapPathOverrides` entries for the library originals that Next before 15 names by webpack's address instead of by an absolute path.
+ *
+ * Why it exists: the debugger knows no folder for such an address, and {@link NEXT_MODULE_SOURCE_PATTERN} covers only files inside the app, so without an entry the breakpoint of a library stop never binds. The address of a later Next is an absolute path, which these keys never match. Called by {@link ConfiguredBrowserRun} for the browser launch and for the server attach.
+ * @param packageRoot - The app's folder, absolute, spelled as the paths in `originals` are.
+ * @param originals - The library files whose stops the participant declares.
+ * @returns One entry per file; a path with a `*` is left out, since js-debug would read it as a wildcard.
+ * @example
+ * webpackNamedLibraryOverrides('/repo/apps/web', [{ named: '/repo/packages/lib/dist/index.js', file: '/repo/packages/lib/dist/index.js' }])
+ * // => { 'webpack://?:*\/../../packages/lib/dist/index.js': '/repo/packages/lib/dist/index.js' }
+ */
+export function webpackNamedLibraryOverrides(
+  packageRoot: string,
+  originals: readonly LibraryOriginal[],
+): Record<string, string> {
+  return Object.fromEntries(
+    originals
+      .filter(({ named }) => !named.includes('*'))
+      .map(({ named, file }) => [
+        `${NEXT_MODULE_SOURCE_PREFIX}${webpackModulePathOf(packageRoot, named)}`,
+        file,
+      ]),
   )
 }

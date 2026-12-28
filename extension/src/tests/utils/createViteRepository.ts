@@ -12,7 +12,7 @@ export type StubViteBehavior = {
   port: number
   /** `server` settings the stub's resolved config carries, such as `{ "https": true }`. */
   server?: Record<string, unknown>
-  /** Makes the stub's config turn on `server.https` unless this environment variable is `0`, as the config of `examples/board` in `solidjs/solid` does. */
+  /** Makes the stub's config turn on `server.https` unless this environment variable is `0`, as an app can that shares one config between its machine and the CI. */
   httpsUnless?: string
   /** Top-level resolved config values, such as `{ "base": "/app/" }`. */
   config?: Record<string, unknown>
@@ -75,8 +75,8 @@ export type StubViteBehavior = {
     postCode: string
   }
   /**
-   * Gives the stub a server environment, as every Vite since 6 has one, that runs one module of the app for each POST request, the way Vite's module runner does: the module's text with its inline source map, evaluated inside an async function. `file` is the module's path relative to the root; it holds one exported function named like the last segment of the request's path, whose `export` is on line 1. The answer is what the function returns for the request's body.
-   * `fetchedFirst` makes a plugin fetch the module before the runner does and without its line offset, as the style collector of `solidjs/solid`'s plugin does. `plugin` adds a plugin of that name, and `runsElsewhere` makes Vite unable to run the environment itself, as Nitro's and Cloudflare's plugins do.
+   * Lets the stub's server environment, which every Vite since 6 has, run one module of the app for each POST request, the way Vite's module runner does: the module's text with its inline source map, evaluated inside an async function. `file` is the module's path relative to the root; it holds one exported function named like the last segment of the request's path, whose `export` is on line 1. The answer is what the function returns for the request's body.
+   * `fetchedFirst` makes a plugin fetch the module before the runner does and without its line offset, as a plugin that collects styles can. `plugin` adds a plugin of that name, and `runsElsewhere` makes Vite unable to run the environment itself, as Nitro's and Cloudflare's plugins do.
    */
   serverModule?: {
     file: string
@@ -214,22 +214,6 @@ export async function createServer(inline) {
   let optimizer
   const transformed = new Set()
   const urlToModuleMap = new Map()
-  const parseSimpleEsm = (source) => {
-    const body = []
-    const regex = /^import\\s+[^\\n]*?\\s+from\\s+(['"])([^'"\\n]*)\\1/gm
-    let match
-    while ((match = regex.exec(source)) !== null) {
-      const literal = match[1] + match[2] + match[1]
-      const litStart = match.index + match[0].length - literal.length
-      body.push({
-        type: 'ImportDeclaration',
-        start: match.index,
-        end: match.index + match[0].length,
-        source: { type: 'Literal', start: litStart, end: litStart + literal.length, value: match[2], raw: literal },
-      })
-    }
-    return { type: 'Program', start: 0, end: source.length, body }
-  }
   const serverPlugins = [...(inline.plugins ?? []), { name: 'vite:client-inject' }, { name: 'vite:import-analysis' }, ...(behavior.serverModule?.plugin ? [{ name: behavior.serverModule.plugin }] : [])]
   const ssr = behavior.serverModule && Object.assign(serverEnvironmentOf(behavior.serverModule, root), { fetchedFirst: behavior.serverModule.fetchedFirst })
   // Like Vite's, the HTTP server exists before it listens.
@@ -300,7 +284,7 @@ export async function createServer(inline) {
           return optimizer
         },
       },
-      ...(ssr ? { ssr } : {}),
+      ssr: ssr || { isRunnable: true },
     },
     printUrls() {
       if (behavior.silent) return
@@ -319,8 +303,7 @@ export async function createServer(inline) {
     for (const plugin of inline.plugins ?? []) {
       plugin.configResolved?.(server.config)
       plugin.configureServer?.(server)
-      plugin.buildStart?.call({ parse: parseSimpleEsm })
-      plugin.transform?.call({ environment: { name: 'client' }, parse: parseSimpleEsm }, fixture.preCode, fixture.id)
+      plugin.transform?.call({ environment: { name: 'client' } }, fixture.preCode, fixture.id)
     }
     urlToModuleMap.set(fixture.url, { id: fixture.id, file: fixture.file, transformResult: { code: fixture.postCode } })
   }

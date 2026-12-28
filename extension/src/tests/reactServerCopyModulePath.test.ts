@@ -7,18 +7,18 @@ import { reactServerCopyModulePath } from '../utils/reactServerCopyModulePath'
 test('reads the module path inside React’s server copy address and nothing from other addresses', () => {
   // Arrange
   const urls = [
-    'about://React/Server/webpack-internal:///(rsc)/./app/ui/invoices/table.tsx?107',
-    'about://React/Server/webpack-internal:///(rsc)/app/lib/data.ts?3',
-    'webpack-internal:///(rsc)/./app/ui/invoices/table.tsx',
-    'about://React/Server/file:///app/ui/invoices/table.tsx?3',
+    'about://React/Server/webpack-internal:///(rsc)/./app/view/bookings/table.tsx?107',
+    'about://React/Server/webpack-internal:///(rsc)/app/desk/data.ts?3',
+    'webpack-internal:///(rsc)/./app/view/bookings/table.tsx',
+    'about://React/Server/file:///app/view/bookings/table.tsx?3',
     undefined,
   ]
   // Act
   const paths = urls.map((url) => reactServerCopyModulePath(url))
   // Assert
   assert.deepEqual(paths, [
-    'app/ui/invoices/table.tsx',
-    'app/lib/data.ts',
+    'app/view/bookings/table.tsx',
+    'app/desk/data.ts',
     undefined,
     undefined,
     undefined,

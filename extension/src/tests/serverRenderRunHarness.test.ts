@@ -19,7 +19,7 @@ function controlOf(context: TestContext): RuntimeControl {
   }
 }
 
-// Value: protects=the harness contract L3 builds on: a version 3 run with an entry-render server stop (afterOperation 0, no operations) attaches the scripted server, arms the stop and publishes the pause of a scripted hit before the page loads (spike s01-base: Debugger.paused then stopped, route /dashboard/invoices); fails_when=the run cannot attach the scripted server, the stop is never armed, or the hit does not reach a published pause; no_claim=route classification, sets or the entry-load navigation rules (their own tests)
+// Value: protects=the harness contract L3 builds on: a version 3 run with an entry-render server stop (afterOperation 0, no operations) attaches the scripted server, arms the stop and publishes the pause of a scripted hit before the page loads (spike s01-base: Debugger.paused then stopped, route /reception/bookings); fails_when=the run cannot attach the scripted server, the stop is never armed, or the hit does not reach a published pause; no_claim=route classification, sets or the entry-load navigation rules (their own tests)
 test('a scripted server hit pauses an entry-render stop of a run with no operations', async (context) => {
   // Arrange
   const harness = await configuredRuntimeHarness(
@@ -29,8 +29,8 @@ test('a scripted server hit pauses an entry-render stop of a run with no operati
     {
       participant: 'server',
       serverSeal: 'rsc',
-      serverRuntime: { route: '/dashboard' },
-      entryPath: '/dashboard',
+      serverRuntime: { route: '/reception' },
+      entryPath: '/reception',
       documentReadyState: 'loading',
       operations: {
         operations: [],
@@ -49,7 +49,7 @@ test('a scripted server hit pauses an entry-render stop of a run with no operati
     'the entry navigation started',
   )
   // Act
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   const pause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published server pause',
@@ -74,7 +74,7 @@ test('a scripted server hit pauses an entry-render stop of a run with no operati
 
 const submit: RepositoryOperation = {
   kind: 'click',
-  title: 'Create Invoice',
+  title: 'Create Booking',
   selector: 'button[type=submit]',
 }
 
@@ -88,8 +88,8 @@ test('a scripted server hit after an operation pauses the stop declared after th
     {
       participant: 'server',
       serverSeal: 'rsc',
-      serverRuntime: { route: '/dashboard/invoices' },
-      entryPath: '/dashboard/invoices',
+      serverRuntime: { route: '/reception/bookings' },
+      entryPath: '/reception/bookings',
       operations: {
         operations: [submit],
         stopOperations: [1],
@@ -104,7 +104,7 @@ test('a scripted server hit after an operation pauses the stop declared after th
     () => harness.inputsSeen() === 1,
     'the input reached the page',
   )
-  harness.server!.hit({ route: '/dashboard/invoices' })
+  harness.server!.hit({ route: '/reception/bookings' })
   const pause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published server pause',

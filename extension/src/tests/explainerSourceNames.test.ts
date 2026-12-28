@@ -154,6 +154,8 @@ test('a call tree still finds a function behind a wrapper that gives it back', a
     ["import * as React from 'react'", 'React.useCallback(load, [])'],
     ["import { useCallback as keep } from 'react'", 'keep(load)'],
     ["import { withRouter } from 'router'", 'withRouter(load)'],
+    ["import { styled } from 'looks'", 'styled(load)'],
+    ["import styled from '@/theme'", 'styled(load)({ color: 1 })'],
     ["import { cached } from './cached'", 'cached(load)'],
     ["import 'react'", 'load.bind(null, 1)'],
   ] as const)

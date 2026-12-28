@@ -3,10 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { DebugSession } from 'vscode'
 
 import type { ConfiguredBrowserRun } from '../../configuredBrowserRun'
-import {
-  NEXT_PAGES_PAGE_EXPRESSION,
-  SERVER_RENDER_ROUTE_EXPRESSION,
-} from '../../constants'
+import { SERVER_RENDER_ROUTE_EXPRESSION } from '../../constants'
 import { isNextPagesRendererUrl } from '../../utils/isNextPagesRendererUrl'
 import type { PagesPausedEvent } from '../../utils/parsePagesPausedEvent'
 
@@ -179,7 +176,7 @@ export interface ServerParticipantParts {
  * @returns The session and channel the harness wires into the run, the breakpoint hooks, and the test API in `api`.
  * @example
  * const participant = createServerParticipant(parts)
- * participant.api.hit({ route: '/dashboard' }) // CDP pause, then DAP stopped, for the latest armed breakpoint
+ * participant.api.hit({ route: '/reception' }) // CDP pause, then DAP stopped, for the latest armed breakpoint
  */
 export function createServerParticipant(parts: ServerParticipantParts) {
   const listeners = new Map<string, (event: unknown) => void>()
@@ -562,7 +559,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       }
       if (
         method === 'Debugger.evaluateOnCallFrame' &&
-        parameters?.expression === NEXT_PAGES_PAGE_EXPRESSION &&
+        parameters?.expression === 'pathname' &&
         parameters.callFrameId !== undefined &&
         pagesPathnames.has(parameters.callFrameId)
       ) {
@@ -879,7 +876,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
           },
         },
       })
-    const request = hit.apiRequest ?? { method: 'GET', url: '/api/data' }
+    const request = hit.apiRequest ?? { method: 'GET', url: '/api/items' }
     const shape = request.shape ?? 'plain'
     const dataProperty = (name: string, type: string, value: unknown) => ({
       name,
@@ -1216,7 +1213,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
     /**
      * Sends one hit of the armed breakpoint: the CDP pause and the DAP `stopped`, in the order given (default CDP first, as the spike's logs mostly show).
      * @returns The number of the hit, which `continues` and `routeReads` name.
-     * @example harness.server.hit({ scriptId: '5036', route: '/dashboard/invoices' })
+     * @example harness.server.hit({ scriptId: '5036', route: '/reception/bookings' })
      */
     hit(hit: ServerHit = {}, order: ServerHitOrder = 'cdp-first'): number {
       // The adapter's `stopped` names the breakpoint it hit, also when it arrives before the inspector's pause.
@@ -1234,9 +1231,9 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       return number
     },
     /**
-     * Sends this hit right after the adapter answers the registration of a later declared stop, once an earlier one is registered: a render already under way reaches the first stop while the run still arms the others, before the entry navigation (Cycle 0136 native check: the warmed dashboard page re-rendered while three entry-render stops were armed). The preparation window's provisional answers come before any declared stop is registered and do not send it.
+     * Sends this hit right after the adapter answers the registration of a later declared stop, once an earlier one is registered: a render already under way reaches the first stop while the run still arms the others, before the entry navigation (Cycle 0136 native check: the warmed reception page re-rendered while three entry-render stops were armed). The preparation window's provisional answers come before any declared stop is registered and do not send it.
      * @param hit - The hit to send, as for {@link hit} in its default order (the CDP pause, then the DAP `stopped`).
-     * @example harness.server!.hitWhileStopsArm({ route: '/dashboard' })
+     * @example harness.server!.hitWhileStopsArm({ route: '/reception' })
      */
     hitWhileStopsArm(hit: ServerHit = {}): void {
       hitWhileArming = hit

@@ -157,7 +157,7 @@ export type DebugFrameId = Named<number, 'DebugFrameId'>
  * A line of a text, counted from 1, as an editor shows it, a chat cites it and Codebook saves it.
  * Made from a {@link ZeroBasedLine} with `+ 1`, or by a debugger or a parser that counts from 1.
  * A debugger writes 0 where it knows no line, as for a frame without a source.
- * @example 138 // `Pipeline.php:138`
+ * @example 12 // `Cart.php:12`
  */
 export type OneBasedLine = Named<number, 'OneBasedLine'>
 

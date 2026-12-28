@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test'
 
 import { StudyError } from '../errors'
 import { readNextRouteManifests } from '../utils/readNextRouteManifests'
+import { rootNextPackage, withNextSettings } from '../utils/resolveNextPackage'
 import {
   resolveNextPagesEntry,
   type NextPagesEntryFacts,
@@ -46,32 +47,6 @@ async function refusalOf(facts: NextPagesEntryFacts): Promise<StudyError> {
   return failure
 }
 
-// Value: protects=a basePath or i18n setting is refused first, all settings named with the Next version, even when the entry also redirected; fails_when=the redirect wins or a setting is left out; why_new=Cycle 0065 refusal precedence; seam=none; no_claim=reading the settings (readNextRouteManifests tests)
-test('a project with basePath and i18n is refused for its settings before its redirect', async (context) => {
-  // Arrange
-  const workspace = await projectWith(context, ['src/pages/index.tsx'])
-  // Act
-  const refusal = await refusalOf({
-    workspace,
-    entryPath: '/',
-    entry: { status: 307, location: { sameOrigin: true, path: '/docs' } },
-    manifests: {
-      settings: { basePath: '/docs', i18n: true },
-      kind: 'unresolved',
-      manifests: { pages: true, app: false },
-    },
-    nextVersion: '16.4.3',
-    outputTail: () => '',
-    compileFailureSentences: async () => [],
-  })
-  // Assert
-  assert.equal(refusal.code, 'NEXT_UNSUPPORTED_SETTING')
-  assert.equal(
-    refusal.message,
-    "This Next 16.4.3 project sets basePath (/docs) and i18n routing in .next/dev/routes-manifest.json. Codebook's browser run does not support basePath or i18n routing, so it stopped before opening the browser; choose another page or project, or a local branch without the setting.",
-  )
-})
-
 // Value: protects=a same-origin redirect of the entry page is refused naming both paths, the target's values redacted; fails_when=a token reaches the message or the code differs; why_new=Cycle 0065 NEXT_ENTRY_REDIRECTED; seam=none; no_claim=none
 test('an entry page that redirects on the same origin is refused naming both paths with values redacted', async (context) => {
   // Arrange
@@ -79,13 +54,12 @@ test('an entry page that redirects on the same origin is refused naming both pat
   // Act
   const refusal = await refusalOf({
     workspace,
-    entryPath: '/dashboard',
+    entryPath: '/reception',
     entry: {
       status: 307,
       location: { sameOrigin: true, path: '/login?token=<redacted>' },
     },
     manifests: {
-      settings: {},
       kind: 'unresolved',
       manifests: { pages: true, app: false },
     },
@@ -96,7 +70,7 @@ test('an entry page that redirects on the same origin is refused naming both pat
   assert.equal(refusal.code, 'NEXT_ENTRY_REDIRECTED')
   assert.equal(
     refusal.message,
-    'The entry path /dashboard answered HTTP 307 and redirects to /login?token=<redacted> on the same origin. Codebook observes only the page the entry path itself renders, so it stopped before opening the browser.',
+    'The entry path /reception answered HTTP 307 and redirects to /login?token=<redacted> on the same origin. Codebook observes only the page the entry path itself renders, so it stopped before opening the browser.',
   )
 })
 
@@ -110,7 +84,6 @@ test('an entry page whose Pages manifest never appeared quotes the masked server
     entryPath: '/',
     entry: { status: 500 },
     manifests: {
-      settings: {},
       kind: 'unresolved',
       manifests: { pages: false, app: true },
     },
@@ -125,8 +98,7 @@ test('an entry page whose Pages manifest never appeared quotes the masked server
   )
 })
 
-// Value: protects=a project whose server wrote no .next/dev manifest is told that a custom distDir is not supported; fails_when=the distDir sentence is missing; why_new=Cycle 0065 NEXT_ROUTE_NOT_COMPILED (custom distDir); seam=none; no_claim=none
-test('an entry page with no route manifest at all is refused saying a custom distDir is not supported', async (context) => {
+test('an entry page whose server wrote no route manifest is refused naming the build folder of the app', async (context) => {
   // Arrange
   const workspace = await projectWith(context, ['pages/index.tsx'])
   // Act
@@ -134,8 +106,11 @@ test('an entry page with no route manifest at all is refused saying a custom dis
     workspace,
     entryPath: '/',
     entry: { status: 200 },
+    nextPackage: withNextSettings(rootNextPackage(workspace), {
+      buildFolder: 'build/web',
+      pageExtensions: ['tsx'],
+    }),
     manifests: {
-      settings: {},
       kind: 'unresolved',
       manifests: { pages: false, app: false },
     },
@@ -146,7 +121,7 @@ test('an entry page with no route manifest at all is refused saying a custom dis
   assert.equal(refusal.code, 'NEXT_ROUTE_NOT_COMPILED')
   assert.equal(
     refusal.message,
-    'Codebook found no route manifest in .next/dev after the server answered / (HTTP 200). Codebook reads the default .next/dev output; a custom distDir is not supported. The development server printed nothing.',
+    'Codebook found no route manifest in build/web within 10 s after the server answered / (HTTP 200), so the page was not compiled there. The development server printed nothing.',
   )
 })
 
@@ -163,7 +138,6 @@ test('an entry path both route manifests list is refused as stale when the App p
     entryPath: '/',
     entry: { status: 200 },
     manifests: {
-      settings: {},
       kind: 'conflict',
       appKey: '/page',
       pagesRoute: '/',
@@ -193,7 +167,6 @@ test('an entry path both route manifests list with both sources present asks to 
     entryPath: '/',
     entry: { status: 200 },
     manifests: {
-      settings: {},
       kind: 'conflict',
       appKey: '/page',
       pagesRoute: '/',
@@ -209,20 +182,22 @@ test('an entry path both route manifests list with both sources present asks to 
   )
 })
 
-// Value: protects=an equally specific pair whose App source has another extension (a custom pageExtensions) is not called stale, since that source exists; fails_when=the page.mdx source reads as gone and the refusal says stale; why_new=Cycle 0066 task 20 (gone told apart from another extension); seam=none; no_claim=none
-test('an entry path both route manifests list with an App source of another extension is not called stale', async (context) => {
+test("an entry path both route manifests list is not called stale when its sources have an extension of the project's pageExtensions", async (context) => {
   // Arrange
   const workspace = await projectWith(context, [
     'app/about/page.mdx',
-    'pages/about.tsx',
+    'pages/about.mdx',
   ])
   // Act
   const refusal = await refusalOf({
     workspace,
     entryPath: '/about',
     entry: { status: 200 },
+    nextPackage: withNextSettings(rootNextPackage(workspace), {
+      buildFolder: '.next/dev',
+      pageExtensions: ['tsx', 'mdx'],
+    }),
     manifests: {
-      settings: {},
       kind: 'conflict',
       appKey: '/about/page',
       pagesRoute: '/about',
@@ -236,113 +211,6 @@ test('an entry path both route manifests list with an App source of another exte
   assert.equal(
     refusal.message,
     'Both route manifests in .next/dev list the entry path /about: the App Router as /about/page and the Pages Router as /about. Both sources exist; remove or rename one of the two pages, since Next serves only one of them.',
-  )
-})
-
-// Value: protects=an equally specific pair whose Pages source has another extension (a custom pageExtensions) is not called stale, since that source exists; fails_when=the about.mdx source reads as gone and the refusal says stale; why_new=Cycle 0066 task 21 (gone told apart from another extension); seam=none; no_claim=none
-test('an entry path both route manifests list with a Pages source of another extension is not called stale', async (context) => {
-  // Arrange
-  const workspace = await projectWith(context, [
-    'app/about/page.tsx',
-    'pages/about.mdx',
-  ])
-  // Act
-  const refusal = await refusalOf({
-    workspace,
-    entryPath: '/about',
-    entry: { status: 200 },
-    manifests: {
-      settings: {},
-      kind: 'conflict',
-      appKey: '/about/page',
-      pagesRoute: '/about',
-      pagesCompiledPath: 'pages/about.js',
-    },
-    outputTail: () => '',
-    compileFailureSentences: async () => [],
-  })
-  // Assert
-  assert.equal(refusal.code, 'NEXT_ROUTE_CONFLICT')
-  assert.equal(
-    refusal.message,
-    'Both route manifests in .next/dev list the entry path /about: the App Router as /about/page and the Pages Router as /about. Both sources exist; remove or rename one of the two pages, since Next serves only one of them.',
-  )
-})
-
-// Value: protects=a more specific App route whose only source has another extension (app/about/page.mdx beside a Pages catch-all) is refused for its custom pageExtensions, from the manifests through the refusal; fails_when=the listing is called stale (NEXT_ROUTE_CONFLICT) or the run takes the App page; why_new=Cycle 0066 task 20 (Cycle 0065 fix-check 1); seam=a scripted manifest reader on a real workspace; no_claim=a real mixed project's dev server with pageExtensions
-test('a more specific App page whose source has a custom pageExtensions extension is refused for that extension, not called stale', async (context) => {
-  // Arrange
-  const workspace = await projectWith(context, [
-    'app/about/page.mdx',
-    'pages/[...slug].tsx',
-  ])
-  const manifestTexts: Readonly<Record<string, string>> = {
-    '.next/dev/routes-manifest.json': '{"basePath":""}',
-    '.next/dev/server/app-paths-manifest.json':
-      '{"/about/page":"app/about/page.js"}',
-    '.next/dev/server/pages-manifest.json':
-      '{"/[...slug]":"pages/[...slug].js"}',
-  }
-  const manifests = await readNextRouteManifests({
-    workspace,
-    entryPath: '/about',
-    now: () => 0,
-    sleep: async () => {},
-    readText: async (path) => manifestTexts[path],
-  })
-  if (manifests.kind === 'app') assert.fail('the App route was taken')
-  // Act
-  const refusal = await refusalOf({
-    workspace,
-    entryPath: '/about',
-    entry: { status: 200 },
-    manifests,
-    outputTail: () => '',
-    compileFailureSentences: async () => [],
-  })
-  // Assert
-  assert.equal(refusal.code, 'NEXT_ROUTE_NOT_FOUND')
-  assert.equal(
-    refusal.message,
-    'The App route manifest lists /about/page for the entry path /about, but no source file was found under app with .tsx, .ts, .jsx, .js; a custom pageExtensions is not read.',
-  )
-})
-
-// Value: protects=a more specific Pages route whose only source has another extension (pages/about.mdx beside an App dynamic route) is refused for its custom pageExtensions, from the manifests through the refusal; fails_when=the listing is called stale (NEXT_ROUTE_CONFLICT); why_new=Cycle 0066 task 21 (Cycle 0065 fix-check 1); seam=a scripted manifest reader on a real workspace; no_claim=a real mixed project's dev server with pageExtensions
-test('a more specific Pages page whose source has a custom pageExtensions extension is refused for that extension, not called stale', async (context) => {
-  // Arrange
-  const workspace = await projectWith(context, [
-    'app/[slug]/page.tsx',
-    'pages/about.mdx',
-  ])
-  const manifestTexts: Readonly<Record<string, string>> = {
-    '.next/dev/routes-manifest.json': '{"basePath":""}',
-    '.next/dev/server/app-paths-manifest.json':
-      '{"/[slug]/page":"app/[slug]/page.js"}',
-    '.next/dev/server/pages-manifest.json': '{"/about":"pages/about.js"}',
-  }
-  const manifests = await readNextRouteManifests({
-    workspace,
-    entryPath: '/about',
-    now: () => 0,
-    sleep: async () => {},
-    readText: async (path) => manifestTexts[path],
-  })
-  if (manifests.kind === 'app') assert.fail('the App route was taken')
-  // Act
-  const refusal = await refusalOf({
-    workspace,
-    entryPath: '/about',
-    entry: { status: 200 },
-    manifests,
-    outputTail: () => '',
-    compileFailureSentences: async () => [],
-  })
-  // Assert
-  assert.equal(refusal.code, 'NEXT_ROUTE_NOT_FOUND')
-  assert.equal(
-    refusal.message,
-    'The Pages route manifest lists pages/about.js for the entry path /about, but no source file was found under pages with .tsx, .ts, .jsx, .js; a custom pageExtensions is not read.',
   )
 })
 
@@ -359,7 +227,6 @@ test('an entry path both route manifests list is refused as stale when only a st
     entryPath: '/',
     entry: { status: 200 },
     manifests: {
-      settings: {},
       kind: 'conflict',
       appKey: '/page',
       pagesRoute: '/',
@@ -384,7 +251,6 @@ test('a more specific App page whose source is gone is refused as stale when onl
     'pages/[...slug].tsx',
   ])
   const manifestTexts: Readonly<Record<string, string>> = {
-    '.next/dev/routes-manifest.json': '{"basePath":""}',
     '.next/dev/server/app-paths-manifest.json':
       '{"/about/page":"app/about/page.js"}',
     '.next/dev/server/pages-manifest.json':
@@ -425,7 +291,6 @@ test('an entry path no manifest lists is refused naming the manifests searched, 
     entryPath: '/missing',
     entry: { status: 404 },
     manifests: {
-      settings: {},
       kind: 'unresolved',
       manifests: { pages: true, app: true },
     },
@@ -440,8 +305,7 @@ test('an entry path no manifest lists is refused naming the manifests searched, 
   )
 })
 
-// Value: protects=a listed route whose source file is missing names the compiled page, the folder and the extensions and says a custom pageExtensions is not read; fails_when=the sentence differs; why_new=Cycle 0065 NEXT_ROUTE_NOT_FOUND (manifest key without source); seam=none; no_claim=none
-test('a listed Pages route without a source file is refused saying a custom pageExtensions is not read', async (context) => {
+test('a listed Pages route without a source file is refused naming the folder and the extensions that were read', async (context) => {
   // Arrange
   const workspace = await projectWith(context, ['src/pages/index.mdx'])
   // Act
@@ -450,7 +314,6 @@ test('a listed Pages route without a source file is refused saying a custom page
     entryPath: '/',
     entry: { status: 200 },
     manifests: {
-      settings: {},
       kind: 'pages',
       route: '/',
       compiledPath: 'pages/index.js',
@@ -462,7 +325,7 @@ test('a listed Pages route without a source file is refused saying a custom page
   assert.equal(refusal.code, 'NEXT_ROUTE_NOT_FOUND')
   assert.equal(
     refusal.message,
-    'The Pages route manifest lists pages/index.js for the entry path /, but no source file was found under src/pages with .tsx, .ts, .jsx, .js; a custom pageExtensions is not read.',
+    "The Pages route manifest in .next/dev lists pages/index.js for the entry path /, but no source file was found under src/pages with .tsx, .ts, .jsx, .js: the listing is stale, or the page has an extension that is not in the project's pageExtensions. Set entryPath to a page whose source is there.",
   )
 })
 
@@ -476,7 +339,6 @@ test('an entry path that resolves to an API route is refused as no page', async 
     entryPath: '/api/hello',
     entry: { status: 200 },
     manifests: {
-      settings: {},
       kind: 'pages',
       route: '/api/hello',
       compiledPath: 'pages/api/hello.js',
@@ -502,7 +364,6 @@ test('a resolved Pages route continues with its compiled page, its source and it
     entryPath: '/posts/',
     entry: { status: 200 },
     manifests: {
-      settings: {},
       kind: 'pages',
       route: '/posts',
       compiledPath: 'pages/posts.js',
@@ -529,7 +390,6 @@ test('a listed Pages route whose page answers 404 is refused as not found naming
     entryPath: '/posts/9',
     entry: { status: 404 },
     manifests: {
-      settings: {},
       kind: 'pages',
       route: '/posts/[id]',
       compiledPath: 'pages/posts/[id].js',
@@ -555,7 +415,6 @@ test('a listed Pages route whose page answers 403 is refused as not found naming
     entryPath: '/account?tab=billing',
     entry: { status: 403 },
     manifests: {
-      settings: {},
       kind: 'pages',
       route: '/account',
       compiledPath: 'pages/account.js',
@@ -581,7 +440,6 @@ test('a listed Pages route whose page answers 500 is refused quoting the masked 
     entryPath: '/',
     entry: { status: 500 },
     manifests: {
-      settings: {},
       kind: 'pages',
       route: '/',
       compiledPath: 'pages/index.js',
@@ -608,7 +466,6 @@ test('a listed Pages route without a source file is refused for the missing sour
     entryPath: '/',
     entry: { status: 404 },
     manifests: {
-      settings: {},
       kind: 'pages',
       route: '/',
       compiledPath: 'pages/index.js',
@@ -620,6 +477,6 @@ test('a listed Pages route without a source file is refused for the missing sour
   assert.equal(refusal.code, 'NEXT_ROUTE_NOT_FOUND')
   assert.equal(
     refusal.message,
-    'The Pages route manifest lists pages/index.js for the entry path /, but no source file was found under src/pages with .tsx, .ts, .jsx, .js; a custom pageExtensions is not read.',
+    "The Pages route manifest in .next/dev lists pages/index.js for the entry path /, but no source file was found under src/pages with .tsx, .ts, .jsx, .js: the listing is stale, or the page has an extension that is not in the project's pageExtensions. Set entryPath to a page whose source is there.",
   )
 })

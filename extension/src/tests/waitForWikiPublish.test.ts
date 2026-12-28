@@ -31,7 +31,7 @@ test('a Wiki update ends as published when the publish token changes and the new
     readPublished: async () => 'a1b2c3d4e5f6+0f9e8d7c',
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     ...clock,
   })
@@ -57,7 +57,7 @@ test('a publish that keeps the same displayed identity is still seen, because th
     readPublished: async () => 'no-revision+0e819f59',
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     ...clock,
   })
@@ -83,7 +83,7 @@ test('a changed manifest that cannot be read yet keeps the watch going until it 
     readPublished: async () => manifests.shift(),
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     ...clock,
   })
@@ -97,7 +97,7 @@ test('a changed manifest that cannot be read yet keeps the watch going until it 
   assert.equal(clock.now(), 4_000)
 })
 
-test('a Wiki update with no publish ends as timed out at the bound, not before', async () => {
+test('a Wiki update that writes nothing ends as timed out at the limit of the silence, not before', async () => {
   // Arrange
   const clock = manualClock()
   let looks = 0
@@ -112,15 +112,37 @@ test('a Wiki update with no publish ends as timed out at the bound, not before',
     readPublished: async () => 'a1b2c3d4e5f6+0f9e8d7c',
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 10_000,
+    silenceMs: 10_000,
     pollMs: 2_000,
     ...clock,
   })
 
   // Assert
-  assert.deepEqual(result, { outcome: 'timed-out' })
+  assert.deepEqual(result, { outcome: 'timed-out', wasSilent: true })
   assert.equal(clock.now(), 10_000)
   assert.equal(looks, 6)
+})
+
+test('a Wiki update that goes on writing files is watched for longer than the limit of a silence', async () => {
+  // Arrange: the chat writes its last file 25 seconds after the start.
+  const clock = manualClock()
+
+  // Act
+  const result = await waitForWikiPublish({
+    startToken: 'old@1',
+    readToken: async () => 'old@1',
+    readPublished: async () => undefined,
+    signal: new AbortController().signal,
+    unreadableGraceMs: 10_000,
+    silenceMs: 10_000,
+    readLastWriteMs: async () => Math.min(clock.now(), 25_000),
+    pollMs: 1_000,
+    ...clock,
+  })
+
+  // Assert
+  assert.deepEqual(result, { outcome: 'timed-out', wasSilent: true })
+  assert.equal(clock.now(), 35_000)
 })
 
 test('cancelling the watch ends it as cancelled without another look at the manifest', async () => {
@@ -139,7 +161,7 @@ test('cancelling the watch ends it as cancelled without another look at the mani
     readPublished: async () => 'a1b2c3d4e5f6+0f9e8d7c',
     signal: controller.signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
   })
 
@@ -159,7 +181,7 @@ test('a manifest that was unreadable when the update began counts any readable o
     readPublished: async () => 'no-revision+0e819f59',
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     ...clock,
   })
@@ -189,7 +211,7 @@ test(
       readPublished: async () => 'a1b2c3d4e5f6+0f9e8d7c',
       signal: controller.signal,
       unreadableGraceMs: 10_000,
-      timeoutMs: 900_000,
+      silenceMs: 900_000,
       pollMs: 600_000,
     })
 
@@ -210,7 +232,7 @@ test('a learner file that blocks the publisher ends the watch as blocked with it
     findBlockingFiles: async () => ['pages/overview.html'],
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     ...clock,
   })
@@ -237,7 +259,7 @@ test('a publish that lands while the conflict probe runs ends the watch as publi
     findBlockingFiles: async () => ['pages/new.html'],
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     ...clock,
   })
@@ -270,7 +292,7 @@ test('a conflict probe that fails because a folder vanished does not end the wat
     },
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     ...clock,
   })
@@ -308,13 +330,13 @@ test('ten looks at a Wiki folder nobody wrote to read the manifest once and walk
     },
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 18_000,
+    silenceMs: 18_000,
     pollMs: 2_000,
     ...clock,
   })
 
   // Assert
-  assert.deepEqual(result, { outcome: 'timed-out' })
+  assert.deepEqual(result, { outcome: 'timed-out', wasSilent: true })
   assert.deepEqual(counts, { stamps: 10, manifestReads: 1, folderWalks: 1 })
 })
 
@@ -336,7 +358,7 @@ test('the watch looks again as soon as something was written, and sees the publi
     readPublished: async () => 'a1b2c3d4e5f6+0f9e8d7c',
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     ...clock,
   })
@@ -364,7 +386,7 @@ test('a new manifest that is not readable yet is looked at again although nothin
     readPublished: async () => manifests.shift(),
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     ...clock,
   })
@@ -395,7 +417,7 @@ test(
         readPublished: async () => 'a1b2c3d4e5f6+0f9e8d7c',
         signal: controller.signal,
         unreadableGraceMs: 10_000,
-        timeoutMs: 900_000,
+        silenceMs: 900_000,
         pollMs: 600_000,
       }),
       new Promise((resolveWait) =>
@@ -424,7 +446,7 @@ test('a cancel that arrives while the new manifest is being read ends the watch 
     },
     signal: controller.signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     ...clock,
   })
@@ -433,7 +455,7 @@ test('a cancel that arrives while the new manifest is being read ends the watch 
   assert.deepEqual(result, { outcome: 'cancelled' })
 })
 
-test('a new manifest that stays unreadable ends the watch after its grace, not at the 15 minute bound', async () => {
+test('a new manifest that stays unreadable ends the watch after its grace, not when the silence is long enough', async () => {
   // Arrange
   const clock = manualClock()
   let reads = 0
@@ -448,7 +470,7 @@ test('a new manifest that stays unreadable ends the watch after its grace, not a
     },
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     ...clock,
   })
@@ -460,8 +482,8 @@ test('a new manifest that stays unreadable ends the watch after its grace, not a
   assert.equal(clock.now(), 10_000)
 })
 
-// Value: protects=the learner whose chat took up the update and then finished its reply without publishing; fails_when=the watch waits out its 15 minutes although the chat has said its last word; why_new=Cycle 0046 row 196; seam=the watch's sleep, during which the test ends the reply
-test('a reply that ends while the watch waits ends the watch as reply-ended after one more look, 4 seconds into a 15 minute bound', async () => {
+// Value: protects=the learner whose chat took up the update and then finished its reply without publishing; fails_when=the watch waits out its 20 minutes although the chat has said its last word; seam=the watch's sleep, during which the test ends the reply
+test('a reply that ends while the watch waits ends the watch as reply-ended after one more look, long before the silence is long enough', async () => {
   // Arrange: the chat's reply ends during the second sleep of the watch.
   const replyEnded = new AbortController()
   let nowMs = 0
@@ -479,7 +501,7 @@ test('a reply that ends while the watch waits ends the watch as reply-ended afte
     replyEnded: replyEnded.signal,
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     now: () => nowMs,
     sleep: async (delayMs) => {
@@ -512,7 +534,7 @@ test('a publish that lands in the same moment as the reply’s end is found by t
     replyEnded: replyEnded.signal,
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     sleep: async () => {
       token = 'new@2'
@@ -547,7 +569,7 @@ test('the sleep between two looks ends at the reply’s end, and a manifest that
     replyEnded: replyEnded.signal,
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     now: () => 0,
     sleep: async (_delayMs, signal) => {
@@ -578,7 +600,7 @@ test('while the reply is open the sleep between two looks is given a signal that
     replyEnded: replyEnded.signal,
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     sleep: async (_delayMs, signal) => {
       replyEnded.abort()
@@ -610,7 +632,7 @@ test('after the reply’s end a probe for blocking files that fails once is take
     replyEnded: replyEnded.signal,
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     now: () => 0,
     sleep: async () => {},
@@ -639,7 +661,7 @@ test('after the reply’s end a publish token that cannot be read once is read a
     replyEnded: replyEnded.signal,
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     now: () => 0,
     sleep: async () => {},
@@ -669,7 +691,7 @@ test('a watch that started without a readable publish token still ends at the re
     replyEnded: replyEnded.signal,
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 10_000,
+    silenceMs: 10_000,
     pollMs: 2_000,
     now: () => nowMs,
     sleep: async (delayMs) => {
@@ -700,7 +722,7 @@ test('after the reply’s end a probe that fails at every look ends the watch at
     replyEnded: replyEnded.signal,
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 10_000,
+    silenceMs: 10_000,
     pollMs: 2_000,
     now: () => nowMs,
     sleep: async (delayMs) => {
@@ -709,12 +731,12 @@ test('after the reply’s end a probe that fails at every look ends the watch at
   })
 
   // Assert
-  assert.deepEqual(result, { outcome: 'timed-out' })
+  assert.deepEqual(result, { outcome: 'timed-out', wasSilent: true })
   assert.equal(nowMs, 10_000)
 })
 
 // Value: protects=the learner whose publisher failed between its two renames and left no Wiki folder, after the chat's reply ended; fails_when=a publish token that stays unreadable after the reply's end keeps the watch going to its 15 minute bound, so the page says "Updating LLM Wiki…" for 15 minutes before the run names the missing Wiki; why_new=Cycle 0047 row 30 (P3RT8); seam=the watch's clock, which its sleeps move; no_claim=the sentence the run's end words for the missing Wiki (classifyWikiUpdateEnd)
-test('after the reply’s end a publish token that stays unreadable ends the watch as reply-ended once its grace passed, not at the 15 minute bound', async () => {
+test('after the reply’s end a publish token that stays unreadable ends the watch as reply-ended once its grace passed, not when the silence is long enough', async () => {
   // Arrange: the reply has ended, and the Wiki folder is gone, so no look can read the publish token.
   const replyEnded = new AbortController()
   replyEnded.abort()
@@ -732,7 +754,7 @@ test('after the reply’s end a publish token that stays unreadable ends the wat
     replyEnded: replyEnded.signal,
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     now: () => nowMs,
     sleep: async (delayMs) => {
@@ -760,7 +782,7 @@ test('while the reply is open a publish token that stays unreadable past its gra
     replyEnded: new AbortController().signal,
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     now: () => nowMs,
     sleep: async (delayMs) => {
@@ -791,7 +813,7 @@ test('while the reply is open a publish token that becomes readable after its gr
     replyEnded: new AbortController().signal,
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     now: () => nowMs,
     sleep: async (delayMs) => {
@@ -826,7 +848,7 @@ test('a publish token that cannot be read again after one look read it gets a ne
     replyEnded: replyEnded.signal,
     signal: new AbortController().signal,
     unreadableGraceMs: 10_000,
-    timeoutMs: 900_000,
+    silenceMs: 900_000,
     pollMs: 2_000,
     now: () => nowMs,
     sleep: async (delayMs) => {

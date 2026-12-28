@@ -29,7 +29,7 @@ import {
   NODE_SERVER_RESPONSE_BODY_LIMIT_CHARS,
   NODE_SERVER_SHOWN_VALUE_LIMIT_CHARS,
   NODE_SERVER_TOKEN_FIELD_LIMIT_CHARS,
-  BASH_SCRIPT_SOURCE_LIMIT_BYTES,
+  REPOSITORY_SOURCE_LIMIT_BYTES,
   NODE_SERVER_STOP_UNAVAILABLE_LIMIT,
   REPOSITORY_PATH_LIMIT_CHARS,
 } from './constants'
@@ -160,8 +160,8 @@ export const nodeRunSourceEntrySchema = z
     ...base,
     path: repositoryPath,
     hash: repositoryHashSchema,
-    // The bound of a Bash or PHP file; {@link appendStopEvidence} holds each text to the bound of its own language.
-    text: z.string().max(BASH_SCRIPT_SOURCE_LIMIT_BYTES).optional(),
+    // The bound of a source in every language; {@link appendStopEvidence} writes a longer text as unavailable, `too large`.
+    text: z.string().max(REPOSITORY_SOURCE_LIMIT_BYTES).optional(),
     sourceUnavailable: z.enum(['too large', 'not captured']).optional(),
   })
   .refine(
@@ -238,7 +238,7 @@ export const nodeRunOutputTruncatedEntrySchema = z.strictObject({
 
 /**
  * The entry that records the sign-in exchange of a run that declared `signIn`: the path, the HTTP status (or null when none arrived), whether it signed in, the failure code and the duration. It carries no body, no header and no value, so no cookie or secret can reach the file.
- * @example nodeServerSignInEntrySchema.parse({ type: 'sign-in', sequence: 1, elapsedMs: 5, path: '/api/auth/sign-in/email', status: 200, outcome: 'signed-in', durationMs: 4 })
+ * @example nodeServerSignInEntrySchema.parse({ type: 'sign-in', sequence: 1, elapsedMs: 5, path: '/login', status: 200, outcome: 'signed-in', durationMs: 4 })
  */
 const nodeServerSignInEntrySchema = z
   .strictObject({

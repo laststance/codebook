@@ -43,8 +43,8 @@ function sampleConfiguration(
       nodeId: 'run-cli',
       anchorIndex: 0,
     },
-    package: 'fallow-cli',
-    bin: 'fallow',
+    package: 'pantry-cli',
+    bin: 'pantry',
     args: ['list', '--token', 'secret-token-value-99', 'raw-positional-arg'],
     cwd: 'crates/cli',
     source: { path: 'src/main.rs', hash: SOURCE_HASH, line: 3, column: 5 },
@@ -79,7 +79,7 @@ test('rust-bin history header omits raw positional CLI arguments on disk and per
       instanceId,
       runId,
       createdAtMs: Date.UTC(2026, 11, 16, 2, 0, 0),
-      question: 'Explain fallow list CLI path',
+      question: 'Explain pantry list CLI path',
       configuration: config,
       configurationHash,
     },
@@ -90,8 +90,8 @@ test('rust-bin history header omits raw positional CLI arguments on disk and per
   assert.ok('recorder' in begun)
   const studyId = `${instanceId}_${runId}`
   begun.recorder.sink.target(0, {
-    packageName: 'fallow-cli',
-    binName: 'fallow',
+    packageName: 'pantry-cli',
+    binName: 'pantry',
     cwd: 'crates/cli',
     toolchain: {
       cargoVersion: 'cargo 1.100.0 (abc 2026-11-05)',
@@ -107,7 +107,7 @@ test('rust-bin history header omits raw positional CLI arguments on disk and per
     {
       stopIndex: 0,
       source: { path: 'src/main.rs', hash: SOURCE_HASH, line: 3, column: 5 },
-      frame: { name: 'fallow_cli::list::run_list', line: 3, column: 5 },
+      frame: { name: 'pantry_cli::list::run_list', line: 3, column: 5 },
       facts: [{ path: 'count', mode: 'value', display: '21', type: 'usize' }],
       unavailableFacts: [],
       capturedAtMs: 10,
@@ -116,7 +116,7 @@ test('rust-bin history header omits raw positional CLI arguments on disk and per
       version: 1,
       frames: [
         {
-          name: 'fallow_cli::list::run_list',
+          name: 'pantry_cli::list::run_list',
           line: 3,
           column: 5,
           source: {
@@ -138,7 +138,7 @@ test('rust-bin history header omits raw positional CLI arguments on disk and per
     {
       stopIndex: 1,
       source: { path: 'src/main.rs', hash: SOURCE_HASH, line: 8, column: 5 },
-      frame: { name: 'fallow::main', line: 8, column: 5 },
+      frame: { name: 'pantry::main', line: 8, column: 5 },
       facts: [{ path: 'total', mode: 'value', display: '42', type: 'usize' }],
       unavailableFacts: [],
       capturedAtMs: 15,
@@ -147,7 +147,7 @@ test('rust-bin history header omits raw positional CLI arguments on disk and per
       version: 1,
       frames: [
         {
-          name: 'fallow::main',
+          name: 'pantry::main',
           line: 8,
           column: 5,
           source: {
@@ -200,8 +200,8 @@ test('rust-bin history header omits raw positional CLI arguments on disk and per
   assert.equal(summary?.captureComplete, true)
   assert.equal(summary?.argCount, 4)
   assert.equal(summary?.cwd, 'crates/cli')
-  assert.equal(summary?.packageName, 'fallow-cli')
-  assert.equal(summary?.binName, 'fallow')
+  assert.equal(summary?.packageName, 'pantry-cli')
+  assert.equal(summary?.binName, 'pantry')
   assert.equal(summary?.endKind, 'exited')
   assert.equal(summary?.exitCode, 2)
   assert.equal(summary?.reachedStopCount, 2)
@@ -352,10 +352,10 @@ test('describeRunEnd and describeRustBinReplayRow use Rust binary wording distin
       profile: 'rust-bin',
       status: 'complete',
       verification: 'verified',
-      question: 'Explain fallow list',
-      title: 'Fallow list command',
-      packageName: 'fallow-cli',
-      binName: 'fallow',
+      question: 'Explain pantry list',
+      title: 'Pantry list command',
+      packageName: 'pantry-cli',
+      binName: 'pantry',
       cwd: '.',
       argCount: 2,
       endKind: 'exited',
@@ -366,16 +366,16 @@ test('describeRunEnd and describeRustBinReplayRow use Rust binary wording distin
       captureComplete: true,
       captureMissing: [],
       captureMissingCount: 0,
-      learningCoverage: 'complete',
+      learningCoverage: 'saved',
       learningMissing: [],
       learningMissingCount: 0,
       materialRevision: 1,
     }),
-    'Fallow list command · Rust binary replay · fallow → exit code 0 · 2 of 2 stops · Saved',
+    'Pantry list command · Rust binary replay · pantry → exit code 0 · 2 of 2 stops · Saved',
   )
 })
 
-// protects=the replay of `nub run gret` shows the word the learner asked about, in the stop's value, the call stack and the output, and never the value of a secret flag; fails_when=either is read by the other's rule
+// protects=the replay of `pantry run plum` shows the word the learner asked about, in the stop's value, the call stack and the output, and never the value of a secret flag; fails_when=either is read by the other's rule
 test('rust-bin history keeps an ordinary argument readable and masks a secret one across chunked stdout/stderr and captured locals on disk and after reload', async (context) => {
   // Arrange
   const { repository, learningDirectory } = await openServerRepository(context)
@@ -383,7 +383,7 @@ test('rust-bin history keeps an ordinary argument readable and masks a secret on
   const runId = randomUUID()
   const studyId = `${instanceId}_${runId}`
   const configuration = sampleConfiguration({
-    args: ['list', '--format', 'json', '--token', 'demo-tok-val', 'gret'],
+    args: ['list', '--format', 'json', '--token', 'demo-tok-val', 'plum'],
   })
   const begun = await startRustBinHistory({
     repository,
@@ -392,7 +392,7 @@ test('rust-bin history keeps an ordinary argument readable and masks a secret on
       instanceId,
       runId,
       createdAtMs: 1_700_000_000_000,
-      question: 'Inspect lookup for gret with demo-tok-val',
+      question: 'Inspect lookup for plum with demo-tok-val',
       configuration,
       configurationHash: sha256('cfg-mask-opaque'),
     },
@@ -405,13 +405,13 @@ test('rust-bin history keeps an ordinary argument readable and masks a secret on
 
   // Act — send the secret split across two coalesced chunks on stdout and stderr, plus inside stop facts and locals snapshot
   recorder.sink.target(5, {
-    packageName: 'fallow-cli',
-    binName: 'fallow',
+    packageName: 'pantry-cli',
+    binName: 'pantry',
     cwd: 'crates/cli',
     toolchain: { cargoVersion: 'cargo 1.100.0' },
     prettyPrintersLoaded: true,
   })
-  recorder.sink.output(10, 'stdout', 'list json gret tok=demo-')
+  recorder.sink.output(10, 'stdout', 'list json plum tok=demo-')
   recorder.sink.output(12, 'stdout', 'tok-val\n')
   recorder.sink.output(14, 'stderr', 'warn demo-tok')
   recorder.sink.output(15, 'stderr', '-val\n')
@@ -426,7 +426,7 @@ test('rust-bin history keeps an ordinary argument readable and masks a secret on
         {
           path: 'customer_id',
           mode: 'value',
-          display: '"gret demo-tok-val"',
+          display: '"plum demo-tok-val"',
           type: 'String',
         },
       ],
@@ -437,7 +437,7 @@ test('rust-bin history keeps an ordinary argument readable and masks a secret on
       version: 1,
       frames: [
         {
-          name: 'lookup(gret)',
+          name: 'lookup(plum)',
           line: 3,
           column: 5,
           source: {
@@ -452,7 +452,7 @@ test('rust-bin history keeps an ordinary argument readable and masks a secret on
       variables: [
         {
           name: 'customer_id',
-          value: '"gret demo-tok-val"',
+          value: '"plum demo-tok-val"',
           type: 'String',
           children: [],
         },
@@ -478,15 +478,15 @@ test('rust-bin history keeps an ordinary argument readable and masks a secret on
   assert.equal(headerRaw.includes('"args"'), false)
   assert.equal(eventsRaw.includes('demo-tok-val'), false)
   assert.equal(serializedReopened.includes('demo-tok-val'), false)
-  assert.equal(eventsRaw.includes('list json gret tok=[masked]'), true)
+  assert.equal(eventsRaw.includes('list json plum tok=[masked]'), true)
   assert.equal(eventsRaw.includes('warn [masked]'), true)
   const reloadedStop = reopened.entries.find((entry) => entry.type === 'stop')
   assert.ok(reloadedStop && reloadedStop.type === 'stop')
   const customerLocal = reloadedStop.debuggerSnapshot.variables.find(
     (variable) => variable.name === 'customer_id',
   )
-  assert.equal(customerLocal?.value, '"gret [masked]"')
-  assert.equal(reloadedStop.debuggerSnapshot.frames[0]?.name, 'lookup(gret)')
+  assert.equal(customerLocal?.value, '"plum [masked]"')
+  assert.equal(reloadedStop.debuggerSnapshot.frames[0]?.name, 'lookup(plum)')
 })
 
 test('rust-bin journal rules reject out-of-range, overlapping, duplicate, or hit-contradicting end stop lists while allowing repeated hits and uncaptured runtime hits', () => {
@@ -653,8 +653,8 @@ test('publicRustBinConfigurationHash is independent of raw CLI args and 1-char C
   })
   assert.ok('recorder' in begun)
   begun.recorder.sink.target(1, {
-    packageName: 'fallow-cli',
-    binName: 'fallow',
+    packageName: 'pantry-cli',
+    binName: 'pantry',
     cwd: 'crates/cli',
     toolchain: { cargoVersion: 'cargo 1.100.0' },
     prettyPrintersLoaded: true,

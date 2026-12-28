@@ -1,5 +1,7 @@
 import { delimiter, dirname } from 'node:path'
 
+import type { LibraryPackageManagerName } from '../constants'
+
 import {
   boundedPackageManagerText,
   resolveRepositoryPackageManager,
@@ -8,14 +10,14 @@ import {
 /** What `codebook_status` says about the repository's package manager under the `node-script` prerequisites. */
 export type RepositoryPackageManagerStatus =
   | {
-      name: 'pnpm' | 'npm'
+      name: LibraryPackageManagerName
       found: true
-      /** The version the root `packageManager` field declares; `null` when a lockfile chose the manager. */
+      /** The version the root `packageManager` field declares; `null` without the field. */
       version: string | null
     }
   | {
       found: false
-      /** `missing`: pnpm or npm was decided but is not on `PATH`; `unsupported`: Yarn, Bun or a malformed field; `unknown`: both lockfiles or none and no field. */
+      /** `missing`: the manager is not on `PATH`; `unsupported`: the field is malformed or names a manager Codebook does not know; `unknown`: no field, and the files of two managers. */
       reason: 'missing' | 'unsupported' | 'unknown'
       /** The manager name that was not found, the declared `packageManager` text, or the lockfile names found. */
       packageManager: string

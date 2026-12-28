@@ -35,7 +35,7 @@ const BROWSER_ONLY_V7_PATH = join(
   'operations-study-v0.2.72.0/browser-only-v3.study.v7.json',
 )
 const ROOT_VITE_GOLDEN_DIRECTORY = join(FIXTURES, 'saved-bytes-0ae7c82c')
-const NESTED_VITE_FOLDER = 'examples/react/basic'
+const NESTED_VITE_FOLDER = 'examples/starter/basic'
 
 /**
  * Reseals the 0.2.72.0 browser-only study as a study of another adapter, format and package folder, the way a save of that shape is built (the configuration hash covers the new configuration).
@@ -43,7 +43,7 @@ const NESTED_VITE_FOLDER = 'examples/react/basic'
  * @param version - The format number to give the study.
  * @param packageRoot - The `packageRoot` value; `undefined` leaves the field out.
  * @returns The resealed study.
- * @example await resealedBrowserStudy('vite-dev', 10, 'examples/react/basic') // version 10
+ * @example await resealedBrowserStudy('vite-dev', 10, 'examples/starter/basic') // version 10
  */
 async function resealedBrowserStudy(
   adapter: 'vite-dev' | 'next-dev-webpack',
@@ -86,7 +86,7 @@ test('a format 10 study of a nested Vite app is saved as .study.v10.json and reo
   assert.equal(
     'packageRoot' in reopened.configuration &&
       reopened.configuration.packageRoot,
-    'examples/react/basic',
+    'examples/starter/basic',
   )
   assert.equal(evidenceFormatOfStudy(reopened), 7)
 })
@@ -184,12 +184,12 @@ test('the study writer saves a Vite run below the repository root as format 10 w
   assert.equal(study.version, 10)
   assert.equal(
     'packageRoot' in study.configuration && study.configuration.packageRoot,
-    'examples/react/basic',
+    'examples/starter/basic',
   )
   assert.equal(saved.fileName, '<run-specific>.study.v10.json')
 })
 
-// protects=a root Vite run is saved byte for byte as main 0ae7c82c (v0.2.77.0) saved it, run ids and times masked; fails_when=the writer changes a field, its order, the format or the file name of a root Vite study; no_claim=a real run (the controlled operations runtime stands in); the golden was recorded once on 0ae7c82c from this test's capture
+// protects=a root Vite run is saved byte for byte as main 0ae7c82c (v0.2.77.0) saved it, run ids and times masked; fails_when=the writer changes a field, its order, the format or the file name of a root Vite study; no_claim=a real run (the controlled operations runtime stands in); the golden was recorded once on 0ae7c82c from this test's capture; its sample words and the hashes over them were replaced since, its fields and their order were not
 test('a root Vite run is saved as the same format 7 file main 0ae7c82c saved', async (context) => {
   // Arrange
   const recorded = await readFile(

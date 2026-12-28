@@ -18,8 +18,8 @@ function plain<Value>(value: Value): Value {
 }
 const choose: RepositoryOperation = {
   kind: 'choose',
-  title: 'Customer',
-  selector: '#customer',
+  title: 'Attendee',
+  selector: '#attendee',
   value: 'c1',
 }
 const amount: RepositoryOperation = {
@@ -35,7 +35,7 @@ const pending: RepositoryOperation = {
 }
 const submit: RepositoryOperation = {
   kind: 'click',
-  title: 'Create Invoice',
+  title: 'Create Booking',
   selector: 'button[type=submit]',
 }
 /** A required value of the harness page at a stop, as the single-action tests declare it. */
@@ -46,9 +46,9 @@ const ENABLED_STOP = [
 const NUMBER_CONTROLS: Record<string, FakeControl> = {
   '#amount': { tagName: 'input', type: 'number' },
 }
-/** The control the harness page reports for the customer: a select with one usable option. */
-const CUSTOMER_CONTROLS: Record<string, FakeControl> = {
-  '#customer': { tagName: 'select', options: [{ value: 'c1' }] },
+/** The control the harness page reports for the attendee: a select with one usable option. */
+const ATTENDEE_CONTROLS: Record<string, FakeControl> = {
+  '#attendee': { tagName: 'select', options: [{ value: 'c1' }] },
 }
 
 // Value: protects=AC3: four ordered operations (choose, text, click, submit) each sent by its own action, with a client stop inside the text and a stop inside the submit, run to the result; each step's record, the receipts and the refusals between steps; fails_when=an operation is offered before the previous one is done, a stop of a later operation arms early, a record skips a state or the run completes without the last stop's continuation; no_claim=a real browser or debugger: the configured runtime harness stands in for the page, the debugger events and the protocol (the engine itself is proven against real Chrome in configuredOperations.test.ts)
@@ -62,7 +62,7 @@ test('four operations run in order, each offered only after the previous one is 
       operations: {
         operations: [choose, amount, pending, submit],
         stopOperations: [2, 4],
-        controls: { ...CUSTOMER_CONTROLS, ...NUMBER_CONTROLS },
+        controls: { ...ATTENDEE_CONTROLS, ...NUMBER_CONTROLS },
       },
     },
   )
@@ -81,7 +81,7 @@ test('four operations run in order, each offered only after the previous one is 
   assert.deepEqual(plain(run.view().operations?.[0]), {
     index: 1,
     kind: 'choose',
-    title: 'Customer',
+    title: 'Attendee',
     state: 'done',
     ack: 'yes',
     valueCheck: 'passed',
@@ -469,7 +469,7 @@ test('the run of one configuration version refuses the other version’s action'
   )
 })
 
-// Protects from: a chat told that its whole run failed, and starting the flow again, although every stop was explained and only the declared result was not seen (Solid's todos, whose example API refuses one save in three, 2026-12-26).
+// Protects from: a chat told that its whole run failed, and starting the flow again, although every stop was explained and only the declared result was not seen, as with an API that refuses a save now and then.
 test('a result that never shows ends the run as completed without a verified result, with the last picture and what did not hold', async (context) => {
   // Arrange
   const { run, failAfterWith } = await configuredRuntimeHarness(
@@ -496,7 +496,7 @@ test('a result that never shows ends the run as completed without a verified res
   assert.equal(view.operationFailure, undefined)
   assert.match(
     record?.afterNotMet ?? '',
-    /^Operation 1 \(Create Invoice\) was sent, but the declared result was not seen: Timed out waiting for configured after conditions: condition 1 .*not-visible/,
+    /^Operation 1 \(Create Booking\) was sent, but the declared result was not seen: Timed out waiting for configured after conditions: condition 1 .*not-visible/,
   )
   assert.deepEqual(plain(view.unmetDeclarations), [record?.afterNotMet])
   assert.deepEqual([record?.state, record?.effect], ['done', 'dispatched'])
@@ -542,7 +542,7 @@ test('a result that is not seen while the page stands paused still ends the run 
   assert.equal(view.operationFailure?.code, 'OPERATION_AFTER_NOT_MET')
   assert.match(
     view.failures[0] ?? '',
-    /Operation 1 \(Create Invoice\) was sent, but its result could not be confirmed: Timed out waiting for configured after conditions: condition 1 .*not-visible/,
+    /Operation 1 \(Create Booking\) was sent, but its result could not be confirmed: Timed out waiting for configured after conditions: condition 1 .*not-visible/,
   )
   assert.equal(view.operations?.[0]?.ack, 'yes')
   assert.equal(view.captures.after, undefined)
@@ -789,7 +789,7 @@ test('a document load after operation 1 of 2 ends the run, and the entry load do
       operations: {
         operations: [choose, pending],
         stopOperations: [2],
-        controls: CUSTOMER_CONTROLS,
+        controls: ATTENDEE_CONTROLS,
       },
     },
   )
@@ -808,6 +808,118 @@ test('a document load after operation 1 of 2 ends the run, and the entry load do
     /^NAVIGATION_BEFORE_LAST_OPERATION: The page loaded a new document after operation 1 and before operation 2 could be sent/,
   )
   assert.equal(run.view().operationFailure?.sent, 'sent')
+})
+
+/**
+ * Runs two operations with a page stop inside each, up to the last one's input, whose stop the old page does not reach: that operation loads a new document.
+ * @param context - The test.
+ * @param options - The adapter of the run; a Next one by default.
+ * @returns The harness, right after the page received the last operation's input.
+ * @example const harness = await runUpToLastInput(context, { adapter: 'vite-dev' })
+ */
+async function runUpToLastInput(
+  context: Parameters<typeof configuredRuntimeHarness>[0],
+  options: { adapter?: 'vite-dev' } = {},
+) {
+  const harness = await configuredRuntimeHarness(
+    context,
+    undefined,
+    [{ line: 1, column: 7, inspections: [...ENABLED_STOP] }],
+    {
+      ...options,
+      operations: { operations: [pending, submit], stopOperations: [1, 2] },
+    },
+  )
+  await harness.run.prepare()
+  // The stand-in page reports its entry page's own load by itself only for Vite.
+  if (!options.adapter) harness.reloadPage()
+  harness.run.action('op-1', OPERATION_ACTION)
+  const first = await waitUntil(
+    () => harness.run.view().participants.browser.snapshot,
+    'the stop of operation 1',
+  )
+  await harness.run.continue('browser', first.pause)
+  await waitUntil(
+    () => harness.run.view().operations?.[0]?.state === 'done',
+    'op 1',
+  )
+  harness.suppressInputPause()
+  harness.run.action('op-2', OPERATION_ACTION)
+  await waitUntil(() => harness.inputsSeen() === 2, 'the input of operation 2')
+  return { harness, firstPause: first.pause }
+}
+
+/** Waits for the pause after the one that was shown, or for the run's failure. @example await nextPauseOf(harness, firstPause) */
+function nextPauseOf(
+  harness: Awaited<ReturnType<typeof runUpToLastInput>>['harness'],
+  shown: { generation: number },
+) {
+  return waitUntil(() => {
+    const view = harness.run.view()
+    if (view.failures.length) throw new Error(view.failures.join('; '))
+    const { snapshot } = view.participants.browser
+    return snapshot && snapshot.pause.generation !== shown.generation
+      ? snapshot
+      : undefined
+  }, 'the stop of operation 2')
+}
+
+for (const [name, options] of [
+  ['a Next run', {}],
+  ['a Vite run', { adapter: 'vite-dev' }],
+] as const) {
+  // protects=a learner's question about what a page does when it is opened again: the last operation sends a form or follows a link, the new document parses the same files under new ids, and its stop pauses there; fails_when=the same text under a new script id counts as a changed source, or a Vite page's own navigation counts as a reload; no_claim=Chrome's real events (their order and reasons were measured in Chrome)
+  test(`a stop of the last operation pauses in the page that operation opened, in ${name}`, async (context) => {
+    // Arrange
+    const { harness, firstPause } = await runUpToLastInput(context, options)
+    // Act
+    harness.loadNextPage('formSubmissionGet', 'second')
+    harness.emitPause(7, 1)
+    const second = await nextPauseOf(harness, firstPause)
+    await harness.run.continue('browser', second.pause)
+    await waitUntil(
+      () => harness.run.view().operations?.[1]?.state === 'done',
+      'op 2',
+    )
+    // Assert
+    const view = harness.run.view()
+    assert.deepEqual(plain(view.failures), [])
+    assert.equal(
+      view.events.filter(
+        (event) => event.type === 'page.navigated-after-last-operation',
+      ).length,
+      1,
+    )
+  })
+}
+
+// protects=the shown code is the code that ran, also in the page the last operation opened; fails_when=the new document's module is taken without comparing its text; no_claim=a rebuild between the two documents
+test('a page opened by the last operation that runs other code for the next stop ends the run', async (context) => {
+  // Arrange
+  const { harness } = await runUpToLastInput(context)
+  harness.replaceExecutedModule('const enabled = false')
+  // Act
+  harness.loadNextPage('anchorClick', 'second')
+  await waitUntil(() => harness.run.view().status === 'failed', 'the failure')
+  // Assert
+  assert.match(
+    harness.run.view().failures.join('\n'),
+    /differs from its sealed bundle \(checked in the page the last operation loaded\)/,
+  )
+})
+
+// protects=the result of a click is never claimed after Vite itself reloaded the page and its state was lost; fails_when=every load after the last operation counts as its result; no_claim=Vite's dependency optimizer
+test("a Vite page that reloads itself after the last operation leaves that operation's result unknown", async (context) => {
+  // Arrange
+  const { harness } = await runUpToLastInput(context, { adapter: 'vite-dev' })
+  // Act
+  harness.loadNextPage('reload', 'second')
+  await waitUntil(() => harness.run.view().status === 'failed', 'the failure')
+  // Assert
+  assert.match(
+    harness.run.view().failures[0] ?? '',
+    /^VITE_PAGE_RELOADED: The page reloaded after the click was sent/,
+  )
 })
 
 // protects=CEO-R7/DX-5: one structured Output line per operation event, each carrying the log id of its operation, and none holding a typed value; fails_when=a line leaks the learner's secret or the declared text, or a refusal has no line with its log id; no_claim=the editor's Output channel (the line sink is injected)
@@ -881,7 +993,7 @@ test('accepting operation 2 keeps the acknowledgement of operation 1 in the aggr
       operations: {
         operations: [choose, amount],
         stopOperations: [2, 2],
-        controls: { ...CUSTOMER_CONTROLS, ...NUMBER_CONTROLS },
+        controls: { ...ATTENDEE_CONTROLS, ...NUMBER_CONTROLS },
       },
     },
   )
@@ -910,8 +1022,8 @@ test('a choose the page did not apply leaves the operation unacknowledged and th
     operations: {
       operations: [choose],
       stopOperations: [1],
-      controls: CUSTOMER_CONTROLS,
-      unappliedNativeValue: ['#customer'],
+      controls: ATTENDEE_CONTROLS,
+      unappliedNativeValue: ['#attendee'],
     },
   })
   await run.prepare()
@@ -992,7 +1104,7 @@ test('a run whose only stop its click runs past observes its result and names th
       operations: {
         operations: [choose, submit],
         stopOperations: [2],
-        controls: CUSTOMER_CONTROLS,
+        controls: ATTENDEE_CONTROLS,
       },
     },
   )

@@ -57,7 +57,6 @@ export function retainStoppedRun(
     explanations: new Map(),
     explanationKeys: new Map(),
     sourceReveals: new Set(),
-    placeGuards: new Map(),
   }
   service.records.set(record.id, record)
   return { service, record }

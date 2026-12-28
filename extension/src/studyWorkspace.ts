@@ -37,6 +37,7 @@ import {
   MAX_DEFERRED_OPEN_REPLIES,
   CHROME_EXTENSION_PROFILE,
   NODE_SCRIPT_PROFILE,
+  EXTENSION_VIEW_WINDOW_WAIT_MS,
   NODE_SERVER_PROFILE,
   NODE_TEST_PROFILE,
   RUST_BIN_PROFILE,
@@ -64,6 +65,7 @@ import {
   REPOSITORY_OPERATION_ACTION,
   REPOSITORY_MIN_EDITOR_GROUP_COUNT,
   REPOSITORY_READER_DEBOUNCE_MS,
+  REPOSITORY_SOURCE_LIMIT_BYTES,
   SAVED_STUDY_LIMIT_SETTING,
   STUDY_EDITOR_AREA_LOOK_INTERVAL_MS,
   STUDY_LAYOUT_STABLE_MISMATCH_MS,
@@ -412,7 +414,6 @@ import { isLiveSourceViewUri } from './utils/isLiveSourceViewUri'
 import { isNodeSourceSlotPath } from './utils/isNodeSourceSlotPath'
 import { isNoStudySelection } from './utils/isNoStudySelection'
 import { isProportionalEditorLayout } from './utils/isProportionalEditorLayout'
-import { sourceLimitBytesOf } from './utils/isShellSource'
 import { isShownRefusal } from './utils/isShownRefusal'
 import { isWikiGroupBesideTextEditor } from './utils/isWikiGroupBesideTextEditor'
 import { isWorkspaceHostSetterFrame } from './utils/isWorkspaceHostSetterFrame'
@@ -493,6 +494,7 @@ import { toPixelEditorLayout } from './utils/toPixelEditorLayout'
 import { unmatchedByKey } from './utils/unmatchedByKey'
 import { unsavedHistoryLine } from './utils/unsavedHistoryLine'
 import { untilAborted } from './utils/untilAborted'
+import { untilWindowFocus } from './utils/untilWindowFocus'
 import { withoutErrorName } from './utils/withoutErrorName'
 import { withoutStudy } from './utils/withoutStudy'
 /** The Study layout an article's Return set aside, with the main editor it goes back into ({@link StudyWorkspace.takeUpStudyLayout}). */
@@ -584,21 +586,19 @@ function fileOfTabInput(input: unknown): vscode.Uri | undefined {
 }
 
 /**
- * Names what a saved learning replay lacks; asked by {@link StudyWorkspace.saveLearningReplay} for the status bar's sentence.
+ * Names what the recording of a saved browser replay lacks; asked by {@link StudyWorkspace.saveLearningReplay} for the status bar's sentence. A learning summary that the chat has not saved is no part of the recording.
  * @param archive - The saved study.
  * @param recording - Its saved recording.
  * @param recordedStudyOutcome - What the run's recording shows of the study.
- * @returns The missing parts in the learner's words, none for a complete replay.
- * @example missingLearningParts(archive, recording, 'demonstrated') // => []
+ * @returns The missing parts in the learner's words, none for a complete recording.
+ * @example missingRecordedParts(archive, recording, 'demonstrated') // => []
  */
-function missingLearningParts(
+function missingRecordedParts(
   archive: RetainedStudy,
   recording: Awaited<ReturnType<RecordingStore['read']>>,
   recordedStudyOutcome: LiveStudy['recordedStudyOutcome'],
 ): string[] {
   const missing: string[] = []
-  if (!projectLearningSummary(archive))
-    missing.push('learning summary and sequence')
   if (
     !archive.observations.length ||
     archive.observations.some((observation) => !observation.debugger)
@@ -4033,7 +4033,7 @@ export class StudyWorkspace {
    * Names an editor tab the way its tab strip shows it, for the shared foreign-preview obstacle text of {@link placePresentation} and {@link readMainEditorGrid}.
    * @param tab - A tab of any editor group.
    * @returns A text tab's file name, otherwise the tab's label.
-   * @example this.editorTabName(loginFormPreview) // => 'login-form.tsx'
+   * @example this.editorTabName(signInFormPreview) // => 'sign-in-form.tsx'
    */
   private editorTabName(tab: vscode.Tab): string {
     return tab.input instanceof vscode.TabInputText
@@ -4480,12 +4480,27 @@ export class StudyWorkspace {
           ),
       })
     },
-    createChromeExtensionViewport: async (runId, signal, observer) => {
+    createChromeExtensionViewport: async (
+      runId,
+      signal,
+      observer,
+      onWindowAwaited,
+    ) => {
       let isFinal = false
       // The run's stop files, known once its configuration resolves (before that nothing moves).
       let stopFilePaths = new Set<string>()
       // The same files as the run resolved them, for opening ({@link leaseApplicationViewport}'s `runStopFiles`); the canonical set above is for comparing only.
       let resolvedStopFiles: readonly string[] = []
+      // The editor arranges its groups only in the window in front. A learner who looks elsewhere gets time to come back; after it the run goes on without its view and says why.
+      if (!vscode.window.state.focused) onWindowAwaited?.(true)
+      await untilWindowFocus(
+        vscode.window,
+        AbortSignal.any([
+          ...(signal ? [signal] : []),
+          AbortSignal.timeout(EXTENSION_VIEW_WINDOW_WAIT_MS),
+        ]),
+      )
+      onWindowAwaited?.(false)
       const viewport = await this.leaseApplicationViewport({
         runId,
         // The extension run journals its own events; the pane's delivery detail has no reader.
@@ -4641,7 +4656,7 @@ export class StudyWorkspace {
    * @param lifetime - The reader lifetime the entry began in.
    * @returns The return to the foreign tab ({@link retainForeignTabFocus}) captured before the measurement, when it measured; `undefined` when no foreign tab held the keyboard or the first group shows no text editor. A selection's entry hands the preparation `selectionOwnsForeignReturn` when it measured: the preparation's own focus capture would take the text editor the borrow focused for the learner's, with the chat's group Cursor still names as its group, and its return was refused with "The previously focused source group changed; focus was not guessed." (row 643).
    * @throws What the measurement throws, and when the reader or the entry ended meanwhile.
-   * @example const borrowed = await this.measureBeforePanesBesideForeignTab(signal, lifetime) // => the chat's return in Cursor with login-form.tsx in the first group
+   * @example const borrowed = await this.measureBeforePanesBesideForeignTab(signal, lifetime) // => the chat's return in Cursor with sign-in-form.tsx in the first group
    */
   private async measureBeforePanesBesideForeignTab(
     signal: AbortSignal | undefined,
@@ -4778,7 +4793,7 @@ export class StudyWorkspace {
    * A file the learner opened, kept, pinned or edited ends that ({@link RunStopPreviews}), and so do a column that was there before the stop, another tab in it, a session still paused in it, a live composition, and an editor that keeps emptied groups.
    * @param signal - The entry's cancellation.
    * @throws When the entry was cancelled or superseded, or the main editor cannot be measured; an editor's refusal of the close is told on the layout line.
-   * @example await this.closeRunPreviewColumn(signal) // Application | Captured-dw | dw becomes Application | Captured-dw
+   * @example await this.closeRunPreviewColumn(signal) // Application | Captured-deploy | deploy becomes Application | Captured-deploy
    */
   private async closeRunPreviewColumn(
     signal: AbortSignal | undefined,
@@ -6383,7 +6398,7 @@ export class StudyWorkspace {
    * Lists the learner's tabs of an editor group by a key that outlives the editor's tab objects; asked by {@link noteLayoutBeforeOpen} and {@link WorkspaceClosing.layoutOfBeforeOpenOwed}.
    * @param group - An editor group.
    * @returns One key for each tab that is not this reader's pane or captured source ({@link isOwnPaneOrSourceTab}): a text tab's document, any other tab's kind and label.
-   * @example this.learnersTabKeysOf(group) // => ['file:///work/login-form.tsx']
+   * @example this.learnersTabKeysOf(group) // => ['file:///work/sign-in-form.tsx']
    */
   private learnersTabKeysOf(group: vscode.TabGroup): string[] {
     return group.tabs
@@ -6395,7 +6410,7 @@ export class StudyWorkspace {
    * Names a tab by a key that outlives the editor's tab objects, for {@link learnersTabKeysOf}, {@link learnerViewOfGroup} and {@link closeLeftoverTabs}.
    * @param tab - A tab of an editor group.
    * @returns A text tab's document URI; for any other tab its webview's view type, or `tab`, with its label.
-   * @example this.learnerTabKey(tab) // => 'file:///work/login-form.tsx', or 'tab:Cursor Settings'
+   * @example this.learnerTabKey(tab) // => 'file:///work/sign-in-form.tsx', or 'tab:Cursor Settings'
    */
   private learnerTabKey(tab: vscode.Tab): string {
     if (tab.input instanceof vscode.TabInputText)
@@ -7586,18 +7601,21 @@ export class StudyWorkspace {
     const archive = await this.readSavedArchive(studyId)
     await this.recordings!.readContext(studyId, state.recording.contextHash)
     const recording = await this.recordings!.read(studyId)
-    const missing = missingLearningParts(
+    const missing = missingRecordedParts(
       archive,
       recording,
       state.recordedStudyOutcome,
     )
+    const unexplained = projectLearningSummary(archive)
+      ? ''
+      : " The chat's learning summary is not saved yet."
     this.learningSave = {
       studyId,
       signature: archive.materialSignature,
       status: missing.length ? 'partial' : 'saved',
       detail: missing.length
-        ? `Saved available learning. Missing: ${missing.join(', ')}. Open replay to inspect retained evidence.`
-        : 'Learning replay saved with its summary, source and debugger history. Open the saved replay.',
+        ? `Saved available learning. Missing: ${missing.join(', ')}.${unexplained} Open replay to inspect retained evidence.`
+        : `Learning replay saved with its source and debugger history.${unexplained} Open the saved replay.`,
     }
   }
 
@@ -7836,7 +7854,7 @@ export class StudyWorkspace {
     const text = operationStatus ? `${saveText} · ${operationStatus}` : saveText
     const tooltip =
       saved?.detail ??
-      'Finish this Codebook recording and save learning replay. This stops only its owned runtime; missing history or summary is reported as partial.'
+      'Finish this Codebook recording and save learning replay. This stops only its owned runtime; missing history is reported as partial.'
     const command = this.learningSaveCommand(saved?.status, studyId)
     this.showLearningSaveItem(text, tooltip, command, studyId)
   }
@@ -8577,7 +8595,7 @@ export class StudyWorkspace {
         ...state,
         status: 'changed',
         currentHash:
-          Buffer.byteLength(text) <= sourceLimitBytesOf(state.path)
+          Buffer.byteLength(text) <= REPOSITORY_SOURCE_LIMIT_BYTES
             ? sha256(text)
             : undefined,
         reason: 'The current editor has unsaved changes.',
@@ -14046,7 +14064,7 @@ export class StudyWorkspace {
    * @param which - `'run stops'` keeps only the unedited files in front that a run of this window declared as stops, as a measurement that moves nothing leaves the learner's previews as they are.
    * @returns Once the tabs are kept; one the editor did not keep stays a preview, which the caller's own check names.
    * @throws The signal's reason or the editor's error when the caller was cancelled meanwhile; a refused step is no error.
-   * @example await this.keepPreviewTabs(signal, 'all') // login-form.tsx, opened by one click, is no longer a preview
+   * @example await this.keepPreviewTabs(signal, 'all') // sign-in-form.tsx, opened by one click, is no longer a preview
    */
   private async keepPreviewTabs(
     signal: AbortSignal | undefined,
@@ -14096,7 +14114,7 @@ export class StudyWorkspace {
   /**
    * Lists the previews a run's own debugger opened and nobody edited; asked by {@link keepPreviewTabs} for a plain measurement.
    * @returns Those of {@link keepablePreviews} that stand in front and show a file the window's runs declared as a stop.
-   * @example this.runStopPreviewsInFront().map(({ tab }) => tab.label) // => ['login-form.tsx']
+   * @example this.runStopPreviewsInFront().map(({ tab }) => tab.label) // => ['sign-in-form.tsx']
    */
   private runStopPreviewsInFront(): ReturnType<
     StudyWorkspace['keepablePreviews']
@@ -14148,7 +14166,7 @@ export class StudyWorkspace {
   /**
    * Lists the preview tabs that {@link keepPreviewTabs} can keep.
    * @returns Each with its group, its file (`undefined` for a page without one, listed only in front of the active group) and whether it is in front. Not listed: Codebook's own panes and captured sources, and the files of an ended run's stops in a column of their own while a replay opens, which takes that column ({@link closeRunPreviewColumn}).
-   * @example this.keepablePreviews().map(({ tab }) => tab.label) // => ['login-form.tsx']
+   * @example this.keepablePreviews().map(({ tab }) => tab.label) // => ['sign-in-form.tsx']
    */
   private keepablePreviews(): {
     group: vscode.TabGroup

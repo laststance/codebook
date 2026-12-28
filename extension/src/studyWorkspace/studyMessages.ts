@@ -109,7 +109,7 @@ function runWithoutPageField(
  * Called by {@link StudyMessages.message} for the selected study.
  * @param study - The selected study.
  * @returns `{ libraryLine }` for a format 16 or 17 study that built its library; an empty object otherwise.
- * @example libraryLineFieldOf(formatSixteenStudy) // => { libraryLine: 'Ran on the checked-out @acme/widgets 1.2.0 built from 7114787 (packed by pnpm)' }
+ * @example libraryLineFieldOf(formatSixteenStudy) // => { libraryLine: 'Ran on the checked-out @acme/widgets 1.2.0 built from 5c0e1f9 (packed by pnpm)' }
  */
 function libraryLineFieldOf(study: {
   library?: Parameters<typeof describeStudyLibraryLine>[0]

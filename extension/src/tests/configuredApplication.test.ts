@@ -47,12 +47,14 @@ test('development readiness waits for a complete port across process output chun
             waitUntil: async (read: () => unknown) => {
               child.stdout.emit(
                 'data',
-                Buffer.from('Local: http://127.0.0.1:43'),
+                Buffer.from(
+                  'Site address: http://localhost:43217/\n- Local:        http://localhost:43',
+                ),
               )
               assert.equal(
                 read(),
                 undefined,
-                'A partial port cannot start the readiness request.',
+                'Neither an address the project itself prints nor a partial port starts the readiness request.',
               )
               child.stdout.emit('data', Buffer.from('217'))
               assert.equal(
@@ -84,7 +86,7 @@ test('development readiness waits for a complete port across process output chun
   assert.deepEqual(requestedOrigins, ['http://127.0.0.1:43217'])
 })
 
-// Value: protects=readiness names the declared port's origin even when the server's log prints another local URL first (F552); fails_when=the first 127.0.0.1 URL in the log is taken and the run opens the wrong application; why_new=F552 (Step 11, third round); seam=the launcher run in an isolated module context with a stub child and waitUntil; no_claim=a real next dev process
+// Value: protects=readiness names the declared port's origin even when the server's log prints another local URL first (F552); fails_when=the first local URL in the log is taken and the run opens the wrong application; why_new=F552 (Step 11, third round); seam=the launcher run in an isolated module context with a stub child and waitUntil; no_claim=a real next dev process
 test('readiness takes the declared port origin when the log prints another local URL first', async () => {
   // Arrange
   const filename = join(__dirname, '../utils/launchDevelopmentServer.js'),
@@ -117,7 +119,7 @@ test('readiness takes the declared port origin when the log prints another local
               child.stdout.emit(
                 'data',
                 Buffer.from(
-                  'proxy: http://127.0.0.1:5555/api\nLocal: http://127.0.0.1:43217\nReady',
+                  'proxy: http://localhost:5555/api\nLocal: http://localhost:43217\nReady',
                 ),
               )
               return read()
@@ -190,11 +192,11 @@ test('the app starts on the declared port and on no other', async () => {
   )
 
   // Assert
-  assert.deepEqual(Array.from(spawnedArguments.slice(1)), [
+  assert.deepEqual(Array.from(spawnedArguments.slice(2)), [
     'dev',
     '--webpack',
     '--hostname',
-    '127.0.0.1',
+    'localhost',
     '--port',
     '3165',
   ])
@@ -524,7 +526,8 @@ test('server inspection is opt-in and waits for complete stderr identity without
     await inspected.inspectorEndpoint(new AbortController().signal),
     'ws://127.0.0.1:43210/11111111-1111-4111-8111-111111111111',
   )
-  assert.equal(launches[1]?.slice(-2).join(' '), '--inspect 127.0.0.1:0')
+  // `next dev` before 16.1 has no `--inspect`: the launch's debug module opens the inspector in the server.
+  assert.equal(launches[1]?.includes('--inspect'), false)
 })
 
 test('competing inspector announcements and an exited application cannot reuse an earlier endpoint', async () => {
@@ -625,7 +628,7 @@ test('an application without a root page is ready through its selected entry pat
             waitUntil: async (read: () => unknown) => {
               child.stdout.emit(
                 'data',
-                Buffer.from('Local: http://127.0.0.1:43217\nReady'),
+                Buffer.from('Local: http://localhost:43217\nReady'),
               )
               return read()
             },
@@ -653,7 +656,7 @@ test('an application without a root page is ready through its selected entry pat
 })
 
 test('a selected entry path that redirects to sign-in does not count as a ready application', async () => {
-  // Arrange: the configured "/dashboard" entry answers 307 to a sign-in page.
+  // Arrange: the configured "/reception" entry answers 307 to a sign-in page.
   const filename = join(__dirname, '../utils/launchDevelopmentServer.js'),
     nativeRequire = createRequire(filename)
   const exports: Partial<typeof ServerModule> = {},
@@ -683,7 +686,7 @@ test('a selected entry path that redirects to sign-in does not count as a ready 
             waitUntil: async (read: () => unknown) => {
               child.stdout.emit(
                 'data',
-                Buffer.from('Local: http://127.0.0.1:43217\nReady'),
+                Buffer.from('Local: http://localhost:43217\nReady'),
               )
               return read()
             },
@@ -703,7 +706,7 @@ test('a selected entry path that redirects to sign-in does not count as a ready 
   )
 
   // Act
-  const ready = server.ready(new AbortController().signal, '/dashboard')
+  const ready = server.ready(new AbortController().signal, '/reception')
 
   // Assert
   await assert.rejects(
@@ -711,7 +714,7 @@ test('a selected entry path that redirects to sign-in does not count as a ready 
     /Selected application page failed or redirected: 307/,
   )
   assert.deepEqual(requests, [
-    { url: 'http://127.0.0.1:43217/dashboard', redirect: 'manual' },
+    { url: 'http://127.0.0.1:43217/reception', redirect: 'manual' },
   ])
 })
 
@@ -742,7 +745,7 @@ test('an application whose root page fails is not ready when the root is its ent
             waitUntil: async (read: () => unknown) => {
               child.stdout.emit(
                 'data',
-                Buffer.from('Local: http://127.0.0.1:43217\nReady'),
+                Buffer.from('Local: http://localhost:43217\nReady'),
               )
               return read()
             },
@@ -813,7 +816,7 @@ const lock = path.join(process.cwd(), '.next/dev/lock');
 fs.mkdirSync(path.dirname(lock), { recursive: true });
 fs.writeFileSync(lock, '');
 const server = http.createServer((request, response) => { response.writeHead(200); response.end('ready'); });
-server.listen(Number(process.argv[2]), '127.0.0.1', () => console.log('Local: http://127.0.0.1:' + server.address().port));
+server.listen(Number(process.argv[2]), '127.0.0.1', () => console.log('Local: http://localhost:' + server.address().port));
 let stopping = false;
 process.on('SIGTERM', () => {
   if (stopping) return;

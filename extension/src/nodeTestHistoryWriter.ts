@@ -292,15 +292,15 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
    * @param reason - The run's sentence, already sanitized; it is cut to a reason's bound.
    * @param elapsedMs - When the run saw it, on the run's clock: no earlier than the entries queued before it, and, for a report read at the test's end, the time of the result that follows it.
    * @returns Settles once the entry is durable.
-   * @throws Rejects when the history is no Bun test history (header 3): an older Codebook reads a Vitest journal strictly, so the entry would make that history unreadable there; and as any append rejects (the seal began, an earlier entry failed, a limit).
+   * @throws Rejects when the history is a Vitest one: an older Codebook reads a Vitest journal strictly, so the entry would make that history unreadable there; and as any append rejects (the seal began, an earlier entry failed, a limit).
    * @example await writer.appendStopsUnattributed("Bun had entered 2 tests of test/slug.test.ts when declared stop 2 paused (…); Codebook requires exactly the cited test.", 812)
    */
   appendStopsUnattributed(reason: string, elapsedMs: number): Promise<void> {
-    // A Vitest journal keeps the entries an older Codebook reads; Bun and node-native journals support unattributed stop marks.
+    // A Vitest journal keeps the entries an older Codebook reads; those of the other runners support unattributed stop marks.
     if (!isReportAttributedNodeTestAdapter(this.header.configuration.adapter))
       return Promise.reject(
         new Error(
-          'Only a Bun or Node-native test history (header 3, 4 or 5) attributes its stops to no test.',
+          'A Vitest test history cannot attribute its stops to no test.',
         ),
       )
     return this.appendTestEntry({
@@ -311,16 +311,16 @@ export class NodeTestHistoryWriter extends HistoryJournalWriter<NodeTestHistoryT
   }
 
   /**
-   * Marks, for the seal, that no stop of this run is the cited test's observation: the run's test report could not confirm that exactly the cited test ran (two tests matched its title pattern, another test or file ran, a hook failed, a describe threw, or no readable report came), so the seal attributes the stops to no test and names the report's sentence (F3).
-   * Called by {@link StudyService.sealNodeHistory} right before the seal of a Bun or Node-native test run whose report refused the cited test; a history with no stop has nothing to attribute, so its seal carries no mark.
+   * Marks, for the seal, that no stop of this run is the cited test's observation: the run's test report could not confirm that exactly the cited test ran (two tests matched its title pattern, another test or file ran, a hook failed, a describe threw, or no readable report came), so the seal attributes the stops to no test and names the report's sentence.
+   * Called by {@link StudyService.sealNodeHistory} right before the seal of a test run whose report refused the cited test; a history with no stop has nothing to attribute, so its seal carries no mark.
    * @param reason - The report's sentence, already sanitized; it is cut to a seal reason's bound.
-   * @throws When the history is neither a Bun test history (header 3) nor a Node-native test history (header 4 or 5): an older Codebook reads a Vitest history's seal strictly, so the mark would make that history unreadable there.
+   * @throws When the history is a Vitest one: an older Codebook reads a Vitest history's seal strictly, so the mark would make that history unreadable there.
    * @example writer.markStopsUnattributed('The title pattern matched 2 tests in test/slug.test.ts: ["slug a","b"], ["slug","a b"]; Codebook requires exactly the cited test.')
    */
   markStopsUnattributed(reason: string): void {
     if (!isReportAttributedNodeTestAdapter(this.header.configuration.adapter))
       throw new Error(
-        'Only a Bun or Node-native test history (header 3, 4 or 5) attributes its stops to no test.',
+        'A Vitest test history cannot attribute its stops to no test.',
       )
     this.testRules.unattributedStopsReason = cutHistoryReason(reason)
   }

@@ -23,7 +23,7 @@ const PIN_RULE = '--host-resolver-rules=MAP app.example.test 127.0.0.1'
 const DECLARATION = { origin: DECLARED_ORIGIN, upstreamPort: UPSTREAM_PORT }
 const CLICK: RepositoryOperation = {
   kind: 'click',
-  title: 'Open the invoice',
+  title: 'Open the booking',
   selector: '#open',
 }
 /** What a proof that reached another responder reports. */
@@ -87,13 +87,13 @@ async function refusalOf(harness: { run: { prepare(): Promise<void> } }) {
 // Value: protects=AC 6 entry at the declared origin and the pin before any launch: the run loads its entry at the declared origin and gives the browser the pin rule before the browser launches; fails_when=the entry opens at localhost, the pin is missing or comes after the launch; no_claim=a real Chrome resolving the name (reverseProxyBrowser.test)
 test('a reverse proxy run loads its entry at the declared origin with the browser pinned before it launches', async (context) => {
   // Arrange
-  const harness = await proxyHarness(context, { entryPath: '/invoices' })
+  const harness = await proxyHarness(context, { entryPath: '/bookings' })
 
   // Act
   await harness.run.prepare()
 
   // Assert
-  assert.deepEqual(harness.navigations, [`${DECLARED_ORIGIN}/invoices`])
+  assert.deepEqual(harness.navigations, [`${DECLARED_ORIGIN}/bookings`])
   assert.deepEqual(harness.pinnedHostRules, [PIN_RULE])
   const order = harness.reverseProxyOrder
   assert.ok(order.indexOf('pin') < order.indexOf('browser launch'))
@@ -227,7 +227,6 @@ test('the proof and the browser check come before the structured entry check of 
     nextPages: {
       withAppFolder: true,
       manifests: {
-        settings: {},
         kind: 'app',
         route: {
           key: '/page',
@@ -467,10 +466,10 @@ test('an unreadable system trust store refuses with a log id and writes the Outp
 test('an entry redirect with an absolute Location at the declared origin to a sign-in path asks for the saved session and hands the declaration', async (context) => {
   // Arrange
   const harness = await proxyHarness(context, {
-    entryPath: '/dashboard',
+    entryPath: '/reception',
     entryAnswer: {
       status: 307,
-      location: `${DECLARED_ORIGIN}/login?callbackUrl=%2Fdashboard`,
+      location: `${DECLARED_ORIGIN}/login?callbackUrl=%2Freception`,
     },
     savedSession: { admission: 'no-saved-session' },
     operations: {

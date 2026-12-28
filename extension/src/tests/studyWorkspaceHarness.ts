@@ -4070,7 +4070,7 @@ export async function workspaceHarness(
             homeGroup &&
             reportsPaneMoveTabsBeforeGroupsFlag
           ) {
-            // Cursor 3.27.22 sends each tab report with every group an object anew before the group report that names them (Cycle 0072 task 5: tabs opened and changed +2 ms, groups +3 ms, cards.tsx in front +6 ms, the pane's tab closed +7 ms): a tab listener meets groups the group observer has not named yet.
+            // Cursor 3.27.22 sends each tab report with every group an object anew before the group report that names them (Cycle 0072 task 5: tabs opened and changed +2 ms, groups +3 ms, tiles.tsx in front +6 ms, the pane's tab closed +7 ms): a tab listener meets groups the group observer has not named yet.
             const reportTabsThenGroups = (
               events: TabChanges[],
               namesGroups = true,
@@ -8040,7 +8040,7 @@ export async function workspaceHarness(
       replacesGroupObjectsOnTabChanges = true
     },
     /**
-     * Makes the fake editor (also asking for {@link reportsPaneMoveAsOpenThenClose}, which this ordering needs) send each tab report of a pane's move with every group an object anew BEFORE the group report that names them, and report the old group's next tab in front between the open and the close, as Cursor 3.27.22 did for the Application leaving the learner's group (Cycle 0072 task 5: tabs opened and changed +2 ms, groups +3 ms, cards.tsx in front +6 ms, the pane's tab closed +7 ms).
+     * Makes the fake editor (also asking for {@link reportsPaneMoveAsOpenThenClose}, which this ordering needs) send each tab report of a pane's move with every group an object anew BEFORE the group report that names them, and report the old group's next tab in front between the open and the close, as Cursor 3.27.22 did for the Application leaving the learner's group (Cycle 0072 task 5: tabs opened and changed +2 ms, groups +3 ms, tiles.tsx in front +6 ms, the pane's tab closed +7 ms).
      * @example
      * harness.reportsPaneMoveAsOpenThenClose()
      * harness.reportsPaneMoveTabsBeforeGroups()
@@ -10603,7 +10603,7 @@ export async function saveOneStopNodeHistory(store: NodeTestHistoryStore) {
     elapsedMs: 200,
     worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
     source: history.configuration.source,
-    frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+    frame: { id: 1, name: 'batchQueue', line: 1, column: 1 },
     variables: [{ name: 'nextTheme', value: 'dark', variablesReference: 0 }],
     facts: [
       { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -10612,7 +10612,7 @@ export async function saveOneStopNodeHistory(store: NodeTestHistoryStore) {
       version: 1,
       frames: [
         {
-          name: 'notifyManager',
+          name: 'batchQueue',
           line: 1,
           column: 1,
           source: {

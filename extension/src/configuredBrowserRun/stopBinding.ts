@@ -805,7 +805,7 @@ export class StopBinding {
    * @returns The error to throw. A refusal names the next step (a new run, then another statement of the citation) and the configuration field of the stop, followed by the mapping hints; a removed breakpoint gets neither, because another line would not help, and one the run itself removed ({@link ConfiguredBrowserRun.givenUpBreakpoints}) says so. A breakpoint the adapter moved to a line the stop's rule refuses is worded as every refused binding ({@link refusedBindingText}): the place and the rule's reason.
    * @example
    * ```ts
-   * throw this.registrationFailure(stop, error) // 'Declared stop app/lib/actions.ts:36 was not registered: …. Start a new run; if the registration is refused again, declare this stop on another statement of its citation (configuration.source). Frozen source map positions …'
+   * throw this.registrationFailure(stop, error) // 'Declared stop app/actions.ts:36 was not registered: …. Start a new run; if the registration is refused again, declare this stop on another statement of its citation (configuration.source). Frozen source map positions …'
    * ```
    */
   registrationFailure(stop: PreparedStop, error: unknown): Error {
@@ -844,7 +844,7 @@ export class StopBinding {
     ).source
   }
 
-  /** Names a declared stop by its file and line in the failures an agent reads, so it can tell which of its stops to change; stops that share one line (a line that runs twice) are told apart by their place in the declared order. @example this.declaredAt(stop) // 'app/lib/actions.ts:36', or 'app/lib/actions.ts:36 (stop 2 of 3)' when another stop names that line */
+  /** Names a declared stop by its file and line in the failures an agent reads, so it can tell which of its stops to change; stops that share one line (a line that runs twice) are told apart by their place in the declared order. @example this.declaredAt(stop) // 'app/actions.ts:36', or 'app/actions.ts:36 (stop 2 of 3)' when another stop names that line */
   declaredAt(stop: ServerStopPlace): string {
     const place = `${stop.source.path}:${declaredLineOf(stop)}`,
       sharesLine = this.host.stops.some(
@@ -1470,7 +1470,7 @@ export class StopBinding {
    * @returns The opening alone while the page stands paused at a server stop's breakpoint under the run's own resume: the deadline's text names that pause next ({@link ConfiguredBrowserRun.withPagePauseUnderResume}), and it, not a line that did not run, is why no stop followed. Otherwise the text that names the stop and, in this order, the place a moved breakpoint is bound at, a server stop's registration ({@link notHitServerFirstStopReason}), or that its line must execute.
    * @example
    * ```ts
-   * this.notHitFirstStopReason(stop, 'Repository input reached no verified pause') // '…: declared stop app/ui/login-form.tsx:74 was not hit within 20 s of the accepted action; its line must execute after the input'
+   * this.notHitFirstStopReason(stop, 'Repository input reached no verified pause') // '…: declared stop app/components/sign-in-form.tsx:74 was not hit within 20 s of the accepted action; its line must execute after the input'
    * ```
    */
   notHitFirstStopReason(stop: PreparedStop, opening: string): string {
@@ -1493,7 +1493,7 @@ export class StopBinding {
    * @returns For a registration the adapter does not hold acknowledged, what {@link unacknowledgedText} says; otherwise the registration's status and that the action's request may still be running. Both name the place the stop was requested at when that is not the declared one.
    * @example
    * ```ts
-   * this.notHitServerFirstStopReason(stop, opening, notHit) // '…: declared server stop app/lib/actions.ts:12 (registration pending) was not hit within 20 s of the accepted action; the server action's request may still be running …'
+   * this.notHitServerFirstStopReason(stop, opening, notHit) // '…: declared server stop app/actions.ts:12 (registration pending) was not hit within 20 s of the accepted action; the server action's request may still be running …'
    * ```
    */
   private notHitServerFirstStopReason(
@@ -1608,7 +1608,7 @@ export class StopBinding {
    * @returns The text that names the stop: paused there without the debugger announcing it, or what {@link notHitNextStopReason} says.
    * @example
    * ```ts
-   * this.unreachedNextStopReason(stop) // '... declared stop app/ui/login-form.tsx:74 (bound at 75:13) was not hit within 20 s; the bound line, not the declared one, must execute after the preceding continuation'
+   * this.unreachedNextStopReason(stop) // '... declared stop app/components/sign-in-form.tsx:74 (bound at 75:13) was not hit within 20 s; the bound line, not the declared one, must execute after the preceding continuation'
    * ```
    */
   unreachedNextStopReason(stop: PreparedStop): string {
@@ -1632,7 +1632,7 @@ export class StopBinding {
    * @returns The text that names the stop and the order rule; for a breakpoint the debugger moved to a later line it names that place and says that this line must run, and for a server stop that is not bound yet what its registration explains ({@link unboundServerNextStopReason}).
    * @example
    * ```ts
-   * this.notHitNextStopReason(stop, opening) // '... declared stop app/ui/login-form.tsx:74 was not hit within 20 s; its line must execute after the preceding continuation'
+   * this.notHitNextStopReason(stop, opening) // '... declared stop app/components/sign-in-form.tsx:74 was not hit within 20 s; its line must execute after the preceding continuation'
    * ```
    */
   private notHitNextStopReason(stop: PreparedStop, opening: string): string {
@@ -1701,7 +1701,7 @@ export class StopBinding {
    * @returns The opening followed by `(requested at L:C)` for a stop requested at another place than declared, otherwise the opening as it is.
    * @example
    * ```ts
-   * this.withRequestedPlace(stop, opening) // '… declared stop app/lib/actions.ts:38 (requested at 39:9)'
+   * this.withRequestedPlace(stop, opening) // '… declared stop app/actions.ts:38 (requested at 39:9)'
    * ```
    */
   private withRequestedPlace(stop: PreparedStop, opening: string): string {

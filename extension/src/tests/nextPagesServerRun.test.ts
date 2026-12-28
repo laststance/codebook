@@ -2076,7 +2076,6 @@ test('a setup deadline after the readiness answer reports sideEffects unknown an
     control: setupBudgetControl(context),
     nextPages: {
       manifests: {
-        settings: {},
         kind: 'unresolved',
         manifests: { pages: true, app: false },
       },

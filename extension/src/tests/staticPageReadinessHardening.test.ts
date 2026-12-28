@@ -166,7 +166,7 @@ test('a malformed percent-encoding is needs-bundler for a reference and a coded 
   const page = await createStaticPageRepository(context)
   // Act
   const readiness = await readStaticPageReadiness(badReference.pageFolder)
-  const problem = await judgeStaticPage(page.pageFolder, '/a%zz.html')
+  const { problem } = await judgeStaticPage(page.pageFolder, '/a%zz.html')
   const refusal = await STATIC_PAGE_ADAPTER.assertWorkspace(
     page.pageFolder,
     process.execPath,
@@ -193,7 +193,7 @@ test('a malformed percent-encoding is needs-bundler for a reference and a coded 
 test('an entry path ending in a slash resolves to the index page of that folder', async (context) => {
   // Arrange
   const repository = await createStaticPageRepository(context, {
-    'dir/index.html': '<!doctype html><title>dir</title>',
+    'dir/index.html': '<!doctype html><script>run()</script>',
   })
   // Act
   const entry = staticPageEntryFile('/dir/')
@@ -236,7 +236,7 @@ test('status lists the static pages of a folder that Git cannot place', async (c
   await mkdir(join(opened, 'examples', 'page'), { recursive: true })
   await writeFile(
     join(opened, 'examples', 'page', 'index.html'),
-    '<!doctype html><title>page</title>',
+    '<!doctype html><script>run()</script>',
   )
   // Act
   const report = await readStatusAdapterReadiness(

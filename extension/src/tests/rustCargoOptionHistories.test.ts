@@ -26,11 +26,11 @@ const BIN_CONFIGURATION: RustBinConfiguration = {
   version: 1,
   adapter: 'cargo-bin',
   book: { bookId: 'cli', revision: 1, nodeId: 'run-cli', anchorIndex: 0 },
-  package: 'oxc_parser',
+  package: 'pantry_reader',
   args: [],
   cwd: '.',
   source: {
-    path: 'crates/oxc_parser/examples/parser.rs',
+    path: 'crates/pantry_reader/examples/parser.rs',
     hash: 'a'.repeat(64),
     line: 3,
     column: 5,
@@ -74,7 +74,7 @@ async function testHeaderWith(
   const { repository, learningDirectory } = await openServerRepository(context)
   const { features, ...rest } = options
   const start = startOf(learningDirectory, {
-    ...rustTestConfiguration(1, 'src/levenshtein.rs'),
+    ...rustTestConfiguration(1, 'src/near_misses.rs'),
     ...rest,
     ...(features ? { features: [...features] } : {}),
   })
@@ -108,14 +108,14 @@ test('a Rust test history without Cargo options keeps format 1 and names none', 
 test('a Rust test history with Cargo options takes format 2 and names them', async (context) => {
   // Act
   const header = await testHeaderWith(context, {
-    cargoFolder: 'vendor/aube',
+    cargoFolder: 'vendor/clay',
     features: ['runtime'],
     noDefaultFeatures: true,
   })
 
   // Assert
   assert.equal(header.formatVersion, 2)
-  assert.equal(header.cargoFolder, 'vendor/aube')
+  assert.equal(header.cargoFolder, 'vendor/clay')
   assert.deepEqual(header.features, ['runtime'])
   assert.equal(header.noDefaultFeatures, true)
   assert.equal('allFeatures' in header, false)
@@ -143,7 +143,7 @@ test('a credential in a Cargo folder or feature is masked in the header', async 
 test('a Rust header whose format does not fit its options is refused', async (context) => {
   // Arrange
   const plain = await testHeaderWith(context, {})
-  const withFolder = { ...plain, cargoFolder: 'vendor/aube' }
+  const withFolder = { ...plain, cargoFolder: 'vendor/clay' }
 
   // Act
   const accepted = [
@@ -172,7 +172,7 @@ test('a run of an example is recorded, listed and reopened as one with its Cargo
   const begun = await startRustBinHistory({ repository, ...start })
   assert.ok('recorder' in begun)
   begun.recorder.sink.target(0, {
-    packageName: 'oxc_parser',
+    packageName: 'pantry_reader',
     binName: 'parser',
     cwd: '.',
     toolchain: {},

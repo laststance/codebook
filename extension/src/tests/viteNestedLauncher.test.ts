@@ -20,8 +20,8 @@ import {
 /** The compiled launcher beside the compiled tests' parent folder. */
 const LAUNCHER = join(__dirname, '..', 'viteLauncher.js')
 
-/** The folder of the nested app below the repository, shaped like P02's `examples/react/basic`. */
-const APP = 'examples/react/basic'
+/** The folder of the nested app, an example three folders below the repository root. */
+const APP = 'examples/starter/basic'
 
 /** Writes a file below a folder, creating its parents. */
 async function put(root: string, path: string, text: string): Promise<void> {

@@ -632,17 +632,15 @@ async function check(page, options, collected) {
     [
       'validate',
       'Validate the input',
-      'The schema turns the amount into a number and checks the status. '.repeat(
+      'The schema turns the period into minutes and checks the room. '.repeat(
         3,
       ),
     ],
-    ['cents', 'Convert to cents', 'amountInCents is 12000.'],
+    ['slots', 'Convert to slots', 'periodInSlots is 6.'],
     [
       'insert',
-      'Insert the invoice',
-      'The row is written with its amount, its status and its date. '.repeat(
-        30,
-      ),
+      'Insert the booking',
+      'The row is written with its reader, its room and its date. '.repeat(30),
     ],
   ].map(([id, label, explanation]) => ({
     id,
@@ -653,12 +651,12 @@ async function check(page, options, collected) {
     evidence: 'observed',
   }))
   const playedContent = {
-    question: 'What happens when I create an invoice?',
-    title: 'Creating an invoice',
+    question: 'What happens when I create a booking?',
+    title: 'Creating a booking',
     summary: 'The action checks the input, converts it and writes one row.',
     participants: [
-      { id: 'form', label: 'Invoice form' },
-      { id: 'action', label: 'createInvoice' },
+      { id: 'form', label: 'Booking form' },
+      { id: 'action', label: 'createBooking' },
     ],
     steps: playedSteps,
   }
@@ -677,7 +675,7 @@ async function check(page, options, collected) {
               // What the chat said at the stop: much at the first two, one line at the others.
               interpretations: [
                 {
-                  text: 'The action holds the amount in cents and writes one row next. '.repeat(
+                  text: 'The action holds the period in slots and writes one row next. '.repeat(
                     { submit: 9, validate: 5 }[stepId] ?? 1,
                   ),
                 },
@@ -797,20 +795,20 @@ async function check(page, options, collected) {
         reads: 'the selected step with the titles under it',
         scrollTo: heading,
         topPx: 100,
-        steps: ['validate', 'cents', undefined, 'submit'],
+        steps: ['validate', 'slots', undefined, 'submit'],
       },
       {
         reads: 'the titles',
         scrollTo: list,
         topPx: 60,
-        steps: ['validate', undefined, 'insert', 'cents'],
+        steps: ['validate', undefined, 'insert', 'slots'],
       },
       {
         reads: 'the titles with the keyboard on one of them',
         scrollTo: list,
         topPx: 300,
         focused: `#${list} .step-title`,
-        steps: ['validate', undefined, 'insert', 'cents'],
+        steps: ['validate', undefined, 'insert', 'slots'],
       },
     ]) {
       // Arrange
@@ -1126,7 +1124,7 @@ async function check(page, options, collected) {
   /** Gives a played message whose last step has 60 sentences instead of 30, several screens of text. */
   const withLongStep = (message) => {
     const text =
-      'The row is written with its amount, its status and its date. '.repeat(60)
+      'The row is written with its reader, its room and its date. '.repeat(60)
     const lengthen = (summary) =>
       summary && {
         ...summary,
@@ -1247,8 +1245,8 @@ async function check(page, options, collected) {
       // Act
       const played = []
       for (const [step, isLoading] of [
-        ['cents', true],
-        ['cents', false],
+        ['slots', true],
+        ['slots', false],
         [undefined, false],
         ['submit', true],
         ['submit', false],
@@ -1296,8 +1294,8 @@ async function check(page, options, collected) {
   })
   const saidMuch = await screenReading([])
   // Act
-  await publish(withLongStep(playedRecordingAt('cents', true)))
-  await publish(withLongStep(playedRecordingAt('cents')))
+  await publish(withLongStep(playedRecordingAt('slots', true)))
+  await publish(withLongStep(playedRecordingAt('slots')))
   const saidLittle = await screenReading([])
   // Assert
   cases.push({
@@ -1335,7 +1333,7 @@ async function check(page, options, collected) {
       'node-history-show-variables',
       'node-history-show-variables',
       60,
-      'cents',
+      'slots',
       'node-learning-steps-summary',
     ],
   ]) {
@@ -1409,7 +1407,7 @@ async function check(page, options, collected) {
       index: 1,
       total: 4,
       kind: 'choose',
-      title: 'Customer',
+      title: 'Location',
       atMs: 1000,
       state: 'done',
     },
@@ -1417,7 +1415,7 @@ async function check(page, options, collected) {
       index: 2,
       total: 4,
       kind: 'text',
-      title: 'Amount',
+      title: 'People',
       atMs: 1500,
       state: 'done',
     },
@@ -1425,7 +1423,7 @@ async function check(page, options, collected) {
       index: 3,
       total: 4,
       kind: 'click',
-      title: 'Pending',
+      title: 'Morning',
       atMs: 3500,
       state: 'failed',
     },
@@ -1433,7 +1431,7 @@ async function check(page, options, collected) {
       index: 4,
       total: 4,
       kind: 'click',
-      title: 'Create Invoice',
+      title: 'Create Booking',
       atMs: undefined,
       state: 'pending',
     },
@@ -1525,7 +1523,7 @@ async function check(page, options, collected) {
         presented.focusedMark === '3' &&
         presented.currentMark === '3' &&
         presented.caption ===
-          'Operation 3 · Pending · showing the last frame before it was sent' &&
+          'Operation 3 · Morning · showing the last frame before it was sent' &&
         presented.insideViewport,
     })
   }
@@ -1546,10 +1544,10 @@ async function check(page, options, collected) {
     actual: { names, spaceSeeks: spaceSeeks.map((seek) => seek.positionMs) },
     passed:
       spaceSeeks.at(-1)?.positionMs === 1500 &&
-      names[0] === 'Operation 1 of 4, choose, Customer, at 1.00 s, done' &&
-      names[2] === 'Operation 3 of 4, click, Pending, at 3.50 s, failed' &&
+      names[0] === 'Operation 1 of 4, choose, Location, at 1.00 s, done' &&
+      names[2] === 'Operation 3 of 4, click, Morning, at 3.50 s, failed' &&
       names[3] ===
-        'Operation 4 of 4, click, Create Invoice, not sent, not finished',
+        'Operation 4 of 4, click, Create Booking, not sent, not finished',
   })
   // Cycle 0101: a press mark names its key beside its kind in the tooltip and the accessible name; its visible number is unchanged. A text typed key by key names its pace the same way (API 1.69).
   await render(
@@ -1708,7 +1706,7 @@ async function check(page, options, collected) {
     actual: { fractionalShown, fractionalNext },
     passed:
       fractionalShown.caption ===
-        'Operation 2 · Amount · showing the last frame before it was sent' &&
+        'Operation 2 · People · showing the last frame before it was sent' &&
       fractionalShown.previousDisabled === false &&
       fractionalShown.nextDisabled === false &&
       fractionalNext.length === 1 &&
@@ -1771,9 +1769,9 @@ async function check(page, options, collected) {
       tops[1] === tops[0] &&
       gatheredWords.text === '+3 ✕' &&
       gatheredWords.name ===
-        '3 operations close together, press to go through them: 1, Customer, done; 2, Amount, done; 3, Pending, failed' &&
+        '3 operations close together, press to go through them: 1, Location, done; 2, People, done; 3, Morning, failed' &&
       gatheredWords.tooltip ===
-        '1 · choose · Customer\n2 · text · Amount\n3 · click · Pending',
+        '1 · choose · Location\n2 · text · People\n3 · click · Morning',
   })
   // protects=an operation behind a mark with a count can be reached by it; fails_when=a press always goes to the first of them, or to none; no_claim=the host's seek (stand-ins: the Study messages the host posts)
   const gatheredSeeks = []
@@ -1932,11 +1930,11 @@ async function check(page, options, collected) {
     explanationId: '44444444-4444-4444-8444-444444444444',
     createdAt: '2026-09-27T00:00:00.000Z',
     content: {
-      question: 'How is an invoice created?',
-      title: 'Create invoice',
+      question: 'How is a booking created?',
+      title: 'Create booking',
       summary: 'The form posts.',
       participants: [{ id: 'ui', label: 'UI' }],
-      steps: ['amount', 'ghost', 'plain'].map((id) => ({
+      steps: ['people', 'ghost', 'plain'].map((id) => ({
         id,
         from: 'ui',
         to: 'ui',
@@ -1947,7 +1945,7 @@ async function check(page, options, collected) {
     },
     positions: [],
     operationLinks: [
-      { stepId: 'amount', operationIndex: 2 },
+      { stepId: 'people', operationIndex: 2 },
       { stepId: 'ghost', operationIndex: 9 },
     ],
   }
@@ -1968,7 +1966,7 @@ async function check(page, options, collected) {
     actual: { links, linkSeek: linkSeek?.positionMs },
     passed:
       links.length === 1 &&
-      links[0] === 'Go to operation 2 · Amount' &&
+      links[0] === 'Go to operation 2 · People' &&
       linkSeek?.positionMs === 1500,
   })
   await page.screenshot({ path: `${options.output}/operation-row.png` })
@@ -1979,13 +1977,13 @@ async function check(page, options, collected) {
     {
       id: selectedId,
       itemId: 'repository/book/node',
-      title: 'Page load · Server render · app/lib/data.ts:23',
+      title: 'Page load · Server render · src/lib/book.ts:23',
       pauseName: {
         state: 'Page load',
         kind: 'Server render',
-        path: 'app/lib/data.ts',
+        path: 'src/lib/book.ts',
         line: 23,
-        text: 'Page load · Server render · app/lib/data.ts:23',
+        text: 'Page load · Server render · src/lib/book.ts:23',
       },
       at: '2026-11-02T00:00:00.000Z',
       elapsedMs: 1000,
@@ -1994,15 +1992,15 @@ async function check(page, options, collected) {
       id: 'second',
       itemId: 'repository/book/node',
       title:
-        'After operation 2 · Server render · app/ui/invoices/table.tsx:8 · route not confirmed (declared 1)',
+        'After operation 2 · Server render · src/view/bookings/day.tsx:8 · route not confirmed (declared 1)',
       pauseName: {
         state: 'After operation 2',
         kind: 'Server render',
-        path: 'app/ui/invoices/table.tsx',
+        path: 'src/view/bookings/day.tsx',
         line: 8,
         attribution: 'route not confirmed',
         declared: 1,
-        text: 'After operation 2 · Server render · app/ui/invoices/table.tsx:8 · route not confirmed (declared 1)',
+        text: 'After operation 2 · Server render · src/view/bookings/day.tsx:8 · route not confirmed (declared 1)',
       },
       at: '2026-11-02T00:00:01.000Z',
       elapsedMs: 3000,
@@ -2010,12 +2008,12 @@ async function check(page, options, collected) {
     {
       id: 'third',
       itemId: 'repository/book/node',
-      title: 'Server action · app/lib/actions.ts:5',
+      title: 'Server action · src/lib/reserve.ts:5',
       pauseName: {
         kind: 'Server action',
-        path: 'app/lib/actions.ts',
+        path: 'src/lib/reserve.ts',
         line: 5,
-        text: 'Server action · app/lib/actions.ts:5',
+        text: 'Server action · src/lib/reserve.ts:5',
       },
       at: '2026-11-02T00:00:02.000Z',
       elapsedMs: 5000,
@@ -2066,18 +2064,18 @@ async function check(page, options, collected) {
         !pauses.rowVisible &&
         pauses.nextEnabled &&
         pauses.nextName ===
-          'Next recorded stop: After operation 2 · Server render · app/ui/invoices/table.tsx:8 · route not confirmed (declared 1)' &&
+          'Next recorded stop: After operation 2 · Server render · src/view/bookings/day.tsx:8 · route not confirmed (declared 1)' &&
         pauses.momentNames[1] ===
-          'After operation 2 · Server render · app/ui/invoices/table.tsx:8 · route not confirmed (declared 1) · 3.00 s' &&
+          'After operation 2 · Server render · src/view/bookings/day.tsx:8 · route not confirmed (declared 1) · 3.00 s' &&
         pauses.momentTexts[0] ===
-          'Page load · Server render · app/lib/data.ts:23 · 1.00 s' &&
+          'Page load · Server render · src/lib/book.ts:23 · 1.00 s' &&
         pauses.momentTexts[2] ===
-          'Server action · app/lib/actions.ts:5 · 5.00 s' &&
+          'Server action · src/lib/reserve.ts:5 · 5.00 s' &&
         pauses.selected.startsWith(
-          'Page load · Server render · app/lib/data.ts:23 · Recorded observation',
+          'Page load · Server render · src/lib/book.ts:23 · Recorded observation',
         ) &&
         pauses.announcement ===
-          'Selected stop: Page load · Server render · app/lib/data.ts:23',
+          'Selected stop: Page load · Server render · src/lib/book.ts:23',
     })
   }
   // At the narrow width the attribution suffix stays whole while the path gives way first.
@@ -2149,7 +2147,7 @@ async function check(page, options, collected) {
       detailsOpen &&
       announcementWrites === 0 &&
       announcements ===
-        'Selected stop: Page load · Server render · app/lib/data.ts:23',
+        'Selected stop: Page load · Server render · src/lib/book.ts:23',
   })
   // Leaving the replay empties the stop announcement; reopening the same replay announces its stop again.
   await publish({ ...serverRenderReplay(2), recording: undefined })
@@ -2169,7 +2167,7 @@ async function check(page, options, collected) {
     passed:
       announcementAfterLeaving === '' &&
       announcementAfterReopening ===
-        'Selected stop: Page load · Server render · app/lib/data.ts:23',
+        'Selected stop: Page load · Server render · src/lib/book.ts:23',
   })
   // A disabled Next recorded stop has no target: a stop without a recorded time must not lend it a name.
   await publish({
@@ -2235,24 +2233,24 @@ async function check(page, options, collected) {
       coveredAnnouncement.announcement === '' &&
       !coveredAnnouncement.noteVisible &&
       returnedAnnouncement ===
-        'Selected stop: Page load · Server render · app/lib/data.ts:23',
+        'Selected stop: Page load · Server render · src/lib/book.ts:23',
   })
 
   // Cycle 0167 (Issue 421, Task 2): a format 26 replay names the page requests observed by the selected moment on a line of its own under the line that names the moment.
   const postObserved =
-    "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet)."
+    "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /rooms/112/bookings (40 ms after the input, no answer yet)."
   /** The Observed moments of a replay whose selected moment is the server stop after operation 4, with the given page request sentence. */
   const requestMoments = (pageRequestsSentence) => [
     {
       id: selectedId,
       itemId: 'repository/book/node',
-      title: 'After operation 4 · Server action · app/lib/actions.ts:12',
+      title: 'After operation 4 · Server action · src/lib/reserve.ts:12',
       pauseName: {
         state: 'After operation 4',
         kind: 'Server action',
-        path: 'app/lib/actions.ts',
+        path: 'src/lib/reserve.ts',
         line: 12,
-        text: 'After operation 4 · Server action · app/lib/actions.ts:12',
+        text: 'After operation 4 · Server action · src/lib/reserve.ts:12',
       },
       pageRequestsSentence,
       at: '2026-11-02T00:00:00.000Z',
@@ -2312,13 +2310,13 @@ async function check(page, options, collected) {
         line.visible &&
         line.lines.length === 2 &&
         line.lines[0] ===
-          'After operation 4 · Server action · app/lib/actions.ts:12 · Recorded observation · 2.00 s' &&
+          'After operation 4 · Server action · src/lib/reserve.ts:12 · Recorded observation · 2.00 s' &&
         line.lines[1] ===
-          "Page requests: Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet)." &&
+          "Page requests: Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /rooms/112/bookings (40 ms after the input, no answer yet)." &&
         line.ownLineBelow &&
         line.wrapsInside &&
         line.announcement ===
-          'Selected stop: After operation 4 · Server action · app/lib/actions.ts:12',
+          'Selected stop: After operation 4 · Server action · src/lib/reserve.ts:12',
     ),
   })
   // A stop in the middle of a text typed key by key (API 1.69): what the page had received stands between the moment's name and its page requests.
@@ -2414,7 +2412,7 @@ async function check(page, options, collected) {
       olderReplayLine.visible &&
       olderReplayLine.lines.length === 1 &&
       olderReplayLine.lines[0] ===
-        'After operation 4 · Server action · app/lib/actions.ts:12 · Recorded observation · 2.00 s' &&
+        'After operation 4 · Server action · src/lib/reserve.ts:12 · Recorded observation · 2.00 s' &&
       olderHistoryLine.visible &&
       olderHistoryLine.lines.length === 1 &&
       olderHistoryLine.lines[0].startsWith('Captured observation — history · '),
@@ -2472,7 +2470,7 @@ async function check(page, options, collected) {
   }
   /** The saved sentence of the API request note, quoting the title of operation 4 with `separator` inside it. */
   const titledApiSentence = (separator) =>
-    `While the API paused here, the page's POST /api/orders, sent after operation 4 "Add${separator}invoice", was the only request waiting for it; Codebook matched it by time and did not read it inside the API.`
+    `While the API paused here, the page's POST /api/orders, sent after operation 4 "Add${separator}booking", was the only request waiting for it; Codebook matched it by time and did not read it inside the API.`
   /** The moments of `requestMoments` with the page's POST observed, whose selected moment also carries the given API request sentence. */
   const apiNoteMoments = (apiRequestSentence) =>
     requestMoments(postObserved).map((moment) => ({
@@ -2525,7 +2523,7 @@ async function check(page, options, collected) {
     noteRows.push({
       separator,
       branch: 'replay',
-      ...(await readMomentRow('"Add', 'invoice"')),
+      ...(await readMomentRow('"Add', 'booking"')),
     })
   }
   await render({
@@ -2535,7 +2533,7 @@ async function check(page, options, collected) {
   noteRows.push({
     separator: 'line feed',
     branch: 'history',
-    ...(await readMomentRow('"Add', 'invoice"')),
+    ...(await readMomentRow('"Add', 'booking"')),
   })
   // protects=a learner who selects an API server stop whose saved note quotes an operation title holding a line break reads the note on the line that names the stop, the title's break shown as one space, and the page request line still on a row of its own under it, in the replay and read as history; fails_when=a line feed, carriage return, next line, line or paragraph separator, line tabulation or form feed in the title starts a row of its own, or the page request line joins the line above; no_claim=native webview fonts and theme (stand-ins: the Study message the host posts)
   cases.push({
@@ -2546,7 +2544,7 @@ async function check(page, options, collected) {
         row.lines.length === 2 &&
         (row.branch === 'replay'
           ? row.lines[0] ===
-            `After operation 4 · Server action · app/lib/actions.ts:12 · Recorded observation · 2.00 s · ${titledApiSentence(' ')}`
+            `After operation 4 · Server action · src/lib/reserve.ts:12 · Recorded observation · 2.00 s · ${titledApiSentence(' ')}`
           : row.lines[0].startsWith('Captured observation — history · ') &&
             row.lines[0].endsWith(` · ${titledApiSentence(' ')}`)) &&
         row.lines[1] === `Page requests: ${postObserved}` &&
@@ -2560,7 +2558,7 @@ async function check(page, options, collected) {
   const nameRows = []
   for (const separator of ['line feed', 'line separator']) {
     const character = lineSeparators[separator]
-    const name = `After operation 4 · Route handler POST /api/new${character}invoices · app/api/new${character}invoices/route.ts:3`
+    const name = `After operation 4 · Route handler POST /api/new${character}bookings · app/api/new${character}bookings/route.ts:3`
     const [moment] = requestMoments(postObserved)
     await render({
       ...requestReplay(0, postObserved),
@@ -2570,8 +2568,8 @@ async function check(page, options, collected) {
           title: name,
           pauseName: {
             state: 'After operation 4',
-            kind: `Route handler POST /api/new${character}invoices`,
-            path: `app/api/new${character}invoices/route.ts`,
+            kind: `Route handler POST /api/new${character}bookings`,
+            path: `app/api/new${character}bookings/route.ts`,
             line: 3,
             text: name,
           },
@@ -2580,7 +2578,7 @@ async function check(page, options, collected) {
     })
     nameRows.push({
       separator,
-      ...(await readMomentRow('/api/new', 'invoices')),
+      ...(await readMomentRow('/api/new', 'bookings')),
     })
   }
   // protects=a learner who selects a stop whose saved pause name holds a line break (a route handler's route) reads the name on one line in the selected-observation text, with the page request line under it; fails_when=the route's line feed or line separator starts a row of its own in the block; no_claim=the selected-stop label, the announcement and the Observed moments list, other elements whose style keeps no line break; native webview fonts and theme
@@ -2591,7 +2589,7 @@ async function check(page, options, collected) {
       (row) =>
         row.lines.length === 2 &&
         row.lines[0] ===
-          'After operation 4 · Route handler POST /api/new invoices · app/api/new invoices/route.ts:3 · Recorded observation · 2.00 s' &&
+          'After operation 4 · Route handler POST /api/new bookings · app/api/new bookings/route.ts:3 · Recorded observation · 2.00 s' &&
         row.lines[1] === `Page requests: ${postObserved}` &&
         row.renderedLines === 2 &&
         row.oneRow &&

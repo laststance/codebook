@@ -7,7 +7,7 @@ import { z } from 'zod'
 
 import { resolveNextPagesRoute } from '../utils/resolveNextPagesRoute'
 
-// Synthetic manifests (the file's `synthetic` field says so): no Next example of the required projects has dynamic Pages routes.
+// Hand-written manifests (the file's `synthetic` field says so): their routes are chosen so that each rule of precedence decides once.
 const SYNTHETIC_MANIFESTS = z
   .object({
     synthetic: z.string(),
@@ -24,7 +24,7 @@ const SYNTHETIC_MANIFESTS = z
       ),
     ),
   ).manifests
-// The manifest a Next 16.4.3 dev server wrote for TanStack/query examples/react/nextjs after GET / (Cycle 0065 Task 0).
+// The manifest a Next 16.4.3 dev server wrote for an application made up for it, after one GET of / (`pages-files.json` beside it says how).
 const MEASURED_PAGES_MANIFEST = z
   .record(z.string(), z.string())
   .parse(
@@ -32,7 +32,7 @@ const MEASURED_PAGES_MANIFEST = z
       readFileSync(
         join(
           __dirname,
-          '../../src/tests/fixtures/next-pages/nextjs/pages-manifest.json',
+          '../../src/tests/fixtures/next-pages/reading-room/pages-manifest.json',
         ),
         'utf8',
       ),
@@ -216,7 +216,7 @@ test('two Pages routes of equal precedence leave the entry path unmatched instea
   assert.deepEqual(resolution, { kind: 'unmatched' })
 })
 
-test('the measured Next 16 Pages manifest of the P02 example resolves the root entry path to its index page', () => {
+test('the Pages manifest a Next 16 dev server wrote resolves the root entry path to its index page', () => {
   // Arrange
   const manifest = MEASURED_PAGES_MANIFEST
   // Act

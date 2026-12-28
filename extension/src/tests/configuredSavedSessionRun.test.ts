@@ -19,7 +19,7 @@ const pending: RepositoryOperation = {
 }
 const submit: RepositoryOperation = {
   kind: 'click',
-  title: 'Create Invoice',
+  title: 'Create Booking',
   selector: 'button[type=submit]',
 }
 const third: RepositoryOperation = {
@@ -30,19 +30,18 @@ const third: RepositoryOperation = {
 /** A redirect of the entry page to the sign-in page, as the app's proxy answers a request without a session. */
 const REDIRECT_TO_LOGIN = {
   status: 307,
-  location: '/login?callbackUrl=%2Fdashboard%2Finvoices',
+  location: '/login?callbackUrl=%2Freception%2Fbookings',
 } as const
 /** The App Router page of the entry, as the route manifests name it. */
-const INVOICES_APP_PAGE = '/dashboard/invoices/page'
+const BOOKINGS_APP_PAGE = '/reception/bookings/page'
 /** A Next project with both an App and a Pages folder (for example `pages/api/auth`), whose route manifests resolve the entry as an App route once it compiled. */
 const BOTH_ROUTERS_APP_ENTRY = {
   withAppFolder: true,
   manifests: {
-    settings: {},
     kind: 'app',
     route: {
-      key: INVOICES_APP_PAGE,
-      path: '.next/dev/server/app/dashboard/invoices/page_client-reference-manifest.js',
+      key: BOOKINGS_APP_PAGE,
+      path: '.next/dev/server/app/reception/bookings/page_client-reference-manifest.js',
     },
   },
 } as const
@@ -82,7 +81,7 @@ async function signInHarness(
     controlOf(context, outputLines),
     [],
     {
-      entryPath: '/dashboard/invoices',
+      entryPath: '/reception/bookings',
       ...options,
       operations: {
         operations,
@@ -224,8 +223,8 @@ test('a saved run whose entry redirects to sign-in loads the entry once before s
   assert.ok(warmed >= 0)
   assert.ok(warmed < events.indexOf('source.sealed'))
   assert.deepEqual(harness.navigations, [
-    'http://localhost:4321/dashboard/invoices',
-    'http://localhost:4321/dashboard/invoices',
+    'http://localhost:4321/reception/bookings',
+    'http://localhost:4321/reception/bookings',
   ])
   // The module parsed by the warm load is not bound; the real load binds it once, after the seal.
   assert.equal(events.filter((type) => type === 'stop.module-parsed').length, 1)
@@ -274,7 +273,7 @@ test('a saved run with no operation that lands on the sign-in page during the wa
       entryAnswer: REDIRECT_TO_LOGIN,
       navigationLandsOn: '/login',
       participant: 'server',
-      serverRuntime: { route: '/dashboard/invoices' },
+      serverRuntime: { route: '/reception/bookings' },
     },
     [],
   )
@@ -404,13 +403,13 @@ test('in a Next project with a Pages folder, a saved run whose App entry redirec
   const view = harness.run.view()
   assert.equal(view.status, 'ready')
   assert.deepEqual(harness.navigations, [
-    'http://localhost:4321/dashboard/invoices',
-    'http://localhost:4321/dashboard/invoices',
+    'http://localhost:4321/reception/bookings',
+    'http://localhost:4321/reception/bookings',
   ])
   assert.deepEqual(harness.appEntryConfirmations, [])
   assert.deepEqual(plain(view.nextRoute), {
     router: 'app',
-    route: '/dashboard/invoices/page',
+    route: '/reception/bookings/page',
   })
 })
 
@@ -444,10 +443,9 @@ test('in a Next project with a Pages folder, a saved run whose entry behind sign
     entryAnswer: REDIRECT_TO_LOGIN,
     nextPages: {
       manifests: {
-        settings: {},
         kind: 'pages',
-        route: '/dashboard/invoices',
-        compiledPath: 'pages/dashboard/invoices.js',
+        route: '/reception/bookings',
+        compiledPath: 'pages/reception/bookings.js',
       },
     },
   })
@@ -458,7 +456,7 @@ test('in a Next project with a Pages folder, a saved run whose entry behind sign
   assert.equal(error.code, 'NEXT_ENTRY_REDIRECTED')
   assert.equal(
     error.message,
-    "Codebook's own request for the entry path /dashboard/invoices, which carries no saved session, was redirected to the sign-in path /login, and the route manifests do not resolve the entry path as an App Router page; a Pages Router page behind sign-in is not supported in this version, so the run stopped before it sent anything.",
+    "Codebook's own request for the entry path /reception/bookings, which carries no saved session, was redirected to the sign-in path /login, and the route manifests do not resolve the entry path as an App Router page; a Pages Router page behind sign-in is not supported in this version, so the run stopped before it sent anything.",
   )
   assert.deepEqual(harness.inputRequests, [])
 })
@@ -471,10 +469,9 @@ test('a saved run whose Pages entry behind sign-in is refused carries router pag
     entryAnswer: REDIRECT_TO_LOGIN,
     nextPages: {
       manifests: {
-        settings: {},
         kind: 'pages',
-        route: '/dashboard/invoices',
-        compiledPath: 'pages/dashboard/invoices.js',
+        route: '/reception/bookings',
+        compiledPath: 'pages/reception/bookings.js',
       },
     },
   })
@@ -824,7 +821,7 @@ test('a session token on the sign-in redirect and the saved folder path are abse
       savedSession: { admission: 'saved' },
       entryAnswer: {
         status: 307,
-        location: `/login?callbackUrl=%2Fdashboard&sessionToken=${token}`,
+        location: `/login?callbackUrl=%2Freception&sessionToken=${token}`,
       },
       navigationLandsOn: `/login?sessionToken=${token}`,
     },

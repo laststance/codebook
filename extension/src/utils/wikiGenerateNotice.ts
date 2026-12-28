@@ -108,24 +108,26 @@ function cancelledNotice(
 }
 
 /**
- * Words a generation whose bound passed; called by {@link wikiGenerateNotice} for `timed-out`.
+ * Words a generation that passed a limit; called by {@link wikiGenerateNotice} for `timed-out`.
  * @param timedOut - The timed-out state.
- * @returns An error notice that names the bound in minutes: in VS Code that the chat may still publish, without a button, since a new start waits for that chat; in Cursor that the agent was stopped, with Generate LLM Wiki. A Wiki published before the bound is named in an information notice, with Open in Browser.
+ * @returns An error notice that names the limit in minutes: in VS Code that the chat may still publish, without a button, since a new start waits for that chat; in Cursor that the agent was stopped, with Generate LLM Wiki. A Wiki published before that is named in an information notice, with Open in Browser.
  * @example
- * timedOutNotice({ …timedOut, host: 'cursor', timeoutMs: 3_300_000 }) // => { severity: 'error', message: 'Codebook stopped waiting for the LLM Wiki generation after 55 minutes. Cursor Agent was stopped; nothing was published.', actions: ['Generate LLM Wiki'] }
+ * timedOutNotice({ …timedOut, host: 'cursor', timeoutMs: 1_200_000, wasSilent: true }) // => { severity: 'error', message: 'Codebook stopped waiting for the LLM Wiki generation, because nothing was written for 20 minutes. Cursor Agent was stopped; nothing was published.', actions: ['Generate LLM Wiki'] }
  */
 function timedOutNotice(
   timedOut: Extract<WikiUpdateStatus, { state: 'timed-out' }>,
 ): WikiGenerateNotice {
-  const bound = describeMinutes(timedOut.timeoutMs)
-  // A publication that landed before the bound (the Cursor agent goes on after it publishes) is a usable Wiki, which no run claims.
+  const limit = describeMinutes(timedOut.timeoutMs)
+  const lead = timedOut.wasSilent
+    ? `Codebook stopped waiting for the LLM Wiki generation, because nothing was written for ${limit}.`
+    : `Codebook stopped waiting for the LLM Wiki generation after ${limit}.`
+  // A publication that landed before that (the Cursor agent goes on after it publishes) is a usable Wiki, which no run claims.
   if (timedOut.site === 'replaced')
     return {
       severity: 'information',
-      message: `Codebook stopped waiting for the LLM Wiki generation after ${bound}, after an LLM Wiki was published in ${timedOut.outputLabel}.`,
+      message: `${lead} An LLM Wiki was published in ${timedOut.outputLabel} before that.`,
       actions: [OPEN_WIKI_IN_BROWSER_ACTION],
     }
-  const lead = `Codebook stopped waiting for the LLM Wiki generation after ${bound}.`
   if (timedOut.host === 'cursor')
     return {
       severity: 'error',
@@ -183,7 +185,7 @@ function failedNotice(
 }
 
 /**
- * Writes the editor notification for an LLM Wiki generation that ended (Cycle 0055, D5: a generation's words never call it an update).
+ * Writes the editor notification for an LLM Wiki generation that ended (its words never call it an update).
  *
  * Why: a generation runs in a project that has no Wiki page yet, so the editor notification is where the learner reads how it ended; the update's page sentences ({@link describeWikiUpdate}) name an update and its button. Each sentence names what was left and the next step, and the buttons start that step. Link syntax in it is taken apart ({@link plainNotificationText}), as a path or an agent's reason may carry it.
  * Trigger: the extension calls it after a generation's end was recorded ({@link WikiUpdateRun.end}).

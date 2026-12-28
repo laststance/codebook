@@ -111,28 +111,6 @@ function assertRecordedPhasesAdvance(
   }
 }
 
-/** Verifies that every previously recorded observation and its interpretation prefix stay unchanged in `nextObservations`. */
-function assertRecordedObservationsAdvance(
-  previousObservations: RecordingContext['study']['observations'],
-  nextObservations: RecordingContext['study']['observations'],
-): void {
-  for (const prior of previousObservations) {
-    const next = nextObservations.find((value) => value.id === prior.id)
-    if (
-      !next ||
-      !isDeepStrictEqual(
-        { ...prior, interpretations: [] },
-        { ...next, interpretations: [] },
-      ) ||
-      prior.interpretations.some(
-        (value, position) =>
-          !isDeepStrictEqual(value, next.interpretations[position]),
-      )
-    )
-      throw new Error('Recording context rewrites captured facts.')
-  }
-}
-
 /**
  * Verifies append-only immutability of a new recording context against a previously committed context on disk.
  * Why it exists: both normal saves in {@link RecordingStore} and crash-recovery/pointer reads in {@link assertMonotonicPointerCommit} must enforce identical revision, interpretation availability, phase, and observation monotonicity.
@@ -152,6 +130,7 @@ export function assertContextAdvancesPrior(
     !isDeepStrictEqual(context, previous)
   )
     throw new Error('Recording context revision already names different bytes.')
+  // Also keeps every stop and its explanations; the number of its declared stop may be added.
   assertStudyCheckpoint(
     { ...previous.study, captures: [] },
     { ...context.study, captures: [] },
@@ -171,8 +150,4 @@ export function assertContextAdvancesPrior(
     )
       throw new Error('Recorded paused interval changed.')
   assertRecordedPhasesAdvance(previous.phases, context.phases)
-  assertRecordedObservationsAdvance(
-    previous.study.observations,
-    context.study.observations,
-  )
 }

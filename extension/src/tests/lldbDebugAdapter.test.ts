@@ -9,6 +9,8 @@ import type * as vscode from 'vscode'
 
 import type { ExpectedLldbLaunch } from '../lldbDebugAdapter'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { readFileIdentity } from '../utils/readFileIdentity'
+import { withLocatedBreakpoints } from '../utils/withLocatedBreakpoints'
 
 import { dapFrame, fakeLldbEditor } from './utils/fakeLldbDap'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -34,10 +36,10 @@ function expectedLaunch(overrides: Partial<ExpectedLldbLaunch> = {}) {
     workspace: '/repo',
     sessionName: 'codebook rust test rust-run-1',
     lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
-    program: '/repo/target/debug/deps/fallow_types-1a2b3c',
+    program: '/repo/target/debug/deps/pantry_types-1a2b3c',
     args: [
       '--exact',
-      'levenshtein::tests::closest_match_finds_typo',
+      'near_misses::tests::nearest_label_finds_typo',
       '--nocapture',
       '--test-threads=1',
     ],
@@ -211,7 +213,7 @@ test('a launch.json configuration without a token is refused', async () => {
       type: 'codebook-lldb',
       name: 'my debug',
       request: 'launch',
-      program: '/repo/target/debug/deps/fallow_types-1a2b3c',
+      program: '/repo/target/debug/deps/pantry_types-1a2b3c',
     })
 
   // Assert
@@ -343,10 +345,10 @@ test('the launch reaching lldb-dap carries the registered values whatever the ed
     (request) => request.command === 'launch',
   )
   assert.deepEqual(launch?.arguments, {
-    program: '/repo/target/debug/deps/fallow_types-1a2b3c',
+    program: '/repo/target/debug/deps/pantry_types-1a2b3c',
     args: [
       '--exact',
-      'levenshtein::tests::closest_match_finds_typo',
+      'near_misses::tests::nearest_label_finds_typo',
       '--nocapture',
       '--test-threads=1',
     ],
@@ -358,8 +360,134 @@ test('the launch reaching lldb-dap carries the registered values whatever the ed
   })
 })
 
+/** A test runner's launch that names the library with the code; the file exists, because an adapter refuses a changed one. */
+async function launchWithTestBundle(fileName: string) {
+  const folder = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-bundle-')),
+  )
+  const path = join(folder, fileName)
+  await writeFile(path, 'library')
+  const identity = readFileIdentity(path)
+  assert.ok(identity)
+  return {
+    folder,
+    path,
+    ...expectedLaunch({ testBundle: { path, identity }, initCommands: [] }),
+  }
+}
+
+// Protects from: every stop in a package's code reads as unbound, because the debugger learns of the test bundle only once the runner loads it.
+test('a launch with a test bundle names it to lldb-dap once the program exists, its path quoted', async (context) => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const { expected, folder, path } = await launchWithTestBundle('Price "Tests"')
+  context.after(() => removeTestFolder(folder))
+  const adapter = startAdapter(
+    fake,
+    fake.host.registerLaunch(expected).configuration,
+  )
+
+  // Act
+  sendRequest(adapter, 2, 'launch')
+
+  // Assert
+  const launch = fake.adapters[0]?.requests.find(
+    (request) => request.command === 'launch',
+  )
+  assert.deepEqual(
+    (launch?.arguments as { postRunCommands?: string[] }).postRunCommands,
+    [`target modules add "${path.replaceAll('"', '\\"')}"`],
+  )
+})
+
+// Protects from: the debugger shows the code of another build than the one Codebook made and checked.
+test('a test bundle that changed after its build is never launched', async (context) => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const notices: string[] = []
+  const { expected, folder, path } = await launchWithTestBundle('PriceTests')
+  context.after(() => removeTestFolder(folder))
+  const adapter = startAdapter(
+    fake,
+    fake.host.registerLaunch({
+      ...expected,
+      onGateNotice: ({ kind }) => notices.push(kind),
+    }).configuration,
+  )
+  await writeFile(path, 'another library')
+
+  // Act
+  sendRequest(adapter, 2, 'launch')
+
+  // Assert
+  assert.deepEqual(notices, ['binary-changed'])
+  assert.equal(fake.adapters[0]?.commands().includes('launch'), false)
+})
+
+// Protects from: a stop in a library that is not loaded yet refuses the run, or a stop without a statement of its own is taken for a good one.
+test('a stop whose place in the test bundle is known counts as bound before the library is loaded, and a line without code or of a macro does not', () => {
+  // Arrange
+  const pending = '0xFFFFFFFFFFFFFFFF'
+  const answer = {
+    seq: 7,
+    type: 'response',
+    request_seq: 4,
+    command: 'setBreakpoints',
+    success: true,
+    body: {
+      breakpoints: [
+        { id: 1, line: 14, column: 18, instructionReference: pending },
+        { id: 2, line: 40, message: 'unresolved' },
+        { id: 3, line: 21, instructionReference: pending },
+      ].map((breakpoint) => ({ ...breakpoint, verified: false })),
+    },
+  } satisfies DebugProtocol.SetBreakpointsResponse
+  const changed = {
+    seq: 8,
+    type: 'event',
+    event: 'breakpoint',
+    body: {
+      reason: 'changed',
+      breakpoint: {
+        id: 1,
+        line: 14,
+        column: 18,
+        instructionReference: pending,
+        verified: false,
+      },
+    },
+  } satisfies DebugProtocol.BreakpointEvent
+  const output = {
+    seq: 9,
+    type: 'event',
+    event: 'output',
+    body: { output: 'x' },
+  } satisfies DebugProtocol.OutputEvent
+
+  // Act
+  const answered = withLocatedBreakpoints(answer)
+  const told = withLocatedBreakpoints(changed)
+
+  // Assert
+  assert.deepEqual(
+    (answered as DebugProtocol.SetBreakpointsResponse).body.breakpoints.map(
+      ({ id, verified }) => [id, verified],
+    ),
+    [
+      [1, true],
+      [2, false],
+      [3, false],
+    ],
+  )
+  assert.equal(
+    (told as DebugProtocol.BreakpointEvent).body.breakpoint.verified,
+    true,
+  )
+  assert.equal(withLocatedBreakpoints(output), output)
+})
+
 /** The file of the one declared stop the adapter tests name. */
-const STOP_FILE = '/repo/crates/types/src/levenshtein.rs'
+const STOP_FILE = '/repo/crates/types/src/near_misses.rs'
 
 /**
  * Makes a fake `lldb-dap` take each `setBreakpoints` without answering it until `release` is called.
@@ -493,7 +621,7 @@ for (const command of ['restart', 'attach'])
 
     // Act
     sendRequest(adapter, 11, command, {
-      arguments: { program: '/repo/target/debug/deps/fallow_types-1a2b3c' },
+      arguments: { program: '/repo/target/debug/deps/pantry_types-1a2b3c' },
     })
 
     // Assert

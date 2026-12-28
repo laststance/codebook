@@ -301,7 +301,7 @@ test('Node history understanding is an explicit private decision that survives s
       elapsedMs: 5,
       worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
       source: header.configuration.source,
-      frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+      frame: { id: 1, name: 'batchQueue', line: 1, column: 1 },
       variables: [{ name: 'nextTheme', value: 'dark', variablesReference: 0 }],
       facts: [
         { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -310,7 +310,7 @@ test('Node history understanding is an explicit private decision that survives s
         version: 1,
         frames: [
           {
-            name: 'notifyManager',
+            name: 'batchQueue',
             line: 1,
             column: 1,
             source: {
@@ -420,7 +420,7 @@ test('Node learning explanation restores by revision and accepts only exact seal
       elapsedMs: 5,
       worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
       source: header.configuration.source,
-      frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+      frame: { id: 1, name: 'batchQueue', line: 1, column: 1 },
       variables: [{ name: 'nextTheme', value: 'dark', variablesReference: 0 }],
       facts: [
         { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -429,7 +429,7 @@ test('Node learning explanation restores by revision and accepts only exact seal
         version: 1,
         frames: [
           {
-            name: 'notifyManager',
+            name: 'batchQueue',
             line: 1,
             column: 1,
             source: {
@@ -1258,7 +1258,7 @@ test('a failing Node test result can be sealed only as partial history', async (
       elapsedMs: 5,
       worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
       source: header.configuration.source,
-      frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+      frame: { id: 1, name: 'batchQueue', line: 1, column: 1 },
       variables: [{ name: 'nextTheme', value: 'dark', variablesReference: 0 }],
       facts: [
         { path: 'nextTheme', mode: 'value', display: 'dark', type: 'string' },
@@ -1267,7 +1267,7 @@ test('a failing Node test result can be sealed only as partial history', async (
         version: 1,
         frames: [
           {
-            name: 'notifyManager',
+            name: 'batchQueue',
             line: 1,
             column: 1,
             source: {

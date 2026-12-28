@@ -46,9 +46,9 @@ test('a Pages launch failure of a Turbopack dev script with a preparation step n
   })
   // Assert
   assert.deepEqual(notes, [
-    'Codebook starts Next with --webpack and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
-    'Codebook runs your Next app with webpack (`next dev --webpack`) even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.',
-    'Codebook ran Next 16.4.3 as `next dev --webpack --hostname 127.0.0.1 --port 3000`.',
+    'Codebook starts Next itself, with webpack, and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
+    'Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.',
+    'Codebook ran Next 16.4.3 as `next dev --webpack --hostname localhost --port 3000`.',
   ])
 })
 
@@ -67,8 +67,8 @@ test('a Pages launch failure of a dev script that only sets NODE_OPTIONS names t
   // Assert
   assert.deepEqual(notes, [
     'Codebook does not apply these environment settings from scripts.dev: NODE_OPTIONS.',
-    'Codebook runs your Next app with webpack (`next dev --webpack`) even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.',
-    'Codebook ran Next 16.4.3 as `next dev --webpack --hostname 127.0.0.1 --port 3000`.',
+    'Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.',
+    'Codebook ran Next 16.4.3 as `next dev --webpack --hostname localhost --port 3000`.',
   ])
 })
 
@@ -193,8 +193,8 @@ test('a secret passed in a dev script flag reaches no port refusal, readiness no
   assert.equal(JSON.stringify(readiness).includes('SECRET-VALUE'), false)
   assert.deepEqual(launchFailure, [
     'Codebook does not apply these environment settings from scripts.dev: NEXT_TELEMETRY_DISABLED.',
-    'Codebook runs your Next app with webpack (`next dev --webpack`) even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.',
-    'Codebook ran Next 16.0.1 as `next dev --webpack --hostname 127.0.0.1 --port 3000`.',
+    'Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.',
+    'Codebook ran Next 16.0.1 as `next dev --webpack --hostname localhost --port 3000`.',
   ])
   assert.deepEqual(
     journal.find((entry) => entry.type === 'application.acquired')?.detail,
@@ -202,11 +202,12 @@ test('a secret passed in a dev script flag reaches no port refusal, readiness no
       pid: app.pid,
       node: process.execPath,
       arguments: [
+        '--dns-result-order=ipv4first',
         join(workspace, 'node_modules/next/dist/bin/next'),
         'dev',
         '--webpack',
         '--hostname',
-        '127.0.0.1',
+        'localhost',
         '--port',
         '3000',
       ],
@@ -220,7 +221,7 @@ test('a secret passed in a dev script flag reaches no port refusal, readiness no
         log: string
       }
     ).log,
-    'next dev --webpack --hostname 127.0.0.1 --port 3000\n',
+    'next dev --webpack --hostname localhost --port 3000\n',
   )
   assert.equal(JSON.stringify(journal).includes('SECRET-VALUE'), false)
 })

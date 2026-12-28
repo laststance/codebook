@@ -16,7 +16,7 @@ export type FileIdentity = {
  *
  * @param path - The path to read.
  * @returns The identity, or `undefined` when the path cannot be read.
- * @example readFileIdentity('/repo/target/debug/deps/fallow_core-1a2b3c') // => { dev: 16777232n, ino: 9157224n, size: 48122880n, mtimeNs: 1797066449673000000n }
+ * @example readFileIdentity('/repo/target/debug/deps/pantry_core-1a2b3c') // => { dev: 16777232n, ino: 9157224n, size: 48122880n, mtimeNs: 1797066449673000000n }
  */
 export function readFileIdentity(path: string): FileIdentity | undefined {
   try {

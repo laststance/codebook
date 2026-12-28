@@ -4,7 +4,6 @@ import {
   HTTP_SERVER_ERROR_STATUS_MIN,
   MILLISECONDS_PER_SECOND,
   NEXT_MANIFEST_POLL_MS,
-  NEXT_PAGES_SOURCE_EXTENSIONS,
   NEXT_QUOTED_OUTPUT_LIMIT_BYTES,
 } from '../constants'
 import type { StudyError } from '../errors'
@@ -16,22 +15,20 @@ import {
   findNextRouteFolder,
   type NextRouteFolder,
 } from './findNextRouteFolder'
+import { hasNextAppPageSource } from './hasNextAppPageSource'
 import { keepUtf8Tail } from './keepUtf8Tail'
 import { maskNextServerOutput } from './maskNextServerOutput'
-import { nextAppPageSourceKindOf } from './nextAppPageSourceKindOf'
 import { nextServerOnlyFileReason } from './nextServerOnlyFileReason'
-import type {
-  NextRouteManifests,
-  NextRouteSettings,
-} from './readNextRouteManifests'
+import type { NextRouteManifests } from './readNextRouteManifests'
 import { redactNextEntryPath } from './redactNextEntryPath'
-import type { ResolvedNextPackage } from './resolveNextPackage'
+import { rootNextPackage, type ResolvedNextPackage } from './resolveNextPackage'
 import { stripTerminalControls } from './stripTerminalControls'
 
-/** The extensions a Pages refusal names, in Next's order: `.tsx, .ts, .jsx, .js`. */
-const EXTENSIONS_TRIED = NEXT_PAGES_SOURCE_EXTENSIONS.map(
-  (extension) => `.${extension}`,
-).join(', ')
+/** Lists the page extensions a Pages refusal names, in Next's order. @example extensionsTried({ pageExtensions: ['tsx', 'mdx'] }) // => '.tsx, .mdx' */
+const extensionsTried = (
+  nextPackage: Pick<ResolvedNextPackage, 'pageExtensions'>,
+): string =>
+  nextPackage.pageExtensions.map((extension) => `.${extension}`).join(', ')
 
 /** The route manifests' answer on the Pages path: everything but an App route, which continues on the App path. */
 type NextPagesManifests = Exclude<NextRouteManifests, { kind: 'app' }>
@@ -52,7 +49,7 @@ export type NextPagesEntry = {
 export type NextPagesEntryFacts = {
   /** The package root (the Next project root every Next-path reader reads); for a root run it is the repository root. */
   workspace: string
-  /** The resolved Next package: a refusal that names a source or folder maps it back to its repository-relative path through it. Absent only where the caller has no package (the paths are then named as read, which is the repository root's own). */
+  /** The resolved Next package: its build folder and page extensions, and the way back to a repository-relative path for a refusal that names a source or folder. Absent for a root app with Next's defaults. */
   nextPackage?: ResolvedNextPackage
   /** The configured entry path. */
   entryPath: string
@@ -68,45 +65,42 @@ export type NextPagesEntryFacts = {
 }
 
 /**
- * Judges the entry path of a Next run that took the Pages path, in the frozen precedence (settings, redirect, not compiled, conflict, not found), and gives the Pages route the run continues with.
+ * Judges the entry path of a Next run that took the Pages path, in the frozen precedence (redirect, not compiled, conflict, not found), and gives the Pages route the run continues with.
  *
- * Why it exists: every refusal must happen before the browser opens, so the run's cleanup only stops the owned server, and an agent reads the most actionable code first (a setting the learner decides on comes before a redirect, a redirect before a missing route, a resolved route's own source before the error its page answered). Called by the configured browser run after the structured entry check and {@link readNextRouteManifests}. Every path a message names is origin-less and redacted ({@link redactNextEntryPath}); quoted server output is masked ({@link maskNextServerOutput}); a `routes-manifest.json` redirect or rewrite source never enters a message.
+ * Why it exists: every refusal must happen before the browser opens, so the run's cleanup only stops the owned server, and an agent reads the most actionable code first (a redirect before a missing route, a resolved route's own source before the error its page answered). Called by the configured browser run after the structured entry check and {@link readNextRouteManifests}. Every path a message names is origin-less and redacted ({@link redactNextEntryPath}); quoted server output is masked ({@link maskNextServerOutput}); a `routes-manifest.json` redirect or rewrite source never enters a message.
  * @param facts - The entry path, the server's answer, the manifests' answer, the Next version and the output to quote.
  * @returns The Pages route, its compiled page, its source and its folder.
- * @throws A {@link nextRefusal}: `NEXT_UNSUPPORTED_SETTING`, `NEXT_ENTRY_REDIRECTED`, `NEXT_ROUTE_NOT_COMPILED`, `NEXT_ROUTE_CONFLICT` or `NEXT_ROUTE_NOT_FOUND` (also for a more specific App route whose source has a custom `pageExtensions` extension).
+ * @throws A {@link nextRefusal}: `NEXT_ENTRY_REDIRECTED`, `NEXT_ROUTE_NOT_COMPILED`, `NEXT_ROUTE_CONFLICT` or `NEXT_ROUTE_NOT_FOUND`.
  * @example
- * await resolveNextPagesEntry({ workspace, entryPath: '/', entry: { status: 200 }, manifests: { settings: {}, kind: 'pages', route: '/', compiledPath: 'pages/index.js' }, outputTail, compileFailureSentences })
+ * await resolveNextPagesEntry({ workspace, entryPath: '/', entry: { status: 200 }, manifests: { kind: 'pages', route: '/', compiledPath: 'pages/index.js' }, outputTail, compileFailureSentences })
  * // => { route: '/', compiledPath: 'pages/index.js', source: 'src/pages/index.tsx', folder: 'src/pages' }
  */
 export async function resolveNextPagesEntry(
   facts: NextPagesEntryFacts,
 ): Promise<NextPagesEntry> {
   const { manifests } = facts
+  const nextPackage = facts.nextPackage ?? rootNextPackage(facts.workspace)
   const shown = repositoryPathNamer(facts.nextPackage)
-  const unsupported = unsupportedSettingRefusal(
-    manifests.settings,
-    facts.nextVersion,
-  )
-  if (unsupported) throw unsupported
   const redirected = redirectRefusal(facts.entryPath, facts.entry)
   if (redirected) throw redirected
   // Without the Pages manifest after the poll, the page was never compiled.
   if (manifests.kind === 'unresolved' && !manifests.manifests.pages)
-    throw await notCompiledRefusal(facts, manifests.manifests.app)
+    throw await notCompiledRefusal(
+      facts,
+      nextPackage.buildFolder,
+      manifests.manifests.app,
+    )
   if (manifests.kind === 'conflict')
-    throw await conflictRefusal(facts.workspace, facts.entryPath, manifests)
+    throw await conflictRefusal(nextPackage, facts.entryPath, manifests)
   if (manifests.kind === 'unresolved')
-    throw await unresolvedRefusal(facts, manifests.manifests.app, shown)
-  // The App route Next serves exists only with another extension, which Codebook does not read.
-  if (manifests.kind === 'appCustomExtension')
-    throw customPageExtensionsRefusal(
-      'App',
-      manifests.appKey,
-      facts.entryPath,
-      shown((await findNextRouteFolder(facts.workspace, 'app')) ?? 'app'),
+    throw await unresolvedRefusal(
+      facts,
+      nextPackage,
+      manifests.manifests.app,
+      shown,
     )
   const resolved = await pagesEntryOf(
-    facts.workspace,
+    nextPackage,
     facts.entryPath,
     manifests,
     shown,
@@ -132,39 +126,13 @@ function repositoryPathNamer(
 }
 
 /**
- * Refuses the settings a Pages run cannot serve: `basePath` and `i18n` routing, all of them named with the Next version; called first by {@link resolveNextPagesEntry}.
- * @param settings - The settings {@link readNextRouteManifests} read.
- * @param nextVersion - The `next` package version, when readable.
- * @returns The `NEXT_UNSUPPORTED_SETTING` refusal, or `undefined` when neither is set.
- * @example
- * unsupportedSettingRefusal({ basePath: '/docs', i18n: true }, '16.4.3')?.message
- * // => 'This Next 16.4.3 project sets basePath (/docs) and i18n routing in .next/dev/routes-manifest.json. …'
- */
-function unsupportedSettingRefusal(
-  settings: NextRouteSettings,
-  nextVersion: string | undefined,
-): StudyError | undefined {
-  const found = [
-    ...(settings.basePath === undefined
-      ? []
-      : [`basePath (${redactNextEntryPath(settings.basePath)})`]),
-    ...(settings.i18n ? ['i18n routing'] : []),
-  ]
-  if (!found.length) return undefined
-  return nextRefusal(
-    'NEXT_UNSUPPORTED_SETTING',
-    `This Next ${nextVersion ?? '(version unread)'} project sets ${found.join(' and ')} in .next/dev/routes-manifest.json. Codebook's browser run does not support basePath or i18n routing, so it stopped before opening the browser; choose another page or project, or a local branch without the setting.`,
-  )
-}
-
-/**
- * Refuses an entry path the server answered with a redirect, naming where it points: a redacted same-origin path, or another origin that is never named or followed, and a loop when it points at itself; called by {@link resolveNextPagesEntry} after the settings.
+ * Refuses an entry path the server answered with a redirect, naming where it points: a redacted same-origin path, or another origin that is never named or followed, and a loop when it points at itself; called first by {@link resolveNextPagesEntry}.
  * @param entryPath - The configured entry path.
  * @param entry - The server's structured answer.
  * @returns The `NEXT_ENTRY_REDIRECTED` refusal for a 3xx status, or `undefined`.
  * @example
- * redirectRefusal('/dashboard', { status: 307, location: { sameOrigin: true, path: '/login?token=<redacted>' } })?.message
- * // => 'The entry path /dashboard answered HTTP 307 and redirects to /login?token=<redacted> on the same origin. …'
+ * redirectRefusal('/shop', { status: 307, location: { sameOrigin: true, path: '/login?token=<redacted>' } })?.message
+ * // => 'The entry path /shop answered HTTP 307 and redirects to /login?token=<redacted> on the same origin. …'
  */
 function redirectRefusal(
   entryPath: string,
@@ -190,23 +158,26 @@ function redirectRefusal(
 }
 
 /**
- * Refuses an entry path whose page was never compiled: no `.next/dev` manifest at all (a custom `distDir`), or no Pages manifest after the poll; quotes the server's last output, masked and marked as the project's own text, and adds the launch-failure sentences; called by {@link resolveNextPagesEntry}.
+ * Refuses an entry path whose page was never compiled: no route manifest at all, or no Pages manifest after the poll; quotes the server's last output, masked and marked as the project's own text, and adds the launch-failure sentences; called by {@link resolveNextPagesEntry}.
  * @param facts - The entry path and answer, the output tail and the launch-failure sentences.
+ * @param buildFolder - The folder the manifests were looked for in ({@link ResolvedNextPackage.buildFolder}).
  * @param appManifestRead - Whether the App paths manifest was readable.
  * @returns The `NEXT_ROUTE_NOT_COMPILED` refusal.
  * @example
- * (await notCompiledRefusal(facts, false)).message
- * // => 'Codebook found no route manifest in .next/dev after the server answered / (HTTP 200). Codebook reads the default .next/dev output; a custom distDir is not supported. …'
+ * (await notCompiledRefusal(facts, '.next/dev', false)).message
+ * // => 'Codebook found no route manifest in .next/dev within 10 s after the server answered / (HTTP 200), so the page was not compiled there. …'
  */
 async function notCompiledRefusal(
   facts: NextPagesEntryFacts,
+  buildFolder: string,
   appManifestRead: boolean,
 ): Promise<StudyError> {
   const entryPath = redactNextEntryPath(facts.entryPath),
     answered = `after the server answered ${entryPath} (HTTP ${facts.entry.status})`
+  const waitedSeconds = NEXT_MANIFEST_POLL_MS / MILLISECONDS_PER_SECOND
   const what = appManifestRead
-    ? `The Pages route manifest .next/dev/server/pages-manifest.json was not written within ${NEXT_MANIFEST_POLL_MS / MILLISECONDS_PER_SECOND} s ${answered}, so the page was not compiled.`
-    : `Codebook found no route manifest in .next/dev ${answered}. Codebook reads the default .next/dev output; a custom distDir is not supported.`
+    ? `The Pages route manifest ${buildFolder}/server/pages-manifest.json was not written within ${waitedSeconds} s ${answered}, so the page was not compiled.`
+    : `Codebook found no route manifest in ${buildFolder} within ${waitedSeconds} s ${answered}, so the page was not compiled there.`
   return nextRefusal(
     'NEXT_ROUTE_NOT_COMPILED',
     [what, ...(await serverOutputSentences(facts))].join(' '),
@@ -236,31 +207,44 @@ async function serverOutputSentences(
 }
 
 /**
- * Refuses an entry path both route manifests list, saying "stale" when one of the two pages has no source any more (no file with its stem: a source with another extension, a custom `pageExtensions`, still exists); called by {@link resolveNextPagesEntry}.
- * @param workspace - The package root.
+ * Refuses an entry path both route manifests list, saying "stale" when one of the two pages has no source any more; called by {@link resolveNextPagesEntry}.
+ * @param nextPackage - The Next app: its package root, build folder and page extensions.
  * @param entryPath - The configured entry path.
  * @param conflict - The App key and the Pages route both listing it.
  * @returns The `NEXT_ROUTE_CONFLICT` refusal.
  * @example
- * (await conflictRefusal('/repo', '/', { settings: {}, kind: 'conflict', appKey: '/page', pagesRoute: '/', pagesCompiledPath: 'pages/index.js' })).message
+ * (await conflictRefusal(nextPackage, '/', { kind: 'conflict', appKey: '/page', pagesRoute: '/', pagesCompiledPath: 'pages/index.js' })).message
  * // => 'Both route manifests in .next/dev list the entry path /: the App Router as /page and the Pages Router as /. The App source is gone, so the listing is stale: …'
  */
 async function conflictRefusal(
-  workspace: string,
+  nextPackage: ResolvedNextPackage,
   entryPath: string,
   conflict: Extract<NextPagesManifests, { kind: 'conflict' }>,
 ): Promise<StudyError> {
-  const [pagesSource, appSource] = await Promise.all([
-    findNextPagesSource(workspace, conflict.pagesCompiledPath),
-    nextAppPageSourceKindOf(workspace, conflict.appKey),
+  const { packageRoot, buildFolder, pageExtensions } = nextPackage
+  const [pagesSource, hasAppSource] = await Promise.all([
+    findNextPagesSource(
+      packageRoot,
+      conflict.pagesCompiledPath,
+      undefined,
+      pageExtensions,
+    ),
+    hasNextAppPageSource(
+      packageRoot,
+      conflict.appKey,
+      undefined,
+      pageExtensions,
+    ),
   ])
-  const isPagesSourceGone =
-    pagesSource.kind === 'missing' && !pagesSource.otherExtension
-  const goneSide =
-    appSource === 'gone' ? 'App' : isPagesSourceGone ? 'Pages' : undefined
-  const listing = `Both route manifests in .next/dev list the entry path ${redactNextEntryPath(entryPath)}: the App Router as ${redactNextEntryPath(conflict.appKey)} and the Pages Router as ${redactNextEntryPath(conflict.pagesRoute)}.`
+  const isPagesSourceGone = pagesSource.kind === 'missing'
+  const goneSide = !hasAppSource
+    ? 'App'
+    : isPagesSourceGone
+      ? 'Pages'
+      : undefined
+  const listing = `Both route manifests in ${buildFolder} list the entry path ${redactNextEntryPath(entryPath)}: the App Router as ${redactNextEntryPath(conflict.appKey)} and the Pages Router as ${redactNextEntryPath(conflict.pagesRoute)}.`
   const advice = goneSide
-    ? `The ${goneSide} source is gone, so the listing is stale: stop next dev and remove .next/dev yourself, then start again; Codebook never deletes it.`
+    ? `The ${goneSide} source is gone, so the listing is stale: stop next dev and remove ${buildFolder} yourself, then start again; Codebook never deletes it.`
     : 'Both sources exist; remove or rename one of the two pages, since Next serves only one of them.'
   return nextRefusal('NEXT_ROUTE_CONFLICT', `${listing} ${advice}`)
 }
@@ -268,15 +252,17 @@ async function conflictRefusal(
 /**
  * Refuses an entry path no manifest lists, naming what was searched (the Pages manifest, or both), the Pages folder and the extensions tried; called by {@link resolveNextPagesEntry}.
  * @param facts - The package root, the entry path and the server's answer.
+ * @param nextPackage - The Next app, whose page extensions the refusal names.
  * @param appManifestRead - Whether the App paths manifest was read too.
  * @param shown - Names a package-relative path repository-relative.
  * @returns The `NEXT_ROUTE_NOT_FOUND` refusal.
  * @example
- * (await unresolvedRefusal(facts, false)).message
+ * (await unresolvedRefusal(facts, nextPackage, false, shown)).message
  * // => 'No page serves the entry path /missing (HTTP 404): Codebook searched the Pages route manifest and found no route for it. …'
  */
 async function unresolvedRefusal(
   facts: NextPagesEntryFacts,
+  nextPackage: ResolvedNextPackage,
   appManifestRead: boolean,
   shown: (path: string) => string,
 ): Promise<StudyError> {
@@ -288,38 +274,45 @@ async function unresolvedRefusal(
     : 'the Pages route manifest'
   return nextRefusal(
     'NEXT_ROUTE_NOT_FOUND',
-    `No page serves the entry path ${redactNextEntryPath(facts.entryPath)} (HTTP ${facts.entry.status}): Codebook searched ${searched} and found no route for it. Pages are read from ${folder} with ${EXTENSIONS_TRIED}. Set entryPath to the page the question is about.`,
+    `No page serves the entry path ${redactNextEntryPath(facts.entryPath)} (HTTP ${facts.entry.status}): Codebook searched ${searched} and found no route for it. Pages are read from ${folder} with ${extensionsTried(nextPackage)}. Set entryPath to the page the question is about.`,
   )
 }
 
 /**
- * Finds the source of the resolved Pages route, refusing a route whose source is missing (a custom `pageExtensions`) or is an API route, which renders no page; called by {@link resolveNextPagesEntry} once the manifests resolved a route, before the status check of {@link errorAnswerRefusal}.
- * @param workspace - The package root.
+ * Finds the source of the resolved Pages route, refusing a route whose source is gone or is an API route, which renders no page; called by {@link resolveNextPagesEntry} once the manifests resolved a route, before the status check of {@link errorAnswerRefusal}.
+ * @param nextPackage - The Next app: its package root, build folder and page extensions.
  * @param entryPath - The configured entry path.
  * @param resolved - The Pages route and its compiled page.
  * @param shown - Names a package-relative path repository-relative, for the text of a refusal.
  * @returns The Pages route the run continues with.
  * @throws `NEXT_ROUTE_NOT_FOUND` for a missing source or an API route.
  * @example
- * await pagesEntryOf('/repo', '/', { settings: {}, kind: 'pages', route: '/', compiledPath: 'pages/index.js' })
+ * await pagesEntryOf(nextPackage, '/', { kind: 'pages', route: '/', compiledPath: 'pages/index.js' })
  * // => { route: '/', compiledPath: 'pages/index.js', source: 'src/pages/index.tsx', folder: 'src/pages' }
  */
 async function pagesEntryOf(
-  workspace: string,
+  nextPackage: ResolvedNextPackage,
   entryPath: string,
   resolved: Extract<NextPagesManifests, { kind: 'pages' }>,
   shown: (path: string) => string,
 ): Promise<NextPagesEntry> {
-  const lookup = await findNextPagesSource(workspace, resolved.compiledPath)
+  const { packageRoot, buildFolder, pageExtensions } = nextPackage
+  const lookup = await findNextPagesSource(
+    packageRoot,
+    resolved.compiledPath,
+    undefined,
+    pageExtensions,
+  )
   if (lookup.kind === 'missing')
-    throw customPageExtensionsRefusal(
-      'Pages',
-      resolved.compiledPath,
-      entryPath,
-      shown(lookup.folder),
+    throw nextRefusal(
+      'NEXT_ROUTE_NOT_FOUND',
+      `The Pages route manifest in ${buildFolder} lists ${redactNextEntryPath(resolved.compiledPath)} for the entry path ${redactNextEntryPath(entryPath)}, but no source file was found under ${shown(lookup.folder)} with ${extensionsTried(nextPackage)}: the listing is stale, or the page has an extension that is not in the project's pageExtensions. Set entryPath to a page whose source is there.`,
     )
   // An API route answers requests but renders no page the browser could open.
-  if (nextServerOnlyFileReason(lookup.path, lookup.folder) === 'api-route')
+  if (
+    nextServerOnlyFileReason(lookup.path, lookup.folder, pageExtensions) ===
+    'api-route'
+  )
     throw nextRefusal(
       'NEXT_ROUTE_NOT_FOUND',
       `The entry path ${redactNextEntryPath(entryPath)} is the API route ${shown(lookup.path)}, not a page: it renders nothing the browser can open. Set entryPath to the page the question is about.`,
@@ -330,29 +323,6 @@ async function pagesEntryOf(
     source: lookup.path,
     folder: lookup.folder,
   }
-}
-
-/**
- * Refuses a listed route without a `.tsx`, `.ts`, `.jsx` or `.js` source, the sign of a custom `pageExtensions` that Codebook does not read, so the learner knows another URL does not help; called by {@link pagesEntryOf} for the Pages route and by {@link resolveNextPagesEntry} for a more specific App route whose source has another extension.
- * @param router - Which route manifest lists the route.
- * @param listed - What that manifest lists: the compiled page of a Pages route (`pages/index.js`) or the App key (`/about/page`).
- * @param entryPath - The configured entry path.
- * @param folder - The router's folder that was searched, repository-relative, e.g. `src/pages`, `app` or `examples/app/app`.
- * @returns The `NEXT_ROUTE_NOT_FOUND` refusal.
- * @example
- * customPageExtensionsRefusal('App', '/about/page', '/about', 'app').message
- * // => 'The App route manifest lists /about/page for the entry path /about, but no source file was found under app with .tsx, .ts, .jsx, .js; a custom pageExtensions is not read.'
- */
-function customPageExtensionsRefusal(
-  router: 'App' | 'Pages',
-  listed: string,
-  entryPath: string,
-  folder: string,
-): StudyError {
-  return nextRefusal(
-    'NEXT_ROUTE_NOT_FOUND',
-    `The ${router} route manifest lists ${redactNextEntryPath(listed)} for the entry path ${redactNextEntryPath(entryPath)}, but no source file was found under ${folder} with ${EXTENSIONS_TRIED}; a custom pageExtensions is not read.`,
-  )
 }
 
 /**

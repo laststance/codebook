@@ -2,7 +2,7 @@ import {
   NODE_SERVER_HISTORY_LIMIT_BYTES,
   NODE_SERVER_HISTORY_SEAL_LIMIT_BYTES,
   PHP_TEST_HISTORY_DIRECTORY,
-  PHP_TEST_HISTORY_FORMAT_VERSION,
+  PHP_TEST_HISTORY_PEST_FORMAT_VERSION,
 } from './constants'
 import type { HistoryStorageDescriptor } from './historyStorageDescriptor'
 import { buildNodeRunLearningCodec } from './nodeRunStorageParts'
@@ -13,6 +13,7 @@ import {
 import {
   type PhpTestHistoryEntry,
   phpTestHistoryEntrySchema,
+  phpTestHistoryFormatOf,
   type PhpTestHistoryHeader,
   phpTestHistoryHeaderSchema,
   phpTestHistorySealSchema,
@@ -96,11 +97,11 @@ export const phpTestStorageDescriptor: HistoryStorageDescriptor<PhpTestHistoryTy
     ),
     stampHeader: (input) => ({
       ...input,
-      formatVersion: PHP_TEST_HISTORY_FORMAT_VERSION,
+      formatVersion: phpTestHistoryFormatOf(input),
     }),
     parseHeader: (value) => {
       // A format above the one this Codebook writes is refused with a sentence, not with the schema's issues.
-      assertKnownHistoryFormat(value, PHP_TEST_HISTORY_FORMAT_VERSION)
+      assertKnownHistoryFormat(value, PHP_TEST_HISTORY_PEST_FORMAT_VERSION)
       return phpTestHistoryHeaderSchema.parse(value)
     },
     parseSeal: (value) => phpTestHistorySealSchema.parse(value),

@@ -10,7 +10,7 @@ import { armedEntry, entryRenderHarness } from './utils/entryRenderHarness'
 
 const submit: RepositoryOperation = {
   kind: 'click',
-  title: 'Create Invoice',
+  title: 'Create Booking',
   selector: 'button[type=submit]',
 }
 const ENABLED_STOP = [
@@ -51,8 +51,8 @@ async function afterOperationRun(context: TestContext, stopCount: 1 | 2) {
       participant: 'server',
       serverSeal: 'rsc',
       serverModuleSourceUrl: true,
-      serverRuntime: { route: '/dashboard/invoices' },
-      entryPath: '/dashboard/invoices',
+      serverRuntime: { route: '/reception/bookings' },
+      entryPath: '/reception/bookings',
       ...(stopCount === 2
         ? {
             mappings: TWO_LINE_MAP,
@@ -98,7 +98,7 @@ test('an after-operation render pause in a server module parsed before the attac
   const harness = await afterOperationRun(context, 1)
   // Act: the pause is in a script no scriptParsed announced
   harness.server!.hit({
-    route: '/dashboard/invoices',
+    route: '/reception/bookings',
     unannounced: {},
   })
   const pause = await nextPause(harness)
@@ -120,7 +120,7 @@ test('an entry-render pause in a server module parsed before the attach is taken
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedEntry(harness)
   // Act
-  harness.server!.hit({ route: '/dashboard', unannounced: {} })
+  harness.server!.hit({ route: '/reception', unannounced: {} })
   const pause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published entry-render pause',
@@ -168,7 +168,7 @@ test('a React copy parsed before the attach and hit at the stop position is resu
   // Act
   harness.server!.hit({
     scriptId: '3672',
-    route: '/dashboard/invoices',
+    route: '/reception/bookings',
     unannounced: { reactCopy: 109 },
   })
   await waitUntil(
@@ -176,7 +176,7 @@ test('a React copy parsed before the attach and hit at the stop position is resu
     'the copy hit was resumed',
   )
   harness.server!.hit({
-    route: '/dashboard/invoices',
+    route: '/reception/bookings',
     unannounced: {},
   })
   const pause = await nextPause(harness)
@@ -193,7 +193,7 @@ test('a pause in a pre-attach module that is no stop module is not taken as the 
   // Act
   harness.server!.hit({
     scriptId: 'other',
-    route: '/dashboard/invoices',
+    route: '/reception/bookings',
     unannounced: { url: 'webpack-internal:///(rsc)/./app/other.tsx' },
   })
   await waitUntil(
@@ -214,7 +214,7 @@ test('a pre-attach instance whose map names a changed original ends the run with
   // Act
   harness.server!.hit({
     scriptId: 'pre-1',
-    route: '/dashboard/invoices',
+    route: '/reception/bookings',
     unannounced: {
       scriptText: harness.server!.instanceText(
         ';AAAA',
@@ -237,7 +237,7 @@ test('a pre-attach script whose text is not answered stays unknown and its pause
   const harness = await afterOperationRun(context, 1)
   harness.server!.holdScriptRead('server')
   // Act
-  harness.server!.hit({ route: '/dashboard/invoices', unannounced: {} })
+  harness.server!.hit({ route: '/reception/bookings', unannounced: {} })
   await new Promise<void>((resolve) => setTimeout(resolve, 2_300))
   // Assert
   assert.equal(harness.run.view().participants.server?.snapshot, undefined)
@@ -253,7 +253,7 @@ test('a pre-attach React copy whose text answers after the classification window
   harness.server!.hit(
     {
       scriptId: '3672',
-      route: '/dashboard/invoices',
+      route: '/reception/bookings',
       unannounced: { reactCopy: 109 },
     },
     'dap-first',
@@ -264,7 +264,7 @@ test('a pre-attach React copy whose text answers after the classification window
     () => harness.server!.continues.length >= 1,
     'the copy hit was resumed',
   )
-  harness.server!.hit({ route: '/dashboard/invoices', unannounced: {} })
+  harness.server!.hit({ route: '/reception/bookings', unannounced: {} })
   const pause = await nextPause(harness)
   // Assert
   assert.deepEqual(journaled(harness, 'breakpoint.react-copy'), [{}])
@@ -288,7 +288,7 @@ test('a pre-attach discovery whose binding throws fails the run with a reason an
     },
   })
   // Act
-  harness.server!.hit({ route: '/dashboard/invoices', unannounced: {} })
+  harness.server!.hit({ route: '/reception/bookings', unannounced: {} })
   await waitUntil(
     () => harness.run.view().failures.length > 0,
     'the run failed',
@@ -306,9 +306,9 @@ test('a pre-attach discovery whose binding throws fails the run with a reason an
 test('a Pages run with a server stop discovers a script it never saw parsed', async (context) => {
   // Arrange
   const harness = await afterOperationRun(context, 1)
-  Object.assign(harness.run, { pagesRun: { route: '/dashboard/invoices' } })
+  Object.assign(harness.run, { pagesRun: { route: '/reception/bookings' } })
   // Act
-  harness.server!.hit({ route: '/dashboard/invoices', unannounced: {} })
+  harness.server!.hit({ route: '/reception/bookings', unannounced: {} })
   await waitUntil(
     () => journaled(harness, 'script.discovered').length === 1,
     'the script behind the pause was discovered',

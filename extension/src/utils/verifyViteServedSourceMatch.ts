@@ -47,9 +47,9 @@ type ViteServedSourceMatchRequest = Readonly<{
 }>
 
 /**
- * Verifies whether a served Vite module's inline `sourcesContent` matches checked-out disk bytes exactly, through confirmed direct `.svelte` dev `<style>` HMR matching, or through a launcher-verified direct plain-JS `vite:import-analysis` ESM specifier rewrite.
+ * Verifies whether a served Vite module's inline `sourcesContent` matches checked-out disk bytes exactly, through confirmed direct `.svelte` dev `<style>` HMR matching, or through a launcher-verified direct plain-JS file that Vite's own import analysis alone rewrote.
  *
- * Why it exists: both workspace library selection ({@link selectViteLibraryCandidate}) and module sealing ({@link normalizeServedMap}) must apply identical identity-map, Svelte HMR, launcher-hash, AST-specifier, and citation-range checks so packed/built libraries keep strict exact equality while direct raw-JS and unpacked `.svelte` modules seal safely.
+ * Why it exists: both workspace library selection ({@link selectViteLibraryCandidate}) and module sealing ({@link normalizeServedMap}) must apply identical identity-map, Svelte HMR, launcher-hash, and citation-range checks so packed/built libraries keep strict exact equality while direct raw-JS and unpacked `.svelte` modules seal safely.
  *
  * @param request - Retained text, disk text, served JS, map metadata, citation line range, optional launcher IPC verifier, and optional direct `.svelte` HMR flag.
  * @returns `exact`, `verified-svelte-hmr`, `verified-import-rewrite`, or `mismatch` with its reason.
@@ -89,7 +89,7 @@ export async function verifyViteServedSourceMatch(
     expectedPreHash: sha256(request.sourceText),
     expectedPostHash: sha256(stripped),
   })
-  if (!evidence.verified || !evidence.changedLines?.length)
+  if (!evidence.verified || evidence.changedLines === undefined)
     return { kind: 'mismatch', reason: 'unverified-transform' }
   if (
     lineIntersectsRange(

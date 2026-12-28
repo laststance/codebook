@@ -1,9 +1,4 @@
 import {
-  EXPO_WEB_BUNDLE_LIMIT_BYTES,
-  EXPO_WEB_MAP_LIMIT_BYTES,
-  EXPO_WEB_MAPPED_POSITION_MAX_GENERATED_LINES,
-  EXPO_WEB_MAPPED_POSITION_MAX_SCANNED_CHARS,
-  EXPO_WEB_MAPPED_POSITION_SEGMENT_LIMIT,
   REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
   REPOSITORY_MAP_LIMIT_BYTES,
   REPOSITORY_MAPPED_POSITION_MAX_GENERATED_LINES,
@@ -12,9 +7,9 @@ import {
 } from './constants'
 
 /**
- * The size limits one adapter reads a sealed bundle and its source map under.
+ * The size limits a served script and its source map are read under.
  *
- * Why it exists: the limits were fixed shared constants, which a Metro bundle (7.5 MB, a stop at generated line 190,118) exceeds. Every reader on a stop's path takes this object, defaulting to {@link DEFAULT_SOURCE_MAP_LIMITS}, so only an adapter that passes another profile reads larger maps. Read by the map walk, the mapped-position and generated-range scans, the bundle verifier, the bundle schema, the single-bundle read and seal, and the source resource of a run.
+ * Why it exists: a script and its map are held in the memory of the extension host while a stop is sealed, and a scan of the map holds that process, so both are bounded. The bound is that process and not the application's build tool, so every adapter reads under the one set {@link DEFAULT_SOURCE_MAP_LIMITS}; a scan takes another set only in a test that wants to reach a limit with little data.
  */
 export type SourceMapLimits = Readonly<{
   /** The most bytes the bundle's JavaScript may have. */
@@ -44,20 +39,11 @@ export const SOURCE_MAP_LIMIT_FIELD = {
   'mapped-scanned-chars': 'mappedScannedChars',
 } as const satisfies Record<SourceMapLimitName, keyof SourceMapLimits>
 
-/** Today's limits, used by every adapter that passes no profile. */
+/** The one set of limits, the same for every adapter. */
 export const DEFAULT_SOURCE_MAP_LIMITS: SourceMapLimits = Object.freeze({
   bundleBytes: REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
   mapBytes: REPOSITORY_MAP_LIMIT_BYTES,
   mappedGeneratedLines: REPOSITORY_MAPPED_POSITION_MAX_GENERATED_LINES,
   mappedSegments: REPOSITORY_MAPPED_POSITION_SEGMENT_LIMIT,
   mappedScannedChars: REPOSITORY_MAPPED_POSITION_MAX_SCANNED_CHARS,
-})
-
-/** The limits of the `expo-web-dev` adapter: 4 to 5 times what Metro's bundle of P08 measured. */
-export const EXPO_WEB_SOURCE_MAP_LIMITS: SourceMapLimits = Object.freeze({
-  bundleBytes: EXPO_WEB_BUNDLE_LIMIT_BYTES,
-  mapBytes: EXPO_WEB_MAP_LIMIT_BYTES,
-  mappedGeneratedLines: EXPO_WEB_MAPPED_POSITION_MAX_GENERATED_LINES,
-  mappedSegments: EXPO_WEB_MAPPED_POSITION_SEGMENT_LIMIT,
-  mappedScannedChars: EXPO_WEB_MAPPED_POSITION_MAX_SCANNED_CHARS,
 })

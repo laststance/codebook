@@ -18,15 +18,15 @@ interface ImportReferences {
   unfollowed: readonly UnfollowedLoadForm[]
 }
 
-/** The names between `import` and `from`: any non-quote characters, or a brace group that may hold quoted names; bounded, and its two alternatives never start with the same character, so matching cannot backtrack quadratically. */
+/** The names between `import` and `from`: a default name or `* as` name, then one brace group that may hold quoted names. A bundle of a large application lists hundreds of names there, so the group has no limit; it ends at the first character no such list holds, so no text is read twice for it. */
 const IMPORT_BINDINGS =
-  '(?:[^\'"`;(){}]|\\{[^{}`;()]{0,2000}\\}){0,2000}?\\bfrom\\s*'
+  '[^\'"`;(){}]{0,2000}?(?:\\{[^{}`;()]*\\}\\s*)?\\bfrom\\s*'
 const STATIC_IMPORT = new RegExp(
   `\\bimport\\s*(?:${IMPORT_BINDINGS})?(['"])(_*)\\1`,
   'dg',
 )
 const EXPORT_FROM =
-  /\bexport\s*(?:\*(?:\s+as\s+[^\s'",;(){}]+)?|\{[^{}]{0,2000}\})\s*from\s*(['"])(_*)\1/dg
+  /\bexport\s*(?:\*(?:\s+as\s+[^\s'",;(){}]+)?|\{[^{}]*\})\s*from\s*(['"])(_*)\1/dg
 const DYNAMIC_IMPORT = /\bimport\s*\(/
 const IMPORT_META_URL = /\bimport\.meta\.url\b/
 const IMPORT_SCRIPTS_CALL = /\bimportScripts\s*\(([^)]*)\)/dg

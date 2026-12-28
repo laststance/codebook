@@ -1,0 +1,10 @@
+{
+  "measured": "Next 16.4.3 dev server (next dev --webpack on Node 24.24.0, packages installed with pnpm 12.31.0) of an application made up for this fixture, after a GET each of /, /hours, /books/7 and /api/books. In it src/pages/index.tsx and src/pages/books/[id].tsx have getServerSideProps, src/pages/hours.tsx has getStaticProps, src/pages/api/books.ts is an API route, and src/pages/_app.tsx puts every page into a layout. The manifests beside this file are its .next/dev/build-manifest.json and .next/dev/server/pages-manifest.json; there was no app-paths-manifest.json.",
+  "pagesFiles": [
+    "src/pages/_app.tsx",
+    "src/pages/api/books.ts",
+    "src/pages/books/[id].tsx",
+    "src/pages/hours.tsx",
+    "src/pages/index.tsx"
+  ]
+}

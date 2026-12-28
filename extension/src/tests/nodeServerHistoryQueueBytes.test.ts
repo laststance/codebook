@@ -31,7 +31,7 @@ test('output offered while more than 4 MiB of stops are pending is dropped under
     bodyBytes: 0,
   })
   await writer.appendRequestSent({ elapsedMs: 2, attempt: 1 })
-  // Eight distinct sources of 512 KiB each (the largest a source entry stores): their `source` entries alone hold 4 MiB in the queue.
+  // Eight distinct sources of 512 KiB each: their `source` entries alone hold 4 MiB in the queue.
   const largeStops = Array.from({ length: 8 }, (_, index) => {
     const text = `${String(index)}${'x'.repeat(524_287)}`
     const capture = serverStopCapture({

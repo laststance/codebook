@@ -1,0 +1,264 @@
+{
+  "forbidden": [
+    "TanStack/query",
+    "reduxjs/redux",
+    "reduxjs/react-redux",
+    "reduxjs/redux-toolkit",
+    "laststance/bookmark-xp-explorer",
+    "laststance/nsx",
+    "laststance/switch-time",
+    "laststance/gitbox",
+    "elysiajs/elysia",
+    "remix-run/remix",
+    "voidzero-dev/void",
+    "middleapi/orpc",
+    "solidjs/solid",
+    "drizzle-team/drizzle-orm",
+    "sveltejs/svelte",
+    "vercel/eve",
+    "oven-sh/bun",
+    "fallow-rs/fallow",
+    "nubjs/nub",
+    "oxc-project/oxc",
+    "ryota-murakami/engawa",
+    "laravel/framework",
+    "symfony/symfony",
+    "ryota-murakami/desktop-walkthrough",
+    "laststance/nextjs-dashboard",
+    "ryota-murakami/nextjs-dashboard",
+    "vercel/next-learn"
+  ],
+  "used": [
+    {
+      "repository": "HelloCSV/HelloCSV",
+      "revision": "3b61d46e18cf6c30402b10acd397b11f70eca36b",
+      "drawnAt": "2026-12-27",
+      "cycle": "226",
+      "use": "Wiki, live run and replay, VS Code with Copilot Chat"
+    },
+    {
+      "repository": "tallstackui/tallstackui",
+      "revision": "b174d856633a198cb47aeebcf2ee38215158ef0f",
+      "drawnAt": "2026-12-27",
+      "cycle": "226",
+      "use": "Wiki, live run and replay, VS Code with the Claude Code extension"
+    },
+    {
+      "repository": "regexident/cargo-modules",
+      "revision": "8c0252fb5a2eb7e6908ad92743a71a2673c38e87",
+      "drawnAt": "2026-12-27",
+      "cycle": "226",
+      "use": "Wiki, live run and replay, Cursor"
+    },
+    {
+      "repository": "evanplaice/jquery-csv",
+      "revision": "555d41d2c25679a28254bef73ab40632abcc15fb",
+      "drawnAt": "2026-12-27",
+      "cycle": "226",
+      "use": "Wiki, live run and replay, Devin Desktop"
+    },
+    {
+      "repository": "filamentphp/plugin-skeleton",
+      "revision": "5552ceab46766919db63f4bd2a31b7b7f69a0daf",
+      "drawnAt": "2026-12-27",
+      "cycle": "226",
+      "use": "Wiki of a template whose tests hold no code of its own (drawn for a Pest run), Cursor with Agent"
+    },
+    {
+      "repository": "RNCryptor/RNCryptor",
+      "revision": "09b65118da7b7f1d14032d9850c1556e0d20853a",
+      "drawnAt": "2026-12-27",
+      "cycle": "226",
+      "use": "live run of a test of a Swift package with replay, Devin Desktop"
+    },
+    {
+      "repository": "ueberdosis/tiptap-php",
+      "revision": "2437860623d89a21a83129fd11da558fc2f1c489",
+      "drawnAt": "2026-12-27",
+      "cycle": "226",
+      "use": "live run of a Pest test with replay, VS Code with the Claude Code extension"
+    },
+    {
+      "repository": "heroui-inc/next-app-template",
+      "revision": "54e9f51e2edd4d6a6df9fbadb2ed81210bfb9f61",
+      "drawnAt": "2026-12-27",
+      "cycle": "226",
+      "use": "a page's live run with replay, VS Code with the Claude Code extension"
+    },
+    {
+      "repository": "latentcat/mpmath",
+      "revision": "f05fd9859d7bbf802effc50bd63f6657b4c36032",
+      "drawnAt": "2026-12-27",
+      "cycle": "226",
+      "use": "a live run of a Chrome extension with replay, Cursor with Agent"
+    },
+    {
+      "repository": "asadahimeka/yandere-masonry",
+      "revision": "a452d189577ef86397037884187e06594ad75112",
+      "drawnAt": "2026-12-27",
+      "cycle": "226",
+      "use": "not opened: it browses picture sites with adult content"
+    },
+    {
+      "repository": "sauravhathi/atsresume",
+      "revision": "adcf5b4391862dd40cf60f817cd396338b7b884c",
+      "drawnAt": "2026-12-27",
+      "cycle": "226",
+      "use": "a page live run with replay, VS Code with Copilot Chat"
+    },
+    {
+      "repository": "zhihui-hu/one-ip",
+      "revision": "bc4dec82db1615393311c28a1427788631fcb80f",
+      "drawnAt": "2026-12-27",
+      "cycle": "226",
+      "use": "a page's live run with replay, Devin Desktop with Devin Local"
+    },
+    {
+      "repository": "pinojs/pino",
+      "revision": "1cb7c3aeab6883cfa5b7ecdfc1cff6ecd590da40",
+      "drawnAt": "2026-12-27",
+      "cycle": "226",
+      "use": "one Jest or Mocha test explained live, with replay, Cursor with Agent"
+    },
+    {
+      "repository": "sparticleinc/chatgpt-google-summary-extension",
+      "revision": "bff54a73d98d082067feedffa3be9ad91c96c6c7",
+      "drawnAt": "2026-12-27",
+      "cycle": "226",
+      "use": "a live run of a built Chrome extension with replay, VS Code with the Claude Code extension"
+    },
+    {
+      "repository": "spiral-software/spiral-software",
+      "revision": "577b2c1268476c885fbb9984b9e06174f71b5386",
+      "drawnAt": "2026-12-27",
+      "cycle": "226",
+      "use": "a Bash script explained live, with replay, Devin Desktop"
+    },
+    {
+      "repository": "omdsh-dev/dsh-browser",
+      "revision": "3ae240341008e8569519adbbcbf22a0ddbeccdca",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "a live run of a Chrome extension with replay, Devin Desktop"
+    },
+    {
+      "repository": "unilei/kerkerker",
+      "revision": "18f097253a7b0af267bbd84aab0113852982784e",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "not opened: it gathers films from unofficial sources"
+    },
+    {
+      "repository": "COVID19Tracking/website",
+      "revision": "402375223a259ce7506fc91437f4e47e3069e500",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "one Jest or Mocha test explained live, VS Code with Copilot Chat"
+    },
+    {
+      "repository": "ixartz/SaaS-Boilerplate",
+      "revision": "e3952a7ed5b0ef172ac4363c4644b8c334d1094b",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "a live run of a Next application whose window is behind at the start, Cursor with Agent"
+    },
+    {
+      "repository": "lucaspulliese/next-ecommerce",
+      "revision": "c65309c9d6eead436e8213973f5349695a7f6adc",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "a click in a Next Pages Router app, VS Code with Claude Code"
+    },
+    {
+      "repository": "vercel/ai-chatbot-svelte",
+      "revision": "9247ebb9a4bba39284e144c98b22a496c158c271",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "a Wiki whose citations open files with a plus in their name, Devin Desktop"
+    },
+    {
+      "repository": "chathub-dev/chathub",
+      "revision": "852efba00ca7f2888093510b3add33f3ee01dc9b",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "a side panel run live, Cursor"
+    },
+    {
+      "repository": "itswadesh/svelte-commerce",
+      "revision": "0769ed0cac560ca5f00318466ef5838a4e86ecc6",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "a sent form that opens a new page, VS Code with Claude Code"
+    },
+    {
+      "repository": "rajput-hemant/lipi",
+      "revision": "eac9a79adf601491372d8bc376b36def3c50d67b",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "an operation on a page of a Next app, Devin Desktop"
+    },
+    {
+      "repository": "dan5py/react-vite-shadcn-ui",
+      "revision": "6be1e78987b5cc63706e40fd1a38d02bf6491ae3",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "a page of a Vite app opened again, VS Code with Claude Code"
+    },
+    {
+      "repository": "maciekt07/TodoApp",
+      "revision": "426d979b895cd61577af763c4eb0dd4589aaf4cf",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "what a page does when it is opened again, VS Code with Claude Code"
+    },
+    {
+      "repository": "dmstern/likers-blocker",
+      "revision": "b7d411f863b2a10cf280a9f22dcbcb75d799442b",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "a page of a built Chrome extension run live, VS Code with Copilot Chat"
+    },
+    {
+      "repository": "a16z/jolt",
+      "revision": "74452229dc7aca119fa2346aee58b1cd64b4b321",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "a small command line program explained live, VS Code with Claude Code"
+    },
+    {
+      "repository": "kee-org/browser-addon",
+      "revision": "132e0975f178eb30812c45290872a57aa62ede50",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "a Chrome extension run after the repair of shared bundles, Cursor with Agent"
+    },
+    {
+      "repository": "afteracademy/wimm-apis",
+      "revision": "c7ad6cd2e92b50ff4c64504b2c6871fb64c0b883",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "a run of server code, Devin Desktop with Devin Local"
+    },
+    {
+      "repository": "langwatch/better-agents",
+      "revision": "00c44b92fafc245fa051a34910128e36e85aad07",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "a Wiki after the guidance was rewritten, VS Code with Copilot Chat"
+    },
+    {
+      "repository": "michalszorad/react-social-login-buttons",
+      "revision": "3b2db51080183298fac4538862f65db614dd2b56",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "a Wiki of code about signing in, after the repair of what a figure hides, Cursor with Agent"
+    },
+    {
+      "repository": "panva/jose",
+      "revision": "58bb92ae61193d83eb6cb7dc4a538b435d9eb822",
+      "drawnAt": "2026-12-28",
+      "cycle": "226",
+      "use": "a Wiki of code about signing in, after the repair of what a figure hides, Cursor with Agent"
+    }
+  ]
+}

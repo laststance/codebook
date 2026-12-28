@@ -35,8 +35,8 @@ const ROUTE_HANDLER = {
 
 const API_ROUTE = {
   method: 'GET',
-  route: '/api/data',
-  path: '/api/data',
+  route: '/api/items',
+  path: '/api/items',
 }
 
 /**
@@ -189,11 +189,11 @@ test('a study with an API-route pause is saved as .study.v14.json, reopens with 
   const listed = (await library.list()).map((entry) => entry.format)
   const [observation] = reopened.observations
   const names = projectPauseNames(
-    [{ ...observation!, source: { line: 17 } }],
+    [{ ...observation!, source: { line: 12 } }],
     [
       {
         participant: 'server',
-        source: { path: 'src/pages/api/data.ts', line: 17 },
+        source: { path: 'src/pages/api/items.ts', line: 12 },
       },
     ],
   ).map((named) => named.name?.text)
@@ -206,13 +206,13 @@ test('a study with an API-route pause is saved as .study.v14.json, reopens with 
   assert.equal(observation?.execution, 'api-route')
   assert.deepEqual(observation?.apiRoute, {
     method: 'GET',
-    route: '/api/data',
-    path: '/api/data',
+    route: '/api/items',
+    path: '/api/items',
   })
   assert.equal(observation?.elapsedMs, 1600)
   assert.deepEqual(listed, ['v14'])
   assert.deepEqual(names, [
-    'After operation 2 · API route GET /api/data · src/pages/api/data.ts:17',
+    'After operation 2 · API route GET /api/items · src/pages/api/items.ts:12',
   ])
 })
 
@@ -356,12 +356,12 @@ test('Codebook 0.2.87 lists a .study.v14.json archive as saved by a newer Codebo
 })
 
 // Value: protects=DX-1 the replay and library name an API-route pause After operation k · API route METHOD route · path:line, never a route handler, server render or page load; fails_when=the label says Route handler, Server render or Page load, or drops the method or route; no_claim=where the label is drawn
-test('an API-route pause is named After operation 1 · API route GET /api/data · src/pages/api/data.ts:17', () => {
+test('an API-route pause is named After operation 1 · API route GET /api/items · src/pages/api/items.ts:12', () => {
   // Arrange
   const stops = [
     {
       participant: 'server',
-      source: { path: 'src/pages/api/data.ts', line: 17 },
+      source: { path: 'src/pages/api/items.ts', line: 12 },
     },
   ]
   const pause = {
@@ -371,7 +371,7 @@ test('an API-route pause is named After operation 1 · API route GET /api/data �
     apiRoute: API_ROUTE,
     declaredIndex: 0,
     executionIndex: 0,
-    source: { line: 17 },
+    source: { line: 12 },
   }
   // Act
   const names = projectPauseNames([pause], stops).map(
@@ -379,7 +379,7 @@ test('an API-route pause is named After operation 1 · API route GET /api/data �
   )
   // Assert
   assert.deepEqual(names, [
-    'After operation 1 · API route GET /api/data · src/pages/api/data.ts:17',
+    'After operation 1 · API route GET /api/items · src/pages/api/items.ts:12',
   ])
 })
 
@@ -402,11 +402,11 @@ test('the API-route pause message and label carry the API route, its request and
   // Assert
   assert.equal(
     message,
-    'Paused in the API route GET /api/data (request /api/data), observed after operation 1',
+    'Paused in the API route GET /api/items (request /api/items), observed after operation 1',
   )
   assert.equal(
     runMessage,
-    "Paused in the API route GET /api/data (request /api/data), observed after operation 1. The page's request waits for the handler; continue to let it answer, or stop it with codebook_stop.",
+    "Paused in the API route GET /api/items (request /api/items), observed after operation 1. The page's request waits for the handler; continue to let it answer, or stop it with codebook_stop.",
   )
   assert.deepEqual(label, snapshot)
 })

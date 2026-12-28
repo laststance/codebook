@@ -45,6 +45,39 @@ test('the baseline manifest reads its name, permissions, host permissions, popup
   assert.match(manifest.sha256, /^[a-f0-9]{64}$/)
 })
 
+test('an extension whose name is translated is called by that name, in its own default language', async (context) => {
+  // protects=the learner reads the name Chrome shows, not a placeholder; fails_when=the placeholder reaches the run's title and its saved replay; no_claim=the browser's own language
+  // Arrange
+  const root = await createRepositoryFixture(context, {
+    'manifest.json': JSON.stringify({
+      ...BASELINE_MANIFEST,
+      name: '__MSG_appName__',
+      default_locale: 'en',
+    }),
+    '_locales/en/messages.json': '{"AppName": {"message": "Reading list"}}',
+  })
+  // Act
+  const manifest = await readExtensionManifest(root)
+  // Assert
+  assert.equal(manifest.name, 'Reading list')
+})
+
+test('an extension whose translation is missing keeps the name of its manifest', async (context) => {
+  // protects=a broken translation stops no run; fails_when=the read refuses or the name is empty; no_claim=Chrome loads such an extension
+  // Arrange
+  const root = await createRepositoryFixture(context, {
+    'manifest.json': JSON.stringify({
+      ...BASELINE_MANIFEST,
+      name: '__MSG_appName__',
+      default_locale: 'en',
+    }),
+  })
+  // Act
+  const manifest = await readExtensionManifest(root)
+  // Assert
+  assert.equal(manifest.name, '__MSG_appName__')
+})
+
 test('a module worker is reported as module', async (context) => {
   // protects=ER3 module workers follow static imports; fails_when=type module is ignored; no_claim=the worker loads
   // Arrange
@@ -78,6 +111,24 @@ test('a manifest with no action and no background reports neither surface', asyn
   assert.equal(manifest.workerPath, undefined)
   assert.deepEqual(manifest.permissions, [])
   assert.deepEqual(manifest.hostPermissions, [])
+})
+
+test('a manifest whose build left out the version is refused by that reason before Chrome starts', async (context) => {
+  // protects=the learner hears what is missing instead of a refusal by Chrome after a build that "succeeded"; fails_when=a missing or empty version is accepted; no_claim=the form Chrome demands of a version
+  // Arrange / Act
+  const missing = await refusalOfManifest(
+    context,
+    JSON.stringify({ manifest_version: 3, name: 'Clip' }),
+  )
+  const empty = await refusalOfManifest(
+    context,
+    JSON.stringify({ manifest_version: 3, name: 'Clip', version: '' }),
+  )
+  // Assert
+  assert.equal(missing.code, 'MANIFEST_UNREADABLE')
+  assert.match(missing.message, /names no version/)
+  assert.match(missing.describe().recovery, /where it takes the version from/)
+  assert.match(empty.message, /names no version/)
 })
 
 test('a malformed manifest is refused as MANIFEST_UNREADABLE', async (context) => {

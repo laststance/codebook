@@ -92,7 +92,7 @@ function libraryRows(
  * @param library - The study library.
  * @param study - The study's catalog entry.
  * @returns The title or the question; `undefined` for a recording without a study and for an archive that cannot be read, which the entry's own words say.
- * @example await titleOf(library, study) // => 'Adding an invoice'
+ * @example await titleOf(library, study) // => 'Adding an order'
  */
 async function titleOf(
   library: LearningLibrary,
@@ -114,7 +114,7 @@ async function titleOf(
  * @param pageAddress - The last segment of an older page's address, as `nextUri` gave it ({@link placeOf}); none for the first page.
  * @returns The page, how many recordings there are, the address of the older ones, and how a replay opens.
  * @throws `INVALID_REFERENCE` for an address no page returned.
- * @example await readLibraryPage(store, instanceId) // => { total: 47, entries: [{ studyId: 'a_b', title: 'Adding an invoice', … }, …], nextUri: 'codebook://…/library/60000_a_b', … }
+ * @example await readLibraryPage(store, instanceId) // => { total: 47, entries: [{ studyId: 'a_b', title: 'Adding an order', … }, …], nextUri: 'codebook://…/library/60000_a_b', … }
  */
 export async function readLibraryPage(
   store: RecordingStore,

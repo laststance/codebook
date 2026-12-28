@@ -26,7 +26,7 @@ function readPackaged(...segments: string[]): Promise<string> {
   return readFile(join(__dirname, '..', '..', ...segments), 'utf8')
 }
 
-// Value: protects=the API-route configuration example is a complete version 3 configuration whose one server stop sits in src/pages/api/data.ts with afterOperation 1 and one required inspection, so a chat that copies it is not refused for afterOperation 0; fails_when=the example drifts from the operations schema or its afterOperation returns to 0; no_claim=that the placeholders name real files
+// Value: protects=the API-route configuration example is a complete version 3 configuration whose one server stop sits in src/pages/api/items.ts with afterOperation 1 and one required inspection, so a chat that copies it is not refused for afterOperation 0; fails_when=the example drifts from the operations schema or its afterOperation returns to 0; no_claim=that the placeholders name real files
 test('the API-route configuration example parses and stops after operation 1 in a placeholder API file', () => {
   // Arrange
   const example = JSON.parse(JSON.stringify(API_ROUTE_CONFIGURATION))
@@ -38,7 +38,7 @@ test('the API-route configuration example parses and stops after operation 1 in 
   assert.equal(example.entryPath, '/')
   assert.equal(example.participant, 'server')
   assert.equal(example.afterOperation, 1)
-  assert.equal(example.source.path, 'src/pages/api/data.ts')
+  assert.equal(example.source.path, 'src/pages/api/items.ts')
   assert.equal(example.operations.length, 1)
   assert.equal(example.operations[0].kind, 'click')
   assert.equal(example.inspections.length, 1)
@@ -62,7 +62,7 @@ test('the help states the API-route rule, identity limit, values guidance, refus
     'afterOperation of 1 or more',
     'execution \\"api-route\\"',
     'apiRoute { method, route, path }',
-    'After operation 1 · API route GET /api/data · src/pages/api/data.ts:17',
+    'After operation 1 · API route GET /api/items · src/pages/api/items.ts:12',
     "an earlier request with the same method and URL that reaches the line after the operation, or the server's own fetch of the same URL, can be the one that is attributed",
     'req.method, req.url and req.query are plain properties',
     "a local declared on the stop's own line has no value yet",
@@ -88,12 +88,12 @@ test('the API-route refusals say what to set and that nothing was started', () =
   // Act
   const beforeOperation = routeHandlerStopRefusal(
     'api-route-before-operation',
-    'src/pages/api/data.ts:17',
+    'src/pages/api/items.ts:12',
     0,
   )
   const edgeRuntime = routeHandlerStopRefusal(
     'api-route-edge-runtime',
-    'src/pages/api/data.ts:17',
+    'src/pages/api/items.ts:12',
     0,
   )
   // Assert

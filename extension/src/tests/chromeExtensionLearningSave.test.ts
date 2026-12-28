@@ -103,6 +103,23 @@ test('the Save item of an extension run reads recording, finished and saved with
   assert.equal(saved?.text, '$(warning) Learning partially saved · Open replay')
 })
 
+// Value: protects=a learner whose run reached no stop is not offered a replay that a click then refuses; fails_when=the item of an ended run without a pause or a result still says Save learning replay or can be clicked; no_claim=a run that recorded a result but no pause, which has a replay
+test('the Save item of an extension run that recorded nothing says so and offers no Save', async (context) => {
+  // Arrange
+  const { save, record, service } = await saveOverRun(context)
+
+  // Act
+  await service.stop({ instanceId: service.instanceId, runId: record.id })
+  const ended = save.item(record, 'Run finished · stops 0/2')
+
+  // Assert
+  assert.deepEqual(ended, {
+    text: 'Run finished · stops 0/2 · Nothing recorded for a replay',
+    tooltip:
+      'The extension run recorded no pause or result, so there is no replay to save. Ask the chat for a stop that the run reaches.',
+  })
+})
+
 // protects=AC3 Save: Save while the run is live asks with the recorded stop count, stops the run, seals it and tells the learner the Extension replay saved as partial with the first reason and Open replay; fails_when=the question, the stop or the notice change; no_claim=the library row
 test('Save while the extension run is live asks, stops it and reports an Extension replay saved as partial', async (context) => {
   // Arrange

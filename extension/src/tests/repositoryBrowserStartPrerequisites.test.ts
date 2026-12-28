@@ -33,7 +33,9 @@ async function rootWith(
 // Value: protects=a root page whose only file is the declared demo.html starts; fails_when=the root's precomputed index.html readiness judges a declared entry; no_claim=serving the page
 test('a root with only demo.html and entryPath /demo.html is ready to start', async (context) => {
   // Arrange
-  const root = await rootWith(context, { 'demo.html': '<h1>demo</h1>' })
+  const root = await rootWith(context, {
+    'demo.html': '<h1>demo</h1><script>run()</script>',
+  })
   // Act
   const result = await rootStaticPageEntryStartPrerequisites(
     READY_REPORT,
@@ -48,7 +50,9 @@ test('a root with only demo.html and entryPath /demo.html is ready to start', as
 // Value: protects=the default entry keeps the root readiness, which reports no-entry-page without index.html; fails_when=a / or absent entry is judged by another file; no_claim=the refusal wording
 test('a root with entryPath / or none keeps the root readiness', async (context) => {
   // Arrange
-  const root = await rootWith(context, { 'demo.html': '<h1>demo</h1>' })
+  const root = await rootWith(context, {
+    'demo.html': '<h1>demo</h1><script>run()</script>',
+  })
   // Act
   const slash = await rootStaticPageEntryStartPrerequisites(
     READY_REPORT,

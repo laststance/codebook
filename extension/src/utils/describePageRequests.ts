@@ -49,7 +49,7 @@ function describeRequestState(request: PageRequest): string {
  * Words one listed request: its method and path, how long after the window's start it was sent and where it stands.
  * @param request - The request as the fact lists it; its path is already masked.
  * @param timeBase - What the time counts from, `the input` or `the start of the entry load`.
- * @returns For example `GET /dashboard/invoices (312 ms after the input, status 200 received)`.
+ * @returns For example `GET /shop/orders (312 ms after the input, status 200 received)`.
  */
 function describeListedRequest(request: PageRequest, timeBase: string): string {
   return `${request.method} ${request.path} (${request.sentAfterMs} ms after ${timeBase}, ${describeRequestState(request)})`

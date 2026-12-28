@@ -1,6 +1,6 @@
 import type { ExplainerRecord } from './explainerRecords'
 
-/** The invented project the figures of the Structure family are drawn from: a reading room whose shelf is one page. The examples of `references/explainer-structure.md` cite the same lines. */
+/** The invented project the figures of the Structure family are drawn from: a reading room whose shelf is one page. */
 export const READING_ROOM: Record<string, string[]> = {
   'package.json': [
     '{',
@@ -27,12 +27,12 @@ export const READING_ROOM: Record<string, string[]> = {
     "import Books, { ShelfSkeleton } from '../../ui/shelf'",
     '',
     'export default async function Page({ searchParams }) {',
-    "  const { word = '', page = 1 } = await searchParams",
+    "  const { topic = 'maps', floor = 1 } = await searchParams",
     '  return (',
     '    <main>',
-    '      <Filter word={word} />',
+    '      <Filter topic={topic} />',
     '      <Suspense fallback={<ShelfSkeleton />}>',
-    '        <Books word={word} page={page} />',
+    '        <Books topic={topic} floor={floor} />',
     '      </Suspense>',
     '    </main>',
     '  )',
@@ -42,17 +42,17 @@ export const READING_ROOM: Record<string, string[]> = {
     "'use client'",
     "import { useRouter } from 'next/navigation'",
     '',
-    'export function Filter({ word }) {',
-    '  const { replace } = useRouter()',
-    '  return <input defaultValue={word} onChange={(event) => replace(`?word=${event.target.value}`)} />',
+    'export function Filter({ topic }) {',
+    '  const { push } = useRouter()',
+    '  return <select defaultValue={topic} onChange={(event) => push(`?topic=${event.target.value}`)} />',
     '}',
   ],
   'ui/shelf.tsx': [
     "import { findBooks } from '../lib/books'",
     "import { Cover } from './cover'",
     '',
-    'export default async function Shelf({ word, page }) {',
-    '  const books = await findBooks(word, page)',
+    'export default async function Shelf({ topic, floor }) {',
+    '  const books = await findBooks(topic, floor)',
     '  return (',
     '    <ul>',
     '      {books.map((book) => (',
@@ -80,12 +80,12 @@ export const READING_ROOM: Record<string, string[]> = {
     "import { query } from './db'",
     '',
     'export type Book = { id: number; title: string; isLent: boolean }',
-    'const PAGE_SIZE = 20',
+    'const MOST_BOOKS = 20',
     '',
-    'export async function findBooks(word, page) {',
+    'export async function findBooks(topic, floor) {',
     '  const rows = await query(',
-    "    'select * from books where title ilike $1 limit $2 offset $3',",
-    '    [`%${word}%`, PAGE_SIZE, (page - 1) * PAGE_SIZE],',
+    "    'select * from books where topic = $1 and floor = $2 limit $3',",
+    '    [topic, floor, MOST_BOOKS],',
     '  )',
     '  return rows.map(toBook)',
     '}',
@@ -119,7 +119,7 @@ export const FILE_TREE: ExplainerRecord = {
   files: [
     {
       path: 'app/shelf/page.tsx',
-      role: 'Reads the word from the address and puts the page together',
+      role: 'Reads the topic from the address and puts the page together',
       line: 5,
       has: 'function Page',
     },
@@ -130,7 +130,7 @@ export const FILE_TREE: ExplainerRecord = {
     },
     {
       path: 'ui/filter.tsx',
-      role: 'The field a word is typed into; runs in the browser',
+      role: 'The list a topic is chosen from; runs in the browser',
       line: 1,
       has: 'use client',
     },
@@ -138,11 +138,11 @@ export const FILE_TREE: ExplainerRecord = {
       path: 'ui/shelf.tsx',
       role: 'Asks for the books and lists them',
       line: 5,
-      has: 'findBooks(word, page)',
+      has: 'findBooks(topic, floor)',
     },
     {
       path: 'lib/books.ts',
-      role: 'Turns a word into a question to the database',
+      role: 'Turns a topic into a question to the database',
       line: 7,
       has: 'await query(',
     },
@@ -155,7 +155,7 @@ export const COMPONENT_TREE: ExplainerRecord = {
   kind: 'component-tree',
   title: 'What the shelf page draws',
   point:
-    'The word in the address reaches the list as a prop; no component keeps it.',
+    'The topic in the address reaches the list as a prop; no component keeps it.',
   components: [
     {
       id: 'layout',
@@ -204,7 +204,7 @@ export const COMPONENT_TREE: ExplainerRecord = {
       has: 'function Cover',
     },
   ],
-  props: ['word', 'book'],
+  props: ['topic', 'book'],
 }
 
 /** A Call Tree: a function of a library, and one that is handed on instead of called. */
@@ -212,7 +212,7 @@ export const CALL_TREE: ExplainerRecord = {
   id: 'books-calls',
   kind: 'call-tree',
   title: 'What asking for the books does',
-  point: 'One question goes to the database, whatever the word is.',
+  point: 'One question goes to the database, whatever the topic is.',
   calls: [
     {
       id: 'shelf',
@@ -308,7 +308,7 @@ export const STACK: ExplainerRecord = {
       label: 'HTTP',
       path: 'ui/filter.tsx',
       line: 6,
-      has: 'replace(',
+      has: 'push(',
     },
     {
       from: 'next',
@@ -353,10 +353,10 @@ export const CODE_MAP: ExplainerRecord = {
   areas: [
     {
       id: 'field',
-      label: 'Search field',
+      label: 'List of topics',
       path: 'ui/filter.tsx',
       line: 6,
-      has: '<input',
+      has: '<select',
     },
     {
       id: 'list',
@@ -415,10 +415,10 @@ export const ZOOM: ExplainerRecord = {
         {
           from: 'visitor',
           to: 'room',
-          label: 'looks for a book',
+          label: 'chooses a topic',
           path: 'ui/filter.tsx',
           line: 6,
-          has: '?word=',
+          has: '?topic=',
         },
       ],
     },

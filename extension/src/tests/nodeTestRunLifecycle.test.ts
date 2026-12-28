@@ -682,13 +682,13 @@ test('the run resource reads its learning coverage from its own cache as the sav
 
     // Assert
     assert.equal(before?.learningCoverage, 'none')
-    assert.equal(partly.nodeTest?.learningCoverage, 'partial')
+    assert.equal(partly.nodeTest?.learningCoverage, 'saved')
     assert.deepEqual(partly.nodeTest?.learningMissing, [
       { kind: 'stop', stop: 2 },
       { kind: 'result' },
     ])
-    assert.ok(partly.nextActions.includes('save-node-learning'))
-    assert.equal(fully.nodeTest?.learningCoverage, 'complete')
+    assert.ok(!partly.nextActions.includes('save-node-learning'))
+    assert.equal(fully.nodeTest?.learningCoverage, 'saved')
     assert.deepEqual(fully.nodeTest?.learningMissing, [])
     assert.ok(!fully.nextActions.includes('save-node-learning'))
     assert.equal(summariesAfterPolls, summariesBeforePolls)
@@ -1237,8 +1237,8 @@ test('a node-test start refused for full saved-study storage answers a typed PRE
   }
 })
 
-// Value: protects=a chat that ends a test run with codebook_stop is told to save what it explained, with the events of the history a step cites; fails_when=beforeAnswering or explainArguments is missing, counts stops instead of naming events, or stays once everything is explained; why_new=a chat answered well and saved nothing (Devin Local, 2026-12-25); no_claim=the other kinds of runs (beforeAnswering tests)
-test('stopping a Node test run asks the chat to save an explanation of its stops and its result before it answers, until all are explained', async () => {
+// Value: protects=a chat that ends a test run with codebook_stop being told to save what it explained, until an explanation is saved; fails_when=beforeAnswering or explainArguments is missing, or stays while a saved explanation leaves out a stop; no_claim=the other kinds of runs (beforeAnswering tests)
+test('stopping a Node test run asks the chat to save its explanation before it answers, until one is saved', async () => {
   // Arrange
   const run = await testRunHarness({ stops: 2 })
   try {
@@ -1249,7 +1249,6 @@ test('stopping a Node test run asks the chat to save an explanation of its stops
 
     // Act
     const { state } = await run.service.stopForTool(ids)
-    const steps = state.explainArguments?.content.steps ?? []
     const history = await run.service.nodeHistoryStore!.read(state.studyId)
     await run.service.explainNodeHistory({
       studyId: state.studyId,
@@ -1257,17 +1256,9 @@ test('stopping a Node test run asks the chat to save an explanation of its stops
       content: materialCiting(
         history.entries.flatMap(
           (entry): Parameters<typeof materialCiting>[0] =>
-            entry.type === 'stop'
-              ? [
-                  {
-                    type: 'stop' as const,
-                    sequence: entry.sequence,
-                    sourceHash: entry.source.hash,
-                  },
-                ]
-              : entry.type === 'result'
-                ? [{ type: 'result' as const, sequence: entry.sequence }]
-                : [],
+            entry.type === 'result'
+              ? [{ type: 'result' as const, sequence: entry.sequence }]
+              : [],
         ),
       ),
     })
@@ -1276,15 +1267,13 @@ test('stopping a Node test run asks the chat to save an explanation of its stops
     // Assert
     assert.match(
       state.beforeAnswering ?? '',
-      /^The learner can replay this run, but nothing explains its stops yet\. Save what you told them now with codebook_explain_node_history \(a step for events \d+, \d+ and \d+, /,
+      /^The learner can replay this run, but nothing explains it yet\. Save what you told them now with codebook_explain_node_history/,
     )
-    assert.deepEqual(
-      steps.map(({ reference }) => [reference.type, reference.sequence]),
-      history.entries
-        .filter(({ type }) => type === 'stop' || type === 'result')
-        .map(({ type, sequence }) => [type, sequence]),
-    )
-    assert.equal(explained.nodeTest?.learningCoverage, 'complete')
+    assert.deepEqual(state.explainArguments, {
+      studyId: state.studyId,
+      expectedRevision: 0,
+    })
+    assert.equal(explained.nodeTest?.learningCoverage, 'saved')
     assert.equal('beforeAnswering' in explained, false)
   } finally {
     await run.harness.close()
@@ -1984,7 +1973,7 @@ test('learning material saved after the result and before Stop is counted when t
 
     // Assert
     assert.equal(state.nodeTest?.historyStatus, 'complete')
-    assert.equal(state.nodeTest?.learningCoverage, 'complete')
+    assert.equal(state.nodeTest?.learningCoverage, 'saved')
     assert.deepEqual(state.nodeTest?.learningMissing, [])
     assert.equal(state.nextActions.includes('save-node-learning'), false)
   } finally {
@@ -2046,7 +2035,7 @@ test('learning material saved while the seal reads the capture gaps is counted w
 
     // Assert
     assert.equal(state.nodeTest?.historyStatus, 'complete')
-    assert.equal(state.nodeTest?.learningCoverage, 'complete')
+    assert.equal(state.nodeTest?.learningCoverage, 'saved')
     assert.deepEqual(state.nodeTest?.learningMissing, [])
     assert.equal(state.nextActions.includes('save-node-learning'), false)
   } finally {

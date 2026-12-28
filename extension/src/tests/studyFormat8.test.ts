@@ -499,7 +499,7 @@ test('the 0.2.72.0 rule lists a .study.v8.json archive as saved by a newer Codeb
   )
 })
 
-/** The study 0.2.72.0 (commit 2f5de949) saved for a version 3 run with a server-action stop, written by that commit's createOperationsStudy. */
+/** The study 0.2.72.0 (commit 2f5de949) saved for a version 3 run with a server-action stop, written by that commit's createOperationsStudy; its sample words and the hashes over them were replaced since, its fields and their order were not. */
 const SERVER_STOP_GOLDEN_PATH = resolve(
   __dirname,
   '../../src/tests/fixtures/operations-study-v0.2.72.0/server-action-stop-v3.study.v7.json',

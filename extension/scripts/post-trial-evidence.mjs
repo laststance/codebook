@@ -44,13 +44,9 @@ export const POST_EXIT = Object.freeze({ HIGH: 10, MEDIUM: 11, GH_FAILED: 12 })
 
 /**
  * Home-looking directories AGENTS.md publishes; a path is public only as exactly one of these or below one, matched case-sensitively as published.
- * `/Users/lume` is the macOS Space VM's account; the other two are the development-target checkouts.
+ * `/Users/lume` is the macOS Space VM's account, where every trial of a drawn repository runs.
  */
-export const PUBLIC_DIRECTORIES = Object.freeze([
-  '/Users/lume',
-  '/Users/ryotamurakami/repository/nextjs-dashboard',
-  '/home/murakami/laststance/nextjs-dashboard',
-])
+export const PUBLIC_DIRECTORIES = Object.freeze(['/Users/lume'])
 
 /** The file `--manifest` writes inside the evidence folder. */
 const MANIFEST_FILE_NAME = 'manifest.sha256'
@@ -81,8 +77,7 @@ Example:
     --manifest artifacts/c68-n68/vscode-run1
 
 Public home paths (matched case-sensitively, whole directory or followed by "/", no ".."):
-  /Users/lume, /Users/ryotamurakami/repository/nextjs-dashboard,
-  /home/murakami/laststance/nextjs-dashboard. Repo-relative paths are allowed.
+  /Users/lume. Repo-relative paths are allowed.
 
 Exit codes:
   0   posted

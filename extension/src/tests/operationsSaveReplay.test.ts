@@ -437,7 +437,7 @@ test('the recording context lists four operations with time and final effect, an
       {
         index: 1,
         kind: 'choose',
-        title: 'Customer',
+        title: 'Attendee',
         atMs: 1,
         outcome: 'dispatched',
       },
@@ -448,7 +448,7 @@ test('the recording context lists four operations with time and final effect, an
     {
       index: 1,
       kind: 'choose',
-      title: 'Customer',
+      title: 'Attendee',
       atMs: 1000,
       outcome: 'dispatched',
     },
@@ -469,7 +469,7 @@ test('the recording context lists four operations with time and final effect, an
     {
       index: 4,
       kind: 'click',
-      title: 'Create Invoice',
+      title: 'Create Booking',
       atMs: 3800,
       outcome: 'after-verified',
     },
@@ -675,8 +675,8 @@ test('a learning step links to its operation mark and a number with no operation
       explanationId: study.observations[0]!.interpretations[0]!.id,
       createdAt: study.observations[0]!.interpretations[0]!.createdAt,
       content: {
-        question: 'How is an invoice created?',
-        title: 'Create invoice',
+        question: 'How is a booking created?',
+        title: 'Create booking',
         summary: 'The form posts.',
         participants: [{ id: 'ui', label: 'UI' }],
         steps: [

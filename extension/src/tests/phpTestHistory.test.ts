@@ -89,7 +89,7 @@ test('a recorded PHP test run is a complete replay that names its PHP, its test 
   )
   assert.equal(
     describePhpTestReplayRow(summary),
-    "How does the cart add a price? · PHP test replay · testTotal → exit code 0 · 2 of 2 stops · Partial: the chat's explanation is not saved yet",
+    "How does the cart add a price? · PHP test replay · testTotal → exit code 0 · 2 of 2 stops · Saved; the chat's explanation is not saved yet",
   )
 })
 
@@ -270,7 +270,7 @@ test('a PHP test replay of a newer Codebook is refused with one sentence, and it
   )
   const newer = JSON.stringify({
     ...JSON.parse(await readFile(headerFile, 'utf8')),
-    formatVersion: 2,
+    formatVersion: 3,
   })
   await writeFile(headerFile, newer)
 
@@ -282,6 +282,30 @@ test('a PHP test replay of a newer Codebook is refused with one sentence, and it
     message: 'Recorded by a newer Codebook; update Codebook to open it.',
   })
   assert.equal(await readFile(headerFile, 'utf8'), newer)
+})
+
+// Value: protects=an older Codebook beside this one: it knows PHPUnit alone, reads those replays on and says of a Pest one that a newer Codebook recorded it; fails_when=both get one format, so that the older one answers with a schema's issues, or a Pest replay does not open here; no_claim=what the older Codebook shows
+test('a replay of a Pest test has a format of its own, and one of PHPUnit keeps the first', async (context) => {
+  // Arrange
+  const { repository, learningDirectory } = await historyIn(context)
+
+  // Act
+  const ofPhpunit = await recordPhpTestRun(repository, PROJECT)
+  const ofPest = await recordPhpTestRun(repository, PROJECT, {
+    changes: { adapter: 'pest', testName: 'adds a price' },
+  })
+  const { phpTestHistories } = reopened(learningDirectory)
+  const formats = []
+  for (const studyId of [ofPhpunit, ofPest]) {
+    const { header } = await phpTestHistories.read(studyId)
+    formats.push([header.adapter, header.formatVersion])
+  }
+
+  // Assert
+  assert.deepEqual(formats, [
+    ['phpunit', 1],
+    ['pest', 2],
+  ])
 })
 
 // Value: protects=the saved replays of the other languages: what a PHP stop has more is no part of theirs; fails_when=the shared way to the journal writes a field, or another order, into the stop of a Bash run, which its own schema or an older Codebook refuses; no_claim=the Rust and Swift journals beyond the writer they share with Bash
@@ -388,16 +412,16 @@ test('the end of a PHP test replay gives the exit code beside the expected one w
 
   // Assert
   assert.deepEqual(failing, {
-    state: 'PHPUnit ended with exit code 1 (0 expected)',
-    note: "Stops not reached: 2. The line did not run in the chosen test, or it ran in code given to `php -r`, where Xdebug does not pause, or Codebook let it pass because the file had changed or nobody could tell which test was running, which the Debug Console says. PHPUnit's report says whether the test ran at all.",
+    state: 'The test ended with exit code 1 (0 expected)',
+    note: "Stops not reached: 2. The line did not run in the chosen test, or it ran in code given to `php -r`, where Xdebug does not pause, or Codebook let it pass because the file had changed or nobody could tell which test was running, which the Debug Console says. The test's report says whether it ran at all.",
   })
-  assert.deepEqual(whole, { state: 'PHPUnit ended with exit code 0' })
+  assert.deepEqual(whole, { state: 'The test ended with exit code 0' })
   assert.deepEqual(stopped, {
-    state: 'Stopped by Codebook before PHPUnit ended',
+    state: 'Stopped by Codebook before the test ended',
     note: 'Stops not reached: 1.',
   })
   assert.deepEqual(stoppedByLearner, {
-    state: 'Stopped in the debugger before PHPUnit ended',
+    state: 'Stopped in the debugger before the test ended',
     note: 'Stops not reached: 1.',
   })
 })
@@ -423,10 +447,10 @@ test('a saved PHP test run keeps how often a stop was run over outside the test,
   // Assert
   assert.deepEqual(end.stopsPassed, [{ stopIndex: 1, count: 3 }])
   assert.equal(end.isEndUnseen, true)
-  assert.equal(state, 'PHPUnit ended with exit code 137 (0 expected)')
+  assert.equal(state, 'The test ended with exit code 137 (0 expected)')
   assert.equal(
     note,
-    "Stops not reached: 2. The line did not run in the chosen test, or it ran in code given to `php -r`, where Xdebug does not pause, or Codebook let it pass because the file had changed or nobody could tell which test was running, which the Debug Console says. PHPUnit's report says whether the test ran at all. PHP ended without telling its debugger, so a stop may have been run over unseen. Stop 2 was run over 3 times outside the chosen test: in a bootstrap file, a data provider, or a forked or another PHP process. Codebook went on there.",
+    "Stops not reached: 2. The line did not run in the chosen test, or it ran in code given to `php -r`, where Xdebug does not pause, or Codebook let it pass because the file had changed or nobody could tell which test was running, which the Debug Console says. The test's report says whether it ran at all. PHP ended without telling its debugger, so a stop may have been run over unseen. Stop 2 was run over 3 times outside the chosen test: in a bootstrap file, a data provider, or a forked or another PHP process. Codebook went on there.",
   )
 })
 
@@ -520,7 +544,7 @@ test('the run resource says how often a stop was run over outside the test, and 
   assert.equal(ended?.stopsPassedNote, undefined)
   assert.equal(
     ended?.stopsNotReachedNote,
-    "The line did not run in the chosen test, or it ran in code given to `php -r`, where Xdebug does not pause, or Codebook let it pass because the file had changed or nobody could tell which test was running, which the Debug Console says. PHPUnit's report says whether the test ran at all.",
+    "The line did not run in the chosen test, or it ran in code given to `php -r`, where Xdebug does not pause, or Codebook let it pass because the file had changed or nobody could tell which test was running, which the Debug Console says. The test's report says whether it ran at all.",
   )
   assert.match(
     unseen?.stopsNotReachedNote ?? '',

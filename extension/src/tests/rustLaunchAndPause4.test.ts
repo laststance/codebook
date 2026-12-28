@@ -88,7 +88,7 @@ const LOCALS: Pick<FakeDapScript, 'scopes' | 'variables'> = {
       {
         name: 'module',
         value: '{path:"src/lib.rs"}',
-        type: 'fallow_core::Module',
+        type: 'pantry_core::Module',
         variablesReference: 7,
       },
     ],
@@ -122,10 +122,15 @@ type Heard = {
  * @param script - How the fake `lldb-dap` behaves.
  * @param options.stops - The declared stops; {@link STOP} by default.
  * @param options.inspectionTimeoutMs - The bound of each read of a stop; {@link INSPECTION_TIMEOUT_MS} by default.
+ * @param options.continueAckTimeoutMs - The bound of a `continue` while no read of the stop is unanswered; 2 s by default.
  */
 async function launchHarness(
   script: FakeDapScript = {},
-  options: { stops?: CheckedRustStop[]; inspectionTimeoutMs?: number } = {},
+  options: {
+    stops?: CheckedRustStop[]
+    inspectionTimeoutMs?: number
+    continueAckTimeoutMs?: number
+  } = {},
 ) {
   const fake = await fakeLldbEditor({ ...LOCALS, ...script })
   const adapterOf: { send?: (message: DebugProtocol.Request) => void } = {}
@@ -143,7 +148,8 @@ async function launchHarness(
     {
       canonicalizePath: async (path) => path,
       launchTimeoutMs: 5_000,
-      continueAckTimeoutMs: 2_000,
+      continueAckTimeoutMs: options.continueAckTimeoutMs ?? 2_000,
+      busyContinueAckTimeoutMs: 3_000,
       inspectionTimeoutMs: options.inspectionTimeoutMs ?? INSPECTION_TIMEOUT_MS,
     },
   )
@@ -161,7 +167,7 @@ async function launchHarness(
     environment: { PATH: '/usr/bin:/bin' },
     adapterEnvironment: { PATH: '/usr/bin:/bin' },
     lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
-    executable: '/repo/target/debug/deps/fallow_core-1a2b3c',
+    executable: '/repo/target/debug/deps/pantry_core-1a2b3c',
     testName: 'analyze::tests::unused_export_is_reported',
     stops: options.stops ?? [STOP],
     initCommands: [],
@@ -219,7 +225,7 @@ function pauseAtStop(dap: FakeDap): void {
       path: STOP_FILE,
       line: STOP.line,
       column: 9,
-      name: 'fallow_core::analyze::unused_exports::find_unused_exports',
+      name: 'pantry_core::analyze::unused_exports::find_unused_exports',
     },
     'breakpoint',
     [dap.breakpointId(STOP_FILE, STOP.line)],
@@ -408,8 +414,43 @@ test('a variables read the debugger never answers publishes the stop once and it
   assert.equal(harness.heard.failed[0]?.details?.reason, 'pause-failed')
   assert.equal(
     harness.heard.failed[0]?.message,
-    'The debugger did not confirm within 2 s that it resumed the test, so whether the test is running is unknown. Codebook is ending what is left of the run; start the run again.',
+    'The debugger did not confirm within 3 s that it resumed the test, so whether the test is running is unknown. Codebook is ending what is left of the run; start the run again.',
   )
+})
+
+// protects=a learner at a stop of a very large program, whose values came too late, still reaches the end of the run: the continue waits behind the debugger's unfinished read instead of failing the run (seen natively on 2026-12-28: the run ended as pause-failed 22 s after its first stop); fails_when=the bound of an ordinary continue applies while the debugger still works on a read of the stop.
+test('a continue that waits behind an unfinished read of the stop resumes the test once that read ends', async () => {
+  // Arrange
+  const variables: { held?: HeldRead } = {}
+  const harness = await launchHarness(
+    {
+      onLaunch: servesOneAtATime(isVariablesRead, (held) => {
+        variables.held = held
+      }),
+    },
+    { continueAckTimeoutMs: 1 },
+  )
+  await launchOf(harness)
+  const dap = dapOf(harness)
+  pauseAtStop(dap)
+  await pauseHandled(harness)
+
+  // Act
+  const continued = harness.debug.continuePause(
+    harness.heard.declared[0]!.identity,
+  )
+  await waitUntil(
+    () => variables.held?.queued().includes('continue') === true,
+    'the continue waits behind the read',
+  )
+  variables.held?.release('answer')
+  await continued
+  testExits(dap)
+
+  // Assert
+  assert.deepEqual(harness.heard.failed, [])
+  assert.equal(harness.heard.resumed, 1)
+  assert.deepEqual(harness.heard.ended, [0])
 })
 
 // protects=a timeout of a later variables read (a field below a local) after an earlier value was read still keeps the run and records no value at all, with the reason that a declared value's read (not the Locals list) did not answer: the capture never mixes a value with the sentence that none was recorded; fails_when=the timeout of a read inside the walk escapes the catch (an unawaited return) and fails the run, the earlier value is kept, or the reason says the variables were not listed; no_claim=which field the real debugger is slow on
@@ -583,7 +624,7 @@ function ownedAdapter(
     workspace: '/repo',
     sessionName: 'codebook rust test rust-run-1',
     lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
-    program: '/repo/target/debug/deps/fallow_core-1a2b3c',
+    program: '/repo/target/debug/deps/pantry_core-1a2b3c',
     args: ['--exact', 'analyze::tests::unused_export_is_reported'],
     cwd: '/repo/crates/core',
     env: { PATH: '/usr/bin:/bin' },
@@ -1115,7 +1156,7 @@ async function checkedBinary(context: TestContext) {
     await mkdtemp(join(tmpdir(), 'codebook-rust-binary-')),
   )
   context.after(() => removeTestFolder(folder))
-  const path = join(folder, 'fallow_core-1a2b3c')
+  const path = join(folder, 'pantry_core-1a2b3c')
   await writeFile(path, 'checked test binary\n')
   const identity = readFileIdentity(path)
   assert.ok(identity, 'the stand-in binary has no identity')

@@ -31,8 +31,8 @@ const COMPLETE_FACTS: LibraryRunFacts = {
   package: '@acme/widgets',
   packageRoot: 'packages/widgets',
   prepared: true,
-  version: '2.14.0',
-  revision: '7114787aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  version: '2.6.0',
+  revision: '5e1f00daaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
   dirty: false,
   packageManager: { name: 'pnpm', version: '11.23.0' },
   buildMs: 7000,
@@ -202,7 +202,7 @@ test('refuses a format 16 study whose library facts break the state rules or dis
     // A prepared library without its build facts.
     libraryStudy({ ...COMPLETE_FACTS, version: undefined }),
     // Build facts on a library that was never prepared.
-    libraryStudy({ ...withoutBuildFacts, version: '2.14.0' }),
+    libraryStudy({ ...withoutBuildFacts, version: '2.6.0' }),
     // A complete observation without what was served.
     libraryStudy({ ...COMPLETE_FACTS, loaded: undefined }),
     // An unreadable observation that still claims a negative.

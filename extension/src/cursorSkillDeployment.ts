@@ -126,6 +126,7 @@ const SKILL_REFERENCE_RELATIVE_PATHS = [
   'browser-and-server-runs.md',
   'test-extension-script-runs.md',
   'deepwiki.md',
+  'wiki-recovery.md',
   ...WIKI_FIGURE_REFERENCES,
   'explainer-recorded.md',
 ].map((name) => `references/${name}`)
@@ -133,7 +134,7 @@ const SKILL_REFERENCE_RELATIVE_PATHS = [
 const WIKI_PUBLISHER_PART_RELATIVE_PATHS = [
   'skills/codebook/render-wiki.mjs',
   'skills/codebook/render-wiki-diagrams.mjs',
-  'skills/codebook/second-look.mjs',
+  'skills/codebook/diagram-layout.mjs',
   ...WIKI_FIGURE_MODULES.map((name) => `skills/codebook/${name}`),
   'skills/codebook/reader-shell.html',
   'dist/wikiFigureSource.js',

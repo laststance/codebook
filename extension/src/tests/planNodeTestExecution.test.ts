@@ -115,31 +115,31 @@ async function refusalOf(
   return { code: thrown.code, message: thrown.message }
 }
 
-// Value: protects=a TanStack-query-shaped package test running in its own package with the package's config and the hoisted Vitest; fails_when=the Vitest root stays the opened root, the filter stays repository-relative, the hoisted Vitest is not found, or a claim is made without a root config; why_new=node-test ran every test from the root, without the package's config (Cycle 0053 task 2); seam=real files, a stand-in Vitest package; no_claim=Vitest's own config loading (task 1 spike)
+// Value: protects=a workspace package's test running in its own package with the package's config and the hoisted Vitest; fails_when=the Vitest root stays the opened root, the filter stays repository-relative, the hoisted Vitest is not found, or a claim is made without a root config; why_new=node-test ran every test from the root, without the package's config (Cycle 0053 task 2); seam=real files, a stand-in Vitest package; no_claim=Vitest's own config loading (task 1 spike)
 test('a test under a package config runs in that package, with its path from there and the Vitest hoisted above it', async (context) => {
   // Arrange
   const root = await repository(context)
-  await write(root, 'packages/query-core/vite.config.ts')
-  await write(root, 'packages/query-core/src/__tests__/query.test.tsx')
+  await write(root, 'packages/cache-core/vite.config.ts')
+  await write(root, 'packages/cache-core/src/__tests__/cache.test.tsx')
   await installVitest(root, '.', '5.0.5')
   const { plan, claims } = planWith(
     root,
-    'packages/query-core/src/__tests__/query.test.tsx',
+    'packages/cache-core/src/__tests__/cache.test.tsx',
   )
 
   // Act
   const planned = await plan
 
   // Assert
-  assert.equal(planned.vitestRoot, join(root, 'packages/query-core'))
-  assert.equal(planned.filter, 'src/__tests__/query.test.tsx')
+  assert.equal(planned.vitestRoot, join(root, 'packages/cache-core'))
+  assert.equal(planned.filter, 'src/__tests__/cache.test.tsx')
   assert.equal(planned.vitest.directory, root)
   assert.equal(
     planned.vitest.program,
     join(root, 'node_modules/vitest/vitest.mjs'),
   )
   assert.deepEqual(planned.summary, {
-    vitestRoot: 'packages/query-core',
+    vitestRoot: 'packages/cache-core',
     vitestRootReason: 'nearest-config',
     rootClaim: 'not-applicable',
     vitestConfigFiles: ['vite.config.ts'],
@@ -184,7 +184,7 @@ test('a test under no package config runs at the opened root with its declared p
   })
 })
 
-// Value: protects=a redux-toolkit-shaped package whose only Vitest is its own; fails_when=the package's own Vitest is not the one run, or a repository without a root Vitest is refused; why_new=node-test refused a repository without a root Vitest (readVitestPrerequisite.ts:69 at 83a07385); seam=real files; no_claim=pnpm's or npm's install layout
+// Value: protects=a package whose only Vitest is its own; fails_when=the package's own Vitest is not the one run, or a repository without a root Vitest is refused; why_new=node-test refused a repository without a root Vitest (readVitestPrerequisite.ts:69 at 83a07385); seam=real files; no_claim=pnpm's or npm's install layout
 test('a package whose only Vitest is its own runs with that Vitest', async (context) => {
   // Arrange
   const root = await repository(context)
@@ -370,7 +370,7 @@ test('a test whose path from its Vitest root starts with a dash is refused', asy
 })
 
 /**
- * Builds an nsx-shaped repository: a root config and root Vitest beside a package with its own config, so a root claim applies.
+ * Builds a repository with two Vitest roots: a root config and root Vitest beside a package with its own config, so a root claim applies.
  * @param context - Removes the folder when the test ends.
  * @returns The repository's real root.
  * @example const root = await claimRepository(context)
@@ -378,13 +378,13 @@ test('a test whose path from its Vitest root starts with a dash is refused', asy
 async function claimRepository(context: TestContext): Promise<string> {
   const root = await repository(context)
   await write(root, 'vitest.config.ts')
-  await write(root, 'browser-extension/vitest.config.ts')
-  await write(root, 'browser-extension/tests/unit/popup.test.tsx')
+  await write(root, 'web-extension/vitest.config.ts')
+  await write(root, 'web-extension/tests/unit/popup.test.tsx')
   await installVitest(root, '.', '5.0.5')
   return root
 }
 
-const CLAIMED_TEST = 'browser-extension/tests/unit/popup.test.tsx'
+const CLAIMED_TEST = 'web-extension/tests/unit/popup.test.tsx'
 
 // Value: protects=the root claim keeping a test the root config already selects exactly once at the root, as it runs today, and asking with the root Vitest and the declared path; fails_when=such a test moves to its package config, or the claim's listing runs elsewhere or with another filter; why_new=CEO review root claim (H5 root-mode case); seam=the root listing is scripted; no_claim=Vitest's listing itself (listVitestForRootClaim tests)
 test('a test the root config selects exactly once keeps running at the root', async (context) => {
@@ -408,7 +408,7 @@ test('a test the root config selects exactly once keeps running at the root', as
     },
   ])
   assert.equal(planned.vitestRoot, root)
-  assert.equal(planned.nearestConfigDirectory, join(root, 'browser-extension'))
+  assert.equal(planned.nearestConfigDirectory, join(root, 'web-extension'))
   assert.equal(planned.filter, CLAIMED_TEST)
   assert.deepEqual(planned.summary, {
     vitestRoot: '.',
@@ -490,19 +490,19 @@ test('a root listing that selects the test zero times, under two projects or fai
     ]),
     [
       [
-        'browser-extension',
+        'web-extension',
         'nearest-config',
         'not-selected',
         'tests/unit/popup.test.tsx',
       ],
       [
-        'browser-extension',
+        'web-extension',
         'nearest-config',
         'several-projects',
         'tests/unit/popup.test.tsx',
       ],
       [
-        'browser-extension',
+        'web-extension',
         'nearest-config',
         'listing-failed',
         'tests/unit/popup.test.tsx',
@@ -656,7 +656,7 @@ test('a root holding a config-named folder beside its config makes no root claim
 
   // Assert
   assert.deepEqual(claims, [])
-  assert.equal(planned.summary.vitestRoot, 'browser-extension')
+  assert.equal(planned.summary.vitestRoot, 'web-extension')
   assert.equal(planned.summary.rootClaim, 'not-applicable')
 })
 

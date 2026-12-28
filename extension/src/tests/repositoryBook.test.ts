@@ -629,6 +629,7 @@ test('a seventeenth distinct book is saved and a sixty-fifth is rejected without
   assert.equal((await books.read('architecture', 1)).latestRevision, 20)
 })
 
+// Value: protects=an author whose book is full: the chat reads the code of a limit and what to do next; fails_when=a revision the file has no room for is refused without a code or without a way on, or an earlier revision is lost; no_claim=how the chat words it to the learner
 test('aggregate source and retained-file byte limits preserve earlier revisions even when individual sources are allowed', async (context) => {
   // Arrange
   const { books, intent, track, sources, path } = await bookHarness(context)
@@ -651,7 +652,8 @@ test('aggregate source and retained-file byte limits preserve earlier revisions 
   const before = await readFile(path)
   await assert.rejects(
     books.publish({ ...large, key: 'file-overflow', expectedRevision: 2 }),
-    /Storage limit exceeded/,
+    (error: { code?: string; message: string }) =>
+      error.code === 'LIMIT_EXCEEDED' && /second book/.test(error.message),
   )
   assert.deepEqual(await readFile(path), before)
   await assert.rejects(

@@ -13,7 +13,6 @@ import {
 } from './selectActiveWikiCandidate'
 import { wikiDraftChatOf } from './wikiDraftChatOf'
 import { wikiMarkerHostOf } from './wikiMarkerHostOf'
-import { wikiRunBoundMs } from './wikiRunBoundMs'
 import { WIKI_RUN_KIND_WORDS } from './wikiRunKindWords'
 import type { WikiRunKind, WikiUpdateHost } from './wikiUpdateRun'
 
@@ -38,10 +37,10 @@ const overrideGuidanceSentence = (
 /** One refusal of a Wiki update's start for an earlier chat that may still publish: the leftovers of that one chat the refusal names, which its "Update anyway" passes, and the sentence that names them. */
 type WikiLeftoverRefusal = { named: WikiLeftover[]; reason: string }
 
-/** What {@link findUnacknowledgedWikiLeftover} weighs besides the Wiki folder: the clock, the watch bound, another window's marker, this window's last run of this output, what "Update anyway" already passed, the listing of the candidates, and the override's name. */
+/** What {@link findUnacknowledgedWikiLeftover} weighs besides the Wiki folder: the clock, how long a silent chat is waited for, another window's marker, this window's last run of this output, what "Update anyway" already passed, the listing of the candidates, and the override's name. */
 type LeftoverLook = {
   nowMs: number
-  /** The bound a candidate that no record names is waited for: an update's watch bound. A stopped watch, another window's or this window's own, is waited for by the bound of its own run's kind ({@link wikiRunBoundMs}). */
+  /** How long a chat that may still work is waited for: from its candidate's last file, or from the end of its watch, another window's or this window's own ({@link WIKI_RUN_SILENCE_LIMIT_MS}). */
   watchTimeoutMs: number
   /** The kind of the start the leftover is in the way of: each sentence names its override, `Update anyway` for an update's start (the default) and `Generate anyway` for a generation's, and a generation's start words a candidate no record names as a write of the Wiki. */
   runKind?: WikiRunKind
@@ -84,14 +83,12 @@ function describeOtherWindowReservation(
 
 async function reservationRefusal(
   outputDirectory: string,
-  { nowMs, otherWindow, runKind }: LeftoverLook,
+  { nowMs, watchTimeoutMs, otherWindow, runKind }: LeftoverLook,
 ): Promise<WikiLeftoverRefusal | undefined> {
   if (otherWindow === undefined || otherWindow.watchEndedAtMs === undefined)
     return undefined
   const watchEndedAtMs = otherWindow.watchEndedAtMs
-  // The other window's chat is waited for by the bound of its own run's kind: a generation's is longer than an update's.
   const otherHost = wikiMarkerHostOf(otherWindow)
-  const watchTimeoutMs = wikiRunBoundMs(otherWindow.runKind, otherHost)
   if (
     nowMs >= watchEndedAtMs + watchTimeoutMs ||
     (await hasWikiPublishEndedWait(outputDirectory, {
@@ -129,11 +126,11 @@ async function reservationRefusal(
  */
 async function awaitedOwnRunOf(
   outputDirectory: string,
-  { nowMs, lastRun }: LeftoverLook,
+  { nowMs, watchTimeoutMs, lastRun }: LeftoverLook,
 ): Promise<WikiLastRun | undefined> {
   if (
     !lastRun?.mayAgentStillWork ||
-    nowMs >= lastRun.endedAtMs + wikiRunBoundMs(lastRun.runKind, 'vscode')
+    nowMs >= lastRun.endedAtMs + watchTimeoutMs
   )
     return undefined
   const hasPublishEndedWait = await hasWikiPublishEndedWait(outputDirectory, {
@@ -173,7 +170,7 @@ function ownChatReason(
  * Why: a candidate this window's stopped watch saw is that watch's chat's, so one refusal names both, in the sentence for this window's own chat ({@link ownChatReason}), and its "Update anyway" passes both; a candidate the watch never saw is named in a refusal of its own, before the refusal for the watch.
  * @param activeCandidate - The candidate that shows someone is still updating this Wiki ({@link selectActiveWikiCandidate}); `undefined` when there is none.
  * @param awaitedOwnRun - This window's own stopped watch while its chat is waited for; `undefined` otherwise.
- * @param watchTimeoutMs - The bound a candidate no record names is waited for; this window's own stopped watch, and the candidate it saw, are waited for by the bound of that run's kind ({@link wikiRunBoundMs}).
+ * @param watchTimeoutMs - How long the candidate and this window's own stopped watch are waited for.
  * @param overrideAction - The button each sentence names, `Update anyway` or `Generate anyway`.
  * @returns The candidate's refusal first, then the watch's; one refusal that names both when the watch saw the candidate, and the later end of the two waits: the candidate's (its writing plus the bound) or the watch's (its end plus the bound). Each sentence names its end as the first whole minute at or after it ({@link formatWaitEnd}), and each wait is over at its end, so a press at the named time is not refused again for the same chat.
  * @example
@@ -186,8 +183,6 @@ function ownChatRefusals(
   watchTimeoutMs: number,
   overrideAction: string,
 ): WikiLeftoverRefusal[] {
-  // This window's own stopped watch is waited for by the bound of its run's kind: a generation's is longer than an update's.
-  const ownRunBoundMs = wikiRunBoundMs(awaitedOwnRun?.runKind, 'vscode')
   const ownRunLeftover: WikiLeftover | undefined = awaitedOwnRun && {
     kind: 'last-run',
     endedAtMs: awaitedOwnRun.endedAtMs,
@@ -199,7 +194,7 @@ function ownChatRefusals(
             named: [ownRunLeftover],
             reason: ownChatReason(
               awaitedOwnRun,
-              awaitedOwnRun.endedAtMs + ownRunBoundMs,
+              awaitedOwnRun.endedAtMs + watchTimeoutMs,
               undefined,
               overrideAction,
             ),
@@ -224,7 +219,7 @@ function ownChatRefusals(
         reason: ownChatReason(
           awaitedOwnRun,
           Math.max(activeCandidate.writtenAtMs, awaitedOwnRun.endedAtMs) +
-            ownRunBoundMs,
+            watchTimeoutMs,
           activeCandidate,
           overrideAction,
         ),
@@ -247,7 +242,7 @@ function ownChatRefusals(
  *
  * @param outputDirectory - Resolved Wiki output folder.
  * @param look.nowMs - The present (epoch milliseconds).
- * @param look.watchTimeoutMs - The update's watch bound: how long a candidate that no record names is waited for; a stopped watch, another window's or this window's own, is waited for by the bound of its run's kind ({@link wikiRunBoundMs}).
+ * @param look.watchTimeoutMs - How long a candidate, another window's stopped watch and this window's own are waited for.
  * @param look.runKind - The kind of the refused start: each sentence names its override, `Update anyway` (an update's, the default) or `Generate anyway`.
  * @param look.otherWindow - The marker of another window that is live, a run or a stopped watch's reservation; `undefined` when there is none.
  * @param look.lastRun - This window's last run of this output; `undefined` when it had none (the caller passes none for a record of another output).

@@ -3,7 +3,7 @@ import { cargoFeatureArgs } from './cargoFeatureArgs'
 import type { RustBinExecutionPlan } from './planRustBinExecution'
 
 /**
- * Builds the `cargo build` / `cargo run` selection arguments for one planned Rust program: `--package`, `--bin` or `--example`, the declared features, and full unstripped `profile.dev` debug-information overrides for every workspace package holding the binary or a declared stop.
+ * Builds the `cargo build` / `cargo run` selection arguments for one planned Rust program: `--package`, `--bin` or `--example`, the declared features, and the `profile.dev` overrides that let the debugger read every package that holds the binary or a declared stop ({@link cargoDebugInfoArgs}).
  *
  * Why it exists: keeps `cargo build` and `cargo run` environment capture using the exact same Cargo target selection and profile overrides so the capture step finds the freshly compiled binary without triggering a second compile.
  * Called by {@link buildAndVerifyRustBinBinary}.
@@ -13,7 +13,7 @@ import type { RustBinExecutionPlan } from './planRustBinExecution'
  * @returns The arguments after `cargo build` or `cargo run`.
  * @example
  * cargoBinSelectionArgs(plan, 'linux')
- * // => ['--package', 'fallow-cli', '--bin', 'fallow', '--config', 'profile.dev.package.fallow-cli.debug=true', '--config', 'profile.dev.package.fallow-cli.strip="none"']
+ * // => ['--package', 'pantry-cli', '--bin', 'pantry', '--config', 'profile.dev.package.pantry-cli.debug=true', '--config', 'profile.dev.package.pantry-cli.strip="none"', '--config', 'profile.dev.package.pantry-cli.opt-level=0']
  */
 export function cargoBinSelectionArgs(
   plan: Pick<
@@ -23,7 +23,6 @@ export function cargoBinSelectionArgs(
     | 'manifestPath'
     | 'cargoFeatures'
     | 'debugInfoPackages'
-    | 'stopDependencies'
   >,
   platform: NodeJS.Platform,
 ): string[] {
@@ -33,6 +32,6 @@ export function cargoBinSelectionArgs(
     `--${plan.bin.kind}`,
     plan.bin.name,
     ...cargoFeatureArgs(plan),
-    ...cargoDebugInfoArgs('dev', plan, platform),
+    ...cargoDebugInfoArgs('dev', plan.debugInfoPackages, platform),
   ]
 }

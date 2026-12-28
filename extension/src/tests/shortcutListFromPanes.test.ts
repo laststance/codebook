@@ -68,7 +68,7 @@ test('in Cursor ? of the summary’s own view opens the editor’s list while th
       'codebook.learningSummary.focus',
     ])
     assert.ok(
-      harness.summaryPart.html.includes('id="learning-title"'),
+      harness.summaryPart.html.includes('id="learning-material"'),
       'the summary stays below the application',
     )
   } finally {

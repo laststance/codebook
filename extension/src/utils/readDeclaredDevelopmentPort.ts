@@ -18,6 +18,7 @@ import {
   DEVELOPMENT_SCRIPT_UNREAD_SEGMENT_MAX_CHARS,
   DEVELOPMENT_SCRIPT_TOO_LONG_REASON,
   DEVELOPMENT_SCRIPT_UNSAFE_ASSIGNMENT_NAME,
+  DEVELOPMENT_SCRIPT_OPTIONAL_VALUE_NEXT_FLAGS,
   DEVELOPMENT_SCRIPT_VALUELESS_NEXT_FLAGS,
   DEVELOPMENT_SERVER_DEFAULT_PORT,
   DEVELOPMENT_SERVER_MAX_PORT,
@@ -250,8 +251,43 @@ function takeFlagValue(
   return value
 }
 
+/** Gives the values the grammar accepts for a flag of `next dev`; `undefined` for a flag Next does not have. Called by {@link skipNextDevFlag} for a flag that can take one. @example nextFlagValues('--hostname') // => HOSTNAME_VALUE */
+function nextFlagValues(name: string): RegExp | undefined {
+  if (name === '-H' || name === '--hostname') return HOSTNAME_VALUE
+  if (DEVELOPMENT_SCRIPT_OPTIONAL_VALUE_NEXT_FLAGS.has(name))
+    return HOSTNAME_VALUE
+  return /^--experimental-https-[a-z-]+$/.test(name) ? PATH_VALUE : undefined
+}
+
 /**
- * Reads the flags after `next dev`: `-p`/`--port` (`-p N`, `-pN`, `--port N`, `--port=N`), `-H`/`--hostname`, `--turbo`, `--turbopack`, `--webpack`, `--experimental-https` and `--experimental-https-*` with a literal value. The last port wins, as in Next's own parser (F452).
+ * Reads one flag of `next dev` that does not name the port, with its value; called by {@link readNextDevFlags}, which only has to know that the line is one it understands.
+ * @param word - The word as written.
+ * @param flag - The same word, split.
+ * @param words - All words after `next dev`.
+ * @param cursor - The word's place; moves past a value.
+ * @throws {@link UnreadScriptError} For a flag Next does not have or a value that is no literal.
+ */
+function skipNextDevFlag(
+  word: string,
+  flag: SplitFlag,
+  words: readonly string[],
+  cursor: { index: number },
+): void {
+  if (DEVELOPMENT_SCRIPT_VALUELESS_NEXT_FLAGS.has(word)) return
+  const accepts = nextFlagValues(flag.name)
+  if (!accepts) throw new UnreadScriptError()
+  const following = words[cursor.index + 1]
+  const standsAlone =
+    flag.value === undefined && (!following || following.startsWith('-'))
+  const mayStandAlone = DEVELOPMENT_SCRIPT_OPTIONAL_VALUE_NEXT_FLAGS.has(
+    flag.name,
+  )
+  if (standsAlone && mayStandAlone) return
+  takeFlagValue(flag, words, cursor, accepts)
+}
+
+/**
+ * Reads the words after `next dev`: `-p`/`--port` (`-p N`, `-pN`, `--port N`, `--port=N`), Next's other flags ({@link skipNextDevFlag}) and `.`. The last port wins, as in Next's own parser.
  * @returns The last port flag's port, or `undefined` when none is given.
  * @throws {@link UnreadScriptError} For any other word or an invalid value.
  */
@@ -260,18 +296,14 @@ function readNextDevFlags(words: readonly string[]): number | undefined {
   const cursor = { index: 0 }
   for (; cursor.index < words.length; cursor.index += 1) {
     const word = words[cursor.index]!
+    // The one folder Next may be given here is the app's own; another one is not the app this run starts.
+    if (word === '.' || word === './') continue
     if (!word.startsWith('-')) throw new UnreadScriptError()
     const flag = splitFlag(word)
-    if (flag.name === '-p' || flag.name === '--port') {
-      // The port must be the flag's value: `-p=4000` is no port.
+    // The port must be the flag's value: `-p=4000` is no port.
+    if (flag.name === '-p' || flag.name === '--port')
       port = parsePort(takeFlagValue(flag, words, cursor, /^\d+$/))
-    } else if (flag.name === '-H' || flag.name === '--hostname') {
-      takeFlagValue(flag, words, cursor, HOSTNAME_VALUE)
-    } else if (/^--experimental-https-[a-z-]+$/.test(flag.name)) {
-      takeFlagValue(flag, words, cursor, PATH_VALUE)
-    } else if (!DEVELOPMENT_SCRIPT_VALUELESS_NEXT_FLAGS.has(word)) {
-      throw new UnreadScriptError()
-    }
+    else skipNextDevFlag(word, flag, words, cursor)
   }
   return port
 }
@@ -319,14 +351,28 @@ export function nextArguments(
   return undefined
 }
 
-/** Reads a `next dev` command: only `dev` and the allowed flags. @throws {@link UnreadScriptError} For `next build`, a positional word or any other flag, and, when Bun runs the line, for a command with no port flag and no `PORT` assigned in the script, since a `.env` file may set it (F499). */
+/**
+ * Gives the words after `next dev`, whose `dev` may be left out: it is Next's default command.
+ * Called by {@link readNextDevCommand} for the port and by {@link readNextDevPreparation} to find the statement.
+ * @param args - The words after the `next` program ({@link nextArguments}).
+ * @returns The words, or `undefined` for another command (`next build`).
+ * @example nextDevWords(['-p', '4000']) // => ['-p', '4000']
+ */
+export function nextDevWords(args: readonly string[]): string[] | undefined {
+  const [first] = args
+  if (first === 'dev') return args.slice(1)
+  return first === undefined || first.startsWith('-') ? [...args] : undefined
+}
+
+/** Reads a `next dev` command: `dev`, which may be left out, and the allowed flags. @throws {@link UnreadScriptError} For `next build`, a positional word or any other flag, and, when Bun runs the line, for a command with no port flag and no `PORT` assigned in the script, since a `.env` file may set it. */
 function readNextDevCommand(
   args: string[],
   env: PortEnv,
   scope: LineScope,
 ): DevelopmentCommand {
-  if (args[0] !== 'dev') throw new UnreadScriptError()
-  const port = readNextDevFlags(args.slice(1))
+  const words = nextDevWords(args)
+  if (!words) throw new UnreadScriptError()
+  const port = readNextDevFlags(words)
   if (port !== undefined) return { port, via: 'flag' }
   if (env.port !== undefined) return { port: env.port, via: 'assignment' }
   if (scope.bun) throw new UnreadScriptError([], 'bun-env')

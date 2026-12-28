@@ -24,7 +24,7 @@ import {
 const OPERATION_ACTION = 'repository-operation'
 const SUBMIT: RepositoryOperation = {
   kind: 'click',
-  title: 'Create Invoice',
+  title: 'Create Booking',
   selector: 'button[type=submit]',
 }
 const ENABLED_STOP = [

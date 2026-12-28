@@ -412,7 +412,7 @@ export function metadataTimeoutSentence(isInstalling: boolean): string {
  * @param manifestPath - Raw `manifest_path` from `cargo metadata`.
  * @param workspaceRoot - Canonical workspace root.
  * @returns The canonical folder, which says whose file a file is, and the `Cargo.toml` as Cargo names it, or `undefined`. A member behind a link keeps the link's path: started on the canonical one, Cargo finds no member there and builds the folder as a workspace of its own.
- * @example await resolvePackageFolder('fallow-cli', '/repo/crates/cli/Cargo.toml', '/repo') // => { root: '/repo/crates/cli', manifestPath: '/repo/crates/cli/Cargo.toml' }
+ * @example await resolvePackageFolder('pantry-cli', '/repo/crates/cli/Cargo.toml', '/repo') // => { root: '/repo/crates/cli', manifestPath: '/repo/crates/cli/Cargo.toml' }
  */
 export async function resolvePackageFolder(
   packageName: string,

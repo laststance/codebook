@@ -115,7 +115,9 @@ const DUTIES: readonly {
     pages: ['swift-test'],
     says: [
       'the editor will ask them to confirm',
-      'the script up to its build and all tests of the program run with their real effects',
+      'what then runs with its real effects',
+      'the build of the package and this one test',
+      'the script up to its build and all tests of the program',
     ],
   },
   {
@@ -153,7 +155,7 @@ const DUTIES: readonly {
     pages: ['chrome-extension'],
     says: [
       'Which extension and surface will run',
-      'which clicks you will perform',
+      'which actions you will perform',
       'a fresh one with seeded test data',
       "the learner's own Chrome data",
       'may reach the hosts its manifest declares',
@@ -168,9 +170,11 @@ const DUTIES: readonly {
     says: ['configuration.acknowledgedPermissions', 'tell the learner first'],
   },
   {
-    reference: 'Before a `wxt-build` start, also tell the learner',
+    reference: 'Before a start that builds, also tell the learner',
     pages: ['chrome-extension'],
-    says: ["the project's own WXT config, modules and Vite plugins"],
+    says: [
+      "the project's own build script, or its WXT config, modules and Vite plugins",
+    ],
   },
   {
     reference: 'Before `codebook_start`, tell the learner which script',
@@ -206,7 +210,7 @@ function dutiesOf(reference: string): string[] {
         (/\btell the learner\b|\bask the learner\b|\bname every permission\b/.test(
           sentence,
         ) &&
-          /\bbefore (?:`codebook_start`|the start|starting|a request that|a `wxt-build` start|you pass it)/i.test(
+          /\bbefore (?:`codebook_start`|the start|starting|a request that|a start that builds|you pass it)/i.test(
             sentence,
           )),
     )

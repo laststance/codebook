@@ -1,6 +1,6 @@
 import { StudyError } from '../errors'
 
-/** Why Codebook could not build the test program; the words of `SWIFT_TEST_BUILD_FAILED`'s recovery text. */
+/** Why Codebook could not build the test; the words of `SWIFT_TEST_BUILD_FAILED`'s recovery text. */
 export type SwiftBuildFailureReason =
   | 'recorder-failed'
   | 'swiftc-not-called'
@@ -15,6 +15,10 @@ export type SwiftBuildFailureReason =
   | 'output-folder'
   | 'program-not-started'
   | 'build-error'
+  | 'xcode-needed'
+  | 'platform-unsupported'
+  | 'test-not-found'
+  | 'bundle-missing'
   | 'debug-info-missing'
   | 'source-changed'
   | 'timeout'
@@ -22,8 +26,8 @@ export type SwiftBuildFailureReason =
   | 'cleanup-unconfirmed'
 
 /**
- * Builds a `SWIFT_TEST_BUILD_FAILED` with its reason; the project's command has run up to its compile by then, so its side effects read `partial` unless the caller says otherwise.
- * Called by {@link readSwiftcArguments}, {@link recordSwiftCommand} and {@link buildSwiftTestProgram}.
+ * Builds a `SWIFT_TEST_BUILD_FAILED` with its reason; the project's command has run up to its compile, or SwiftPM its manifest and plugins, by then, so its side effects read `partial` unless the caller says otherwise.
+ * Called by {@link readSwiftcArguments}, {@link recordSwiftCommand}, {@link buildSwiftTestProgram} and {@link buildSwiftPackageTest}.
  * @param reason - The reason word.
  * @param message - What happened, in one or two sentences.
  * @param details - More details beside the reason.

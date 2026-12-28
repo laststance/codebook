@@ -90,15 +90,15 @@ test('a module under src/ plans the package that owns it and its library', async
 
   // Assert
   assert.ok(plan, String(failure))
-  assert.equal(plan.packageName, 'fallow-types')
-  assert.equal(plan.packageId, workspace.packageIds['fallow-types'])
-  assert.equal(plan.packageRoot, workspace.packageRoots['fallow-types'])
+  assert.equal(plan.packageName, 'pantry-types')
+  assert.equal(plan.packageId, workspace.packageIds['pantry-types'])
+  assert.equal(plan.packageRoot, workspace.packageRoots['pantry-types'])
   assert.deepEqual(plan.target, {
     kind: 'lib',
-    name: 'fallow_types',
+    name: 'pantry_types',
     srcRealPath: workspace.file('crates/types/src/lib.rs'),
   })
-  assert.deepEqual(plan.debugInfoPackages, ['fallow-types'])
+  assert.deepEqual(plan.debugInfoPackages, ['pantry-types'])
   const [metadata] = cargo.requestsOf('metadata')
   assert.deepEqual(metadata?.arguments, [
     'metadata',
@@ -123,10 +123,10 @@ test('src/lib.rs of a package with a library and a binary plans the library', as
 
   // Assert
   assert.ok(plan, String(failure))
-  assert.equal(plan.packageName, 'fallow-core')
+  assert.equal(plan.packageName, 'pantry-core')
   assert.deepEqual(plan.target, {
     kind: 'lib',
-    name: 'fallow_core',
+    name: 'pantry_core',
     srcRealPath: workspace.file('crates/core/src/lib.rs'),
   })
 })
@@ -144,7 +144,7 @@ test('tests/api.rs plans the integration test target of its own package', async 
 
   // Assert
   assert.ok(plan, String(failure))
-  assert.equal(plan.packageName, 'fallow-core')
+  assert.equal(plan.packageName, 'pantry-core')
   assert.deepEqual(plan.target, {
     kind: 'test',
     name: 'api',
@@ -168,8 +168,8 @@ test('a module both the library and a binary could compile is refused as ambiguo
   assert.equal(failure.code, 'RUST_TEST_SOURCE_REFUSED')
   assert.equal(failure.details?.reason, 'target-ambiguous')
   assert.deepEqual(failure.details?.candidates, [
-    { kind: 'lib', name: 'fallow_core' },
-    { kind: 'bin', name: 'fallow' },
+    { kind: 'lib', name: 'pantry_core' },
+    { kind: 'bin', name: 'pantry' },
   ])
 })
 
@@ -181,7 +181,7 @@ test('a declared package that is no workspace member is refused', async (context
   // Act
   const { failure } = await planWith(
     workspace,
-    rustConfiguration(workspace, { package: 'fallow-graph' }),
+    rustConfiguration(workspace, { package: 'pantry-graph' }),
   )
 
   // Assert
@@ -189,9 +189,9 @@ test('a declared package that is no workspace member is refused', async (context
   assert.equal(failure.code, 'RUST_TEST_SOURCE_REFUSED')
   assert.equal(failure.details?.reason, 'package-not-found')
   assert.deepEqual(failure.details?.availablePackages, [
-    'fallow-types',
-    'fallow-core',
-    'fallow-cli',
+    'pantry-types',
+    'pantry-core',
+    'pantry-cli',
   ])
 })
 
@@ -203,7 +203,7 @@ test('a test file outside the declared package is refused', async (context) => {
   // Act
   const { failure } = await planWith(
     workspace,
-    rustConfiguration(workspace, { package: 'fallow-core' }),
+    rustConfiguration(workspace, { package: 'pantry-core' }),
   )
 
   // Assert
@@ -227,7 +227,7 @@ test('a stop in another workspace package adds that package to the debug informa
 
   // Assert
   assert.ok(plan, String(failure))
-  assert.deepEqual(plan.debugInfoPackages, ['fallow-types', 'fallow-core'])
+  assert.deepEqual(plan.debugInfoPackages, ['pantry-types', 'pantry-core'])
   assert.equal(plan.stops[1]?.declaredPath, 'crates/core/src/walk.rs')
 })
 
@@ -265,7 +265,7 @@ test('a test file whose hash changed answers SOURCE_CHANGED before Cargo runs', 
   // Assert
   assert.ok(failure instanceof StudyError)
   assert.equal(failure.code, 'SOURCE_CHANGED')
-  assert.equal(failure.details?.path, 'crates/types/src/levenshtein.rs')
+  assert.equal(failure.details?.path, 'crates/types/src/near_misses.rs')
   assert.equal(cargo.requests.length, 0)
 })
 
@@ -322,7 +322,7 @@ test('a cargo metadata during which rustup installs the pinned toolchain gets th
   const plan = await planning
 
   // Assert
-  assert.equal(plan.packageName, 'fallow-types')
+  assert.equal(plan.packageName, 'pantry-types')
   assert.deepEqual(cargo.signals, [])
 })
 

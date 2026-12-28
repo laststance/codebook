@@ -25,7 +25,7 @@ import { startableWithOf } from './startableWithOf'
 /** One reason a react-scripts app cannot start; the value `codebook_status` lists in `missing`. */
 type ReactScriptsGap =
   | 'react-scripts-installed'
-  | 'react-scripts-5'
+  | 'react-scripts-version'
   | 'start-script'
   | 'start-command-not-needed'
   | 'prestart-script'
@@ -74,7 +74,7 @@ const installedManifestSchema = z.object({
  * @param appFolder - The app's real folder.
  * @param repositoryRoot - The repository's real root.
  * @returns The installed package's folder and version (absent when it is not a short semantic version), or `undefined` when it is not installed, resolves outside the repository, or is another package.
- * @example await findInstalledReactScripts('/repo/examples/counter', '/repo') // => { directory: '/repo/node_modules/react-scripts', version: '5.0.1' }
+ * @example await findInstalledReactScripts('/repo/examples/widgets-cra', '/repo') // => { directory: '/repo/node_modules/react-scripts', version: '5.0.1' }
  */
 async function findInstalledReactScripts(
   appFolder: string,
@@ -99,16 +99,16 @@ async function findInstalledReactScripts(
 }
 
 /**
- * Judges one react-scripts app: installed inside the repository, major 5, an accepted `start` script and no `prestart`.
+ * Judges one react-scripts app: installed inside the repository, a supported major ({@link REACT_SCRIPTS_SUPPORTED_MAJORS}), an accepted `start` script and no `prestart`.
  *
  * Why it exists: `codebook_status` and the adapter's start must use one judgement (DX-9), so the chat never starts an app status called not ready. A not-ready app is a typed gap list, never a throw. Called by {@link discoverPackages} for each listed app, by {@link readRepositoryAdapterReadiness} for the root app, and by the adapter's workspace assessment.
  *
  * @param repositoryRoot - The opened repository's root.
  * @param packageRoot - The declared `packageRoot`; `undefined` or `"."` for the root app.
  * @param command - The declared `devServer.command`, which stands in for a `start` script outside the grammar or a missing one, never for one Codebook starts by itself; absent at status time.
- * @returns The judgement; `missing` lists `not-a-react-scripts-app` for a folder whose manifest does not declare react-scripts or is unreadable, else `react-scripts-installed`, `react-scripts-5`, `start-command-not-needed`, `start-script` and `prestart-script` as they apply.
+ * @returns The judgement; `missing` lists `not-a-react-scripts-app` for a folder whose manifest does not declare react-scripts or is unreadable, else `react-scripts-installed`, `react-scripts-version`, `start-command-not-needed`, `start-script` and `prestart-script` as they apply.
  * @throws `INVALID_CONFIGURATION` when `packageRoot` is no folder inside the repository ({@link resolveReadinessFolders}).
- * @example await readReactScriptsPackageReadiness('/repo', 'examples/counter') // => { readiness: { installed: true, ready: true, version: '5.0.1', missing: [], startScript: { form: 'accepted' } }, installationDirectory: '/repo/node_modules/react-scripts', assignments: {} }
+ * @example await readReactScriptsPackageReadiness('/repo', 'examples/widgets-cra') // => { readiness: { installed: true, ready: true, version: '5.0.1', missing: [], startScript: { form: 'accepted' } }, installationDirectory: '/repo/node_modules/react-scripts', assignments: {} }
  */
 export async function readReactScriptsPackageReadiness(
   repositoryRoot: string,
@@ -142,14 +142,14 @@ export async function readReactScriptsPackageReadiness(
   const start = parseReactScriptsStartScript(manifest?.scripts?.start)
   const missing: ReactScriptsGap[] = []
   if (!installation) missing.push('react-scripts-installed')
-  // An installed react-scripts whose version cannot be read as a short semantic version cannot be shown to be a supported major (4 or 5).
+  // An installed react-scripts whose version cannot be read as a short semantic version cannot be shown to be a supported major.
   else if (
     installation.version === undefined ||
     !(REACT_SCRIPTS_SUPPORTED_MAJORS as readonly number[]).includes(
       Number.parseInt(installation.version, 10),
     )
   )
-    missing.push('react-scripts-5')
+    missing.push('react-scripts-version')
   const isAccepted = start.readiness.form === 'accepted'
   // The version 3 schema admits only `react-scripts start` as the command, so it brings no assignments of its own.
   if (isAccepted && command !== undefined)

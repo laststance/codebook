@@ -356,8 +356,8 @@ test('the end carries the output tail', async () => {
   assert.deepEqual(end.output, { tail: 'seeded 3 items\n', truncated: false })
 })
 
-// protects=running time outside pauses is bounded at 60 s and a long pause is not counted; fails_when=a 100 s pause trips the limit or 60 s of running does not; no_claim=real elapsed time
-test('the running-time limit counts 60 s outside pauses and ignores a pause', async () => {
+// protects=running time outside pauses is bounded and a long pause is not counted; fails_when=a pause longer than the limit trips it, or running that long does not; no_claim=real elapsed time
+test('the running-time limit counts five minutes outside pauses and ignores a pause', async () => {
   // Arrange
   const harness = await runningHarness()
   await hit(harness, 0)
@@ -368,7 +368,7 @@ test('the running-time limit counts 60 s outside pauses and ignores a pause', as
   await harness.run.continue(pause)
 
   // Act
-  harness.clock.advance(60_000)
+  harness.clock.advance(300_000)
   const end = await endOf(harness)
 
   // Assert

@@ -10,6 +10,7 @@ import type {
   SwiftTestHistorySeal,
 } from './swiftTestHistorySchemas'
 import type { SwiftTestHistoryWriter } from './swiftTestHistoryWriter'
+import type { SwiftTestIdentity } from './swiftTestRuntimeTypes'
 import type { NodeServerJournalProgress } from './utils/nodeServerJournalRules'
 
 /**
@@ -19,16 +20,13 @@ import type { NodeServerJournalProgress } from './utils/nodeServerJournalRules'
 export type SwiftTestHistorySummary = Omit<
   RustBinHistorySummary,
   'profile' | 'packageName' | 'binName' | 'cwd' | 'argCount' | 'endKind'
-> & {
-  profile: 'swift-test'
-  /** The project's command, repository-relative. */
-  command: string
-  testFile: string
-  testName: string
-  endKind?: SwiftTestEndEntry['kind']
-  /** Whether the program reached the declared test, when it exited by itself. */
-  testReached?: boolean
-}
+> &
+  SwiftTestIdentity & {
+    profile: 'swift-test'
+    endKind?: SwiftTestEndEntry['kind']
+    /** Whether the program reached the declared test, when it exited by itself. */
+    testReached?: boolean
+  }
 
 /** The types the swift-test profile fixes for `NodeHistoryStore`, through {@link swiftTestStorageDescriptor}. */
 export type SwiftTestHistoryTypes = {

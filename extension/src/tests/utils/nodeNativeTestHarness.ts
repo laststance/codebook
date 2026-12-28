@@ -19,6 +19,7 @@ import {
   type NodeNativeTestWindow,
 } from '../../nodeTestNativeConstants'
 import type * as OwnedNodeTestRunModule from '../../ownedNodeTestRun'
+import type { PackageTestRunner } from '../../packageTestRunnerConstants'
 import type { ReplayDebugSnapshot } from '../../replayDebugSchemas'
 import { Cdp } from '../../runtimeSupport/cdp'
 import { sha256 } from '../../runtimeSupport/utils/sha256'
@@ -29,12 +30,15 @@ import {
   planNodeNativeTestExecution,
   type NodeNativeTestExecutionPlan,
 } from '../../utils/planNodeNativeTestExecution'
+import type { PackageTestExecutionPlan } from '../../utils/planPackageTestExecution'
 import * as prepareNodeNativeTestLaunchModule from '../../utils/prepareNodeNativeTestLaunch'
 import {
   buildNodeNativeTestArgs,
   prepareNodeNativeTestLaunch,
   type PreparedNodeNativeTestLaunch,
 } from '../../utils/prepareNodeNativeTestLaunch'
+import * as preparePackageTestLaunchModule from '../../utils/preparePackageTestLaunch'
+import type { PreparedPackageTestLaunch } from '../../utils/preparePackageTestLaunch'
 
 import { endProcessesAfter } from './endProcessesAfter'
 import { loadModule } from './loadModule'
@@ -379,6 +383,8 @@ export async function createMockedNodeNativeRun(
     exitBeforeFirstStop?: boolean
     verifyError?: Error
     rejectLivenessProbe?: boolean
+    /** Runs the same test as a Jest or Mocha run, whose process Codebook follows in the same way. */
+    packageRunner?: PackageTestRunner
     /** What the stop's declared inspections read, and the debugger's state saved with them; nothing by default. */
     captured?: {
       inspected: Awaited<
@@ -437,7 +443,21 @@ export async function createMockedNodeNativeRun(
     },
     windowToken,
   }
+  const { packageRunner } = options
+  const packageLaunch: PreparedPackageTestLaunch | undefined =
+    packageRunner && {
+      ...launch,
+      runner: packageRunner,
+      execution: {
+        runner: packageRunner,
+        runnerVersion: '30.1.0',
+        workingFolder: '.',
+      },
+      environment: {},
+      readFiles: [],
+    }
   const events: Array<{ type: string; detail: unknown }> = []
+  let attached: vscode.DebugConfiguration | undefined
   let tracker: vscode.DebugAdapterTracker | undefined
   let trackerFactory: vscode.DebugAdapterTrackerFactory | undefined
   let onTerminate: ((session: vscode.DebugSession) => void) | undefined
@@ -604,6 +624,7 @@ export async function createMockedNodeNativeRun(
         _folder: unknown,
         configuration: vscode.DebugConfiguration,
       ) {
+        attached = configuration
         for (const each of [rootSession, session])
           each.configuration = {
             ...each.configuration,
@@ -637,6 +658,10 @@ export async function createMockedNodeNativeRun(
       './utils/prepareNodeNativeTestLaunch': {
         ...prepareNodeNativeTestLaunchModule,
         prepareNodeNativeTestLaunch: async () => launch,
+      },
+      './utils/preparePackageTestLaunch': {
+        ...preparePackageTestLaunchModule,
+        preparePackageTestLaunch: async () => packageLaunch,
       },
       './utils/launchNodeTest': {
         launchNodeTest: async (request: {
@@ -747,16 +772,31 @@ export async function createMockedNodeNativeRun(
     column: 3,
     testTitles,
   })
-  const plan: NodeNativeTestExecutionPlan = {
-    runner: 'node-native',
-    workingFolder: directory,
-    testPath: './scripts/compute.test.mts',
-    testFile,
-    summary: { runner: 'node-native', workingFolder: '.' },
-  }
+  const plan: NodeNativeTestExecutionPlan | PackageTestExecutionPlan =
+    packageLaunch
+      ? {
+          runner: packageLaunch.runner,
+          workingFolder: directory,
+          testFile,
+          nodeArguments: [],
+          command: [],
+          environment: {},
+          runnerModule: '',
+          readFiles: [],
+          summary: packageLaunch.execution,
+        }
+      : {
+          runner: 'node-native',
+          workingFolder: directory,
+          testPath: './scripts/compute.test.mts',
+          testFile,
+          summary: { runner: 'node-native', workingFolder: '.' },
+        }
   const run = new module.OwnedNodeTestRun(
     directory,
-    configuration,
+    packageRunner
+      ? { ...configuration, adapter: packageRunner }
+      : configuration,
     process.execPath,
     (type, detail) => {
       events.push({
@@ -771,6 +811,7 @@ export async function createMockedNodeNativeRun(
   return {
     run,
     events,
+    getAttachedConfiguration: () => attached,
     getContinueCount: () => continueCount,
     getCdpClosed: () => cdpClosed,
     getStopDebuggingCalls: () => [...stopDebuggingCalls],

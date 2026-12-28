@@ -20,8 +20,8 @@ type ResolvedReactScriptsPackage = ResolvedPackage
  * @returns The resolved package.
  * @throws `INVALID_CONFIGURATION` for an unusable folder; `REACT_SCRIPTS_UNSUPPORTED` (`not-a-react-scripts-app`) for a folder whose manifest does not declare react-scripts. Nothing was started.
  * @example
- * const app = await resolveReactScriptsPackage('/repo', 'examples/counter')
- * app.toPackageRelative('examples/counter/src/App.js') // => 'src/App.js'
+ * const app = await resolveReactScriptsPackage('/repo', 'examples/widgets-cra')
+ * app.toPackageRelative('examples/widgets-cra/src/App.js') // => 'src/App.js'
  */
 export function resolveReactScriptsPackage(
   repositoryRoot: string,

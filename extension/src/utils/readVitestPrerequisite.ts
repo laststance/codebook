@@ -134,7 +134,7 @@ async function leavesRepository(root: string, path: string): Promise<boolean> {
  * - `too-old`: a version below 3.
  * - `program-missing`: a supported version without `vitest.mjs`.
  * @example
- * await readVitestPrerequisite('/repo', '/repo/packages/query-core')
+ * await readVitestPrerequisite('/repo', '/repo/packages/widgets')
  * // => { state: 'usable', version: '5.0.5', major: 5, program: '/repo/node_modules/.pnpm/vitest@5.0.5/node_modules/vitest/vitest.mjs', packageDirectory: '/repo/node_modules/.pnpm/vitest@5.0.5/node_modules/vitest' }
  * await readVitestPrerequisite('/repo', '/repo') // => { state: 'too-old', version: '2.1.8' }
  */

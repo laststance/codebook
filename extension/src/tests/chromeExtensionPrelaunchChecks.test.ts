@@ -178,6 +178,52 @@ test('a surface page path with a space, hash and percent sign gets an encoded su
   )
 })
 
+test('a popup whose manifest names a view behind ? and # opens that view, and its file is the one that is checked', async (context) => {
+  // protects=one HTML file with several views; fails_when=the address is looked up as a file name or loses its view; no_claim=Chrome opens it
+  // Arrange
+  const repositoryRoot = await repositoryWith(context, {
+    'ext/manifest.json': manifestWith({
+      action: { default_popup: 'popup/popup.html?view=popup#/home' },
+    }),
+  })
+  // Act
+  const run = await resolveChromeExtensionRun({
+    repositoryRoot,
+    configuration: parsedBaseline({}),
+  })
+  // Assert
+  assert.match(
+    run.surfaceUrl ?? '',
+    /^chrome-extension:\/\/[a-p]{32}\/popup\/popup\.html\?view=popup#\/home$/,
+  )
+  assert.equal(run.surface.path, 'popup/popup.html')
+})
+
+test('a declared page may name a view behind #, and a missing file is refused by its own name', async (context) => {
+  // protects=the same for a declared page; fails_when=the schema or the file check takes the view for a part of the name; no_claim=Chrome opens it
+  // Arrange
+  const repositoryRoot = await repositoryWith(context, {
+    'ext/options.html': '<script src="popup/popup.js"></script>',
+  })
+  // Act
+  const run = await resolveChromeExtensionRun({
+    repositoryRoot,
+    configuration: parsedBaseline({
+      surface: { kind: 'page', path: 'options.html#/general' },
+      stops: [{ path: 'popup/popup.js', line: 2, context: 'page' }],
+    }),
+  })
+  const refusal = await refusalOf(repositoryRoot, {
+    surface: { kind: 'page', path: 'settings.html#/general' },
+  })
+  // Assert
+  assert.match(run.surfaceUrl ?? '', /\/options\.html#\/general$/)
+  assert.equal(
+    refusal.message,
+    'configuration.surface.path does not exist: settings.html.',
+  )
+})
+
 test('a link inside node_modules or .git that points outside the repository is refused with extensionRoot dot', async (context) => {
   // protects=ER6 Chrome serves every file under the root; fails_when=links under node_modules or .git are skipped; no_claim=files there are loadable
   // Arrange

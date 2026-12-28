@@ -12,7 +12,7 @@ import { readBundledSkillFile } from './utils/readBundledSkillFile'
 const missingFrom = (text: string, phrases: readonly string[]): string[] =>
   phrases.filter((phrase) => !text.includes(phrase))
 
-// Protects from: a chat that plans single key strokes, or takes a plain text for typing, because the help says so (Solid's typeahead, 2026-12-26: five runs, no answer).
+// Protects from: a chat that plans single key strokes, or takes a plain text for typing, because the help says so, and gets no answer from a search box that waits for keys.
 test('the help says that a plain text arrives at once, when to type it key by key, and what a stop in the middle shows', () => {
   // Arrange
   const { kinds, typing } = operationsHelp().operationsDeclare

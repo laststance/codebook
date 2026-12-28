@@ -101,10 +101,10 @@ test('Saved studies lists a saved Rust test replay with its title, test, result,
     // Assert
     assert.equal(row?.profile, 'rust-test')
     assert.equal(row?.format, 'node-test-history')
-    assert.equal(listed?.testName, 'tests::closest_match_finds_typo')
+    assert.equal(listed?.testName, 'tests::nearest_label_finds_typo')
     assert.equal(
       row?.outcome,
-      'Finding the closest match · Rust test replay · tests::closest_match_finds_typo → Test passed · 2 of 2 stops · Saved',
+      'Finding the closest match · Rust test replay · tests::nearest_label_finds_typo → Test passed · 2 of 2 stops · Saved',
     )
   } finally {
     await harness.close()
@@ -137,13 +137,13 @@ test('Open replay of a saved Rust test replay lands on its first stop with the r
     assert.equal(harness.documentTextOf(slotUri(harness)), RUST_SOURCE_TEXT)
     assert.equal(
       presented?.label,
-      'Recorded Rust test stop 1 · src/levenshtein.rs:4',
+      'Recorded Rust test stop 1 · src/near_misses.rs:4',
     )
     assert.deepEqual(
       presented?.snapshot?.frames.map((frame) => frame.name),
       [
-        'levenshtein::closest_match',
-        'levenshtein::tests::closest_match_finds_typo',
+        'near_misses::nearest_label',
+        'near_misses::tests::nearest_label_finds_typo',
       ],
     )
     assert.deepEqual(
@@ -201,7 +201,7 @@ test('Next stop moves the source line, the debugger snapshot and the output of a
     )
     assert.equal(
       presented?.label,
-      'Recorded Rust test stop 2 · src/levenshtein.rs:6',
+      'Recorded Rust test stop 2 · src/near_misses.rs:6',
     )
     assert.equal(presented?.snapshot?.frames[0]?.line, 6)
     assert.equal(presented?.snapshot?.frames[0]?.source?.line, 6)
@@ -276,7 +276,7 @@ test('the Application pane of a Rust test replay shows the verdict only once the
     assert.equal(atStop?.profile, 'rust-test')
     assert.equal(
       atStop?.name,
-      'Rust test replay · tests::closest_match_finds_typo',
+      'Rust test replay · tests::nearest_label_finds_typo',
     )
     assert.equal(atStop?.request, undefined)
     assert.equal(
@@ -555,7 +555,7 @@ test('after a reload no Rust test replay reopens by itself, and its reopen lands
     assert.equal(fresh.inspect().view?.nodeReplayProfile, 'rust-test')
     assert.equal(
       presented?.label,
-      'Recorded Rust test stop 2 · src/levenshtein.rs:6',
+      'Recorded Rust test stop 2 · src/near_misses.rs:6',
     )
     assert.equal(presented?.snapshot?.frames[0]?.source?.text, RUST_SOURCE_TEXT)
     assert.equal(

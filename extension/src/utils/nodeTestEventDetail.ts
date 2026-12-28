@@ -22,7 +22,7 @@ const STOP_REASON_LIMIT_CHARS = 128
 /** The most variable names of one stop an event lists. */
 const VARIABLE_NAMES_LIMIT = 64
 
-/** Allowed `phase` values for `node-test.stop-outside-test` emitted by {@link OwnedNodeTestRun} on `adapter: "node-native"`. */
+/** Allowed `phase` values for `node-test.stop-outside-test` emitted by {@link OwnedNodeTestRun} for a runner whose process Codebook follows: Node's own, Jest or Mocha. */
 const NODE_NATIVE_TEST_WINDOW_PHASES: readonly NodeNativeTestWindowPhase[] = [
   'outside',
   'hook',
@@ -205,7 +205,7 @@ const NODE_TEST_EVENT_FIELDS: ReadonlyMap<
     }),
   ],
   [
-    // A Bun or Node-native pause at a declared stop outside the cited test: which stop, how many tests the runner had entered, whether Codebook resumed it or left it to the learner, and (on node-native) the execution phase.
+    // A pause at a declared stop outside the cited test: which stop, how many tests the runner had entered, whether Codebook resumed it or left it to the learner, and (for every runner but Bun's) the execution phase.
     'node-test.stop-outside-test',
     (input) => ({
       index: input.index,

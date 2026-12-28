@@ -1,4 +1,5 @@
 import {
+  EXPO_WEB_OTHER_MAJORS_REASON,
   EXPO_WEB_SUPPORTED_MAJOR,
   EXPO_WEB_SUPPORTED_MAJORS,
   MILLISECONDS_PER_SECOND,
@@ -8,6 +9,8 @@ import {
 import type { OneBasedLine } from './domainTypes'
 import { StudyError, type ErrorCode } from './errors'
 import { reactScriptsInstallCommandOf } from './reactScriptsRefusals'
+import type { SourceMapLimitName } from './sourceMapLimits'
+import { majorRange } from './utils/majorRange'
 
 /**
  * The stable codes the `expo-web-dev` adapter refuses with, in the order of the groups of the agent-ready contract:
@@ -133,17 +136,17 @@ export function expoWebNotInstalledRefusal(
  * @param installedVersion - The `version` of the installed `expo` manifest, or `undefined` when it holds no readable version.
  * @returns The refusal: `details.reason: "expo-version"`, `installedVersion` (absent when unreadable), authoritative `supportedMajors`, legacy `supportedMajor`, and `sideEffects: "none"`.
  * @example
- * expoWebVersionRefusal('56.0.3').details?.supportedMajors // => [57, 58]
- * expoWebVersionRefusal('56.0.3').details?.supportedMajor // => 57
+ * expoWebVersionRefusal('50.0.3').details?.installedVersion // => '50.0.3'
+ * expoWebVersionRefusal('50.0.3').details?.supportedMajor // => 57
  * expoWebVersionRefusal(undefined).details?.installedVersion // => undefined
  */
 export function expoWebVersionRefusal(installedVersion?: string): StudyError {
-  const supportedLabel = EXPO_WEB_SUPPORTED_MAJORS.join(' or ')
+  const supported = `Codebook supports Expo SDK ${majorRange(EXPO_WEB_SUPPORTED_MAJORS)}: ${EXPO_WEB_OTHER_MAJORS_REASON}. ${NOTHING_STARTED}`
   return expoWebRefusal(
     'EXPO_WEB_UNSUPPORTED',
     installedVersion === undefined
-      ? `The installed expo has no readable version; Codebook supports Expo SDK ${supportedLabel}. ${NOTHING_STARTED}`
-      : `Expo ${installedVersion} is installed; Codebook supports Expo SDK ${supportedLabel}. ${NOTHING_STARTED}`,
+      ? `The installed expo has no readable version. ${supported}`
+      : `Expo ${installedVersion} is installed. ${supported}`,
     `Tell the learner that the installed expo (details.installedVersion, absent when its version is unreadable) is not one of the majors named in details.supportedMajors (legacy details.supportedMajor), so this version cannot observe the app; never edit the project or its dependencies. Start again only if the learner changes the app. ${recoveryEnd('EXPO_WEB_UNSUPPORTED')}`,
     {
       reason: 'expo-version',
@@ -464,7 +467,7 @@ export function expoWebSetupDeadlineRefusal(
  * @param files - Every offending repository-relative stop file, in declared order.
  * @returns The refusal: `details.reason: "outside-package"`, `files`, `packageRoot` and `sideEffects: "none"`.
  * @example
- * expoWebOutsidePackageRefusal('apps/app', ['lib/a.ts']).details?.files // => ['lib/a.ts']
+ * expoWebOutsidePackageRefusal('apps/mobile', ['lib/a.ts']).details?.files // => ['lib/a.ts']
  */
 export function expoWebOutsidePackageRefusal(
   packageRoot: string,
@@ -491,7 +494,7 @@ export function expoWebOutsidePackageRefusal(
  * @param files - The offending repository-relative stop files.
  * @returns The refusal: `details.reason: "outside-package"`, `files`, `packageRoot` and `sideEffects: "partial"`.
  * @example
- * expoWebSealedOutsidePackageRefusal('apps/app', ['lib/a.ts']).details?.sideEffects // => 'partial'
+ * expoWebSealedOutsidePackageRefusal('apps/mobile', ['lib/a.ts']).details?.sideEffects // => 'partial'
  */
 export function expoWebSealedOutsidePackageRefusal(
   packageRoot: string,
@@ -531,7 +534,7 @@ export function expoWebAmbiguousSourceRefusal(file: string): StudyError {
  * @param files - Every offending repository-relative stop file.
  * @returns The refusal: `details.reason: "node-modules"`, `files` and `sideEffects: "none"`.
  * @example
- * expoWebNodeModulesRefusal(['apps/app/node_modules/lib/index.js']).details?.reason // => 'node-modules'
+ * expoWebNodeModulesRefusal(['apps/mobile/node_modules/lib/index.js']).details?.reason // => 'node-modules'
  */
 export function expoWebNodeModulesRefusal(
   files: readonly string[],
@@ -549,7 +552,7 @@ export function expoWebNodeModulesRefusal(
  * @param files - The offending repository-relative stop files.
  * @returns The refusal: `details.reason: "node-modules"`, `files` and `sideEffects: "partial"`.
  * @example
- * expoWebSealedNodeModulesRefusal(['apps/app/node_modules/lib/index.js']).details?.sideEffects // => 'partial'
+ * expoWebSealedNodeModulesRefusal(['apps/mobile/node_modules/lib/index.js']).details?.sideEffects // => 'partial'
  */
 export function expoWebSealedNodeModulesRefusal(
   files: readonly string[],
@@ -590,23 +593,16 @@ export function expoWebUnmappedLineRefusal(
   )
 }
 
-/** The reading limits `details.limit` of a `map-limit` refusal names; the value of each comes from the limits profile that applied. */
-type ExpoWebMapLimit =
-  | 'map-bytes'
-  | 'mapped-position-segments'
-  | 'mapped-generated-lines'
-  | 'mapped-scanned-chars'
-
 /**
- * Builds the `EXPO_WEB_SEAL_FAILED` refusal of a served source map that exceeds a reading limit of the Expo profile (E-1).
+ * Builds the `EXPO_WEB_SEAL_FAILED` refusal of a served source map that exceeds a reading limit.
  * @param limit - Which limit was hit.
- * @param limitValue - The value of that limit in the Expo limits profile.
+ * @param limitValue - The value of that limit.
  * @returns The refusal: `details.reason: "map-limit"`, `limit`, `limitValue` and `sideEffects: "partial"`.
  * @example
  * expoWebMapLimitRefusal('map-bytes', 67_108_864).details?.limitValue // => 67108864
  */
 export function expoWebMapLimitRefusal(
-  limit: ExpoWebMapLimit,
+  limit: SourceMapLimitName,
   limitValue: number,
 ): StudyError {
   return expoWebRefusal(

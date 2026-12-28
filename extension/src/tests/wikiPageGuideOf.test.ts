@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { wikiPageGuideOf } from '../utils/wikiPageGuideOf'
 
-// Value: protects=the guide a large Wiki's reader questions route through: each page's title, what its first paragraph says, and every source its list and diagrams cite, once each; fails_when=the guide drops a diagram source, repeats a path, keeps markup or character references in the summary, or keeps a page that cites nothing or has no title; why_new=Cycle 0119 (H1 E2 step 6, F1: questions routed through raw paths never reached TanStack/query's core); seam=none (the real function); no_claim=that a page's first paragraph summarizes it well
+// Value: protects=the guide a large Wiki's reader questions route through: each page's title, what its first paragraph says, and every source its list and diagrams cite, once each; fails_when=the guide drops a diagram source, repeats a path, keeps markup or character references in the summary, or keeps a page that cites nothing or has no title; seam=none (the real function); no_claim=that a page's first paragraph summarizes it well
 test('the page guide keeps each page title, the start of its first paragraph and every source it cites once', () => {
   // Arrange
   const pages = [

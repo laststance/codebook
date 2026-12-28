@@ -30,6 +30,21 @@ function declaration(overrides: Record<string, unknown> = {}) {
   }
 }
 
+/** A valid declaration of one test of a package; each test changes one field. */
+function packageDeclaration(overrides: Record<string, unknown> = {}) {
+  const { version, book, source, inspections } = declaration()
+  return {
+    version,
+    adapter: 'swift-package',
+    book,
+    packageRoot: 'packages/pricing',
+    testName: 'PriceTests.DiscountTests/testCutsPrice',
+    source,
+    inspections,
+    ...overrides,
+  }
+}
+
 /** The messages of the issues a refused declaration reports. */
 function refusalMessages(input: unknown): string[] {
   const result = swiftTestConfigSchema.safeParse(input)
@@ -47,6 +62,43 @@ test('a declaration that names the command, the test and one stop is accepted un
 
   // Assert
   assert.deepEqual(parsed, input)
+})
+
+// Protects from: a name that `swift test list` prints is refused before the package is built.
+test('a declaration that names a package and a test of it is accepted unchanged, for every form of name the runner prints', () => {
+  for (const testName of [
+    'PriceTests.DiscountTests/testCutsPrice',
+    'PriceTests.DiscountSuite/cutsPrice(percent:)',
+    'PriceTests.cutsPrice()',
+    'PriceTests.Outer/Inner/deep()',
+    'PriceTests.`a price is never negative`()',
+    '料金.割引/安くなる()',
+  ]) {
+    // Arrange
+    const input = packageDeclaration({ testName })
+
+    // Act
+    const parsed = swiftTestConfigSchema.parse(input)
+
+    // Assert
+    assert.deepEqual(parsed, input)
+  }
+})
+
+// Protects from: a run that builds a whole package for a name no runner prints, or that takes a field of the other adapter without a word.
+test('a package declaration is refused for a name without its test target, for a folder outside the repository and for a command', () => {
+  assert.match(
+    refusalMessages(packageDeclaration({ testName: 'testCutsPrice' }))[0] ?? '',
+    /the whole name as `swift test list` prints it/,
+  )
+  assert.equal(
+    refusalMessages(packageDeclaration({ packageRoot: '../other' })).length,
+    1,
+  )
+  assert.deepEqual(
+    refusalMessages(packageDeclaration({ command: 'scripts/unit-tests' })),
+    ['Unrecognized key: "command"'],
+  )
 })
 
 // Protects from: a chat cannot ask for an element of an array, a field of a tuple or a name in another script, all of which the debugger lists.

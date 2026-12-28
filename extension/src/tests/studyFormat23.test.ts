@@ -43,7 +43,7 @@ const COMPLETE_FACTS: LibraryRunFacts = {
   packageRoot: 'packages/lib',
   prepared: true,
   version: '1.0.0',
-  revision: '7114787aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  revision: '5e1f00daaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
   dirty: false,
   packageManager: { name: 'pnpm', version: '11.23.0' },
   buildMs: 7000,
@@ -171,7 +171,7 @@ test('studyFormatOfConfiguration gives 23 to every static-page configuration and
     pageStudy(7, { packageRoot: 'examples/page' }),
     pageStudy(7, { packageRoot: 'examples/page', library: true }),
     pageStudy(7, { packageRoot: 'examples/page', press: true }),
-    pageStudy(7, { adapter: 'react-scripts-dev', packageRoot: 'apps/app' }),
+    pageStudy(7, { adapter: 'react-scripts-dev', packageRoot: 'apps/mobile' }),
     pageStudy(7, { adapter: 'vite-dev' }),
   ])
   // Act
@@ -196,7 +196,7 @@ test('only format 23 holds a static-page configuration, and format 23 holds no o
     press: true,
   })
   const others = await Promise.all([
-    pageStudy(23, { adapter: 'vite-dev', packageRoot: 'apps/app' }),
+    pageStudy(23, { adapter: 'vite-dev', packageRoot: 'apps/mobile' }),
     pageStudy(23, { adapter: 'react-scripts-dev' }),
     pageStudy(23, { adapter: 'next-dev-webpack' }),
   ])

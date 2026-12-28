@@ -229,7 +229,7 @@ for (const [at, shown] of [
       })
 
       // Act
-      const pages = await renderWikiPages(manifest, {
+      const { pages } = await renderWikiPages(manifest, {
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
@@ -318,7 +318,7 @@ for (const [label, published] of [
       })
 
       // Act
-      const pages = await renderWikiPages(manifest, {
+      const { pages } = await renderWikiPages(manifest, {
         projectRoot: root,
         outputDirectory: output,
       })
@@ -349,7 +349,7 @@ test('a candidate whose manifest equals the published Wiki’s renders with the 
     )
 
     // Act
-    const pages = await renderWikiPages(manifest, {
+    const { pages } = await renderWikiPages(manifest, {
       projectRoot: root,
       outputDirectory: output,
     })

@@ -42,7 +42,7 @@ import {
  * Starts a rust-test history's summary from its header, with nothing counted yet; the store fills in what the verified journal says, and an unavailable history keeps these values.
  * @param header - The history's header.
  * @returns A summary with the header's identity, question and test, and no evidence.
- * @example emptyRustTestSummary(header).testName // => 'levenshtein::tests::closest_match_finds_typo'
+ * @example emptyRustTestSummary(header).testName // => 'near_misses::tests::nearest_label_finds_typo'
  */
 function emptyRustTestSummary(
   header: RustTestHistoryHeader,
@@ -73,7 +73,7 @@ function emptyRustTestSummary(
  * The summary fields a rust-test journal's own entries give: the package and target Cargo resolved, how the run ended and libtest's outcome and exit code.
  * @param entries - The verified journal's entries.
  * @returns The fields present in the journal; none for a journal without `target` or `end`.
- * @example rustTestEntryFields(entries) // => { packageName: 'fallow-types', target: { kind: 'lib', name: 'fallow_types' }, endKind: 'exited', outcome: 'passed', exitCode: 0 }
+ * @example rustTestEntryFields(entries) // => { packageName: 'pantry-types', target: { kind: 'lib', name: 'pantry_types' }, endKind: 'exited', outcome: 'passed', exitCode: 0 }
  */
 function rustTestEntryFields(
   entries: readonly RustTestHistoryEntry[],

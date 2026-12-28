@@ -577,7 +577,7 @@ test('the server writer refuses a stop with more unreadable values than a stop m
 // protects=a stop whose executed source was not stored cannot read as a complete capture, because the replay would not show the code that ran; fails_when=a stop with a too-large or uncaptured source seals complete or words another reason; no_claim=which stops of a run have the same source
 for (const sourceCase of [
   {
-    name: 'is larger than 512 KiB (stored as its hash only)',
+    name: 'is larger than 1 MiB (stored as its hash only)',
     reason: 'too large',
     capture: () =>
       serverStopCapture({
@@ -585,7 +585,7 @@ for (const sourceCase of [
         hit: 1,
         line: 2,
         elapsedMs: 10,
-        text: `${'// padding\n'.repeat(60_000)}export const a = 1\n`,
+        text: `${'// padding\n'.repeat(100_000)}export const a = 1\n`,
       }),
   },
   {
@@ -712,12 +712,12 @@ test('learning is complete when the request, one hit of each reached stop and th
   const nothing = evaluateNodeServerLearning(opened.entries, undefined)
 
   // Assert
-  assert.deepEqual(complete, { coverage: 'complete', missing: [] })
+  assert.deepEqual(complete, { coverage: 'saved', missing: [] })
   assert.deepEqual(
     missingRequest.missing.map((part) => part.type),
     ['request'],
   )
-  assert.equal(missingRequest.coverage, 'partial')
+  assert.equal(missingRequest.coverage, 'saved')
   assert.equal(nothing.coverage, 'none')
   assert.deepEqual(
     nothing.missing.map((part) => part.type),

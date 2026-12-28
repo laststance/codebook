@@ -8,7 +8,7 @@ import { oneLineText } from '../ui/utils/oneLineText'
 test('an API request note quoting an operation title with a line feed reads as one line', () => {
   // Arrange
   const note =
-    ' · While the API paused here, the page\'s POST /api/orders, sent after operation 4 "Add\ninvoice", was the only request waiting for it; Codebook matched it by time and did not read it inside the API.'
+    ' · While the API paused here, the page\'s POST /api/orders, sent after operation 4 "Add\nbooking", was the only request waiting for it; Codebook matched it by time and did not read it inside the API.'
 
   // Act
   const shown = oneLineText(note)
@@ -16,7 +16,7 @@ test('an API request note quoting an operation title with a line feed reads as o
   // Assert
   assert.equal(
     shown,
-    ' · While the API paused here, the page\'s POST /api/orders, sent after operation 4 "Add invoice", was the only request waiting for it; Codebook matched it by time and did not read it inside the API.',
+    ' · While the API paused here, the page\'s POST /api/orders, sent after operation 4 "Add booking", was the only request waiting for it; Codebook matched it by time and did not read it inside the API.',
   )
 })
 
@@ -24,13 +24,13 @@ test('an API request note quoting an operation title with a line feed reads as o
 test('each spelling of a line break in a saved title reads as one space', () => {
   // Arrange
   const titles = [
-    'Add\r\ninvoice',
-    'Add\rinvoice',
-    'Add\u{85}invoice',
-    'Add\u{2028}invoice',
-    'Add\u{2029}invoice',
-    'Add\vinvoice',
-    'Add\finvoice',
+    'Add\r\nbooking',
+    'Add\rbooking',
+    'Add\u{85}booking',
+    'Add\u{2028}booking',
+    'Add\u{2029}booking',
+    'Add\vbooking',
+    'Add\fbooking',
   ]
 
   // Act
@@ -38,13 +38,13 @@ test('each spelling of a line break in a saved title reads as one space', () => 
 
   // Assert
   assert.deepEqual(shown, [
-    'Add invoice',
-    'Add invoice',
-    'Add invoice',
-    'Add invoice',
-    'Add invoice',
-    'Add invoice',
-    'Add invoice',
+    'Add booking',
+    'Add booking',
+    'Add booking',
+    'Add booking',
+    'Add booking',
+    'Add booking',
+    'Add booking',
   ])
 })
 
@@ -58,8 +58,8 @@ test('the helper puts a title on one line after serialization as the Study webvi
   ) as typeof oneLineText
 
   // Act
-  const shown = rebuilt('sent after operation 4 "Add\ninvoice"')
+  const shown = rebuilt('sent after operation 4 "Add\nbooking"')
 
   // Assert
-  assert.equal(shown, 'sent after operation 4 "Add invoice"')
+  assert.equal(shown, 'sent after operation 4 "Add booking"')
 })

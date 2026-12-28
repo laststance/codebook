@@ -110,7 +110,7 @@ export class MeasurementBorrow {
    * Beside Cursor's chat part no text editor is active while the chat part is the active part (Cursor 3.23.12 `workbench.desktop.main.js` 17264:2840, 17264:3411), and the layout read answers for the active part (17501:90249). After a measurement's own borrow Cursor reports the first group's file as the active text editor while it goes on naming the chat's group ({@link hasMainEditorFocus} then reads no main focus), so without this proof every later measurement borrowed the first group again and gave its file the keyboard back with `showTextDocument(preserveFocus: false)` (C58 c58-5-cu-cold, +408 ms).
    * @param groupCount - The number of groups the layout read counted.
    * @returns `true` when the active text editor's column is among those groups and that column's group shows the editor's document in front; `false` without an active text editor, beyond them, or for a document its group does not show in front.
-   * @example this.isActiveTextEditorInFrontOfGroup(2) // => true while login-form.tsx, in front of the first group, is the active text editor
+   * @example this.isActiveTextEditorInFrontOfGroup(2) // => true while sign-in-form.tsx, in front of the first group, is the active text editor
    */
   isActiveTextEditorInFrontOfGroup(groupCount: number): boolean {
     const editor = vscode.window.activeTextEditor,

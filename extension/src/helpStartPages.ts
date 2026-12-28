@@ -36,11 +36,11 @@ export type HelpStartPage = {
   callsToFirstStop: readonly StartPageText[]
 }
 
-/** How every stop is cited, said on each start page: ten recorded sessions held three refused publications, each sent again without its learningItemId. */
+/** How every stop is cited, said on each start page, because a publication with a learningItemId is refused. The article ties a stop to one version of its source; it is no text for the learner, so a chat is told that one sentence is enough. */
 const ARTICLE_RULE =
-  "Publish the article before the start: codebook_publish_book with one node whose anchors cite the code of every stop (path, hash, startLine, endLine), expectedRevision 0 for a new bookId, and no learningItemId. anchorIndex is the place of a stop's anchor in that node, from 0; the stop's line lies inside that anchor's lines and its hash is the one codebook_source answered."
+  "Publish the article before the start: codebook_publish_book with one node whose anchors cite the code of every stop (path, hash, startLine, endLine), expectedRevision 0 for a new bookId, and no learningItemId. It only ties the stops to this source: one sentence of text is enough. anchorIndex is the place of a stop's anchor in that node, from 0; the stop's line lies inside that anchor's lines and its hash is the one codebook_source answered."
 
-/** How a chat reads source without a file in between: two whole sources of one recorded run took 105 and 123 KB. */
+/** How a chat reads source without a file in between: an editor hands a longer answer to the chat as a file, of which it reads the start only. */
 const SOURCE_RANGE_RULE =
   "Find the code with your own search, then ask codebook_source for that range with startLine and endLine. path, hash and lineCount stay the whole file's. A whole file of more than about 200 lines does not fit one answer."
 
@@ -62,7 +62,7 @@ function nodeOptionsLookUp(profile: 'node-server' | 'node-script'): string {
 }
 
 /** Makes a chat look for the fields that let one run show what a plain request cannot; the section holds their rules. */
-const SERVER_REQUESTS_LOOK_UP = `When the answer turns on a header (Accept-Language, If-None-Match, Origin), a variable the server reads (a limit), a second request beside a stream, or one that needs an earlier one's cookie, token or id (create, then archive), declare request.headers, env or additionalRequests (API ${SERVER_REQUESTS_API}; an id ${RECORDING_STOPS_AND_VALUES_API}): read codebook://help/node-server/requests first.`
+const SERVER_REQUESTS_LOOK_UP = `When the answer turns on a header (Accept-Language, If-None-Match, Origin), a variable the server reads, a second request beside a stream, or one that needs an earlier one's cookie, token or id (create, then read it), declare request.headers, env or additionalRequests (API ${SERVER_REQUESTS_API}; an id ${RECORDING_STOPS_AND_VALUES_API}): read codebook://help/node-server/requests first.`
 
 /** Makes a chat look for the stop that does not hold the server, before its first run fails only because a stop held it; when to use it stands in the section. */
 const RECORDING_STOP_LOOK_UP = `When the source limits the work around a stop in time (AbortSignal.timeout, statement_timeout, a transaction), declare hold: "record" on it (API ${RECORDING_STOPS_AND_VALUES_API}): see codebook://help/node-server/recordedStops.`
@@ -106,10 +106,10 @@ const API_SERVER_DUTY =
 export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
   'node-test': {
     chooseWhen:
-      'A question about a JavaScript or TypeScript test of this repository, or about library behavior such a test exercises. For library behavior put a stop in the library source the test calls, not only in the test file. The runner decides the adapter: a file that imports bun:test, one that imports node:test, or a Vitest test (vp test included); no other runs here.',
+      'A question about a JavaScript or TypeScript test of this repository, or about library behavior such a test exercises. A stop in the test file shows what the test sees; one in the source the test calls shows why. The runner decides the adapter: bun:test, node:test, Vitest (vp test included), Jest or Mocha. A test file that Node runs by itself (tape, uvu, tap, plain assert) belongs to the profile node-script (section otherRunners).',
     example: 'example',
     exampleChanges:
-      'This one is for Vitest. For bun:test write adapter "bun-test", for node:test adapter "node-native"; the other fields stay (sections bunTest and nodeNative).',
+      'This one is for Vitest. For bun:test write adapter "bun-test", for node:test adapter "node-native", for Jest adapter "jest", for Mocha adapter "mocha"; the other fields stay (sections bunTest, nodeNative, jest, mocha).',
     rules: [
       { from: 'entry' },
       ARTICLE_RULE,
@@ -164,7 +164,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
   },
   'node-script': {
     chooseWhen:
-      'What a script of this repository does when Node or Bun runs it once: a package.json script, or a file the learner names.',
+      'What a script of this repository does when Node or Bun runs it once: a package.json script, a test file that Node runs by itself (tape, uvu, tap, plain assert), or a file the learner names.',
     example: 'samples.esModuleEntry',
     exampleChanges:
       'This one is for a JavaScript file on Node. A TypeScript entry runs through tsx, or on Node alone with loader: "node"; a script that Bun runs needs loader: "bun".',
@@ -192,7 +192,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
   },
   'rust-test': {
     chooseWhen:
-      'A question about a Rust test of a Cargo workspace, or about what Rust code does when a test calls it. For library code put a stop in the function the test calls.',
+      'A question about a Rust test of a Cargo workspace, or about what Rust code does when a test calls it. A stop in the test shows what the test sees; one in the function it calls shows why.',
     example: 'configurationExample',
     completes: { profile: 'rust-test' },
     rules: [
@@ -241,13 +241,13 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
   },
   'swift-test': {
     chooseWhen:
-      'A question about a Swift test, or about what Swift code does when a test calls it, in a repository whose own script builds its tests with swiftc.',
+      'A question about a Swift test, or about what Swift code does when a test calls it: a test of a Swift package (swift test, with XCTest or Swift Testing), or of a program that a script builds with swiftc.',
     example: 'configurationExample',
+    exampleChanges:
+      'This one is for a package. For a test of a program that a script of the repository builds with swiftc take commandExample instead, and read the sections command and test first.',
     completes: { profile: 'swift-test' },
     rules: [
-      { from: 'command' },
-      { from: 'test', beginning: '`testLine`' },
-      { from: 'test', beginning: '`testName`' },
+      { from: 'package' },
       ARTICLE_RULE,
       { from: 'stops' },
       { from: 'confirmation' },
@@ -255,7 +255,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       CITED_EVENTS_RULE,
     ],
     tellTheLearnerFirst: [
-      'That the editor will ask them to confirm, and that the script up to its build and all tests of the program run with their real effects.',
+      'That the editor will ask them to confirm, and what then runs with its real effects: the build of the package and this one test, or the script up to its build and all tests of the program. A first build can take minutes.',
     ],
     callsToFirstStop: [
       { from: 'walkthrough', beginning: '1. Read' },
@@ -291,11 +291,14 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
   },
   'php-test': {
     chooseWhen:
-      'What PHP code of this repository does, through one of its PHPUnit tests: the code under test, or a framework in its own repository.',
+      'What PHP code of this repository does, through one of its tests (PHPUnit or Pest).',
     example: 'configurationExample',
+    exampleChanges:
+      'This one is for PHPUnit. In a project that uses Pest write adapter "pest", and for a test written with it() or test() its title as testName; the other fields stay (section test).',
     completes: { profile: 'php-test' },
     rules: [
       { from: 'test', beginning: 'Name the test by' },
+      { from: 'test', beginning: 'Where several tests of a Pest file' },
       { from: 'test', beginning: '`packageRoot` is the folder' },
       { from: 'test', beginning: 'Not supported in this version' },
       ARTICLE_RULE,
@@ -320,7 +323,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       "A question about this repository's own Manifest V3 Chrome extension: its popup, one of its pages, its service worker or a content script.",
     example: 'quickStart.example',
     exampleChanges:
-      'This one is for a folder that holds a manifest.json. For a WXT project write adapter "wxt-build", its folder as extensionRoot and stops in its source files (section wxtBuild).',
+      'This one is for a folder that holds a manifest.json. When a build writes the extension, write adapter "project-build" with the script and folder of that build (section projectBuild), or adapter "wxt-build" for a WXT project (section wxtBuild), with the folder of the project as extensionRoot and stops in its source files.',
     rules: [
       { from: 'stopRules', beginning: 'A page stop must' },
       { from: 'stopRules', beginning: 'A service-worker stop must' },
@@ -334,12 +337,12 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
     ],
     tellTheLearnerFirst: [
       'When the repository holds several extensions and the question leaves open which one it is about: ask which one, once.',
-      'Which extension and surface will run, which clicks you will perform, and which part of the question cannot run.',
+      'Which extension and surface will run, which actions you will perform, and which part of the question cannot run.',
       { from: 'disclosures.testProfile' },
       'The extension may reach the hosts its manifest declares. Startup code of its page and its worker cannot be paused. The run is recorded, so it can be saved as a learning replay.',
       'With background.service_worker in the manifest: Codebook restarts that worker before the clicks, so its startup and idle lifecycle is not observed.',
       { from: 'disclosures.acknowledgedPermissions' },
-      "With adapter wxt-build: the build runs the project's own WXT config, modules and Vite plugins in the external Node before Chrome starts.",
+      "With an adapter that builds: the project's own build script, or its WXT config, modules and Vite plugins, runs in the external Node before Chrome starts, and writes where it always writes.",
     ],
     callsToFirstStop: [
       { from: 'quickStart.callOrder', beginning: 'codebook_sources, then' },
@@ -422,6 +425,7 @@ export const BROWSER_ADAPTER_PAGES = {
 
 /** What each section of a help holds, in a few words, for the list of sections on its start page; a section without an entry is listed by its name alone. */
 export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
+  adapters: 'which kinds of test run, and the adapter of each',
   additionalStops: 'several stops in one run',
   anchors: "this profile's errors, each with its fix",
   apiRouteStops: 'stops in a Next pages/api route',
@@ -432,6 +436,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   bunTest: "a test on Bun's test runner (adapter bun-test)",
   codes: "this profile's errors, each with its fix",
   command: 'what the build command must be',
+  commandExample: 'a complete declaration for a test that a script builds',
   configurationSchema: 'every field with its type and limits',
   confirmation: 'the question the learner answers in the editor',
   contentScript: 'stops in a content script',
@@ -457,6 +462,9 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   nextReverseProxy: "a Next app behind the learner's own proxy",
   nextSupport: 'which code of a Next app a stop can stand in',
   nodeNative: "a test on Node's own test runner (adapter node-native)",
+  jest: 'a test on Jest (adapter jest)',
+  mocha: 'a test on Mocha (adapter mocha)',
+  otherRunners: 'tests of tape, uvu, tap, Jasmine, AVA or plain assert',
   nodeOptions:
     "Node options of the project's own command (--import, --conditions)",
   operationsDeclare: 'the fields of an operation',
@@ -465,6 +473,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   operationsQuickStart:
     'several steps, or a password the learner types in the editor',
   operationsSecrets: 'secrets the learner types',
+  package: 'a test of a package: its folder, its name and its build',
   pageRequests: 'the requests a page sent before a pause',
   phases: 'the phases of a run and the outcomes of a click',
   prerequisites: 'what must be installed',
@@ -487,7 +496,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   savedSession: 'an app behind sign-in, with a saved session',
   scriptSelection: 'which script can run',
   startHere: 'how to choose the adapter, the app and the right section',
-  seedRules: "test data in the extension's browser",
+  seedRules: "the state the extension's browser starts with",
   sequence: 'the run in detail',
   serverRenderErrors: 'errors of a server render, each with its fix',
   serverRenderMigration: 'server renders with an older configuration',
@@ -517,5 +526,6 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   vocabulary: 'the words of this help',
   walkthrough: 'every call from the status to the saved replay',
   workedExample: 'a whole extension with its run',
+  projectBuild: 'an extension any bundler builds',
   wxtBuild: 'an extension built with WXT',
 }

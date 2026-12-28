@@ -213,16 +213,16 @@ test('treats a node_modules/next folder whose manifest is not next as not instal
 test('names the folders searched and the lockfile install command when Next is missing', async (context) => {
   // Arrange
   const root = await makeRepository(context)
-  await nextApp(join(root, 'examples/react/nextjs'))
+  await nextApp(join(root, 'examples/starter/nextjs'))
   await put(join(root, 'yarn.lock'), '')
   // Act
   const error = await refusalOf(() =>
-    resolveNextPackage(root, 'examples/react/nextjs'),
+    resolveNextPackage(root, 'examples/starter/nextjs'),
   )
   // Assert
   assert.deepEqual(error.details?.searched, [
-    'examples/react/nextjs/node_modules/next',
-    'examples/react/node_modules/next',
+    'examples/starter/nextjs/node_modules/next',
+    'examples/starter/node_modules/next',
     'examples/node_modules/next',
     'node_modules/next',
   ])

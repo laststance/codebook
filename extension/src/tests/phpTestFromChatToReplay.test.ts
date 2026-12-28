@@ -13,6 +13,13 @@ import { startServer } from '../server'
 import { workspaceHarness } from './studyWorkspaceHarness'
 import { fakeLldbEditor } from './utils/fakeLldbDap'
 import { scriptMaterialCiting } from './utils/nodeScriptHistoryFixture'
+import {
+  SMALL_PEST,
+  SMALL_PEST_ONE,
+  TILL,
+  TILL_PROJECT,
+  TILL_PROJECT_ONE,
+} from './utils/pestTillProject'
 import { phpWithXdebug } from './utils/phpOnThisMachine'
 import {
   linkVendor,
@@ -65,28 +72,38 @@ async function filesHolding(folder: string, text: string): Promise<string[]> {
   return holding.toSorted()
 }
 
-/** Puts the shop into the window's repository; its `.env` and `vendor` stay outside of Git, as a project keeps them. */
-async function openShop(folder: string, vendor?: string): Promise<void> {
-  for (const [path, text] of Object.entries({
-    ...SHOP_PROJECT,
-    ...phpunitOfShop(vendor),
-  })) {
+/** Puts a project into the window's repository; its `.env` and `vendor` stay outside of Git, as a project keeps them. */
+async function openProject(
+  folder: string,
+  files: Readonly<Record<string, string>>,
+): Promise<void> {
+  for (const [path, text] of Object.entries(files)) {
     await mkdir(dirname(join(folder, path)), { recursive: true })
     await writeFile(join(folder, path), text)
   }
-  linkVendor(folder, vendor)
   execFileSync('git', ['add', '--', 'src', 'tests'], { cwd: folder })
 }
 
-/** A window with the shop open, its Study pane, and a chat that has Codebook's tools and nothing else. */
-async function chatInShop(context: TestContext, php: string, vendor?: string) {
+/** A window with a project open, its Study pane, and a chat that has Codebook's tools and nothing else. */
+async function chatInProject(
+  context: TestContext,
+  php: string,
+  files: Readonly<Record<string, string>>,
+) {
   const window = await workspaceHarness()
   context.after(() => window.close())
   const { service, directory } = window
-  await openShop(directory, vendor)
+  await openProject(directory, files)
   const fake = await fakeLldbEditor()
   service.environment.createPhpTestRun = (input) =>
-    realPhpTestRun(input, { workspace: directory, php, fake })
+    realPhpTestRun(input, {
+      workspace: directory,
+      php,
+      fake,
+      ...('php.d/own.ini' in files
+        ? { settingsFolder: join(directory, 'php.d') }
+        : {}),
+    })
   service.environment.phpTestStartPrerequisites = async () => ({
     ready: true,
     missing: [],
@@ -137,11 +154,12 @@ for (const { label, vendor, skip } of SHOP_PHPUNITS)
         context.skip(here.skip)
         return
       }
-      const { window, service, directory, fake, call, read } = await chatInShop(
-        context,
-        here.installation.php,
-        vendor,
-      )
+      const { window, service, directory, fake, call, read } =
+        await chatInProject(context, here.installation.php, {
+          ...SHOP_PROJECT,
+          ...phpunitOfShop(vendor),
+        })
+      linkVendor(directory, vendor)
       const { instanceId } = service
       const stopAt = (line: number) => ({
         path: 'src/Cart.php',
@@ -275,7 +293,7 @@ for (const { label, vendor, skip } of SHOP_PHPUNITS)
       assert.ok(
         atEnd.phpTest.outputTail.includes('opened the till with [masked]'),
       )
-      assert.equal(saved.phpTest.learningCoverage, 'complete')
+      assert.equal(saved.phpTest.learningCoverage, 'saved')
       assert.deepEqual(saved.phpTest.captureMissing, [])
       // What the learner sees in the replay.
       assert.equal(source, SHOP_CART)
@@ -346,3 +364,130 @@ for (const { label, vendor, skip } of SHOP_PHPUNITS)
       assert.deepEqual(runFolders(), [])
     },
   )
+
+for (const { label, project, testName, row, closureLine } of [
+  {
+    label: 'Pest 4',
+    project: { ...TILL_PROJECT, ...SMALL_PEST },
+    testName: 'takes some_money off',
+    row: 'dataset "three off"',
+    closureLine: 14,
+  },
+  {
+    label: 'Pest 1',
+    project: {
+      ...TILL_PROJECT_ONE,
+      ...SMALL_PEST_ONE,
+      // PHP 8.4 and later run Pest 1 only so.
+      'php.d/own.ini': 'error_reporting = E_ALL & ~E_DEPRECATED\n',
+    },
+    testName: 'takes money off',
+    row: 'data set "three off"',
+    closureLine: 7,
+  },
+])
+  // Value: protects=a question about code that a Pest test reaches gets the same saved replay as one with PHPUnit, named by the title the learner reads in the file; fails_when=the saved run cannot be opened because it has no test class, or loses its title, the row of its dataset, a value or the closure in its call stack; no_claim=a real Pest (phpPestRunUnderXdebug.test.ts), and how the editor draws it
+  test(`a chat runs a test of ${label} by its title, saves what it explained, and the learner opens the same stop as a replay`, async (context) => {
+    // Arrange
+    const here = await phpWithXdebug()
+    if ('skip' in here) {
+      context.skip(here.skip)
+      return
+    }
+    const { window, service, call, read } = await chatInProject(
+      context,
+      here.installation.php,
+      project,
+    )
+    const { instanceId } = service
+    const tillHash = sha256(TILL)
+    await call('codebook_publish_book', {
+      instanceId,
+      bookId: 'till-book',
+      key: 'book',
+      expectedRevision: 0,
+      document: {
+        title: 'Till',
+        summary: 'How the till takes a discount off.',
+        nodes: [
+          {
+            id: 'total',
+            title: 'What is left to pay',
+            sections: [
+              { title: 'Total', text: 'The discount comes off last.' },
+            ],
+            anchors: [
+              {
+                path: 'src/Till.php',
+                hash: tillHash,
+                startLine: 4,
+                endLine: 9,
+              },
+            ],
+            observations: [],
+          },
+        ],
+        edges: [],
+      },
+    })
+
+    // Act
+    const { data: started } = await call('codebook_start', {
+      instanceId,
+      profile: 'php-test',
+      key: 'run',
+      configuration: phpTestDeclaration({
+        adapter: 'pest',
+        testFile: 'tests/TillTest.php',
+        testName,
+        book: {
+          bookId: 'till-book',
+          revision: 1,
+          nodeId: 'total',
+          anchorIndex: 0,
+        },
+        source: { path: 'src/Till.php', hash: tillHash, line: 8, column: 5 },
+        inspections: [
+          { path: '$sum', mode: 'value', required: true },
+          { path: '$off', mode: 'value', required: true },
+        ],
+      }),
+    })
+    let atStop = await read(started!.runUri, 45)
+    while (['preparing', 'confirming', 'running'].includes(atStop.state))
+      atStop = await read(started!.runUri, 45)
+    const { data: continued } = await call(
+      'codebook_continue',
+      atStop.phpTest.continueArguments,
+    )
+    const { historyUri } = continued!.state.phpTest
+    const studyId = historyUri.split('/').at(-1)
+    const { citableEvents } = await read(historyUri)
+    await call('codebook_explain_node_history', {
+      studyId,
+      expectedRevision: 0,
+      content: scriptMaterialCiting(citableEvents.map(referenceTo)),
+    })
+    await openServerReplay(window, studyId)
+    const replay = lastView(window)
+    const debug = window.historicalDebugPresentations.at(-1)
+
+    // Assert
+    assert.equal(atStop.phpTest.pause.dataSet, row)
+    assert.equal(continued!.state.state, 'ended')
+    assert.equal(window.documentTextOf(slotUri(window)), TILL)
+    assert.deepEqual(
+      replay?.nodeServerEvents
+        ?.filter(({ heading }) => heading.startsWith('Stop'))
+        .map(({ body }) => body),
+      [`Shop\\total\nData set: ${row}\nvalue:$sum: 12\nvalue:$off: 3`],
+    )
+    assert.deepEqual(
+      debug?.snapshot?.frames?.slice(0, 2).map(({ name }) => name),
+      ['Shop\\total', `P\\Tests\\TillTest->{closure:${closureLine}}`],
+    )
+    assert.equal(
+      shownApplicationView(window)?.name,
+      `PHP test replay · ${testName}`,
+    )
+  })

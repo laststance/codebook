@@ -3,7 +3,7 @@ import { sourceImportBindings } from './sourceImportBindings'
 /** A webpack development import of a compiled module: the variable it binds and the request named in its path comment. */
 const HARMONY_IMPORT =
   /\/\* harmony import \*\/ var ([\w$]+__WEBPACK_IMPORTED_MODULE_\d+__) = __webpack_require__\(\/\*! (.+?) \*\/ /g
-/** The first name of an inspection path (`useSelector` of `useSelector.name`). */
+/** The first name of an inspection path (`format` of `format.name`). */
 const FIRST_NAME = /^[A-Za-z_$][\w$]*/
 /** A property name that can follow a dot. */
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
@@ -11,7 +11,7 @@ const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
 /**
  * Rewrites a declared inspection path whose first name is an ES import of the stopped module into the expression webpack compiled that import to.
  *
- * Why: webpack (Next's development server and its browser bundles) renames every import binding to a member of the imported module's object (`useSelector` becomes `react_redux__WEBPACK_IMPORTED_MODULE_4__.useSelector`), so evaluating the source name at a pause throws `ReferenceError` although the learner's code reads that binding there. Called by {@link ConfiguredBrowserRun}'s inspection, which uses the rewrite only after the source name proved not to be in scope at the pause (a local of the same name always wins).
+ * Why: webpack (Next's development server and its browser bundles) renames every import binding to a member of the imported module's object (`format` becomes `date_fns__WEBPACK_IMPORTED_MODULE_4__.format`), so evaluating the source name at a pause throws `ReferenceError` although the learner's code reads that binding there. Called by {@link ConfiguredBrowserRun}'s inspection, which uses the rewrite only after the source name proved not to be in scope at the pause (a local of the same name always wins).
  * @param path - The declared inspection path.
  * @param source - The sealed original source of the stopped module; its imports are read by {@link sourceImportBindings}.
  * @param compiled - The compiled module text that ran, with webpack's development path comments.
@@ -19,8 +19,8 @@ const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
  * - `{ name, compiledPath }` with the first name and the compiled expression (the rest of the path kept) when the first name is a default, named or namespace import whose request the compiled text imports
  * - `undefined` for any other path: a local name, a type-only import, a request this compiled text does not import
  * @example
- * webpackImportPathOf('useSelector.name', "import { useSelector } from 'react-redux'", compiledPage)
- * // => { name: 'useSelector', compiledPath: 'react_redux__WEBPACK_IMPORTED_MODULE_4__.useSelector.name' }
+ * webpackImportPathOf('format.name', "import { format } from 'date-fns'", compiledPage)
+ * // => { name: 'format', compiledPath: 'date_fns__WEBPACK_IMPORTED_MODULE_4__.format.name' }
  * webpackImportPathOf('postgres', "import postgres from 'postgres'", compiledDb)
  * // => { name: 'postgres', compiledPath: 'postgres__WEBPACK_IMPORTED_MODULE_0__["default"]' }
  */
@@ -47,9 +47,9 @@ export function webpackImportPathOf(
 /**
  * Finds the variable webpack bound a request's module object to in a compiled module; called by {@link webpackImportPathOf}.
  * @param compiled - The compiled module text.
- * @param request - The import request as the source wrote it (`react-redux`, `./schema`).
- * @returns The variable (`react_redux__WEBPACK_IMPORTED_MODULE_4__`), or `undefined` when the text imports no such request.
- * @example compiledImportOf(compiledPage, 'react-redux') // => 'react_redux__WEBPACK_IMPORTED_MODULE_4__'
+ * @param request - The import request as the source wrote it (`date-fns`, `./schema`).
+ * @returns The variable (`date_fns__WEBPACK_IMPORTED_MODULE_4__`), or `undefined` when the text imports no such request.
+ * @example compiledImportOf(compiledPage, 'date-fns') // => 'date_fns__WEBPACK_IMPORTED_MODULE_4__'
  */
 function compiledImportOf(
   compiled: string,

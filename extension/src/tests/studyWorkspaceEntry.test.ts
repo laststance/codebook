@@ -1484,7 +1484,7 @@ test('Open Study Workspace in Cursor right after a reload answers although the e
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
   const chat = harness.addSeparateEditorPart()
   harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
+  harness.focusMutableDraft('tiles.tsx', 2)
   harness.onNextPanel('codebook.studyContext', (panel) => {
     const reveal = panel.reveal.bind(panel)
     panel.reveal = (column, preserveFocus): void => {
@@ -1520,7 +1520,7 @@ test('Open Study Workspace in Cursor right after a reload is not refused when th
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
   const chat = harness.addSeparateEditorPart()
   harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
+  harness.focusMutableDraft('tiles.tsx', 2)
   // Cursor names the Application's group active a few milliseconds after the main-grid read armed its placement guard.
   let waitedForFocus = false,
     reportInjected = false
@@ -1576,7 +1576,7 @@ for (const { named, kinds } of [
     harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
     harness.addSeparateEditorPart()
     harness.leaveEmptyGroup(1)
-    harness.focusMutableDraft('cards.tsx', 2)
+    harness.focusMutableDraft('tiles.tsx', 2)
     let waitedForFocus = false,
       reportInjected = false
     const retainPlacement = harness.reader['retainPresentationPlacement'].bind(
@@ -1699,7 +1699,7 @@ for (const { host, change, names } of [
     harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
     const chat = harness.addSeparateEditorPart()
     harness.leaveEmptyGroup(1)
-    harness.focusMutableDraft('cards.tsx', 2)
+    harness.focusMutableDraft('tiles.tsx', 2)
     let waitedForFocus = false
     const retainPlacement = harness.reader['retainPresentationPlacement'].bind(
       harness.reader,
@@ -1751,7 +1751,7 @@ test('a placement guard of an entry in Cursor refuses a click into the pane in f
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
   const chat = harness.addSeparateEditorPart()
   harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
+  harness.focusMutableDraft('tiles.tsx', 2)
   try {
     await harness.reader.open()
     harness.replaceGroupObjectsOnTabChanges()
@@ -1787,7 +1787,7 @@ test('a placement guard of an entry in Cursor refuses a click into the Applicati
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
   const chat = harness.addSeparateEditorPart()
   harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
+  harness.focusMutableDraft('tiles.tsx', 2)
   try {
     await harness.reader.open()
     // The chat takes the keyboard: both panes report themselves inactive, and Cursor goes on naming the Study pane's group.
@@ -1825,7 +1825,7 @@ test('a placement guard of an entry in Cursor refuses a click from the Study pan
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
   harness.addSeparateEditorPart()
   harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
+  harness.focusMutableDraft('tiles.tsx', 2)
   try {
     // The entry leaves the keyboard in the Study pane.
     await harness.reader.open()
@@ -1865,7 +1865,7 @@ test('a placement guard of an entry in Cursor keeps comparing the Study pane’s
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
   harness.addSeparateEditorPart()
   harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
+  harness.focusMutableDraft('tiles.tsx', 2)
   try {
     // The entry leaves the keyboard in the Study pane.
     await harness.reader.open()
@@ -1901,7 +1901,7 @@ test('a placement guard of an entry in Cursor keeps comparing the Study pane’s
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
   harness.addSeparateEditorPart()
   harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
+  harness.focusMutableDraft('tiles.tsx', 2)
   try {
     // The first entry leaves the keyboard in its Study pane, which reports itself active.
     await harness.reader.open()
@@ -1941,7 +1941,7 @@ test('Arrange Study Workspace answers after an Open Study Workspace was refused 
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
   harness.addSeparateEditorPart()
   harness.leaveEmptyGroup(1)
-  harness.focusMutableDraft('cards.tsx', 2)
+  harness.focusMutableDraft('tiles.tsx', 2)
   let waitedForFocus = false
   const retainPlacement = harness.reader['retainPresentationPlacement'].bind(
     harness.reader,
@@ -1955,7 +1955,7 @@ test('Arrange Study Workspace answers after an Open Study Workspace was refused 
     if (waitedForFocus && callSite === 'readMainEditorGrid/assertInitial') {
       waitedForFocus = false
       // The learner clicks into their own text tab right after the guard armed.
-      queueMicrotask(() => harness.focusMutableDraft('cards.tsx', 2))
+      queueMicrotask(() => harness.focusMutableDraft('tiles.tsx', 2))
     }
     return assertRetained
   }
@@ -2321,7 +2321,7 @@ test('an entry refuses the learner’s move to a dead Application tab of an earl
   // Arrange
   const harness = await workspaceHarness(false)
   harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
-  harness.focusMutableDraft('cards.tsx', 1)
+  harness.focusMutableDraft('tiles.tsx', 1)
   try {
     await harness.reader.open()
     // The earlier host's Application tab stands in the learner's group, noted as left over.

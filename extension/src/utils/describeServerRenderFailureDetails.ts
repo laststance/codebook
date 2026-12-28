@@ -13,8 +13,8 @@ import { describeOperationFailureDetails } from './describeOperationFailureDetai
  * - For `ENTRY_LOAD_TIMEOUT`: `entryRoute`, `lastPausedStop`, `elapsedMs` (and `router: "pages"` in a Pages run) and the operation fields
  * - Only the operation fields when neither group is present
  * @example
- * describeServerRenderFailureDetails({ code: 'ENTRY_LOAD_TIMEOUT', operationIndex: 0, sent: 'not-sent', sideEffects: 'none', logId: 'r1#start', entryLoad: { entryRoute: '/dashboard', lastPausedStop: 'app/lib/data.ts:91', elapsedMs: 20012 } })
- * // => { entryRoute: '/dashboard', lastPausedStop: 'app/lib/data.ts:91', elapsedMs: 20012, sent: 'not-sent', sideEffects: 'none', retry: 'Fix the configuration, then start one new run.', logId: 'r1#start' }
+ * describeServerRenderFailureDetails({ code: 'ENTRY_LOAD_TIMEOUT', operationIndex: 0, sent: 'not-sent', sideEffects: 'none', logId: 'r1#start', entryLoad: { entryRoute: '/shop', lastPausedStop: 'lib/orders.ts:91', elapsedMs: 20012 } })
+ * // => { entryRoute: '/shop', lastPausedStop: 'lib/orders.ts:91', elapsedMs: 20012, sent: 'not-sent', sideEffects: 'none', retry: 'Fix the configuration, then start one new run.', logId: 'r1#start' }
  */
 export function describeServerRenderFailureDetails(
   failure: OperationFailure,

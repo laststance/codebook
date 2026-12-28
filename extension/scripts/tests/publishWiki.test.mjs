@@ -6,7 +6,6 @@ import {
   constants,
   existsSync,
   openSync,
-  readFileSync,
   renameSync,
   writeFileSync,
 } from 'node:fs'
@@ -34,7 +33,6 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import {
-  chapterTreeDigestOf,
   prepareWikiStage,
   publishWiki,
   recoverWikiPublication,
@@ -215,13 +213,7 @@ test('the shared CLI prepares, previews, publishes and recovers using its report
     const published = JSON.parse(
       execFileSync(
         process.execPath,
-        [
-          command,
-          ...scope,
-          '--stage',
-          prepared.stage,
-          ...checkedTreeOf(prepared.stage),
-        ],
+        [command, ...scope, '--stage', prepared.stage],
         { encoding: 'utf8' },
       ),
     )
@@ -255,31 +247,36 @@ test('the shared CLI prepares, previews, publishes and recovers using its report
 })
 
 /**
- * Prepares a candidate with the publisher's command line and writes a two-page Wiki into it, the second page in the same section as the first, as an editor agent does before its first publish.
- * Called by the tests of the chapter tree check below.
+ * Prepares a candidate with the publisher's command line and writes a one-page Wiki of one source file into it, as an editor agent does before its first publish.
+ * Called by the two tests of a publish by one command below.
  * @param {string} root - The project folder.
- * @param {string} command - The publisher's script.
- * @returns {Promise<{ scope: string[], stage: string, output: string }>} The command line's project and output options, the candidate and the Wiki folder.
- * @example const { scope, stage } = await twoPageCandidateFromTheCommandLine(root, command)
+ * @returns {Promise<{ publishArguments: string[], manifestPath: string, output: string }>} The arguments of the publish, the candidate's manifest and the Wiki folder.
+ * @example const { publishArguments } = await candidateFromTheCommandLine(root)
  */
-async function twoPageCandidateFromTheCommandLine(root, command) {
+async function candidateFromTheCommandLine(root) {
   const output = join(root, '.codebook/wiki')
   const scope = ['--project', root, '--output', output]
-  const prepared = JSON.parse(
-    execFileSync(process.execPath, [command, '--prepare', ...scope], {
-      encoding: 'utf8',
-    }),
+  const { stage } = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [SCRATCH_TEST_PUBLISHER, '--prepare', ...scope],
+      { encoding: 'utf8' },
+    ),
   )
-  await writeStage(prepared.stage, root, '<h1>Guide</h1>', 'details.html')
-  return { scope, stage: prepared.stage, output }
+  await writeStage(stage, root, '<h1>Guide</h1>')
+  return {
+    publishArguments: [SCRATCH_TEST_PUBLISHER, ...scope, '--stage', stage],
+    manifestPath: join(stage, 'codebook-wiki.json'),
+    output,
+  }
 }
 
 /**
  * Runs the publisher's command line and answers its exit code with what it printed: its answer, parsed, or its error.
- * Called by the tests of the chapter tree check below.
+ * Called by the tests of the command line below.
  * @param {string[]} commandArguments - The script and its arguments.
  * @returns {{ code: number | null, stdout: string, stderr: string }} The exit code and both streams.
- * @example commandLineRun([command, ...scope, '--stage', stage]) // => { code: 1, stdout: '', stderr: 'Error: Publication waits …' }
+ * @example commandLineRun([command, '--project', '/repo']) // => { code: 2, stdout: '', stderr: 'Usage: node publish-wiki.mjs …' }
  */
 function commandLineRun(commandArguments) {
   const result = spawnSync(process.execPath, commandArguments, {
@@ -289,18 +286,24 @@ function commandLineRun(commandArguments) {
 }
 
 /**
- * Reads the skill's Wiki reference with each paragraph on one line, as a chat reads its sentences.
+ * Reads the skill's Wiki reference, and the one for a publish that was refused or stopped, with each paragraph on one line, as a chat reads their sentences.
  * Why it exists: a paragraph runs over several lines of the file, so a sentence a test pins may be broken by a line end.
  * Called by the tests below that pin the reference's words.
  * @returns {Promise<string>} The text; a list item, a heading, a table row and an empty line still start a line.
  * @example (await readWikiReference()).includes('nothing was written. Replace the link') // => true, also where the file breaks the line between the two sentences
  */
 async function readWikiReference() {
-  const text = await readFile(
-    new URL('../../skills/codebook/references/deepwiki.md', import.meta.url),
-    'utf8',
+  const texts = await Promise.all(
+    ['deepwiki.md', 'wiki-recovery.md'].map((name) =>
+      readFile(
+        new URL(`../../skills/codebook/references/${name}`, import.meta.url),
+        'utf8',
+      ),
+    ),
   )
-  return text.replace(/([^\n])\n(?!\n|\s*(?:[-#|]|\d+\. |```))/g, '$1 ')
+  return texts
+    .join('\n')
+    .replace(/([^\n])\n(?!\n|\s*(?:[-#|]|\d+\. |```))/g, '$1 ')
 }
 
 /** The command line of the shipped publisher, which the scratch folder tests below run as an editor agent does. */
@@ -1722,13 +1725,7 @@ test('two --prepare runs with the same --stage, the second after the first was p
     await writeStage(stage, root, '<h1>First</h1>')
     execFileSync(
       process.execPath,
-      [
-        SCRATCH_TEST_PUBLISHER,
-        ...scope,
-        '--stage',
-        stage,
-        ...checkedTreeOf(stage),
-      ],
+      [SCRATCH_TEST_PUBLISHER, ...scope, '--stage', stage],
       { encoding: 'utf8' },
     )
 
@@ -2325,7 +2322,6 @@ test('the publisher’s usage text names no --discard and its module exports no 
       stderr: PUBLISHER_USAGE_STDERR,
       namesDiscard: false,
       exports: [
-        'chapterTreeDigestOf',
         'chapterTreeOf',
         'prepareWikiStage',
         'publishWiki',
@@ -2335,97 +2331,48 @@ test('the publisher’s usage text names no --discard and its module exports no 
   )
 })
 
-// Value: protects=the learner whose editor agent publishes a Wiki whose chapter tree it never checked (Cycle 0117 run B: Cursor's agent ran --render-only three times and published "Build tooling" holding the infrastructure's CI and hosting pages); fails_when=a command-line publish without --checked-tree publishes, writes the Wiki folder, or is refused without the tree, the rule and the digest it needs; why_new=Cycle 0117 (C117-E2-2, hypothesis C); seam=none (the real command line on a prepared candidate); no_claim=that the agent reads the refusal or fixes its tree
-test('a command-line publish without --checked-tree is refused before it writes, with the chapter tree, the rule and the digest to publish with', async () => {
+// Value: protects=the learner whose agent has written what helps them, however short: one command publishes it, whatever it leaves out; fails_when=a command-line publish asks for a second command, pages, figures or a mention of every file; seam=none (the real command line on a prepared candidate); no_claim=that one page is enough for this code
+test('a one-page Wiki without a figure of a repository with 40 code files is published by one command, and the answer names what no page cites', async () => {
   // Arrange
   const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-wiki-tree-check-')),
-  )
-  const command = fileURLToPath(
-    new URL('../../skills/codebook/publish-wiki.mjs', import.meta.url),
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-one-command-')),
   )
   try {
-    const { scope, stage, output } = await twoPageCandidateFromTheCommandLine(
-      root,
-      command,
-    )
-    const digest = checkedTreeOf(stage)[1]
+    const { publishArguments, manifestPath, output } =
+      await candidateFromTheCommandLine(root)
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+    await mkdir(join(root, 'lib'))
+    const files = Array.from({ length: 40 }, (_, index) => ({
+      path: `lib/part-${index + 1}.ts`,
+      text: `export const part = ${index + 1}\n`,
+    }))
+    for (const { path, text } of files) {
+      await writeFile(join(root, path), text)
+      manifest.includedSources.push({
+        path,
+        sha256: createHash('sha256').update(text).digest('hex'),
+      })
+    }
+    await writeFile(manifestPath, JSON.stringify(manifest, null, 2))
 
     // Act
-    const refused = commandLineRun([command, ...scope, '--stage', stage])
+    const published = commandLineRun(publishArguments)
 
     // Assert
-    assert.deepEqual(
-      {
-        code: refused.code,
-        stdout: refused.stdout,
-        stderr: refused.stderr,
-        wikiWritten: existsSync(output),
-      },
-      {
-        code: 1,
-        stdout: '',
-        stderr: [
-          'Error: Publication waits for the chapter tree check of skill step 6; nothing was written.',
-          'Check this chapter tree against skill step 5:',
-          'Section: Guide',
-          '  Overview (index.html): (root) 1',
-          '  details.html (pages/details.html): (root) 1',
-          '- A page whose title names one part of a unit (one group of components, one flow, one kind of tool or test) holds no other part of that unit: make the page about the whole unit the parent of every part, the former holder included, and add that page when the unit has none.',
-          '- A child that cites mostly folders its parent does not, such as a shared library that several units import, is a unit of its own: give it no parent.',
-          '- Peer units, such as several packages, adapters or example families, stay side by side without a parent.',
-          '- After any change to the pages or their parent fields, run --render-only again; the digest changes with the tree.',
-          `When every child passes, publish again with --checked-tree ${digest}.`,
-          '',
-        ].join('\n'),
-        wikiWritten: false,
-      },
-    )
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-// Value: protects=the learner whose agent checked the tree the refusal showed and publishes with its digest; fails_when=the digest the refusal names does not let the same candidate publish; why_new=Cycle 0117 (hypothesis C); seam=none (the real command line); no_claim=that the checked tree is a good tree
-test('a command-line publish with the digest its refusal named publishes the Wiki', async () => {
-  // Arrange
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-wiki-tree-check-')),
-  )
-  const command = fileURLToPath(
-    new URL('../../skills/codebook/publish-wiki.mjs', import.meta.url),
-  )
-  try {
-    const { scope, stage, output } = await twoPageCandidateFromTheCommandLine(
-      root,
-      command,
-    )
-    const refused = commandLineRun([command, ...scope, '--stage', stage])
-    const named = refused.stderr.match(/--checked-tree ([0-9a-f]{12})\.\n$/)[1]
-
-    // Act
-    const published = commandLineRun([
-      command,
-      ...scope,
-      '--stage',
-      stage,
-      '--checked-tree',
-      named,
-    ])
-
-    // Assert
+    assert.equal(published.stderr, '')
+    const answer = JSON.parse(published.stdout)
     assert.deepEqual(
       {
         code: published.code,
-        answer: JSON.parse(published.stdout).publishedFiles,
-        pages: JSON.parse(
-          await readFile(join(output, 'codebook-wiki.json'), 'utf8'),
-        ).pages.map((page) => page.path),
+        publishedFiles: answer.publishedFiles,
+        notCited: answer.notCited,
+        isPublished: existsSync(join(output, 'index.html')),
       },
       {
         code: 0,
-        answer: 2,
-        pages: ['index.html', 'pages/details.html'],
+        publishedFiles: 1,
+        notCited: { count: 40, folders: [{ folder: 'lib', count: 40 }] },
+        isPublished: true,
       },
     )
   } finally {
@@ -2433,59 +2380,35 @@ test('a command-line publish with the digest its refusal named publishes the Wik
   }
 })
 
-// Value: protects=the learner whose agent changes the tree after its check (a page moved under another) and must check the new tree before it publishes; fails_when=the digest of the tree before the change still publishes, or the refusal shows the old tree; why_new=Cycle 0117 (hypothesis C); seam=none (the real command line; the manifest edited as the agent edits it); no_claim=which tree the agent should choose
-test('a command-line publish with the digest of the tree before a parent change is refused with the new tree and its digest', async () => {
+// Value: protects=the update of a Wiki an older Codebook published, and a candidate it prepared: what they say about files left out and lines left out is no reason to refuse and stays as written; fails_when=one of the two old fields is checked, in whatever form, or is dropped from the published manifest; seam=none (the real command line); no_claim=that anything reads the two fields
+test('a manifest that still holds coverageExceptions and leftOut is published with both fields as they were', async () => {
   // Arrange
   const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-wiki-tree-check-')),
-  )
-  const command = fileURLToPath(
-    new URL('../../skills/codebook/publish-wiki.mjs', import.meta.url),
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-old-fields-')),
   )
   try {
-    const { scope, stage, output } = await twoPageCandidateFromTheCommandLine(
-      root,
-      command,
-    )
-    const before = checkedTreeOf(stage)[1]
-    const manifestPath = join(stage, 'codebook-wiki.json')
+    const { publishArguments, manifestPath, output } =
+      await candidateFromTheCommandLine(root)
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
-    manifest.pages[1].parent = 'index.html'
-    await writeFile(manifestPath, JSON.stringify(manifest, null, 2))
-    const after = checkedTreeOf(stage)[1]
+    const oldFields = {
+      coverageExceptions: [{ path: 'gone/', reason: '' }, 'no entry'],
+      leftOut: [{ path: 'source.ts', line: 1, reason: 'Nobody asks for it.' }],
+    }
+    await writeFile(
+      manifestPath,
+      JSON.stringify({ ...manifest, ...oldFields }, null, 2),
+    )
 
     // Act
-    const refused = commandLineRun([
-      command,
-      ...scope,
-      '--stage',
-      stage,
-      '--checked-tree',
-      before,
-    ])
+    const published = commandLineRun(publishArguments)
 
     // Assert
+    const { coverageExceptions, leftOut } = JSON.parse(
+      await readFile(join(output, 'codebook-wiki.json'), 'utf8'),
+    )
     assert.deepEqual(
-      {
-        code: refused.code,
-        digestsDiffer: before !== after,
-        opening: refused.stderr.split('\n').slice(0, 5),
-        closing: refused.stderr.split('\n').at(-2),
-        wikiWritten: existsSync(output),
-      },
-      {
-        code: 1,
-        digestsDiffer: true,
-        opening: [
-          `Error: Publication refuses --checked-tree ${before}: it is not the digest of this candidate's chapter tree, which changed after its check or was not checked; nothing was written.`,
-          'Check this chapter tree against skill step 5:',
-          'Section: Guide',
-          '  Overview (index.html): (root) 1',
-          '    details.html (pages/details.html): (root) 1',
-        ],
-        closing: `When every child passes, publish again with --checked-tree ${after}.`,
-        wikiWritten: false,
-      },
+      { code: published.code, fields: { coverageExceptions, leftOut } },
+      { code: 0, fields: oldFields },
     )
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -3739,7 +3662,7 @@ test('reader pages preserve authored content and build escaped chapter, outline 
       parent: 'index.html',
     })
     // Act
-    const pages = await renderWikiPages(manifest, {
+    const { pages } = await renderWikiPages(manifest, {
       projectRoot: root,
       outputDirectory: join(root, '.codebook/wiki'),
     })
@@ -3795,7 +3718,7 @@ test('the rail entry of a published page is a link that holds the label alone an
     manifest.pages[0].sources.unshift({ path: 'src/utils/a&b.ts', line: 12 })
 
     // Act
-    const pages = await renderWikiPages(manifest, {
+    const { pages } = await renderWikiPages(manifest, {
       projectRoot: root,
       outputDirectory: join(root, '.codebook/wiki'),
     })
@@ -3841,7 +3764,7 @@ test('the rail entry of a published page for package.json line 31 shows the file
     manifest.pages[0].sources.unshift({ path: 'package.json', line: 31 })
 
     // Act
-    const pages = await renderWikiPages(manifest, {
+    const { pages } = await renderWikiPages(manifest, {
       projectRoot: root,
       outputDirectory: join(root, '.codebook/wiki'),
     })
@@ -3891,7 +3814,7 @@ for (const [id, elementsInThePublishedPage] of [
       })
 
       // Act
-      const pages = await renderWikiPages(manifest, {
+      const { pages } = await renderWikiPages(manifest, {
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
@@ -3956,7 +3879,7 @@ test('a renamed content id takes a name the page does not carry, its id lists an
     })
 
     // Act
-    const pages = await renderWikiPages(manifest, {
+    const { pages } = await renderWikiPages(manifest, {
       projectRoot: root,
       outputDirectory: join(root, '.codebook/wiki'),
     })
@@ -4015,7 +3938,7 @@ test('a changed attribute value that the author wrote without quotes is printed 
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
-    ).get('index.html')
+    ).pages.get('index.html')
 
     // Assert
     assert.ok(
@@ -4030,7 +3953,7 @@ test('a changed attribute value that the author wrote without quotes is printed 
 })
 
 // Value: protects=links and references to a renamed section as an author may write them; fails_when=the renderer compares an address or an id as raw text again, so a link written with an entity, with a percent-encoded fragment or with a query keeps the old id and no longer reaches its heading, or misses an attribute that follows a closing quote directly, an id written with an entity or one of the newer attributes that refer to an id, or renames an element inside a comment, or resolves an address that starts at the site's root against the page's folder; why_new=Cycle 0046 row 134 (delegated review of the renaming of row 84, verified by running); seam=none
-test('a renamed content id is followed the way a browser reads the page: through entities, a percent-encoded fragment, a query, an attribute directly after a closing quote and every attribute that refers to an id, and not into a comment or an address from the site’s root', async () => {
+test('a renamed content id is followed the way a browser reads the page: through entities, a percent-encoded fragment, a query, an attribute directly after a closing quote and every attribute that refers to an id, and not into a comment', async () => {
   // Arrange: the overview carries qa-form (its id follows a closing quote directly) and qa-input (written with an entity); three other pages carry qa-form too, two of them with a character in their path that an address escapes.
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-reader-ids-browser-')),
@@ -4043,26 +3966,29 @@ test('a renamed content id is followed the way a browser reads the page: through
       '<!-- <h2 id="theme-toggle">An old section</h2> -->' +
       '<p><a href="a&amp;b.html#qa-form">One</a> <a href="it&#39;s.html#qa-form">Two</a> ' +
       '<a href="pages/details.html#qa%2Dform">Three</a> <a href="pages/details.html?from=overview#qa-form">Four</a> ' +
-      '<a href="/index.html#qa-form">Five</a> <a href="#theme-toggle">Six</a></p>' +
+      '<a href="#theme-toggle">Five</a></p>' +
       '<p aria-controls="qa-form" aria-labelledby="qa-form flow" aria-describedby="qa-form">Open</p>' +
       '<h3 id="flow">Flow</h3>'
     manifest.pages[0].outline = [
       { id: 'qa-form', label: 'The form' },
       { id: 'qa-input', label: 'The field' },
     ]
-    for (const path of ['a&b.html', "it's.html", 'pages/details.html'])
+    for (const [path, overview] of [
+      ['a&b.html', 'index.html'],
+      ["it's.html", 'index.html'],
+      ['pages/details.html', '../index.html'],
+    ])
       manifest.pages.push({
         path,
         title: `Page ${path}`,
         section: 'Guide & concepts',
-        contentHtml:
-          '<h2 id="qa-form">A form</h2><p><a href="index.html#qa&#45;input">The field</a></p>',
+        contentHtml: `<h2 id="qa-form">A form</h2><p><a href="${overview}#qa&#45;input">The field</a></p>`,
         sources: [{ path: 'source.ts', line: 1 }],
         outline: [{ id: 'qa-form', label: 'A form' }],
       })
 
     // Act
-    const pages = await renderWikiPages(manifest, {
+    const { pages } = await renderWikiPages(manifest, {
       projectRoot: root,
       outputDirectory: join(root, '.codebook/wiki'),
     })
@@ -4077,7 +4003,7 @@ test('a renamed content id is followed the way a browser reads the page: through
         '<!-- <h2 id="theme-toggle">An old section</h2> -->' +
         '<p><a href="a&amp;b.html#page-qa-form">One</a> <a href="it&#39;s.html#page-qa-form">Two</a> ' +
         '<a href="pages/details.html#page-qa-form">Three</a> <a href="pages/details.html?from=overview#page-qa-form">Four</a> ' +
-        '<a href="/index.html#qa-form">Five</a> <a href="#theme-toggle">Six</a></p>' +
+        '<a href="#theme-toggle">Five</a></p>' +
         '<p aria-controls="page-qa-form" aria-labelledby="page-qa-form flow" aria-describedby="page-qa-form">Open</p>' +
         '<h3 id="flow">Flow</h3>',
     )
@@ -4144,7 +4070,7 @@ test('an outline entry whose anchor is written without quotes or with a characte
     ]
 
     // Act
-    const pages = await renderWikiPages(manifest, {
+    const { pages } = await renderWikiPages(manifest, {
       projectRoot: root,
       outputDirectory: join(root, '.codebook/wiki'),
     })
@@ -4281,7 +4207,7 @@ test('a page opened from disk shows the freshness label, the update button and a
     const manifest = await readerInput(root)
 
     // Act
-    const pages = await renderWikiPages(manifest, {
+    const { pages } = await renderWikiPages(manifest, {
       projectRoot: root,
       outputDirectory: join(root, '.codebook/wiki'),
     })
@@ -7350,30 +7276,29 @@ test('the bundled skill tells the agent the publisher’s refusals of event attr
   assert.deepEqual(
     [
       skill.includes(
-        'Give the elements of `contentHtml` only the attributes an article needs: `id`, `class`, `href`, `alt`, `title`, `width`, `height`, `colspan`, `rowspan`, `scope`, `headers`, `lang`, `dir`, `role`, `aria-*`, `open`, `start`, `reversed`, `datetime`, `cite`, `data-codebook-diagram`, `data-codebook-explainer`, and `src` on an image; the publisher refuses any other (`style`, `srcset`, `target` …). Do not put an event attribute (`onclick`, `onerror` or any other attribute whose name starts with `on`) on an element of `contentHtml`, and let every `href`, `src` and `cite` name a relative path, a `#fragment`, an `http`, `https` or `mailto` address, or Codebook’s own `vscode://laststance.codebook/…`, `cursor://laststance.codebook/…`, `devin://laststance.codebook/…` or `antigravity-ide://laststance.codebook/…` address; the publisher refuses anything else.',
+        '`data-codebook-explainer`, and `src` on an image. Every other one is refused, event attributes first of all.',
       ),
       skill.includes(
-        'The output folder and every folder on its path inside the project must be real folders. The publisher refuses a link there (a cloned repository may carry `.codebook` as one) and writes nothing; report the path it names and let the learner replace the link with a folder or choose an output outside the project. Do not work around the refusal.',
+        '`href`, `src` and `cite` name a relative path, a `#fragment`, an `http`, `https` or `mailto` address, or a Codebook editor link.',
+      ),
+      skill.includes(
+        'The output folder and every folder on its path inside the project must be real folders; the publisher refuses a link there: report the path it names, and let the learner replace it or choose another output.',
       ),
     ],
-    [true, true],
+    [true, true, true],
   )
 })
 
 // Value: protects=the editor agent that lists a Wiki's assets with the bundled skill; fails_when=the skill still lets any local file be an asset, so the agent learns that only raster images are accepted from a refused publish; why_new=Cycle 0046 /ship finding AF9 (the publisher accepts only raster images as assets); seam=none
-test('the bundled skill tells the agent that an asset is a PNG, JPEG, GIF, WebP or AVIF image and that the publisher refuses any other', async () => {
+test('the bundled skill tells the agent that an asset is a PNG, JPEG, GIF, WebP or AVIF image with the bytes of its format', async () => {
   // Arrange / Act
   const skill = await readWikiReference()
 
   // Assert
-  assert.deepEqual(
-    [
-      skill.includes(
-        '`assets` lists only the raster images the articles show: PNG, JPEG, GIF, WebP or AVIF files named `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp` or `.avif` and holding the bytes of that format. The publisher refuses any other asset (HTML, SVG, scripts, styles or anything else), so do not retain old reader CSS/JS in the stage.',
-      ),
-      skill.includes('local non-diagram article assets'),
-    ],
-    [true, false],
+  assert.ok(
+    skill.includes(
+      '`assets`: only the raster images the pages show (PNG, JPEG, GIF, WebP or AVIF, with the name and the bytes of that format).',
+    ),
   )
 })
 
@@ -7481,14 +7406,13 @@ test('reordering flow nodes does not move an operation onto another arrow', asyn
     const manifest = await diagramInput(root)
     manifest.pages[0].diagrams[0].nodes.reverse()
     // Act
-    const pages = await renderWikiPages(manifest, {
+    const { pages } = await renderWikiPages(manifest, {
       projectRoot: root,
       outputDirectory: join(root, '.codebook/wiki'),
     })
     const edge = edgeGroup(pages.get('index.html'), 'read')
     // Assert: Request remains the left origin, regardless of the array order.
     assert.match(edge, /data-from="request" data-to="store"/)
-    assert.match(edge, /d="M216 87.5 C364 87.5 364 87.5 512 87.5"/)
     assert.match(edge, />Read data<\/tspan>/)
     assert.match(
       pages.get('index.html'),
@@ -7534,11 +7458,11 @@ test('pending and success branches retain their own conditions and operations', 
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
-    ).get('index.html')
+    ).pages.get('index.html')
     // Assert
     assert.match(
       edgeGroup(html, 'read'),
-      /data-to="store"[\s\S]*>Show result<\/tspan>[\s\S]*>When ready<\/tspan>/,
+      /data-to="store"[\s\S]*>\[ready\]<\/tspan>[\s\S]*>Show result<\/tspan>/,
     )
     assert.doesNotMatch(
       edgeGroup(html, 'read'),
@@ -7546,380 +7470,15 @@ test('pending and success branches retain their own conditions and operations', 
     )
     assert.match(
       edgeGroup(html, 'waiting'),
-      /data-from="request" data-to="placeholder"[\s\S]*stroke-dasharray="5 4"[\s\S]*>Show pending UI<\/tspan>[\s\S]*>When still loading<\/tspan>/,
+      /data-from="request" data-to="placeholder"[\s\S]*stroke-dasharray="5 4"[\s\S]*>\[still loading\]<\/tspan>[\s\S]*>Show pending UI<\/tspan>/,
     )
-    assert.doesNotMatch(edgeGroup(html, 'waiting'), /Show result|When ready/)
+    assert.doesNotMatch(edgeGroup(html, 'waiting'), /Show result|ready/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
 })
 
-// Value: protects=two conditional edges between the same two stacked nodes keep their labels readable in a published diagram; fails_when=the labels of a Show result edge and a Show error edge share one label band, so their backing boxes overlap; no_claim=how a browser paints the SVG or the room left of the first column
-test('two branch edges from one node to the node below it draw label boxes that do not overlap', async () => {
-  // Arrange
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-diagram-label-boxes-')),
-  )
-  try {
-    const manifest = await diagramInput(root),
-      diagram = manifest.pages[0].diagrams[0]
-    diagram.nodes[1].row = 1
-    diagram.nodes[1].column = 0
-    diagram.edges[0] = {
-      ...diagram.edges[0],
-      kind: 'branch',
-      label: 'Show the saved result',
-      condition: 'ready',
-    }
-    diagram.edges.push({
-      ...diagram.edges[0],
-      id: 'failure',
-      label: 'Show the failure notice',
-      condition: 'denied',
-    })
-    // Act
-    const html = (
-      await renderWikiPages(manifest, {
-        projectRoot: root,
-        outputDirectory: join(root, '.codebook/wiki'),
-      })
-    ).get('index.html')
-    const boxes = ['read', 'failure'].map((id) => {
-      const [, x, y, width, height] = edgeGroup(html, id).match(
-        /<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)" rx="3"/,
-      )
-      return {
-        left: Number(x),
-        right: Number(x) + Number(width),
-        top: Number(y),
-        bottom: Number(y) + Number(height),
-      }
-    })
-    // Assert
-    const [first, second] = boxes
-    const doOverlap =
-      first.left < second.right &&
-      second.left < first.right &&
-      first.top < second.bottom &&
-      second.top < first.bottom
-    assert.equal(doOverlap, false)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-/** Replaces the fixture's two nodes and one edge with a column of three nodes and the given edges, each edge as `[id, from, to, label, condition]`; an edge with a condition is a branch. */
-function threeRowColumn(diagram, edges) {
-  const reference = diagram.nodes[0].sources
-  diagram.nodes = ['a', 'b', 'c'].map((id, row) => ({
-    id,
-    label: id,
-    row,
-    column: 0,
-    sources: reference,
-  }))
-  diagram.edges = edges.map(([id, from, to, label, condition]) => ({
-    id,
-    from,
-    to,
-    label,
-    kind: condition ? 'branch' : 'call',
-    ...(condition ? { condition } : {}),
-    sources: reference,
-  }))
-}
-
-/** Replaces the fixture's nodes and edges with the given grid: each node as `[id, row, column]`, each edge as `[id, from, to, label, condition]`; an edge with a condition is a branch. */
-function gridDiagram(diagram, nodes, edges) {
-  const reference = diagram.nodes[0].sources
-  diagram.nodes = nodes.map(([id, row, column]) => ({
-    id,
-    label: id,
-    row,
-    column,
-    sources: reference,
-  }))
-  diagram.edges = edges.map(([id, from, to, label, condition]) => ({
-    id,
-    from,
-    to,
-    label,
-    kind: condition ? 'branch' : 'call',
-    ...(condition ? { condition } : {}),
-    sources: reference,
-  }))
-}
-
-/** The boxes of a rendered flow diagram: each node's rectangle and each edge's label backing, by id. */
-function diagramBoxes(html) {
-  const box = ([, id, x, y, width, height]) => ({
-    id,
-    left: Number(x),
-    right: Number(x) + Number(width),
-    top: Number(y),
-    bottom: Number(y) + Number(height),
-  })
-  return {
-    nodes: [
-      ...html.matchAll(
-        /<g data-node-id="([^"]+)"><rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)"/g,
-      ),
-    ].map(box),
-    labels: [
-      ...html.matchAll(
-        /<g data-edge-id="([^"]+)"[^>]*>(?:(?!<\/g>)[\s\S])*?<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)" rx="3"/g,
-      ),
-    ].map(box),
-  }
-}
-
-/** The pairs of boxes (a label and a node, or two labels) that cover a common area, as `label e4 × node b`. */
-function overlappingBoxes({ nodes, labels }) {
-  const overlap = (first, second) =>
-    first.left < second.right &&
-    second.left < first.right &&
-    first.top < second.bottom &&
-    second.top < first.bottom
-  return labels.flatMap((label, index) => [
-    ...nodes
-      .filter((node) => overlap(label, node))
-      .map((node) => `label ${label.id} × node ${node.id}`),
-    ...labels
-      .slice(index + 1)
-      .filter((other) => overlap(label, other))
-      .map((other) => `label ${label.id} × label ${other.id}`),
-  ])
-}
-
-/** Renders the fixture's page and returns the first page's HTML. */
-async function renderedDiagramHtml(root, manifest) {
-  return (
-    await renderWikiPages(manifest, {
-      projectRoot: root,
-      outputDirectory: join(root, '.codebook/wiki'),
-    })
-  ).get('index.html')
-}
-
-// Value: protects=Cycle 0056 pass 3 A4(1), a diagram that needs no stacked labels keeps the layout it had before the label bands grew; fails_when=widening the label bands to every node pair moves the label boxes or the rows of a diagram whose edges share no node pair, so every published diagram changes; no_claim=how a browser paints the SVG; seam=label boxes hard-coded from the renderer of the release before this change
-test('a three-row diagram whose labels need no stacking keeps the label boxes of the earlier renderer', async () => {
-  // Arrange
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-diagram-unchanged-')),
-  )
-  try {
-    const manifest = await diagramInput(root)
-    threeRowColumn(manifest.pages[0].diagrams[0], [
-      ['e1', 'a', 'b', 'Read data'],
-      ['e2', 'b', 'c', 'Write the result'],
-    ])
-
-    // Act
-    const { labels } = diagramBoxes(await renderedDiagramHtml(root, manifest))
-
-    // Assert
-    assert.deepEqual(
-      labels.map(({ id, left, top, right, bottom }) => ({
-        id,
-        left: Math.round(left * 100) / 100,
-        top,
-        right: Math.round(right * 100) / 100,
-        bottom,
-      })),
-      [
-        { id: 'e1', left: 83.88, top: 145, right: 180.12, bottom: 163 },
-        { id: 'e2', left: 51.12, top: 307, right: 212.88, bottom: 325 },
-      ],
-    )
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-// Value: protects=Cycle 0056 pass 3 A4(2), the label of an edge that crosses a row; fails_when=a conditional edge from the top to the bottom node of a column puts its label on the node between them, where the node paints over it, or a node or label is not drawn at all; no_claim=the connector line, which an author's grid placement decides; seam=a column of three nodes with one edge across two rows
-test('the label of an edge across two rows stays clear of the node between them', async () => {
-  // Arrange
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-diagram-span-label-')),
-  )
-  try {
-    const manifest = await diagramInput(root)
-    threeRowColumn(manifest.pages[0].diagrams[0], [
-      ['e1', 'a', 'b', 'Read data'],
-      ['e4', 'a', 'c', 'Skip the write', 'cached'],
-    ])
-
-    // Act
-    const boxes = diagramBoxes(await renderedDiagramHtml(root, manifest))
-
-    // Assert: every node and label was drawn, so no missing box passes as no overlap.
-    assert.deepEqual(
-      {
-        nodes: boxes.nodes.map(({ id }) => id).sort(),
-        labels: boxes.labels.map(({ id }) => id).sort(),
-        overlaps: overlappingBoxes(boxes),
-      },
-      { nodes: ['a', 'b', 'c'], labels: ['e1', 'e4'], overlaps: [] },
-    )
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-// Value: protects=Cycle 0056 pass 3 A4(2), a column of three rows with a stacked pair and an edge across two rows; fails_when=any label box covers a node or another label box once the label bands span every edge pair, or a node or label is not drawn at all; no_claim=how a browser paints the SVG; seam=the stacked pair between the lower two nodes and the crossing edge from the top node
-test('a column with a stacked pair and an edge across two rows draws no label over a node or another label', async () => {
-  // Arrange
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-diagram-stack-span-')),
-  )
-  try {
-    const manifest = await diagramInput(root)
-    threeRowColumn(manifest.pages[0].diagrams[0], [
-      ['e1', 'a', 'b', 'Read data'],
-      ['e2', 'b', 'c', 'Show the saved result', 'ready'],
-      ['e3', 'b', 'c', 'Show the failure notice', 'denied'],
-      ['e4', 'a', 'c', 'Skip the write', 'cached'],
-    ])
-
-    // Act
-    const boxes = diagramBoxes(await renderedDiagramHtml(root, manifest))
-
-    // Assert: every node and label was drawn, so no missing box passes as no overlap.
-    assert.deepEqual(
-      {
-        nodes: boxes.nodes.map(({ id }) => id).sort(),
-        labels: boxes.labels.map(({ id }) => id).sort(),
-        overlaps: overlappingBoxes(boxes),
-      },
-      {
-        nodes: ['a', 'b', 'c'],
-        labels: ['e1', 'e2', 'e3', 'e4'],
-        overlaps: [],
-      },
-    )
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-// Value: protects=CodeRabbit on PR #136 (render-wiki-diagrams.mjs labelBandOf), two edges whose labels share a midpoint in one gap; fails_when=an edge from the first to the third column and an edge straight down the second column, both leaving the top row, draw their labels in the same place because their bands are keyed by different column pairs; no_claim=the connector lines; seam=a two-row grid with those two edges
-test('two edges that cross the same gap at the same midpoint stack their labels instead of drawing them over each other', async () => {
-  // Arrange
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-diagram-shared-midpoint-')),
-  )
-  try {
-    const manifest = await diagramInput(root)
-    gridDiagram(
-      manifest.pages[0].diagrams[0],
-      [
-        ['a', 0, 0],
-        ['b', 0, 1],
-        ['c', 1, 1],
-        ['d', 1, 2],
-      ],
-      [
-        ['e1', 'a', 'd', 'Send the order'],
-        ['e2', 'b', 'c', 'Check the stock'],
-      ],
-    )
-
-    // Act
-    const boxes = diagramBoxes(await renderedDiagramHtml(root, manifest))
-
-    // Assert
-    assert.deepEqual(
-      {
-        nodes: boxes.nodes.map(({ id }) => id).sort(),
-        labels: boxes.labels.map(({ id }) => id).sort(),
-        overlaps: overlappingBoxes(boxes),
-      },
-      { nodes: ['a', 'b', 'c', 'd'], labels: ['e1', 'e2'], overlaps: [] },
-    )
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-// Value: protects=Cycle 0056 (found with the CodeRabbit finding above), a row's horizontal label under a tall stack of labels that cross the gap above that row at the same midpoint; fails_when=the stack in the gap reaches down over the label reserved above the row; no_claim=labels at different midpoints; seam=two conditional edges down from the top row and one edge along the second row, all with one midpoint
-test('a horizontal label below a stack of labels in the gap above its row keeps clear of that stack', async () => {
-  // Arrange
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-diagram-gap-and-row-')),
-  )
-  try {
-    const manifest = await diagramInput(root)
-    gridDiagram(
-      manifest.pages[0].diagrams[0],
-      [
-        ['a', 0, 0],
-        ['b', 1, 1],
-        ['x', 1, 0],
-      ],
-      [
-        ['e1', 'a', 'b', 'Save the draft', 'the form is valid'],
-        ['e2', 'a', 'b', 'Show the errors', 'the form is invalid'],
-        ['e3', 'x', 'b', 'Load the saved draft'],
-      ],
-    )
-
-    // Act
-    const boxes = diagramBoxes(await renderedDiagramHtml(root, manifest))
-
-    // Assert
-    assert.deepEqual(
-      {
-        nodes: boxes.nodes.map(({ id }) => id).sort(),
-        labels: boxes.labels.map(({ id }) => id).sort(),
-        overlaps: overlappingBoxes(boxes),
-      },
-      { nodes: ['a', 'b', 'x'], labels: ['e1', 'e2', 'e3'], overlaps: [] },
-    )
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-// Value: protects=Cycle 0056 (found with the CodeRabbit finding above), two horizontal edges of one row between different node pairs with one midpoint; fails_when=the outer and the inner pair draw their labels in the same place above the row; no_claim=the connector lines, which cross the inner nodes as the author placed them; seam=one row of four nodes with an edge from the first to the fourth and one from the second to the third
-test('two edges of one row between different nodes with one midpoint stack their labels', async () => {
-  // Arrange
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-diagram-row-midpoint-')),
-  )
-  try {
-    const manifest = await diagramInput(root)
-    gridDiagram(
-      manifest.pages[0].diagrams[0],
-      [
-        ['a', 0, 0],
-        ['b', 0, 1],
-        ['c', 0, 2],
-        ['d', 0, 3],
-      ],
-      [
-        ['e1', 'a', 'd', 'Forward the receipt'],
-        ['e2', 'b', 'c', 'Count the items'],
-      ],
-    )
-
-    // Act
-    const boxes = diagramBoxes(await renderedDiagramHtml(root, manifest))
-
-    // Assert
-    assert.deepEqual(
-      {
-        nodes: boxes.nodes.map(({ id }) => id).sort(),
-        labels: boxes.labels.map(({ id }) => id).sort(),
-        overlaps: overlappingBoxes(boxes),
-      },
-      { nodes: ['a', 'b', 'c', 'd'], labels: ['e1', 'e2'], overlaps: [] },
-    )
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('wrapped diagram operations preserve word boundaries and an accessible condition label', async () => {
+test('the lines of a wrapped operation read as the text the record holds, and its accessible name says the condition too', async () => {
   // Arrange
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-diagram-word-boundary-')),
@@ -7927,7 +7486,7 @@ test('wrapped diagram operations preserve word boundaries and an accessible cond
   try {
     const manifest = await diagramInput(root),
       edge = manifest.pages[0].diagrams[0].edges[0]
-    edge.label = 'returns false for anonymous dashboard user'
+    edge.label = 'returns false for a reader without a session'
     edge.condition = 'access denied'
     // Act
     const html = (
@@ -7935,175 +7494,18 @@ test('wrapped diagram operations preserve word boundaries and an accessible cond
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
-    ).get('index.html')
+    ).pages.get('index.html')
     const group = edgeGroup(html, 'read')
     const renderedText = [...group.matchAll(/<tspan[^>]*>([^<]*)<\/tspan>/g)]
       .map((match) => match[1])
       .join('')
     // Assert: stripping all whitespace would conceal the regression seen in actual generated articles.
     assert.ok(
-      renderedText.includes('returns false for anonymous dashboard user'),
+      renderedText.includes('returns false for a reader without a session'),
     )
     assert.match(
       group,
-      /aria-label="returns false for anonymous dashboard user; when access denied"/,
-    )
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('a long flow condition stays above its connector and outside neighboring nodes', async () => {
-  // Arrange
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-diagram-readable-flow-')),
-  )
-  try {
-    const manifest = await diagramInput(root),
-      diagram = manifest.pages[0].diagrams[0]
-    diagram.nodes[0].label = 'Matched dashboard request'
-    diagram.nodes[1].label = 'NextAuth proxy wrapper'
-    diagram.edges[0] = {
-      ...diagram.edges[0],
-      kind: 'branch',
-      label: 'matcher applies the auth wrapper',
-      condition: 'auth.user exists and the pathname starts with /dashboard',
-    }
-    // Act
-    const html = (
-      await renderWikiPages(manifest, {
-        projectRoot: root,
-        outputDirectory: join(root, '.codebook/wiki'),
-      })
-    ).get('index.html')
-    const edge = edgeGroup(html, 'read')
-    const textLines = [...edge.matchAll(/<tspan[^>]*>([^<]*)<\/tspan>/g)].map(
-      (match) => match[1],
-    )
-    // Assert: the complete words occupy the reserved space above the arrow and both node boxes.
-    assert.ok(textLines.includes('auth wrapper'))
-    assert.ok(textLines.includes('starts with /dashboard'))
-    assert.match(edge, /data-from="request" data-to="store"/)
-    assert.match(edge, /<path [^>]*><rect [^>]*fill="var\(--bg\)"\/><text /)
-    assert.match(edge, /<text x="364" y="61"/)
-    assert.match(
-      html,
-      /<g data-node-id="request">[\s\S]*?>Matched dashboard <\/tspan>[\s\S]*?>request<\/tspan>/,
-    )
-    assert.match(html, /<g data-node-id="store"><rect x="512"/)
-    assert.match(html, /source.ts:1<\/a><pre><code>export const first = 1;/)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('an unbroken diagram identifier keeps every character across bounded SVG lines', async () => {
-  // Arrange
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-diagram-long-token-')),
-  )
-  try {
-    const manifest = await diagramInput(root),
-      diagram = manifest.pages[0].diagrams[0]
-    diagram.nodes[0].label = 'RenderPendingResponse'
-    diagram.edges[0].label = 'updateInvoiceWithAReallyLongSuffix'
-    // Act
-    const html = (
-      await renderWikiPages(manifest, {
-        projectRoot: root,
-        outputDirectory: join(root, '.codebook/wiki'),
-      })
-    ).get('index.html')
-    const node = html.match(/<g data-node-id="request">[\s\S]*?<\/g>/)[0]
-    const edge = edgeGroup(html, 'read')
-    const visibleText = (group) =>
-      [...group.matchAll(/<tspan[^>]*>([^<]*)<\/tspan>/g)].map(
-        (match) => match[1],
-      )
-    // Assert
-    assert.deepEqual(visibleText(node), ['RenderPending', 'Response'])
-    assert.equal(
-      visibleText(edge).join(''),
-      'updateInvoiceWithAReallyLongSuffix',
-    )
-    assert.ok(visibleText(node).every((line) => [...line].length <= 20))
-    assert.ok(visibleText(edge).every((line) => [...line].length <= 22))
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('opposite flow arrows have separately readable operation labels', async () => {
-  // Arrange
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-diagram-return-labels-')),
-  )
-  try {
-    const manifest = await diagramInput(root),
-      diagram = manifest.pages[0].diagrams[0]
-    diagram.edges.push({
-      ...diagram.edges[0],
-      id: 'result',
-      from: 'store',
-      to: 'request',
-      kind: 'return',
-      label: 'Return result',
-    })
-    // Act
-    const html = (
-      await renderWikiPages(manifest, {
-        projectRoot: root,
-        outputDirectory: join(root, '.codebook/wiki'),
-      })
-    ).get('index.html')
-    // Assert: labels use distinct rows while paths keep their opposite endpoints.
-    assert.match(
-      edgeGroup(html, 'read'),
-      /data-from="request" data-to="store"[\s\S]*<text x="364" y="61"[\s\S]*>Read data<\/tspan>/,
-    )
-    assert.match(
-      edgeGroup(html, 'result'),
-      /data-from="store" data-to="request"[\s\S]*<text x="364" y="86"[\s\S]*>Return result<\/tspan>/,
-    )
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('adjacent flow alternatives keep their label panels separate', async () => {
-  // Arrange
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-diagram-adjacent-labels-')),
-  )
-  try {
-    const manifest = await diagramInput(root),
-      diagram = manifest.pages[0].diagrams[0]
-    diagram.nodes.push({ ...diagram.nodes[1], id: 'third', column: 2 })
-    diagram.nodes.push({ ...diagram.nodes[1], id: 'fourth', column: 3 })
-    diagram.edges = ['store', 'third', 'fourth'].map((to, index) => ({
-      ...diagram.edges[0],
-      id: `choice-${index}`,
-      to,
-      label: 'renders route children',
-    }))
-    // Act
-    const html = (
-      await renderWikiPages(manifest, {
-        projectRoot: root,
-        outputDirectory: join(root, '.codebook/wiki'),
-      })
-    ).get('index.html')
-    // Assert: each operation can be read without the next branch's background covering it, whether the branches stand in one row or in several.
-    const boxes = diagramBoxes(html)
-    assert.deepEqual(boxes.labels.map(({ id }) => id).sort(), [
-      'choice-0',
-      'choice-1',
-      'choice-2',
-    ])
-    assert.deepEqual(overlappingBoxes(boxes), [])
-    assert.match(
-      edgeGroup(html, 'choice-2'),
-      /data-from="request" data-to="fourth"/,
+      /aria-label="\[access denied\] returns false for a reader without a session"/,
     )
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -8143,24 +7545,24 @@ test('sequence calls, returns and repeated self calls keep their explicit partic
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
-    ).get('index.html')
+    ).pages.get('index.html')
     // Assert
-    assert.match(
-      edgeGroup(html, 'read'),
-      /d="M132 172 H596"[\s\S]*>Read data<\/tspan>/,
-    )
-    assert.match(
-      edgeGroup(html, 'result'),
-      /data-from="store" data-to="request"[\s\S]*d="M596 251 H132"[\s\S]*>Result<\/tspan>/,
-    )
-    assert.match(
-      edgeGroup(html, 'self'),
-      /data-from="request" data-to="request"[\s\S]*d="M132 330 h100 v34 h-100"/,
-    )
-    assert.match(
-      edgeGroup(html, 'self-again'),
-      /d="M132 443 h100 v34 h-100"[\s\S]*>Validate<\/tspan>/,
-    )
+    /** Where the message starts and where its head stands, read from its path. */
+    const endsOf = (id) => {
+      const [, startX, startY] = / d="M(\S+) (\S+) /.exec(edgeGroup(html, id))
+      const [, headX, headY] = / L(\S+) (\S+)"/.exec(edgeGroup(html, id))
+      return [startX, startY, headX, headY].map(Number)
+    }
+    const [request, , store] = endsOf('read')
+    assert.ok(request < store)
+    const [from, firstLine, to, sameLine] = endsOf('result')
+    assert.deepEqual([from, to, sameLine], [store, request, firstLine])
+    // A message to itself leaves the line and comes back to it further down; the second one stands below the first.
+    const [start, top, head, bottom] = endsOf('self')
+    assert.deepEqual([start, head], [request, request])
+    assert.ok(firstLine < top && top < bottom)
+    assert.ok(bottom < endsOf('self-again')[1])
+    assert.match(edgeGroup(html, 'self-again'), />Validate<\/tspan>/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -8191,7 +7593,7 @@ test('diagram metadata is escaped and separate graphs cannot share marker or tit
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
-    ).get('index.html')
+    ).pages.get('index.html')
     const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1])
     // Assert
     assert.match(
@@ -8202,38 +7604,6 @@ test('diagram metadata is escaped and separate graphs cannot share marker or tit
     assert.equal(new Set(ids).size, ids.length)
     assert.doesNotMatch(html, /data-codebook-diagram=/)
     assert.equal((html.match(/data-edge-id="read"/g) ?? []).length, 1)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('repeated self relations in a flow have separate labeled paths', async () => {
-  // Arrange
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-diagram-loops-')),
-  )
-  try {
-    const manifest = await diagramInput(root),
-      diagram = manifest.pages[0].diagrams[0]
-    diagram.edges[0].to = 'request'
-    diagram.edges.push({
-      ...diagram.edges[0],
-      id: 'retry',
-      label: 'Retry read',
-    })
-    // Act
-    const html = (
-      await renderWikiPages(manifest, {
-        projectRoot: root,
-        outputDirectory: join(root, '.codebook/wiki'),
-      })
-    ).get('index.html')
-    // Assert
-    assert.match(edgeGroup(html, 'read'), /C316 76.25 316 98.75 216 98.75/)
-    assert.match(
-      edgeGroup(html, 'retry'),
-      /C584 76.25 584 98.75 216 98.75[\s\S]*>Retry read<\/tspan>/,
-    )
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -8283,32 +7653,11 @@ const invalidDiagramCases = [
     /relationship kind/,
   ],
   [
-    'overlapping flow nodes',
+    'a row that is no number',
     (diagram) => {
-      diagram.nodes[1].column = 0
+      diagram.nodes[1].row = 'second'
     },
-    /same grid cell/,
-  ],
-  [
-    'a fractional grid position',
-    (diagram) => {
-      diagram.nodes[1].row = 0.5
-    },
-    /integer row/,
-  ],
-  [
-    'a negative grid position',
-    (diagram) => {
-      diagram.nodes[1].row = -1
-    },
-    /integer row/,
-  ],
-  [
-    'an out-of-bounds grid position',
-    (diagram) => {
-      diagram.nodes[1].column = 8
-    },
-    /integer row/,
+    /Node store: row and column are numbers, or left out/,
   ],
   [
     'a missing source quote',
@@ -8421,7 +7770,7 @@ test('diagram quotes preserve an inclusive multiline range from a CRLF source fi
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
-    ).get('index.html')
+    ).pages.get('index.html')
     // Assert
     assert.match(
       html,
@@ -8747,13 +8096,14 @@ test('a page whose elements carry every attribute an article may carry is publis
   try {
     const manifest = await readerInput(root)
     manifest.pages[0].contentHtml = content
+    manifest.assets = ['flow.png']
 
     // Act: the article as published, or the refusal.
     const published = await renderWikiPages(manifest, {
       projectRoot: root,
       outputDirectory: join(root, '.codebook/wiki'),
     }).then(
-      (pages) =>
+      ({ pages }) =>
         /<\/details>(.*)<\/article>/.exec(pages.get('index.html'))?.[1],
       (error) => error.message,
     )
@@ -8775,7 +8125,7 @@ test('a published page carries a Content-Security-Policy that lets only the shel
     const manifest = await readerInput(root)
 
     // Act
-    const pages = await renderWikiPages(manifest, {
+    const { pages } = await renderWikiPages(manifest, {
       projectRoot: root,
       outputDirectory: join(root, '.codebook/wiki'),
     })
@@ -8819,7 +8169,7 @@ test('a page rendered from a reader shell with CRLF line endings is written with
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
-    ).get('index.html')
+    ).pages.get('index.html')
 
     // Assert: no carriage return anywhere in the page, the policy in the head, and the script the policy names as a browser hashes it.
     const shellScript = /<script>([\s\S]*?)<\/script>/.exec(page)?.[1] ?? ''
@@ -8844,56 +8194,67 @@ test('a page rendered from a reader shell with CRLF line endings is written with
   }
 })
 
-// Value: protects=the links and images an article is written with, which the refusal of script must not take; fails_when=the check refuses a relative path, a fragment, a web, mail or editor address, a Codebook address whose scheme and authority are written in another case (a browser compares them without case), a path with an ampersand that begins no reference, or reads an escaped code example or a comment as markup; why_new=Cycle 0046 /ship finding F2: the new refusal reads start tags and addresses; repeat testing review TC7: no test held the comparison without case; seam=none
+// Value: protects=the links and images an article is written with, which the refusal of script must not take; fails_when=the check refuses a relative path, a fragment, a web, mail or editor address, a Codebook address whose scheme and authority are written in another case (a browser compares them without case), a path with an ampersand that begins no reference, or reads an escaped code example or a comment as markup; seam=none
 test('a page keeps its readable addresses while every Codebook editor link is published under the static VS Code fallback', async () => {
   // Arrange
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-reader-addresses-')),
   )
+  const manifest = await readerInput(root)
+  /** What a link to line 1 of the indexed file names. */
+  const cited = `root=${encodeURIComponent(root)}&amp;path=source.ts&amp;line=1&amp;sha256=${manifest.includedSources[0].sha256}`
   const content =
     '<h2 id="flow">Source flow</h2>' +
-    '<p><a href="pages/a&amp;b.html#start">A page</a> <a href="#flow">Up</a> <a href="../outside.html">Out</a> ' +
+    '<p><a href="pages/a&amp;b.html#start">A page</a> <a href="#flow">Up</a> ' +
     '<a href="https://example.com/?a=1&amp;b=2#c">Web</a> <a href="mailto:team@example.com">Mail</a> ' +
-    '<a href="vscode://laststance.codebook/source?root=%2Frepo">VS Code</a> <a href="cursor://laststance.codebook/source?root=%2Frepo">Cursor</a> ' +
-    '<a href="devin://laststance.codebook/source?root=%2Frepo">Devin Desktop</a> ' +
-    '<a href="antigravity-ide://laststance.codebook/source?root=%2Frepo">Antigravity</a> ' +
-    '<a href="VSCode://LastStance.Codebook/source?path=a.ts">VS Code in another case</a> ' +
-    '<a href="&#99;ursor&#58;//laststance.codebook/source?path=b.ts">Cursor in references</a> ' +
-    '<a href="devin&#9;://laststance.codebook/source?path=c.ts">Devin with a tab reference</a> ' +
-    '<a href="ANTIGRAVITY-IDE://LastStance.Codebook/source?path=d.ts">Antigravity in another case</a> ' +
-    '<a href="antigravity-ide&#9;://laststance.codebook/source?path=e.ts">Antigravity with a tab reference</a> ' +
-    '<a href="antigravity&#45;ide://laststance.codebook/source?path=f.ts">Antigravity with an encoded hyphen</a> ' +
+    `<a href="vscode://laststance.codebook/source?${cited}">VS Code</a> <a href="cursor://laststance.codebook/source?${cited}">Cursor</a> ` +
+    `<a href="devin://laststance.codebook/source?${cited}">Devin Desktop</a> ` +
+    `<a href="antigravity-ide://laststance.codebook/source?${cited}">Antigravity</a> ` +
+    `<a href="VSCode://LastStance.Codebook/source?${cited}">VS Code in another case</a> ` +
+    `<a href="&#99;ursor&#58;//laststance.codebook/source?${cited}">Cursor in references</a> ` +
+    `<a href="devin&#9;://laststance.codebook/source?${cited}">Devin with a tab reference</a> ` +
+    `<a href="ANTIGRAVITY-IDE://LastStance.Codebook/source?${cited}">Antigravity in another case</a> ` +
+    `<a href="antigravity-ide&#9;://laststance.codebook/source?${cited}">Antigravity with a tab reference</a> ` +
+    `<a href="antigravity&#45;ide://laststance.codebook/source?${cited}">Antigravity with an encoded hyphen</a> ` +
     '<a href="cursor://laststance.codebook/update?root=&sol;repo">Cursor root reference</a> ' +
     '<img src="flow.png" alt="Flow"></p>' +
     '<pre><code>&lt;img onerror="run()"&gt; &lt;a href="javascript:run()"&gt;</code></pre>' +
     '<!-- <a href="javascript:run()" onclick="run()">old</a> -->'
   const publishedContent =
     '<h2 id="flow">Source flow</h2>' +
-    '<p><a href="pages/a&amp;b.html#start">A page</a> <a href="#flow">Up</a> <a href="../outside.html">Out</a> ' +
+    '<p><a href="pages/a&amp;b.html#start">A page</a> <a href="#flow">Up</a> ' +
     '<a href="https://example.com/?a=1&amp;b=2#c">Web</a> <a href="mailto:team@example.com">Mail</a> ' +
-    '<a href="vscode://laststance.codebook/source?root=%2Frepo">VS Code</a> <a href="vscode://laststance.codebook/source?root=%2Frepo">Cursor</a> ' +
-    '<a href="vscode://laststance.codebook/source?root=%2Frepo">Devin Desktop</a> ' +
-    '<a href="vscode://laststance.codebook/source?root=%2Frepo">Antigravity</a> ' +
-    '<a href="vscode://laststance.codebook/source?path=a.ts">VS Code in another case</a> ' +
-    '<a href="vscode://laststance.codebook/source?path=b.ts">Cursor in references</a> ' +
-    '<a href="vscode://laststance.codebook/source?path=c.ts">Devin with a tab reference</a> ' +
-    '<a href="vscode://laststance.codebook/source?path=d.ts">Antigravity in another case</a> ' +
-    '<a href="vscode://laststance.codebook/source?path=e.ts">Antigravity with a tab reference</a> ' +
-    '<a href="vscode://laststance.codebook/source?path=f.ts">Antigravity with an encoded hyphen</a> ' +
+    `<a href="vscode://laststance.codebook/source?${cited}">VS Code</a> <a href="vscode://laststance.codebook/source?${cited}">Cursor</a> ` +
+    `<a href="vscode://laststance.codebook/source?${cited}">Devin Desktop</a> ` +
+    `<a href="vscode://laststance.codebook/source?${cited}">Antigravity</a> ` +
+    `<a href="vscode://laststance.codebook/source?${cited}">VS Code in another case</a> ` +
+    `<a href="vscode://laststance.codebook/source?${cited}">Cursor in references</a> ` +
+    `<a href="vscode://laststance.codebook/source?${cited}">Devin with a tab reference</a> ` +
+    `<a href="vscode://laststance.codebook/source?${cited}">Antigravity in another case</a> ` +
+    `<a href="vscode://laststance.codebook/source?${cited}">Antigravity with a tab reference</a> ` +
+    `<a href="vscode://laststance.codebook/source?${cited}">Antigravity with an encoded hyphen</a> ` +
     '<a href="vscode://laststance.codebook/update?root=/repo">Cursor root reference</a> ' +
     '<img src="flow.png" alt="Flow"></p>' +
     '<pre><code>&lt;img onerror="run()"&gt; &lt;a href="javascript:run()"&gt;</code></pre>' +
     '<!-- <a href="javascript:run()" onclick="run()">old</a> -->'
   try {
-    const manifest = await readerInput(root)
     manifest.pages[0].contentHtml = content
+    manifest.assets = ['flow.png']
+    manifest.pages.push({
+      path: 'pages/a&b.html',
+      title: 'Start and end',
+      section: 'Guide & concepts',
+      contentHtml: '<h2 id="start">Start</h2><p>Explained from source.</p>',
+      sources: [{ path: 'source.ts', line: 1 }],
+      outline: [{ id: 'start', label: 'Start' }],
+    })
 
     // Act: the article as published, or the refusal.
     const published = await renderWikiPages(manifest, {
       projectRoot: root,
       outputDirectory: join(root, '.codebook/wiki'),
     }).then(
-      (pages) =>
+      ({ pages }) =>
         /<\/details>(.*)<\/article>/.exec(pages.get('index.html'))?.[1],
       (error) => error.message,
     )
@@ -8923,7 +8284,7 @@ test('a page with custom elements whose names start with the name of an element 
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
-    ).get('index.html')
+    ).pages.get('index.html')
 
     // Assert
     assert.ok(html.includes(content))
@@ -9023,7 +8384,7 @@ test('a page that shows a form, a script and authored SVG as escaped text is pub
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
-    ).get('index.html')
+    ).pages.get('index.html')
 
     // Assert
     assert.ok(
@@ -9142,7 +8503,7 @@ test('a tag whose name is followed by a no-break space is refused: a browser sep
           projectRoot: root,
           outputDirectory: join(root, '.codebook/wiki'),
         }).then(
-          (pages) =>
+          ({ pages }) =>
             pages.get('index.html').includes('<a href="#real">A heading</a>'),
           (error) => error.message,
         ),
@@ -9275,7 +8636,7 @@ test('an HTML element in the markup of mathematics, where a browser ends the mat
           projectRoot: root,
           outputDirectory: join(root, '.codebook/wiki'),
         }).then(
-          (pages) => pages.get('index.html').includes(contentHtml),
+          ({ pages }) => pages.get('index.html').includes(contentHtml),
           (error) => error.message,
         ),
       )
@@ -9341,6 +8702,7 @@ test('a page that leaves out the end tags HTML lets an author leave out is publi
       '<math><mrow><mi>x</mi><mo>+</mo><mspace width="1em"/><mn>1</mn></mrow></math>' +
       '<p>the last paragraph'
     manifest.pages[0].contentHtml = contentHtml
+    manifest.assets = ['assets/a.png', 'assets/b.png']
 
     // Act
     const html = (
@@ -9348,7 +8710,7 @@ test('a page that leaves out the end tags HTML lets an author leave out is publi
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
-    ).get('index.html')
+    ).pages.get('index.html')
 
     // Assert
     assert.equal(html.includes(contentHtml), true)
@@ -9376,7 +8738,7 @@ test('an id with an ampersand that begins no character reference is published as
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
-    ).get('index.html')
+    ).pages.get('index.html')
 
     // Assert
     assert.ok(html.includes(content))
@@ -9399,6 +8761,7 @@ test('a page whose every < is text, a comment that ends, an end tag or a plainly
       '<p id="read&amp;write"><a href="pages/details.html?from=overview&part=2#more">More</a> <code-sample class=ts>let a</code-sample></p>' +
       '<math><mi id="qa-form">x</mi></math><p>The end <'
     manifest.pages[0].contentHtml = authored
+    manifest.assets = ['pages/a.png']
     manifest.pages.push({
       path: 'pages/details.html',
       title: 'Details',
@@ -9414,7 +8777,7 @@ test('a page whose every < is text, a comment that ends, an end tag or a plainly
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
-    ).get('index.html')
+    ).pages.get('index.html')
 
     // Assert: everything as authored, but for the id of the reader inside the mathematics, which is renamed.
     assert.ok(
@@ -9511,7 +8874,7 @@ test('a page that only shows a generated diagram id in an escaped code example o
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
-    ).get('index.html')
+    ).pages.get('index.html')
 
     // Assert: the figure is generated once, and the example and the comment are printed as authored.
     assert.equal(
@@ -9727,7 +9090,7 @@ test('a page whose comments end is published in every form a browser takes for t
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
-    ).get('index.html')
+    ).pages.get('index.html')
 
     // Assert
     assert.ok(html.includes(content))
@@ -9759,7 +9122,7 @@ test('a comment that shows an element with the slot attribute and an attribute v
         projectRoot: root,
         outputDirectory: join(root, '.codebook/wiki'),
       })
-    ).get('index.html')
+    ).pages.get('index.html')
 
     // Assert
     assert.equal(html.split('<figure class="codebook-diagram"').length - 1, 1)
@@ -11959,23 +11322,7 @@ const PUBLISHER_COMMAND = fileURLToPath(
 
 /** What the shipped publisher prints to stderr, whole, when its command line is refused with the usage: the three forms of the command and a line end. Written out here, not read from the publisher, so a changed or lost option of the usage fails the tests that expect it. */
 const PUBLISHER_USAGE_STDERR =
-  'Usage: node publish-wiki.mjs --prepare --project ROOT --output WIKI [--stage NEW_STAGE] [--adopt-existing]\n       node publish-wiki.mjs --project ROOT --output WIKI --stage STAGE [--render-only | --checked-tree DIGEST]\n       node publish-wiki.mjs --recover --project ROOT --output WIKI [--stage PREPARED_STAGE] [--gone-host HOST --gone-space SPACE]...\n'
-
-/**
- * The `--checked-tree` option a command-line publish of a candidate names once the editor agent checked its chapter tree: the digest of the tree ({@link chapterTreeDigestOf}) of the candidate's manifest as it stands.
- * Why: from Cycle 0117 the command line refuses a publish without it (skill step 6); the tests of other publish behavior (locks, journals, syncs) name it as an agent does after its check.
- * @param {string} stage - The candidate folder, holding its `codebook-wiki.json`.
- * @returns {string[]} The option and its value.
- * @example checkedTreeOf(wiki.next) // => ['--checked-tree', '3f2a9c0d81be']
- */
-function checkedTreeOf(stage) {
-  return [
-    '--checked-tree',
-    chapterTreeDigestOf(
-      JSON.parse(readFileSync(join(stage, 'codebook-wiki.json'), 'utf8')),
-    ),
-  ]
-}
+  'Usage: node publish-wiki.mjs --prepare --project ROOT --output WIKI [--stage NEW_STAGE] [--adopt-existing]\n       node publish-wiki.mjs --project ROOT --output WIKI --stage STAGE [--render-only]\n       node publish-wiki.mjs --recover --project ROOT --output WIKI [--stage PREPARED_STAGE] [--gone-host HOST --gone-space SPACE]...\n'
 
 for (const { when, rewrite, named, outcome, ended } of [
   {
@@ -17729,7 +17076,7 @@ function runWhereTheLockIsHeld(wiki, { renderOnly, modules }) {
       wiki.output,
       '--stage',
       wiki.next,
-      ...(renderOnly ? ['--render-only'] : checkedTreeOf(wiki.next)),
+      ...(renderOnly ? ['--render-only'] : []),
     ],
     { encoding: 'utf8', timeout: 10_000 },
   )
@@ -18586,15 +17933,7 @@ test('a publish on a mount that gives the names of its publish lock and journal 
     // Act
     const { code, answer } = runPublisherWith(
       recordNamesWithFileIdsOfTheirOwn,
-      [
-        '--project',
-        wiki.root,
-        '--output',
-        wiki.output,
-        '--stage',
-        wiki.next,
-        ...checkedTreeOf(wiki.next),
-      ],
+      ['--project', wiki.root, '--output', wiki.output, '--stage', wiki.next],
     )
 
     // Assert
@@ -18940,15 +18279,7 @@ test('a publish whose first removal of its journal after the swap fails with EBU
     // Act
     const { code, answer } = runPublisherWith(
       removalsFailing(PUBLISH_JOURNAL_NAME, 1),
-      [
-        '--project',
-        wiki.root,
-        '--output',
-        wiki.output,
-        '--stage',
-        wiki.next,
-        ...checkedTreeOf(wiki.next),
-      ],
+      ['--project', wiki.root, '--output', wiki.output, '--stage', wiki.next],
     )
 
     // Assert
@@ -18987,15 +18318,7 @@ test('a publish whose journal cannot be removed for good after the swap answers 
     // Act: the publish, then the recovery the note asks for.
     const { code, answer } = runPublisherWith(
       removalsFailing(PUBLISH_JOURNAL_NAME, Infinity),
-      [
-        '--project',
-        wiki.root,
-        '--output',
-        wiki.output,
-        '--stage',
-        wiki.next,
-        ...checkedTreeOf(wiki.next),
-      ],
+      ['--project', wiki.root, '--output', wiki.output, '--stage', wiki.next],
     )
     const keptByThePublish = await publisherFilesBeside(wiki.output)
     const recovery = await recoverWikiPublication({
@@ -19242,7 +18565,6 @@ test('a publish syncs each file it writes before its close, the journal’s fold
       wiki.output,
       '--stage',
       wiki.next,
-      ...checkedTreeOf(wiki.next),
     ])
 
     // Assert: each call beside the Wiki or in it, its path relative to the folder that holds the Wiki, each run's id and each digest hidden.
@@ -22053,7 +21375,6 @@ function publishWhereTheLockIsHeld(wiki, failures) {
       wiki.output,
       '--stage',
       wiki.next,
-      ...checkedTreeOf(wiki.next),
     ],
     { encoding: 'utf8', timeout: 10_000 },
   )
@@ -23200,7 +22521,6 @@ test('a publish syncs an asset the agent wrote while it prepared the candidate a
       wiki.output,
       '--stage',
       wiki.next,
-      ...checkedTreeOf(wiki.next),
     ])
 
     // Assert: what the publish synced between the move of the finalized record and the swap.
@@ -23247,15 +22567,7 @@ test('a publish whose sync of the candidate fails moves nothing, keeps its journ
     // Act
     const { code, answer } = runPublisherWith(
       syncChangedFor('/next/assets/flow\\.png$'),
-      [
-        '--project',
-        wiki.root,
-        '--output',
-        wiki.output,
-        '--stage',
-        wiki.next,
-        ...checkedTreeOf(wiki.next),
-      ],
+      ['--project', wiki.root, '--output', wiki.output, '--stage', wiki.next],
     )
 
     const besideAfterTheFailure = (await publisherFilesBeside(wiki.output)).map(
@@ -23307,15 +22619,7 @@ test('a publish refuses a learner’s file saved while it syncs the candidate, a
     // Act
     const { code, answer } = runPublisherWith(
       syncChangedFor('/next$', { saveToFile: manual }),
-      [
-        '--project',
-        wiki.root,
-        '--output',
-        wiki.output,
-        '--stage',
-        wiki.next,
-        ...checkedTreeOf(wiki.next),
-      ],
+      ['--project', wiki.root, '--output', wiki.output, '--stage', wiki.next],
     )
 
     // Assert

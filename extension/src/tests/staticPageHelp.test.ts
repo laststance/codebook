@@ -91,6 +91,7 @@ test('the static-page help lists every refusal code with each reason the code ra
     )
   assert.deepEqual(reasonsOf('STATIC_PAGE_UNSUPPORTED'), [
     'no-entry-page',
+    'no-script',
     'needs-bundler',
     'entry-unreadable',
     'not-a-static-page',
@@ -157,19 +158,10 @@ test('the static-page help states its use, its limits and the library CDN replac
   assert.ok(limitText.includes('library-not-in-build'))
   const libraryJson = JSON.stringify(section.library)
   assert.ok(libraryText.includes("packed build's file"))
-  assert.ok(libraryJson.includes('https://unpkg.com/<name>@<version>/<path>'))
-  assert.ok(
-    libraryJson.includes(
-      'https://cdn.jsdelivr.net/npm/<name>@<version>/<path>',
-    ),
-  )
+  for (const host of ['unpkg.com', 'cdn.jsdelivr.net', 'esm.sh'])
+    assert.ok(libraryJson.includes(host))
   assert.ok(
     section.library.limits.join('\n').includes('loads the published copy'),
-  )
-  assert.ok(
-    section.library.refusals['library-path-absent']?.includes(
-      'details.cause is absent (the packed build lacks the path), too-large (a file over 32 MiB) or unreadable (a directory or a read error)',
-    ),
   )
 })
 

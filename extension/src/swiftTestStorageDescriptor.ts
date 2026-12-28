@@ -3,6 +3,7 @@ import {
   NODE_SERVER_HISTORY_SEAL_LIMIT_BYTES,
   SWIFT_TEST_HISTORY_DIRECTORY,
   SWIFT_TEST_HISTORY_FORMAT_VERSION,
+  SWIFT_TEST_HISTORY_PACKAGE_FORMAT_VERSION,
 } from './constants'
 import type { HistoryStorageDescriptor } from './historyStorageDescriptor'
 import { buildNodeRunLearningCodec } from './nodeRunStorageParts'
@@ -36,20 +37,19 @@ import {
   isKeptForSummary,
   summarizeConfirmedRun,
 } from './utils/summarizeConfirmedRun'
+import { swiftTestIdentityOf } from './utils/swiftTestIdentityOf'
 
 const SUBJECT = 'Swift test history'
 
 /** A summary with the header's facts alone, for a history whose journal does not verify. */
 function emptySummary(header: SwiftTestHistoryHeader): SwiftTestHistorySummary {
-  const { studyId, createdAt, question, command, testFile, testName } = header
+  const { studyId, createdAt, question } = header
   return {
     profile: 'swift-test',
     studyId,
     createdAt,
     question,
-    command,
-    testFile,
-    testName,
+    ...swiftTestIdentityOf(header),
     status: 'partial',
     verification: 'unavailable',
     declaredStopCount: header.declaredStops.length,
@@ -68,7 +68,7 @@ function emptySummary(header: SwiftTestHistoryHeader): SwiftTestHistorySummary {
 /** How the run ended, from the journal's `end`; nothing while it records. */
 function endFields(
   entries: readonly SwiftTestHistoryEntry[],
-): Partial<SwiftTestHistorySummary> {
+): Pick<SwiftTestHistorySummary, 'endKind' | 'exitCode' | 'testReached'> {
   const { end } = findRustTargetAndEnd(entries)
   if (!end) return {}
   const { kind, result } = end
@@ -97,10 +97,10 @@ export const swiftTestStorageDescriptor: HistoryStorageDescriptor<SwiftTestHisto
       nodeScriptLearningMaterialSchema,
       nodeScriptLearningMaterialContentSchema,
     ),
-    stampHeader: (input) => ({
-      ...input,
-      formatVersion: SWIFT_TEST_HISTORY_FORMAT_VERSION,
-    }),
+    stampHeader: (input) =>
+      input.adapter === 'swift-package'
+        ? { ...input, formatVersion: SWIFT_TEST_HISTORY_PACKAGE_FORMAT_VERSION }
+        : { ...input, formatVersion: SWIFT_TEST_HISTORY_FORMAT_VERSION },
     parseHeader: (value) => swiftTestHistoryHeaderSchema.parse(value),
     parseSeal: (value) => swiftTestHistorySealSchema.parse(value),
     parseIndex: (value) => value,

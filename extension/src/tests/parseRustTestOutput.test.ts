@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { parseRustTestOutput } from '../utils/parseRustTestOutput'
 
-const TEST_NAME = 'levenshtein::tests::closest_match_finds_typo'
+const TEST_NAME = 'near_misses::tests::nearest_label_finds_typo'
 
 // protects=a test libtest ran once and reported ok with exit code 0 reads passed; fails_when=the passed branch is broken or requires something libtest does not print; no_claim=libtest's exact summary format of other versions
 test('one test reported ok with exit code 0 reads passed', () => {

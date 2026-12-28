@@ -7,7 +7,7 @@ import {
 } from '../viteLibraryRefusals'
 
 const IDENTITY = {
-  packageRoot: 'examples/react/basic',
+  packageRoot: 'examples/starter/basic',
   library: '@scope/core',
   file: 'packages/core/src/a.ts',
 }

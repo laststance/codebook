@@ -18,34 +18,32 @@ interface RouteHandlerAsyncStack {
   parent?: RouteHandlerAsyncStack
 }
 
-/** Which Next frame calls the handler: the App Router's route module or the Pages API's `apiResolver` (Cycle 0088). */
+/** Which Next frame calls the handler: the App Router's route module or the Pages API's `apiResolver`. */
 export interface RouteHandlerCaller {
-  /** The caller frame's method name. */
-  method: string
+  /** The caller frame's method names in the versions whose runtime keeps names. */
+  methods: readonly string[]
   /** The caller's script address pattern, applied when the address is known. */
   script: RegExp
   /** Whether Next's async-context `run` frames stand between the handler and the caller (App Router) or the caller sits directly below (Pages API). */
   skipsAsyncContext: boolean
 }
 
-/** Next's route module method that calls a route handler: CDP names it `do` (E2, Cycle 0087, Next 16.2 `next dev --webpack`); a debugger's display adds the class (`AppRouteRouteModule.do`). */
-const ROUTE_MODULE_METHOD = 'do'
 /** The async-context frame Next puts between the handler and its route module: CDP's `run` (`AsyncLocalStorage.run` in a debugger's display). */
 const ASYNC_CONTEXT_METHOD = 'run'
-/** The script of Next's route module: the compiled `app-route` runtime (`next/dist/compiled/next-server/app-route.runtime.dev.js`) or its source module (`route-modules/app-route/module`). */
-const ROUTE_MODULE_SCRIPT = /app-route|route-modules/
-/** The App Router caller: `do` of the `app-route` module behind `run` frames (E2, Cycle 0087). */
+/** The App Router caller: the route module behind `run` frames, in Next's compiled `app-route` runtime (`next/dist/compiled/next-server/app-route.runtime.dev.js`) or its source module (`route-modules/app-route/module`); its method is `do`, and `renderToResponse` since Next 16.5. */
 export const APP_ROUTE_CALLER: RouteHandlerCaller = {
-  method: ROUTE_MODULE_METHOD,
-  script: ROUTE_MODULE_SCRIPT,
+  methods: ['do', 'renderToResponse'],
+  script: /[\\/]next[\\/]dist[\\/].*(?:app-route|route-modules)/,
   skipsAsyncContext: true,
 }
-/** The Pages API caller: `apiResolver` of `pages-api.runtime.dev.js`, directly below the handler or heading the first async segment after an `await` (E1, Cycle 0088, Next 16.2.2). */
+/** The Pages API caller: `apiResolver` of `pages-api.runtime.dev.js`, directly below the handler or heading the first async segment after an `await`. */
 export const PAGES_API_CALLER: RouteHandlerCaller = {
-  method: 'apiResolver',
-  script: /pages-api|api-utils/,
+  methods: ['apiResolver'],
+  script: /[\\/]next[\\/]dist[\\/].*(?:pages-api|api-utils)/,
   skipsAsyncContext: false,
 }
+/** A method's name in a minified runtime: Next 13 and 14 leave the caller nameless (an arrow function) or give it a name of a letter or two that changes with every release. The longer names there are other methods (`render`). */
+const MINIFIED_METHOD = /^[\w$]{0,3}$/
 /** The Node frames that resume an async function after an `await`: the microtask queue (E2: `processTicksAndRejections`) or a timer or immediate that settled the awaited promise; nothing of the caller is left on the synchronous stack. */
 const CONTINUATION_FRAME =
   /^(?:process\.)?(?:processTicksAndRejections|runMicrotasks|runNextTicks|listOnTimeout|processTimers|processImmediate)$/
@@ -63,11 +61,11 @@ function methodOf(name: string | undefined): string {
 }
 
 /**
- * Says whether a frame is Next's route module calling the handler: its method is `do` and its script, when known, is Next's `app-route` code.
+ * Says whether a frame is Next's code that calls the handler: a method of the caller's name, in the caller's script when that is known, or a method a minifier renamed in that script.
  * @param name - The frame's function name.
  * @param url - The frame's script address; `undefined` or empty when unknown.
  * @param caller - Which Next frame is the expected caller.
- * @returns `true` for the route module frame.
+ * @returns `true` for the caller's frame.
  * @example isRouteModuleFrame('do', 'file:///app/node_modules/next/dist/compiled/next-server/app-route.runtime.dev.js', APP_ROUTE_CALLER) // => true
  */
 function isRouteModuleFrame(
@@ -75,7 +73,13 @@ function isRouteModuleFrame(
   url: string | undefined,
   caller: RouteHandlerCaller,
 ): boolean {
-  return methodOf(name) === caller.method && (!url || caller.script.test(url))
+  const method = methodOf(name)
+  if (url)
+    return (
+      caller.script.test(url) &&
+      (caller.methods.includes(method) || MINIFIED_METHOD.test(method))
+    )
+  return caller.methods.includes(method)
 }
 
 /**
@@ -120,7 +124,7 @@ function isContinuationFrame(
 /**
  * Gives the first async stack segment that holds a caller: segments of only Node's continuation work (a timer list that resumed the awaiting function) are passed over, and so are the leading frames of the route file itself (a handler awaiting its helper).
  *
- * Why it exists: a stop in an async helper after the helper's own `await` has only the helper on the synchronous stack; the awaiting handler is the async chain's first frame and Next's caller comes after it (Cycle 0088, Codex outside voice). Called by {@link routeHandlerStackOf}.
+ * Why it exists: a stop in an async helper after the helper's own `await` has only the helper on the synchronous stack; the awaiting handler is the async chain's first frame and Next's caller comes after it. Called by {@link routeHandlerStackOf}.
  * @param stack - The paused event's async stack; `undefined` when the event has none.
  * @param routeUrl - The route file's script address; `undefined` when unknown (no frame is then taken for the route file's).
  * @returns
@@ -159,7 +163,7 @@ function firstCallerSegment(
  * Reads the handler frame of a route-handler stack, or `undefined` when the stack is no route-handler call.
  *
  * Why it exists: the same line of a route file only is a route-handler hit when the handler was called by Next's route module, and the handler's function name is the evidence for the method. Called by {@link ConfiguredBrowserRun} for each hit of an armed route-handler stop; a stack Next changed is resumed as `unclassified`, never published.
- * E2 (Cycle 0087) recorded both shapes CDP gives: before the handler's first `await` the synchronous frames are the handler, `run` and `do`; after it they are the handler and `processTicksAndRejections`, and `run` and `do` lead the `asyncStackTrace`. After an awaited timer (C87-2: `await new Promise((resolve) => setTimeout(resolve, 500))`) Node's timer frames may stand below the handler, and a segment of only those may come before the caller's.
+ * CDP gives two shapes: before the handler's first `await` the synchronous frames are the handler, `run` and `do`; after it they are the handler and `processTicksAndRejections`, and `run` and `do` lead the `asyncStackTrace`. After an awaited timer (`await new Promise((resolve) => setTimeout(resolve, 500))`) Node's timer frames may stand below the handler, and a segment of only those may come before the caller's.
  * @param frames - The paused event's call frames, top frame first.
  * @param moduleScriptId - The id of the route file's script (the top frame must be in it).
  * @param asyncStack - The event's `asyncStackTrace`; `undefined` when the event has none.

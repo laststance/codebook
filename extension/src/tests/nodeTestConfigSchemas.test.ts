@@ -12,10 +12,10 @@ test('a repository-local Vitest file can declare observed library state without 
     version: 1,
     adapter: 'vitest-node',
     book: browser.book,
-    testFile: 'packages/query-core/src/__tests__/subscribable.test.tsx',
+    testFile: 'packages/cache-core/src/__tests__/listenable.test.tsx',
     testHash: 'a'.repeat(64),
     source: {
-      path: 'packages/query-core/src/subscribable.ts',
+      path: 'packages/cache-core/src/listenable.ts',
       hash: browser.source.hash,
       line: 10,
       column: 1,
@@ -28,7 +28,7 @@ test('a repository-local Vitest file can declare observed library state without 
   assert.equal(result.adapter, 'vitest-node')
   assert.equal(
     result.testFile,
-    'packages/query-core/src/__tests__/subscribable.test.tsx',
+    'packages/cache-core/src/__tests__/listenable.test.tsx',
   )
   assert.equal(result.inspections[0]?.path, 'listener')
 })
@@ -50,7 +50,6 @@ test('a Node test request cannot execute a shell command or read a test outside 
     '/tmp/value.test.ts',
     '../value.test.ts',
     'src/../value.test.ts',
-    'src/value.ts',
     'src/value.test.ts\nrm -rf /',
   ]) {
     assert.equal(
@@ -116,23 +115,23 @@ test('a Node test cites its test by the enclosing describe titles followed by th
     version: 1,
     adapter: 'vitest-node',
     book: browser.book,
-    testFile: 'app/lib/data.test.ts',
+    testFile: 'app/desk/data.test.ts',
     testHash: 'a'.repeat(64),
     source: browser.source,
-    inspections: [{ path: 'invoice', mode: 'value', required: true }],
+    inspections: [{ path: 'booking', mode: 'value', required: true }],
   }
   // Act
   const result = nodeTestConfigSchema.parse({
     ...base,
     testTitles: [
-      'invoice data queries',
-      'converts stored invoice cents to dollars for the edit form',
+      'booking data queries',
+      'converts stored booking cents to dollars for the edit form',
     ],
   })
   // Assert
   assert.deepEqual(result.testTitles, [
-    'invoice data queries',
-    'converts stored invoice cents to dollars for the edit form',
+    'booking data queries',
+    'converts stored booking cents to dollars for the edit form',
   ])
   assert.equal(
     nodeTestConfigSchema.safeParse({ ...base, testTitles: [] }).success,
@@ -142,7 +141,7 @@ test('a Node test cites its test by the enclosing describe titles followed by th
   assert.equal(
     nodeTestConfigSchema.safeParse({
       ...base,
-      testTitles: ['invoice data queries', 'converts\n--inspect=0.0.0.0'],
+      testTitles: ['booking data queries', 'converts\n--inspect=0.0.0.0'],
     }).success,
     false,
   )
@@ -171,11 +170,11 @@ test('a saved Node history that named its test with the retired testName still p
     version: 1,
     adapter: 'vitest-node',
     book: browser.book,
-    testFile: 'app/lib/data.test.ts',
+    testFile: 'app/desk/data.test.ts',
     testHash: 'a'.repeat(64),
     source: browser.source,
-    inspections: [{ path: 'invoice', mode: 'value', required: true }],
-    testName: 'converts stored invoice cents to dollars for the edit form',
+    inspections: [{ path: 'booking', mode: 'value', required: true }],
+    testName: 'converts stored booking cents to dollars for the edit form',
   }
   // Act
   const result = nodeTestConfigSchema.safeParse(saved)

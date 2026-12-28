@@ -34,17 +34,17 @@ const STAND_IN_FOR_AGY = `require('node:child_process')
 /** The fields a VS Code window's descriptor lacks next to a Devin Desktop one: it carries no Devin chat mark. */
 const NO_DEVIN_MARK = { devinChat: false, devinSetupInstallation: undefined }
 
-/** What the agent reads when the window was already gone before the call was sent; the repository folder is named `nextjs-dashboard` in these tests. */
+/** What the agent reads when the window was already gone before the call was sent; the repository folder is named `nextjs-reception` in these tests. */
 const NOT_RUN_TEXT =
-  'Codebook cannot reach the Antigravity window for nextjs-dashboard: the window was closed or reloaded, its extension host ended, or its Codebook server was restarted. This call did not run. To fix it, open nextjs-dashboard in Antigravity, run Codebook: Set Up AI Chat if Codebook asks for it, reload the window, then ask again.'
+  'Codebook cannot reach the Antigravity window for nextjs-reception: the window was closed or reloaded, its extension host ended, or its Codebook server was restarted. This call did not run. To fix it, open nextjs-reception in Antigravity, run Codebook: Set Up AI Chat if Codebook asks for it, reload the window, then ask again.'
 
 /** What the agent reads when the connection was cut while the call was running. */
 const OUTCOME_UNKNOWN_TEXT =
-  'Codebook lost the Antigravity window for nextjs-dashboard while this call was running: the window was closed or reloaded, its extension host ended, or its Codebook server was restarted. Whether the call ran is unknown. To fix it, open nextjs-dashboard in Antigravity, run Codebook: Set Up AI Chat if Codebook asks for it, reload the window, then check the result with codebook_status before you repeat the call.'
+  'Codebook lost the Antigravity window for nextjs-reception while this call was running: the window was closed or reloaded, its extension host ended, or its Codebook server was restarted. Whether the call ran is unknown. To fix it, open nextjs-reception in Antigravity, run Codebook: Set Up AI Chat if Codebook asks for it, reload the window, then check the result with codebook_status before you repeat the call.'
 
 /** What a request that arrives once the bridge's own stop began fails with. */
 const CLOSED_TEXT =
-  'Codebook Antigravity bridge for nextjs-dashboard has closed; the request did not run. Reload the Antigravity window, then ask again.'
+  'Codebook Antigravity bridge for nextjs-reception has closed; the request did not run. Reload the Antigravity window, then ask again.'
 
 /** Like {@link STAND_IN_FOR_AGY}, and a SIGTERM sent to it reaches the bridge it started, so a test can stop the bridge the way a closing editor does while the bridge's stdio is still open. */
 const STAND_IN_FOR_AGY_FORWARDING_SIGTERM = `const child = require('node:child_process')
@@ -57,12 +57,12 @@ const RELEASE_WITHOUT_BOUND_PRELOAD = `require(${JSON.stringify(require.resolve(
 `
 
 /**
- * Makes the folder of a test repository named `nextjs-dashboard` beside the agent folder, so the sentences the agent reads can be asserted with a fixed folder name.
+ * Makes the folder of a test repository named `nextjs-reception` beside the agent folder, so the sentences the agent reads can be asserted with a fixed folder name.
  * @param agentDir - The agent folder of {@link createFolders}.
  * @returns The real path of the new folder.
  */
 async function makeRepositoryFolder(agentDir: string): Promise<string> {
-  const folder = join(dirname(agentDir), 'nextjs-dashboard')
+  const folder = join(dirname(agentDir), 'nextjs-reception')
   await mkdir(folder)
   return folder
 }

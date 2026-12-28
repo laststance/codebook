@@ -214,7 +214,7 @@ test('a run whose Application pane paints no picture in time goes on to its resu
   assert.equal(view.finalOutcome, 'partial')
 })
 
-// protects=the learner's question on a busy computer: the first picture of a page took longer than its limit and the whole run ended before the first operation (Solid's todos, 2026-12-26); fails_when=a late first picture fails the preparation, or the run claims to be complete; seam=fake
+// protects=the learner's question on a busy computer: the first picture of a page took longer than its limit and the whole run ended before the first operation; fails_when=a late first picture fails the preparation, or the run claims to be complete; seam=fake
 test('a run whose page answers its first picture too late still sends its operation, pauses and reaches its result, partial', async (context) => {
   // Arrange
   const harness = await configuredRuntimeHarness(context, undefined, [], {
@@ -640,9 +640,9 @@ test('reads of the main frame that a held navigation holds delay a server stopâ€
   )
   const prepared = harness.run.prepare().catch((error: unknown) => error)
   await armedServerThenBrowser(harness)
-  harness.commitMainFrame('/dashboard')
+  harness.commitMainFrame('/reception')
   // Act
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published server pause',
@@ -687,7 +687,7 @@ test('a server stop that pauses before the entry document commits sends no docum
   await armedServerThenBrowser(harness)
   const screenshotsBeforeHit = harness.screenshotRequests()
   // Act
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published server pause',

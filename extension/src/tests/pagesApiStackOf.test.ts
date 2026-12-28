@@ -209,3 +209,70 @@ test('an App Router stop after a helper await names the exported method frame as
   // Assert
   assert.deepEqual(result, { handlerName: 'POST' })
 })
+
+test('the caller is found in the runtimes of every Next version: named, renamed, minified and nameless', () => {
+  // Arrange
+  const handler = { functionName: 'GET', location: { scriptId: '12' } }
+  const run = { functionName: 'run', location: { scriptId: '2' } }
+  const caller = (functionName: string) => ({
+    functionName,
+    location: { scriptId: '9' },
+  })
+  const runtimes = '/app/node_modules/next/dist/compiled/next-server/'
+  const at = (url: string | undefined) => (scriptId: string) =>
+    scriptId === '9' ? url : undefined
+  // Act
+  const results = [
+    // Next 13 and 14: a nameless arrow function or a one-letter method of the minified runtime.
+    routeHandlerStackOf(
+      [handler, caller('')],
+      '12',
+      undefined,
+      at(`${runtimes}app-route.runtime.dev.js`),
+    ),
+    routeHandlerStackOf(
+      [handler, caller('K')],
+      '12',
+      undefined,
+      at(`${runtimes}pages-api.runtime.dev.js`),
+      PAGES_API_CALLER,
+    ),
+    // Next 16.5 renamed the route module's method.
+    routeHandlerStackOf(
+      [handler, run, caller('renderToResponse')],
+      '12',
+      undefined,
+      at(`${runtimes}app-route.runtime.dev.js`),
+    ),
+    // Another method of the same runtime is not the caller.
+    routeHandlerStackOf(
+      [handler, caller('render')],
+      '12',
+      undefined,
+      at(`${runtimes}pages-api.runtime.dev.js`),
+      PAGES_API_CALLER,
+    ),
+    // The application's own module of such a name is no caller.
+    routeHandlerStackOf(
+      [handler, run, caller('do')],
+      '12',
+      undefined,
+      at('webpack-internal:///(rsc)/./lib/app-route.ts'),
+    ),
+    routeHandlerStackOf(
+      [handler, run, caller('eN')],
+      '12',
+      undefined,
+      at(undefined),
+    ),
+  ]
+  // Assert
+  assert.deepEqual(results, [
+    { handlerName: 'GET' },
+    { handlerName: 'GET' },
+    { handlerName: 'GET' },
+    undefined,
+    undefined,
+    undefined,
+  ])
+})

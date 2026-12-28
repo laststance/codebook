@@ -7,7 +7,7 @@ import {
   RUST_BIN_API,
   RUST_BIN_MAX_ARGS,
   RUST_BIN_PROFILE,
-  RUST_BIN_RUN_TIMEOUT_MS,
+  PROGRAM_RUNNING_TIMEOUT_MS,
   RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
   RUST_BUILD_SILENCE_TIMEOUT_MS,
   RUST_BUILD_TIMEOUT_MS,
@@ -18,6 +18,7 @@ import { ERROR_RECOVERY } from './errors'
 import { rustBinConfigSchema } from './rustBinConfigSchemas'
 import { rustCargoHelp } from './rustCargoHelp'
 import { citableEventsHelp } from './utils/citableEventsHelp'
+import { keptReplayHelp } from './utils/keptReplayHelp'
 
 /** Builds the `save` section of `codebook://help/rust-bin`. */
 function rustBinSaveHelp() {
@@ -46,12 +47,13 @@ function rustBinSaveHelp() {
     replay:
       'The replay opens on the first recorded stop showing the recorded `.rs` source, historical Call Stack and Variables, and recorded output up to that moment; the end region shows the exit code once reached. Unrecorded intervals show Not recorded at this moment without carrying forward stale values.',
     route: [
-      'Explain each stop in chat as it pauses; history seals automatically when the binary exits, fails, or stops.',
+      'Explain each stop in the chat while the binary stands there; history seals automatically when the binary exits, fails, or stops.',
       'Read rustBin.history: unavailable or failed saves nothing (a declined or timed-out confirmation creates no history on disk).',
       citableEventsHelp('rustBin.historyUri', 'every stop and the end'),
-      'Call codebook_explain_node_history with expectedRevision 0 (or the current revision) citing every explained stop (with sourceHash), the end, and any relied-on output (with channel).',
-      'Claim a saved replay only when rustBin.learningCoverage is complete and rustBin.captureMissing is empty; otherwise name each missing part honestly. Never mark the learner understanding checkbox.',
-      "A Rust binary run writes no study file, so the run resource's studyOutcome and recordedStudyOutcome never read demonstrated for it (pending while the run is open, not-demonstrated once it is stopped or failed): read whether its replay is kept from rustBin.history (sealed) with rustBin.learningCoverage and rustBin.captureMissing, not from those two fields.",
+      'Call codebook_explain_node_history with expectedRevision 0 (or the current revision) and steps that answer the question. Each observed step cites the recorded entry it rests on: a stop (with sourceHash), a line of the output (with channel) or the end.',
+      keptReplayHelp('rustBin'),
+      "Never mark the learner's understanding.",
+      "A Rust binary run writes no study file, so the run resource's studyOutcome and recordedStudyOutcome never read demonstrated for it (pending while the run is open, not-demonstrated once it is stopped or failed): read whether its replay is kept from rustBin.history (sealed) and what it lacks from rustBin.captureMissing, not from those two fields.",
       `Tell the learner that Save learning replay in the status bar keeps the replay. ${OPEN_SAVED_REPLAY_HELP}`,
     ],
     example: {
@@ -60,22 +62,22 @@ function rustBinSaveHelp() {
         studyId: '<the id at the end of rustBin.historyUri>',
         expectedRevision: 0,
         content: {
-          question: 'How does my-cli parse arguments and format its output?',
-          title: 'Tracing my-cli argument handling',
+          question: "<the learner's question>",
+          title: '<the answer in a few words>',
           summary:
-            'The binary validates its CLI options at the declared stop, formats the result, and exits cleanly.',
+            '<what this part of the program is for, then how it gets to its result in this run>',
           participants: [
-            { id: 'cli', label: 'CLI entry' },
-            { id: 'runner', label: 'Command handler' },
+            { id: 'caller', label: '<the part that asks>' },
+            { id: 'worker', label: '<the part that does the work>' },
           ],
           steps: [
             {
               id: 'step-1',
-              from: 'cli',
-              to: 'runner',
-              label: 'Enter command handler with parsed options',
+              from: 'caller',
+              to: 'worker',
+              label: '<what this step does, in the words of the question>',
               explanation:
-                'Execution paused at the declared stop with the inspected local values in scope.',
+                '<why the program does this here, what would go wrong without it, and the recorded value that decided>',
               evidence: 'observed',
               reference: {
                 type: 'stop',
@@ -85,10 +87,11 @@ function rustBinSaveHelp() {
             },
             {
               id: 'step-2',
-              from: 'runner',
-              to: 'cli',
-              label: 'Exit with observed status code',
-              explanation: 'The binary finished writing output and exited.',
+              from: 'worker',
+              to: 'caller',
+              label: '<what comes out of it>',
+              explanation:
+                '<what this result means for the one who called the program; leave the step out when the question does not turn on the end>',
               evidence: 'observed',
               reference: {
                 type: 'end',
@@ -133,20 +136,20 @@ export function rustBinHelp() {
       'Declining or letting the confirmation time out fails the run with `RUST_BIN_NOT_CONFIRMED` (`sideEffects: "none"`) and creates no history folder on disk.',
     ],
     stops: [
-      'Put stops on executable `.rs` lines inside the binary crate, any workspace library crate it calls, or a path dependency inside the repository (see cargo). Codebook compiles packages holding stops with full unstripped debug info (`profile.dev.package.<pkg>.debug=true`, `strip="none"`, macOS `split-debuginfo="unpacked"`).',
+      'Put stops on executable `.rs` lines inside the binary crate, any workspace library crate it calls, or a path dependency inside the repository (see cargo). Codebook compiles packages holding stops with full unstripped debug info and without optimization (`profile.dev.package.<pkg>.debug=true`, `strip="none"`, `opt-level=0`, macOS `split-debuginfo="unpacked"`).',
       'Each declared line holds at most one stop and pauses once (the first hit). All stops arm together and pause in execution order; always read `rustBin.pause.stopIndex`.',
       'Unbound stops refuse the run before the binary runs (`RUST_BIN_FAILED`, `reason: "breakpoint-unbound"`, listing `details.stops`).',
       'Prefer stops in focused functions with concrete local/argument inspections; very large aggregates may exceed the 20 s inspection budget (leaving `unavailable` / `unavailableReason` set while keeping the pause explorable).',
       'Raw CLI arguments stay in memory for the sealed debugger launch only: `rustBin.argCount` reports how many arguments were passed, and the list itself is never written to `header.json`, `manifest`, or replay summaries. An argument reads plainly in the confirmation, values, call stack, output and replay, unless it says that it is a secret: by the name of its flag or variable (`--token abc`, `--password=abc`, `--otp 123456`, `PGPASSWORD=abc`), also inside an argument that holds a whole command (`run -- --token abc`), or by its shape (a known key form, a long random run of letters and digits); such a value reads `[masked]` everywhere.',
     ],
     walkthrough: [
-      '1. Read the relevant `.rs` files with `codebook_source` and publish a source-only article citing every stop line.',
+      '1. Read the relevant `.rs` files with `codebook_source` and publish an article that cites every stop line; one short sentence of text is enough.',
       `2. Call \`codebook_start\` with \`instanceId\`, \`key\`, \`profile: "rust-bin"\`, and \`configuration: { version: 1, adapter: "cargo-bin", book, source, inspections, ... }\` — plus optional \`package\` and \`bin\` (required when ambiguous across workspace/package binaries) or \`example\`, optional \`cargoFolder\` and features (see cargo), optional \`args\` (up to ${RUST_BIN_MAX_ARGS} strings, no control chars, passed verbatim with no shell), optional \`cwd\` (\`"."\` or a relative folder inside the workspace), and optional \`additionalStops\`.`,
-      '3. Read the run resource with `waitSeconds: 45`: it answers as soon as the editor asks the learner, the binary pauses, or the run ends. When `state` is `confirming`, tell the learner to confirm the modal in the editor and read again the same way. While it is `building`, `rustBin.buildState` says how far a first build of minutes is (`Compiling 143 of 390`): tell the learner and read again. Do not wait with a sleep command. Read the run events (`eventsUri`) when the run first reads `rustBin.pause`, `rustBin.outcome` or its `error`: an event of type `node-server.output-surface-unavailable` means the **Codebook · Binary output** terminal could not be placed in the left editor column and names why.',
-      '4. At each `paused` stop, read `rustBin.pause` (`stopIndex`, `path`, `line`, `function`, `facts`, `unavailable`) and explain the live execution in chat before calling `codebook_continue` with `rustBin.continueArguments` (`answer: "next"`).',
+      '3. Read the run resource with `waitSeconds: 45`: it answers as soon as the editor asks the learner, the binary pauses, or the run ends. When `state` is `confirming`, tell the learner to confirm the modal in the editor and read again the same way. While it is `building`, `rustBin.buildState` says how far a first build of minutes is (`Compiling <n> of <total>`): tell the learner and read again. Do not wait with a sleep command. Read the run events (`eventsUri`) when the run first reads `rustBin.pause`, `rustBin.outcome` or its `error`: an event of type `node-server.output-surface-unavailable` means the **Codebook · Binary output** terminal could not be placed in the left editor column and names why.',
+      '4. At each `paused` stop, read `rustBin.pause` (`stopIndex`, `path`, `line`, `function`, `facts`, `unavailable`) and say in the chat what this place is for in the learner\'s question and which value decides what happens next, before you call `codebook_continue` with `rustBin.continueArguments` (`answer: "next"`).',
       '5. If `state` reads `learner-paused`, ask the learner to continue in the native debugger and read the run again.',
       '6. When `state` reads `ended`, read `rustBin.outcome.exitCode` (0 or non-zero) and `rustBin.outputTail`. A non-zero CLI exit code is an observed result of the binary, not a Codebook error.',
-      '7. Read `rustBin.history` and the `citableEvents` at `rustBin.historyUri`, call `codebook_explain_node_history` citing every explained stop (`sourceHash`), the `end`, and any relied-on output (`channel`), and re-read the run to verify `rustBin.learningCoverage` and `rustBin.captureMissing`.',
+      '7. Read `rustBin.history` and the `citableEvents` at `rustBin.historyUri`, call `codebook_explain_node_history` with steps that answer the question and cite the recorded entries they rest on, then read the run again and tell the learner what `rustBin.captureMissing` names.',
       '8. Tell the learner that **Save learning replay** keeps the replay, and how they open it (see save); call `codebook_stop` when done. The output stays in its terminal until the next run or a replay takes the column.',
     ],
     save: rustBinSaveHelp(),
@@ -174,7 +177,7 @@ export function rustBinHelp() {
     limits: {
       buildTimeoutMs: RUST_BUILD_TIMEOUT_MS,
       buildSilenceTimeoutMs: RUST_BUILD_SILENCE_TIMEOUT_MS,
-      runningTimeoutMs: RUST_BIN_RUN_TIMEOUT_MS,
+      runningTimeoutMs: PROGRAM_RUNNING_TIMEOUT_MS,
       runTimeoutMs: RUST_WHOLE_RUN_TIMEOUT_MS,
       environmentCaptureTimeoutMs: RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
       maxArgs: RUST_BIN_MAX_ARGS,

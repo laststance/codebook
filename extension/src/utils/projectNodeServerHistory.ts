@@ -85,7 +85,7 @@ function sealFailedIssue(
 
 /**
  * Projects a server run's history for the run resource: its state, where its journal is read, the verdicts of the sealed history and the issue a history that is unavailable, failing or unsealable reports.
- * Called by {@link StudyService.state} for a node-server, node-script or rust-test run. The verdicts (`learningCoverage`, `learningMissing`, `captureMissing`) exist only once the history was sealed and read: a live run supports no claim of saved learning.
+ * Called by {@link StudyService.state} for a node-server, node-script or rust-test run. `learningCoverage`, `learningMissing` and `captureMissing` exist only once the history was sealed and read: a live run supports no claim of saved learning.
  * @param input - The run's recorder or the cause it has none, the history's URI, and whether the run is released (which words a failed seal's issue).
  * @returns The `nodeServer` fields of the history.
  * @example projectNodeServerHistory({ studyId, recorder: undefined, unavailable: 'storage is full.', historyUri, released: true }).history // => 'unavailable'
@@ -118,7 +118,7 @@ export function projectNodeServerHistory(
             message: appendFailure,
             preserved:
               'The live run goes on; the evidence recorded before the failure is kept and the history will seal as a partial replay.',
-            next: 'Go on explaining in the chat; claim a saved replay only when the run resource reads learningCoverage complete and an empty captureMissing.',
+            next: 'Go on explaining in the chat; after the run tell the learner what captureMissing says the replay lacks.',
           }
         : undefined
   return {

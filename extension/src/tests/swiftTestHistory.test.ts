@@ -14,10 +14,17 @@ import { startSwiftTestHistory } from '../utils/startSwiftTestHistory'
 
 import { swiftStopCapture } from './utils/fakeSwiftTestRuntime'
 import { openServerRepository } from './utils/nodeServerHistoryFixture'
-import { swiftTestDeclaration } from './utils/swiftTestHarness'
+import {
+  swiftPackageTestDeclaration,
+  swiftTestDeclaration,
+} from './utils/swiftTestHarness'
 
 /** Records one run with both stops and two hits nobody can call the test's through the real recorder and seals it; without an end of its own, as Save does at a pause. */
-async function recordSwiftHistory(context: TestContext, end?: SwiftTestEnd) {
+async function recordSwiftHistory(
+  context: TestContext,
+  end?: SwiftTestEnd,
+  configuration = swiftTestDeclaration(),
+) {
   const { repository, learningDirectory } = await openServerRepository(context)
   const instanceId = randomUUID()
   const runId = randomUUID()
@@ -29,7 +36,7 @@ async function recordSwiftHistory(context: TestContext, end?: SwiftTestEnd) {
       runId,
       createdAtMs: Date.UTC(2026, 11, 24, 2, 0, 0),
       question: 'How does a discount cut the price?',
-      configuration: swiftTestDeclaration(),
+      configuration,
       configurationHash: 'a'.repeat(64),
     },
     hideRoots: (text) => text.replaceAll('/private/build-folder', '<private>'),
@@ -43,7 +50,7 @@ async function recordSwiftHistory(context: TestContext, end?: SwiftTestEnd) {
       swiftVersion: 'Apple Swift version 6.4.4 (swiftlang-6.4.4.1.2)',
       lldbDapVersion: `lldb-2100.0.1.9 at ${homedir()}`,
     },
-    sourceFileCount: 2,
+    ...(configuration.adapter === 'swiftc-command' && { sourceFileCount: 2 }),
   })
   sink.output(5, 'stdout', 'built in /private/build-folder/build\n')
   const first = swiftStopCapture(0, '200')
@@ -95,7 +102,53 @@ test('a recorded Swift test run is a complete replay that names the build by ver
   assert.equal(JSON.stringify(entries).includes(homedir()), false)
   assert.equal(
     describeSwiftTestReplayRow(summary),
-    "How does a discount cut the price? · Swift test replay · P2 → exit code 0 · 2 of 2 stops · Partial: the chat's explanation is not saved yet",
+    "How does a discount cut the price? · Swift test replay · P2 → exit code 0 · 2 of 2 stops · Saved; the chat's explanation is not saved yet",
+  )
+})
+
+// Protects: a replay of a package's test names the package and the test, and an older Codebook, which cannot read that, leaves its folder alone; a run of a project's command keeps the format every version reads.
+test('a recorded test of a package is a complete replay that names its folder, in a format of its own', async (context) => {
+  // Arrange / Act
+  const testName = 'PriceTests.DiscountTests/testCutsPrice'
+  const ofPackage = await recordSwiftHistory(
+    context,
+    {
+      kind: 'exited',
+      result: {
+        testReached: true,
+        exitCode: 0,
+        testLines: [
+          "Test Case '-[PriceTests.DiscountTests testCutsPrice]' passed (0.001 seconds).",
+        ],
+      },
+      stopsReached: [0, 1],
+      stopsNotReached: [],
+    },
+    swiftPackageTestDeclaration(),
+  )
+  const ofCommand = await recordSwiftHistory(context)
+  const { header } = await ofPackage.repository.swiftTestHistories.read(
+    ofPackage.studyId,
+  )
+  const older = await ofCommand.repository.swiftTestHistories.read(
+    ofCommand.studyId,
+  )
+  const [summary] = await ofPackage.repository.swiftTestHistories.list()
+  const target = ofPackage.entries.find((entry) => entry.type === 'target')
+
+  // Assert
+  assert.equal(header.formatVersion, 2)
+  assert.equal(older.header.formatVersion, 1)
+  assert.equal(summary?.status, 'complete')
+  assert.equal(
+    summary?.adapter === 'swift-package' && summary.packageRoot,
+    'packages/pricing',
+  )
+  assert.equal(summary?.testName, testName)
+  assert.equal(target?.type === 'target' && 'sourceFileCount' in target, false)
+  assert.equal(
+    describeSwiftTestReplayRow(summary),
+    "How does a discount cut the price? · Swift test replay · PriceTests.DiscountTests/testCutsPrice → exit code 0 · 2 of 2 stops · Saved; the chat's explanation is not saved yet",
   )
 })
 
@@ -195,9 +248,11 @@ test('the confirmation names the command, the test and its file, and only Run on
   )
   const question = {
     runId: 'abcdef0123456789',
+    adapter: 'swiftc-command' as const,
     command: 'scripts/unit-tests',
     testName: 'P2',
     testFile: 'Tests/main.swift',
+    testLine: 13,
   }
 
   // Act
@@ -213,4 +268,39 @@ test('the confirmation names the command, the test and its file, and only Run on
   assert.match(shown[0]?.detail ?? '', /pauses in P2 \(Tests\/main\.swift\)/)
   assert.match(shown[0]?.detail ?? '', /runs all its tests/)
   assert.equal(shown[0]?.label, 'Run once')
+})
+
+// Protects: a learner agrees to a package's build knowing that it runs the project's manifest, writes to its .build folder and may download.
+test('the confirmation of a package names its folder, the test, and what the build does there', async () => {
+  // Arrange
+  const shown: string[] = []
+  const ask = createSwiftTestRunAsker(
+    async (title, detail) => {
+      shown.push(title, detail)
+      return 'Run once'
+    },
+    () => undefined,
+  )
+  const testName = 'PriceTests.DiscountTests/testCutsPrice'
+  const { signal } = new AbortController()
+
+  // Act
+  for (const packageRoot of ['packages/pricing', '.'])
+    await ask(
+      { runId: 'abcdef01', adapter: 'swift-package', packageRoot, testName },
+      signal,
+    )
+
+  // Assert
+  assert.equal(
+    shown[0],
+    'Build and run Swift test PriceTests.DiscountTests/testCutsPrice once?',
+  )
+  assert.match(
+    shown[1] ?? '',
+    /run `swift build --build-tests` in packages\/pricing and then this one test/,
+  )
+  assert.match(shown[1] ?? '', /writes to its `\.build` folder and downloads/)
+  assert.match(shown[1] ?? '', /may also write or change `Package\.resolved`/)
+  assert.match(shown[3] ?? '', /in the root of the repository and then/)
 })

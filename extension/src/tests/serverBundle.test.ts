@@ -96,7 +96,7 @@ test('an SSR reference alone cannot qualify a server action source', async (cont
       '/login',
       'server-action',
     ),
-    /SSR reference is not a server implementation/,
+    /The server code of the entry page does not hold /,
   )
 })
 

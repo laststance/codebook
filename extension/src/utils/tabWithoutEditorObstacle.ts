@@ -5,8 +5,8 @@
  * @param viewColumn - The editor group that holds the tab.
  * @returns One sentence that says what was not done and what Codebook observed, and one that says what the reader does next.
  * @example
- * tabWithoutEditorObstacle('Captured-login-form.tsx', 1)
- * // => 'The presentation was not changed: the focused tab "Captured-login-form.tsx" in editor group 1 has no text editor, so the focus could not be given back to it. Close that tab or click into another editor, then try again.'
+ * tabWithoutEditorObstacle('Captured-sign-in-form.tsx', 1)
+ * // => 'The presentation was not changed: the focused tab "Captured-sign-in-form.tsx" in editor group 1 has no text editor, so the focus could not be given back to it. Close that tab or click into another editor, then try again.'
  */
 export function tabWithoutEditorObstacle(
   tabName: string,

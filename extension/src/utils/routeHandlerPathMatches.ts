@@ -7,7 +7,7 @@
  * @returns `true` when the pathname matches the pattern.
  * @example
  * routeHandlerPathMatches('/api/boards/[id]', '/api/boards/42') // => true
- * routeHandlerPathMatches('/api/todos', '/api/todos/1') // => false
+ * routeHandlerPathMatches('/api/items', '/api/items/1') // => false
  */
 export function routeHandlerPathMatches(
   route: string,

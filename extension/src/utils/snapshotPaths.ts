@@ -29,7 +29,7 @@ export type Way = {
   isGuess?: true
 }
 
-/** The name LLDB gives a variable whose name stands twice in a function: with its line, `reading (line 361)`, or with its file, `next @ ActingRules.swift:154`. */
+/** The name LLDB gives a variable whose name stands twice in a function: with its line, `reading (line 361)`, or with its file, `next @ LayoutRules.swift:154`. */
 const SHADOWED_NAME = /^(.+?)(?: \(line \d+\)| @ .+:\d+)$/
 
 /** Lists the ways a path may write a member: `[0]` also as `0`, `name` also as `["name"]`, and a PHP property that is not public also without its visibility. Called by {@link membersOf}. @example memberNamesOf('[0]') // => ['[0]', '0'] */

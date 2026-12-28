@@ -18,11 +18,11 @@ import { decideRootClaimFromListing } from './decideRootClaimFromListing'
 import { escapeRegExp } from './escapeRegExp'
 import { isPackageRootClaim } from './isPackageRootClaim'
 import type { RootClaimListing } from './listVitestForRootClaim'
-import {
-  VitestListingFailedError,
-  type ListVitestTestFilesRequest,
-  type VitestListedFile,
+import type {
+  ListVitestTestFilesRequest,
+  VitestListedFile,
 } from './listVitestTestFiles'
+import { RunnerListingFailedError } from './listWithTestRunner'
 import { nodeTestPlanChangedText } from './nodeTestPlanChangedText'
 import { partitionListedTestFiles } from './partitionListedTestFiles'
 import type {
@@ -405,7 +405,7 @@ async function verifyRootClaimBasisUnchanged(
  * @param testFile - Canonical test file path.
  * @param plan - Explicit `project` plan with no explicit `config` or `packageRoot`.
  * @throws `INVALID_CONFIGURATION` when root config entries or nearest-config discovery drifted after planning.
- * @example await verifyImplicitProjectRoot('/repo', '/repo/packages/eve/src/a.test.ts', plan)
+ * @example await verifyImplicitProjectRoot('/repo', '/repo/packages/core/src/a.test.ts', plan)
  */
 async function verifyImplicitProjectRoot(
   root: string,
@@ -488,7 +488,7 @@ export async function verifyFrozenExplicitVitestInputs(
  * @param plan - Explicit execution plan.
  * @returns Re-resolved {@link OwnedVitest}.
  * @throws `INVALID_CONFIGURATION` when explicit config, packageRoot, implicit project root, config entries, or Vitest changed.
- * @example await verifyExplicitPlan('/repo', '/repo/packages/eve/src/a.test.ts', plan)
+ * @example await verifyExplicitPlan('/repo', '/repo/packages/core/src/a.test.ts', plan)
  */
 async function verifyExplicitPlan(
   root: string,
@@ -592,7 +592,7 @@ async function reaskRootClaim(
     (files) => ({ outcome: 'listed', files }),
     (error: unknown) => {
       // Only a failure Vitest itself reported, whose process group ended, answers the claim again; any other end refuses with the listing's own error, as the package listings below do.
-      if (releaseFailed || !(error instanceof VitestListingFailedError))
+      if (releaseFailed || !(error instanceof RunnerListingFailedError))
         throw error
       return { outcome: 'failed', error }
     },
@@ -714,8 +714,8 @@ export async function prepareNodeTestLaunch(
  *
  * @param entries - The listed entries of the cited file, one per project.
  * @returns The refusal sentence, naming at most {@link NODE_TEST_LISTED_PROJECT_LIMIT} projects.
- * @example severalProjectsText([{ file: '/repo/test.ts', projectName: 'runtime-runes (1/4)' }, { file: '/repo/test.ts', projectName: 'runtime-runes (2/4)' }])
- * // => 'The cited test file belongs to 2 Vitest projects, so it would run more than once: "runtime-runes (1/4)", "runtime-runes (2/4)". Declare the one that runs the cited test as project, exactly as written here.'
+ * @example severalProjectsText([{ file: '/repo/test.ts', projectName: 'unit (1/4)' }, { file: '/repo/test.ts', projectName: 'unit (2/4)' }])
+ * // => 'The cited test file belongs to 2 Vitest projects, so it would run more than once: "unit (1/4)", "unit (2/4)". Declare the one that runs the cited test as project, exactly as written here.'
  */
 function severalProjectsText(entries: readonly VitestListedFile[]): string {
   const names = entries.flatMap(({ projectName }) =>

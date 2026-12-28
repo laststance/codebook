@@ -12,7 +12,7 @@ import type { WikiUpdateStatus } from '../utils/wikiUpdateRun'
 import { defer } from './utils/defer'
 
 const NOW_MS = 1_790_000_000_000
-const GENERATE_BOUND_MS = 3_300_000
+const GENERATE_BOUND_MS = 1_200_000
 
 /** Dependencies for a project with a published Wiki and nothing else; a test overrides what it examines. */
 function dependencies(

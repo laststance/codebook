@@ -66,7 +66,7 @@ async function createRepository(context: TestContext): Promise<string> {
  * @param root - Canonical repository root.
  * @param relativePath - Repository-relative path.
  * @param text - File contents.
- * @example await writeRepoFile(root, 'packages/eve/vitest.unit.config.ts', 'export default {}\n')
+ * @example await writeRepoFile(root, 'packages/agent/vitest.unit.config.ts', 'export default {}\n')
  */
 async function writeRepoFile(
   root: string,
@@ -118,7 +118,7 @@ function sha256Hex(text: string): string {
  *
  * @param overrides - Fields overriding the default `vitest-node` configuration.
  * @returns Plain candidate object ready for `nodeTestConfigSchema.safeParse`.
- * @example baseConfigInput({ adapter: 'vitest-node', testFile: 'packages/svelte/tests/runes/test.ts' })
+ * @example baseConfigInput({ adapter: 'vitest-node', testFile: 'packages/compiler/tests/rules/test.ts' })
  */
 function baseConfigInput(overrides: Record<string, unknown> = {}) {
   const browser = createConfiguredStudy().configuration
@@ -159,7 +159,7 @@ async function studyRefusalOf(
  * @param context - Test context owning cleanup.
  * @param options - Paths and contents for the fixture repository.
  * @returns Canonical root, parsed configuration, and hashes.
- * @example await createExplicitFixture(context, { configPath: 'packages/eve/vitest.unit.config.ts', testFile: 'packages/eve/src/unit.test.ts' })
+ * @example await createExplicitFixture(context, { configPath: 'packages/agent/vitest.unit.config.ts', testFile: 'packages/agent/src/unit.test.ts' })
  */
 async function createExplicitFixture(
   context: TestContext,
@@ -227,13 +227,13 @@ async function createExplicitFixture(
 test('schema accepts config, project, and packageRoot only on vitest-node and enforces strict literal project grammar', () => {
   // Arrange
   const validProjects = [
-    'runtime-runes',
+    'runtime-rules',
     'unit',
-    'packages/svelte',
+    'packages/compiler',
     'node:unit',
-    'svelte 5',
+    'compiler 5',
     'project_alpha.v2',
-    'runtime-runes (1/4)',
+    'runtime-rules (1/4)',
     'browser [chromium], {headless}',
     'what? a|b\\c!',
   ]
@@ -244,7 +244,7 @@ test('schema accepts config, project, and packageRoot only on vitest-node and en
     '-unit',
     '--config=evil.ts',
     'unit*',
-    'runtime-runes (*)',
+    'runtime-rules (*)',
     '!unit',
     'unit\nnext',
     'unit\0null',
@@ -272,7 +272,7 @@ test('schema accepts config, project, and packageRoot only on vitest-node and en
   assert.equal(
     nodeTestConfigSchema.safeParse(
       baseConfigInput({
-        config: 'packages/eve/vitest.unit.config.ts',
+        config: 'packages/agent/vitest.unit.config.ts',
         project: 'unit',
         packageRoot: '.',
       }),
@@ -314,64 +314,40 @@ test('schema accepts config, project, and packageRoot only on vitest-node and en
   }
 })
 
-test('relaxed test.ts and test-ssr.ts filenames are accepted strictly under vitest-node and rejected under bun-test and node-native', () => {
+test('a test file is accepted under any name by every runner, since the runner decides what is a test', () => {
   // Arrange
-  const relaxedFiles = [
+  const names = [
+    'src/cart.test.ts',
+    'src/__tests__/cart.ts',
+    'src/cart.tests.ts',
+    'test/cart.js',
+    'cart_test.ts',
+    'test-cart.mjs',
     'test.ts',
-    'packages/svelte/tests/runes/test.ts',
-    'packages/svelte/tests/hydration/test-ssr.ts',
-    'packages/svelte/tests/compiler/spec.mts',
-    'packages/svelte/tests/compiler/spec_legacy.tsx',
-    'packages/svelte/tests/compiler/test.js',
-  ]
-  const nonTestFiles = [
-    'src/testing.ts',
-    'src/my-test.ts',
-    'src/feature.ts',
-    'src/specHelper.ts',
+    'specs/Cart.tsx',
   ]
 
-  // Act / Assert
-  for (const testFile of relaxedFiles) {
-    assert.equal(
-      nodeTestConfigSchema.safeParse(
-        baseConfigInput({ adapter: 'vitest-node', testFile }),
-      ).success,
-      true,
-      `vitest-node accepts ${testFile}`,
-    )
-    assert.equal(
-      nodeTestConfigSchema.safeParse(
-        baseConfigInput({ adapter: 'bun-test', testFile }),
-      ).success,
-      false,
-      `bun-test rejects ${testFile}`,
-    )
-    assert.equal(
-      nodeTestConfigSchema.safeParse(
-        baseConfigInput({ adapter: 'node-native', testFile }),
-      ).success,
-      false,
-      `node-native rejects ${testFile}`,
-    )
-  }
-  for (const testFile of nonTestFiles) {
-    assert.equal(
-      nodeTestConfigSchema.safeParse(
-        baseConfigInput({ adapter: 'vitest-node', testFile }),
-      ).success,
-      false,
-      `vitest-node still rejects ordinary source file ${testFile}`,
-    )
-  }
+  // Act
+  const refused = (['vitest-node', 'bun-test', 'node-native'] as const).flatMap(
+    (adapter) =>
+      names.filter(
+        (testFile) =>
+          !nodeTestConfigSchema.safeParse(
+            baseConfigInput({ adapter, testFile }),
+          ).success,
+      ),
+  )
+
+  // Assert
+  assert.deepEqual(refused, [])
 })
 
 test('explicit config plan completely bypasses claimFromRoot, freezes canonical realpath and identity, and defaults cwd to dirname(config)', async (context) => {
   // Arrange
   const { root, configuration, canonicalTestFile } =
     await createExplicitFixture(context, {
-      configPath: 'packages/eve/vitest.unit.config.ts',
-      testFile: 'packages/eve/src/unit.test.ts',
+      configPath: 'packages/agent/vitest.unit.config.ts',
+      testFile: 'packages/agent/src/unit.test.ts',
       rootVitestConfig: true,
     })
   let rootClaimCalls = 0
@@ -390,25 +366,25 @@ test('explicit config plan completely bypasses claimFromRoot, freezes canonical 
 
   // Assert
   assert.equal(rootClaimCalls, 0)
-  assert.equal(plan.vitestRoot, join(root, 'packages/eve'))
+  assert.equal(plan.vitestRoot, join(root, 'packages/agent'))
   assert.equal(plan.filter, 'src/unit.test.ts')
   assert.equal(plan.rootClaimBasis, undefined)
   assert.equal(
     plan.explicitConfig?.declaredPath,
-    'packages/eve/vitest.unit.config.ts',
+    'packages/agent/vitest.unit.config.ts',
   )
   assert.equal(
     plan.explicitConfig?.realPath,
-    join(root, 'packages/eve/vitest.unit.config.ts'),
+    join(root, 'packages/agent/vitest.unit.config.ts'),
   )
   assert.ok(plan.explicitConfig?.identity.includes(':'))
   assert.deepEqual(plan.summary, {
-    vitestRoot: 'packages/eve',
+    vitestRoot: 'packages/agent',
     vitestRootReason: 'explicit-config',
     rootClaim: 'not-applicable',
-    vitestConfigFiles: ['packages/eve/vitest.unit.config.ts'],
+    vitestConfigFiles: ['packages/agent/vitest.unit.config.ts'],
     skippedConfigFiles: [],
-    explicitConfig: 'packages/eve/vitest.unit.config.ts',
+    explicitConfig: 'packages/agent/vitest.unit.config.ts',
   })
 })
 
@@ -417,7 +393,7 @@ test('explicit config honours packageRoot override and keeps repo-relative filte
   const { root, configuration, canonicalTestFile } =
     await createExplicitFixture(context, {
       configPath: 'configs/vitest.unit.config.ts',
-      testFile: 'packages/eve/src/unit.test.ts',
+      testFile: 'packages/agent/src/unit.test.ts',
       rootVitestConfig: true,
     })
 
@@ -448,15 +424,15 @@ test('explicit config honours packageRoot override and keeps repo-relative filte
   assert.equal(rootCwdPlan.vitestRoot, root)
   assert.equal(rootCwdPlan.explicitPackageRoot?.declaredPath, '.')
   assert.equal(rootCwdPlan.explicitPackageRoot?.realPath, root)
-  assert.equal(rootCwdPlan.filter, 'packages/eve/src/unit.test.ts')
+  assert.equal(rootCwdPlan.filter, 'packages/agent/src/unit.test.ts')
 })
 
 test('explicit project without config bypasses claimFromRoot and resolves root config for workspace projects', async (context) => {
   // Arrange
   const { root, configuration, canonicalTestFile } =
     await createExplicitFixture(context, {
-      project: 'runtime-runes',
-      testFile: 'packages/svelte/tests/runes/test.ts',
+      project: 'runtime-rules',
+      testFile: 'packages/compiler/tests/rules/test.ts',
       rootVitestConfig: true,
     })
 
@@ -465,23 +441,23 @@ test('explicit project without config bypasses claimFromRoot and resolves root c
     root,
     testFile: canonicalTestFile,
     declaredTestFile: configuration.testFile,
-    project: 'runtime-runes',
+    project: 'runtime-rules',
     listRootClaim: async () =>
       assert.fail('explicit project must never invoke claimFromRoot'),
   })
 
   // Assert
   assert.equal(plan.vitestRoot, root)
-  assert.equal(plan.explicitProject, 'runtime-runes')
+  assert.equal(plan.explicitProject, 'runtime-rules')
   assert.equal(plan.explicitConfig, undefined)
-  assert.equal(plan.filter, 'packages/svelte/tests/runes/test.ts')
+  assert.equal(plan.filter, 'packages/compiler/tests/rules/test.ts')
   assert.deepEqual(plan.summary, {
     vitestRoot: '.',
     vitestRootReason: 'explicit-project',
     rootClaim: 'not-applicable',
     vitestConfigFiles: ['vitest.config.ts'],
     skippedConfigFiles: [],
-    explicitProject: 'runtime-runes',
+    explicitProject: 'runtime-rules',
   })
 })
 
@@ -586,7 +562,7 @@ test('listVitestTestFiles passes --config= and --project= as single argv tokens 
 const argv = process.argv.slice(2);
 writeFileSync(${JSON.stringify(recordedPath)}, JSON.stringify({ argv, cwd: process.cwd() }));
 const output = argv.find((arg) => arg.startsWith('--json='))?.slice('--json='.length);
-writeFileSync(output, JSON.stringify([{ file: '/repo/packages/svelte/tests/runes/test.ts', projectName: 'runtime-runes' }]));
+writeFileSync(output, JSON.stringify([{ file: '/repo/packages/compiler/tests/rules/test.ts', projectName: 'runtime-rules' }]));
 `,
   )
 
@@ -596,8 +572,8 @@ writeFileSync(output, JSON.stringify([{ file: '/repo/packages/svelte/tests/runes
     program,
     vitestRoot: workspace,
     config: '/repo/vitest.unit.config.ts',
-    project: 'runtime-runes',
-    filter: 'packages/svelte/tests/runes/test.ts',
+    project: 'runtime-rules',
+    filter: 'packages/compiler/tests/rules/test.ts',
     excludes: [],
     signal: new AbortController().signal,
   })
@@ -609,8 +585,8 @@ writeFileSync(output, JSON.stringify([{ file: '/repo/packages/svelte/tests/runes
   // Assert
   assert.deepEqual(files, [
     {
-      file: '/repo/packages/svelte/tests/runes/test.ts',
-      projectName: 'runtime-runes',
+      file: '/repo/packages/compiler/tests/rules/test.ts',
+      projectName: 'runtime-rules',
     },
   ])
   const jsonArg = started.argv.find((arg) => arg.startsWith('--json='))
@@ -619,9 +595,9 @@ writeFileSync(output, JSON.stringify([{ file: '/repo/packages/svelte/tests/runes
     'list',
     '--filesOnly',
     '--config=/repo/vitest.unit.config.ts',
-    '--project=runtime-runes',
+    '--project=runtime-rules',
     jsonArg,
-    'packages/svelte/tests/runes/test.ts',
+    'packages/compiler/tests/rules/test.ts',
   ])
   assert.equal(started.cwd, workspace)
 })
@@ -630,10 +606,10 @@ test('prepareNodeTestLaunch passes identical --config= and --project= to both li
   // Arrange
   const { root, configuration, canonicalTestFile } =
     await createExplicitFixture(context, {
-      configPath: 'packages/svelte/vitest.runes.config.ts',
-      project: 'runtime-runes',
-      testFile: 'packages/svelte/tests/runes/test.ts',
-      sourceFile: 'packages/svelte/src/runes.ts',
+      configPath: 'packages/compiler/vitest.rules.config.ts',
+      project: 'runtime-rules',
+      testFile: 'packages/compiler/tests/rules/test.ts',
+      sourceFile: 'packages/compiler/src/rules.ts',
     })
   const plan = await planNodeTestExecution({
     root,
@@ -650,13 +626,13 @@ test('prepareNodeTestLaunch passes identical --config= and --project= to both li
     requests.push(request)
     if (requests.length === 1)
       return [
-        { file: canonicalTestFile, projectName: 'runtime-runes' },
+        { file: canonicalTestFile, projectName: 'runtime-rules' },
         {
-          file: join(root, 'packages/svelte/tests/runes/test-other.ts'),
-          projectName: 'runtime-runes',
+          file: join(root, 'packages/compiler/tests/rules/test-other.ts'),
+          projectName: 'runtime-rules',
         },
       ]
-    return [{ file: canonicalTestFile, projectName: 'runtime-runes' }]
+    return [{ file: canonicalTestFile, projectName: 'runtime-rules' }]
   }
 
   // Act
@@ -671,17 +647,17 @@ test('prepareNodeTestLaunch passes identical --config= and --project= to both li
   // Assert
   const expectedConfigPath = join(
     root,
-    'packages/svelte/vitest.runes.config.ts',
+    'packages/compiler/vitest.rules.config.ts',
   )
   assert.equal(requests.length, 2)
   assert.equal(requests[0]?.config, expectedConfigPath)
-  assert.equal(requests[0]?.project, 'runtime-runes')
+  assert.equal(requests[0]?.project, 'runtime-rules')
   assert.equal(requests[1]?.config, expectedConfigPath)
-  assert.equal(requests[1]?.project, 'runtime-runes')
+  assert.equal(requests[1]?.project, 'runtime-rules')
   assert.equal(launch.args[0], 'run')
   assert.equal(launch.args[1], `--config=${expectedConfigPath}`)
-  assert.equal(launch.args[2], '--project=runtime-runes')
-  assert.equal(launch.args[3], 'tests/runes/test.ts')
+  assert.equal(launch.args[2], '--project=runtime-rules')
+  assert.equal(launch.args[3], 'tests/rules/test.ts')
   assert.equal(launch.explicitConfig?.realPath, expectedConfigPath)
 })
 
@@ -690,8 +666,8 @@ test('prepareNodeTestLaunch refuses when listed projectName differs, is missing,
   const { root, configuration, canonicalTestFile } =
     await createExplicitFixture(context, {
       configPath: 'vitest.unit.config.ts',
-      project: 'runtime-runes',
-      testFile: 'packages/svelte/tests/runes/test.ts',
+      project: 'runtime-rules',
+      testFile: 'packages/compiler/tests/rules/test.ts',
     })
   const plan = await planNodeTestExecution({
     root,
@@ -727,7 +703,7 @@ test('prepareNodeTestLaunch refuses when listed projectName differs, is missing,
       root,
       configuration,
       async () => [
-        { file: canonicalTestFile, projectName: 'runtime-runes' },
+        { file: canonicalTestFile, projectName: 'runtime-rules' },
         { file: canonicalTestFile, projectName: 'runtime-legacy' },
       ],
       plan,
@@ -737,7 +713,7 @@ test('prepareNodeTestLaunch refuses when listed projectName differs, is missing,
   // Assert
   assert.equal(wrongProject.code, 'INVALID_CONFIGURATION')
   assert.match(wrongProject.message, /project "other-project"/)
-  assert.match(wrongProject.message, /declared project "runtime-runes"/)
+  assert.match(wrongProject.message, /declared project "runtime-rules"/)
   assert.equal(missingProject.code, 'INVALID_CONFIGURATION')
   assert.match(missingProject.message, /no projectName/)
   assert.equal(emptyList.code, 'INVALID_CONFIGURATION')
@@ -883,15 +859,15 @@ test('explicit config identity is re-verified before first listing, before confi
 })
 
 test('verifyExplicitPlan rejects root config additions, refused root entries, and closer configs for implicit project plans', async (context) => {
-  // Arrange — 1) Root has no config at plan time, so project falls back to packages/eve/vitest.config.ts
+  // Arrange — 1) Root has no config at plan time, so project falls back to packages/agent/vitest.config.ts
   const rootAdded = await createExplicitFixture(context, {
     project: 'unit',
-    testFile: 'packages/eve/src/unit.test.ts',
-    sourceFile: 'packages/eve/src/feature.ts',
+    testFile: 'packages/agent/src/unit.test.ts',
+    sourceFile: 'packages/agent/src/feature.ts',
   })
   await writeRepoFile(
     rootAdded.root,
-    'packages/eve/vitest.config.ts',
+    'packages/agent/vitest.config.ts',
     'export default {}\n',
   )
   const planRootAdded = await planNodeTestExecution({
@@ -901,7 +877,7 @@ test('verifyExplicitPlan rejects root config additions, refused root entries, an
     project: 'unit',
     listRootClaim: async () => assert.fail('must bypass root claim'),
   })
-  assert.equal(planRootAdded.vitestRoot, join(rootAdded.root, 'packages/eve'))
+  assert.equal(planRootAdded.vitestRoot, join(rootAdded.root, 'packages/agent'))
   await writeRepoFile(rootAdded.root, 'vitest.config.ts', 'export default {}\n')
 
   // Act / Assert — 1) Newly added root config invalidates the subpackage implicit project plan
@@ -919,12 +895,12 @@ test('verifyExplicitPlan rejects root config additions, refused root entries, an
   // Arrange — 2) Refused config-named folder added at repository root after planning
   const rootRefused = await createExplicitFixture(context, {
     project: 'unit',
-    testFile: 'packages/eve/src/unit.test.ts',
-    sourceFile: 'packages/eve/src/feature.ts',
+    testFile: 'packages/agent/src/unit.test.ts',
+    sourceFile: 'packages/agent/src/feature.ts',
   })
   await writeRepoFile(
     rootRefused.root,
-    'packages/eve/vitest.config.ts',
+    'packages/agent/vitest.config.ts',
     'export default {}\n',
   )
   const planRootRefused = await planNodeTestExecution({
@@ -951,12 +927,12 @@ test('verifyExplicitPlan rejects root config additions, refused root entries, an
   // Arrange — 3) Closer config added above testFile after planning
   const closerAdded = await createExplicitFixture(context, {
     project: 'unit',
-    testFile: 'packages/eve/sub/unit.test.ts',
-    sourceFile: 'packages/eve/src/feature.ts',
+    testFile: 'packages/agent/sub/unit.test.ts',
+    sourceFile: 'packages/agent/src/feature.ts',
   })
   await writeRepoFile(
     closerAdded.root,
-    'packages/eve/vitest.config.ts',
+    'packages/agent/vitest.config.ts',
     'export default {}\n',
   )
   const planCloser = await planNodeTestExecution({
@@ -968,7 +944,7 @@ test('verifyExplicitPlan rejects root config additions, refused root entries, an
   })
   await writeRepoFile(
     closerAdded.root,
-    'packages/eve/sub/vitest.config.ts',
+    'packages/agent/sub/vitest.config.ts',
     'export default {}\n',
   )
 
@@ -982,13 +958,13 @@ test('verifyExplicitPlan rejects root config additions, refused root entries, an
     ),
   )
   assert.equal(refusedCloser.code, 'INVALID_CONFIGURATION')
-  assert.match(refusedCloser.message, /packages\/eve\/sub/)
+  assert.match(refusedCloser.message, /packages\/agent\/sub/)
 
   // Arrange — 4) No configs anywhere at plan time (vitestRoot === root, empty configFiles), then subpackage config added
   const noConfigInitially = await createExplicitFixture(context, {
     project: 'unit',
-    testFile: 'packages/eve/src/unit.test.ts',
-    sourceFile: 'packages/eve/src/feature.ts',
+    testFile: 'packages/agent/src/unit.test.ts',
+    sourceFile: 'packages/agent/src/feature.ts',
   })
   const planNoConfig = await planNodeTestExecution({
     root: noConfigInitially.root,
@@ -1000,7 +976,7 @@ test('verifyExplicitPlan rejects root config additions, refused root entries, an
   assert.equal(planNoConfig.vitestRoot, noConfigInitially.root)
   await writeRepoFile(
     noConfigInitially.root,
-    'packages/eve/vitest.config.ts',
+    'packages/agent/vitest.config.ts',
     'export default {}\n',
   )
 
@@ -1014,7 +990,7 @@ test('verifyExplicitPlan rejects root config additions, refused root entries, an
     ),
   )
   assert.equal(refusedNoConfigDrift.code, 'INVALID_CONFIGURATION')
-  assert.match(refusedNoConfigDrift.message, /packages\/eve/)
+  assert.match(refusedNoConfigDrift.message, /packages\/agent/)
 })
 
 test('explicit config and packageRoot reject traversal and absolute paths before filesystem probes and distinguish missing or dangling entries from outside symlinks', async (context) => {
@@ -1094,17 +1070,17 @@ test('explicit config and packageRoot reject traversal and absolute paths before
 test('planNodeTestExecution refuses packageRoot without config or project as defense in depth', async (context) => {
   // Arrange
   const root = await createRepository(context)
-  await writeRepoFile(root, 'packages/eve/src/a.test.ts', 'export {}\n')
+  await writeRepoFile(root, 'packages/agent/src/a.test.ts', 'export {}\n')
   await installVitest(root, '.', '5.0.2')
-  const testFile = join(root, 'packages/eve/src/a.test.ts')
+  const testFile = join(root, 'packages/agent/src/a.test.ts')
 
   // Act
   const refused = await studyRefusalOf(
     planNodeTestExecution({
       root,
       testFile,
-      declaredTestFile: 'packages/eve/src/a.test.ts',
-      packageRoot: 'packages/eve',
+      declaredTestFile: 'packages/agent/src/a.test.ts',
+      packageRoot: 'packages/agent',
       listRootClaim: async () => assert.fail('must not call listRootClaim'),
     }),
   )
@@ -1199,8 +1175,8 @@ test('explicit config outside test.dir selects the cited test file when cwd diff
   const { root, configuration, canonicalTestFile } =
     await createExplicitFixture(context, {
       configPath: 'configs/vitest.unit.config.ts',
-      testFile: 'packages/eve/src/unit.test.ts',
-      sourceFile: 'packages/eve/src/feature.ts',
+      testFile: 'packages/agent/src/unit.test.ts',
+      sourceFile: 'packages/agent/src/feature.ts',
     })
   const plan = await planNodeTestExecution({
     root,
@@ -1289,19 +1265,19 @@ test('explicit packageRoot directory identity (dev:ino) is verified before first
   // Arrange — 1) Replaced before first listing (config sits OUTSIDE packageRoot so config inode is unchanged)
   const beforeFirst = await createExplicitFixture(context, {
     configPath: 'configs/vitest.unit.config.ts',
-    packageRoot: 'packages/eve',
-    testFile: 'packages/eve/src/unit.test.ts',
-    sourceFile: 'packages/eve/src/feature.ts',
+    packageRoot: 'packages/agent',
+    testFile: 'packages/agent/src/unit.test.ts',
+    sourceFile: 'packages/agent/src/feature.ts',
   })
   const plan1 = await planNodeTestExecution({
     root: beforeFirst.root,
     testFile: beforeFirst.canonicalTestFile,
     declaredTestFile: beforeFirst.configuration.testFile,
     config: 'configs/vitest.unit.config.ts',
-    packageRoot: 'packages/eve',
+    packageRoot: 'packages/agent',
     listRootClaim: async () => assert.fail('must bypass root claim'),
   })
-  await replacePackageRoot(beforeFirst.root, 'packages/eve')
+  await replacePackageRoot(beforeFirst.root, 'packages/agent')
   let firstCalls = 0
 
   // Act / Assert — 1)
@@ -1319,23 +1295,23 @@ test('explicit packageRoot directory identity (dev:ino) is verified before first
   assert.equal(refused1.code, 'INVALID_CONFIGURATION')
   assert.match(
     refused1.message,
-    /packageRoot packages\/eve changed after planning/,
+    /packageRoot packages\/agent changed after planning/,
   )
   assert.equal(firstCalls, 0)
 
   // Arrange — 2) Replaced between first listing and confirmation listing
   const between = await createExplicitFixture(context, {
     configPath: 'configs/vitest.unit.config.ts',
-    packageRoot: 'packages/eve',
-    testFile: 'packages/eve/src/unit.test.ts',
-    sourceFile: 'packages/eve/src/feature.ts',
+    packageRoot: 'packages/agent',
+    testFile: 'packages/agent/src/unit.test.ts',
+    sourceFile: 'packages/agent/src/feature.ts',
   })
   const plan2 = await planNodeTestExecution({
     root: between.root,
     testFile: between.canonicalTestFile,
     declaredTestFile: between.configuration.testFile,
     config: 'configs/vitest.unit.config.ts',
-    packageRoot: 'packages/eve',
+    packageRoot: 'packages/agent',
     listRootClaim: async () => assert.fail('must bypass root claim'),
   })
   let betweenCalls = 0
@@ -1347,10 +1323,10 @@ test('explicit packageRoot directory identity (dev:ino) is verified before first
       between.configuration,
       async () => {
         betweenCalls += 1
-        await replacePackageRoot(between.root, 'packages/eve')
+        await replacePackageRoot(between.root, 'packages/agent')
         return [
           { file: between.canonicalTestFile },
-          { file: join(between.root, 'packages/eve/src/other.test.ts') },
+          { file: join(between.root, 'packages/agent/src/other.test.ts') },
         ]
       },
       plan2,
@@ -1359,26 +1335,26 @@ test('explicit packageRoot directory identity (dev:ino) is verified before first
   assert.equal(refused2.code, 'INVALID_CONFIGURATION')
   assert.match(
     refused2.message,
-    /packageRoot packages\/eve changed after planning/,
+    /packageRoot packages\/agent changed after planning/,
   )
   assert.equal(betweenCalls, 1)
 
   // Arrange — 3) Pre-spawn helper called by OwnedNodeTestRun.verifyLaunchBeforeSpawn
   const preSpawn = await createExplicitFixture(context, {
     configPath: 'configs/vitest.unit.config.ts',
-    packageRoot: 'packages/eve',
-    testFile: 'packages/eve/src/unit.test.ts',
-    sourceFile: 'packages/eve/src/feature.ts',
+    packageRoot: 'packages/agent',
+    testFile: 'packages/agent/src/unit.test.ts',
+    sourceFile: 'packages/agent/src/feature.ts',
   })
   const plan3 = await planNodeTestExecution({
     root: preSpawn.root,
     testFile: preSpawn.canonicalTestFile,
     declaredTestFile: preSpawn.configuration.testFile,
     config: 'configs/vitest.unit.config.ts',
-    packageRoot: 'packages/eve',
+    packageRoot: 'packages/agent',
     listRootClaim: async () => assert.fail('must bypass root claim'),
   })
-  await replacePackageRoot(preSpawn.root, 'packages/eve')
+  await replacePackageRoot(preSpawn.root, 'packages/agent')
 
   // Act / Assert — 3)
   const refused3 = await studyRefusalOf(
@@ -1391,6 +1367,6 @@ test('explicit packageRoot directory identity (dev:ino) is verified before first
   assert.equal(refused3.code, 'INVALID_CONFIGURATION')
   assert.match(
     refused3.message,
-    /packageRoot packages\/eve changed after planning/,
+    /packageRoot packages\/agent changed after planning/,
   )
 })

@@ -122,7 +122,7 @@ function describeRustBinTargetLabel(
  *
  * @param summary - Summary of the saved `rust-bin` history.
  * @returns Concise row description showing title/question, target, end outcome, stop coverage, and save status.
- * @example describeRustBinReplayRow(summary) // => 'Inspect list CLI · Rust binary replay · fallow → exit code 0 · 2 of 2 stops · Saved'
+ * @example describeRustBinReplayRow(summary) // => 'Inspect list CLI · Rust binary replay · pantry → exit code 0 · 2 of 2 stops · Saved'
  */
 export function describeRustBinReplayRow(
   summary: RustBinHistorySummary,

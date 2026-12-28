@@ -224,15 +224,15 @@ test('Cancel in the notification of a Cursor generation aborts the agent, tells 
   )
 })
 
-// Value: protects=Cycle 0056 task 5, the 55 minute bound of a Cursor generation; fails_when=the agent is given another bound, or its bound error does not end the generation as timed out with the bound sentence and Generate LLM Wiki, or the marker stays; no_claim=that the runner times out after the bound (runCursorWikiUpdate tests); seam=a Cursor agent that spends the bound it is handed on a test clock and then throws the runner's timeout error
-test('a Cursor generation whose agent reaches the 55 minute bound ends as timed out with the bound sentence and removes its marker', async (context) => {
+// Value: protects=the limit of a Cursor generation; fails_when=the agent is given another bound, or its bound error does not end the generation as timed out with the bound sentence and Generate LLM Wiki, or the marker stays; no_claim=that the runner times out after the bound (runCursorWikiUpdate tests); seam=a Cursor agent that spends the bound it is handed on a test clock and then throws the runner's timeout error
+test('a Cursor generation whose agent writes nothing for 20 minutes ends as timed out with the bound sentence and removes its marker', async (context) => {
   // Arrange: the test clock lets the agent spend its whole bound at once.
   const clock = { spentMs: 0 }
   const project = await openProjectWithoutWiki({
     cursor: true,
     cursorAgent: async (_root, _prompt, _signal, timeoutMs = 0) => {
       clock.spentMs += timeoutMs
-      throw new WikiUpdateTimeoutError('The Wiki generation timed out.')
+      throw new WikiUpdateTimeoutError('The Wiki generation timed out.', true)
     },
   })
   context.after(() => project.close())
@@ -256,9 +256,9 @@ test('a Cursor generation whose agent reaches the 55 minute bound ends as timed 
       ),
     },
     {
-      spentMs: 3_300_000,
+      spentMs: 1_200_000,
       errors: [
-        'Codebook stopped waiting for the LLM Wiki generation after 55 minutes. Cursor Agent was stopped; nothing was published.',
+        'Codebook stopped waiting for the LLM Wiki generation, because nothing was written for 20 minutes. Cursor Agent was stopped; nothing was published.',
       ],
       offered: [['Generate LLM Wiki']],
       recordedEnds: ['timed-out'],
@@ -424,7 +424,7 @@ test('a reservation written back after a skill conflict is removed at its watch 
   const watchEndedAtMs = Date.now() - 400
   const project = await openProjectWithoutWiki({
     cursor: true,
-    constants: { WIKI_UPDATE_WATCH_TIMEOUT_MS: 600 },
+    constants: { WIKI_RUN_SILENCE_LIMIT_MS: 600 },
     chooseAction: (_message, actions) =>
       actions.includes('Generate anyway') ? 'Generate anyway' : undefined,
     cursorSkill: {

@@ -223,7 +223,7 @@ test('a commit that is not there, one that is later than the checkout and a file
   )
 })
 
-// Value: protects=the reader of a library's Wiki who asks what a new major version changed: the last release of the old one stands on a branch of its own; fails_when=such a version is refused, or shown as if today's code came from it; why_new=Cycle 0211 (Redux 4.2.1 is no ancestor of its main branch); seam=none
+// Value: protects=the reader of a library's Wiki who asks what a new major version changed: the last release of the old one stands on a branch of its own; fails_when=such a version is refused, or shown as if today's code came from it; seam=none
 test('a version of another branch is drawn and named as that, and a renamed file is read at its earlier path', async (context) => {
   // Arrange
   const repository = await newRepository(context)
@@ -493,7 +493,7 @@ test('an earlier path that the Wiki leaves out is refused before its text is rea
   assert.match(refusals[1]!, /“private\/limit\.ts” is left out of this Wiki/)
   assert.match(
     refusals[2]!,
-    /“change” oldPath: the earlier path must be one below the project/,
+    /“change” oldPath: the earlier path cannot be read: it is no path below the project/,
   )
   // The folder had a capital letter then.
   assert.match(refusals[3]!, /“Internal\/limit\.ts” is left out of this Wiki/)

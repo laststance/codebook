@@ -1,10 +1,16 @@
-import { VITE_FOREIGN_SERVER_RUNTIMES } from './constants'
+import {
+  VITE_FOREIGN_SERVER_RUNTIMES,
+  VITE_SERVER_STOP_MINIMUM_MAJOR,
+} from './constants'
 import { StudyError } from './errors'
 import type { ViteServerRuntimeFacts } from './utils/describeViteServerRuntime'
 import { viteHelpAnchor } from './viteRefusals'
 
 /** The recovery of a server stop in code that does not run in the Vite process; it names no value, because a recovery override reaches MCP unsanitized. */
 const SERVER_CODE_OUTSIDE_RECOVERY = `Tell the learner this app's server code does not run in the Vite dev server's own process, so Codebook cannot pause it (details.runtimes names the tool, details.environments the Vite environments); never edit the project to change that. Explain the server code from its source and say it was not observed, or pause the page's side of the same click with browser stops. Recovery: fix the configuration, then one new start. No server listened, no browser opened and no input was sent. See ${viteHelpAnchor('VITE_UNSUPPORTED')}.`
+
+/** The recovery of a server stop in an app whose Vite is older than {@link VITE_SERVER_STOP_MINIMUM_MAJOR}; it names no value, as {@link SERVER_CODE_OUTSIDE_RECOVERY}. */
+const SERVER_STOP_VITE_MAJOR_RECOVERY = `Tell the learner that Codebook pauses server code of a Vite dev server from Vite ${VITE_SERVER_STOP_MINIMUM_MAJOR} on; never change the app's Vite yourself. Pause the page's side of the same click with browser stops, which work with this Vite, and explain the server code from its source as not observed. Recovery: fix the configuration, then one new start. No server listened, no browser opened and no input was sent. See ${viteHelpAnchor('VITE_UNSUPPORTED')}.`
 
 /** The recovery of a server stop in a file whose path holds a space; it names no value, as {@link SERVER_CODE_OUTSIDE_RECOVERY}. */
 const SPACE_IN_PATH_RECOVERY = `Tell the learner that the folder of this repository, or a folder in it, has a space in its name, and that the debugger then takes another line for the declared one in server code that Vite runs; never rename or move a folder yourself. Pause the page's side of the same click with browser stops, which work there, and explain the server code from its source as not observed; or the learner opens a copy of the repository in a folder without a space. Recovery: fix the configuration, then one new start. No server was started, no browser opened and no input was sent. See ${viteHelpAnchor('VITE_UNSUPPORTED')}.`
@@ -37,6 +43,26 @@ export function viteServerPathRefusal(
 }
 
 /**
+ * Refuses a server stop of a `vite-dev` run whose Vite is older than {@link VITE_SERVER_STOP_MINIMUM_MAJOR}.
+ *
+ * Why it exists: Codebook proves the line of a server stop where a newer Vite hands a module to its runner; an older one runs its server code another way, so nothing would prove which line ran. Called by {@link viteServerCodeRefusal}, before anything listens.
+ * @returns The `VITE_UNSUPPORTED` refusal, `details.reason` `server-stop-vite-version`.
+ * @example
+ * serverStopViteMajorRefusal().details?.reason // => 'server-stop-vite-version'
+ */
+function serverStopViteMajorRefusal(): StudyError {
+  const message = `The app's Vite is older than ${VITE_SERVER_STOP_MINIMUM_MAJOR}. Such a dev server runs server code in a way in which Codebook cannot prove the line that ran, so the server stop was refused before the server listened. Browser stops work with this Vite.`
+  return new StudyError(
+    'VITE_UNSUPPORTED',
+    message,
+    message,
+    SERVER_STOP_VITE_MAJOR_RECOVERY,
+    undefined,
+    { reason: 'server-stop-vite-version', sideEffects: 'none' },
+  )
+}
+
+/**
  * Refuses a server stop of a `vite-dev` run whose app runs server code outside the Vite process: in a worker thread, in another process or in workerd.
  *
  * Why it exists: Codebook debugs the process it starts, and a breakpoint in code another one runs would never pause; the refusal comes before anything listens and names the tool. One environment that Vite cannot run itself is enough, because nothing tells before the request which environment runs the stop's file. Called by {@link launchViteDevelopmentServer} on the launcher's facts.
@@ -49,6 +75,8 @@ export function viteServerPathRefusal(
 export function viteServerCodeRefusal(
   runtime: ViteServerRuntimeFacts | undefined,
 ): StudyError | undefined {
+  // A Vite that names no environment is one from before they existed.
+  if (runtime?.environments.length === 0) return serverStopViteMajorRefusal()
   const outside = (runtime?.environments ?? []).filter(
     ({ inProcess }) => !inProcess,
   )

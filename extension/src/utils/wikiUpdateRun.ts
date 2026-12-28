@@ -1,4 +1,7 @@
-import { WIKI_UPDATE_UNNAMED_BLOCK_REASON } from '../constants'
+import {
+  WIKI_RUN_TOTAL_LIMIT_MS,
+  WIKI_UPDATE_UNNAMED_BLOCK_REASON,
+} from '../constants'
 
 /** Editor host that runs a Wiki update. */
 export type WikiUpdateHost =
@@ -51,6 +54,7 @@ export type WikiPublishedIdentity = {
  * `isCodebookSentence` marks a failure `reason` that Codebook wrote itself with its next step; a reader shows it whole and shortens only a reason an agent, the CLI or a thrown error supplied.
  * `mayBeReplacedLater` marks a failure with a kept site after which somebody Codebook did not stop can still publish (a VS Code chat that may still hold its request or that lost its watch, another window's update, an earlier chat the start waits for); a reader then says what held at that time, not that the site is kept.
  * `runKind: 'generate'` marks the states of a generation (Cycle 0055); the page shows no line for them, since a Wiki page exists only once a generation published, and the editor words them itself ({@link wikiGenerateNotice}).
+ * `timeoutMs` is how long nothing may be written while the run is `running` ({@link WIKI_RUN_SILENCE_LIMIT_MS}), and the limit that passed once it is `timed-out`: of a silence when `wasSilent` is set, of the whole run otherwise.
  * `changedSourceCount` is set on a generation's `succeeded` when sources changed while it worked: the Wiki was published, and is behind that many files.
  * Additive fields may appear; a reader must ignore fields it does not know and treat an unknown `state` as "status unknown".
  */
@@ -105,6 +109,7 @@ export type WikiUpdateStatus =
       host: WikiUpdateHost
       finishedAt: string
       timeoutMs: number
+      wasSilent?: true
       site: WikiUpdateSite
     } & GenerateMark &
       WikiUpdateOutput)
@@ -144,7 +149,10 @@ export type WikiUpdateEnd =
       Extract<WikiUpdateStatus, { state: 'cancelled' }>,
       'state' | 'site' | 'wasRequestNeverSent'
     >
-  | Pick<Extract<WikiUpdateStatus, { state: 'timed-out' }>, 'state' | 'site'>
+  | Pick<
+      Extract<WikiUpdateStatus, { state: 'timed-out' }>,
+      'state' | 'wasSilent' | 'site'
+    >
   | Pick<
       Extract<WikiUpdateStatus, { state: 'conflict' }>,
       'state' | 'paths' | 'cause' | 'site'
@@ -157,7 +165,7 @@ export type WikiUpdateEnd =
  * @param result - How the run ended.
  * @returns
  * - A conflict that names no path: `failed` with a sentence Codebook wrote, since a conflict without a path could not tell the learner what to move
- * - `timed-out`: the result with host, time, output and the bound
+ * - `timed-out`: the result with host, time, output and the limit that passed
  * - Any other result: the result with host, time and output
  * @example
  * endedStatus(running, '2026-10-03T12:10:00.000Z', { state: 'cancelled', site: 'kept' })
@@ -186,7 +194,13 @@ function endedStatus(
       site: result.site,
     }
   return result.state === 'timed-out'
-    ? { ...ended, ...result, timeoutMs: running.timeoutMs }
+    ? {
+        ...ended,
+        ...result,
+        timeoutMs: result.wasSilent
+          ? running.timeoutMs
+          : WIKI_RUN_TOTAL_LIMIT_MS,
+      }
     : { ...ended, ...result }
 }
 

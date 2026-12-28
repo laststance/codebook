@@ -29,7 +29,7 @@ export const rustCargoOptionFields = {
     .transform((folder) => (folder === '.' ? undefined : folder))
     .optional()
     .describe(
-      `Folder below the repository root whose \`Cargo.toml\` Cargo reads, such as "vendor/aube", for a workspace or package that the root \`Cargo.toml\` does not hold (API ${RUST_CARGO_OPTIONS_API}). Cargo runs in it, so its \`.cargo/config.toml\` and \`rust-toolchain.toml\` apply. Every path of the declaration stays relative to the repository root.`,
+      `Folder below the repository root whose \`Cargo.toml\` Cargo reads, such as "tools/native", for a workspace or package that the root \`Cargo.toml\` does not hold (API ${RUST_CARGO_OPTIONS_API}). Cargo runs in it, so its \`.cargo/config.toml\` and \`rust-toolchain.toml\` apply. Every path of the declaration stays relative to the repository root.`,
     ),
   features: z
     .array(cargoFeatureNameSchema)

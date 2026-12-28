@@ -10,6 +10,7 @@ import type { RootClaimListing } from './listVitestForRootClaim'
 import type { ListVitestTestFilesRequest } from './listVitestTestFiles'
 import type { BunTestExecutionPlan } from './planBunTestExecution'
 import type { NodeNativeTestExecutionPlan } from './planNodeNativeTestExecution'
+import type { PackageTestExecutionPlan } from './planPackageTestExecution'
 import { readRootClaimBasis, type RootClaimBasis } from './readRootClaimBasis'
 import {
   readEffectiveVitestConfigEntries,
@@ -80,12 +81,15 @@ export type NodeTestExecutionPlan = {
   packageLocalRootFallback?: boolean
 }
 
-/** The plan of one node-test run across all supported runners (`vitest-node`, `bun-test`, and `node-native`). */
+/** The plan of one node-test run across all supported runners (`vitest-node`, `bun-test`, `node-native`, `jest` and `mocha`). */
 export type NodeTestRunPlan = NodeTestAnyRunPlan
 
-/** Full union of all node-test execution plans including `adapter: "node-native"` ({@link NodeNativeTestExecutionPlan}), accepted by {@link OwnedNodeTestRun}. */
+/** Full union of all node-test execution plans including `adapter: "node-native"` ({@link NodeNativeTestExecutionPlan}), `"jest"` and `"mocha"` ({@link PackageTestExecutionPlan}), accepted by {@link OwnedNodeTestRun}. */
 export type NodeTestAnyRunPlan =
-  NodeTestExecutionPlan | BunTestExecutionPlan | NodeNativeTestExecutionPlan
+  | NodeTestExecutionPlan
+  | BunTestExecutionPlan
+  | NodeNativeTestExecutionPlan
+  | PackageTestExecutionPlan
 
 /** What {@link planNodeTestExecution} plans from: the repository, the cited test, optional explicit Vitest `config`/`project`/`packageRoot`, and the root claim's listing. */
 type NodeTestPlanInput = {
@@ -154,7 +158,7 @@ function assertNoRefusedConfigEntries(
  * @param declaredTestFile - Repository-relative declared test path.
  * @returns Non-dash-prefixed filter string for Vitest.
  * @throws `INVALID_CONFIGURATION` if the resulting filter begins with `-`.
- * @example computeVitestFilter('/repo', '/repo/packages/eve', '/repo/packages/eve/src/a.test.ts', 'packages/eve/src/a.test.ts') // => 'src/a.test.ts'
+ * @example computeVitestFilter('/repo', '/repo/packages/core', '/repo/packages/core/src/a.test.ts', 'packages/core/src/a.test.ts') // => 'src/a.test.ts'
  */
 function computeVitestFilter(
   root: string,
@@ -162,7 +166,7 @@ function computeVitestFilter(
   testFile: string,
   declaredTestFile: string,
 ): string {
-  // When cwd is not repo root and testFile is outside cwd (e.g. configs/vitest.config.ts with test.dir pointing to packages/eve), pass normalized canonical absolute path so Vitest matches regardless of cwd vs test.dir.
+  // When cwd is not repo root and testFile is outside cwd (e.g. configs/vitest.config.ts with test.dir pointing to packages/core), pass normalized canonical absolute path so Vitest matches regardless of cwd vs test.dir.
   const filter =
     vitestRoot === root
       ? declaredTestFile
@@ -184,7 +188,7 @@ function computeVitestFilter(
  * @param root - Canonical repository root.
  * @param testFile - Canonical test file path.
  * @returns Chosen `vitestRoot`, config file names, and skipped config entries.
- * @example await resolveImplicitProjectRoot('/repo', '/repo/packages/svelte/tests/runes/test.ts')
+ * @example await resolveImplicitProjectRoot('/repo', '/repo/packages/core/tests/unit/test.ts')
  */
 async function resolveImplicitProjectRoot(
   root: string,
@@ -329,7 +333,7 @@ function assertExplicitVitestInput(input: NodeTestPlanInput): void {
  * @param input - Plan input carrying explicit `config`, `project`, and/or `packageRoot`.
  * @returns Frozen {@link NodeTestExecutionPlan} with `rootClaim: 'not-applicable'`.
  * @throws `INVALID_CONFIGURATION` for `packageRoot` without `config`/`project`, invalid `project` grammar, missing/outside/directory `config` or `packageRoot`, or dash-prefixed filter; `PREREQUISITE_MISSING` for missing/unusable Vitest.
- * @example await planExplicitVitestExecution({ root, testFile, declaredTestFile, config: 'packages/eve/vitest.unit.config.ts', listRootClaim })
+ * @example await planExplicitVitestExecution({ root, testFile, declaredTestFile, config: 'packages/core/vitest.unit.config.ts', listRootClaim })
  */
 async function planExplicitVitestExecution(
   input: NodeTestPlanInput,
@@ -469,7 +473,7 @@ function vitestRootReasonOf(
  * - A `PREREQUISITE_MISSING` {@link StudyError} when the Vitest root holds a config-named folder or a link that leaves the repository, and every refusal of {@link requireOwnedVitest}.
  * - An `INVALID_CONFIGURATION` {@link StudyError} when an explicit `config`/`project`/`packageRoot` is invalid or the Vitest-root-relative filter starts with `-`.
  * @example
- * await planNodeTestExecution({ root: '/repo', testFile: '/repo/packages/query-core/src/__tests__/query.test.tsx', declaredTestFile: 'packages/query-core/src/__tests__/query.test.tsx', listRootClaim })
+ * await planNodeTestExecution({ root: '/repo', testFile: '/repo/packages/widgets/src/__tests__/list.test.tsx', declaredTestFile: 'packages/widgets/src/__tests__/list.test.tsx', listRootClaim })
  */
 export async function planNodeTestExecution(
   input: NodeTestPlanInput,

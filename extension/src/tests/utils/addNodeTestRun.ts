@@ -42,7 +42,6 @@ export function addNodeTestRun(
     explanations: new Map(),
     explanationKeys: new Map(),
     sourceReveals: new Set(),
-    placeGuards: new Map(),
   }
   service.records.set(id, run)
   return run

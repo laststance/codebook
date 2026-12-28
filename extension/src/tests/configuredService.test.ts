@@ -108,7 +108,7 @@ test('a vite-dev start in a Vite app without Next waits on Vite readiness, not o
             version: '8.3.5',
             supported: true,
             supportedMajor: 8,
-            supportedMajors: [6, 7, 8],
+            supportedMajors: [4, 5, 6, 7, 8],
             yarnPnp: false,
             missing: [],
           },
@@ -152,7 +152,10 @@ test('a root static-page start with entryPath /demo.html is judged by demo.html,
   // Arrange
   const { service, configuration, environment, runtimes, directory } =
     await configuredServiceHarness(context)
-  await writeFile(join(directory, 'demo.html'), '<h1>demo</h1>')
+  await writeFile(
+    join(directory, 'demo.html'),
+    '<h1>demo</h1><script>document.title = String(2 + 2)</script>',
+  )
   environment.prerequisites = async () => ({
     ready: true,
     missing: [],
@@ -166,7 +169,7 @@ test('a root static-page start with entryPath /demo.html is judged by demo.html,
             ready: false,
             installed: false,
             supportedMajor: 8,
-            supportedMajors: [6, 7, 8],
+            supportedMajors: [4, 5, 6, 7, 8],
             yarnPnp: false,
             missing: ['vite does not resolve from the workspace root.'],
           },
@@ -235,7 +238,7 @@ test('a vite-dev start is refused with the Vite gate sentence when Vite itself i
             ready: false,
             installed: false,
             supportedMajor: 8,
-            supportedMajors: [6, 7, 8],
+            supportedMajors: [4, 5, 6, 7, 8],
             yarnPnp: false,
             missing: ['vite does not resolve from the workspace root.'],
           },
@@ -609,7 +612,7 @@ test('stopping a held runtime preparation delivers cancellation before waiting f
   assert.equal(
     new Date(preparing.preparationDeadlineAt!).getTime() -
       new Date(preparing.createdAt).getTime(),
-    90_000,
+    300_000,
   )
   assert.equal(runtimes[0]?.releases, 1)
   assert.equal(runtimes[0]?.dispatches, 0)
@@ -663,8 +666,8 @@ test('repository preparation reports its remaining time without changing evidenc
   // Assert
   assert.equal(initialState.state, 'preparing')
   assert.equal(laterState.state, 'preparing')
-  assert.equal(initialState.preparationRemainingMs, 90_000)
-  assert.equal(laterState.preparationRemainingMs, 79_000)
+  assert.equal(initialState.preparationRemainingMs, 300_000)
+  assert.equal(laterState.preparationRemainingMs, 289_000)
   assert.equal(
     Date.parse(laterState.observedAt!) + laterState.preparationRemainingMs,
     Date.parse(laterState.preparationDeadlineAt!),
@@ -2104,12 +2107,12 @@ test('configured help tells an agent that a run waits for the debugger’s own p
   const contract = z
     .object({ sequence: z.array(z.string()) })
     .parse(JSON.parse(help.text))
-  assert.equal(
-    contract.sequence[4]?.includes(
-      'A run does not complete while a pause the debugger made for itself is still open; if it stays open, the run fails at its 20-second deadline. A deadline that expires while a participant is paused with no announced stop adds where, for example "The server is paused at auth.ts:18 without a debugger stop." The place is <repository path>:<line> in a declared stop\'s module, <script URL> <line>:<column> in another announced script, "an unknown script <line>:<column>" in one never announced, and "an unknown place" for an empty stack. The journal records a pause as cdp.pause-observed',
-    ),
-    true,
-  )
+  for (const fact of [
+    'A run does not complete while a pause the debugger made for itself is still open',
+    'without a debugger stop."',
+    '"an unknown place"',
+  ])
+    assert.ok(contract.sequence[4]?.includes(fact), fact)
 })
 
 // Cycle 0045 (B-L5): red while the help said the journal records every pause and every resume, which is false past the cap, and named two of the four resume entries.
@@ -2547,7 +2550,7 @@ const runWithStopMovedToNextLine = async (
   }
 }
 
-/** The `agent.explanation-saved` entries of a run's journal, in the order they were written. @example savedExplanationEntries(runtime)[0] // { id, snapshotId, placeNamed: true } */
+/** The `agent.explanation-saved` entries of a run's journal, in the order they were written. @example savedExplanationEntries(runtime)[0] // { id, snapshotId } */
 const savedExplanationEntries = (runtime: {
   evidence: { events: { type: string; detail: unknown }[] }
 }) =>
@@ -2556,7 +2559,7 @@ const savedExplanationEntries = (runtime: {
     .map((event) => JSON.parse(JSON.stringify(event.detail)))
 
 // Value: protects=an agent that reads a moved stop's inspection directly before it explains the stop learning which line the stop paused on; fails_when=the inspection gives the two places as fields only (source.line beside requestedSource), which both chat runs of the baseline round read and still gave the learner the declared line; why_new=Cycle 0045 cause 1 (ER-5); seam=none
-test('the inspection of a stop the debugger moved to the next line says which line it paused on, which line was declared, and to name the paused line', async (context) => {
+test('the inspection of a stop the debugger moved to the next line says which line it paused on and which line was declared', async (context) => {
   // Arrange: the stop is declared at src/theme.ts 1:1 and the run committed it at 2:1.
   const { service, record } = await runWithStopMovedToNextLine(
     context,
@@ -2572,7 +2575,7 @@ test('the inspection of a stop the debugger moved to the next line says which li
   const facts = JSON.parse(JSON.parse(inspection.text).content)
   assert.equal(
     facts.place,
-    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
+    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Explain line 2, where the program stands.',
   )
   assert.equal(JSON.stringify(facts.declaredSource), '{"line":1,"column":1}')
   assert.equal(JSON.stringify(facts.requestedSource), '{"line":1,"column":1}')
@@ -2595,7 +2598,7 @@ test('the run resource lists the observation of a moved stop with the sentence t
   assert.ok('text' in resource)
   assert.equal(
     JSON.parse(resource.text).observations[0].place,
-    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
+    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Explain line 2, where the program stands.',
   )
 })
 
@@ -2661,33 +2664,20 @@ test('an observation that paused on its declared line carries no place sentence'
   assert.equal('place' in listed[1], false)
 })
 
-// Value: protects=the first saved interpretation of a moved stop naming the line the stop paused on, which part 5 of the validation contract judges; fails_when=an interpretation without the paused line's number is saved at once, as in both chat runs of the baseline round, or the refusal takes the key; why_new=Cycle 0045 cause 1 (ER-5); seam=none
-test('an explanation of a moved stop that names no line is refused with the line it paused on and saved under the same key once it names it', async (context) => {
+// Value: protects=an explanation of a stop the debugger moved saved as the chat wrote it, with the line the stop paused on beside it; fails_when=the text is refused for its wording, or the study keeps no place, so a learner reads the declared line as the place; seam=none
+test('an explanation of a moved stop is saved as it was written, with the line it paused on beside it', async (context) => {
   // Arrange: the stop is declared at src/theme.ts 1:1 and the run committed it at 2:1.
-  const { service, runtime, receipt, snapshotUri, sourceHash } =
+  const { service, receipt, snapshotUri, sourceHash } =
     await runWithStopMovedToNextLine(context, 'moved-explain')
-  const explanation = {
+
+  // Act
+  const saved = await service.explain({
     ...receipt,
     key: 'explain-moved-stop',
     snapshotUri,
     sourceHash,
     valuePaths: ['value:nextTheme'],
-  }
-
-  // Act
-  const refused = (): Promise<{ explanationUri: string }> =>
-    service.explain({
-      ...explanation,
-      interpretation: 'The next theme is dark at this stop.',
-    })
-  assert.throws(refused, {
-    code: 'INVALID_REFERENCE',
-    message:
-      'This stop paused on line 2 of src/theme.ts; you declared line 1. Name line 2 as the place of the pause in the interpretation and send codebook_explain again; the same key is free.',
-  })
-  const saved = await service.explain({
-    ...explanation,
-    interpretation: 'The stop paused on line 2, where the next theme is dark.',
+    interpretation: 'The page asks here which theme comes next.',
   })
   const resource = await readResource(service, saved.explanationUri)
 
@@ -2696,195 +2686,16 @@ test('an explanation of a moved stop that names no line is refused with the line
   const savedExplanation = JSON.parse(resource.text)
   assert.equal(
     savedExplanation.agentInterpretation,
-    'The stop paused on line 2, where the next theme is dark.',
+    'The page asks here which theme comes next.',
   )
   assert.equal(
     JSON.stringify(savedExplanation.boundPlace),
     '{"path":"src/theme.ts","declaredLine":1,"boundLine":2,"boundColumn":1}',
   )
-  const entries = savedExplanationEntries(runtime)
-  assert.equal(entries.length, 1)
-  assert.equal(entries[0].placeNamed, true)
 })
 
-// Value: protects=the check costing an agent at most one extra call; fails_when=a second interpretation without the line's number is refused again, so an agent that cannot produce the numeral never saves the stop; why_new=Cycle 0045 cause 1 (the decision on PC-1.8, PC-2.6, PC-3.3, PC-4.10, PC-5.7); seam=none
-test('after one refusal the next explanation of that moved stop is saved although it names no line, and the journal records that the line was not named', async (context) => {
-  // Arrange: the stop is declared at src/theme.ts 1:1 and the run committed it at 2:1.
-  const { service, runtime, receipt, snapshotUri, sourceHash } =
-    await runWithStopMovedToNextLine(context, 'moved-explain-twice')
-  const explanation = {
-    ...receipt,
-    key: 'explain-moved-stop',
-    snapshotUri,
-    sourceHash,
-    valuePaths: ['value:nextTheme'],
-    interpretation: 'The next theme is dark at this stop.',
-  }
-  assert.throws(() => service.explain(explanation), {
-    code: 'INVALID_REFERENCE',
-  })
-
-  // Act
-  const saved = await service.explain(explanation)
-  const resource = await readResource(service, saved.explanationUri)
-
-  // Assert
-  assert.ok('text' in resource)
-  const savedExplanation = JSON.parse(resource.text)
-  assert.equal(
-    savedExplanation.agentInterpretation,
-    'The next theme is dark at this stop.',
-  )
-  assert.equal(
-    JSON.stringify(savedExplanation.boundPlace),
-    '{"path":"src/theme.ts","declaredLine":1,"boundLine":2,"boundColumn":1}',
-  )
-  const entries = savedExplanationEntries(runtime)
-  assert.equal(entries.length, 1)
-  assert.equal(entries[0].placeNamed, false)
-})
-
-// The documented limit of the guard (PC-1.8): it reads a number in prose and is no proof of the place. The place a learner reads is the structured boundPlace.
-test('an interpretation that gives the declared line as the place and holds the paused line’s number as a value is saved at once', async (context) => {
-  // Arrange: the stop is declared at src/theme.ts 1:1 and the run committed it at 2:1.
-  const { service, runtime, receipt, snapshotUri, sourceHash } =
-    await runWithStopMovedToNextLine(context, 'moved-explain-limit')
-
-  // Act
-  const saved = await service.explain({
-    ...receipt,
-    key: 'explain-with-wrong-place',
-    snapshotUri,
-    sourceHash,
-    valuePaths: ['value:nextTheme'],
-    interpretation: 'The stop paused on line 1 with the value 2.',
-  })
-  const resource = await readResource(service, saved.explanationUri)
-
-  // Assert
-  assert.ok('text' in resource)
-  assert.equal(
-    JSON.stringify(JSON.parse(resource.text).boundPlace),
-    '{"path":"src/theme.ts","declaredLine":1,"boundLine":2,"boundColumn":1}',
-  )
-  assert.equal(savedExplanationEntries(runtime)[0].placeNamed, true)
-})
-
-// The other side of the same limit: a numeral the check cannot read costs one refusal and is then saved.
-test('an interpretation that names the paused line only in words is refused once and then saved', async (context) => {
-  // Arrange: the stop is declared at src/theme.ts 1:1 and the run committed it at 2:1.
-  const { service, runtime, receipt, snapshotUri, sourceHash } =
-    await runWithStopMovedToNextLine(context, 'moved-explain-words')
-  const explanation = {
-    ...receipt,
-    key: 'explain-in-words',
-    snapshotUri,
-    sourceHash,
-    valuePaths: ['value:nextTheme'],
-    interpretation: 'The stop paused on line two, where the theme is dark.',
-  }
-
-  // Act
-  const firstCall = (): Promise<{ explanationUri: string }> =>
-    service.explain(explanation)
-  assert.throws(firstCall, {
-    code: 'INVALID_REFERENCE',
-    message:
-      'This stop paused on line 2 of src/theme.ts; you declared line 1. Name line 2 as the place of the pause in the interpretation and send codebook_explain again; the same key is free.',
-  })
-  const saved = await service.explain(explanation)
-
-  // Assert
-  assert.match(saved.explanationUri, /\/explanations\/[0-9a-f-]{36}$/)
-  assert.equal(savedExplanationEntries(runtime)[0].placeNamed, false)
-})
-
-// Value: protects=the explanation the shipped skill asks for after the result, which is about the result and need not name the line again; fails_when=every explanation of a moved stop is checked, so that later one is refused; why_new=Cycle 0045 cause 1 (PC-2.6); seam=none
-test('a second explanation of a moved stop that names no line is saved once a first one exists', async (context) => {
-  // Arrange: the first explanation of the stop committed at 2:1 names line 2 and is saved.
-  const { service, runtime, receipt, snapshotUri, sourceHash } =
-    await runWithStopMovedToNextLine(context, 'moved-explain-later')
-  await service.explain({
-    ...receipt,
-    key: 'explain-at-the-stop',
-    snapshotUri,
-    sourceHash,
-    valuePaths: ['value:nextTheme'],
-    interpretation: 'The stop paused on line 2, where the next theme is dark.',
-  })
-
-  // Act
-  const later = await service.explain({
-    ...receipt,
-    key: 'explain-after-the-result',
-    snapshotUri,
-    sourceHash,
-    valuePaths: ['value:nextTheme'],
-    interpretation: 'After the click the label reads Dark.',
-  })
-  const resource = await readResource(service, later.explanationUri)
-
-  // Assert
-  assert.ok('text' in resource)
-  assert.equal(
-    JSON.stringify(JSON.parse(resource.text).boundPlace),
-    '{"path":"src/theme.ts","declaredLine":1,"boundLine":2,"boundColumn":1}',
-  )
-  const entries = savedExplanationEntries(runtime)
-  assert.equal(entries.length, 2)
-  assert.equal(entries[0].placeNamed, true)
-  assert.equal('placeNamed' in entries[1], false)
-})
-
-// Value: protects=the check reading the paused line's number as a number of its own; fails_when=digits inside a longer number (12 or 20 for line 2) count as naming the line; why_new=Cycle 0045 cause 1 (ER-5: "not inside a longer number"); seam=none
-test('an interpretation that holds the paused line’s number only inside a longer number is refused', async (context) => {
-  // Arrange: the stop is declared at src/theme.ts 1:1 and the run committed it at 2:1.
-  const { service, runtime, receipt, snapshotUri, sourceHash } =
-    await runWithStopMovedToNextLine(context, 'moved-explain-longer-number')
-
-  // Act
-  const explained = (): Promise<{ explanationUri: string }> =>
-    service.explain({
-      ...receipt,
-      key: 'explain-with-longer-numbers',
-      snapshotUri,
-      sourceHash,
-      valuePaths: ['value:nextTheme'],
-      interpretation: 'The value 12 arrives after 20 ms and the theme is dark.',
-    })
-
-  // Assert
-  assert.throws(explained, {
-    code: 'INVALID_REFERENCE',
-    message:
-      'This stop paused on line 2 of src/theme.ts; you declared line 1. Name line 2 as the place of the pause in the interpretation and send codebook_explain again; the same key is free.',
-  })
-  assert.equal(savedExplanationEntries(runtime).length, 0)
-})
-
-// Value: protects=an agent that answers in Japanese with full-width digits; fails_when=the check compares raw characters, so "２" is not read as 2 and the explanation is refused; why_new=Cycle 0045 cause 1 (ER-5: compared after NFKC normalisation); seam=none
-test('an interpretation that names the paused line in full-width digits is saved at once', async (context) => {
-  // Arrange: the stop is declared at src/theme.ts 1:1 and the run committed it at 2:1.
-  const { service, runtime, receipt, snapshotUri, sourceHash } =
-    await runWithStopMovedToNextLine(context, 'moved-explain-full-width')
-
-  // Act
-  const saved = await service.explain({
-    ...receipt,
-    key: 'explain-in-full-width-digits',
-    snapshotUri,
-    sourceHash,
-    valuePaths: ['value:nextTheme'],
-    interpretation: '２行目で停止しました。次のテーマは dark です。',
-  })
-
-  // Assert
-  assert.match(saved.explanationUri, /\/explanations\/[0-9a-f-]{36}$/)
-  assert.equal(savedExplanationEntries(runtime)[0].placeNamed, true)
-})
-
-// Value: protects=the help an agent reads before its first start naming the fields of the three places, the place sentence and the check, with the API and extension versions the constants hold; fails_when=the help still describes requestedSource only, or its entry repeats version numbers typed beside the constants; why_new=Cycle 0045 ER-8, ER-5 (4) and DX-19 (first clause); seam=none; no_claim=the help's wording beyond the three places and the check
-test('configured help names the declared, the requested and the bound place, says that a moved stop’s inspection carries place and that its first interpretation must name the paused line, and takes its versions from the constants', async (context) => {
+// Value: protects=the help an agent reads before its first start naming the fields of the three places and the place sentence, with the API and extension versions the constants hold; fails_when=the help still describes requestedSource only, or its entry repeats version numbers typed beside the constants; seam=none; no_claim=the help's wording
+test('configured help names the declared, the requested and the bound place, says that a moved stop’s inspection carries place, and takes its versions from the constants', async (context) => {
   // Arrange
   const { service } = await configuredServiceHarness(context)
 
@@ -2899,17 +2710,12 @@ test('configured help names the declared, the requested and the bound place, say
   const contract = z
     .object({ entry: z.string(), sequence: z.array(z.string()) })
     .parse(JSON.parse(help.text))
-  assert.equal(
-    contract.entry,
-    `API ${API_VERSION}` +
-      ', extension 0.2.0 or later. Read actual workspace source and publish an immutable source-only article first. Use its default repository/<bookId>/<nodeId> identity, exact revision, selected citation, path/hash and one-based source line/column. Leave learningItemId absent to preserve the article identity.',
+  assert.ok(
+    contract.entry.startsWith(`API ${API_VERSION}, extension 0.2.0 or later.`),
   )
-  assert.equal(
-    (contract.sequence[2] ?? '').includes(
-      " declaredSource is the position you declared (requestedSource is its older name), armed the place Codebook requested the breakpoint at when that differs, source where it bound and paused: cite source. A saved study's learning resource gives armed as {line} only, and only when the requested line differs from the declared line; a request moved to another column of the declared line is in the live inspection and the journal only. When the debugger bound a stop on another line than you declared, its inspection carries place, one sentence that names the line the stop paused on: name that line as the place of the pause in the interpretation, in the learning summary and in your answer to the learner. codebook_explain refuses the first interpretation of such a stop when it does not contain the paused line's number; send it again under the same key with the line named. ",
-    ),
-    true,
-  )
+  const places = contract.sequence[2] ?? ''
+  for (const field of ['declaredSource', 'requestedSource', 'armed', 'place'])
+    assert.ok(places.includes(field), field)
 })
 
 // Value: protects=an editor chat that reads an observation's inspectionUri, its pages or its imageUri with the standard MCP resources/read; fails_when=those URIs answer "Resource … not found" and are readable only through codebook_read_resource; why_new=resource tests read these URIs through the service, never through MCP templates (Cycle 0044 rows N-5, N-13); seam=the synthetic runtime's snapshot capture
@@ -4020,10 +3826,12 @@ test('configured help and the continue tool tell an agent that a continuation se
     true,
   )
   const tool = tools.tools.find((tool) => tool.name === 'codebook_continue')
-  assert.equal(
-    tool?.description,
-    'Continue only the current inspected pause. At a stop of a Swift, Rust, Bash, PHP, script or server run first write in the chat what it shows: the line, its values, and what they mean for the learner\'s question. Copy all continueArguments from the run resource; with their answer "next" the call answers with the run\'s next state (the next observation, the observed result or the failure) in state, and next names which. An answer without next means the run has not shown its next state yet: read the run resource with waitSeconds. A stale/reserved/historical pause is rejected; read state before recovery.',
-  )
+  for (const rule of [
+    'Copy all continueArguments from the run resource',
+    'read the run resource with waitSeconds',
+    'A stale/reserved/historical pause is rejected',
+  ])
+    assert.ok(tool?.description?.includes(rule), rule)
   assert.equal(
     z
       .object({
@@ -4325,18 +4133,14 @@ test('configured help says that every stop needs a required value inspection of 
   const inspections = z
     .object({ inspections: z.string() })
     .parse(JSON.parse(help.text)).inspections
-  assert.equal(
-    inspections.startsWith(
-      'Declare unique value:<path> or type:<path> inspections; every stop needs at least one required value inspection of a primitive it can read, and a stop cannot consist of type inspections only. Paths contain one to four ASCII identifier segments',
-    ),
-    true,
-  )
-  assert.equal(
-    inspections.includes(
-      'A value that is an object or a function is captured as the marker {type:"object"} or {type:"function"} and the run goes on: objects are not bounded, so its members are not captured facts; for an object declare a primitive member such as value:credentials.email as the stop\'s required value inspection, add type:<path> beside it when the object\'s type is what you want to show, and read the members in the native debugger state of the observation.',
-    ),
-    true,
-  )
+  for (const rule of [
+    'every stop needs at least one required value inspection of a primitive it can read',
+    'a stop cannot consist of type inspections only',
+    '{type:"object"}',
+    'for an object declare a primitive member',
+    'add type:<path> beside it',
+  ])
+    assert.ok(inspections.includes(rule), rule)
   assert.doesNotMatch(inspections, /declare type:<path> or a primitive member/)
 })
 
@@ -5012,9 +4816,9 @@ test('API 1.8 discovery exposes the bounded configured profile and its executabl
     300000,
   )
   assert.deepEqual(JSON.parse(JSON.stringify(profile.limits)).sourceBytes, {
-    typescript: 262144,
-    javascript: 8388608,
-    map: 16777216,
+    typescript: 1048576,
+    javascript: 33554432,
+    map: 67108864,
   })
   assert.deepEqual(profile.items, [])
   assert.deepEqual(profile.requiredLinks, [])

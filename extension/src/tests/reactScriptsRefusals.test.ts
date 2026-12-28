@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { REPOSITORY_MAP_LIMIT_BYTES } from '../constants'
 import { ERROR_RECOVERY } from '../errors'
 import {
   REACT_SCRIPTS_REFUSAL_CODES,
@@ -161,8 +160,8 @@ test('react-scripts non-interactive port-conflict line yields the busy port', ()
   assert.equal(noPort, undefined)
 })
 
-// Value: protects=the deadline names the run's existing preparation bound and the step; fails_when=a new bound replaces 90 s or the step is lost; no_claim=that a timer fires
-test('the setup deadline refusal names the step and the 90 s preparation bound and restores from its text', () => {
+// Value: protects=the deadline names the run's existing preparation bound and the step; fails_when=the bound or the step is lost; no_claim=that a timer fires
+test('the setup deadline refusal names the step and the preparation bound and restores from its text', () => {
   // Arrange
   const error = reactScriptsSetupDeadlineRefusal(
     'waiting for the server',
@@ -179,7 +178,7 @@ test('the setup deadline refusal names the step and the 90 s preparation bound a
   assert.equal(error.details?.sideEffects, 'partial')
   assert.match(
     error.message,
-    /deadline \(90 s\) exceeded while waiting for the server/,
+    /deadline \(300 s\) exceeded while waiting for the server/,
   )
   assert.equal(recoveryOf(error).includes('waiting for the server'), false)
   assert.match(recoveryOf(error), /#REACT_SCRIPTS_SETUP_DEADLINE\.$/)
@@ -194,7 +193,7 @@ test('each seal failure reason answers with its fields and a recovery that names
     'app/node_modules/SECRET/i.js',
   ])
   const unmapped = reactScriptsUnmappedLineRefusal('src/SECRET.js', 12, 14)
-  const limit = reactScriptsMapLimitRefusal('map-bytes')
+  const limit = reactScriptsMapLimitRefusal('map-bytes', 67_108_864)
   // Act
   const all = [outside, modules, unmapped, limit]
   // Assert
@@ -229,7 +228,7 @@ test('each seal failure reason answers with its fields and a recovery that names
   assert.deepEqual(limit.details, {
     reason: 'map-limit',
     limit: 'map-bytes',
-    limitValue: REPOSITORY_MAP_LIMIT_BYTES,
+    limitValue: 67_108_864,
     sideEffects: 'partial',
   })
 })
@@ -396,14 +395,16 @@ test('a react-scripts library refusal for a root app tells the chat to declare p
   assert.ok(!described.recovery.includes('node-script'))
 })
 
-// Value: protects=the version refusal names both supported majors in its message and details while keeping requiredMajor; fails_when=the message says only major 5 or supportedMajors is lost; no_claim=the help wording
-test('the react-scripts version refusal names both supported majors', () => {
+// Value: protects=the version refusal names the supported majors and why an older one is refused, while keeping requiredMajor; fails_when=the reason or supportedMajors is lost; no_claim=the help wording
+test('the react-scripts version refusal names the supported majors and why react-scripts 2 is none', () => {
   // Arrange
-  const error = reactScriptsVersionRefusal('3.4.4')
+  const error = reactScriptsVersionRefusal('2.1.8')
   // Act
   const { message } = error
   // Assert
-  assert.match(message, /supports react-scripts 4 and 5\./)
-  assert.deepEqual(error.details?.supportedMajors, [4, 5])
+  assert.match(message, /react-scripts 2\.1\.8 is installed/)
+  assert.match(message, /supports react-scripts 3 to 5/)
+  assert.match(message, /current Node/)
+  assert.deepEqual(error.details?.supportedMajors, [3, 4, 5])
   assert.equal(error.details?.requiredMajor, 5)
 })

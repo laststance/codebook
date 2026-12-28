@@ -129,7 +129,7 @@ test('a complete script run saved with its stops and end is listed as a Script r
   assert.equal(summary.reachedStopCount, 3)
   assert.equal(summary.declaredStopCount, 3)
   assert.equal(summary.captureComplete, true)
-  assert.equal(summary.learningCoverage, 'complete')
+  assert.equal(summary.learningCoverage, 'saved')
   assert.equal(
     describeScriptReplayRow(summary),
     'Seeding the store · Script replay · scripts/seed.mjs → exit code 0 · 3 of 3 stops · Saved',
@@ -157,7 +157,7 @@ test('a script that exits with code 3 after all its stops is a complete capture 
   assert.equal(summary.captureComplete, true)
   assert.equal(
     describeScriptReplayRow(summary),
-    "What does the seed script do? · Script replay · scripts/seed.mjs → exit code 3 · 1 of 1 stops · Partial: the chat's explanation is not saved yet",
+    "What does the seed script do? · Script replay · scripts/seed.mjs → exit code 3 · 1 of 1 stops · Saved; the chat's explanation is not saved yet",
   )
 })
 
@@ -357,7 +357,7 @@ test('saving a partial script run through the service stores the explanation and
   assert.equal(body.saved, true)
   assert.equal(body.captureComplete, false)
   assert.equal(body.captureMissingCount, 2)
-  assert.equal(body.learningCoverage, 'complete')
+  assert.equal(body.learningCoverage, 'saved')
   assert.equal(body.materialRevision, 1)
   const eventTypes = readPageContent(events).map(
     (event: { type: string }) => event.type,

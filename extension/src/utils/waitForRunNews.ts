@@ -23,7 +23,7 @@ const RUN_ADDRESS = /^codebook:\/\/([0-9a-f-]+)\/runs\/([0-9a-f-]+)$/
 type RunView = {
   state: string
   nextActions?: readonly string[]
-  /** There while the editor asks the learner something. */
+  /** There while the editor asks the learner something, or waits for them to come back to its window. */
   whileAsking?: string
   /** A stop that did not end everything: it goes on only when somebody asks for the stop again. */
   cleanupError?: unknown
@@ -49,7 +49,7 @@ function isBusy({ state, nextActions, cleanupError }: RunView): boolean {
 }
 
 /**
- * Waits until a run has something for the chat: a pause, its end, a page that is ready, a stop that failed, or a question the editor asks the learner.
+ * Waits until a run has something for the chat: a pause, its end, a page that is ready, a stop that failed, or something only the learner can do: to answer a question of the editor, or to come back to its window.
  *
  * Why it exists: a chat waits with a `sleep` command of a length it guesses. The run then stands at a pause nobody explains, or, when the chat sends the command and its next read together, the read answers what was so before the wait and the chat ends its turn although the run goes on (Claude Code, 2026-12-24).
  * Called by `codebook_read_resource` before the run is read. A build that begins or a program that starts is no news. A question is news once for each chat, whether it heard of it from a waiting read or from one that did not wait: its next read waits until it is answered and something came of it. A chat that was sent back at once asked the learner a second time, in the chat.

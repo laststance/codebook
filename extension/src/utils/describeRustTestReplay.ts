@@ -130,7 +130,7 @@ function describeRowOutcome(
  * Called by the Study workspace for each Rust test history of the library.
  * @param summary - The history's summary as the library reads it.
  * @returns The row's outcome text.
- * @example describeRustTestReplayRow(summary) // => 'Finding the closest match · Rust test replay · tests::closest_match_finds_typo → Test passed · 2 of 2 stops · Saved'
+ * @example describeRustTestReplayRow(summary) // => 'Finding the nearest label · Rust test replay · tests::nearest_label_finds_typo → Test passed · 2 of 2 stops · Saved'
  */
 export function describeRustTestReplayRow(
   summary: RustTestHistorySummary,

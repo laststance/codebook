@@ -47,6 +47,33 @@ function fakeEnvironment(
   return { environment, transformed }
 }
 
+// protects=a library stop in an app on Vite 4, whose modules name what they import as modules and hold no list of addresses; fails_when=the walk ends at the entry and every library stop there is refused as not found; no_claim=real Vite 4
+test('follows the imports of a Vite that lists modules in place of addresses', async () => {
+  // Arrange
+  const files: Record<string, { file: string; imports: string[] }> = {
+    '/src/main.js': { file: '/repo/app/src/main.js', imports: ['/@fs/lib.js'] },
+    '/@fs/lib.js': { file: '/repo/lib/lib.js', imports: [] },
+  }
+  const environment: ViteWalkEnvironment = {
+    transformRequest: async () => ({ code: '' }),
+    moduleGraph: {
+      getModuleByUrl: async (url) => ({
+        file: files[url]!.file,
+        importedModules: new Set(
+          files[url]!.imports.map((imported) => ({ url: imported })),
+        ),
+      }),
+    },
+  }
+  // Act
+  const result = await walkViteLibraryModules(environment, {
+    entries: ['/src/main.js'],
+    libraryFolder: '/repo/lib',
+  })
+  // Assert
+  assert.deepEqual(result.modules, ['/@fs/lib.js'])
+})
+
 // protects=a re-export chain and a dynamic-import target inside the library are all listed, in walk order; fails_when=the walk stops at the entry's direct imports or ignores staticImportedUrls of library modules; no_claim=real Vite (a fake environment stands in for it; E1 measured the real graph)
 test('lists the library modules an app reaches through a re-export chain and an import() target, in walk order', async () => {
   // Arrange
@@ -204,33 +231,87 @@ test('reports optimizedLibrary true only when an optimized dependency has its so
   assert.deepEqual(results, [true, false, false])
 })
 
-// protects=a walk that reaches the module limit stops with the modules found so far and names the bound; fails_when=the limit is ignored or the bound is not named; no_claim=the production limit of 500 (a limit of 2 is injected)
-test('stops at the module limit and answers what it found with the modules bound', async () => {
+// protects=a library deep inside a large app is found: the walk visits every module, however many there are; fails_when=a number of modules ends it; no_claim=the bounds in bytes and time
+test('reaches a library module behind 2,000 modules of the app', async () => {
   // Arrange
-  const { environment, transformed } = fakeEnvironment({
-    '/src/main.tsx': {
-      file: '/repo/app/main.tsx',
-      imports: ['/@fs/repo/lib/a.js', '/@fs/repo/lib/b.js'],
+  const modules: Record<string, ScriptedModule> = {
+    '/src/m1999.tsx': {
+      file: '/repo/app/m1999.tsx',
+      imports: ['/@fs/repo/lib/a.js'],
     },
     '/@fs/repo/lib/a.js': { file: '/repo/lib/a.js' },
-    '/@fs/repo/lib/b.js': { file: '/repo/lib/b.js' },
-  })
+  }
+  for (let index = 0; index < 1_999; index += 1)
+    modules[`/src/m${index}.tsx`] = {
+      file: `/repo/app/m${index}.tsx`,
+      imports: [`/src/m${index + 1}.tsx`],
+    }
+  const { environment } = fakeEnvironment(modules)
   // Act
-  const result = await walkViteLibraryModules(
-    environment,
-    { entries: ['/src/main.tsx'], libraryFolder: '/repo/lib' },
-    { moduleLimitCount: 2 },
-  )
+  const result = await walkViteLibraryModules(environment, {
+    entries: ['/src/m0.tsx'],
+    libraryFolder: '/repo/lib',
+  })
   // Assert
   assert.deepEqual(result, {
     modules: ['/@fs/repo/lib/a.js'],
     optimizedLibrary: false,
-    bound: 'modules',
   })
-  assert.deepEqual(transformed, ['/src/main.tsx', '/@fs/repo/lib/a.js'])
 })
 
-// protects=a walk that has read the byte limit stops and names the bytes bound; fails_when=transformed code is not counted in UTF-8 bytes; no_claim=the production limit of 20 MB (a limit of 10 bytes is injected)
+// protects=the walk ends once the files that hold the stops are served, so a large app does not use up the setup time; fails_when=the rest of the graph is still transformed, or the answer lists modules that were only passed on the way; no_claim=builds, whose files have other names
+test('ends as soon as every stop file is served', async () => {
+  // Arrange
+  const { environment, transformed } = fakeEnvironment({
+    '/src/main.tsx': {
+      file: '/repo/app/main.tsx',
+      imports: ['/@fs/repo/lib/index.ts', '/src/late.tsx'],
+    },
+    '/@fs/repo/lib/index.ts': {
+      file: '/repo/lib/index.ts',
+      imports: ['/@fs/repo/lib/a.ts'],
+    },
+    '/src/late.tsx': { file: '/repo/app/late.tsx', imports: ['/src/x.tsx'] },
+    '/@fs/repo/lib/a.ts': { file: '/repo/lib/a.ts' },
+    '/src/x.tsx': { file: '/repo/app/x.tsx' },
+  })
+  // Act
+  const result = await walkViteLibraryModules(environment, {
+    entries: ['/src/main.tsx'],
+    libraryFolder: '/repo/lib',
+    stopFiles: ['/repo/lib/a.ts'],
+  })
+  // Assert
+  assert.deepEqual(result.modules, ['/@fs/repo/lib/a.ts'])
+  assert.equal(transformed.includes('/src/x.tsx'), false)
+})
+
+// protects=a component file that Vite serves in several parts does not end the walk at its first part, since the stop may lie in another; fails_when=only the first module is listed; no_claim=which part the stop is sealed in
+test('goes on after a component file that imports its own parts', async () => {
+  // Arrange
+  const { environment } = fakeEnvironment({
+    '/@fs/repo/lib/A.vue': {
+      file: '/repo/lib/A.vue',
+      imports: ['/@fs/repo/lib/A.vue?vue&type=script&lang.tsx'],
+    },
+    '/@fs/repo/lib/A.vue?vue&type=script&lang.tsx': {
+      file: '/repo/lib/A.vue',
+    },
+  })
+  // Act
+  const result = await walkViteLibraryModules(environment, {
+    entries: ['/@fs/repo/lib/A.vue'],
+    libraryFolder: '/repo/lib',
+    stopFiles: ['/repo/lib/A.vue'],
+  })
+  // Assert
+  assert.deepEqual(result.modules, [
+    '/@fs/repo/lib/A.vue',
+    '/@fs/repo/lib/A.vue?vue&type=script&lang.tsx',
+  ])
+})
+
+// protects=a walk that has read the byte limit stops and names the bytes bound; fails_when=transformed code is not counted in UTF-8 bytes; no_claim=the production limit (a limit of 10 bytes is injected)
 test('stops once the transformed code reaches the byte limit and names the bytes bound', async () => {
   // Arrange
   const { environment } = fakeEnvironment({

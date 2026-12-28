@@ -208,7 +208,7 @@ test('a line that ends in a blank shows in the output terminal at once', async (
   // Assert
   assert.equal(
     terminalText(harness),
-    'running 1 test\r\ntest levenshtein::tests::closest_match_finds_typo ... ',
+    'running 1 test\r\ntest near_misses::tests::nearest_label_finds_typo ... ',
   )
 })
 

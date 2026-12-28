@@ -49,7 +49,6 @@ test('a both-routers run whose entry resolved as App keeps the uncoded Repositor
     nextPages: {
       withAppFolder: true,
       manifests: {
-        settings: {},
         kind: 'app',
         route: {
           key: '/page',
@@ -81,7 +80,6 @@ test('a both-routers run whose budget expires during the App verdict of an entry
     nextPages: {
       withAppFolder: true,
       manifests: {
-        settings: {},
         kind: 'app',
         route: {
           key: '/page',
@@ -114,7 +112,7 @@ test('a both-routers run whose budget expires during the App verdict of an entry
 test('an App Router readiness answer that is not OK fails RUNTIME_FAILED with sideEffects unknown and a recovery that reads the status', async (context) => {
   // Arrange
   const harness = await configuredRuntimeHarness(context, undefined, NO_STOPS, {
-    entryPath: '/dashboard',
+    entryPath: '/reception',
     readyAnswer: 500,
   })
   // Act

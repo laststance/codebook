@@ -775,7 +775,7 @@ test('a Wiki question opens a source-cited editor chat draft when VS Code expose
   })
   try {
     await commands.get('codebook.openDeepWiki')!()
-    const question = 'Where is invoice creation validated?'
+    const question = 'Where is booking creation validated?'
     // Act
     const turn = await wikiReaderClient(opened[0]!).ask(question)
     // Assert
@@ -789,7 +789,7 @@ test('a Wiki question opens a source-cited editor chat draft when VS Code expose
     assert.match(JSON.stringify(chatDrafts[0]), /workbench\.action\.chat\.open/)
     assert.match(
       JSON.stringify(chatDrafts[0]),
-      /Where is invoice creation validated/,
+      /Where is booking creation validated/,
     )
     assert.match(JSON.stringify(chatDrafts[0]), /isPartialQuery":true/)
     assert.match(
@@ -809,7 +809,7 @@ test('a Cursor Wiki question returns a source-cited browser answer when the edit
   )
   const outputDirectory = join(projectRoot, '.codebook', 'wiki')
   await mkdir(outputDirectory, { recursive: true })
-  const source = 'export const database = "Drizzle ORM";\n'
+  const source = 'export const database = "SQLite";\n'
   await writeFile(join(projectRoot, 'source.ts'), source)
   await writeFile(
     join(outputDirectory, 'index.html'),
@@ -888,7 +888,7 @@ test('a Cursor Wiki question returns a source-cited browser answer when the edit
         requestCursorWikiText: async (prompt: string) => {
           prompts.push(prompt)
           return JSON.stringify({
-            answer: 'It uses Drizzle ORM.',
+            answer: 'It uses SQLite.',
             citations: [{ id: 'S1', line: 1 }],
           })
         },
@@ -908,7 +908,7 @@ test('a Cursor Wiki question returns a source-cited browser answer when the edit
       'Which database does it use?',
     )
     // Assert
-    assert.equal(textOfBlocks(turn.blocks), 'It uses Drizzle ORM.')
+    assert.equal(textOfBlocks(turn.blocks), 'It uses SQLite.')
     assert.match(
       turn.sources[0]?.lines[0]?.uri ?? '',
       /^cursor:\/\/laststance\.codebook\/source\?/,
@@ -1088,15 +1088,10 @@ test('a citation link whose path is written as a command link shows an error wit
   })
   try {
     assert.ok(handleUri)
-    // Act
+    // Act: the editor hands the query over with its percent codes read.
     await handleUri({
       path: '/source',
-      query: new URLSearchParams({
-        root: projectRoot,
-        path: '[Open cited line](command:workbench.action.terminal.new)',
-        line: '1',
-        sha256: '0'.repeat(64),
-      }).toString(),
+      query: `root=${projectRoot}&path=[Open cited line](command:workbench.action.terminal.new)&line=1&sha256=${'0'.repeat(64)}`,
     })
 
     // Assert
@@ -2152,7 +2147,7 @@ test('a browser citation with an invalid line opens no source and explains the r
     assert.equal(errors.length, 3)
     assert.match(
       errors[0]!,
-      /could not open the Wiki citation: Error: The Wiki citation has an invalid line number/,
+      /could not open the Wiki citation: The Wiki citation has an invalid line number/,
     )
   } finally {
     await boundary.deactivate()
@@ -3782,7 +3777,7 @@ test('Show Learning Summary without an open replay offers the saved replays, or 
       {
         key: 'browser:a_b',
         studyId: 'a_b',
-        label: 'Adding an invoice',
+        label: 'Adding a booking',
         kind: 'Browser replay',
         savedAt: '2026-12-23T05:20:00.000Z',
         version: '1',
@@ -3801,7 +3796,7 @@ test('Show Learning Summary without an open replay offers the saved replays, or 
     await withoutReplay.commands.get('codebook.showLearningSummary')!()
 
     // Assert
-    assert.deepEqual(withReplay.quickPicks, [['Adding an invoice']])
+    assert.deepEqual(withReplay.quickPicks, [['Adding a booking']])
     assert.deepEqual(withoutReplay.quickPicks, [])
     assert.deepEqual(withoutReplay.informationMessages, [
       'No learning replay is saved in this project yet. Ask the chat about your code with /codebook (/devin:codebook in Devin Local), then press Save learning replay in the status bar.',

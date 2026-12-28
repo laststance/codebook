@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { listMappedSources } from '../utils/listMappedSources'
@@ -49,6 +49,7 @@ async function pageSources(
   const roots = await fixture(context, files)
   const mapped = await listMappedSources({
     ...roots,
+    repositoryRoot: dirname(roots.projectRoot),
     extensionId: EXTENSION_ID,
     entry: { kind: 'page', htmlPath: join(roots.loadRoot, 'options.html') },
     mapLimitBytes,
@@ -123,6 +124,7 @@ test('a worker map source resolves for the service worker and is refused for the
   // Act
   const worker = await listMappedSources({
     loadRoot,
+    repositoryRoot: dirname(projectRoot),
     projectRoot,
     extensionId: EXTENSION_ID,
     entry: {
@@ -290,5 +292,78 @@ test('a refusal lists the context sources sorted, relative and capped at twenty'
   assert.match(
     !result.ok ? result.message : '',
     /The page context lists 25 project sources\.$/,
+  )
+})
+
+// protects=the file behind a name webpack or Parcel counts from the folder it ran in is found below the project, also with a hash, and a generated module of the bundler is no file; fails_when=such builds list no source, or a bundler's own module becomes a stop's file; no_claim=a bundler writing these names (real-bundler tests)
+test('names a bundler counts from its own folder resolve below the project folder', async (context) => {
+  // Arrange
+  const { projectRoot, mapped } = await pageSources(context, {
+    'build/options.html': OPTIONS_HTML,
+    'build/chunks/options.js': '//# sourceMappingURL=options.js.map\n',
+    'build/chunks/options.js.map': mapText([
+      'webpack://app/./src/a.ts',
+      'webpack:///./src/b.ts?4c1d',
+      'webpack://app/webpack/bootstrap',
+    ]),
+  })
+  const { projectRoot: plainRoot, mapped: plain } = await pageSources(context, {
+    'build/options.html': OPTIONS_HTML,
+    'build/chunks/options.js': '//# sourceMappingURL=options.js.map\n',
+    'build/chunks/options.js.map': mapText(['src/a.ts']),
+  })
+  // Act
+  const result = await resolveMappedStop({ stopPath: 'src/a.ts', mapped })
+  const plainResult = await resolveMappedStop({
+    stopPath: 'src/a.ts',
+    mapped: plain,
+  })
+  // Assert
+  assert.deepEqual([...mapped.sources.keys()].sort(), [
+    join(projectRoot, 'src/a.ts'),
+    join(projectRoot, 'src/b.ts'),
+  ])
+  assert.equal(result.ok && result.mapSource, 'webpack://app/./src/a.ts')
+  assert.deepEqual([...plain.sources.keys()], [join(plainRoot, 'src/a.ts')])
+  assert.equal(plainResult.ok && plainResult.mapSource, 'src/a.ts')
+})
+
+// protects=a stop in a package beside the project, as a workspace has it, is found, while installed packages stay out; fails_when=only files below the project are listed, or a dependency's file is; no_claim=a workspace tool's links
+test('a source elsewhere in the repository is listed and one in node_modules is not', async (context) => {
+  // Arrange
+  const { mapped } = await pageSources(context, {
+    'shared/src/api.ts': ANSWER_SOURCE,
+    'project/node_modules/kit/index.ts': ANSWER_SOURCE,
+    'build/options.html': OPTIONS_HTML,
+    'build/chunks/options.js': '//# sourceMappingURL=options.js.map\n',
+    'build/chunks/options.js.map': mapText([
+      '../../shared/src/api.ts',
+      '../../project/node_modules/kit/index.ts',
+    ]),
+  })
+  // Act
+  const shared = await resolveMappedStop({
+    stopPath: '../shared/src/api.ts',
+    mapped,
+  })
+  // Assert
+  assert.equal(shared.ok, true)
+  assert.equal(mapped.sources.size, 1)
+})
+
+// protects=a build without any map says how to switch maps on; fails_when=the refusal reads as a file the page does not load; no_claim=the switch of every bundler
+test('a context whose files name no source map is refused with how to switch maps on', async (context) => {
+  // Arrange
+  const { mapped } = await pageSources(context, {
+    'build/options.html': OPTIONS_HTML,
+    'build/chunks/options.js': 'export const bundled = 1\n',
+  })
+  // Act
+  const result = await resolveMappedStop({ stopPath: 'src/a.ts', mapped })
+  // Assert
+  assert.equal(!result.ok && result.cause, 'no-map')
+  assert.match(
+    !result.ok ? result.message : '',
+    /chunks\/options\.js names no source map.*--sourcemap/s,
   )
 })

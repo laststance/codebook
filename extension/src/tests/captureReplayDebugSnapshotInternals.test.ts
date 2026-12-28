@@ -81,7 +81,7 @@ const OBJECT_PROTOTYPE_MEMBERS: ScriptedVariable[] = [
 ]
 
 /**
- * The variables of a sign-in stop shaped like P08's (Cycle 0089 C89-1): a Local scope with the parsed form and the mutation observer `this`, whose members are callbacks and whose objects carry prototype chains.
+ * The variables of a stop in a sign-in form's mutation: a Local scope with the parsed form and the mutation observer `this`, whose members are callbacks and whose objects carry prototype chains.
  * Keys are DAP variables references; a reference without an entry answers no variables.
  */
 const SIGN_IN_STOP_VARIABLES: Record<number, ScriptedVariable[]> = {
@@ -175,7 +175,7 @@ const SIGN_IN_STOP_VARIABLES: Record<number, ScriptedVariable[]> = {
     },
     {
       name: '[[Prototype]]',
-      value: 'Subscribable',
+      value: 'Listenable',
       type: 'Object',
       variablesReference: 24,
     },

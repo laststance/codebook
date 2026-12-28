@@ -995,7 +995,7 @@ test('an update from a skill with three references adds those about figures on r
       paths.storageRoot,
       paths.homeRoot,
     )
-    // Behind the three of that version stand those about figures.
+    // Behind the three of that version stand the later ones.
     const added: readonly string[] = SKILL_REFERENCES.slice(3)
     const receiptPath = join(paths.cursorStorageDir, 'receipt.json')
     const ownedPath = join(paths.cursorStorageDir, REFERENCES_RECEIPT_FILENAME)
@@ -1043,7 +1043,7 @@ test('an update from a skill with three references adds those about figures on r
 
     // Assert
     assert.equal(updated.status, 'updated', update.name)
-    assert.equal(added[0], 'references/explainer-patterns.md')
+    assert.ok(added.includes('references/explainer-patterns.md'))
     assert.deepEqual(
       references,
       added.map((path) => `# ${path}\n`),

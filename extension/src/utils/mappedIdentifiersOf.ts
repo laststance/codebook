@@ -1,5 +1,4 @@
 import { MAPPED_IDENTIFIER_SCAN_CHARS } from '../constants'
-import { DEFAULT_SOURCE_MAP_LIMITS } from '../sourceMapLimits'
 
 import {
   walkSourceMapSegments,
@@ -116,11 +115,7 @@ export function mappedIdentifiersOf(
       })
   }
   try {
-    const isWholeMapRead = walkSourceMapSegments(
-      map.mappings,
-      note,
-      DEFAULT_SOURCE_MAP_LIMITS,
-    )
+    const isWholeMapRead = walkSourceMapSegments(map.mappings, note)
     return isWholeMapRead ? found : undefined
   } catch {
     return undefined

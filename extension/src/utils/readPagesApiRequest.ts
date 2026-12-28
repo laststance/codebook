@@ -23,9 +23,9 @@ type PagesApiRequest = { method: string; url: string }
  *   [{ name: 'req', value: { type: 'object', className: 'IncomingMessage', objectId: '7' }, configurable: true, enumerable: true }],
  *   async () => [
  *     { name: 'method', value: { type: 'string', value: 'GET' }, configurable: true, enumerable: true },
- *     { name: 'url', value: { type: 'string', value: '/api/data?clear=1' }, configurable: true, enumerable: true },
+ *     { name: 'url', value: { type: 'string', value: '/api/items?page=2' }, configurable: true, enumerable: true },
  *   ],
- * ) // => { method: 'GET', url: '/api/data?clear=1' }
+ * ) // => { method: 'GET', url: '/api/items?page=2' }
  */
 export async function readPagesApiRequest(
   localProperties: readonly Protocol.Runtime.PropertyDescriptor[],

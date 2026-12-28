@@ -4,12 +4,10 @@ import { readFile } from 'node:fs/promises'
 import { BUN_SCRIPT_BOOTSTRAP } from './bunScriptBootstrapPath'
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
-  BUN_SCOPES_NOT_SAVED_LIMITATION,
-  NODE_SCRIPT_RUN_TIMEOUT_MS,
+  PROGRAM_RUNNING_TIMEOUT_MS,
   NODE_SCRIPT_RUN_WORDS,
   NODE_SERVER_EXIT_SETTLE_MS,
   NODE_SERVER_STOP_DEADLINE_MS,
-  REPLAY_SCOPE_NOT_CAPTURED_TEXT,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
 } from './constants'
@@ -42,7 +40,6 @@ import type {
   OutputTerminalEditor,
   PrepareOutputTerminalPlace,
 } from './nodeTestOutputTerminal'
-import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { NodeServerCapture } from './runtime'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
 import { sha256 } from './runtimeSupport/utils/sha256'
@@ -59,25 +56,22 @@ import {
   describeNodeScriptRefusal,
 } from './utils/describeNodeScriptRefusal'
 import { serverExitedError } from './utils/describeNodeServerRunFailure'
-import {
-  createSnapshotTextMask,
-  type TextRule,
-} from './utils/formatMaskedBoundedText'
 import { formatCliArgsForModal } from './utils/formatRustBinArgsForModal'
-import { hideTrailingRootPrefix } from './utils/hideTrailingRootPrefix'
 import type { NodeServerExit } from './utils/launchNodeServer'
 import { libraryFactsView } from './utils/libraryFactsView'
 import type { RepositoryPackageCopy } from './utils/listRepositoryPackageCopies'
 import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
+import { maskReplaySnapshotText } from './utils/maskReplaySnapshotText'
 import { maskRunSecrets } from './utils/maskRunSecrets'
 import {
   createCliArgKnownValueMask,
   type CliArgKnownValueMask,
 } from './utils/maskRustBinArgValues'
-import { maskSavedDebugSnapshot } from './utils/maskSavedDebugSnapshot'
+import { maskStopCaptureText } from './utils/maskStopCaptureText'
 import { nodeOptionWords } from './utils/nodeOptionWords'
 import { createNodeRunHistoryHooks } from './utils/nodeRunHistoryHooks'
 import { ProcessOutputTerminalSlot } from './utils/openRunOutputTerminal'
+import { projectBuildAllowanceMs } from './utils/projectBuildAllowanceMs'
 import type { LibraryObservation } from './utils/readLibraryObservation'
 import { repositoryPosixPath } from './utils/repositoryPosixPath'
 import type {
@@ -112,8 +106,8 @@ export type NodeScriptRunQuestion = {
     package: string
     /** The declared `library.packageRoot`. */
     packageRoot: string
-    /** The repository's package manager name, as the dialog says `<pm> run build`. */
-    packageManager: string
+    /** The command that builds the library and its folder ({@link libraryBuildCommand}); absent for a library that is packed as it is. */
+    buildCommand?: string
   }
 }
 
@@ -143,10 +137,10 @@ export type NodeScriptRunDependencies = NodeProcessRunDependencies & {
    * @throws `LIBRARY_BUILD_UNSUPPORTED` or `LIBRARY_BUILD_FAILED`; {@link LibraryPackageCancelled} when the stop ended the build and the sources are verified unchanged.
    */
   prepareLibrary?(request: NodeScriptLibraryRequest): Promise<LibraryPackage>
-  /** A run with `library` only: the library's package name and the repository's package manager name, read best-effort for the dialog and the status line; `undefined` when either cannot be read. */
+  /** A run with `library` only: the library's package name and the command that builds it, read best-effort for the dialog and the status line; `undefined` when they cannot be read. */
   describeLibrary?(
     declaredPackageRoot: string,
-  ): Promise<{ package: string; packageManager: string } | undefined>
+  ): Promise<{ package: string; buildCommand?: string } | undefined>
   /** A run without `library` only: the installed copies of the opened repository's own packages that the Example depends on, compared with the repository's `origin` remote; empty when it has none. */
   listPackageCopies?(
     examplePackageRoot: string,
@@ -258,108 +252,6 @@ function hideRootsDeep(
       hideRootsDeep(entry, hideRoots),
     ]),
   )
-}
-
-/**
- * Masks sensitive CLI argument values in one debugger frame while preserving verified `source.name` and SHA-256-sealed `source.text` so 1-char arguments never desync recorded source identities.
- *
- * @param frame - Captured replay stack frame.
- * @param maskBoundedText - Bounded snapshot-field masker ({@link createSnapshotTextMask}).
- * @returns Frame copy with runtime strings masked, bounded, and source identity intact.
- */
-function maskSnapshotFrame(
-  frame: ReplayDebugSnapshot['frames'][number],
-  maskBoundedText: (text: string) => string,
-): ReplayDebugSnapshot['frames'][number] {
-  return {
-    ...frame,
-    name: maskBoundedText(frame.name),
-    ...(frame.sourceUnavailable === undefined
-      ? {}
-      : { sourceUnavailable: maskBoundedText(frame.sourceUnavailable) }),
-    ...(frame.recordedLocation
-      ? {
-          recordedLocation: {
-            name: maskBoundedText(frame.recordedLocation.name),
-            ...(frame.recordedLocation.path === undefined
-              ? {}
-              : { path: maskBoundedText(frame.recordedLocation.path) }),
-          },
-        }
-      : {}),
-    ...(frame.unavailable === undefined
-      ? {}
-      : { unavailable: maskBoundedText(frame.unavailable) }),
-    scopes: frame.scopes.map((scope) => ({
-      ...scope,
-      name: maskBoundedText(scope.name),
-      ...(scope.unavailable === undefined
-        ? {}
-        : {
-            // Preserve Codebook's static policy sentinel verbatim so CLI args never break `isPresentableServerStop`.
-            unavailable:
-              scope.unavailable === REPLAY_SCOPE_NOT_CAPTURED_TEXT
-                ? scope.unavailable
-                : maskBoundedText(scope.unavailable),
-          }),
-    })),
-  }
-}
-
-/**
- * Classifies secret variable names, sibling records, and `process.env` aliases via {@link maskSavedDebugSnapshot} BEFORE masking sensitive CLI argument values across every frame, scope, nested variable, and limitation of a {@link ReplayDebugSnapshot}, preserving verified source text and paths and bounding every masked text field last ({@link createSnapshotTextMask}).
- * Triggered on every captured debugger stop in {@link OwnedNodeScriptRun} before handing the snapshot to `view()` or the durable history sink.
- *
- * @param snapshot - Captured debugger snapshot.
- * @param maskText - Root-hiding and CLI-argument masker.
- * @param roots - Frozen private roots for hiding root fragments left at a truncation boundary.
- * @returns Classified, masked, and length-bounded snapshot copy.
- * @example
- * ```ts
- * // Masks runtime variable values (`"secret-1"`) while keeping SHA-256-verified `frame.source` intact:
- * maskReplaySnapshotText(snapshot, (t) => t.replace('secret-1', '[masked]'), roots)
- * // => { ...snapshot, frames: [{ ...frame, source: frame.source }], variables: [{ name: 'arg', value: '[masked]' }] }
- * ```
- */
-function maskReplaySnapshotText(
-  snapshot: ReplayDebugSnapshot,
-  maskText: (text: string) => string,
-  roots: CauseRoots,
-): ReplayDebugSnapshot {
-  const rule: TextRule = (text) => maskText(hideTrailingRootPrefix(text, roots))
-  // The variables are judged by their raw names BEFORE the rule can rewrite identifiers such as `AWS_ACCOUNT_ID` or `accessToken`.
-  const redactedSnapshot = maskSavedDebugSnapshot(snapshot, rule)
-  const maskBoundedText = createSnapshotTextMask(rule)
-  return {
-    ...redactedSnapshot,
-    frames: redactedSnapshot.frames.map((frame) =>
-      maskSnapshotFrame(frame, maskBoundedText),
-    ),
-    limitations: redactedSnapshot.limitations.map((limitation) =>
-      limitation === BUN_SCOPES_NOT_SAVED_LIMITATION
-        ? limitation
-        : maskBoundedText(limitation),
-    ),
-  }
-}
-
-/** Masks sensitive CLI argument values across one debugger stop capture before forwarding to `events.jsonl`, keeping declared `unavailable` inspection paths unmasked. */
-function maskStopCaptureText(
-  read: NodeServerStopCapture,
-  maskText: (text: string) => string,
-  roots: CauseRoots,
-): NodeServerStopCapture {
-  return {
-    ...read,
-    facts: read.facts.map((fact) => ({
-      ...fact,
-      display: maskText(fact.display),
-    })),
-    ...(read.frameName === undefined
-      ? {}
-      : { frameName: maskText(read.frameName) }),
-    snapshot: maskReplaySnapshotText(read.snapshot, maskText, roots),
-  }
 }
 
 /** Masks sensitive CLI argument values across one live `view().captures` entry while preserving verified `path`, `sourceHash`, and declared `unavailable` inspection metadata. */
@@ -533,8 +425,8 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
   private cancelSettle?: () => void
   private cancelExitDeadline?: () => void
   // ---- the library route (a run with `library` only)
-  /** The library's name and the package manager's name, read for the dialog and the status line. */
-  private libraryPlan?: { package: string; packageManager: string }
+  /** The library's name and the command that builds it, read for the dialog and the status line. */
+  private libraryPlan?: { package: string; buildCommand?: string }
   /** The Example's package folder as a real path, once the source checks resolved it. */
   private examplePackageRoot?: string
   /** True while the library is built and packed. */
@@ -588,7 +480,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     this.textMask = this.buildStructuredTextMask()
     const { clock } = input.dependencies
     this.runningTime = new RunningTimeLimit(
-      NODE_SCRIPT_RUN_TIMEOUT_MS,
+      PROGRAM_RUNNING_TIMEOUT_MS,
       clock,
       () => this.endWithLimit('running-time'),
     )
@@ -955,7 +847,11 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     // The service's absolute deadline can only shorten the run's own limit.
     this.cancelRunDeadline = this.dependencies.clock.set(
       () => this.endWithLimit('run-deadline'),
-      Math.min(REPOSITORY_RUN_TIMEOUT_MS, limits.runTimeoutMs ?? Infinity),
+      Math.min(
+        REPOSITORY_RUN_TIMEOUT_MS +
+          projectBuildAllowanceMs(this.input.configuration),
+        limits.runTimeoutMs ?? Infinity,
+      ),
     )
     try {
       await this.checkSource()
@@ -1002,7 +898,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
           this.startRunningTimeOnce()
         },
         onGatePaused: () => {
-          // Once paused at the entry gate, suspend the 60 s running-time clock and treat any exit before `beforeRelease()` as a preparation failure.
+          // Once paused at the entry gate, suspend the running-time clock and treat any exit before `beforeRelease()` as a preparation failure.
           this.naturalExitEligible = false
           if (!this.gateClockHeld) {
             this.gateClockHeld = true
@@ -1478,8 +1374,10 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
                   library: {
                     package: this.libraryPlan?.package ?? declared.packageRoot,
                     packageRoot: declared.packageRoot,
-                    packageManager:
-                      this.libraryPlan?.packageManager ?? 'the package manager',
+                    // What cannot be read here is refused before the build, so the question says no more than it knows.
+                    buildCommand: this.libraryPlan
+                      ? this.libraryPlan.buildCommand
+                      : 'its package manager',
                   },
                 }
               : {}),

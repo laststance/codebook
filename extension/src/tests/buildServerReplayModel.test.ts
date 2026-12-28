@@ -27,7 +27,7 @@ before(async () => {
 const COMPLETE = {
   saved: true,
   captureComplete: true,
-  learningCoverage: 'complete',
+  learningCoverage: 'saved',
 } as const
 
 /** Reads a history written by the fixture writer back through the store and builds its replay model. */

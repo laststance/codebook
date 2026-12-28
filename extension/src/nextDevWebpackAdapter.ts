@@ -2,8 +2,9 @@ import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
-  BASELINE_TIER_OFF_IMPORT_URL,
   NEXT_BROWSER_SOURCE_MAP_LOCATIONS,
+  NEXT_DEBUG_IMPORT_URL,
+  NEXT_MODULE_SOURCE_PATTERN,
   REVERSE_PROXY_PORT_SOURCE,
 } from './constants'
 import type {
@@ -20,8 +21,12 @@ import { nextServedChunkFetcher } from './utils/nextServedChunkFetcher'
 import { readDeclaredDevelopmentPort } from './utils/readDeclaredDevelopmentPort'
 import { readDevelopmentBundle } from './utils/readDevelopmentBundle'
 import { readPagesDevelopmentBundle } from './utils/readPagesDevelopmentBundle'
+import { readNextInstallation } from './utils/readRepositoryAdapterReadiness'
 import { redactNextEntryPath } from './utils/redactNextEntryPath'
-import { assertNextPackageUnchanged } from './utils/resolveNextPackage'
+import {
+  assertNextPackageUnchanged,
+  rootNextPackage,
+} from './utils/resolveNextPackage'
 import { sealAppLibraryStop } from './utils/sealAppLibraryStop'
 import { sealLibraryStop } from './utils/sealLibraryStop'
 import { sealPagesServerStop } from './utils/sealPagesServerStop'
@@ -118,7 +123,7 @@ function readNextOrdinaryStopBundle(
 }
 
 /**
- * The Next webpack development server behind {@link DevelopmentServerAdapter}: workspace check, port reading, launch, `.next/dev` bundle sealing and webpack source-map paths; a browser stop of a Pages run is sealed from the page's entry chunks ({@link readNextPagesStopBundle}) and a server stop of a Pages run from the page's server build ({@link sealPagesServerStop}).
+ * The Next webpack development server behind {@link DevelopmentServerAdapter}: workspace check, port reading, launch, sealing from the development build and webpack source-map paths; a browser stop of a Pages run is sealed from the page's entry chunks ({@link readNextPagesStopBundle}) and a server stop of a Pages run from the page's server build ({@link sealPagesServerStop}).
  * Selected by `developmentServerAdapterOf` for `adapter: "next-dev-webpack"`.
  */
 export const NEXT_DEV_WEBPACK_ADAPTER: DevelopmentServerAdapter = {
@@ -130,6 +135,7 @@ export const NEXT_DEV_WEBPACK_ADAPTER: DevelopmentServerAdapter = {
         signal,
         undefined,
         nextPackage?.nextFolder,
+        nextPackage?.buildFolder,
       )
     } catch (error) {
       // A Vite app without Next is told which adapter to use instead of "install Next".
@@ -138,9 +144,15 @@ export const NEXT_DEV_WEBPACK_ADAPTER: DevelopmentServerAdapter = {
     }
   },
   async start(request) {
-    // The launch re-checks the package root and the executable by real path: the folder may have changed since the preflight (E5).
-    if (request.nextPackage && !request.nextPackage.isRoot)
-      await assertNextPackageUnchanged(request.nextPackage)
+    // A saved session's server has no resolved package; its Next is the workspace's own.
+    const nextPackage =
+      request.nextPackage ?? rootNextPackage(request.workspace)
+    // The launch re-checks the package root and the executable by real path: the folder may have changed since the preflight.
+    if (!nextPackage.isRoot) await assertNextPackageUnchanged(nextPackage)
+    const { version } = await readNextInstallation(
+      request.workspace,
+      nextPackage.nextFolder,
+    )
     // A `reverseProxy` run starts the server on the declared upstream port; every other run reads the project's own port.
     const declaredPort = request.reverseProxy
       ? {
@@ -159,12 +171,11 @@ export const NEXT_DEV_WEBPACK_ADAPTER: DevelopmentServerAdapter = {
       declaredPort.port,
       undefined,
       request.outputMask,
-      request.nextPackage?.nextExecutable,
+      nextPackage.nextExecutable,
       {
-        // A server a debugger attaches to runs with V8's baseline compiler off, so a stop inside a callback pauses (Issue 423); a server nobody debugs starts as before.
-        baselineTierOffImport: request.inspectServer
-          ? BASELINE_TIER_OFF_IMPORT_URL
-          : undefined,
+        // A server a debugger attaches to opens its inspector and runs with V8's baseline compiler off, so a stop inside a callback pauses; a server nobody debugs starts as the learner's own does.
+        debugImport: request.inspectServer ? NEXT_DEBUG_IMPORT_URL : undefined,
+        nextVersion: version,
         ...(request.nextLibrary
           ? { preloadPath: request.nextLibrary.preloadPath }
           : {}),
@@ -178,16 +189,19 @@ export const NEXT_DEV_WEBPACK_ADAPTER: DevelopmentServerAdapter = {
   },
   // Next has no dependency optimizer that reloads the page by itself.
   waitForServerSettled: async () => undefined,
-  async readOwnedLock(workspace) {
-    // The lock's identity is read with exact numbers: a file id can be larger than a number holds exactly.
-    const developmentLock = await lstat(join(workspace, '.next/dev/lock'), {
-      bigint: true,
-    }).catch((error) => {
-      if (error.code === 'ENOENT') return undefined
-      throw error
-    })
+  async readOwnedLock(workspace, nextPackage) {
+    const buildFolder =
+      nextPackage?.buildFolder ?? rootNextPackage(workspace).buildFolder
+    // The lock's identity is read with exact numbers: a file id can be larger than a number holds exactly. An earlier Next writes none.
+    const path = join(workspace, buildFolder, 'lock')
+    const developmentLock = await lstat(path, { bigint: true }).catch(
+      (error) => {
+        if (error.code === 'ENOENT') return undefined
+        throw error
+      },
+    )
     if (developmentLock?.isFile() && !developmentLock.isSymbolicLink())
-      return { dev: developmentLock.dev, ino: developmentLock.ino }
+      return { path, dev: developmentLock.dev, ino: developmentLock.ino }
     return undefined
   },
   readBundle: (request) =>
@@ -197,7 +211,7 @@ export const NEXT_DEV_WEBPACK_ADAPTER: DevelopmentServerAdapter = {
     sourceMaps: true,
     // Exact keys only: one per library stop file of an App Router app, beside the app's own wildcard.
     sourceMapPathOverrides: {
-      'webpack://_N_E/./*': `${workspace}/*`,
+      [NEXT_MODULE_SOURCE_PATTERN]: `${workspace}/*`,
       ...libraryOverrides,
     },
     // React's copies of Server Components stay unmapped in the page: their maps come from the server a server stop holds (F2).

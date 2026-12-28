@@ -238,7 +238,7 @@ function failureCauseOf(
  * - `undefined` when the name was given to another variable and nothing proves which one is meant
  * - the declared path otherwise
  * @example await pathInScopeOf(evaluate, 'frame-1', 'title.length', { kind: 'renamed', compiledPath: 'title2.length' }) // => 'title2.length'
- * @example await pathInScopeOf(evaluate, 'frame-1', 'useSelector.name', { name: 'useSelector', compiledPath: 'react_redux__WEBPACK_IMPORTED_MODULE_4__.useSelector.name' }) // => 'react_redux__WEBPACK_IMPORTED_MODULE_4__.useSelector.name'
+ * @example await pathInScopeOf(evaluate, 'frame-1', 'format.name', { name: 'format', compiledPath: 'date_fns__WEBPACK_IMPORTED_MODULE_4__.format.name' }) // => 'date_fns__WEBPACK_IMPORTED_MODULE_4__.format.name'
  */
 async function pathInScopeOf(
   evaluate: EvaluateOnCallFrame,
@@ -357,7 +357,7 @@ function isUndeclaredFirstName(
  * - the plain sentence followed by the hint when there is a hint
  * - the plain sentence followed by one space and {@link CALLBACK_SCOPE_HELP} when the paused frame does not define the inspection's first name
  * - otherwise the plain sentence
- * @example requiredInspectionReason({ mode: 'value', path: 'todos.length' }, ['value:todos.length'], '', []) // => 'Required inspection value:todos.length could not be read: reading it runs code of the app …'
+ * @example requiredInspectionReason({ mode: 'value', path: 'items.length' }, ['value:items.length'], '', []) // => 'Required inspection value:items.length could not be read: reading it runs code of the app …'
  * @example requiredInspectionReason({ mode: 'value', path: 'revenue.length' }, [], '', ['value:revenue.length']) // => 'Required inspection value:revenue.length could not be read at this stop. A stop inside a callback …'
  * @example requiredInspectionReason({ mode: 'value', path: 'user.email' }, [], '', []) // => 'Required inspection value:user.email could not be read at this stop.'
  */

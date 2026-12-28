@@ -27,20 +27,20 @@ import { fakeLldbEditor, type FakeDapScript } from './utils/fakeLldbDap'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 /** The file both declared stops lie in (paths are canonical as given: the debugger's canonicalizer is the identity here unless a test names its own). */
-const STOP_FILE = '/repo/crates/types/src/levenshtein.rs'
+const STOP_FILE = '/repo/crates/types/src/near_misses.rs'
 
 /** The same file under another spelling, as a symlinked workspace folder names it. */
-const STOP_FILE_OTHER_SPELLING = '/alias/crates/types/src/levenshtein.rs'
+const STOP_FILE_OTHER_SPELLING = '/alias/crates/types/src/near_misses.rs'
 
 /** A file of the same name in another crate, where LLDB can bind a `file:line` request. */
-const SAME_NAMED_FILE_ELSEWHERE = '/repo/crates/other/src/levenshtein.rs'
+const SAME_NAMED_FILE_ELSEWHERE = '/repo/crates/other/src/near_misses.rs'
 
 /** Two declared stops: line 18 reading `typo`, line 5 reading `candidate`. */
 const STOPS: CheckedRustStop[] = [
   {
     index: 0,
-    declaredPath: 'crates/types/src/levenshtein.rs',
-    citedPath: 'crates/types/src/levenshtein.rs',
+    declaredPath: 'crates/types/src/near_misses.rs',
+    citedPath: 'crates/types/src/near_misses.rs',
     realPath: STOP_FILE,
     hash: 'a'.repeat(64),
     line: 18,
@@ -49,8 +49,8 @@ const STOPS: CheckedRustStop[] = [
   },
   {
     index: 1,
-    declaredPath: 'crates/types/src/levenshtein.rs',
-    citedPath: 'crates/types/src/levenshtein.rs',
+    declaredPath: 'crates/types/src/near_misses.rs',
+    citedPath: 'crates/types/src/near_misses.rs',
     realPath: STOP_FILE,
     hash: 'a'.repeat(64),
     line: 5,
@@ -152,8 +152,8 @@ async function launchHarness(
     environment: { PATH: '/usr/bin:/bin' },
     adapterEnvironment: { PATH: '/usr/bin:/bin' },
     lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
-    executable: '/repo/target/debug/deps/fallow_types-1a2b3c',
-    testName: 'levenshtein::tests::closest_match_finds_typo',
+    executable: '/repo/target/debug/deps/pantry_types-1a2b3c',
+    testName: 'near_misses::tests::nearest_label_finds_typo',
     stops: STOPS,
     initCommands: [],
     citedSources: [],
@@ -226,7 +226,7 @@ async function hitStop(harness: Harness, stop: CheckedRustStop): Promise<void> {
       path: STOP_FILE,
       line: stop.line,
       column: 9,
-      name: 'fallow_types::levenshtein::tests::closest_match_finds_typo',
+      name: 'pantry_types::near_misses::tests::nearest_label_finds_typo',
     },
     'breakpoint',
     [dap.breakpointId(STOP_FILE, stop.line)],
@@ -242,7 +242,7 @@ async function hitStop(harness: Harness, stop: CheckedRustStop): Promise<void> {
 async function hitLearnerBreakpoint(harness: Harness): Promise<void> {
   const before = harness.heard.learner.length
   dapOf(harness).stop(
-    { path: STOP_FILE, line: 3, column: 5, name: 'closest_match' },
+    { path: STOP_FILE, line: 3, column: 5, name: 'nearest_label' },
     'breakpoint',
     [999],
   )
@@ -276,8 +276,8 @@ const BOTH_STOPS_UNBOUND = {
   reason: 'breakpoint-unbound',
   sideEffects: 'none',
   stops: [
-    { index: 0, path: 'crates/types/src/levenshtein.rs', line: 18 },
-    { index: 1, path: 'crates/types/src/levenshtein.rs', line: 5 },
+    { index: 0, path: 'crates/types/src/near_misses.rs', line: 18 },
+    { index: 1, path: 'crates/types/src/near_misses.rs', line: 5 },
   ],
 }
 
@@ -285,7 +285,7 @@ const BOTH_STOPS_UNBOUND = {
 const STOP_ZERO_UNBOUND = {
   reason: 'breakpoint-unbound',
   sideEffects: 'none',
-  stops: [{ index: 0, path: 'crates/types/src/levenshtein.rs', line: 18 }],
+  stops: [{ index: 0, path: 'crates/types/src/near_misses.rs', line: 18 }],
 }
 
 // protects=a continue Codebook asks for after the learner resumed the declared stop in Run and Debug is refused as STALE_PAUSE and reaches lldb-dap never, also when lldb-dap acknowledged the learner's continue without a `continued` event, which DAP allows; the adapter sees the learner's request itself (review pass 2, the continue sent on a view of the pause that lags the debugger: codex-structured-p2 P1-4, outside voice 3, red team 5); fails_when=the pause Codebook may resume is taken from lldb-dap's events only, so the learner's request leaves it current and Codebook resumes a running test or a newer pause; no_claim=whether the real lldb-dap sends `continued` for a `continue` request

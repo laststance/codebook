@@ -51,12 +51,11 @@ test('Generate LLM Wiki in VS Code confirms the folder and the chat hand-over, t
         `It is written to ${project.outputDirectory}.\n\nCopilot Chat receives the generate request for this project in a new chat;`,
       ),
       detailAsksForApprovals: project.confirmationDetails[0]?.includes(
-        'The chat asks you to approve its commands and may ask you to Continue, so keep the Chat view open; it uses your chat plan. Codebook watches for up to 55 minutes.',
+        'The chat asks you to approve its commands and may ask you to Continue, so keep the Chat view open; it uses your chat plan. Codebook watches until nothing is written for 20 minutes.',
       ),
       requestStart: project.chatRequests[0]?.query.slice(0, 200),
-      requestNamesTheBound: project.chatRequests[0]?.query.includes(
-        'once you publish within 55 minutes',
-      ),
+      requestNamesTheBound:
+        project.chatRequests[0]?.query.includes('for 20 minutes'),
       markerRunKind: marker.runKind,
       outputFolderMade: await exists(project.outputDirectory),
     },
@@ -441,7 +440,7 @@ test('pressing Generate anyway on the refusal beside a stopped generation watch 
 })
 
 // Value: protects=AC 1 and 14 for Cursor, and Eng decision 73: the first Generate in Cursor without the managed skill; fails_when=the agent runs before the managed skill is readied, an installed skill is redeployed, the agent gets the update's bound or the update's words, or the progress notification names an update; no_claim=the real skill deployment (cursorSkillDeployment tests); seam=the stubbed skill steps and agent
-test('Generate LLM Wiki in Cursor readies the missing managed skill, then runs cursor-agent with the generate request and the 55 minute bound, and ends as generated once it published', async (context) => {
+test('Generate LLM Wiki in Cursor readies the missing managed skill, then runs cursor-agent with the generate request and the 20 minute limit, and ends as generated once it published', async (context) => {
   // Arrange: no managed skill is installed, so its check fails and the deployment installs it.
   const agentCalls: Array<{
     prompt: string
@@ -489,7 +488,7 @@ test('Generate LLM Wiki in Cursor readies the missing managed skill, then runs c
     {
       skillCalls: ['verify', 'deploy'],
       progressTitles: ['Generating the LLM Wiki in cursor-agent…'],
-      agentBound: 3_300_000,
+      agentBound: 1_200_000,
       agentRunKind: 'generate',
       requestIsGenerate: true,
       requestAsksForNoReport: false,
@@ -1080,9 +1079,9 @@ test('closing a Cursor window while the managed skill is deployed for a generati
   )
 })
 
-// Value: protects=AC 4 and O9 for VS Code (/ship review pass 3, Cycle 0055 pt1): a generation whose chat still works when Codebook's 55 minutes pass; fails_when=the watch uses the update's 15 minutes, the end is not timed out, the notice calls it an update or offers a start that would be refused, the record misses the end, or the marker is removed instead of kept as a generation's reservation for the chat that may still publish; no_claim=the chat's later publish (the update's tests); seam=the watch's clock
-test('a VS Code generation whose chat has not published when its 55 minutes pass ends as timed out, says the chat may still publish, records the end and keeps a generation reservation', async (context) => {
-  // Arrange: the watch's clock is the test's, so its 55 minutes pass at once.
+// Value: protects=a generation whose chat still works when Codebook's 20 silent minutes pass; fails_when=the end is not timed out, the notice calls it an update or offers a start that would be refused, the record misses the end, or the marker is removed instead of kept as a generation's reservation for the chat that may still publish; no_claim=the chat's later publish (the update's tests); seam=the watch's clock
+test('a VS Code generation whose chat has not published and wrote nothing for 20 minutes ends as timed out, says the chat may still publish, records the end and keeps a generation reservation', async (context) => {
+  // Arrange: the watch's clock is the test's, so its 20 minutes pass at once.
   let nowMs = 0
   const project = await openProjectWithoutWiki({
     watchClock: {
@@ -1120,7 +1119,7 @@ test('a VS Code generation whose chat has not published when its 55 minutes pass
     },
     {
       errors: [
-        'Codebook stopped waiting for the LLM Wiki generation after 55 minutes. The chat may still publish; Codebook: Open LLM Wiki in Browser opens the Wiki once it does. To stop it, stop the request in the chat.',
+        'Codebook stopped waiting for the LLM Wiki generation, because nothing was written for 20 minutes. The chat may still publish; Codebook: Open LLM Wiki in Browser opens the Wiki once it does. To stop it, stop the request in the chat.',
       ],
       offered: [],
       end: 'timed-out',

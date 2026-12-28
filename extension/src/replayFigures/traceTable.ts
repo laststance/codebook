@@ -40,20 +40,18 @@ export const traceTableSchema = z.strictObject({
   kind: z.literal('trace-table'),
   columns: z
     .array(
-      z.strictObject({ label: plainText(TEXT_LIMITS.label), fact: factPath }),
+      z.strictObject({ label: plainText(TEXT_LIMITS.name), fact: factPath }),
     )
-    .min(1)
-    .max(8),
+    .min(1),
   rows: z
     .array(
       z.strictObject({
         stop: stopSequence,
-        label: plainText(TEXT_LIMITS.label).optional(),
-        gaps: z.array(factPath).max(8).optional(),
+        label: plainText(TEXT_LIMITS.name).optional(),
+        gaps: z.array(factPath).optional(),
       }),
     )
-    .min(2)
-    .max(32),
+    .min(2),
 })
 export type TraceTableRecord = z.infer<typeof traceTableSchema>
 /** A Trace Table with its recorded values. */

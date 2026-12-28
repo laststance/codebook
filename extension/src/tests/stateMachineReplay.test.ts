@@ -90,10 +90,10 @@ test('the event of the shown stop is lit and named, and between two stops none i
   assert.equal(between.now, 'Not recorded at this moment · after event 5')
 })
 
-// Value: protects=the learner from a machine that is none and from states nobody can tell apart; fails_when=no value, one value, nine values, a hidden value, a long one or the preview of an object is drawn as a state, or the refusal does not say what to write instead; why_new=Cycle 0209; seam=none
+// Value: protects=the learner from a machine that is none and from states nobody can tell apart; fails_when=no value, one value, 17 values, a hidden value, a long one or the preview of an object is drawn as a state, or the refusal does not say what to write instead; seam=none
 test('a variable with one value or too many, and a value that hides what it is, are refused as states', () => {
   // Arrange
-  const stops = Array.from({ length: 9 }, (_, index) =>
+  const stops = Array.from({ length: 17 }, (_, index) =>
     recordedStopEntry(index + 1, {
       values: {
         same: '"idle"',
@@ -130,8 +130,8 @@ test('a variable with one value or too many, and a value that hides what it is, 
     '1 place in the figures (explainers) must be corrected:\n- “connection” fact: “same” has one value at these stops, so no change of state is recorded. Cite a stop with another one, or say it in a sentence.',
   )
   assert.equal(
-    answerFor('count', 9),
-    '1 place in the figures (explainers) must be corrected:\n- “connection” fact: “count” has 9 different values at these stops; at most 8 states fit. Choose a variable with few values, or a Trace Table.',
+    answerFor('count', 17),
+    '1 place in the figures (explainers) must be corrected:\n- “connection” fact: “count” has 17 different values at these stops; at most 16 states fit. Choose a variable with few values, or a Trace Table.',
   )
   assert.equal(
     answerFor('nowhere', 2, { gap: true }),
@@ -370,56 +370,56 @@ test('the label of a long state never ends inside an emoji', () => {
   )
 })
 
-// Value: protects=the learner whose form keeps a whole sentence in its state, which starts empty: they see each state, can tell two that begin alike, and read the one they stand at whole; fails_when=the sentence is refused, two sentences become one state because their labels are cut alike, an empty text leaves a box without words, or the answer to the chat shows half of a typed secret; why_new=seen natively in Devin Desktop: `state.message` of an invoice form, 43 characters, was refused; seam=none
+// Value: protects=the learner whose form keeps a whole sentence in its state, which starts empty: they see each state, can tell two that begin alike, and read the one they stand at whole; fails_when=the sentence is refused, two sentences become one state because their labels are cut alike, an empty text leaves a box without words, or the answer to the chat shows half of a typed secret; why_new=seen natively in Devin Desktop: `state.message` of a booking form, 43 characters, was refused; seam=none
 test('a state can be a sentence: its box shows a label, its stop the whole, and two that begin alike stay two states', () => {
   // Arrange
   const amount =
-    "'Missing Fields. Failed to Create Invoice. Please enter an amount greater than $0.'"
-  const customer =
-    "'Missing Fields. Failed to Create Invoice. Please select a customer.'"
+    "'The form fails. Nothing was saved so far. Please enter a duration longer than 5m.'"
+  const attendee =
+    "'The form fails. Nothing was saved so far. Please select an attendee.'"
   const stops = [
     recordedStopEntry(2, { scopes: [['Local', { message: "''" }]] }),
     recordedStopEntry(4, { scopes: [['Local', { message: amount }]] }),
-    recordedStopEntry(6, { scopes: [['Local', { message: customer }]] }),
+    recordedStopEntry(6, { scopes: [['Local', { message: attendee }]] }),
     recordedStopEntry(8, { scopes: [['Local', { message: amount }]] }),
   ]
   const record = {
     ...CONNECTION,
     fact: 'message',
-    events: [2, 4, 6, 8].map((stop) => ({ stop, label: 'Create Invoice' })),
+    events: [2, 4, 6, 8].map((stop) => ({ stop, label: 'Create Booking' })),
   }
 
   // Act
   const { figure } = shownAt(record, stops, 4)
   const { shows } = drawnFigureOf(figureFrom(record, stops), (text) =>
-    text.replaceAll('greater than $0', '[masked]'),
+    text.replaceAll('longer than 5m', '[masked]'),
   )
 
   // Assert
   assert.ok(figure.kind === 'state-machine-replay')
   assert.deepEqual(figure.states, [
     { label: "''" },
-    { label: "'Missing Fie…Please enter an amount gre…", whole: amount },
-    { label: "'Missing Fie…Please select a customer.'", whole: customer },
+    { label: "'The form fa…Please enter a duration lo…", whole: amount },
+    { label: "'The form fa…Please select an attendee.'", whole: attendee },
   ])
   assert.deepEqual(
     figure.events.map(({ state, change }) => [state, change]),
     [
       [0, "is ''"],
-      [1, "'' → 'Missing Fie…Please enter an amount gre…"],
+      [1, "'' → 'The form fa…Please enter a duration lo…"],
       [
         2,
-        "'Missing Fie…Please enter an amount gre… → 'Missing Fie…Please select a customer.'",
+        "'The form fa…Please enter a duration lo… → 'The form fa…Please select an attendee.'",
       ],
       [
         1,
-        "'Missing Fie…Please select a customer.' → 'Missing Fie…Please enter an amount gre…",
+        "'The form fa…Please select an attendee.' → 'The form fa…Please enter a duration lo…",
       ],
     ],
   )
   assert.equal(
     shows[1],
-    "stop 4 (Create Invoice): message '' → 'Missing Fields. Failed to Create Invoice. Please enter an amount [masked].'",
+    "stop 4 (Create Booking): message '' → 'The form fails. Nothing was saved so far. Please enter a duration [masked].'",
   )
 })
 

@@ -21,18 +21,21 @@ export type ViteLibraryModules = Omit<
  * Requests on one launcher are serialized ({@link sendSerializedLauncherRequest}): this one is sent only after the previous request's answer arrived, so concurrent callers never take each other's answers.
  *
  * @param app - The started Vite launcher process (listening).
- * @param request - The entry module URLs of the served `index.html` and the library folder's real path.
+ * @param request - The entry module URLs of the served `index.html`, the library folder's real path and the real paths of the files that hold the stops.
  * @param timeoutMs - The longest the answer may take; the launcher bounds the walk itself at {@link VITE_LIBRARY_WALK_DEADLINE_MS}.
  * @param signal - Ends the wait when the run is cancelled.
  * @returns The library's served module URLs, whether an optimized dependency holds the library, and the bound that ended the walk early, if any.
  * @throws When the launcher exits, the answer times out, an answer has no known shape, or the run is cancelled.
  * @example
- * await requestViteLibraryModules(app, { entries: ['/src/main.tsx'], libraryFolder: '/repo/packages/query-core' }, 20_000, signal)
- * // => { modules: ['/@fs/repo/packages/query-core/build/modern/query.js'], optimizedLibrary: false }
+ * await requestViteLibraryModules(app, { entries: ['/src/main.tsx'], libraryFolder: '/repo/packages/core', stopFiles: ['/repo/packages/core/src/a.ts'] }, 20_000, signal)
+ * // => { modules: ['/@fs/repo/packages/core/src/a.ts'], optimizedLibrary: false }
  */
 export async function requestViteLibraryModules(
   app: Pick<DevelopmentApp, 'send' | 'nextMessage'>,
-  request: Pick<ViteLibraryModulesCommand, 'entries' | 'libraryFolder'>,
+  request: Pick<
+    ViteLibraryModulesCommand,
+    'entries' | 'libraryFolder' | 'stopFiles'
+  >,
   timeoutMs: number,
   signal: AbortSignal,
 ): Promise<ViteLibraryModules> {
@@ -43,6 +46,7 @@ export async function requestViteLibraryModules(
       requestId,
       entries: request.entries,
       libraryFolder: request.libraryFolder,
+      ...(request.stopFiles ? { stopFiles: request.stopFiles } : {}),
     }),
     (report, requestId) =>
       report.type === VITE_LAUNCHER_MESSAGES.libraryModulesResult &&

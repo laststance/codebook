@@ -58,10 +58,10 @@ function controlledBuild() {
     state,
     prepareSource: async (request: {
       signal: AbortSignal
-      onBuilding(wxtVersion: string | undefined): void
+      onBuilding(buildingWith: string): void
     }) => {
       state.signal = request.signal
-      request.onBuilding('0.21.4')
+      request.onBuilding('WXT 0.21.4')
       state.versionsTold.push('0.21.4')
       const source = await gate.promise
       return {
@@ -80,7 +80,7 @@ async function settle(): Promise<void> {
     await new Promise((resolve) => setImmediate(resolve))
 }
 
-// protects=a slow build never ends as a preparation failure: the 90 s setup bound is armed only after the build, the 10-minute run bound already covers the build; fails_when=the setup bound is armed before the build (a 95 s build would end the run) or never armed after it; no_claim=real 95 s (a manual clock fires the bounds)
+// protects=a slow build never ends as a preparation failure: the 90 s setup bound is armed only after the build, and the run bound has the time of the longest build on top; fails_when=the setup bound is armed before the build (a 95 s build would end the run) or never armed after it; no_claim=real 95 s (a manual clock fires the bounds)
 test('the 90 s setup bound starts after a 95 s build and not before it', async () => {
   // Arrange
   const timers = manualClock()
@@ -108,11 +108,11 @@ test('the 90 s setup bound starts after a 95 s build and not before it', async (
   launch.resolve()
   const failure = await preparing
   // Assert
-  assert.deepEqual(delaysWhileBuilding, [600_000])
+  assert.deepEqual(delaysWhileBuilding, [1_800_000])
   assert.equal(phaseAfterSetupFiredWhileBuilding, 'building')
   assert.deepEqual(
     delaysAfterBuild.sort((first, second) => first - second),
-    [90_000, 600_000],
+    [90_000, 1_800_000],
   )
   assert.ok(failure instanceof StudyError)
   assert.equal(

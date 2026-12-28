@@ -107,6 +107,32 @@ test('seals the served module unchanged and its map maps the declared line to th
   ])
 })
 
+test('seals a module whose map names the file by its absolute path, as Vite before 4.2 writes it', async (context) => {
+  // Arrange
+  const routes: Record<string, Route> = {}
+  const fixture = await startFixture(context, routes)
+  routes['/src/theme.ts'] = {
+    status: 200,
+    type: 'text/javascript',
+    body: servedModule({
+      ...GOOD_MAP,
+      sources: [join(fixture.root, 'src/theme.ts')],
+    }),
+  }
+  // Act
+  const { bundle } = await readViteServedModule(
+    fixture.root,
+    fixture.origin,
+    fixture.stop,
+    new AbortController().signal,
+    fixture.stop.path,
+  )
+  // Assert
+  assert.deepEqual(JSON.parse(bundle.sourceMap).sources, [
+    join(fixture.root, 'src/theme.ts'),
+  ])
+})
+
 test('refuses a stop whose module is not served, naming the file, the line and the address', async (context) => {
   // Arrange
   const fixture = await startFixture(context, {})
@@ -191,7 +217,10 @@ test('refuses a module without an inline map', async (context) => {
     ),
   )
   // Assert
-  assert.match(error.message, /has 0 inline source maps, not exactly one/)
+  assert.match(
+    error.message,
+    /has no inline source map that leads back to the file/,
+  )
 })
 
 test('refuses a map that names another file or carries different source text', async (context) => {
@@ -231,7 +260,7 @@ test('refuses a map that names another file or carries different source text', a
   )
   // Assert
   assert.match(named.message, /does not name the stop's file exactly once/)
-  assert.match(text.message, /carries source text that differs from the file/)
+  assert.match(text.message, /with source text that differs from the file/)
 })
 
 // Value: protects=a stop in a file a Vite plugin rewrote without a source map is refused with the plugin cause and a way out; fails_when=the refusal names only the text difference; why_new=the older case pins only the difference; seam=none; no_claim=serving such a stop
@@ -294,7 +323,7 @@ test('refuses a body over the JavaScript byte limit', async (context) => {
     ),
   )
   // Assert
-  assert.match(error.message, /exceeds 8388608 bytes/)
+  assert.match(error.message, /exceeds 33554432 bytes/)
 })
 
 // Protects from: a stop in a SvelteKit route file that cannot be sealed, because Vite answers 404 for an escaped "+", and one in a file such as [id].tsx whose module the page announces under another spelling.

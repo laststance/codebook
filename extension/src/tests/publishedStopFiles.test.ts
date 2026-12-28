@@ -22,16 +22,16 @@ test('the stops a react-scripts run refuses before starting are exactly those in
   // Arrange
   const paths = [
     'app/src/App.js',
-    'app/node_modules/@reduxjs/toolkit/src/index.ts',
+    'app/node_modules/@statebox/toolkit/src/index.ts',
     'app/src/node_modules_notes.js',
-    'app/node_modules/@reduxjs/toolkit/src/index.ts',
+    'app/node_modules/@statebox/toolkit/src/index.ts',
     'lib/node_modules/x.js',
   ]
   // Act
   const published = publishedStopFiles(paths, insideApp)
   // Assert
   assert.deepEqual(published, [
-    'app/node_modules/@reduxjs/toolkit/src/index.ts',
+    'app/node_modules/@statebox/toolkit/src/index.ts',
   ])
 })
 

@@ -73,6 +73,8 @@ export type ExtensionLearningStatus =
   | { kind: 'not-started' }
   | { kind: 'recording'; reached: number; declared: number }
   | { kind: 'finished' }
+  /** The run ended without a pause and without its outcome: there is nothing a replay could show. */
+  | { kind: 'nothing-recorded' }
   /** A write failed while the run lives: nothing more is recorded, so the replay will be partial; `cause` is the raw reason. */
   | { kind: 'append-failed'; cause: string }
   | { kind: 'saving' }
@@ -165,6 +167,11 @@ export function describeExtensionStatus(
         text: '$(save) Recording finished · Save learning replay',
         tooltip: words.finishedTooltip,
       }
+    case 'nothing-recorded':
+      return {
+        text: `${runText} · Nothing recorded for a replay`,
+        tooltip: `The ${words.noun} run recorded no pause or ${words.outcomeName}, so there is no replay to save. Ask the chat for a stop that the run reaches.`,
+      }
     case 'saving':
       return {
         text: '$(sync~spin) Saving learning…',
@@ -173,7 +180,7 @@ export function describeExtensionStatus(
     case 'saved':
       return {
         text: '$(check) Learning saved · Open replay',
-        tooltip: `Saved: the ${words.noun} history is complete and the chat explained it. Opens the ${words.noun} replay.`,
+        tooltip: `Saved: the ${words.noun} history is complete. Opens the ${words.noun} replay.`,
       }
     case 'partial':
       return {

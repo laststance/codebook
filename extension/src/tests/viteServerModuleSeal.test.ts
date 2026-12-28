@@ -117,7 +117,7 @@ test('a server module whose map holds another text than the cited file is refuse
   )
 })
 
-// Protects from: solidjs/solid's plugin, which adds one export after the last line of a server module, making every such module unreadable, or any other added code passing as the cited file.
+// Protects from: a plugin (`@solidjs/vite-plugin`) that adds one export after the last line of a server module, making every such module unreadable, or any other added code passing as the cited file.
 test('the export Solid adds after the end of the file is accepted, other code after or before the file is not', async (context) => {
   // Arrange
   const module = await recordedModule(context)

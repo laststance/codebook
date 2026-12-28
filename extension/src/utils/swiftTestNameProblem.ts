@@ -1,6 +1,6 @@
 import { SWIFT_TEST_NAME_SEARCH_LINES } from '../constants'
 import type { OneBasedLine } from '../domainTypes'
-import type { SwiftTestConfiguration } from '../swiftTestConfigSchemas'
+import type { SwiftCommandConfiguration } from '../swiftTestConfigSchemas'
 
 import { holdsWholeName, isWholeNameAt } from './holdsWholeName'
 import {
@@ -17,7 +17,7 @@ type NameUse = 'own' | 'mention'
 type LineRange = { statement: number; end: number }
 
 /** What a declaration says about its test. */
-type DeclaredTest = Pick<SwiftTestConfiguration, 'testName' | 'testLine'>
+type DeclaredTest = Pick<SwiftCommandConfiguration, 'testName' | 'testLine'>
 
 /** The blocks of one test file, asked for a name at a line. */
 class NamedSwiftBlocks {

@@ -169,7 +169,7 @@ test("the help discloses that the run closes the extension's own copy of the sur
   // Assert
   assert.equal(
     disclosures.duplicateSurface,
-    "When the extension opened its own copy of the surface page (an install handler's tab in the fresh test profile), Codebook closes that copy right after it opens its own surface, which loads after the seed, and lists close-duplicate-surface-page in chromeExtension.interventions. Explain the extension's install-time tab as source reasoning; the run did not keep it.",
+    "When the extension opened its own copy of the surface page (an install handler's tab in the fresh test profile), Codebook closes that copy right after it opens its own surface, which loads after the seed, and lists close-duplicate-surface-page in chromeExtension.interventions; so does a popup run when such a page of any address stood in the tab the popup opens from. Explain the extension's install-time tab as source reasoning; the run did not keep it.",
   )
 })
 

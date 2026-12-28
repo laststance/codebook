@@ -10,14 +10,10 @@ import {
   describeNestedWorkspace,
   describeNestedWorkspaceRecovery,
 } from './describeNestedWorkspace'
-import {
-  describeNextPackagesTruncation,
-  NEXT_PACKAGE_DEPTH_SENTENCE,
-} from './describeNextPackagesTruncation'
+import { describePackagesTruncation } from './describePackagesTruncation'
 import {
   discoverPackages,
   type DiscoverPackagesOptions,
-  type NextPackageDiscovery,
 } from './discoverNextPackages'
 import { discoverStaticPages } from './discoverStaticPages'
 import { manifestDeclaresExpo } from './manifestDeclaresPackage'
@@ -133,25 +129,18 @@ async function readRootIsExpoWebApp(workspace: string): Promise<boolean> {
 }
 
 /**
- * Says for each adapter whether the opened root is itself its app, unless the folder is below the Git root, where no adapter has an app.
- * Called by {@link readStatusAdapterReadiness}.
+ * Says for each adapter whether the opened root is itself its app.
+ * Called by {@link readStatusAdapterReadiness}; the root manifest is read whatever Git answers.
  * @param workspace - The opened repository's root.
- * @param isNested - Whether the opened folder lies below the Git root.
  * @returns One flag per adapter.
- * @example await readRootApps('/repo', false) // => { next: false, vite: false, reactScripts: false, expoWeb: true }
+ * @example await readRootApps('/repo') // => { next: false, vite: false, reactScripts: false, expoWeb: true }
  */
-async function readRootApps(
-  workspace: string,
-  isNested: boolean,
-): Promise<{
+async function readRootApps(workspace: string): Promise<{
   next: boolean
   vite: boolean
   reactScripts: boolean
   expoWeb: boolean
 }> {
-  if (isNested)
-    return { next: false, vite: false, reactScripts: false, expoWeb: false }
-  // The root manifest is read even when Git failed: rootIsApp does not depend on Git.
   const [next, vite, reactScripts, expoWeb] = await Promise.all([
     readRootIsApp(workspace),
     readRootIsViteApp(workspace),
@@ -161,18 +150,12 @@ async function readRootApps(
   return { next, vite, reactScripts, expoWeb }
 }
 
-/** What the opened folder is to Git: the repository root, a folder below it (with the names), or in no repository. */
-type Placement =
-  | { kind: 'root' }
-  | { kind: 'nested'; gitRoot: string; workspace: string }
-  | { kind: 'no-git' }
-
-/** Asks Git where the opened folder lies within `timeoutMs`; any Git failure is `no-git`. */
-async function readPlacement(
+/** Tells the Git root above an opened folder within `timeoutMs`; `undefined` when the folder is that root itself, or when Git names none. */
+async function readGitRootAbove(
   workspace: string,
   signal: AbortSignal,
   timeoutMs: number,
-): Promise<Placement> {
+): Promise<{ gitRoot: string; workspace: string } | undefined> {
   try {
     const [top, real] = await Promise.all([
       readGitTopLevel(workspace, {
@@ -182,11 +165,9 @@ async function readPlacement(
       }).then((path) => realpath(path)),
       realpath(workspace),
     ])
-    return top === real
-      ? { kind: 'root' }
-      : { kind: 'nested', gitRoot: top, workspace: real }
+    return top === real ? undefined : { gitRoot: top, workspace: real }
   } catch {
-    return { kind: 'no-git' }
+    return undefined
   }
 }
 
@@ -197,20 +178,19 @@ type StatusReadinessOptions = {
 }
 
 /**
- * Reads the repository-browser readiness `codebook_status` reports: {@link readRepositoryAdapterReadiness} plus `rootIsApp` and the Next, Vite, react-scripts and Expo web apps below the root (one discovery pass, {@link discoverPackages}).
+ * Reads the repository-browser readiness `codebook_status` reports: {@link readRepositoryAdapterReadiness} plus `rootIsApp` and the apps and plain pages below the root (one pass for the apps, {@link discoverPackages}; one for the pages, {@link discoverStaticPages}).
  *
- * Why it exists: AC 4, 5 and 13. The chat chooses the app from `packages` (each entry's `ready` and `missing` are what a start with that `packageRoot` checks), and a workspace opened below the Git root reports every adapter not ready with the adapter-aware recovery, because source authoring refuses every run there. The discovery starts beside the other adapters' reads and the answer waits for it until its one deadline (5 s). Called by the environment's `prerequisites` for `codebook_status`.
+ * Why it exists: the chat chooses the app from `packages` (each entry's `ready` and `missing` are what a start with that `packageRoot` checks), a list that was cut says so in `notes` with the way to name a missing app, and a workspace opened below the Git root reports every adapter not ready with the adapter-aware recovery, because source authoring refuses every run there. The searches start beside the other adapters' reads and share one deadline with the placement read (5 s). Called by the environment's `prerequisites` for `codebook_status`.
  *
  * @param workspace - The opened folder.
  * @param node - The configured Node executable, when one resolved.
  * @param signal - Ends the Node version read and the Git calls.
  * @param options - Injectable discovery options for tests.
  * @returns
- * - Opened at the repository root: the base report with `rootIsApp`, `packages`, `packagesTruncated` (and `packagesTruncatedReason`); a root without Next points to `packages` and `packageRoot` in its `missing`
- * - Opened below the Git root: both adapters `ready: false` with the nested-folder recovery in `missing`, `packages` empty
- * - In no Git repository: the base report, `packages` empty and truncated as `git-failed`
+ * - Opened at the repository root, or in no Git repository: the base report with `rootIsApp`, `packages`, `packagesTruncated` (and, for a cut list, `packagesTruncatedReason` and a sentence in `notes`); a root without Next points to `packages` and `packageRoot` in its `missing`
+ * - Opened below the Git root: every adapter `ready: false` with the nested-folder recovery in `missing`, `packages` empty
  * @example
- * await readStatusAdapterReadiness('/repo', '/usr/bin/node', signal) // => { 'next-dev-webpack': { ready: false, rootIsApp: false, packages: [{ packageRoot: 'examples/react/nextjs', … }], packagesTruncated: false, … }, 'vite-dev': … }
+ * await readStatusAdapterReadiness('/repo', '/usr/bin/node', signal) // => { 'next-dev-webpack': { ready: false, rootIsApp: false, packages: [{ packageRoot: 'apps/shop', … }], packagesTruncated: false, … }, 'vite-dev': … }
  */
 export async function readStatusAdapterReadiness(
   workspace: string,
@@ -218,123 +198,134 @@ export async function readStatusAdapterReadiness(
   signal: AbortSignal,
   options: StatusReadinessOptions = {},
 ): Promise<RepositoryAdapterReadiness> {
-  // E15: one deadline covers the placement read and the discovery, so a slow Git costs the discovery its share instead of doubling the wait.
+  // One deadline covers the placement read and the searches, so a slow Git costs a search its share instead of doubling the wait.
   const now = options.discovery?.now ?? Date.now
   const deadlineAt =
     now() + (options.discovery?.timeoutMs ?? REPOSITORY_GIT_TIMEOUT_MS)
-  const placement = await readPlacement(workspace, signal, deadlineAt - now())
+  const nested = await readGitRootAbove(workspace, signal, deadlineAt - now())
+  if (nested)
+    return nestedReadinessOf(
+      await readRepositoryAdapterReadiness(workspace, node, signal),
+      describeNestedWorkspaceRecovery(
+        describeNestedWorkspace(nested.gitRoot, nested.workspace),
+      ),
+    )
   const [base, rootApps, discovery, pages] = await Promise.all([
     readRepositoryAdapterReadiness(workspace, node, signal),
-    readRootApps(workspace, placement.kind === 'nested'),
-    // One pass classifies each tracked package.json for both Next and Vite.
-    placement.kind === 'root'
-      ? discoverPackages(workspace, {
-          node,
-          ...options.discovery,
-          timeoutMs: Math.max(0, deadlineAt - now()),
-          signal,
-        })
-      : undefined,
-    // Start the static-page walk with the other reads; a nested workspace never uses it.
-    placement.kind === 'nested' ? undefined : staticPageListing(workspace),
+    readRootApps(workspace),
+    discoverPackages(workspace, {
+      node,
+      ...options.discovery,
+      timeoutMs: Math.max(0, deadlineAt - now()),
+      signal,
+    }),
+    staticPageListing(workspace, {
+      now,
+      timeoutMs: Math.max(0, deadlineAt - now()),
+      signal,
+    }),
   ])
-  if (placement.kind === 'nested') {
-    const recovery = describeNestedWorkspaceRecovery(
-      describeNestedWorkspace(placement.gitRoot, placement.workspace),
-    )
-    return {
-      'next-dev-webpack': {
-        ...base['next-dev-webpack'],
-        ready: false,
-        missing: [recovery],
-        rootIsApp: false,
-        packages: [],
-        packagesTruncated: false,
-      },
-      'vite-dev': {
-        ...base['vite-dev'],
-        ready: false,
-        missing: [recovery],
-        rootIsApp: false,
-        packages: [],
-        packagesTruncated: false,
-      },
-      'react-scripts-dev': {
-        ...base['react-scripts-dev'],
-        ready: false,
-        missing: [recovery],
-        rootIsApp: false,
-        packages: [],
-        packagesTruncated: false,
-      },
-      'expo-web-dev': {
-        ...base['expo-web-dev'],
-        ready: false,
-        missing: [recovery],
-        rootIsApp: false,
-        packages: [],
-        packagesTruncated: false,
-      },
-      'static-page': {
-        ...base['static-page'],
-        ready: false,
-        missing: [recovery],
-        rootIsApp: false,
-        packages: [],
-        packagesTruncated: false,
-      },
-    }
-  }
   const next: NextAdapterReadiness = {
     ...base['next-dev-webpack'],
     rootIsApp: rootApps.next,
-    ...listedPackagesOf(discovery?.next),
+    ...discovery.next,
   }
   const vite: ViteAdapterReadiness = {
     ...base['vite-dev'],
     rootIsApp: rootApps.vite,
-    ...listedPackagesOf(discovery?.vite),
+    ...discovery.vite,
   }
   const reactScripts: ReactScriptsAdapterReadiness = {
     ...base['react-scripts-dev'],
     rootIsApp: rootApps.reactScripts,
-    ...listedPackagesOf(discovery?.reactScripts),
+    ...discovery.reactScripts,
   }
   const expoWeb: ExpoWebAdapterReadiness = {
     ...base['expo-web-dev'],
     rootIsApp: rootApps.expoWeb,
-    ...listedPackagesOf(discovery?.expoWeb),
+    ...discovery.expoWeb,
   }
   const staticPage: StaticPageAdapterReadiness = {
     ...base['static-page'],
     ...pages,
   }
   return {
-    'next-dev-webpack': { ...next, missing: rootMissing(next) },
-    'vite-dev': vite,
-    'react-scripts-dev': reactScripts,
-    'expo-web-dev': expoWeb,
-    'static-page': staticPage,
+    'next-dev-webpack': withTruncationNote(
+      { ...next, missing: rootMissing(next) },
+      'Next apps',
+    ),
+    'vite-dev': withTruncationNote(vite, 'Vite apps'),
+    'react-scripts-dev': withTruncationNote(reactScripts, 'react-scripts apps'),
+    'expo-web-dev': withTruncationNote(expoWeb, 'Expo apps'),
+    'static-page': withTruncationNote(staticPage, 'plain pages', '.html'),
   }
 }
 
 /**
- * Lists the plain pages of the repository for the `static-page` status report.
- * Called by {@link readStatusAdapterReadiness}; the listing has its own scan (a plain page has no `package.json` to find), so it needs no Git and lists the opened folder even when Git cannot place it (a folder outside any repository).
+ * Reports every adapter not ready in a workspace opened below the Git root, with the one recovery.
+ * Called by {@link readStatusAdapterReadiness}.
+ * @param base - Each adapter's facts of the opened folder.
+ * @param recovery - The sentence that names the folder to open and the `packageRoot` to declare.
+ * @returns The report without any listed app.
+ * @example nestedReadinessOf(base, 'This folder lies inside …')['vite-dev'].ready // => false
+ */
+function nestedReadinessOf(
+  base: RepositoryAdapterReadiness,
+  recovery: string,
+): RepositoryAdapterReadiness {
+  const refused = {
+    ready: false,
+    missing: [recovery],
+    rootIsApp: false,
+    packages: [],
+    packagesTruncated: false,
+  }
+  return {
+    'next-dev-webpack': { ...base['next-dev-webpack'], ...refused },
+    'vite-dev': { ...base['vite-dev'], ...refused },
+    'react-scripts-dev': { ...base['react-scripts-dev'], ...refused },
+    'expo-web-dev': { ...base['expo-web-dev'], ...refused },
+    'static-page': { ...base['static-page'], ...refused },
+  }
+}
+
+/**
+ * Adds to an adapter's `notes` why its list of apps is incomplete and how the chat names a missing one.
+ * Called by {@link readStatusAdapterReadiness} for each adapter; a complete list gets no note.
+ * @param readiness - The adapter's report with its list.
+ * @param apps - What the list holds: `Vite apps`.
+ * @param file - The name or ending of the files the apps are found by.
+ * @returns The report, with the sentence behind the notes it had.
+ * @example withTruncationNote({ packagesTruncatedReason: 'deadline' }, 'Vite apps').notes?.length // => 1
+ */
+function withTruncationNote<
+  Readiness extends {
+    notes?: string[]
+    packagesTruncatedReason?: NextPackageTruncationReason
+  },
+>(readiness: Readiness, apps: string, file = 'package.json'): Readiness {
+  if (!readiness.packagesTruncatedReason) return readiness
+  const sentence = describePackagesTruncation(
+    { apps, file, declaredAs: 'packageRoot' },
+    readiness.packagesTruncatedReason,
+  )
+  return { ...readiness, notes: [...(readiness.notes ?? []), sentence] }
+}
+
+/**
+ * Lists the plain pages of the repository for the `static-page` status report; a search that fails lists none and says so.
+ * Called by {@link readStatusAdapterReadiness}.
  * @param workspace - The opened folder.
- * @returns `rootIsApp`, `packages`, `packagesTruncated` and, when truncated, `packagesTruncatedReason`.
- * @example await staticPageListing('/repo') // => { rootIsApp: false, packages: [{ packageRoot: 'examples/page', … }], packagesTruncated: false }
+ * @param options - The clock, the time and the cancellation.
+ * @returns What {@link discoverStaticPages} found.
+ * @example await staticPageListing('/repo', options) // => { rootIsApp: false, packages: [{ packageRoot: 'docs', … }], packagesTruncated: false }
  */
 async function staticPageListing(
   workspace: string,
-): Promise<
-  Pick<
-    StaticPageAdapterReadiness,
-    'rootIsApp' | 'packages' | 'packagesTruncated' | 'packagesTruncatedReason'
-  >
-> {
+  options: Parameters<typeof discoverStaticPages>[1],
+): Promise<Awaited<ReturnType<typeof discoverStaticPages>>> {
   try {
-    return await discoverStaticPages(workspace)
+    return await discoverStaticPages(workspace, options)
   } catch {
     return {
       rootIsApp: false,
@@ -346,66 +337,19 @@ async function staticPageListing(
 }
 
 /**
- * Gives the discovery fields every adapter's status report carries: the listed apps, whether the list is incomplete and why.
- * @param discovery - One kind's discovery; `undefined` when Git could not place the folder, which lists nothing and says `git-failed`.
- * @returns `packages`, `packagesTruncated` and, when truncated, `packagesTruncatedReason`.
- * @example listedPackagesOf(undefined) // => { packages: [], packagesTruncated: true, packagesTruncatedReason: 'git-failed' }
- */
-function listedPackagesOf<Entry>(
-  discovery:
-    | {
-        packages: Entry[]
-        packagesTruncated: boolean
-        packagesTruncatedReason?: NextPackageTruncationReason
-      }
-    | undefined,
-) {
-  return {
-    packages: discovery?.packages ?? [],
-    packagesTruncated: discovery?.packagesTruncated ?? true,
-    ...truncationReasonOf(discovery),
-  }
-}
-
-/**
- * Names the truncation reason of the discovery, or `git-failed` when none ran.
- * @param discovery - The discovery's answer; `undefined` when Git could not place the folder.
- * @returns The `packagesTruncatedReason` field to spread, or nothing for a complete list.
- * @example truncationReasonOf(undefined) // => { packagesTruncatedReason: 'git-failed' }
- */
-function truncationReasonOf(
-  discovery: Pick<NextPackageDiscovery, 'packagesTruncatedReason'> | undefined,
-): Pick<NextAdapterReadiness, 'packagesTruncatedReason'> {
-  if (!discovery) return { packagesTruncatedReason: 'git-failed' }
-  if (discovery.packagesTruncatedReason)
-    return { packagesTruncatedReason: discovery.packagesTruncatedReason }
-  return {}
-}
-
-/**
- * Rewrites the root's `missing` when Next is not installed at the root and the discovery knows more (R4, DX-14, DX-19).
+ * Rewrites the root's `missing` when Next is not installed at the root and apps were found below it.
  *
- * Called by {@link readStatusAdapterReadiness}. An installed root keeps today's `missing`; a root without Next keeps today's install sentence when nothing below it was found and discovery was complete.
+ * Called by {@link readStatusAdapterReadiness}. An installed root keeps its `missing`, and so does a root that is itself the app: its only gap is the install.
  *
  * @param next - The root's Next readiness with the discovery fields.
- * @returns
- * - The unchanged `missing` for an installed root
- * - The pointer to `packages` and `packageRoot` (plus the incompleteness sentence when truncated) when apps were found
- * - The install sentence plus the incompleteness sentence when none were found and the discovery was truncated
- * - The unchanged `missing` otherwise
+ * @returns The pointer to `packages` and `packageRoot`, or the unchanged `missing`.
  * @example rootMissing({ ready: false, missing: ['Install …'], packages: [], packagesTruncated: false }) // => ['Install …']
  */
 function rootMissing(next: NextAdapterReadiness): string[] {
-  // Only a root that has no Next installation (no router kind is read then) is rewritten, and never a root that is itself the app: its only gap is the install.
+  // The router kind is read only where Next is installed.
   if (next.routerKind !== undefined || next.rootIsApp) return next.missing
-  const incomplete =
-    next.packagesTruncated && next.packagesTruncatedReason
-      ? [describeNextPackagesTruncation(next.packagesTruncatedReason)]
-      : []
-  if (next.packages && next.packages.length > 0)
-    return [
-      "Next is not installed at the repository root, so the root is not the app. Next apps below the root are listed in packages: start the one the question is about by declaring its packageRoot (the entry's packageRoot value), and only when that entry's ready is true.",
-      ...(incomplete.length > 0 ? incomplete : [NEXT_PACKAGE_DEPTH_SENTENCE]),
-    ]
-  return incomplete.length > 0 ? [...next.missing, ...incomplete] : next.missing
+  if (!next.packages || next.packages.length === 0) return next.missing
+  return [
+    "Next is not installed at the repository root, so the root is not the app. Next apps below the root are listed in packages: start the one the question is about by declaring its packageRoot (the entry's packageRoot value), and only when that entry's ready is true.",
+  ]
 }

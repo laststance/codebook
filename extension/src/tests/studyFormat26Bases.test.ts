@@ -38,7 +38,7 @@ function libraryFactsOf(packageRoot: string): LibraryRunFacts {
     packageRoot,
     prepared: true,
     version: '1.0.0',
-    revision: '7114787aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    revision: '5e1f00daaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     dirty: false,
     packageManager: { name: 'pnpm', version: '11.23.0' },
     buildMs: 7000,
@@ -55,7 +55,7 @@ function libraryFactsOf(packageRoot: string): LibraryRunFacts {
 
 /** The files of the shared operations study, moved into the app's and the API's folders (formats 19 and 20). */
 const MOVED_PATHS: Record<string, string> = {
-  'src/theme.ts': 'apps/app/src/theme.ts',
+  'src/theme.ts': 'apps/mobile/src/theme.ts',
   'src/mode.ts': 'apps/api/src/mode.ts',
 }
 
@@ -189,7 +189,7 @@ function nextServerStudy(
       execution: 'api-route',
       attribution: 'after-operation',
       operationIndex: 2,
-      apiRoute: { method: 'GET', route: '/api/data', path: '/api/data' },
+      apiRoute: { method: 'GET', route: '/api/items', path: '/api/items' },
     },
   }
   const observation = {
@@ -230,7 +230,7 @@ function nextServerStudy(
 }
 
 /**
- * Builds the saved study of a run that declares `apiServer`: the shared run moved into an app folder (`apps/app`) with its server stop in the API's folder (`apps/api`), the API stop holding its `apiRequest`.
+ * Builds the saved study of a run that declares `apiServer`: the shared run moved into an app folder (`apps/mobile`) with its server stop in the API's folder (`apps/api`), the API stop holding its `apiRequest`.
  * @param version - The format number to write: 19 for `expo-web-dev`, 20 for `vite-dev`.
  * @param adapter - The app's adapter.
  * @param apiServer - The `apiServer` declaration.
@@ -287,7 +287,7 @@ function apiServerStudy(
     study,
     {
       adapter,
-      packageRoot: 'apps/app',
+      packageRoot: 'apps/mobile',
       apiServer,
       source: {
         ...base.configuration.source,

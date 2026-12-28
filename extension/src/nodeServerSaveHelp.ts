@@ -5,6 +5,7 @@ import {
   OPEN_SAVED_REPLAY_HELP,
 } from './constants'
 import { citableEventsHelp } from './utils/citableEventsHelp'
+import { keptReplayHelp } from './utils/keptReplayHelp'
 
 /** What each partial reason of a server history means for an agent, and what to do about it; keyed by the stable code `captureMissing` lists and the README's troubleshooting table repeats. */
 const NODE_SERVER_SAVE_CODE_HELP: readonly {
@@ -94,7 +95,7 @@ const NODE_SERVER_SAVE_CODE_HELP: readonly {
 ]
 
 /**
- * Builds the `save` section of `codebook://help/node-server`: the one canonical text for saving a server run as a Server replay (the stop budget, the three verdicts, the codes and one worked example that the doc test validates against the tool's input schema).
+ * Builds the `save` section of `codebook://help/node-server`: the one canonical text for saving a server run as a Server replay (the stop budget, the three verdicts, the codes and one invented example that the doc test validates against the tool's input schema).
  * Called by {@link nodeServerHelp}; the README, the skill and the tool description link here instead of retelling it.
  * @returns The JSON-serializable section.
  * @example nodeServerSaveHelp().example.tool // => 'codebook_explain_node_history'
@@ -107,11 +108,11 @@ export function nodeServerSaveHelp() {
       'codebook_status reports API 1.9 or later (compare the number after the dot as a whole number: 1.10 is later than 1.9). On an older API, tell the learner to update Codebook and do not try to save a server explanation.',
     stopBudget: `At most ${NODE_SERVER_REQUEST_CAPTURE_LIMIT} stop hits are recorded per run, however many requests it declares; a hit beyond that is not recorded and the history reads partial (${CODES.captureBudgetExhausted}).`,
     route: [
-      'codebook_continue until the run reads responded or request-failed, then explain the stops in chat as before.',
+      'codebook_continue until the run reads responded or request-failed; explain each stop in the chat while the server stands there.',
       'codebook_stop (or the learner presses Save learning replay): the history is sealed. Read nodeServer.history and nodeServer.historyIssue; a history that is unavailable or failed saves nothing.',
       `${citableEventsHelp('nodeServer.historyUri', 'the request, every stop hit, and the response or request failure')} codebook://node-history/<studyId>/events/<sequence> gives one entry, a stop with its debuggerSnapshotUri (the study id is runId-bound).`,
-      'codebook_explain_node_history with expectedRevision 0 (or the current revision) and content whose steps cite the request, every stop you explained, the response or request failure, and optionally output.',
-      'Read the run resource again: claim a saved replay only when nodeServer.learningCoverage is complete and nodeServer.captureMissing is an empty list.',
+      'codebook_explain_node_history with expectedRevision 0 (or the current revision) and content whose steps answer the question; each observed step cites the recorded entry it rests on.',
+      keptReplayHelp('nodeServer'),
       OPEN_SAVED_REPLAY_HELP,
     ],
     references: [
@@ -137,38 +138,45 @@ export function nodeServerSaveHelp() {
       saved:
         'The history is sealed: the Learning Library lists it and opens it as a Server replay.',
       captureComplete: `captureMissing is an empty list: no partial reason holds. A 4xx or 5xx response is a complete capture, and so is one that was still open (stillOpen). captureMissing lists {code, text, params} with the codes below, at most ${NODE_SERVER_MISSING_LIST_LIMIT} plus captureMissingCount.`,
-      learningComplete:
-        'learningCoverage is complete: the material cites the request, at least one hit of every declared stop that was reached, and the recorded response or request failure; for a run with several requests it cites each one at its response, its failure or its request entry (requestNumber names it). Output and source are optional. learningMissing lists {type, sequence} (a stop also declaredStopIndex and hit).',
+      explained:
+        'learningCoverage reads saved: an explanation is saved. learningMissing lists the recorded entries without a step as {type, sequence} (a stop also declaredStopIndex and hit); it is information and makes the replay no worse.',
     },
     codes: NODE_SERVER_SAVE_CODE_HELP,
     example: {
+      invented:
+        "An invented ticket shop, to show the form and the tone: say why a step is there and what would go wrong without it, not that the program is paused. Use none of its words; write about the learner's code, in their language.",
       tool: 'codebook_explain_node_history',
       arguments: {
         studyId: '<nodeServer.historyUri without codebook://node-history/>',
         expectedRevision: 0,
         content: {
-          question: 'How does the server answer the declared request?',
-          title: 'The request through the handler',
+          question: 'Why is the second order for a seat refused?',
+          title: 'A seat is sold once',
           summary:
-            'Codebook sends the request, the handler stops once, and the server answers.',
-          participants: [{ id: 'server', label: 'Server' }],
+            'The shop must never sell one seat to two people. So the server looks who holds the seat before it does anything else. Here somebody holds it already: the server writes nothing and answers 409, and the page can offer another seat.',
+          participants: [
+            { id: 'page', label: 'Shop page' },
+            { id: 'server', label: 'Order server' },
+            { id: 'seats', label: 'Seat list' },
+          ],
           steps: [
             {
-              id: 'request',
-              from: 'server',
+              id: 'order',
+              from: 'page',
               to: 'server',
-              label: 'Request',
-              explanation: 'Codebook sends the declared request.',
+              label: 'Asks for seat 12',
+              explanation:
+                'The page names the seat only. It cannot know whether somebody bought it a moment ago.',
               evidence: 'observed',
               reference: { type: 'request', sequence: 1 },
             },
             {
-              id: 'stop-1',
+              id: 'look',
               from: 'server',
-              to: 'server',
-              label: 'Handler stop',
+              to: 'seats',
+              label: 'Finds the seat taken',
               explanation:
-                'The handler is paused with the values recorded here.',
+                'This look comes before the payment: in the other order a buyer could pay for a seat they do not get. holder is set here, so the order goes no further.',
               evidence: 'observed',
               reference: {
                 type: 'stop',
@@ -177,11 +185,12 @@ export function nodeServerSaveHelp() {
               },
             },
             {
-              id: 'response',
+              id: 'refusal',
               from: 'server',
-              to: 'server',
-              label: 'Response',
-              explanation: 'The server answers with the recorded status.',
+              to: 'page',
+              label: 'Refuses with 409',
+              explanation:
+                '409 says that the order was fine and only the seat is gone. The page can tell that apart from a broken order and offer another seat.',
               evidence: 'observed',
               reference: { type: 'response', sequence: 6 },
             },
@@ -189,7 +198,7 @@ export function nodeServerSaveHelp() {
         },
       },
       successCheck:
-        'The answer carries the new revision. Read the run resource: nodeServer.learningCoverage complete and nodeServer.captureMissing empty means saved and complete.',
+        'The answer carries the new revision: the explanation is saved. The run resource then says what the recording lacks (nodeServer.captureMissing) and what no step cites (nodeServer.learningMissing).',
       conflictFix:
         'IDEMPOTENCY_CONFLICT names the current revision: re-read the learning material, retry once with that revision. INVALID_REFERENCE names the citation and the nearest valid sequences: re-read the history events, correct the citation, retry once.',
     },

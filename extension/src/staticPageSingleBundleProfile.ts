@@ -1,5 +1,4 @@
 import type { SingleBundleProfile } from './singleBundleProfile'
-import { DEFAULT_SOURCE_MAP_LIMITS } from './sourceMapLimits'
 import {
   staticPageAmbiguousSourceRefusal,
   staticPageMapLimitRefusal,
@@ -30,7 +29,6 @@ export const STATIC_PAGE_SINGLE_BUNDLE_PROFILE: SingleBundleProfile =
       notInEntryBundle: (packageRoot, files) =>
         staticPageOutsidePackageRefusal(packageRoot, files, 'partial'),
     },
-    limits: DEFAULT_SOURCE_MAP_LIMITS,
     selectBundleScript: () => undefined,
     resolveMapUrl: () => undefined,
   })

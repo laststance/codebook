@@ -86,7 +86,7 @@ test('the function a line runs in is told in Rust, Swift, Go, shell and Python',
       ['func (s *Server) Handle(w Writer) error {', '  return nil', '}'],
       'server.go',
     )[1],
-    functionsOf(['build() {', '  return 1', '}'], 'scripts/dw')[1],
+    functionsOf(['build() {', '  return 1', '}'], 'scripts/ctl')[1],
     functionsOf(
       [
         'class A:',

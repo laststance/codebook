@@ -1,5 +1,5 @@
 /**
- * Replays the marked windows of the two Cursor 3.29.9 takes recorded on nextjs-dashboard with the part 2 recorder (Cycle 0094 task 12, decisions D11 to D13).
+ * Replays the marked windows of the two Cursor 3.29.9 takes, recorded on macOS with the host event recorder.
  *
  * - `cursor-standard-chat-closed` (Agent chat closed: its editor part is an empty second group). Marks: `open-study`, `arrange`, `restore`, `recording`, `reload-window`.
  * - `cursor-reload-chat-open` (the Study open beside the Agent chat). Mark: `reload-window`.
@@ -56,7 +56,7 @@ const PENDING_REFUSAL =
  * @param fileName - The fixture's file name.
  * @param startLabel - The mark the window starts at.
  * @param endLabel - The mark that ends it, or `undefined` for the take's end.
- * @param capturedName - The file name the harness study's captured source slot has, replacing the take's `Captured-cards.tsx` (the retained study's slot is `Captured-overview.mts`, the saved recording's `Captured-theme.ts`); only that file name changes. `undefined` keeps the take's.
+ * @param capturedName - The file name the harness study's captured source slot has, replacing the take's `Captured-shelf.tsx` (the retained study's slot is `Captured-overview.mts`, the saved recording's `Captured-theme.ts`); only that file name changes. `undefined` keeps the take's.
  * @returns The window.
  * @example takeWindow(
       CHAT_CLOSED_TAKE,
@@ -88,7 +88,7 @@ function takeWindow(
     parseHostTrace(
       capturedName === undefined
         ? text
-        : text.replaceAll('Captured-cards.tsx', capturedName),
+        : text.replaceAll('Captured-shelf.tsx', capturedName),
     ),
     startLabel,
     endLabel,
@@ -392,7 +392,7 @@ test(
 test(
   "the window state the harness builds for Reload Window with the Agent chat closed equals the take's: Study panes closed, groups empty",
   {
-    todo: "first divergence: the start state differs from the take at the reload-window mark in one tab. The take keeps the Study's captured source (Captured-cards.tsx) open beside the new Captured-source.mts, two captured-source tabs in the first group; the fake's Open Recording replaces the Study's slot, so its group holds one (recordedReaderHarness builds the Recorded application, the layout and the active group as the take has them). The window itself holds no event, because the reload event ends the segment",
+    todo: "first divergence: the start state differs from the take at the reload-window mark in one tab. The take keeps the Study's captured source (Captured-shelf.tsx) open beside the new Captured-source.mts, two captured-source tabs in the first group; the fake's Open Recording replaces the Study's slot, so its group holds one (recordedReaderHarness builds the Recorded application, the layout and the active group as the take has them). The window itself holds no event, because the reload event ends the segment",
   },
   async () => {
     // Arrange

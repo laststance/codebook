@@ -156,7 +156,7 @@ function replacedOptions(
 
 /**
  * Builds the options `Bun.serve` receives from the server's own: its `fetch` and the handlers of its `routes` and `static` in the context of the Codebook request each serves.
- * Why it exists: Bun hands `fetch` and the route tables' handlers (Elysia declares its routes in `routes`) the request, and the default export's `fetch` reaches `Bun.serve` too (Bun 1.4.5, Issue 388). Every other option is read from the server's own object, so a getter of a configuration class (`get port() { return this.#port }`) runs with that object as `this`, as without Codebook.
+ * Why it exists: Bun hands `fetch` and the handlers of the `routes` table (where a framework may declare all its routes) the request, and the default export's `fetch` reaches `Bun.serve` too (Bun 1.4.5, Issue 388). Every other option is read from the server's own object, so a getter of a configuration class (`get port() { return this.#port }`) runs with that object as `this`, as without Codebook.
  * Called by the `Bun.serve` and the server `reload` that {@link handOptionsInRequestContext} installs.
  * @param holder - The process's holder.
  * @param options - What the server passed to `Bun.serve`.

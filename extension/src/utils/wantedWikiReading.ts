@@ -4,10 +4,8 @@ import {
   WIKI_WANTED_WORD_FILE_LIMIT,
 } from '../constants'
 
-import { declarationViewOf } from './declarationView'
-import { declaresPriorityTerm } from './declaresPriorityTerm'
+import { declarationOnLine } from './declarationOnLine'
 import { isProsePath } from './rareWordFilesOf'
-import { selectWikiSourceLines } from './selectWikiSourceLines'
 
 /** What begins a reply that asks to read more instead of answering. */
 export const WANTED_READING_MARK = 'READ:'
@@ -99,15 +97,17 @@ function wantedByPath<Source extends ReadableSource>(
 function wantedByName<Source extends ReadableSource>(
   name: string,
   candidates: readonly Source[],
-  terms: readonly string[],
 ): Source[] {
   const lowerName = name.toLowerCase()
   const holding = candidates.filter(({ lines }) =>
     lines.some((line) => line.toLowerCase().includes(lowerName)),
   )
   const declaring = holding.find(({ path, lines }) =>
-    declarationViewOf(lines, path).some((line) =>
-      declaresPriorityTerm(line, [lowerName]),
+    lines.some(
+      (line, index) =>
+        line.toLowerCase().includes(lowerName) &&
+        declarationOnLine(line, path, lines[index + 1])?.name.toLowerCase() ===
+          lowerName,
     ),
   )
   const inCode = holding.filter(({ path }) => !isProsePath(path))
@@ -117,12 +117,7 @@ function wantedByName<Source extends ReadableSource>(
   return found.slice(0, WIKI_WANTED_WORD_FILE_LIMIT).map((source) => ({
     ...source,
     identifiers: [lowerName],
-    selectedLines: selectWikiSourceLines(
-      source.lines,
-      [...terms],
-      [lowerName],
-      source.path,
-    ),
+    selectedLines: [],
   }))
 }
 
@@ -134,14 +129,12 @@ function wantedByName<Source extends ReadableSource>(
  *
  * @param wanted - The items of the reply ({@link wantedReadingOf}).
  * @param candidates - Every source that may be quoted, best match first.
- * @param terms - The question's words.
- * @returns The sources with the lines asked for, each once, in the order of the reply; an item that names nothing is left out.
- * @example wantedSourcesOf(['src/rows.ts:20-24'], candidates, [])[0]?.selectedLines // => [19, 20, 21, 22, 23]
+ * @returns The sources, each once, in the order of the reply: with the lines asked for, or with the name whose lines {@link withLinesInRoom} looks for; an item that names nothing is left out.
+ * @example wantedSourcesOf(['src/rows.ts:20-24'], candidates)[0]?.selectedLines // => [19, 20, 21, 22, 23]
  */
 export function wantedSourcesOf<Source extends ReadableSource>(
   wanted: readonly string[],
   candidates: readonly Source[],
-  terms: readonly string[],
 ): Source[] {
   const found = new Map<string, Source>()
   const sources = wanted
@@ -154,7 +147,7 @@ export function wantedSourcesOf<Source extends ReadableSource>(
     .slice(0, WIKI_WANTED_READING_LIMIT)
     .flatMap(
       (item) =>
-        wantedByPath(item, candidates) ?? wantedByName(item, candidates, terms),
+        wantedByPath(item, candidates) ?? wantedByName(item, candidates),
     )
   for (const source of sources) {
     const known = found.get(source.path)

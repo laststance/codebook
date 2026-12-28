@@ -121,6 +121,8 @@ export async function realPhpTestRun(
     workspace: string
     php: string
     fake: Awaited<ReturnType<typeof fakeLldbEditor>>
+    /** A folder with settings of the learner's PHP, read behind those it reads by itself. */
+    settingsFolder?: string
     onQuestion?: (question: PhpTestRunQuestion) => void
   },
 ): Promise<OwnedPhpTestRun> {
@@ -139,6 +141,11 @@ export async function realPhpTestRun(
     },
     env: {
       ...process.env,
+      ...(here.settingsFolder
+        ? {
+            PHP_INI_SCAN_DIR: `${process.env.PHP_INI_SCAN_DIR ?? ''}:${here.settingsFolder}`,
+          }
+        : {}),
       PATH: [dirname(here.php), process.env.PATH].join(':'),
     },
     runClock: {

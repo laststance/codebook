@@ -50,7 +50,9 @@ export class SwiftTestHistorySinkImpl
           ...(swiftVersion ? { swiftVersion } : {}),
           ...(lldbDapVersion ? { lldbDapVersion } : {}),
         },
-        sourceFileCount: facts.sourceFileCount,
+        ...(facts.sourceFileCount === undefined
+          ? {}
+          : { sourceFileCount: facts.sourceFileCount }),
         elapsedMs: this.structural(elapsedMs),
       })
     })

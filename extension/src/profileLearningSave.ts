@@ -235,10 +235,10 @@ export abstract class ProfileLearningSave<
   }
 
   /**
-   * Ends a Save whose sealed history was read: the item reads saved (capture complete and the chat's explanation covers it) or partial, and the learner gets the one notice with Open replay.
+   * Ends a Save whose sealed history was read: the item reads saved, or partial when the recording lacks something, and the learner gets the one notice with Open replay.
    * @param studyId - The run's study id.
    * @param summary - The sealed history's verdicts.
-   * @example this.finishSaved(studyId, { captureComplete: true, learningCoverage: 'complete', materialRevision: 1, captureMissing: [] })
+   * @example this.finishSaved(studyId, { captureComplete: true, learningCoverage: 'saved', materialRevision: 1, captureMissing: [] })
    */
   protected finishSaved(
     studyId: StudyId,
@@ -252,27 +252,28 @@ export abstract class ProfileLearningSave<
     },
   ): void {
     if (this.removed.has(studyId)) return
-    const complete =
-      summary.captureComplete && summary.learningCoverage === 'complete'
+    const { captureComplete } = summary
     this.setState(studyId, {
-      stage: complete ? 'saved' : 'partial',
+      stage: captureComplete ? 'saved' : 'partial',
       materialRevision: summary.materialRevision,
     })
     const [first] = summary.captureMissing
-    const outcome: ProfileSaveOutcome = complete
-      ? { kind: 'saved' }
-      : first
-        ? {
-            kind: 'partial',
-            firstReason: first.text,
-            moreCount:
-              (summary.captureMissingCount ?? summary.captureMissing.length) -
-              1,
-          }
-        : { kind: 'explanation-missing' }
+    const outcome: ProfileSaveOutcome = first
+      ? {
+          kind: 'partial',
+          firstReason: first.text,
+          moreCount:
+            (summary.captureMissingCount ?? summary.captureMissing.length) - 1,
+        }
+      : {
+          kind:
+            summary.learningCoverage === 'none'
+              ? 'explanation-missing'
+              : 'saved',
+        }
     offerOpenReplay(
       this.host,
-      complete ? 'information' : 'warning',
+      captureComplete ? 'information' : 'warning',
       describeReplayOutcome(this.replayLabel, outcome),
       studyId,
       (error) => {

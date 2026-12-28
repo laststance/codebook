@@ -453,7 +453,7 @@ function describeDeclaredServerRun(
  * Called by {@link momentRegions}.
  * @param header - The replay model's header.
  * @returns The run and its Cargo options; `undefined` for every other run, whose pane has no such region.
- * @example rustRunRegion({ profile: 'rust-bin', declaredExample: 'show', cargoFolder: 'vendor/aube', … }) // => { line: 'example show', claim: 'Built in Cargo folder vendor/aube' }
+ * @example rustRunRegion({ profile: 'rust-bin', declaredExample: 'show', cargoFolder: 'vendor/clay', … }) // => { line: 'example show', claim: 'Built in Cargo folder vendor/clay' }
  */
 function rustRunRegion(
   header: ServerReplayModel['header'],

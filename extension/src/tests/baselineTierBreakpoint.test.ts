@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, sep } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { BASELINE_TIER_OFF_IMPORT_URL } from '../constants'
+import { NEXT_DEBUG_IMPORT_URL } from '../constants'
 import { V8_BASELINE_TIER_OFF_FLAG } from '../runtimeSupport/constants'
 import { launchCommandOf } from '../utils/nodeServerLaunchCommand'
 import { readNodeInspectorEndpoint } from '../utils/readNodeInspectorEndpoint'
@@ -13,7 +13,7 @@ import { readNodeInspectorEndpoint } from '../utils/readNodeInspectorEndpoint'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 /**
- * Writes a script of the shape that lost a declared stop in Cycle 0167 (`app/lib/data.ts:296` of the development target): an async function whose `map` callback, created after an `await`, returns an object.
+ * Writes a script of the shape that can lose a declared stop: an async function whose `map` callback, created after an `await`, returns an object.
  * The function runs `heat` times, every closure of the callback is collected, and the `debugger` statement gives the inspector client its moment to set the breakpoints before the function runs once more.
  * The breakpoints below name its lines by number (0-based): 1 is the outer function's first statement, 4 lies inside the callback, 6 is the outer function's `return`.
  * @param heat - How often the function runs before the breakpoints are set.
@@ -306,11 +306,7 @@ test('without the baseline switch the pinned Node confirms a stop inside a hot c
 // Value: protects=a declared server stop on a line inside a callback pauses in a Next run on Node 24 and later, because the launch's import turns V8's baseline compiler off before application code runs; fails_when=the import URL no longer sets the flag (the callback's pause is missing, as in Cycle 0167) or Node refuses the import; no_claim=that Next hands the import to its forked server (observed natively on next 16.1.4, Issue 423) and that a chat declares such a stop; real Node and the real inspector run here, nothing is mocked
 test('a stop inside a hot callback pauses when Node starts with the import of a Next launch', async (context) => {
   // Arrange
-  const nodeOptions = [
-    EAGER_BASELINE_OPTION,
-    '--import',
-    BASELINE_TIER_OFF_IMPORT_URL,
-  ]
+  const nodeOptions = [EAGER_BASELINE_OPTION, '--import', NEXT_DEBUG_IMPORT_URL]
   // Act
   const run = await runHotCallbackScript(context, HEAT, nodeOptions)
   // Assert
@@ -327,7 +323,7 @@ test('a stop inside a hot callback pauses when Node starts with the import of a 
 test('a stop inside a hot callback pauses when the import of a Next launch reaches Node through NODE_OPTIONS with the inspector open', async (context) => {
   // Arrange
   const nodeOptions = [EAGER_BASELINE_OPTION]
-  const environmentNodeOptions = `--import=${BASELINE_TIER_OFF_IMPORT_URL}`
+  const environmentNodeOptions = `--import=${NEXT_DEBUG_IMPORT_URL}`
   // Act
   const run = await runHotCallbackScript(
     context,
@@ -443,7 +439,7 @@ test('a worker thread started from a file with the parent’s execArgv runs its 
   // Arrange
   const scriptPath = await workerScriptIn(context)
   const nodeLaunchSwitch = nodeLaunchSwitchOptions()
-  const nextLaunchSwitch = ['--import', BASELINE_TIER_OFF_IMPORT_URL]
+  const nextLaunchSwitch = ['--import', NEXT_DEBUG_IMPORT_URL]
   const theFlagItself = [V8_BASELINE_TIER_OFF_FLAG]
   // Act
   const nodeLaunchRun = await nodeRunOf(nodeLaunchSwitch, scriptPath)
@@ -495,66 +491,67 @@ test('a plain CommonJS entry keeps Node’s start order when Node starts with th
   })
 })
 
-/** How next 16.4.6 (`cli/next-dev.js`) writes the inspector and memory options of `NODE_OPTIONS` for the server it forks from `node --import <switch> next dev --inspect 127.0.0.1:0`; the switch's own `--import=<url>` comes before them, since Next writes Node's options in the order it read them, the CLI's own first. */
-const NEXT_SERVER_OWN_OPTIONS =
-  '--max-old-space-size=4096 --enable-source-maps --inspect=127.0.0.1:0'
+/** What Next's CLI writes into the `NODE_OPTIONS` of the server it forks, beside the `--import` it was started with itself. */
+const NEXT_SERVER_OWN_OPTIONS = '--max-old-space-size=4096 --enable-source-maps'
+
+/** Where the entry of the server Next forks stands in the installed package, in every version Codebook runs. */
+const NEXT_SERVER_ENTRY = 'next/dist/server/lib/start-server.js'
 
 /**
  * Writes a script that prints the `NODE_OPTIONS` and the `process.execArgv` it starts with, as a learner's code reads them.
  * @param context - The test, for the cleanup of the temporary folder.
- * @returns The script's path; it prints `NODE_OPTIONS <value>` (`(none)` when unset) and `EXEC_ARGV <json>`.
- * @example await optionsScriptIn(context) // => '/tmp/codebook-switch-options-…/options.cjs'
+ * @param name - The script's path in the folder; {@link NEXT_SERVER_ENTRY} makes it stand where Next's own server entry does.
+ * @returns The script's path; it prints `NODE_OPTIONS <value>` (`(none)` when unset), `EXEC_ARGV <json>` and `INSPECTOR <open or closed>`.
+ * @example await optionsScriptIn(context, 'options.js') // => '/tmp/codebook-switch-options-…/options.js'
  */
-async function optionsScriptIn(context: TestContext): Promise<string> {
+async function optionsScriptIn(
+  context: TestContext,
+  name: string,
+): Promise<string> {
   const folder = await mkdtemp(join(tmpdir(), 'codebook-switch-options-'))
   context.after(() => removeTestFolder(folder))
-  const scriptPath = join(folder, 'options.cjs')
+  const scriptPath = join(folder, name)
+  await mkdir(dirname(scriptPath), { recursive: true })
   await writeFile(
     scriptPath,
     [
       "console.log('NODE_OPTIONS ' + (process.env.NODE_OPTIONS ?? '(none)'))",
       "console.log('EXEC_ARGV ' + JSON.stringify(process.execArgv))",
+      "console.log('INSPECTOR ' + (require('node:inspector').url() ? 'open' : 'closed'))",
     ].join('\n'),
   )
   return scriptPath
 }
 
-// Value: protects=the Next launch's baseline switch reaches the server Next forks and no program that server starts: it erases its own --import from NODE_OPTIONS and process.execArgv only in a process whose inspector is open (the forked server, and a process started as the pause tests start it), matching its own URL exactly in every form Node reads (--import=<url>, --import <url>, quoted), while Next's CLI, which has no inspector, keeps it for every server it forks, a restart included; fails_when=the switch stays in a debugged process's NODE_OPTIONS or execArgv (the ship review's pass 3 P1 finding), erases itself in Next's CLI (a restarted server would run without it and skip the stop again), or erases another --import; no_claim=that the flag is set (the pause tests above show it); real Node runs here
-test('the Next launch’s baseline switch erases its own import only in a process whose inspector is open', async (context) => {
+test('the import of a debugged Next launch opens the inspector and erases itself in the server Next forks, and in no other process', async (context) => {
   // Arrange
-  const scriptPath = await optionsScriptIn(context)
-  const url = BASELINE_TIER_OFF_IMPORT_URL
+  const server = await optionsScriptIn(context, NEXT_SERVER_ENTRY)
+  const otherScript = await optionsScriptIn(context, 'next/dist/bin/next.js')
+  const url = NEXT_DEBUG_IMPORT_URL
   // Act
   const runs = {
-    nextCli: await nodeRunOf(['--import', url], scriptPath),
-    environmentWithoutInspector: await nodeRunOf(
+    cli: await nodeRunOf(['--import', url], otherScript),
+    childOfTheServer: await nodeRunOf([], otherScript, `--import=${url}`),
+    server: await nodeRunOf(
       [],
-      scriptPath,
-      `--import=${url}`,
-    ),
-    forkedServer: await nodeRunOf(
-      [],
-      scriptPath,
+      server,
       `--import=${url} ${NEXT_SERVER_OWN_OPTIONS}`,
     ),
-    quotedAndSpacedForms: await nodeRunOf(
-      [],
-      scriptPath,
-      `--import="${url}" --inspect=127.0.0.1:0 --import ${url}`,
+    serverThatInheritsTheOptions: await nodeRunOf(['--import', url], server),
+    serverWithEveryForm: await nodeRunOf(
+      ['--import', url],
+      server,
+      `--import="${url}" --enable-source-maps --import ${url}`,
     ),
-    anotherImportStays: await nodeRunOf(
+    serverWithAnotherImport: await nodeRunOf(
       [],
-      scriptPath,
-      `--import=data:text/javascript,0 --import=${url} --inspect=127.0.0.1:0`,
+      server,
+      `--import=data:text/javascript,0 --import=${url}`,
     ),
-    onlyTheSwitchInTheEnvironment: await nodeRunOf(
+    serverWithAnOpenInspector: await nodeRunOf(
       ['--inspect=127.0.0.1:0'],
-      scriptPath,
+      server,
       `--import=${url}`,
-    ),
-    commandLineWithInspector: await nodeRunOf(
-      ['--inspect=127.0.0.1:0', '--import', url],
-      scriptPath,
     ),
   }
   // Assert
@@ -562,36 +559,43 @@ test('the Next launch’s baseline switch erases its own import only in a proces
     Object.entries(runs).map(([name, run]) => [name, [run.code, run.stdout]]),
   )
   assert.deepEqual(printed, {
-    nextCli: [0, `NODE_OPTIONS (none)\nEXEC_ARGV ["--import","${url}"]\n`],
-    environmentWithoutInspector: [
+    cli: [
       0,
-      `NODE_OPTIONS --import=${url}\nEXEC_ARGV []\n`,
+      `NODE_OPTIONS (none)\nEXEC_ARGV ["--import","${url}"]\nINSPECTOR closed\n`,
     ],
-    forkedServer: [
+    childOfTheServer: [
       0,
-      `NODE_OPTIONS ${NEXT_SERVER_OWN_OPTIONS}\nEXEC_ARGV []\n`,
+      `NODE_OPTIONS --import=${url}\nEXEC_ARGV []\nINSPECTOR closed\n`,
     ],
-    quotedAndSpacedForms: [
+    server: [
       0,
-      'NODE_OPTIONS --inspect=127.0.0.1:0\nEXEC_ARGV []\n',
+      'NODE_OPTIONS --max-old-space-size=4096 --enable-source-maps\nEXEC_ARGV []\nINSPECTOR open\n',
     ],
-    anotherImportStays: [
+    serverThatInheritsTheOptions: [
       0,
-      'NODE_OPTIONS --import=data:text/javascript,0 --inspect=127.0.0.1:0\nEXEC_ARGV []\n',
+      'NODE_OPTIONS (none)\nEXEC_ARGV []\nINSPECTOR open\n',
     ],
-    onlyTheSwitchInTheEnvironment: [
+    serverWithEveryForm: [
       0,
-      'NODE_OPTIONS (none)\nEXEC_ARGV ["--inspect=127.0.0.1:0"]\n',
+      'NODE_OPTIONS --enable-source-maps\nEXEC_ARGV []\nINSPECTOR open\n',
     ],
-    commandLineWithInspector: [
+    serverWithAnotherImport: [
       0,
-      'NODE_OPTIONS (none)\nEXEC_ARGV ["--inspect=127.0.0.1:0"]\n',
+      'NODE_OPTIONS --import=data:text/javascript,0\nEXEC_ARGV []\nINSPECTOR open\n',
+    ],
+    serverWithAnOpenInspector: [
+      0,
+      'NODE_OPTIONS (none)\nEXEC_ARGV ["--inspect=127.0.0.1:0"]\nINSPECTOR open\n',
     ],
   })
+  // The address Codebook reads the inspector's endpoint from.
+  assert.match(
+    runs.server.stderr,
+    /Debugger listening on ws:\/\/127\.0\.0\.1:\d+\//,
+  )
 })
 
-// Value: protects=a CommonJS program that a debugged Next server starts with the server's own environment (a helper a route runs) keeps Node's start order: a top-level process.nextTick runs before a promise callback, as without Codebook; fails_when=the baseline switch stays in the server's NODE_OPTIONS (the child inherits --import, starts through Node's asynchronous ESM start and its promise callback runs first, the ship review's pass 3 P1 finding); no_claim=Next's own workers, which build their NODE_OPTIONS from the server's and so run without the switch too (no debugger attaches to them); real Node runs here with NODE_OPTIONS as next 16.4.6 writes it for its forked server
-test('a CommonJS program a debugged Next server starts keeps Node’s start order, because the baseline switch leaves the server’s NODE_OPTIONS', async (context) => {
+test('a CommonJS program a debugged Next server starts keeps Node’s start order, because the import leaves the server’s NODE_OPTIONS', async (context) => {
   // Arrange
   const folder = await mkdtemp(join(tmpdir(), 'codebook-next-child-'))
   context.after(() => removeTestFolder(folder))
@@ -604,7 +608,8 @@ test('a CommonJS program a debugged Next server starts keeps Node’s start orde
       "Promise.resolve().then(() => console.log('PROMISE SEES READY ' + ready))",
     ].join('\n'),
   )
-  const serverPath = join(folder, 'server.cjs')
+  const serverPath = join(folder, NEXT_SERVER_ENTRY)
+  await mkdir(dirname(serverPath), { recursive: true })
   await writeFile(
     serverPath,
     [
@@ -624,21 +629,21 @@ test('a CommonJS program a debugged Next server starts keeps Node’s start orde
   const withTheSwitch = await nodeRunOf(
     [],
     serverPath,
-    `--import=${BASELINE_TIER_OFF_IMPORT_URL} ${NEXT_SERVER_OWN_OPTIONS}`,
+    `--import=${NEXT_DEBUG_IMPORT_URL} ${NEXT_SERVER_OWN_OPTIONS}`,
   )
   // Assert
   assert.deepEqual(
     [withoutCodebook.code, withoutCodebook.stdout],
     [
       0,
-      'SERVER NODE_OPTIONS --max-old-space-size=4096 --enable-source-maps --inspect=127.0.0.1:0\nHELPER SAID PROMISE SEES READY true\n',
+      'SERVER NODE_OPTIONS --max-old-space-size=4096 --enable-source-maps\nHELPER SAID PROMISE SEES READY true\n',
     ],
   )
   assert.deepEqual(
     [withTheSwitch.code, withTheSwitch.stdout],
     [
       0,
-      'SERVER NODE_OPTIONS --max-old-space-size=4096 --enable-source-maps --inspect=127.0.0.1:0\nHELPER SAID PROMISE SEES READY true\n',
+      'SERVER NODE_OPTIONS --max-old-space-size=4096 --enable-source-maps\nHELPER SAID PROMISE SEES READY true\n',
     ],
   )
 })

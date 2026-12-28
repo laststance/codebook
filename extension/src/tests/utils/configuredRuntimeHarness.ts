@@ -312,6 +312,8 @@ export async function configuredRuntimeHarness(
     }
     /** Makes the Vite stand-in refuse to seal with this sentence, as a missing served module does. */
     sealFailure?: string
+    /** Gives the editor window a focus that `bringWindowToFront` changes, and starts it behind another window; the run then shows its page in the editor. */
+    startsBehindAnotherWindow?: boolean
     /** Makes the stand-in seal (the Vite served-module read, or the Next `.next/dev` read) never finish, as a server that stops answering does while a stop is sealed. */
     sealHangs?: boolean
     /** Makes the stand-in server seal answer as {@link readDevelopmentBundle} does for a Next server stop: the layer it sealed (`action-browser` or `rsc`), or the client-component refusal of a `'use client'` file's reference stub. */
@@ -321,7 +323,7 @@ export async function configuredRuntimeHarness(
      */
     serverRuntime?: {
       route?: string | null
-      /** The App paths manifest written to `.next/dev/server/app-paths-manifest.json` (manifest key to compiled page); by default one page for the entry path, such as `/dashboard/page`. */
+      /** The App paths manifest written to `.next/dev/server/app-paths-manifest.json` (manifest key to compiled page); by default one page for the entry path, such as `/reception/page`. */
       appPaths?: Record<string, string>
     }
     /**
@@ -1442,10 +1444,12 @@ export async function configuredRuntimeHarness(
         : undefined
     },
   }
+  /** The id the page's document gave the stop module when it parsed it last, which a page pause names. */
+  let pageScriptId = 'actual'
   const emitCdpPause = (): void => {
     const event = debuggerPausedEvent({
       callFrameId: 'selected-frame',
-      scriptId: 'actual',
+      scriptId: pageScriptId,
       lineNumber: browserLibraryHit
         ? browserLibraryHit.generated.line
         : currentLine - 1,
@@ -2464,7 +2468,22 @@ export async function configuredRuntimeHarness(
       ),
     )
   }
+  const windowState = { focused: !options.startsBehindAnotherWindow }
+  const focusListeners = new Set<(state: { focused: boolean }) => void>()
   const vscode = {
+    ...(options.startsBehindAnotherWindow
+      ? {
+          window: {
+            state: windowState,
+            onDidChangeWindowState: (
+              listener: (state: { focused: boolean }) => void,
+            ): { dispose(): void } => {
+              focusListeners.add(listener)
+              return { dispose: () => void focusListeners.delete(listener) }
+            },
+          },
+        }
+      : {}),
     workspace: {
       textDocuments: documents,
       getWorkspaceFolder: () => undefined,
@@ -2912,11 +2931,8 @@ export async function configuredRuntimeHarness(
       './utils/createBundleVerifier': {
         isChangedOriginalError,
         // The real verifier, with every scan of its sealed map recorded.
-        createBundleVerifier: (
-          sealed: BundleSource,
-          limits?: Parameters<typeof createBundleVerifier>[1],
-        ) => {
-          const verifier = createBundleVerifier(sealed, limits)
+        createBundleVerifier: (sealed: BundleSource) => {
+          const verifier = createBundleVerifier(sealed)
           return {
             ...verifier,
             mappedPositions: (startLine: number, endLine: number) => {
@@ -3313,7 +3329,16 @@ export async function configuredRuntimeHarness(
       apiVersion: 'test',
       commit: 'test',
       chrome: { binary: '/stand-in/chrome', version: '' },
+      ...(options.startsBehindAnotherWindow
+        ? { browserBackend: 'managed' as const }
+        : {}),
     },
+    ...(options.startsBehindAnotherWindow
+      ? {
+          createViewport: () =>
+            Promise.reject(new Error('the stand-in browser has no pane')),
+        }
+      : {}),
     definition,
     control,
     assertWorkspace() {},
@@ -3657,6 +3682,13 @@ export async function configuredRuntimeHarness(
     },
     /** The configuration of each browser the run launched, in order. */
     launchConfigurations,
+    /** Brings the editor window to the front, for a run that `startsBehindAnotherWindow`. */
+    bringWindowToFront: (): void => {
+      windowState.focused = true
+      for (const listener of focusListeners) listener({ focused: true })
+    },
+    /** How many waits for the window's focus are open. */
+    windowWaits: (): number => focusListeners.size,
     /** Reports another main-frame page load, as a Vite dependency-optimizer reload or a click's navigation does. @example harness.reloadPage() */
     reloadPage(): void {
       listeners.get('Page.frameNavigated')?.({
@@ -3810,6 +3842,29 @@ export async function configuredRuntimeHarness(
             ? { hitBreakpointIds: pause.hitBreakpointIds }
             : {}),
         },
+      })
+    },
+    /**
+     * Loads the next document in the main frame, as a followed link or a sent form does: Chrome names why the page asked for it, commits it and parses the stop module under a new id, which every later page pause names.
+     * @param reason - Chrome's word for the request; none for a load the page did not ask for.
+     * @param scriptId - The id the new document gives the stop module.
+     * @example harness.loadNextPage('formSubmissionPost', 'second')
+     */
+    loadNextPage(reason: string | undefined, scriptId: string): void {
+      const url = `${localhostOrigin}/`
+      if (reason)
+        listeners.get('Page.frameRequestedNavigation')?.({
+          frameId: 'main',
+          reason,
+          url,
+          disposition: 'currentTab',
+        })
+      listeners.get('Page.frameNavigated')?.({ frame: { id: 'main', url } })
+      pageScriptId = scriptId
+      listeners.get('Debugger.scriptParsed')?.({
+        scriptId,
+        url: announcedPageUrlOf(bundle.scriptUrl),
+        executionContextId: 1,
       })
     },
     /** Re-announces the sealed module the way the new page generation parses it. @example harness.announceSealedModule('second') */
@@ -3996,7 +4051,7 @@ export async function configuredRuntimeHarness(
     showAfterPage(elements: FakePageElement[]): void {
       afterPageElements = elements
     },
-    /** Makes the page show these elements before the input, so the run's own after-condition expression is read on them just before the last operation: a condition they satisfy makes the run refuse the operation. @example harness.showBeforePage([{ selector: 'h1', textContent: 'Invoices' }]) */
+    /** Makes the page show these elements before the input, so the run's own after-condition expression is read on them just before the last operation: a condition they satisfy makes the run refuse the operation. @example harness.showBeforePage([{ selector: 'h1', textContent: 'Bookings' }]) */
     showBeforePage(elements: FakePageElement[]): void {
       beforePageElements = elements
     },

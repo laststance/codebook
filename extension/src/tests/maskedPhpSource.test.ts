@@ -8,7 +8,7 @@ const masked = (...lines: string[]): string[] =>
   maskSecretSourceValues(['<?php', ...lines], 'config/app.php').slice(1)
 
 // Value: protects=secrets written into PHP source, in each way PHP writes a name and its value on one line; fails_when=an array key, a variable, a constant or the default of env() lets its value out; no_claim=a secret whose name does not say that it is one
-test('a PHP line that gives a value to the name of a secret hides the value', () => {
+test('a PHP line that gives a value to the name of a secret hides the value and nothing else', () => {
   // Arrange
   const lines = [
     "'password' => 'hunter2',",
@@ -29,15 +29,15 @@ test('a PHP line that gives a value to the name of a secret hides the value', ()
 
   // Assert
   assert.deepEqual(shown, [
-    '[masked]',
-    '$token = [masked]',
-    'define([masked]',
-    'const API_KEY = [masked]',
-    '$key = env([masked]',
-    'config([[masked]',
-    '$this->appKey = [masked]',
-    '[masked]',
-    '[masked]',
+    "'password' => [masked],",
+    '$token = [masked];',
+    "define('API_KEY', [masked]);",
+    'const API_KEY = [masked];',
+    "$key = env('APP_KEY', [masked]);",
+    "config(['app.key' => [masked]]);",
+    '$this->appKey = [masked];',
+    "'password_confirmation' => [masked],",
+    "'PHP_AUTH_PW' => [masked],",
     "'PHP_AUTH_USER' => 'ann',",
   ])
 })
@@ -48,7 +48,7 @@ test('a value on the lines below the name of a secret is hidden with it', () => 
   const written: Array<[lines: string[], shown: string[]]> = [
     [
       ["return ['password' =>", "  'hunter2', 'user' => 'ann'];"],
-      ['return [[masked]', "  [masked], 'user' => 'ann'];"],
+      ["return ['password' =>", "  [masked], 'user' => 'ann'];"],
     ],
     [
       ['$token =', "    'hunter2';", "$user = 'ann';"],
@@ -65,15 +65,15 @@ test('a value on the lines below the name of a secret is hidden with it', () => 
     ],
     [
       ['define(', "  'API_KEY',", "  'hunter2',", ');'],
-      ['define(', '  [masked]', '  [masked],', ');'],
+      ['define(', "  'API_KEY',", '  [masked],', ');'],
     ],
     [
       ["'key' => env(", "  'APP_KEY',", "  'hunter2'", '),'],
-      ["'key' => env(", '  [masked]', '  [masked]', '),'],
+      ["'key' => env(", "  'APP_KEY',", '  [masked]', '),'],
     ],
     [
       ['$headers->set(', "  'x-api-key',", "  'hunter2'", ');'],
-      ['$headers->set(', '  [masked]', '  [masked]', ');'],
+      ['$headers->set(', "  'x-api-key',", '  [masked]', ');'],
     ],
   ]
 
@@ -87,7 +87,7 @@ test('a value on the lines below the name of a secret is hidden with it', () => 
   )
 })
 
-// Value: protects=the PHP code a learner asks about; fails_when=a word of code counts as a secret as it does in a template, so everything below a line that names one is hidden: a member, a class with its namespace, a list of names, or the page behind the code; no_claim=a line that holds a quote mark or a digit beside the name
+// Value: protects=the PHP code a learner asks about; fails_when=a word of code counts as a secret as it does in a template, so everything below a line that names one is hidden: a member, a class with its namespace, a list of names in quotes, or the page behind the code; no_claim=a word given to such a name as its value
 test('PHP code that names a secret and gives it no value of its own stays readable', () => {
   // Arrange
   const lines = [
@@ -115,7 +115,7 @@ test('PHP code that names a secret and gives it no value of its own stays readab
     '$password =',
     '    clone $this->hasher;',
     '$request->only(',
-    '    [masked]',
+    "    'password',",
     "    'title',",
     ');',
     'if ($size <MAX && $user->token) {',
@@ -134,6 +134,6 @@ test('the key of an application is a secret in PHP alone', () => {
   // Assert
   assert.deepEqual(
     [inTypeScript, inPhp],
-    [["const appKey = 'ann'"], ['$appKey = [masked]']],
+    [["const appKey = 'ann'"], ['$appKey = [masked];']],
   )
 })

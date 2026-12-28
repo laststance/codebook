@@ -20,7 +20,7 @@ import { describeCargoOptions } from './describeCargoOptions'
  * @returns {@link RustBinRunAsker} resolving `true` only when the learner clicks **Run once** while the run is still waiting.
  * @example
  * const ask = createRustBinRunAsker(show, notifyEnded)
- * await ask({ runId: 'r1', packageName: 'fallow-cli', kind: 'bin', binName: 'fallow', cargoFeatures: {}, cwd: '.', argsPreview: ', 1 argument ["list"]' }, signal)
+ * await ask({ runId: 'r1', packageName: 'pantry-cli', kind: 'bin', binName: 'pantry', cargoFeatures: {}, cwd: '.', argsPreview: ', 1 argument ["list"]' }, signal)
  */
 export function createRustBinRunAsker(
   show: ShowModalQuestion,

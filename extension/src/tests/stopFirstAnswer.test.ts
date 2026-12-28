@@ -21,7 +21,7 @@ import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
 
 const RUN_ID = '33333333-3333-4333-8333-333333333333'
 const SOURCE_PATH = 'packages/signals/src/core/core.ts'
-/** As long as the executed file of the stop measured natively in `solidjs/solid`. */
+/** A source file of several thousand lines, as the core of a library can have. */
 const SOURCE_TEXT = `${'  // signal\n'.repeat(8_230)}const valueChanged = true\n`
 const RUNNER_PATH =
   'node_modules/.pnpm/@vitest+runner@4.1.6/node_modules/@vitest/runner/dist/chunk-artifact.js'

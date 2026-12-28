@@ -82,7 +82,7 @@ function windowOf(current: Task): VitestTestWindow | undefined {
   return overCdp
 }
 
-// Value: protects=a test inside describe.concurrent (drizzle-orm's makePgArray) can be explained live when the cited title leaves it the only test that runs; fails_when=every concurrent test is refused, as in candidate 5f1c1c968; no_claim=what Vitest itself writes into a task's mode (measured on Vitest 3.1.4 and 5.1.1 by an E1 probe)
+// Value: protects=a test inside describe.concurrent can be explained live when the cited title leaves it the only test that runs; fails_when=every concurrent test is refused, as in candidate 5f1c1c968; no_claim=what Vitest itself writes into a task's mode (measured on Vitest 3.1.4 and 5.1.1 by an E1 probe)
 test('a concurrent test that runs alone in its file is confirmed as the cited test', () => {
   // Arrange
   const { quoted } = concurrentFile(['skip', 'run', 'todo'])

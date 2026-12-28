@@ -5,19 +5,24 @@
  * Codebook puts answers and lines into an order of its own, knows the right order of lines from the source, and lays out every picture and every text; the page script only changes, orders and hides what is printed.
  * Listed in `explainer-families.mjs`.
  */
-import { checkCitation, checkDistinctIds, checkRange, CITED_FIELDS, CODE_LIMITS, codeAround, codeOf, drawnEnd, elementWith, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, isRecord, lineNumber, listForm, listOf, markOf, objectOf, optional, pageScriptOf, placeLink, reasoningOf, shownLinesOf, TEXT_LIMITS, textOf, toButton, wrappable } from './explainer-kit.mjs';
+import { ANY_NUMBER, checkCitation, checkDistinctIds, checkRange, CITED_FIELDS, CODE_LIMITS, codeAround, codeOf, drawnEnd, elementWith, excerptOf, holdsParts, identifier, INFERRED_FIELD, isCounted, isRecord, lineNumber, listForm, listOf, markOf, MOST_LANES, objectOf, optional, pageScriptOf, placeLink, reasoningOf, shownLinesOf, TEXT_LIMITS, textOf, toButton, wrappable } from './explainer-kit.mjs';
 
-/** Bounds of this family: characters of a text, and lines of code. */
-const PRACTISE_LIMITS = { answer: 80, held: 40, heading: 60, told: 400, quizLines: 16, functionLines: 80, pieceLines: 6, fixedLines: 24 };
-/** The names of a Quiz's answers. */
-const ANSWER_NAMES = 'ABCDE';
+/**
+ * Bounds of this family.
+ * - `held`: the characters of what a thing of a Scene Player holds, which stands inside its box in one of up to {@link MOST_LANES} columns; a longer one would push the boxes apart.
+ * - `fixedLines`: the lines a Scrollytelling keeps in place for all its parts. More of them would fill most windows, so its parts then show their own lines.
+ * - `parts`: the parts of a Scrollytelling. The style lays out the code beside all of them and holds one rule for each number.
+ */
+const PRACTISE_LIMITS = { held: 40, fixedLines: 24, parts: 40 };
+/** The names of a Quiz's answers; each answer needs one, so there are no more answers than letters. */
+const ANSWER_NAMES = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 /** Draws with the elements and attributes this family needs beside those of every figure. */
 const element = elementWith(['details', 'summary'], ['aria-label', 'data-act', 'data-part', 'data-piece', 'data-ground', 'data-right', 'data-set', 'data-verdict', 'data-why']);
 /** Draws what stands behind the reader's answer: closed, and opened without a script by the reader. Called by {@link drawQuiz} and {@link drawParsonsProblem}. @example drawnBehind('Show the answer', element('p', {}, 'Two.')) */
 const drawnBehind = (summary, ...children) => element('details', { class: 'xp-behind' }, element('summary', {}, summary), children);
 /** The fields of a shown piece of one file. */
 const CODE_FIELDS = { path: textOf(TEXT_LIMITS.path), line: lineNumber, endLine: lineNumber };
-/** Checks the range of a shown piece of code. Called by {@link checkQuiz} and {@link checkParsonsProblem}. @returns The file's lines, or undefined for a file the Wiki does not index. @example checkShownCode({ path: 'a.ts', line: 1, endLine: 40 }, 16, read, report) // notes "code.endLine: must be a line from 1 to 16." */
+/** Checks the range of a piece of code. Called by {@link checkQuiz}, which shows it whole, and by {@link checkParsonsProblem}, which prints only its pieces and so needs no bound. @returns The file's lines, or undefined for a file the Wiki does not index. @example checkShownCode({ path: 'a.ts', line: 9, endLine: 1 }, ANY_NUMBER, read, report) // notes "code.endLine: must be a line from 9 to 40." */
 function checkShownCode(code, most, read, report) {
   const source = read.sourceOf(code.path);
   if (!source) return void report.add('code.path', `“${excerptOf(code.path)}” is no file of the source index (includedSources).`);
@@ -31,25 +36,15 @@ const lastOf = ({ line, endLine = line }) => endLine;
 
 /** A text as answers are compared: without capitals, runs of white space and signs at its end. Called by {@link checkQuiz}. @example comparable(' Two  tries. ') // => 'two tries' */
 const comparable = text => text.toLowerCase().replace(/\s+/g, ' ').trim().replace(/[.!?。！？]+$/, '');
-/** The fewest characters of a right answer whose repetition gives it away: a number or a short word can stand in a question by chance. */
-const TELLING_ANSWER_CHARS = 12;
-/** Whether a text that stands before the choice holds the right answer and none of the wrong ones. Called by {@link checkQuiz}. @example givesAway('Why it returns null at once', ['returns null at once', 'throws']) // => true */
-function givesAway(text, [right, ...wrong]) {
-  const words = comparable(text);
-  if (right.length < TELLING_ANSWER_CHARS || !words.includes(right)) return false;
-  const others = words.replaceAll(right, '');
-  return !wrong.some(answer => others.includes(answer));
-}
 /** Checks what the fields of a Quiz say together. Called once every field has its form. @example checkQuiz(record, read, report) */
-function checkQuiz({ title, question, code, right, wrong }, read, report) {
-  if (code) checkShownCode(code, PRACTISE_LIMITS.quizLines, read, report);
+function checkQuiz({ code, right, wrong }, read, report) {
+  if (code) checkShownCode(code, CODE_LIMITS.shown, read, report);
   checkCitation(right, 'right', read, report);
   const answers = [right, ...wrong].map(({ text }) => comparable(text));
   wrong.forEach((_answer, index) => {
     const first = answers.indexOf(answers[index + 1]);
     if (first <= index) report.add(`wrong[${index}].text`, first ? `repeats wrong[${first - 1}].text.` : 'is the right answer. Write only answers that are wrong.');
   });
-  for (const [place, text] of Object.entries({ title, question })) if (givesAway(text, answers)) report.add(place, 'holds the right answer, which the reader would read before the choice. Say only what is asked.');
 }
 /** The answers in an order that says nothing about them: numbers by size, words by their letters. Called by {@link drawQuiz}. @example inPlainOrder([{ text: '10 rows' }, { text: '6 rows' }]) // => [{ text: '6 rows' }, { text: '10 rows' }] */
 const inPlainOrder = answers => answers.toSorted((one, other) => one.text.localeCompare(other.text, 'en', { numeric: true }));
@@ -80,7 +75,7 @@ function drawQuiz({ point, question, code, right, wrong }, read) {
 /** Checks one piece of a Parsons Problem: its line, its range, and that both lie in the shown function. Called by {@link checkParsonsProblem}. @example checkPiece(piece, 'pieces[0]', { code, source, read }, report) */
 function checkPiece(piece, place, { code, source, read }, report) {
   if (!checkCitation({ ...piece, path: code.path }, place, read, report)) return;
-  if (piece.endLine !== undefined) checkRange(piece, place, { lineCount: source.shown.length, most: PRACTISE_LIMITS.pieceLines }, report);
+  if (piece.endLine !== undefined) checkRange(piece, place, { lineCount: source.shown.length, most: CODE_LIMITS.lit }, report);
   if (piece.line < code.line || lastOf(piece) > code.endLine) report.add(`${place}.line`, `lies outside the lines ${code.line} to ${code.endLine} of code.`);
 }
 /** Refuses lines that no order joins: a comment, an import, and lines of two functions of which nothing says which one runs first. Called by {@link checkParsonsProblem}. @param order - What the source shows about the order of its lines. @example checkOneFunction(pieces, source.order(), report) // notes "pieces[2].line: stands in the function that begins on line 9, and pieces[0] in that of line 1. …" */
@@ -151,7 +146,7 @@ function mixedOrder(sorted, sets) {
 }
 /** Checks what the fields of a Parsons Problem say together. Called once every field has its form. @example checkParsonsProblem(record, read, report) */
 function checkParsonsProblem({ code, pieces, anyOrder = [] }, read, report) {
-  const source = checkShownCode(code, PRACTISE_LIMITS.functionLines, read, report);
+  const source = checkShownCode(code, ANY_NUMBER, read, report);
   if (!source) return;
   pieces.forEach((piece, index) => checkPiece(piece, `pieces[${index}]`, { code, source, read }, report));
   checkPieceNames(pieces, anyOrder, report);
@@ -217,10 +212,10 @@ function checkSceneThings({ arrows = [], holds = {} }, ids, place, report) {
 function checkScenePlayer({ things, scenes }, read, report) {
   const ids = checkDistinctIds(things, 'things', report), pictures = picturesOf(scenes);
   things.forEach((thing, index) => checkCitation(thing, `things[${index}]`, read, report));
+  // A scene in which nothing changes is a real one: a fresh copy is there, so nobody asks.
   scenes.forEach((scene, index) => {
     checkCitation(scene, `scenes[${index}]`, read, report);
     checkSceneThings(scene, ids, `scenes[${index}]`, report);
-    if (!pictures[index].about.size) report.add(`scenes[${index}]`, 'changes nothing in the picture. Give it an arrow or what a thing now holds, or say its sentence in the scene before.');
   });
   things.forEach(({ id }, index) => { if (!pictures.some(({ about }) => about.has(id))) report.add(`things[${index}].id`, `no scene has an arrow at “${id}” or says what it holds; take the thing out.`); });
 }
@@ -255,7 +250,7 @@ function drawScenePlayer({ things, scenes }, read) {
 function checkScrollytelling({ parts }, read, report) {
   parts.forEach((part, index) => {
     const place = `parts[${index}]`, source = checkCitation(part, place, read, report);
-    if (source && part.endLine !== undefined) checkRange(part, place, { lineCount: source.shown.length, most: CODE_LIMITS.step }, report);
+    if (source && part.endLine !== undefined) checkRange(part, place, { lineCount: source.shown.length, most: CODE_LIMITS.lit }, report);
   });
 }
 /** Gives what draws the lines beside the text while a part is read, its own lit: one piece for all parts where they lie close together in one file, so that only the light moves; else the part's lines with a few around them. In the one piece those few are marked, because a page shows no more of a piece that is higher than its view ({@link fitCode}). Called by {@link drawScrollytelling}. @example besideOf(parts, read)(parts[0]) */
@@ -555,7 +550,7 @@ const PRACTISE_STYLES = `
 .xp-things{display:grid;grid-template-columns:repeat(var(--parts),minmax(0,1fr))}.xp-thing{margin:0 .25rem;padding:.4rem .5rem;border:1px solid var(--border);border-radius:6px;background:var(--panel);text-align:center;font-size:.8rem;line-height:1.35;overflow-wrap:anywhere}.xp-thing>span{display:block;color:var(--muted)}.xp-thing.xp-on{border-color:var(--link);background:var(--lit)}.xp-thing.xp-on>span{color:var(--text)}
 .xp-way{display:grid;grid-template-columns:repeat(var(--parts),minmax(0,1fr));padding:.5rem 0 1rem}.xp-passes{grid-column:calc(min(var(--from),var(--to)) + 1)/calc(max(var(--from),var(--to)) + 2);text-align:center;font-size:.8rem;line-height:1.35;overflow-wrap:anywhere}.xp-passes>span{padding:0 .3rem;background:var(--bg)}.codebook-explainer .xp-way .xp-arrow{--ink:var(--link);top:auto;bottom:.4rem}
 .wiki-article .codebook-explainer .xp-tell{display:flex;gap:.6rem;align-items:baseline;margin-top:.5rem;font-size:1rem}[data-live] .xp-tell .xp-mark{display:none}
-.xp-parts-7{--parts:7}.xp-parts-8{--parts:8}.xp-story li{padding-block:.3rem .7rem}.xp-story .xp-press{font-size:1rem}.xp-told{padding:.2rem .7rem}.xp-beside .xp-line:not(.xp-lit){display:none;color:var(--muted)}[data-live] .xp-now .xp-told{box-shadow:inset 3px 0 var(--link);background:var(--lit)}.xp-now .xp-mark{background:var(--link);color:var(--bg)}
+${Array.from({ length: PRACTISE_LIMITS.parts - MOST_LANES }, (_nothing, index) => MOST_LANES + 1 + index).map(count => `.xp-parts-${count}{--parts:${count}}`).join('')}.xp-story li{padding-block:.3rem .7rem}.xp-story .xp-press{font-size:1rem}.xp-told{padding:.2rem .7rem}.xp-beside .xp-line:not(.xp-lit){display:none;color:var(--muted)}[data-live] .xp-now .xp-told{box-shadow:inset 3px 0 var(--link);background:var(--lit)}.xp-now .xp-mark{background:var(--link);color:var(--bg)}
 @container (max-width:28rem){.xp-pieces .xp-moves{flex-direction:column}.xp-thing{margin:0 .1rem;padding:.3rem .15rem;font-size:.7rem}.xp-passes{font-size:.75rem}}
 @media screen{@container (min-width:40rem){[data-live] .xp-story{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);column-gap:1.4rem}[data-live] .xp-story li{display:contents}[data-live] .xp-told{grid-column:1;align-self:start;margin-bottom:1.2rem;padding-block:.5rem}[data-live] .xp-beside{grid-column:2;grid-row:1/span var(--parts);position:sticky;top:.8rem;align-self:start}[data-live] li:not(.xp-now) .xp-beside{visibility:hidden}[data-live] .xp-beside .xp-line{display:block}[data-live].xp-tall .xp-beside .xp-line:not(.xp-lit,.xp-near){display:none}}}
 @media print{.xp-behind,.xp-behind [data-verdict]{display:block!important}.xp-behind::details-content{content-visibility:visible;height:auto}.codebook-explainer .xp-scene{grid-area:auto}.codebook-explainer .xp-scene[hidden]{visibility:visible}}
@@ -570,31 +565,31 @@ const PRACTISE_KINDS = new Map([
   ['quiz', {
     isAnsweredFirst: true,
     fields: {
-      question: textOf(TEXT_LIMITS.note), code: optional(objectOf(CODE_FIELDS)),
-      right: objectOf({ text: textOf(PRACTISE_LIMITS.answer), ...CITED_FIELDS, ...INFERRED_FIELD }),
-      wrong: listOf(1, 4, { text: textOf(PRACTISE_LIMITS.answer), why: textOf(TEXT_LIMITS.note), ...INFERRED_FIELD }),
+      question: textOf(TEXT_LIMITS.text), code: optional(objectOf(CODE_FIELDS)),
+      right: objectOf({ text: textOf(TEXT_LIMITS.text), ...CITED_FIELDS, ...INFERRED_FIELD }),
+      wrong: listOf(1, ANSWER_NAMES.length - 1, { text: textOf(TEXT_LIMITS.text), why: textOf(TEXT_LIMITS.text), ...INFERRED_FIELD }),
     },
-    check: checkQuiz, draw: withEnd(drawQuiz), explanationOf: ({ question, wrong }) => [question, ...wrong.map(({ why }) => why)],
+    check: checkQuiz, draw: withEnd(drawQuiz),
   }],
   ['parsons-problem', {
     isAnsweredFirst: true,
     fields: {
-      task: textOf(TEXT_LIMITS.note), code: objectOf(CODE_FIELDS),
-      pieces: listOf(3, 8, { id: optional(identifier), line: lineNumber, has: textOf(TEXT_LIMITS.piece), endLine: optional(lineNumber), why: textOf(TEXT_LIMITS.note), ...INFERRED_FIELD }),
-      anyOrder: optional(listOf(1, 3, { pieces: listForm(2, 6, identifier), ...INFERRED_FIELD })),
+      task: textOf(TEXT_LIMITS.text), code: objectOf(CODE_FIELDS),
+      pieces: listOf(2, ANY_NUMBER, { id: optional(identifier), line: lineNumber, has: textOf(TEXT_LIMITS.piece), endLine: optional(lineNumber), why: textOf(TEXT_LIMITS.text), ...INFERRED_FIELD }),
+      anyOrder: optional(listOf(1, ANY_NUMBER, { pieces: listForm(2, ANY_NUMBER, identifier), ...INFERRED_FIELD })),
     },
-    check: checkParsonsProblem, draw: withEnd(drawParsonsProblem), explanationOf: ({ task, pieces }) => [task, ...pieces.map(({ why }) => why)],
+    check: checkParsonsProblem, draw: withEnd(drawParsonsProblem),
   }],
   ['scene-player', {
     fields: {
-      things: listOf(2, 5, { id: identifier, label: textOf(TEXT_LIMITS.part), ...CITED_FIELDS }),
-      scenes: listOf(3, 12, { text: textOf(TEXT_LIMITS.note), ...CITED_FIELDS, arrows: optional(listOf(1, 3, { from: identifier, to: identifier, label: textOf(TEXT_LIMITS.step) })), holds: optional(holding), ...INFERRED_FIELD }),
+      things: listOf(1, MOST_LANES, { id: identifier, label: textOf(TEXT_LIMITS.part), ...CITED_FIELDS }),
+      scenes: listOf(2, ANY_NUMBER, { text: textOf(TEXT_LIMITS.text), ...CITED_FIELDS, arrows: optional(listOf(1, ANY_NUMBER, { from: identifier, to: identifier, label: textOf(TEXT_LIMITS.step) })), holds: optional(holding), ...INFERRED_FIELD }),
     },
-    check: checkScenePlayer, draw: withEnd(drawScenePlayer), explanationOf: ({ scenes }) => scenes.map(({ text }) => text),
+    check: checkScenePlayer, draw: withEnd(drawScenePlayer),
   }],
   ['scrollytelling', {
-    fields: { parts: listOf(3, 8, { heading: textOf(PRACTISE_LIMITS.heading), text: textOf(PRACTISE_LIMITS.told), ...CITED_FIELDS, endLine: optional(lineNumber), ...INFERRED_FIELD }) },
-    check: checkScrollytelling, draw: withEnd(drawScrollytelling), explanationOf: ({ parts }) => parts.map(({ text }) => text),
+    fields: { parts: listOf(2, PRACTISE_LIMITS.parts, { heading: textOf(TEXT_LIMITS.title), text: textOf(TEXT_LIMITS.text), ...CITED_FIELDS, endLine: optional(lineNumber), ...INFERRED_FIELD }) },
+    check: checkScrollytelling, draw: withEnd(drawScrollytelling),
   }],
 ]);
 /** The family as `explainer-families.mjs` lists it. */

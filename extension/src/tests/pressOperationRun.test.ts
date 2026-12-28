@@ -26,7 +26,7 @@ const palette: RepositoryOperation = {
 }
 const submit: RepositoryOperation = {
   kind: 'click',
-  title: 'Create Invoice',
+  title: 'Create Booking',
   selector: 'button[type=submit]',
 }
 
@@ -219,7 +219,7 @@ const focusedSearchField = {
   isFocused: true,
 }
 
-// Protects from: a chat that starts the whole run over because a Tab key without a selector would have gone to the text field it had just filled (Solid's todos, 2026-12-26).
+// Protects from: a chat that starts the whole run over because a Tab key without a selector would have gone to the text field it had just filled.
 test('a key refused because it would go to a text field leaves the run open, and the same operation with the field as its corrected selector sends it once', async (context) => {
   // Arrange
   const { run, keys, suppressInputPause } = await configuredRuntimeHarness(

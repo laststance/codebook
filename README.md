@@ -1,6 +1,6 @@
 # Codebook
 
-Understand an actual project's code through standard editor AI chat, real execution and the native debugger in **VS Code and Cursor**. Save an explained code path as learning material, or independently generate a repository-wide DeepWiki site.
+Understand an actual project's code through standard editor AI chat, real execution and the native debugger in **VS Code and Cursor**. Save an explained code path as learning material, or independently generate a Wiki of the whole repository. Codebook is made for any codebase you open, not for chosen ones.
 
 ## Product features
 
@@ -8,7 +8,7 @@ Understand an actual project's code through standard editor AI chat, real execut
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Live explanation                        | Ask `/codebook` in Copilot Chat or Cursor Agent. The AI operates the real application/runtime, pauses actual source, explains in chat and continues. Inspect values in the native debugger.                                                                                                  |
 | Learning replay / time-travel debugging | Replay the application, the source executing at that time and historical values/stack in the native debugger in sync. Repeatedly step backward/forward and seek after runtime exit. The live chat area becomes a learning summary with a sequence diagram.                                   |
-| Independent LLM Wiki / DeepWiki         | Reproduce DeepWiki itself through the editor AI's generation skill: full chapters, diagrams, source citations, reader navigation and repository Q&A. Keep local/configurable output, chat/browser updates and source links into your editor. Runtime/debug MCP and learning are independent. |
+| Independent LLM Wiki / DeepWiki         | The editor AI's generation skill writes a Wiki that makes this codebase understood, in a reader with what DeepWiki's reader offers: chapters, diagrams, source citations, navigation and repository Q&A. Its content is its own. Keep local/configurable output, chat/browser updates and source links into your editor. Runtime/debug MCP and learning are independent. |
 
 The owner retired the three selectable UI themes, not these distinct feature screens. Codebook Activity Bar navigation reaches them. The [v9 product image](PRODUCT_GOAL.md#design-target) is owner-approved after GStack design review. Implementation follows the [working loop](AGENTS.md#working-loop) and the [acceptance map](PRODUCT_GOAL.md#product-acceptance-map), with mandatory visual inspection.
 
@@ -18,9 +18,9 @@ Codebook contributes `debug.focusEditorOnBreak: false` as the native debugger de
 
 This is a preview, not a Marketplace or Open VSX release. [VERSION](VERSION) names the current development version, the [change history](CHANGELOG.md) says what each version changes, and the active cycle Issue (the open Issue with the label `cycle`) says where the delivery stands. The records of the cycles before Cycle 0048, with their tests, trials and limits, are kept under the tag [`docs-archive-2026-10-20`](https://github.com/laststance/codebook/tree/docs-archive-2026-10-20/docs/cycles); from Cycle 0048 on, the cycle's Issue holds its tasks and state, and its pull requests the results.
 
-The specification is [goal version 21](PRODUCT_GOAL.md), and the implementation targets external repositories. Historical fixture or coupled-Wiki success is not proof of that destination.
+The specification is [goal version 22](PRODUCT_GOAL.md), and the implementation targets external repositories. Historical fixture or coupled-Wiki success is not proof of that destination.
 
-Until final acceptance begins, actual-editor development verification uses the owner-designated [nextjs-dashboard checkout](AGENTS.md#development-target). Final acceptance requires [all twenty-five designated projects in two stages](PRODUCT_GOAL.md#final-acceptance-protocol), both editors and every applicable runtime use case. No Stage 1 or Stage 2 PASS is claimed under goal version 18 or any earlier version.
+Until final acceptance begins, development tries Codebook on open-source repositories that [a script draws at random](AGENTS.md#development-target), each used once. What the AI writes is judged by whether it is true and makes the code understood, never by [a fixed question, answer, subject or count](PRODUCT_GOAL.md#no-fixed-answers). Final acceptance is where the candidate meets [the twenty-five designated projects](PRODUCT_GOAL.md#final-acceptance-protocol), in two stages, both editors and every applicable runtime use case. No Stage 1 or Stage 2 PASS is claimed under goal version 21 or any earlier version.
 
 ## Start here
 

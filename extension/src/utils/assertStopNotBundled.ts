@@ -6,14 +6,14 @@ import { StudyError } from '../errors'
 const SOURCE_MAP_COMMENT = /\/[/*][#@]\s*sourceMappingURL\s*=/
 
 /**
- * Refuses a stop file that is bundled (DXR9): it carries a `sourceMappingURL` comment, or the stop's own line is longer than the limit. A long line elsewhere in the file does not matter.
- * Called by {@link resolveChromeExtensionRun} for each stop whose file the context loads.
+ * Refuses a stop file that is bundled: it carries a `sourceMappingURL` comment, or the stop's own line is longer than the limit. A long line elsewhere in the file does not matter.
+ * Called by {@link resolveUnpackedExtensionStop} for each stop whose file the context loads.
  * @param stopIndex - The stop's 1-based position, named in the sentence.
  * @param source - The stop file's text.
  * @param stopLine - The stop's own line text.
  * @throws `BUNDLED_EXTENSION_UNSUPPORTED` naming the rule that fired.
  * @example
- * assertStopNotBundled(1, 'x\n//# sourceMappingURL=a.map\n', 'x') // throws "Stop 1 is in a bundled file; …"
+ * assertStopNotBundled(1, 'x\n//# sourceMappingURL=a.map\n', 'x') // throws "Stop 1 is in a file a build wrote …"
  */
 export function assertStopNotBundled(
   stopIndex: StopNumber,
@@ -28,6 +28,6 @@ export function assertStopNotBundled(
   if (rule === undefined) return
   throw new StudyError(
     'BUNDLED_EXTENSION_UNSUPPORTED',
-    `Stop ${stopIndex} is in a bundled file; this version explains unbundled extension sources only. Rule: ${rule}.`,
+    `Stop ${stopIndex} is in a file a build wrote (${rule}), not in the project's own source. Declare the original source file with the project-build adapter, which finds it through the build's source maps.`,
   )
 }

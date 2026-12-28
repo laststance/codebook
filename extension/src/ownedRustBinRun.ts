@@ -2,7 +2,7 @@ import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
   NODE_SERVER_STOP_DEADLINE_MS,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
-  RUST_BIN_RUN_TIMEOUT_MS,
+  PROGRAM_RUNNING_TIMEOUT_MS,
 } from './constants'
 import type { OutputChannel, RunId } from './domainTypes'
 import { StudyError } from './errors'
@@ -103,7 +103,7 @@ export class OwnedRustBinRun
       deps,
       {
         runProfile: 'rust-bin',
-        runTimeoutMs: RUST_BIN_RUN_TIMEOUT_MS,
+        runTimeoutMs: PROGRAM_RUNNING_TIMEOUT_MS,
         sanitizeText: (hideRoots) =>
           createRustBinArgSanitizer(hideRoots, deps.configuration.args),
       },

@@ -31,9 +31,9 @@ function hopIdOf(requestId: string, method: string, target: string): string {
  *
  * Why it exists: a route-handler pause is the learner's only when the browser sent a request for it after the stop's operation, and the browser's own `Network` events are the only record of that. Created once per run by {@link ConfiguredBrowserRun}, fed by the browser participant's `Network.requestWillBeSent`; it keeps at most {@link ROUTE_HANDLER_REQUEST_LIMIT} requests, oldest dropped.
  * @example
- * const tracker = new RouteHandlerRequests(['/api/todos'])
- * tracker.start({ requestId: '7', method: 'POST', url: 'http://localhost:3000/api/todos' }, 2, 100)
- * tracker.list() // => [{ id: '7', method: 'POST', pathname: '/api/todos', target: '/api/todos', window: 2, startedAtMs: 100, wallTimeMs: … }]
+ * const tracker = new RouteHandlerRequests(['/api/items'])
+ * tracker.start({ requestId: '7', method: 'POST', url: 'http://localhost:3000/api/items' }, 2, 100)
+ * tracker.list() // => [{ id: '7', method: 'POST', pathname: '/api/items', target: '/api/items', window: 2, startedAtMs: 100, wallTimeMs: … }]
  */
 export class RouteHandlerRequests {
   private readonly requests = new Map<string, TrackedRouteHandlerRequest>()
@@ -65,7 +65,7 @@ export class RouteHandlerRequests {
    * @param event - The method and URL of `Network.requestWillBeSent`, and its `wallTime` in seconds since the epoch when the event has one.
    * @param window - The number of operations dispatched so far, when the event arrived.
    * @param nowMs - The run's clock reading.
-   * @example tracker.start({ requestId: '7', method: 'GET', url: 'http://localhost:3000/api/todos' }, 0, 5)
+   * @example tracker.start({ requestId: '7', method: 'GET', url: 'http://localhost:3000/api/items' }, 0, 5)
    */
   start(
     event: {
@@ -126,7 +126,7 @@ export class RouteHandlerRequests {
    * Called when the page's request is stamped ({@link PageRequestStamps}).
    * @param event - The request's id, method and URL.
    * @returns The record; `undefined` for a request that was not kept or was dropped since.
-   * @example tracker.find({ requestId: '7', method: 'POST', url: 'http://localhost:3000/api/todos' })?.window // => 2
+   * @example tracker.find({ requestId: '7', method: 'POST', url: 'http://localhost:3000/api/items' })?.window // => 2
    */
   find(event: {
     requestId: string

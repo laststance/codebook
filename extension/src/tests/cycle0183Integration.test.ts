@@ -164,7 +164,6 @@ test('codebook://help/node-test exposes nodeNative help and Vitest explicit conf
   assert.match(help.nodeNative.command, /--test-isolation=none/)
   assert.match(help.nodeNative.titlePattern, /t\.test\(\)/)
   assert.match(help.limits.vitest, /explicit config/)
-  assert.match(help.limits.vitest, /test\.ts/)
   assert.equal(NODE_NATIVE_TEST_API, '1.55')
   assert.equal(NODE_SCRIPT_ARGS_MINIMUM_API, '1.55')
 })
@@ -389,7 +388,7 @@ test('extension README and bundled skill reference document API 1.55 node-native
   // Act
   const missingReadme = [
     "#### Tests on Node's built-in test runner (MCP API 1.55)",
-    'Explicit Vitest `config`, `project`, and `packageRoot`, and `test.ts` filenames (MCP API 1.55)',
+    'Explicit Vitest `config`, `project`, and `packageRoot` (MCP API 1.55)',
     'including Node 24 native TypeScript and bounded CLI `args`, MCP API 1.55',
     'SCRIPT_NOT_CONFIRMED',
     'header version 4',
@@ -399,7 +398,6 @@ test('extension README and bundled skill reference document API 1.55 node-native
     'adapter: "node-native"',
     'API 1.55',
     'vitest.unit.config.ts',
-    'test-ssr.ts',
     'loader: "node"',
     'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX',
     'SCRIPT_NOT_CONFIRMED',

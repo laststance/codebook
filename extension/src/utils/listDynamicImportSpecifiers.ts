@@ -1,5 +1,3 @@
-import { STATIC_PAGE_IMPORT_SCAN_MAX_CHARS } from '../constants'
-
 /** Characters that may precede a dynamic import's keyword without making it a different name: `reimport(` and `a.import(` are no dynamic import. */
 const IDENTIFIER_PART_PATTERN = /[\w$.]/
 
@@ -76,26 +74,25 @@ function skipNonCode(text: string, cursor: number): number | undefined {
 /**
  * Lists the literal specifiers of the dynamic `import('…')` calls that are code, in a single linear pass.
  *
- * Why it exists: a regex over the whole text also matches `import('lib')` inside a comment or a string, so a valid page would be refused as needing a bundler. This scan skips `//` and block comments and string and template literals, never re-reads a region, and reads at most {@link STATIC_PAGE_IMPORT_SCAN_MAX_CHARS} characters. Called by {@link firstBareImport}.
- * @param text - The script text; only its first {@link STATIC_PAGE_IMPORT_SCAN_MAX_CHARS} characters are read.
+ * Why it exists: a regex over the whole text also matches `import('lib')` inside a comment or a string, so a valid page would be refused as needing a bundler. This scan skips `//` and block comments and string and template literals, and never re-reads a region. Called by {@link firstBareImport}.
+ * @param text - The script text.
  * @returns The specifiers in text order.
  * @example listDynamicImportSpecifiers("// import('a')\nimport('b')") // => ['b']
  */
 export function listDynamicImportSpecifiers(text: string): string[] {
-  const scanned = text.slice(0, STATIC_PAGE_IMPORT_SCAN_MAX_CHARS)
   const specifiers: string[] = []
   let cursor = 0
-  while (cursor < scanned.length) {
-    const afterNonCode = skipNonCode(scanned, cursor)
+  while (cursor < text.length) {
+    const afterNonCode = skipNonCode(text, cursor)
     if (afterNonCode !== undefined) {
       cursor = afterNonCode
       continue
     }
     const isKeyword =
-      scanned.startsWith('import', cursor) &&
-      !IDENTIFIER_PART_PATTERN.test(scanned.charAt(cursor - 1))
+      text.startsWith('import', cursor) &&
+      !IDENTIFIER_PART_PATTERN.test(text.charAt(cursor - 1))
     const call = isKeyword
-      ? readImportCall(scanned, cursor + 'import'.length)
+      ? readImportCall(text, cursor + 'import'.length)
       : undefined
     if (call !== undefined) specifiers.push(call.specifier)
     cursor = call?.end ?? cursor + 1

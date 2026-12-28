@@ -50,7 +50,7 @@ function summary(
     testResult: 'passed',
     stopCount: 2,
     explainedStopCount: 2,
-    learningCoverage: 'complete',
+    learningCoverage: 'saved',
     learningMissing: [],
     captureMissing: [],
     materialRevision: 0,
@@ -220,7 +220,7 @@ test('Save after the result asks nothing and ends saved with every stop explaine
       needs: { stopSequences: [2, 3], resultSequence: 4 },
       materialRevision: 1,
       missing: [],
-      coverage: 'complete',
+      coverage: 'saved',
     },
   })
   recorder.use(record)
@@ -243,14 +243,13 @@ test('Save after the result asks nothing and ends saved with every stop explaine
   assert.deepEqual(recorder.notified, [])
 })
 
-// Value: protects=a partial save naming each missing part in order, and one warning that asks the chat only for explanation gaps and offers Open replay; fails_when=a part is dropped, a capture gap is offered to the chat, or the notification is missing; why_new=Save had one sentence for every gap (DS9, X3, AC3); seam=the store's summary is a fake; no_claim=the host's notification look
-test('a partially saved test replay names each missing part and raises one notification that asks the chat only for explanations', async () => {
+// Value: protects=a partial save naming what the recording lacks, with one warning that offers Open replay; fails_when=a part is dropped, or the warning asks the chat to explain the stop it left out; seam=the store's summary is a fake; no_claim=the host's notification look
+test('a test replay whose recording lacks a stop state is partially saved, names it and asks for no explanation', async () => {
   // Arrange
   const recorder = recordingHost({
     summaries: [
       async () =>
         summary({
-          learningCoverage: 'partial',
           learningMissing: [{ kind: 'stop', stop: 2 }],
           captureMissing: [{ kind: 'stop-state', stop: 1 }],
           explainedStopCount: 1,
@@ -269,12 +268,69 @@ test('a partially saved test replay names each missing part and raises one notif
   assert.equal(item?.text, '$(warning) Learning partially saved · Open replay')
   assert.equal(
     item?.tooltip,
-    'Saved available learning · Test passed · exit code 0 · Missing: an explanation step for stop 2, recorded debugger state of stop 1. Open replay to inspect retained evidence.',
+    'Saved available learning · Test passed · exit code 0 · Missing: recorded debugger state of stop 1. Open replay to inspect retained evidence.',
   )
   assert.deepEqual(recorder.notified, [
     {
       severity: 'warning',
-      text: 'Learning partially saved. Ask the chat for an explanation step for stop 2, then save again. Not recorded: recorded debugger state of stop 1. An explanation cannot add them; only a new test run records them.',
+      text: 'Learning partially saved. Not recorded: recorded debugger state of stop 1. An explanation cannot add them; only a new test run records them.',
+      actions: ['Open replay'],
+    },
+  ])
+})
+
+// Protects: a chat that is told of a worse replay for each stop it leaves out, and then writes a step that says nothing.
+test('a test replay whose explanation leaves out a stop is saved without a warning and counts the explained stops', async () => {
+  // Arrange
+  const recorder = recordingHost({
+    summaries: [
+      async () =>
+        summary({
+          learningMissing: [{ kind: 'stop', stop: 2 }, { kind: 'result' }],
+          explainedStopCount: 1,
+        }),
+    ],
+  })
+  const save = new NodeLearningSave(recorder.host)
+  const record = testRun({ stopped: true, nodePhase: 'completed' })
+  recorder.use(record)
+
+  // Act
+  await save.save(record)
+
+  // Assert
+  const item = save.item(record)
+  assert.equal(item?.text, '$(check) Learning saved · Open replay')
+  assert.match(item?.tooltip ?? '', /1 of 2 stops explained/)
+  assert.deepEqual(recorder.notified, [])
+})
+
+// Protects: a learner who opens a replay without any explanation and was not told that the chat has saved none.
+test('a complete test replay nothing explains yet is saved, and one notice says that the explanation is not saved', async () => {
+  // Arrange
+  const recorder = recordingHost({
+    summaries: [
+      async () =>
+        summary({
+          learningCoverage: 'none',
+          learningMissing: [{ kind: 'summary' }, { kind: 'stop', stop: 1 }],
+          explainedStopCount: 0,
+        }),
+    ],
+  })
+  const save = new NodeLearningSave(recorder.host)
+  const record = testRun({ stopped: true, nodePhase: 'completed' })
+  recorder.use(record)
+
+  // Act
+  await save.save(record)
+
+  // Assert
+  assert.equal(save.item(record)?.text, '$(check) Learning saved · Open replay')
+  assert.deepEqual(recorder.notified, [
+    {
+      severity: 'information',
+      text: "Test replay saved; the chat's explanation is not saved yet.",
       actions: ['Open replay'],
     },
   ])
@@ -502,7 +558,7 @@ test('a later learning material revision returns the item to Save', async () => 
       needs: { stopSequences: [2, 3], resultSequence: 4 },
       materialRevision: 1,
       missing: [],
-      coverage: 'complete',
+      coverage: 'saved',
     },
   })
   recorder.use(record)
@@ -681,14 +737,12 @@ test('the Retry of a stop rejected before the result stops the run again without
   )
 })
 
-/** A partial summary that lacks the explanation of stop 2, as a chat that explained only stop 1 leaves it. */
-function summaryMissingStopTwo(
+/** A partial summary: the recording lacks the debugger state of stop 2. */
+function summaryLackingStopTwo(
   facts: Partial<NodeTestHistorySummary> = {},
 ): NodeTestHistorySummary {
   return summary({
-    learningCoverage: 'partial',
-    learningMissing: [{ kind: 'stop', stop: 2 }],
-    explainedStopCount: 1,
+    captureMissing: [{ kind: 'stop-state', stop: 2 }],
     ...facts,
   })
 }
@@ -900,13 +954,13 @@ test('a Save receipt stays saved while the catalog still lists an older revision
   )
 })
 
-// Value: protects=partial x Save: a later material revision returns a partially saved item to Save, and Save then reads the new revision and ends saved; fails_when=the partial receipt keeps vouching after the chat saved the missing explanation, or the next Save stays partial; why_new=partial x Save was untested (F53, F70); seam=the store's revision and summaries are fakes; no_claim=the notification's look
+// Value: protects=partial x Save: a later material revision returns a partially saved item to Save, and Save then reads the new revision and ends saved; fails_when=the partial receipt keeps vouching after the chat saved a later explanation, or the next Save stays partial; why_new=partial x Save was untested (F53, F70); seam=the store's revision and summaries are fakes; no_claim=the notification's look
 test('a later material revision returns a partially saved item to Save, and Save then ends saved', async () => {
   // Arrange
   let storeRevision: number | undefined = 1
   const recorder = recordingHost({
     summaries: [
-      async () => summaryMissingStopTwo({ materialRevision: 1 }),
+      async () => summaryLackingStopTwo({ materialRevision: 1 }),
       async () => summary({ materialRevision: 2 }),
     ],
     storeRevision: () => storeRevision,
@@ -980,8 +1034,8 @@ test('Save of a partially saved test run raises the partial notice again', async
   // Arrange
   const recorder = recordingHost({
     summaries: [
-      async () => summaryMissingStopTwo(),
-      async () => summaryMissingStopTwo(),
+      async () => summaryLackingStopTwo(),
+      async () => summaryLackingStopTwo(),
     ],
   })
   const save = new NodeLearningSave(recorder.host)
@@ -1245,7 +1299,7 @@ test('choosing Open replay on the partial notice opens this run’s test replay'
   // Arrange
   const recorder = recordingHost({
     notifyAnswer: 'Open replay',
-    summaries: [async () => summaryMissingStopTwo()],
+    summaries: [async () => summaryLackingStopTwo()],
   })
   const save = new NodeLearningSave(recorder.host)
   const record = testRun({ stopped: true, nodePhase: 'completed' })
@@ -1265,7 +1319,7 @@ test('a rejected Open replay of the partial notice is written to the Output chan
   const recorder = recordingHost({
     notifyAnswer: 'Open replay',
     openFails: new Error("cannot read '/Users/ada/Library/codebook/agent/h'"),
-    summaries: [async () => summaryMissingStopTwo()],
+    summaries: [async () => summaryLackingStopTwo()],
   })
   const save = new NodeLearningSave(recorder.host)
   const record = testRun({ stopped: true, nodePhase: 'completed' })

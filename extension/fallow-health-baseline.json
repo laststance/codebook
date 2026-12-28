@@ -72,11 +72,6 @@
           "count": 1
         }
       },
-      "src/utils/assertDevelopmentWorkspace.ts\u0000assertDevelopmentWorkspace": {
-        "complexity_moderate": {
-          "count": 1
-        }
-      },
       "src/utils/captureReplayDebugSnapshot.ts\u0000captureReplayDebugSnapshot": {
         "complexity_moderate": {
           "count": 1
@@ -173,11 +168,6 @@
         "cyclomatic": 22,
         "cognitive": 4,
         "lines": 17
-      },
-      "src/utils/assertDevelopmentWorkspace.ts\u0000assertDevelopmentWorkspace": {
-        "cyclomatic": 15,
-        "cognitive": 17,
-        "lines": 46
       },
       "src/utils/captureReplayDebugSnapshot.ts\u0000captureReplayDebugSnapshot": {
         "cyclomatic": 20,

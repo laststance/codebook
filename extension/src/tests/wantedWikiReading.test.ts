@@ -53,7 +53,7 @@ test('a wanted place of a thousand lines brings its first 200, so four of them f
   ]
 
   // Act
-  const [source] = wantedSourcesOf(['src/long.ts:1001-2000'], candidates, [])
+  const [source] = wantedSourcesOf(['src/long.ts:1001-2000'], candidates)
 
   // Assert
   assert.equal(source?.selectedLines.length, 200)
@@ -72,14 +72,10 @@ test('a wanted place brings its lines, a wanted name the file that declares it, 
   ]
 
   // Act
-  const places = wantedSourcesOf(
-    ['src/rows.ts:2-3', 'rows.ts:5'],
-    candidates,
-    [],
-  )
-  const names = wantedSourcesOf(['saveRow'], candidates, [])
-  const words = wantedSourcesOf(['hydrateRoot'], candidates, [])
-  const nothing = wantedSourcesOf(['src/gone.ts', 'noSuchName'], candidates, [])
+  const places = wantedSourcesOf(['src/rows.ts:2-3', 'rows.ts:5'], candidates)
+  const names = wantedSourcesOf(['saveRow'], candidates)
+  const words = wantedSourcesOf(['hydrateRoot'], candidates)
+  const nothing = wantedSourcesOf(['src/gone.ts', 'noSuchName'], candidates)
 
   // Assert
   assert.deepEqual(
@@ -106,7 +102,7 @@ test('a wanted path that holds a space is that file, and paths without a comma b
     candidateOf('src/rows.ts', ['1', '2', '3']),
   ]
   const readFor = (reply: string) =>
-    wantedSourcesOf(wantedReadingOf(reply) ?? [], candidates, []).map(
+    wantedSourcesOf(wantedReadingOf(reply) ?? [], candidates).map(
       ({ path, selectedLines }) => ({ path, selectedLines }),
     )
 

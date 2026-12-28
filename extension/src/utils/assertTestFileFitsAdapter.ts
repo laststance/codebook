@@ -1,7 +1,7 @@
-import { BUN_TEST_API, VITE_PLUS_TEST_MODULE } from '../constants'
+import { VITE_PLUS_TEST_MODULE } from '../constants'
 import { StudyError } from '../errors'
 import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
-import { NODE_NATIVE_TEST_FILE_PATTERN } from '../nodeTestNativeConstants'
+import { AVA_TEST_REFUSAL } from '../packageTestRunnerConstants'
 
 import {
   listLiteralLoadCalls,
@@ -11,8 +11,48 @@ import {
 /** How a test file loads a module at run time: by a static import or re-export declaration, which is resolved before any of the file's code runs, or by a literal `import('…')` or `require('…')` call, which loads it only when the code reaches it. */
 type ModuleLoadForm = LiteralLoadCall['call']
 
+/** Says which adapter runs such a test. @example declareAdapter('jest') // => 'Declare adapter "jest" and start with a new key.' */
+const declareAdapter = (adapter: NodeTestConfiguration['adapter']): string =>
+  `Declare adapter "${adapter}" and start with a new key.`
+
+/** What to do with a test file that Node runs by itself. */
+const START_NODE_SCRIPT =
+  'Node runs such a file by itself: start the profile node-script with this file as entry and a new key.'
+
+/** The module of each test runner that a test file loads by name, with the runner's name and what runs such a file instead. */
+const RUNNER_MODULES = {
+  'bun:test': {
+    runner: "Bun's test runner",
+    instead: declareAdapter('bun-test'),
+  },
+  vitest: {
+    runner: "Vitest's test runner",
+    instead: declareAdapter('vitest-node'),
+  },
+  [VITE_PLUS_TEST_MODULE]: {
+    runner: "Vitest's test runner",
+    instead: declareAdapter('vitest-node'),
+  },
+  'node:test': {
+    runner: "Node's test runner",
+    instead: declareAdapter('node-native'),
+  },
+  '@jest/globals': {
+    runner: "Jest's test runner",
+    instead: declareAdapter('jest'),
+  },
+  mocha: { runner: "Mocha's test runner", instead: declareAdapter('mocha') },
+  tape: { runner: "tape's test runner", instead: START_NODE_SCRIPT },
+  uvu: { runner: "uvu's test runner", instead: START_NODE_SCRIPT },
+  tap: { runner: "tap's test runner", instead: START_NODE_SCRIPT },
+  ava: { runner: "AVA's test runner", instead: AVA_TEST_REFUSAL },
+} as const satisfies Record<string, { runner: string; instead: string }>
+
+/** The runners that Codebook starts none of its adapters with. */
+const RUNNERS_WITHOUT_ADAPTER = ['tape', 'uvu', 'tap', 'ava'] as const
+
 /** A runner module specifier disallowed under another declared adapter. */
-type DisallowedRunnerSpecifier = 'bun:test' | 'vitest' | 'vite-plus/test'
+type DisallowedRunnerSpecifier = keyof typeof RUNNER_MODULES
 
 /** A runner module disallowed under another declared adapter. */
 type DisallowedRunnerRule = {
@@ -27,23 +67,48 @@ const ALL_LOAD_FORMS: ReadonlySet<ModuleLoadForm> = new Set([
 ])
 const REQUIRE_ONLY: ReadonlySet<ModuleLoadForm> = new Set(['require'])
 
+/** Refuses the modules in every form of loading them. @example inEveryForm('vitest') // => [{ specifier: 'vitest', forms: … }] */
+const inEveryForm = (
+  ...specifiers: DisallowedRunnerSpecifier[]
+): DisallowedRunnerRule[] =>
+  specifiers.map((specifier) => ({ specifier, forms: ALL_LOAD_FORMS }))
+
 /**
  * The other test runner modules than the declared adapter runs, and the forms of loading them that the declared runner cannot run:
  * - under `vitest-node`, `bun:test` in every form: Node has no `bun:` modules;
  * - under `bun-test`, `vitest` by `require(…)` only (Bun's test runner aliases ESM imports of `vitest` to `bun:test`, and runs `'vite-plus/test'` via its ESM re-export of `vitest` in all load forms, but `require('vitest')` fails);
- * - under `node-native`, `bun:test`, `vitest` and `vite-plus/test` in every form: `node --test` cannot load `bun:test` or run Vitest's runner API.
+ * - under `node-native`, `jest` and `mocha`, the modules of the other runners in every form: their tests would never register with the declared one.
  */
 const OTHER_RUNNER_LOADS: Record<
   NodeTestConfiguration['adapter'],
   readonly DisallowedRunnerRule[]
 > = {
-  'vitest-node': [{ specifier: 'bun:test', forms: ALL_LOAD_FORMS }],
+  'vitest-node': inEveryForm('bun:test'),
   'bun-test': [{ specifier: 'vitest', forms: REQUIRE_ONLY }],
-  'node-native': [
-    { specifier: 'bun:test', forms: ALL_LOAD_FORMS },
-    { specifier: 'vitest', forms: ALL_LOAD_FORMS },
-    { specifier: VITE_PLUS_TEST_MODULE, forms: ALL_LOAD_FORMS },
-  ],
+  'node-native': inEveryForm(
+    'bun:test',
+    'vitest',
+    VITE_PLUS_TEST_MODULE,
+    '@jest/globals',
+    'mocha',
+    ...RUNNERS_WITHOUT_ADAPTER,
+  ),
+  jest: inEveryForm(
+    'bun:test',
+    'vitest',
+    VITE_PLUS_TEST_MODULE,
+    'node:test',
+    'mocha',
+    ...RUNNERS_WITHOUT_ADAPTER,
+  ),
+  mocha: inEveryForm(
+    'bun:test',
+    'vitest',
+    VITE_PLUS_TEST_MODULE,
+    'node:test',
+    '@jest/globals',
+    ...RUNNERS_WITHOUT_ADAPTER,
+  ),
 }
 
 /** The declared adapter's own test runner modules: a file that also loads one of them, in any form, may pick its runner at run time (`typeof Bun !== 'undefined' ? require('bun:test') : require('vitest')`, `if (typeof Bun !== 'undefined') require('bun:test')` in a Vitest, Vite+ or `node:test` file, or an optional `import('bun:test')`), so its call that loads another runner's module need not show that the declared runner cannot run it ({@link mayPickRunnerAtRunTime}). */
@@ -54,6 +119,8 @@ const DECLARED_RUNNER_MODULES: Record<
   'vitest-node': new Set(['vitest', VITE_PLUS_TEST_MODULE]),
   'bun-test': new Set(['bun:test']),
   'node-native': new Set(['node:test']),
+  jest: new Set(['@jest/globals']),
+  mocha: new Set(['mocha']),
 }
 
 /**
@@ -79,8 +146,8 @@ function mayPickRunnerAtRunTime(
  * Words the refusal of a test file written for another test runner than the declared adapter runs; refusals and `codebook://help/node-test` share it.
  * @param adapter - The declared adapter.
  * @param testFile - The configuration's repository-relative test file.
- * @param loadedRunner - Which incompatible runner module the file loaded (`"bun:test"`, `"vitest"` or `"vite-plus/test"`).
- * @returns The `INVALID_CONFIGURATION` sentence naming the file, the loaded runner module, the declared adapter, and the adapter to declare.
+ * @param loadedRunner - Which incompatible runner module the file loaded.
+ * @returns The `INVALID_CONFIGURATION` sentence naming the file, the loaded runner module, the declared adapter, and what runs the file instead.
  * @example
  * testFileAdapterMismatchText('node-native', 'scripts/a.test.mjs', 'vitest')
  * // => 'node-test preparation refused: testFile scripts/a.test.mjs loads vitest, Vitest\'s test runner, but the configuration declares adapter "node-native". Declare adapter "vitest-node" and start with a new key.'
@@ -90,13 +157,10 @@ export function testFileAdapterMismatchText(
   testFile: string,
   loadedRunner: DisallowedRunnerSpecifier = 'vitest',
 ): string {
-  if (adapter === 'vitest-node')
-    return `node-test preparation refused: testFile ${testFile} imports bun:test, Bun's test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" (API ${BUN_TEST_API} or later) and start with a new key.`
   if (adapter === 'bun-test')
     return `node-test preparation refused: testFile ${testFile} calls require('vitest'), which Bun's test runner cannot load (it runs an import of vitest as bun:test, but not a require), but the configuration declares adapter "bun-test". Declare adapter "vitest-node" and start with a new key.`
-  if (loadedRunner === 'bun:test')
-    return `node-test preparation refused: testFile ${testFile} imports bun:test, Bun's test runner, but the configuration declares adapter "node-native". Declare adapter "bun-test" (API ${BUN_TEST_API} or later) and start with a new key.`
-  return `node-test preparation refused: testFile ${testFile} loads ${loadedRunner}, Vitest's test runner, but the configuration declares adapter "node-native". Declare adapter "vitest-node" and start with a new key.`
+  const { runner, instead } = RUNNER_MODULES[loadedRunner]
+  return `node-test preparation refused: testFile ${testFile} loads ${loadedRunner}, ${runner}, but the configuration declares adapter "${adapter}". ${instead}`
 }
 
 /**
@@ -130,34 +194,12 @@ function findDisallowedRunner(
 }
 
 /**
- * Refuses a `node-native` test file whose filename is not `*.(test|spec).(js|mjs|cjs|ts|mts|cts)`.
- * Called by {@link assertTestFileFitsAdapter}.
- *
- * @param configuration - Adapter and repository-relative `testFile`.
- * @throws An `INVALID_CONFIGURATION` {@link StudyError} when `adapter` is `"node-native"` and `testFile` uses an unsupported filename or JSX/TSX extension.
- * @example assertNodeNativeFileName({ adapter: 'node-native', testFile: 'src/a.test.tsx' }) // throws INVALID_CONFIGURATION
- */
-function assertNodeNativeFileName(
-  configuration: Pick<NodeTestConfiguration, 'adapter' | 'testFile'>,
-): void {
-  if (
-    configuration.adapter === 'node-native' &&
-    !NODE_NATIVE_TEST_FILE_PATTERN.test(configuration.testFile)
-  )
-    throw new StudyError(
-      'INVALID_CONFIGURATION',
-      `node-test preparation refused: testFile ${configuration.testFile} is not a Node native test file (*.test.* or *.spec.* with .js, .mjs, .cjs, .ts, .mts or .cts) for adapter "node-native". Select a matching JS/TS test file or declare adapter "vitest-node" and start with a new key.`,
-    )
-}
-
-/**
- * Refuses a test file that loads another test runner's module than the declared adapter runs in a form the declared runner cannot run (`bun:test` under `vitest-node`, `require('vitest')` under `bun-test`, or `bun:test`/`vitest`/`vite-plus/test` under `node-native`), unless a condition may skip each such call beside a load of the declared runner's own module ({@link mayPickRunnerAtRunTime}).
- * Also enforces `*.(test|spec).(js|mjs|cjs|ts|mts|cts)` (no `.jsx`/`.tsx`) for `adapter: "node-native"`.
+ * Refuses a test file that loads another test runner's module than the declared adapter runs in a form the declared runner cannot run ({@link OTHER_RUNNER_LOADS}), unless a condition may skip each such call beside a load of the declared runner's own module ({@link mayPickRunnerAtRunTime}).
  * Called by {@link checkNodeTestFiles} with the test file's verified bytes, before a run's history begins and again right before its launch.
  *
  * @param configuration - The validated node-test configuration.
  * @param testText - The test file's text.
- * @throws An `INVALID_CONFIGURATION` {@link StudyError} worded by {@link testFileAdapterMismatchText} or {@link assertNodeNativeFileName}.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} worded by {@link testFileAdapterMismatchText}.
  * @example
  * assertTestFileFitsAdapter({ adapter: 'node-native', testFile: 'scripts/a.test.mjs' }, "import { test } from 'vitest'") // throws INVALID_CONFIGURATION
  */
@@ -165,7 +207,6 @@ export function assertTestFileFitsAdapter(
   configuration: Pick<NodeTestConfiguration, 'adapter' | 'testFile'>,
   testText: string,
 ): void {
-  assertNodeNativeFileName(configuration)
   const disallowed = findDisallowedRunner(
     configuration.adapter,
     listLiteralLoadCalls(testText),

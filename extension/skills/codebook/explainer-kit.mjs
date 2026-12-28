@@ -5,12 +5,26 @@
  */
 import { escapeHtml } from './render-wiki-diagrams.mjs';
 
-/** Bounds of a record's texts, in characters. */
-export const TEXT_LIMITS = { title: 80, point: 200, part: 24, step: 40, otherPath: 60, condition: 60, result: 120, note: 200, inferred: 120, path: 1_000, piece: 200 };
+/**
+ * Bounds of a record's texts, in characters.
+ * - `text`: every running text, a reason, a remark, a result. It wraps wherever it stands, so nothing needs it short; the bound only keeps a file that slipped into a field from filling the page. The refusal says how long the text is. 2,000 characters are about 300 words, more than anybody reads beside a line, so no condition and no exception has to be cut away.
+ * - `title`: the heading of a figure or of a part. It wraps; longer than two lines it is no heading any more.
+ * - `name`: a name of the source, or the head of a row or a column. It wraps, and the names of a source are taken whole, however long a language makes them.
+ * - `part` and `step`: words inside a drawing, in a column of a few characters or above an arrow. Longer ones would run over their neighbours.
+ * - `path` and `piece`: a file's path, and the piece of a line that finds the line again.
+ */
+export const TEXT_LIMITS = { text: 2_000, title: 200, name: 200, part: 24, step: 40, path: 1_000, piece: 200 };
 /** The fewest characters of a line a citation repeats, so that it can be found. */
 export const PIECE_MIN = 3;
-/** The most lines Numbered Callouts show, the most lines one tour step lights, the lines shown around those, and the characters shown of one line. */
-export const CODE_LIMITS = { callouts: 40, step: 8, around: 2, line: 240 };
+/**
+ * Bounds of shown code: the most lines a figure shows as one piece (`shown`) and lights at once (`lit`), the lines shown around lit ones, and the characters shown of one line.
+ * They keep the code beside the words that explain it: `lit` is about what a window shows without scrolling, `shown` five times as much, which a reader still finds their way in. A larger piece is refused with the last line that fits. Figures that leave lines out by themselves have no such bound; the elements of a page end them.
+ */
+export const CODE_LIMITS = { shown: 200, lit: 40, around: 2, line: 240 };
+/** The most parts that stand side by side in a drawing, each with its name above a lane of its own. In the width of an article eight lanes keep about four letters' width each, enough for a name that wraps; with more, names and arrows run into each other. */
+export const MOST_LANES = 8;
+/** Stands for the largest number of a list that needs none of its own: the characters and the elements a page may hold (`explainer-patterns.mjs`) end it. */
+export const ANY_NUMBER = Infinity;
 export const IDENTIFIER = /^[A-Za-z][\w-]{0,47}$/;
 const CONTROL_CHARACTER = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 /** A character a reader sees: neither white space nor an invisible format character. */
@@ -26,18 +40,19 @@ const VISIBLE_CHARACTER = /[^\s\p{Cf}]/u;
  * - `add`: notes a problem at a place
  * - `addUnknown`: notes a field or kind this version does not have
  * - `hasUnknown`: whether one was noted
+ * - `addNewer`, `newer`: notes, and lists, the places that need a later version of the page's field ({@link newerField})
  * @example const report = createReport(); report.add('title', 'is missing.'); report.problems // => ['title: is missing.']
  */
 export function createReport() {
-  const problems = [];
+  const problems = [], newer = [];
   let unknown = 0;
   const add = (place, sentence) => { problems.push(`${place}: ${sentence}`); };
-  return { problems, add, addUnknown: (place, sentence) => { unknown += 1; add(place, sentence); }, hasUnknown: () => unknown > 0 };
+  return { problems, add, addUnknown: (place, sentence) => { unknown += 1; add(place, sentence); }, hasUnknown: () => unknown > 0, newer, addNewer: (place, version) => { newer.push({ place, version }); } };
 }
 
 /** Whether a value of the manifest is an object with fields. Called wherever a value of a record is read. @example isRecord([]) // => false */
 export const isRecord = value => typeof value === 'object' && value !== null && !Array.isArray(value);
-/** Checks a plain text of at most `most` characters. An object, a number or markup-building value is refused here, before anything draws it. Used for the fields of a kind. @example textOf(80)({}, 'title', report) // notes "title: must be a text of 1 to 80 characters." */
+/** Checks a plain text of at most `most` characters. An object, a number or markup-building value is refused here, before anything draws it. Used for the fields of a kind. @example textOf(200)({}, 'title', report) // notes "title: must be a text of 1 to 200 characters." */
 export const textOf = most => (value, place, report) => {
   if (typeof value !== 'string' || !VISIBLE_CHARACTER.test(value)) report.add(place, `must be a text of 1 to ${most} characters.`);
   else if (value.length > most) report.add(place, `has ${value.length} characters; at most ${most} fit.`);
@@ -49,12 +64,21 @@ export const lineNumber = (value, place, report) => { if (!Number.isSafeInteger(
 export const identifier = (value, place, report) => { if (typeof value !== 'string' || !IDENTIFIER.test(value)) report.add(place, 'must start with a letter and hold only letters, digits, “-” or “_”, at most 48.'); };
 /** Marks a field a record may leave out. Used for the fields of a kind. @example optional(textOf(120)).isOptional // => true */
 export const optional = check => Object.assign((value, place, report) => check(value, place, report), check, { isOptional: true });
+/**
+ * Marks a field that a later version of a page's `explainers` field gave to a kind that was there before. A page that uses it has to say that version: an older Codebook then prints a notice in the figure's place and does not take the field for a mistake.
+ * Used for the fields of a kind; `explainer-patterns.mjs` compares the version once the record is read.
+ * @param version - The first version with the field. The newest one is `EXPLAINER_VERSION` of `explainer-patterns.mjs`.
+ * @example newerField(4, textOf(200)).isOptional // => true
+ */
+export const newerField = (version, check) => Object.assign((value, place, report) => { report.addNewer(place, version); check(value, place, report); }, check, { isOptional: true });
 /** Checks an object with exactly the given fields. Used for the fields of a kind. @example objectOf({ path: textOf(1000) })([], 'code', report) // notes "code: must be an object with path." */
 export const objectOf = fields => Object.assign((value, place, report) => checkFields(value, fields, place, report), { fields });
-/** Checks a list of objects with the given fields. Used for the fields of a kind. @example listOf(3, 6, fields)([], 'callouts', report) // notes "callouts: has 0 items; write 3 to 6." */
+/** Says how many items a list needs, for its refusal. Called by {@link listOf} and {@link listForm}. @example numberWords(2, ANY_NUMBER) // => 'at least 2' */
+const numberWords = (least, most) => most === ANY_NUMBER ? `at least ${least}` : `${least} to ${most}`;
+/** Checks a list of objects with the given fields. Used for the fields of a kind. The least number is what the drawing needs to show anything, such as two for an order. @example listOf(2, 6, fields)([], 'parts', report) // notes "parts: has 0 items; write 2 to 6." */
 export const listOf = (least, most, fields) => Object.assign((value, place, report) => {
   if (!Array.isArray(value)) return report.add(place, 'must be a list.');
-  if (value.length < least || value.length > most) return report.add(place, `has ${value.length} items; write ${least} to ${most}.`);
+  if (value.length < least || value.length > most) return report.add(place, `has ${value.length} items; write ${numberWords(least, most)}.`);
   value.forEach((item, index) => checkFields(item, fields, `${place}[${index}]`, report));
 }, { fields });
 /**
@@ -77,7 +101,7 @@ export function checkFields(value, fields, place, report) {
 /** Checks a list whose items have a form of their own, such as {@link variantForm}. Used for the fields of a kind; {@link listOf} is the shorter one for a list of objects. @example listForm(1, 4, textOf(40))([], 'show', report) // notes "show: has 0 items; write 1 to 4." */
 export const listForm = (least, most, items) => Object.assign((value, place, report) => {
   if (!Array.isArray(value)) return report.add(place, 'must be a list.');
-  if (value.length < least || value.length > most) return report.add(place, `has ${value.length} items; write ${least} to ${most}.`);
+  if (value.length < least || value.length > most) return report.add(place, `has ${value.length} items; write ${numberWords(least, most)}.`);
   value.forEach((item, index) => items(item, `${place}[${index}]`, report));
 }, { items });
 /** The form of an object that tells it by its `type`, or undefined. Called by {@link variantForm} and by whoever reads a record by its forms. @example variantFormOf({ bars }, { type: 'bars' }) // => bars */
@@ -139,7 +163,7 @@ function hiddenPieceProblemOf(path, line, source) {
  * @param cited - `path`, `line` and `has` of an item.
  * @param source - The file's lines as they are (`raw`) and as they may be shown (`shown`).
  * @returns The sentence, or undefined for a citation that holds.
- * @example citationProblemOf({ path: 'auth.ts', line: 12, has: 'return false' }, source) // => 'auth.ts:12 does not hold the piece in “has”. It stands on line 13.'
+ * @example citationProblemOf({ path: 'tide.rs', line: 12, has: 'Tide::Low' }, source) // => 'tide.rs:12 does not hold the piece in “has”. It stands on line 13.'
  */
 function citationProblemOf({ path, line, has }, source) {
   const found = linesHolding(source, squeezed(has));
@@ -155,7 +179,7 @@ function citationProblemOf({ path, line, has }, source) {
  * Called for every item that cites a line.
  * @param read - How the caller reads a source: `sourceOf(path)` answers its lines, or undefined for a file the Wiki does not index.
  * @returns The file's lines, or undefined when the citation does not hold.
- * @example checkCitation({ path: 'auth.ts', line: 12, has: 'return true' }, 'rows[0]', read, report)
+ * @example checkCitation({ path: 'tide.rs', line: 12, has: 'Tide::High' }, 'rows[0]', read, report)
  */
 export function checkCitation(cited, place, read, report) {
   const source = read.sourceOf(cited.path);
@@ -165,11 +189,11 @@ export function checkCitation(cited, place, read, report) {
   if (sentence) return void report.add(`${place}.line`, sentence);
   return source;
 }
-/** Checks the last line of a range against its first line, its file and the most lines it may hold. Called by {@link checkNumberedCallouts} and {@link checkCodeStepTour}. @example checkRange({ line: 4, endLine: 2 }, 'code', { lineCount: 40, most: 40 }, report) // notes "code.endLine: must be a line from 4 to 40." */
-export function checkRange({ line, endLine }, place, { lineCount, most }, report) {
+/** Checks the last line of a range against its first line, its file and, where a figure has a bound ({@link CODE_LIMITS}), the most lines it may hold. Called by the checks of the kinds that show a range. @example checkRange({ line: 4, endLine: 2 }, 'code', { lineCount: 40 }, report) // notes "code.endLine: must be a line from 4 to 40." */
+export function checkRange({ line, endLine }, place, { lineCount, most = ANY_NUMBER }, report) {
   const last = Math.min(lineCount, line + most - 1);
   if (line > lineCount) report.add(`${place}.line`, `lies after the last line of the file, ${lineCount}.`);
-  else if (endLine < line || endLine > last) report.add(`${place}.endLine`, `must be a line from ${line} to ${last}.`);
+  else if (endLine < line || endLine > last) report.add(`${place}.endLine`, `must be a line from ${line} to ${last}${last < lineCount ? `, because at most ${most} lines stand here at once` : ''}.`);
 }
 /** Checks that no id of a list stands twice, and answers the ids. Called by the check of each kind with ids. @example checkDistinctIds([{ id: 'a' }, { id: 'a' }], 'parts', report) // notes "parts[1].id: “a” stands twice." */
 export function checkDistinctIds(items, place, report) {
@@ -180,7 +204,27 @@ export function checkDistinctIds(items, place, report) {
 /** The fields of a cited line. */
 export const CITED_FIELDS = { path: textOf(TEXT_LIMITS.path), line: lineNumber, has: textOf(TEXT_LIMITS.piece) };
 /** What an item says beyond its cited line. */
-export const INFERRED_FIELD = { inferred: optional(textOf(TEXT_LIMITS.inferred)) };
+export const INFERRED_FIELD = { inferred: optional(textOf(TEXT_LIMITS.text)) };
+/** The fields of a cited line an item may leave out; it then needs `inferred` ({@link checkPlace}). */
+export const PLACE_FIELDS = Object.fromEntries(Object.entries(CITED_FIELDS).map(([name, check]) => [name, optional(check)]));
+/** Checks a mark that is either there or left out. Used for the fields of a kind. @example marked('yes', 'opens', report) // notes "opens: must be true, or left out." */
+export const marked = (value, place, report) => { if (value !== true) report.add(place, 'must be true, or left out.'); };
+/** Whether an item cites a line. Called by {@link checkPlace} and the drawings. @example isCited({ path: 'a.ts', line: 3, has: 'save' }) // => true */
+export const isCited = item => item.path !== undefined && item.line !== undefined && item.has !== undefined;
+/**
+ * Checks the place of an item whose cited line may be left out: all three fields or none, and where none stands, how its author knows it.
+ * Called by the checks of the kinds.
+ * @param needsReason - Whether an item without a line has to say `inferred`.
+ * @returns The source, or undefined for an item without a line or with a wrong one.
+ * @example checkPlace({ label: 'Reader' }, 'boxes[0]', read, report) // notes "boxes[0]: needs a cited line (path, line, has), or “inferred” with how you know it."
+ */
+export function checkPlace(item, place, read, report, needsReason = true) {
+  if (isCited(item)) return checkCitation(item, place, read, report);
+  const hasPart = item.path !== undefined || item.line !== undefined || item.has !== undefined;
+  if (hasPart) report.add(place, 'needs path, line and has together, or none of them.');
+  else if (needsReason && item.inferred === undefined) report.add(place, 'needs a cited line (path, line, has), or “inferred” with how you know it.');
+  return undefined;
+}
 
 // ---- Drawing: a closed list of elements and attributes ----
 
@@ -258,13 +302,13 @@ export function behindGate(node, isHidden) {
 export const elementCountOf = node => drawnElements.has(node) ? 1 + node.children.reduce((sum, child) => sum + elementCountOf(child), 0) : 0;
 /** The longest name that stays on one line in a table or a list. */
 const WHOLE_NAME = 16;
-/** The same above an arrow, where a column is narrow. */
-export const WHOLE_PART = 8;
-/** Lets a long name wrap where a reader would cut it, after a sign or before a capital. Called for the names of parts, files and conditions. @example wrappable('fetchFilteredInvoices') // => ['fetch', wbr, 'Filtered', wbr, 'Invoices'] */
+/** The same above an arrow, where {@link MOST_LANES} names have to stand side by side. */
+export const WHOLE_PART = 5;
+/** Lets a long name wrap where a reader would cut it, after a sign or before a capital. Called for the names of parts, files and conditions. @example wrappable('sendQueuedLetters') // => ['send', wbr, 'Queued', wbr, 'Letters'] */
 export const wrappable = (text, whole = WHOLE_NAME) => text.split(/(\s+)/).flatMap(word => word.length > whole ? word.split(/(?<=[/._-])(?=[^/._-])|(?<=[a-z0-9])(?=[A-Z])/).flatMap((piece, index) => index ? [element('wbr', {}), piece] : [piece]) : [word]);
-/** A link to a cited line, which opens in the editor that serves the page. Called by the drawing of each kind. @example placeLink(read, { path: 'auth.ts', line: 12 }) */
+/** A link to a cited line, which opens in the editor that serves the page. Called by the drawing of each kind. @example placeLink(read, { path: 'tide.rs', line: 12 }) */
 export const placeLink = (read, { path, line, endLine = line }, label) => element('a', { href: read.hrefOf(path, line) }, label ?? wrappable(`${path}:${line}${endLine === line ? '' : `–${endLine}`}`));
-/** The label of what goes beyond the cited line: the same in a table's row, a step and a callout. Called by the drawing of each kind. @example reasoningOf({ inferred: 'Auth.js throws it' }) */
+/** What goes beyond the cited line, with the label that says so: the same in a table's row, a step and a callout, in the size and colour of the words around it, because it is mostly what explains. Called by the drawing of each kind. @example reasoningOf({ inferred: 'the scheduler counts in UTC' }) */
 export const reasoningOf = ({ inferred }) => inferred === undefined ? undefined : element('span', { class: 'xp-why' }, element('b', {}, 'Reasoning'), ` ${inferred}`);
 /** The number that joins a line or an arrow with its words. @example markOf(0) // draws 1 */
 export const markOf = index => element('b', { class: 'xp-mark' }, index + 1);
@@ -309,12 +353,13 @@ export function shownLinesOf(shown, first, last, cited) {
     return { number, text: cutLine(line.slice(shared).trimEnd(), at === undefined ? has : Math.max(0, at - shared)) };
   });
 }
-/** Draws lines of code. `lineOf` gives a line its class, attributes and mark. Called by {@link drawNumberedCallouts} and {@link drawCodeStepTour}. @example codeOf(lines, () => ({ class: 'xp-line' })) */
-export const codeOf = (lines, lineOf) => element('pre', { class: 'xp-code' }, element('code', {}, lines.map(({ number, text }) => {
+/** Draws lines of code. `lineOf` gives a line its class, attributes and mark; an entry with `leftOut` stands for so many lines that are not shown, and says it. Called by {@link drawNumberedCallouts} and {@link drawCodeStepTour}. @example codeOf(lines, () => ({ class: 'xp-line' })) */
+export const codeOf = (lines, lineOf) => element('pre', { class: 'xp-code' }, element('code', {}, lines.map(({ number, text, leftOut }) => {
+  if (leftOut) return element('span', { class: 'xp-cut' }, `⋯ ${leftOut} lines not shown\n`);
   const { mark, ...attributes } = lineOf(number);
   return element('span', { 'data-line': number, ...attributes }, mark, `${text}\n`);
 })));
-/** Draws the lines something cites, lit, with a few lines around them. Called by the drawing of a tour's step and of what a sketch shows. @param cited - `path`, `line`, `has` and, for several lines, `endLine`. @example codeAround(read, { path: 'auth.ts', line: 12, has: 'return true' }) */
+/** Draws the lines something cites, lit, with a few lines around them. Called by the drawing of a tour's step and of what a sketch shows. @param cited - `path`, `line`, `has` and, for several lines, `endLine`. @example codeAround(read, { path: 'tide.rs', line: 12, has: 'Tide::High' }) */
 export function codeAround(read, cited) {
   const { shown } = read.sourceOf(cited.path), { line, endLine = line } = cited;
   let first = Math.max(1, line - CODE_LIMITS.around), last = Math.min(shown.length, endLine + CODE_LIMITS.around);

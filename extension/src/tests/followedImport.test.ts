@@ -42,7 +42,7 @@ test('an import leads to its file: beside it, from the root of its own app, and 
 test('a package and a file without code are told apart from a file of the project that nobody finds', () => {
   // Act / Assert
   assert.equal(followed('react'), 'package')
-  assert.equal(followed('@tanstack/query-core'), 'package')
+  assert.equal(followed('@harvest/cache-core'), 'package')
   assert.equal(followed('$app/navigation'), 'package')
   assert.equal(followed('node:fs'), 'package')
   assert.equal(followed('./page.module.css'), 'package')

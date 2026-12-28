@@ -46,7 +46,7 @@ const VITE_OUTSIDE_PACKAGE_RECOVERY =
  * @param files - Every offending repository-relative stop file, in declared order, without repeats.
  * @returns The `VITE_SEAL_FAILED` error: `details.reason: "outside-package"`, `files`, `packageRoot` and `sideEffects: "none"`.
  * @example
- * throw viteOutsidePackageRefusal('examples/react/basic', ['packages/query-core/src/queryClient.ts'])
+ * throw viteOutsidePackageRefusal('examples/widgets-vite', ['packages/widgets/src/list.ts'])
  */
 export function viteOutsidePackageRefusal(
   packageRoot: string,
@@ -92,7 +92,7 @@ export function viteRecoveryOf(code: ViteRefusalCode): string {
  * @param cause - The redacted cause, when the message does not carry it.
  * @returns The error to throw.
  * @example
- * throw viteRefusal('VITE_UNSUPPORTED', 'Vite 5.4.0 is installed; Codebook supports Vite 6, 7, 8 only.')
+ * throw viteRefusal('VITE_UNSUPPORTED', viteMajorMessage('3.2.11'))
  */
 export function viteRefusal(
   code: ViteRefusalCode,

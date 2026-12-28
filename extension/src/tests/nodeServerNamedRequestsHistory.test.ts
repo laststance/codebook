@@ -197,7 +197,7 @@ test('a run that ended before its second request says so and is not complete', a
 })
 
 // protects=the learning verdict of several requests: one step per request, at its answer or where it was sent; fails_when=an unexplained second request reads as explained, or a request owes two steps; no_claim=the stops, which owe theirs as before
-test('the explanation of two requests is complete once each is cited at its send or its answer', () => {
+test('a request counts as explained once a step cites it at its send or its answer', () => {
   // Arrange
   const entries = OVERLAPPING.map((entry, index) => ({
     ...entry,
@@ -208,10 +208,10 @@ test('the explanation of two requests is complete once each is cited at its send
   const both = evaluateNodeServerLearning(entries, new Set([1, 7]))
   // Assert
   assert.deepEqual(onlyFirst, {
-    coverage: 'partial',
+    coverage: 'saved',
     missing: [{ type: 'response', sequence: 7 }],
   })
-  assert.deepEqual(both, { coverage: 'complete', missing: [] })
+  assert.deepEqual(both, { coverage: 'saved', missing: [] })
 })
 
 // protects=what the learner reads at a stop nobody can tie to one of two requests: both, each with its own answer; fails_when=the Application pane shows the newest request and its answer as the stop's; no_claim=which one it really was
@@ -300,7 +300,7 @@ test('a refused attempt is neither open nor an explanation of the request that w
   assert.equal(viewAt(model, 3).request?.claim, 'Request sent by Codebook')
   assert.equal(summary?.requests?.[1]?.answer, '503')
   assert.deepEqual(citesRefused.missing, [{ type: 'response', sequence: 10 }])
-  assert.equal(citesSent.coverage, 'complete')
+  assert.equal(citesSent.coverage, 'saved')
 })
 
 // protects=the time of a response's headers and of its end, for a stream that ends by itself or breaks; fails_when=the status shows only from the last event on, or a broken stream reads as open; no_claim=when the server wrote the headers

@@ -18,11 +18,11 @@ import { createFakeLearningLibraryEditor } from './utils/fakeLearningLibraryEdit
 const SAVED_AT = '2026-12-23T05:20:00.000Z'
 const SAVED_TIME = formatSavedTime(SAVED_AT)
 
-const invoiceReplay: SavedReplay = {
+const bookingReplay: SavedReplay = {
   key: 'browser:a_b',
   studyId: 'a_b',
-  label: 'Adding an invoice',
-  question: 'How is an invoice added, from the button to the database?',
+  label: 'Adding a booking',
+  question: 'How is a booking added, from the button to the database?',
   kind: 'Browser replay',
   savedAt: SAVED_AT,
   version: '1',
@@ -31,7 +31,7 @@ const invoiceReplay: SavedReplay = {
   isRemovable: true,
 }
 const brokenReplay: SavedReplay = {
-  ...invoiceReplay,
+  ...bookingReplay,
   key: 'browser:broken',
   studyId: 'broken',
   label: 'Browser replay',
@@ -86,7 +86,7 @@ function openLibrary(
 // Protects: the Command Palette's way to the library.
 test('Open Learning Library gives the view the focus', async (context) => {
   // Arrange
-  const { fake } = openLibrary(context, { replays: [invoiceReplay] })
+  const { fake } = openLibrary(context, { replays: [bookingReplay] })
 
   // Act
   await fake.run('codebook.openLearningLibrary')
@@ -99,7 +99,7 @@ test('Open Learning Library gives the view the focus', async (context) => {
 test('a row opens its replay, and without a row the selected one opens', async (context) => {
   // Arrange
   const { fake, opened } = openLibrary(context, {
-    replays: [invoiceReplay, brokenReplay],
+    replays: [bookingReplay, brokenReplay],
   })
   await waitUntil(() => fake.rows().length === 2, 'the rows', 2_000)
 
@@ -141,7 +141,7 @@ test('a deleted study is told with the outcome sentence of the Study pane', asyn
   // Arrange
   const { fake } = openLibrary(
     context,
-    { replays: [invoiceReplay] },
+    { replays: [bookingReplay] },
     {
       remove: async () => ({
         status: 'moved',
@@ -167,7 +167,7 @@ test('a deleted study is told with the outcome sentence of the Study pane', asyn
 // Protects: a cancelled deletion that is told as if something happened.
 test('a cancelled deletion tells nothing', async (context) => {
   // Arrange
-  const { fake, removed } = openLibrary(context, { replays: [invoiceReplay] })
+  const { fake, removed } = openLibrary(context, { replays: [bookingReplay] })
 
   // Act
   await fake.run('codebook.learningLibrary.deleteStudy', 'browser:a_b')
@@ -182,7 +182,7 @@ test('in a window without a Trash the notice copies the paths of the files to re
   // Arrange
   const { fake } = openLibrary(
     context,
-    { replays: [invoiceReplay] },
+    { replays: [bookingReplay] },
     {
       remove: async () => ({
         status: 'refused',
@@ -211,7 +211,7 @@ test('in a window without a Trash the notice copies the paths of the files to re
 test('Open Saved Replay offers the rows with the question or the reason below, and opens the chosen one', async (context) => {
   // Arrange
   const { fake, opened } = openLibrary(context, {
-    replays: [invoiceReplay, brokenReplay],
+    replays: [bookingReplay, brokenReplay],
   })
   fake.answerQuickPicks((items) => items[0])
 
@@ -227,9 +227,9 @@ test('Open Saved Replay offers the rows with the question or the reason below, a
     })),
     [
       {
-        label: 'Adding an invoice',
+        label: 'Adding a booking',
         description: `Browser replay · ${SAVED_TIME}`,
-        detail: 'How is an invoice added, from the button to the database?',
+        detail: 'How is a booking added, from the button to the database?',
       },
       {
         label: 'Browser replay',
@@ -244,7 +244,7 @@ test('Open Saved Replay offers the rows with the question or the reason below, a
 // Protects: a dismissed Quick Pick that opens something all the same.
 test('a dismissed Quick Pick opens nothing', async (context) => {
   // Arrange
-  const { fake, opened } = openLibrary(context, { replays: [invoiceReplay] })
+  const { fake, opened } = openLibrary(context, { replays: [bookingReplay] })
 
   // Act
   await fake.run('codebook.openSavedReplay')
@@ -280,14 +280,14 @@ test('Open Saved Replay names a storage failure and reads again when the learner
   let reads = 0
   const { fake } = openLibrary(
     context,
-    { replays: [invoiceReplay] },
+    { replays: [bookingReplay] },
     {
       list: async () => {
         reads += 1
         // The view reads as well; only what the command sees fails first.
         return reads <= 2
           ? { replays: [], failure: 'EACCES: permission denied' }
-          : { replays: [invoiceReplay] }
+          : { replays: [bookingReplay] }
       },
     },
   )

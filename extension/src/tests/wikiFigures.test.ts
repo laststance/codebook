@@ -34,12 +34,18 @@ import { removeTestFolder } from './utils/removeTestFolder'
 /** The skill folder of this checkout; tests run from `dist/tests`. */
 const SKILL_FOLDER = join(__dirname, '..', '..', 'skills', 'codebook')
 
+/** What the renderer answers: the pages by path, and the folders of the code files no page cites. */
+type RenderedAnswer = {
+  pages: Map<string, string>
+  notCited:
+    { count: number; folders: { folder: string; count: number }[] } | undefined
+}
 /** The part of the publisher's renderer the tests call. */
 type Renderer = {
   renderWikiPages: (
     manifest: unknown,
     options: { projectRoot: string; outputDirectory: string },
-  ) => Promise<Map<string, string>>
+  ) => Promise<RenderedAnswer>
 }
 
 /** A page of a test Wiki: its content and figures, and what differs from a plain page. */
@@ -56,19 +62,19 @@ type TestPage = {
 
 /**
  * Renders a Wiki of a new temporary project with the bundled publisher's renderer.
- * Called by the tests of this file; the project holds the given files, all of them indexed.
+ * Called by {@link renderedWiki} and {@link notCitedIn}; the project holds the given files, all of them indexed.
  * @param context - The test, which removes the project when it ends.
  * @param files - The project's files.
  * @param pages - The Wiki's pages; the first is `index.html`.
  * @param skillFolder - The skill whose renderer draws; this checkout's when omitted.
- * @returns The pages by path, or the refusal's sentence, each with the project's folder written as `/project`.
+ * @returns What the renderer answers, or the refusal's sentence, each text with the project's folder written as `/project`.
  */
-async function renderedWiki(
+async function renderedAnswer(
   context: TestContext,
   files: Record<string, string>,
   pages: readonly TestPage[],
   skillFolder = SKILL_FOLDER,
-): Promise<Map<string, string> | string> {
+): Promise<RenderedAnswer | string> {
   const folder = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-wiki-figures-')),
   )
@@ -88,7 +94,7 @@ async function renderedWiki(
       .replaceAll(projectRoot, '/project')
       .replaceAll(encodeURIComponent(projectRoot), '%2Fproject')
   try {
-    const rendered = await renderWikiPages(
+    const { pages: rendered, notCited } = await renderWikiPages(
       {
         schemaVersion: 1,
         readerVersion: 2,
@@ -126,12 +132,32 @@ async function renderedWiki(
       },
       { projectRoot, outputDirectory: join(projectRoot, '.codebook/wiki') },
     )
-    return new Map(
-      [...rendered].map(([path, html]) => [path, withoutFolder(html)]),
-    )
+    return {
+      pages: new Map(
+        [...rendered].map(([path, html]) => [path, withoutFolder(html)]),
+      ),
+      notCited,
+    }
   } catch (error) {
     return withoutFolder((error as Error).message)
   }
+}
+
+/** The pages of a rendered Wiki by path, or the refusal's sentence. Called by most tests of this file. */
+async function renderedWiki(
+  ...given: Parameters<typeof renderedAnswer>
+): Promise<Map<string, string> | string> {
+  const outcome = await renderedAnswer(...given)
+  return typeof outcome === 'string' ? outcome : outcome.pages
+}
+
+/** The folders of the code files no page of a rendered Wiki cites. @throws When the Wiki was refused. */
+async function notCitedIn(
+  ...given: Parameters<typeof renderedAnswer>
+): Promise<RenderedAnswer['notCited']> {
+  const outcome = await renderedAnswer(...given)
+  assert.ok(typeof outcome !== 'string', String(outcome))
+  return outcome.notCited
 }
 
 /** The page a rendered Wiki opens with. @throws When the Wiki was refused. */
@@ -285,8 +311,8 @@ test('a page whose figures are all drawn from source carries nothing of the smal
   assert.doesNotMatch(alone, /xp-model|xp-field|data-model/)
 })
 
-// Value: protects=the chat that explains a file with a small model, and the learner who trusts that every file is explained; fails_when=the source of a model does not count as cited, or a name the author gave a constant does; why_new=Cycle 0208; seam=none (the real renderer)
-test('a file that only a small model cites counts as explained, and a constant named path cites nothing', async (context) => {
+// Value: protects=the chat that explains a file with a small model, and the learner who reads which code no page cites; fails_when=the source of a model does not count as cited, or a name the author gave a constant does; seam=none (the real renderer)
+test('a file that only a small model cites counts as cited, and a constant named path cites nothing', async (context) => {
   // Arrange
   const files = {
     'src/bell.ts': MODEL_FILES['src/bell.ts']!,
@@ -299,19 +325,19 @@ test('a file that only a small model cites counts as explained, and a constant n
   })
 
   // Act
-  const cited = await renderedWiki(context, files, [pageWith({})])
-  const named = await renderedWiki(
+  const cited = await notCitedIn(context, files, [pageWith({})])
+  const named = await notCitedIn(
     context,
     { ...files, 'src/hall.ts': MODEL_FILES['src/hall.ts']! },
     [pageWith({ path: 'src/hall.ts' })],
   )
 
   // Assert
-  assert.ok(typeof cited !== 'string', String(cited))
-  assert.match(
-    String(named),
-    /^The Wiki leaves 1 included code file unexplained: src\/hall\.ts\./,
-  )
+  assert.equal(cited, undefined)
+  assert.deepEqual(named, {
+    count: 1,
+    folders: [{ folder: 'src', count: 1 }],
+  })
 })
 
 // Value: protects=a learner's secret whose name and value stand on different lines of a file; fails_when=the search reads only the shown lines, so a value without its name is printed or repeated by a refusal; why_new=outside review of Cycle 0198's plan (secrets); seam=none (the real search and renderer)
@@ -434,60 +460,22 @@ test('every link of a figure opens its line in the editor that serves the page, 
   ])
 })
 
-// Value: protects=the chat that explains a file with a figure instead of a paragraph; fails_when=a file only a figure cites counts as unexplained; why_new=Cycle 0198; seam=none (the real renderer)
-test('a file that only a figure cites counts as explained', async (context) => {
+// Value: protects=the chat that explains a file with a figure instead of a paragraph; fails_when=a file only a figure cites counts as not cited; seam=none (the real renderer)
+test('a file that only a figure cites counts as cited', async (context) => {
   // Act
-  const withFigure = await renderedWiki(context, DOOR_FILES, [
+  const withFigure = await notCitedIn(context, DOOR_FILES, [
     { source: 'src/bell.ts', records: [DOOR_CALLOUTS] },
   ])
-  const without = await renderedWiki(context, DOOR_FILES, [
+  const without = await notCitedIn(context, DOOR_FILES, [
     { source: 'src/bell.ts' },
   ])
 
   // Assert
-  assert.ok(typeof withFigure !== 'string')
-  assert.match(
-    String(without),
-    /^The Wiki leaves 1 included code file unexplained: src\/door\.ts\./,
-  )
-})
-
-// Value: protects=the chat that shortens a paragraph because a figure answers sooner; fails_when=the sentences of a figure do not count toward a page's explanation, so the figure has to be said again in prose, or the code it shows counts; why_new=Cycle 0198; seam=none (the real renderer)
-test('the sentences of a figure count as explanation and its code does not', async (context) => {
-  // Arrange: 1,200 lines put the depth rule in force; each page has 1,100 characters of prose of its own.
-  const lines = Array.from({ length: 1_200 }, (_unused, at) => `step(${at})`)
-  const files = { 'src/steps.ts': `${lines.join('\n')}\n` }
-  const prose = (letter: string): string => `<p>${letter.repeat(1_099)}.</p>`
-  const figure = (text: string, length: number): ExplainerRecord => ({
-    id: 'steps',
-    kind: 'numbered-callouts',
-    title: 'Steps',
-    point: `${text} is the answer.`,
-    code: { path: 'src/steps.ts', line: 1, endLine: 40 },
-    callouts: [1, 2, 3].map((line) => ({
-      line,
-      has: `step(${line - 1})`,
-      text: `${text} ${line}: ${'abc'[line - 1]?.repeat(length)}.`,
-    })),
+  assert.equal(withFigure, undefined)
+  assert.deepEqual(without, {
+    count: 1,
+    folders: [{ folder: 'src', count: 1 }],
   })
-  const pagesWithReasonsOf = (length: number): TestPage[] =>
-    ['The first way', 'Another way', 'One more way'].map((text, index) => ({
-      path: index ? `page-${index}.html` : 'index.html',
-      ...(index ? { parent: 'index.html' } : {}),
-      contentHtml: prose('xyz'[index] ?? ''),
-      records: [figure(text, length)],
-    }))
-
-  // Act
-  const explained = await renderedWiki(context, files, pagesWithReasonsOf(40))
-  const short = await renderedWiki(context, files, pagesWithReasonsOf(1))
-
-  // Assert
-  assert.ok(typeof explained !== 'string', String(explained))
-  assert.match(
-    String(short),
-    /3 pages have fewer than 1200 characters of explanation/,
-  )
 })
 
 // Value: protects=the published page of a Windows checkout, whose skill files have CRLF line ends; fails_when=the script is hashed with other line ends than a browser reads, so the figures cannot be operated; why_new=Cycle 0198; seam=a copy of the skill whose modules have CRLF line ends
@@ -598,8 +586,8 @@ test('a record that repeats a hidden value anywhere is refused with the place al
   )
 })
 
-// Value: protects=the learner who asks how the sign-in answers: a figure may say its error message, as the article beside it does, and its code lines still hide it; fails_when=a hidden text of several words is refused in a sentence, or a drawn line shows it; why_new=coordinator's rule for Cycle 0198; seam=none (the real search and renderer)
-test('a figure may say an error message that stands on a line that names a password, and draws that line with it hidden', async (context) => {
+// Value: protects=the learner who asks how the sign-in answers: a figure may say its error message, as the article beside it does, and shows the line that answers with it; fails_when=a message beside a password is refused in a sentence, or hidden in the drawn line; why_new=coordinator's rule for Cycle 0198; seam=none (the real search and renderer)
+test('a figure may say an error message that stands on a line that names a password, and draws that line as it stands', async (context) => {
   // Arrange
   const files = {
     'src/sign-in.ts': [
@@ -636,8 +624,10 @@ test('a figure may say an error message that stands on a line that names a passw
 
   // Assert
   assert.equal(page?.split('“Invalid credentials”').length, 3, String(outcome))
-  assert.match(page ?? '', /if \(!passwordsMatch\) return \[masked\]/)
-  assert.doesNotMatch(page ?? '', /'Invalid credentials|&#39;Invalid/)
+  assert.match(
+    page ?? '',
+    /if \(!passwordsMatch\) return (?:'|&#39;)Invalid credentials/,
+  )
 })
 
 // Value: protects=a hidden number that a figure passes off as the number of a line; fails_when=`line` or `endLine` is never compared with what the search hides, although no cited file has such a line; why_new=self review of Cycle 0198's fixes; seam=none (the real search and renderer)
@@ -674,10 +664,10 @@ test('a hidden number is refused as the number of a line the file does not have,
   assert.equal(real instanceof Map, true)
 })
 
-// Value: protects=the learner who trusts that every code file is explained; fails_when=a figure of a newer Codebook, of which this one shows only a notice, counts as a citation of a file or as explanation; why_new=outside review of Cycle 0198 (P1, render-wiki.mjs:430); seam=none (the real renderer)
-test('a figure that only a newer Codebook knows explains no file', async (context) => {
+// Value: protects=the learner who reads which code no page cites; fails_when=a figure of a newer Codebook, of which this one shows only a notice, counts as a citation of a file; seam=none (the real renderer)
+test('a figure that only a newer Codebook knows cites no file', async (context) => {
   // Act
-  const outcome = await renderedWiki(context, DOOR_FILES, [
+  const notCited = await notCitedIn(context, DOOR_FILES, [
     {
       source: 'src/bell.ts',
       version: 99,
@@ -694,130 +684,33 @@ test('a figure that only a newer Codebook knows explains no file', async (contex
   ])
 
   // Assert
-  assert.match(
-    String(outcome),
-    /^The Wiki leaves 1 included code file unexplained: src\/door\.ts\./,
-  )
+  assert.deepEqual(notCited, {
+    count: 1,
+    folders: [{ folder: 'src', count: 1 }],
+  })
 })
 
-/** A file of 1,200 lines, which puts the depth rule in force. */
-const LONG_FILE = {
-  'src/steps.ts': `${Array.from({ length: 1_200 }, (_unused, at) => `step(${at})`).join('\n')}\n`,
-}
-/** Three pages, two of them below the first, each with a sentence of its own of the given length and the given figure. */
-const deepPages = (
-  length: number,
-  figure: (page: number) => Pick<TestPage, 'records' | 'version'>,
-): TestPage[] =>
-  ['x', 'y', 'z'].map((letter, index) => ({
-    path: index ? `page-${index}.html` : 'index.html',
-    ...(index ? { parent: 'index.html' } : {}),
-    contentHtml: `<p>${letter.repeat(length - 1)}.</p>`,
-    ...figure(index),
-  }))
-
-// Value: protects=the update of a Wiki with a figure of a newer Codebook in a repository the depth rule covers; fails_when=the count of its sentences reads fields the record does not have and the update ends in a TypeError; why_new=outside review of Cycle 0198 (P1, explainer-patterns.mjs:566); seam=none (the real renderer)
-test('a Wiki the depth rule covers is rendered with a newer figure of a known kind, whose words do not count', async (context) => {
-  // Arrange
-  const newer = (): Pick<TestPage, 'records' | 'version'> => ({
-    version: 99,
-    records: [
-      {
-        id: 'later',
-        kind: 'numbered-callouts',
-        title: 'Steps',
-        point: 'The first step is the one that counts for all the others here.',
-        newFormat: [],
-      },
-    ],
-  })
-
+// Value: protects=the update of a Wiki with a figure of a newer Codebook; fails_when=a record of a kind this version knows is read for fields it does not have and the update ends in a TypeError; seam=none (the real renderer)
+test('a newer figure of a known kind without the fields this version reads is rendered with a notice in its place', async (context) => {
   // Act
-  const deep = await renderedWiki(context, LONG_FILE, deepPages(1_200, newer))
-  const thin = await renderedWiki(context, LONG_FILE, deepPages(1_190, newer))
+  const outcome = await renderedWiki(context, DOOR_FILES, [
+    {
+      source: 'src/bell.ts',
+      version: 99,
+      records: [
+        {
+          id: 'later',
+          kind: 'numbered-callouts',
+          title: 'Steps',
+          point: 'The first step counts.',
+          newFormat: [],
+        },
+      ],
+    },
+  ])
 
   // Assert
-  assert.ok(typeof deep !== 'string', String(deep))
-  assert.match(
-    String(thin),
-    /3 pages have fewer than 1200 characters of explanation/,
-  )
-})
-
-// Value: protects=the learner whose pages answer with figures they operate instead of diagrams; fails_when=a page whose only figure is an Explainer Pattern is refused as bare, or a second figure is asked for; why_new=goal version 20 (count is never the target), Cycle 0198; seam=none (the real renderer); no_claim=that the figure reads well
-test('one figure of an Explainer Pattern is enough for each page of a larger Wiki, and a page without any is refused', async (context) => {
-  // Arrange
-  // Each page has words of its own: the publisher refuses the same words, or the same but for a number, beside lines of three pages.
-  const subjects = ['basket', 'invoice', 'parcel']
-  const calloutsOf = (page: number) => ({
-    id: 'steps',
-    kind: 'numbered-callouts',
-    title: 'The first steps',
-    point: 'They run in this order.',
-    code: { path: 'src/steps.ts', line: 1, endLine: 3 },
-    callouts: [
-      { line: 1, has: 'step(0)', text: `Opens the ${subjects[page]}.` },
-      { line: 2, has: 'step(1)', text: `Checks the ${subjects[page]}.` },
-      { line: 3, has: 'step(2)', text: `Hands the ${subjects[page]} on.` },
-    ],
-  })
-
-  // Act
-  const drawn = await renderedWiki(
-    context,
-    LONG_FILE,
-    deepPages(1_500, (page) => ({ records: [calloutsOf(page)] })),
-  )
-  const bare = await renderedWiki(
-    context,
-    LONG_FILE,
-    deepPages(1_500, (page) =>
-      page === 2 ? {} : { records: [calloutsOf(page)] },
-    ),
-  )
-
-  // Assert
-  assert.ok(typeof drawn !== 'string', String(drawn))
-  assert.match(
-    String(bare),
-    /^1 page has no figure but every page needs at least one: .* on page-2\.html\.$/,
-  )
-})
-
-// Value: protects=the learner who gets a page of a few words where the rule asks for an explanation; fails_when=the spaces a record's texts are padded with count as explanation; why_new=outside review of Cycle 0198 (P2, render-wiki.mjs:503); seam=none (the real renderer)
-test('white space in the texts of a figure does not count as explanation', async (context) => {
-  // Arrange: four short texts, each padded to 200 characters.
-  const padded = (text: string): string =>
-    `${text.slice(0, 1)}${' '.repeat(200 - text.length)}${text.slice(1)}`
-  const figure = (page: number): Pick<TestPage, 'records'> => ({
-    records: [
-      {
-        id: 'steps',
-        kind: 'numbered-callouts',
-        title: 'Steps',
-        point: padded(`p${page}.`),
-        code: { path: 'src/steps.ts', line: 1, endLine: 40 },
-        callouts: [1, 2, 3].map((line) => ({
-          line,
-          has: `step(${line - 1})`,
-          text: padded(`t${page}${line}.`),
-        })),
-      },
-    ],
-  })
-
-  // Act
-  const outcome = await renderedWiki(
-    context,
-    LONG_FILE,
-    deepPages(1_100, figure),
-  )
-
-  // Assert
-  assert.match(
-    String(outcome),
-    /3 pages have fewer than 1200 characters of explanation/,
-  )
+  assert.match(entryOf(outcome), /newer Codebook/)
 })
 
 // Value: protects=the learner who presses a figure and expects it to answer, not to leave the page or fold it; fails_when=a slot inside a link, a button, a summary or a label is filled; why_new=outside review of Cycle 0198 (P2, explainer-patterns.mjs:517); seam=none (the real renderer)
@@ -933,55 +826,4 @@ test('a published call tree follows a name through a file that no figure cites',
     page,
     /called on <a href="[^"]*path=src%2Fpage\.ts&amp;line=3&[^"]*">line 3<\/a>/,
   )
-})
-
-// Value: protects=a reader of a figure, whose callouts say what their lines do here; fails_when=words that a script gives any line of a shape are rendered on three pages, or two pages with the same words, a table's results and texts that differ only by their own words are refused; why_new=Cycle 0214: 64 of the 67 callouts of a measured Wiki were such words, “This line marks a concrete step” on 15 pages among them; it stands in this suite because a figure needs the built extension, which the package tests replace while they run; seam=none; no_claim=whether words that stand once are true
-test('words beside the lines of figures that stand on three pages are refused with the pages, and words of their own are not', async (context) => {
-  // Arrange
-  const files = {
-    'cache.ts':
-      'export const limit = 3\nlet tries = 0\nconst wait = 200\n\nexport default wait\n',
-  }
-  const pageOf = (name: string, text: string): TestPage => ({
-    path: `${name}.html`,
-    contentHtml: `<p>The entry of ${name} expires on its own.</p>`,
-    records: [
-      {
-        id: 'limit',
-        kind: 'numbered-callouts',
-        title: 'The limit',
-        point: 'Three tries are the most.',
-        code: { path: 'cache.ts', line: 1, endLine: 5 },
-        callouts: [
-          { line: 1, has: 'limit = 3', text },
-          { line: 2, has: 'tries', text: `Counts the tries of ${name}.` },
-          {
-            line: 3,
-            has: 'wait',
-            text: `Waits before ${name} is asked again.`,
-          },
-        ],
-      },
-    ],
-  })
-  const template = 'This line marks a step of the behavior above.'
-
-  // Act
-  const onThree = await renderedWiki(
-    context,
-    files,
-    ['index', 'cache', 'queue'].map((name) => pageOf(name, template)),
-  )
-  const onTwo = await renderedWiki(context, files, [
-    pageOf('index', template),
-    pageOf('cache', template),
-    pageOf('queue', 'The queue gives up after the third try.'),
-  ])
-
-  // Assert
-  assert.equal(
-    onThree,
-    '1 text stands beside lines of figures on 3 or more of the pages this candidate writes or changes: “This line marks a step of the behavior above.” (3 pages: index.html, cache.html, queue.html). Words that fit any line tell nothing of this one: read the line in its function and say what it does here, such as “The third failure is the last one”, or take a figure that needs no such words.',
-  )
-  assert.notEqual(typeof onTwo, 'string', String(onTwo))
 })

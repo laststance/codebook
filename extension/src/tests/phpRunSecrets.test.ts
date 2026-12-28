@@ -8,6 +8,7 @@ import { PhpRunSecrets } from '../phpRunSecrets'
 import { buildPhpEnvironment } from '../utils/buildPhpEnvironment'
 import { createKnownValueMaskStage } from '../utils/createKnownValueMaskStage'
 import { findExecutable } from '../utils/findExecutable'
+import { findPhpProject } from '../utils/findPhpProject'
 import { isChoiceSetting } from '../utils/isChoiceSetting'
 import { readPhpunitSettings } from '../utils/readPhpunitSettings'
 
@@ -37,10 +38,19 @@ async function secretsOf(
       folder,
       signal: context.signal,
     }
+    const project = await findPhpProject(
+      { packageRoot: folder, repository: repository.folder },
+      async () => false,
+    )
+    const { settings } = await readPhpunitSettings(
+      checker,
+      project,
+      repository.at('tests/CartTest.php'),
+    )
     await secrets.read({
       root: repository.folder,
       packageRoot: folder,
-      settings: await readPhpunitSettings(checker, folder),
+      settings,
     })
   }
   return { repository, secrets, read }
@@ -71,7 +81,7 @@ const CONFIGURATION = `<?xml version="1.0"?>
 </phpunit>
 `
 
-// Value: protects=a secret that phpunit.xml gives a test is hidden where it comes back: in an assertion's text, in the name of a data set, in an exception; fails_when=an element, an included file or a second configuration beside the first is not read; no_claim=a secret that the program changed
+// Value: protects=a secret that phpunit.xml gives a test is hidden where it comes back: in an assertion's text, in the name of a data set, in an exception; fails_when=an element, an included file, a second configuration beside the first or one that only a script names is not read; no_claim=a secret that the program changed
 test(
   'a secret of the PHPUnit configuration is hidden in every text of the run',
   php,
@@ -83,6 +93,9 @@ test(
         '<phpunit><php><env name="K" value="dist-hunter2"/></php></phpunit>',
       'local/php settings.xml':
         '<php><env name="K" value="included-hunter2"/></php>',
+      'composer.json': '{"scripts":{"test:api":"phpunit -c ci/api.xml"}}',
+      'ci/api.xml':
+        '<phpunit><php><env name="K" value="script-hunter2"/></php></phpunit>',
     })
 
     // Act
@@ -93,6 +106,7 @@ test(
       'PDOException: denied (ini-hunter2, const-hunter2, cookie-hunter2)',
       'of the file beside it: dist-hunter2',
       'of an included file: included-hunter2',
+      'of a file that a script names: script-hunter2',
       'DB_CONNECTION is database on localhost',
     ].map((text) => secrets.mask.hide(text))
 
@@ -103,12 +117,13 @@ test(
       'PDOException: denied ([masked], [masked], [masked])',
       'of the file beside it: [masked]',
       'of an included file: [masked]',
+      'of a file that a script names: [masked]',
       'DB_CONNECTION is database on localhost',
     ])
   },
 )
 
-// Value: protects=each way a framework reads a line of an .env file is hidden, with its references, in the package and in the root; fails_when=phpdotenv, Symfony's Dotenv and dotenv disagree about a `#`, a quote or an escape, and the program's reading is the one not hidden; no_claim=a value that a command in the file makes
+// Value: protects=each way a framework reads a line of an .env file is hidden, with its references, in the package, in the root and between them; fails_when=phpdotenv, Symfony's Dotenv and dotenv disagree about a `#`, a quote or an escape, and the program's reading is the one not hidden; no_claim=a value that a command in the file makes
 test(
   'a secret of an .env file is hidden as each framework reads it',
   php,
@@ -118,7 +133,8 @@ test(
       context,
       {
         '.env': 'ROOT=root-hunter2\n',
-        'app/.env': [
+        'shop/.env': 'BETWEEN=between-hunter2\n',
+        'shop/app/.env': [
           'SESSION_DRIVER=database',
           'DB_PASSWORD=database',
           'A=pa#hunter2',
@@ -129,16 +145,17 @@ test(
           'second hunter2"',
           'F=shop-${C}-hunter2',
         ].join('\n'),
-        'app/.env.testing': 'T=testing-hunter2',
-        'app/.env.test.local': "S='symfony-hunter2'",
+        'shop/app/.env.testing': 'T=testing-hunter2',
+        'shop/app/.env.test.local': "S='symfony-hunter2'",
       },
-      'app',
+      'shop/app',
     )
 
     // Act
     await read()
     const shown = [
       'root-hunter2',
+      'between-hunter2',
       'pa#hunter2',
       'say "hunter2"',
       'dotenv-hunter2',
@@ -152,6 +169,7 @@ test(
 
     // Assert
     assert.deepEqual(shown, [
+      '[masked]',
       '[masked]',
       '[masked]',
       '[masked]',

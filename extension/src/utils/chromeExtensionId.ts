@@ -30,7 +30,7 @@ function idFromBytes(digestInput: Buffer): string {
  * @param canonicalPath - The extension root's realpath.
  * @returns The 32-letter id.
  * @example
- * chromeExtensionIdFromPath('/Users/lume/qa/c61/bookmark-xp-explorer') // => 'kgdakicbeoenmomkdpkiobphgcknpomd'
+ * chromeExtensionIdFromPath('/Users/bob/notes-extension') // => 'lidignacgieddlbkbehnnblieglddmak'
  */
 export function chromeExtensionIdFromPath(canonicalPath: string): string {
   return idFromBytes(Buffer.from(canonicalPath, 'utf8'))

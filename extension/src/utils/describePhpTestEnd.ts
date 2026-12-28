@@ -10,7 +10,7 @@ import {
 
 /** Why a stop of a PHP test can stay unreached although PHPUnit ran to its end; said wherever one did. */
 export const PHP_STOP_NOT_REACHED_NOTE =
-  "The line did not run in the chosen test, or it ran in code given to `php -r`, where Xdebug does not pause, or Codebook let it pass because the file had changed or nobody could tell which test was running, which the Debug Console says. PHPUnit's report says whether the test ran at all."
+  "The line did not run in the chosen test, or it ran in code given to `php -r`, where Xdebug does not pause, or Codebook let it pass because the file had changed or nobody could tell which test was running, which the Debug Console says. The test's report says whether it ran at all."
 
 /** What is added when nobody saw PHP end. */
 const PHP_END_UNSEEN_NOTE =
@@ -75,17 +75,17 @@ export function describePhpStopsPassed({
  * Called through {@link describeRunEndHeadline} and by {@link describePhpTestEndRegion}.
  * @param end - The run's `end` entry.
  * @returns The headline.
- * @example describePhpTestEndHeadline({ kind: 'exited', result: { exitCode: 1, expectedExitCode: 0 } }) // => 'PHPUnit ended with exit code 1 (0 expected)'
+ * @example describePhpTestEndHeadline({ kind: 'exited', result: { exitCode: 1, expectedExitCode: 0 } }) // => 'The test ended with exit code 1 (0 expected)'
  */
 export function describePhpTestEndHeadline(
   end: Pick<PhpTestEndEntry, 'kind' | 'result' | 'failure' | 'stoppedBy'>,
 ): string {
   if (end.kind === 'failed') return describeRustEndFailureHeadline(end.failure)
   if (end.result)
-    return `PHPUnit ended with ${describeObservedExitCode(end.result)}`
+    return `The test ended with ${describeObservedExitCode(end.result)}`
   return end.stoppedBy === 'learner'
-    ? 'Stopped in the debugger before PHPUnit ended'
-    : 'Stopped by Codebook before PHPUnit ended'
+    ? 'Stopped in the debugger before the test ended'
+    : 'Stopped by Codebook before the test ended'
 }
 
 /**
@@ -93,7 +93,7 @@ export function describePhpTestEndHeadline(
  * Called through {@link describeRunEndRegion}.
  * @param end - The run's `end` entry.
  * @returns The state line and the note under it, absent when every stop was reached and none run over.
- * @example describePhpTestEndRegion(end).state // => 'PHPUnit ended with exit code 0'
+ * @example describePhpTestEndRegion(end).state // => 'The test ended with exit code 0'
  */
 export function describePhpTestEndRegion(
   end: Omit<PhpTestEndEntry, 'type' | 'sequence' | 'elapsedMs'>,

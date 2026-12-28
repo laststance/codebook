@@ -3,38 +3,38 @@ import type { ExplainerRecord } from './explainerRecords'
 /** The commit the invented shop is compared with, by its whole hash; the records name its first seven digits. */
 export const SHOP_COMMIT = '3f2a91c04e5d6b7a8091a2b3c4d5e6f708192a3b'
 
-/** The invented shop as it is now: its orders, its counts, three places for sessions, its checkout and its pages. The examples of `references/explainer-comparing.md` cite it, too. */
+/** The invented shop as it is now: its recipes, its morning, three places for sessions, its checkout and its pages. */
 export const SHOP_SOURCES: Record<string, string[]> = {
-  'src/orders.ts': [
+  'src/recipes.ts': [
     "import { db } from './db'",
     '',
-    'export async function countOrders() {',
-    "  return db.count('orders')",
+    'export async function countRecipes() {',
+    "  return db.count('recipes')",
     '}',
     '',
-    '// The page shows ten orders.',
-    'export async function listOrders(page) {',
+    '// Each season has its own recipes.',
+    'export async function listRecipes(season) {',
     '  return db',
-    "    .select('orders')",
-    "    .join('customers')",
-    '    .limit(10)',
-    '    .offset(page * 10)',
+    "    .select('recipes')",
+    "    .join('ingredients')",
+    '    .where({ season })',
+    "    .sort('title')",
     '}',
   ],
-  'src/counts.ts': [
-    "import { countCustomers, countOpen, countOrders } from './counting'",
+  'src/morning.ts': [
+    "import { lightOven, mixDough, openTill } from './kitchen'",
     '',
-    '/** The three numbers of the overview. */',
-    'export async function readCounts() {',
-    '  const [orders, customers, open] = await Promise.all([',
-    '    countOrders(),',
-    '    countCustomers(),',
-    '    countOpen(),',
+    '/** What has to be done before the shop opens. */',
+    'export async function prepareMorning() {',
+    '  const [oven, dough, till] = await Promise.all([',
+    '    lightOven(),',
+    '    mixDough(),',
+    '    openTill(),',
     '  ])',
-    '  return { orders, customers, open }',
+    '  return { oven, dough, till }',
     '}',
     '',
-    'export const SHOWN = 3',
+    'export const JOBS = 3',
   ],
   'src/memory-store.ts': [
     '/** Keeps sessions as long as the process runs. */',
@@ -107,90 +107,90 @@ export const SHOP_SOURCES: Record<string, string[]> = {
     '  return <Steps steps={steps} />',
     '}',
   ],
-  'src/pages/orders.tsx': Array.from(
+  'src/pages/recipes.tsx': Array.from(
     { length: 11 },
-    (_nothing, index) => `// orders ${index}`,
+    (_nothing, index) => `// recipes ${index}`,
   ),
 }
 
 /** The same files at {@link SHOP_COMMIT}, where they were others, by commit and path. */
 export const SHOP_EARLIER: Record<string, Record<string, string[]>> = {
   [SHOP_COMMIT]: {
-    'src/orders.ts': [
+    'src/recipes.ts': [
       "import { db } from './db'",
       '',
-      'export async function countOrders() {',
-      "  return db.count('orders')",
+      'export async function countRecipes() {',
+      "  return db.count('recipes')",
       '}',
       '',
-      '// The page shows ten orders.',
-      'export async function listOrders(page) {',
-      "  const orders = await db.select('orders').limit(10).offset(page * 10)",
-      '  for (const order of orders) {',
-      "    order.customer = await db.find('customers', order.customerId)",
+      '// Each season has its own recipes.',
+      'export async function listRecipes(season) {',
+      "  const recipes = await db.select('recipes').where({ season }).sort('title')",
+      '  for (const recipe of recipes) {',
+      "    recipe.ingredients = await db.find('ingredients', recipe.id)",
       '  }',
-      '  return orders',
+      '  return recipes',
       '}',
     ],
-    'src/counts.ts': [
-      "import { countCustomers, countOpen, countOrders } from './counting'",
+    'src/morning.ts': [
+      "import { lightOven, mixDough, openTill } from './kitchen'",
       '',
-      '/** The three numbers of the overview. */',
-      'export async function readCounts() {',
-      '  const orders = await countOrders()',
-      '  const customers = await countCustomers()',
-      '  const open = await countOpen()',
-      '  return { orders, customers, open }',
+      '/** What has to be done before the shop opens. */',
+      'export async function prepareMorning() {',
+      '  const oven = await lightOven()',
+      '  const dough = await mixDough()',
+      '  const till = await openTill()',
+      '  return { oven, dough, till }',
       '}',
     ],
   },
 }
 
 /** A Before / After Toggle that holds: five earlier lines became five others. */
-export const ORDERS_TOGGLE = {
+export const RECIPES_TOGGLE = {
   id: 'one-query',
   kind: 'before-after-toggle',
-  title: 'How a list of orders gets the names',
-  point: 'One query with a join replaced one query for each order.',
+  title: 'How a list of recipes gets its ingredients',
+  point: 'One query with a join replaced one query for each recipe.',
   commit: '3f2a91c',
-  code: { path: 'src/orders.ts', line: 8, endLine: 14 },
-  before: 'Every order asks for its customer.',
+  code: { path: 'src/recipes.ts', line: 8, endLine: 14 },
+  before: 'Every recipe asks for its ingredients.',
   after: 'The database joins both tables.',
   inferred: 'each await goes to the database',
 }
 
 /** A Literate Diff that holds: a removed place, what came there, and a line that stays. */
-export const COUNTS_DIFF = {
+export const MORNING_DIFF = {
   id: 'start-together',
   kind: 'literate-diff',
-  title: 'Three counts start together',
-  point: 'The page waits for the slowest count only.',
+  title: 'Three jobs start together',
+  point: 'The shop waits for the slowest job only.',
   commit: '3f2a91c',
   parts: [
     {
       title: 'What was slow',
-      text: 'Each await let the next count begin only at its end.',
+      text: 'Each await let the next job begin only at its end.',
       change: 'removed',
-      path: 'src/counts.ts',
+      path: 'src/morning.ts',
       line: 5,
-      has: 'await countOrders()',
+      has: 'await lightOven()',
     },
     {
       title: 'All three begin at once',
       text: 'None of them needs the result of another.',
       change: 'added',
-      path: 'src/counts.ts',
+      path: 'src/morning.ts',
       line: 5,
       has: 'await Promise.all([',
       inferred: 'Promise.all waits for all of them',
     },
     {
       title: 'The caller sees no difference',
-      text: 'The function still answers with three numbers.',
+      text: 'The function still answers with three results.',
       change: 'same',
-      path: 'src/counts.ts',
+      path: 'src/morning.ts',
       line: 10,
-      has: 'return { orders, customers, open }',
+      has: 'return { oven, dough, till }',
     },
   ],
 }
@@ -315,8 +315,8 @@ export const SHOP_TREEMAP = {
 
 /** One record of each kind of this family. */
 export const COMPARING_RECORDS: readonly ExplainerRecord[] = [
-  ORDERS_TOGGLE,
-  COUNTS_DIFF,
+  RECIPES_TOGGLE,
+  MORNING_DIFF,
   STORES_MATRIX,
   SHOP_TREEMAP,
 ]

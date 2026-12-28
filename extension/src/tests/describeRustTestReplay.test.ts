@@ -45,10 +45,10 @@ function savedSummary(
     profile: 'rust-test',
     status: 'complete',
     verification: 'verified',
-    question: 'How does closest_match pick a typo?',
+    question: 'How does nearest_label pick a typo?',
     title: 'Finding the closest match',
     testFile: 'src/lib.rs',
-    testName: 'tests::closest_match_finds_typo',
+    testName: 'tests::nearest_label_finds_typo',
     endKind: 'exited',
     outcome: 'passed',
     exitCode: 0,
@@ -58,7 +58,7 @@ function savedSummary(
     captureComplete: true,
     captureMissing: [],
     captureMissingCount: 0,
-    learningCoverage: 'complete',
+    learningCoverage: 'saved',
     learningMissing: [],
     learningMissingCount: 0,
     materialRevision: 1,
@@ -147,7 +147,7 @@ test('the Rust test end region adds the verdict reason, the libtest counts and t
       ignored: 1,
       ranCount: 1,
       reason:
-        'Test "tests::closest_match_finds_typo" is marked #[ignore] and did not execute.\u001b[31m',
+        'Test "tests::nearest_label_finds_typo" is marked #[ignore] and did not execute.\u001b[31m',
     },
     [0, 1],
   )
@@ -158,7 +158,7 @@ test('the Rust test end region adds the verdict reason, the libtest counts and t
   // Assert
   assert.deepEqual(region, {
     state: 'Test ignored (not run) · exit code 0',
-    note: 'Test "tests::closest_match_finds_typo" is marked #[ignore] and did not execute. libtest counted 0 passed, 0 failed, 1 ignored. Stops not reached: 1, 2.',
+    note: 'Test "tests::nearest_label_finds_typo" is marked #[ignore] and did not execute. libtest counted 0 passed, 0 failed, 1 ignored. Stops not reached: 1, 2.',
   })
 })
 
@@ -232,7 +232,7 @@ test('the Saved studies row of a Rust test replay names its title, test, end, st
   // Assert
   assert.equal(
     row,
-    'Finding the closest match · Rust test replay · tests::closest_match_finds_typo → Test passed · 2 of 2 stops · Saved',
+    'Finding the closest match · Rust test replay · tests::nearest_label_finds_typo → Test passed · 2 of 2 stops · Saved',
   )
 })
 
@@ -258,13 +258,13 @@ test('the Rust test replay row words every end kind and verdict, and no end whil
 
   // Assert
   assert.deepEqual(rows, [
-    'Finding the closest match · Rust test replay · tests::closest_match_finds_typo → Test failed · exit code 101 · 2 of 2 stops · Saved',
-    'Finding the closest match · Rust test replay · tests::closest_match_finds_typo → Test ignored (not run) · 2 of 2 stops · Saved',
-    'Finding the closest match · Rust test replay · tests::closest_match_finds_typo → Result unverified · 2 of 2 stops · Saved',
-    'Finding the closest match · Rust test replay · tests::closest_match_finds_typo → stopped · 2 of 2 stops · Saved',
-    'Finding the closest match · Rust test replay · tests::closest_match_finds_typo → run failed · 2 of 2 stops · Saved',
-    'Finding the closest match · Rust test replay · tests::closest_match_finds_typo → no result recorded · 2 of 2 stops · Saved',
-    'Finding the closest match · Rust test replay · tests::closest_match_finds_typo · 2 of 2 stops · Recording',
+    'Finding the closest match · Rust test replay · tests::nearest_label_finds_typo → Test failed · exit code 101 · 2 of 2 stops · Saved',
+    'Finding the closest match · Rust test replay · tests::nearest_label_finds_typo → Test ignored (not run) · 2 of 2 stops · Saved',
+    'Finding the closest match · Rust test replay · tests::nearest_label_finds_typo → Result unverified · 2 of 2 stops · Saved',
+    'Finding the closest match · Rust test replay · tests::nearest_label_finds_typo → stopped · 2 of 2 stops · Saved',
+    'Finding the closest match · Rust test replay · tests::nearest_label_finds_typo → run failed · 2 of 2 stops · Saved',
+    'Finding the closest match · Rust test replay · tests::nearest_label_finds_typo → no result recorded · 2 of 2 stops · Saved',
+    'Finding the closest match · Rust test replay · tests::nearest_label_finds_typo · 2 of 2 stops · Recording',
   ])
 })
 
@@ -297,7 +297,7 @@ test('a partial Rust test replay row leads with its question and names the first
   // Assert
   assert.equal(
     row,
-    'How does closest_match pick a typo? · Rust test replay · tests::closest_match_finds_typo → Test passed · 1 of 2 stops · Partial: Nothing was recorded at declared stop 2. (+1 more)',
+    'How does nearest_label pick a typo? · Rust test replay · tests::nearest_label_finds_typo → Test passed · 1 of 2 stops · Partial: Nothing was recorded at declared stop 2. (+1 more)',
   )
 })
 

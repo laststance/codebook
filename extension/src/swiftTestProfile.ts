@@ -3,12 +3,12 @@ import {
   CONFIGURED_OBSERVATION_LIMIT,
   REPOSITORY_CONFIG_LIMIT_BYTES,
   REPOSITORY_INSPECTION_LIMIT,
-  REPOSITORY_RUN_TIMEOUT_MS,
   REPOSITORY_SOURCE_LIMIT_BYTES,
-  SWIFT_TEST_BUILD_TIMEOUT_MS,
+  SWIFT_PACKAGE_BUILD_TIMEOUT_MS,
   SWIFT_TEST_MINIMUM_EXTENSION_VERSION,
   SWIFT_TEST_PROFILE,
-  SWIFT_TEST_RUN_TIMEOUT_MS,
+  PROGRAM_RUNNING_TIMEOUT_MS,
+  SWIFT_WHOLE_RUN_TIMEOUT_MS,
 } from './constants'
 import type { SwiftToolchainStatus } from './swiftTestRuntimeTypes'
 
@@ -26,8 +26,10 @@ export function describeSwiftTestProfile(
     id: SWIFT_TEST_PROFILE,
     title: 'Repository Swift test',
     description:
-      'Run one Swift test of a repository whose own command builds its tests with bare `swiftc`: after the learner confirms, Codebook reads how that command compiles, builds the same files once with debug information and runs the program under its built-in `codebook-lldb` debugger (`lldb-dap`), pausing at declared `.swift` stops only while the declared test runs.',
+      'Run one Swift test of the repository under the built-in `codebook-lldb` debugger (`lldb-dap`), pausing at declared `.swift` stops, after the learner confirms. `swift-package`: a test of a Swift package (`Package.swift`), written with XCTest or Swift Testing, built with `swift build --build-tests` and run alone, as `swift test --filter` does. `swiftc-command`: a test of a program that holds its own tests and that a command of the project builds with bare `swiftc`.',
+    // `adapter` stays the only one that older readers know.
     adapter: 'swiftc-command',
+    adapters: ['swift-package', 'swiftc-command'],
     helpUri: 'codebook://help/swift-test',
     minimumExtensionVersion: SWIFT_TEST_MINIMUM_EXTENSION_VERSION,
     configurationVersions: [1],
@@ -39,9 +41,9 @@ export function describeSwiftTestProfile(
     capturePhases: [],
     limits: {
       activeTimeoutMs: ACTIVE_TIMEOUT_MS,
-      buildTimeoutMs: SWIFT_TEST_BUILD_TIMEOUT_MS,
-      programRunningTimeoutMs: SWIFT_TEST_RUN_TIMEOUT_MS,
-      runTimeoutMs: REPOSITORY_RUN_TIMEOUT_MS,
+      buildTimeoutMs: SWIFT_PACKAGE_BUILD_TIMEOUT_MS,
+      programRunningTimeoutMs: PROGRAM_RUNNING_TIMEOUT_MS,
+      runTimeoutMs: SWIFT_WHOLE_RUN_TIMEOUT_MS,
       configurationBytes: REPOSITORY_CONFIG_LIMIT_BYTES,
       sourceBytes: { swift: REPOSITORY_SOURCE_LIMIT_BYTES },
       stops: CONFIGURED_OBSERVATION_LIMIT,
@@ -50,7 +52,7 @@ export function describeSwiftTestProfile(
     prerequisites: {
       ...prerequisites,
       repositoryChecks:
-        "The declared command, its compiler flags and the test's place are checked when `swift-test` starts, never during `codebook_status`. The learner confirms one run in an editor dialog before the project's command starts.",
+        "The package or the declared command and the test's place are checked when `swift-test` starts, never during `codebook_status`; whether a package has the test is known after its build. XCTest needs Xcode: the Command Line Tools have none. The learner confirms one run in an editor dialog before anything of the project runs.",
     },
     recording: {
       available: true,

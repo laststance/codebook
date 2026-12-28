@@ -74,7 +74,7 @@ test('a material saved from another window shows in the run resource of the wind
 
   // Assert
   assert.equal(before.nodeServer?.learningCoverage, 'none')
-  assert.equal(after.nodeServer?.learningCoverage, 'complete')
+  assert.equal(after.nodeServer?.learningCoverage, 'saved')
   assert.deepEqual(after.nodeServer?.learningMissing, [])
   assert.equal(after.nodeServer?.materialRevision, 1)
   assert.equal(after.nextActions.includes('save-node-learning'), false)
@@ -102,7 +102,8 @@ test('a stop the stored material does not cite stays in learningMissing of the r
   const resource = await sealed.runResource()
 
   // Assert
-  assert.equal(resource.nodeServer?.learningCoverage, 'partial')
+  assert.equal(resource.nodeServer?.learningCoverage, 'saved')
+  assert.equal(resource.nextActions.includes('save-node-learning'), false)
   assert.equal(resource.nodeServer?.learningMissing?.length, 1)
   assert.equal(sealed.sequenceOf('stop', 1) > 0, true)
 })

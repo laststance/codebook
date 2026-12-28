@@ -65,7 +65,7 @@ test('a Vite hoisted to the repository root is found for a nested app', async (c
   // Arrange
   const root = await makeFolder(context)
   await installVite(join(root, 'node_modules/vite'))
-  const app = join(root, 'examples/react/basic')
+  const app = join(root, 'examples/starter/basic')
   await writeApp(app)
   // Act
   const lookup = await resolveViteInstallation(app, root)
@@ -83,7 +83,7 @@ test('a pnpm-style link inside the repository is found and resolves to its real 
   const root = await makeFolder(context)
   const real = join(root, 'node_modules/.pnpm/vite@8.3.5/node_modules/vite')
   await installVite(real)
-  const app = join(root, 'examples/react/basic')
+  const app = join(root, 'examples/starter/basic')
   await writeApp(app)
   await mkdir(join(app, 'node_modules'), { recursive: true })
   await symlink(real, join(app, 'node_modules/vite'))
@@ -99,7 +99,7 @@ test('a Vite above the repository root is not installed for a nested app', async
   const outer = await makeFolder(context)
   await installVite(join(outer, 'node_modules/vite'))
   const root = join(outer, 'checkout')
-  const app = join(root, 'examples/react/basic')
+  const app = join(root, 'examples/starter/basic')
   await writeApp(app)
   // Act
   const nested = await resolveViteInstallation(app, root)
@@ -116,7 +116,7 @@ test('a node_modules/vite link that leaves the repository is not installed and n
   await installVite(join(outer, 'vite-elsewhere'))
   const root = join(outer, 'checkout')
   await installVite(join(root, 'node_modules/vite'))
-  const app = join(root, 'examples/react/basic')
+  const app = join(root, 'examples/starter/basic')
   await writeApp(app)
   await mkdir(join(app, 'node_modules'), { recursive: true })
   await symlink(join(outer, 'vite-elsewhere'), join(app, 'node_modules/vite'))
@@ -132,7 +132,7 @@ test('a Vite reachable only through NODE_PATH is not installed for a nested app'
   const outer = await makeFolder(context)
   await installVite(join(outer, 'global/vite'))
   const root = join(outer, 'checkout')
-  const app = join(root, 'examples/react/basic')
+  const app = join(root, 'examples/starter/basic')
   await writeApp(app)
   const before = process.env.NODE_PATH
   process.env.NODE_PATH = join(outer, 'global')
@@ -151,7 +151,7 @@ test('a Yarn Plug-n-Play repository is refused for a nested app as yarn-pnp', as
   // Arrange
   const root = await makeFolder(context)
   await put(join(root, '.pnp.cjs'), '')
-  const app = join(root, 'examples/react/basic')
+  const app = join(root, 'examples/starter/basic')
   await writeApp(app)
   // Act
   const lookup = await resolveViteInstallation(app, root)
@@ -165,7 +165,7 @@ test('the workspace reading of a nested app is blocked by PREREQUISITE_MISSING u
   const outer = await makeFolder(context)
   await installVite(join(outer, 'node_modules/vite'))
   const root = join(outer, 'checkout')
-  const app = join(root, 'examples/react/basic')
+  const app = join(root, 'examples/starter/basic')
   await writeApp(app)
   const readNode = async (): Promise<string | undefined> => 'v24.22.1'
   // Act
@@ -184,8 +184,8 @@ test('an outside or broken node_modules/vite link gets its own recovery sentence
   const outer = await makeFolder(context)
   await installVite(join(outer, 'vite-elsewhere'))
   const root = join(outer, 'checkout')
-  const outsideApp = join(root, 'examples/react/outside')
-  const brokenApp = join(root, 'examples/react/broken')
+  const outsideApp = join(root, 'examples/starter/outside')
+  const brokenApp = join(root, 'examples/starter/broken')
   await writeApp(outsideApp)
   await writeApp(brokenApp)
   await mkdir(join(outsideApp, 'node_modules'), { recursive: true })
@@ -227,7 +227,7 @@ test('a nested node_modules/vite whose package.json names another package is not
       },
     }),
   )
-  const app = join(root, 'examples/react/basic')
+  const app = join(root, 'examples/starter/basic')
   await writeApp(app)
   // Act
   const nested = await resolveViteInstallation(app, root)
@@ -249,7 +249,7 @@ test('a nested Vite whose import entry links outside the repository is refused',
     join(outer, 'elsewhere.mjs'),
     join(root, 'node_modules/vite/index.mjs'),
   )
-  const app = join(root, 'examples/react/basic')
+  const app = join(root, 'examples/starter/basic')
   await writeApp(app)
   // Act
   const lookup = await resolveViteInstallation(app, root)
@@ -269,7 +269,7 @@ test('a nested Vite whose package.json links outside the repository is refused',
     join(outer, 'other/package.json'),
     join(root, 'node_modules/vite/package.json'),
   )
-  const app = join(root, 'examples/react/basic')
+  const app = join(root, 'examples/starter/basic')
   await writeApp(app)
   // Act
   const lookup = await resolveViteInstallation(app, root)

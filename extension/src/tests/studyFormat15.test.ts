@@ -125,7 +125,7 @@ test('a browser-only format 15 study follows the format 7 evidence rules', async
  * @param packageRoot - The `packageRoot` value; `undefined` leaves the field out.
  * @param expoVersion - The `expoVersion` value; `undefined` leaves the field out.
  * @returns The resealed study.
- * @example await resealedStudy('expo-web-dev', 15, 'apps/app', '57.0.25') // version 15
+ * @example await resealedStudy('expo-web-dev', 15, 'apps/mobile', '57.0.25') // version 15
  */
 async function resealedStudy(
   adapter:
@@ -158,8 +158,8 @@ test('studyFormatOfConfiguration gives 15 for an expo-web-dev run at the root an
     [
       ['expo-web-dev', undefined],
       ['expo-web-dev', '.'],
-      ['expo-web-dev', 'apps/app'],
-      ['react-scripts-dev', 'apps/app'],
+      ['expo-web-dev', 'apps/mobile'],
+      ['react-scripts-dev', 'apps/mobile'],
       ['vite-dev', undefined],
     ].map(
       async ([adapter, packageRoot]) =>
@@ -183,7 +183,12 @@ test('an expo-web-dev study saved in the library reopens with its expoVersion an
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-format-15-'))
   context.after(() => removeTestFolder(directory))
-  const study = await resealedStudy('expo-web-dev', 15, 'apps/app', '57.0.25')
+  const study = await resealedStudy(
+    'expo-web-dev',
+    15,
+    'apps/mobile',
+    '57.0.25',
+  )
   const library = new LearningLibrary(directory, study.workspaceKey)
   // Act
   await library.saveStudy(study)
@@ -205,11 +210,11 @@ test('formats 7, 9, 10 and 11 refuse an expo-web-dev study and format 15 refuses
   // Arrange
   const expoAttempts = await Promise.all(
     [7, 9, 10, 11].map((version) =>
-      resealedStudy('expo-web-dev', version, 'apps/app'),
+      resealedStudy('expo-web-dev', version, 'apps/mobile'),
     ),
   )
   const otherAttempts = await Promise.all([
-    resealedStudy('vite-dev', 15, 'apps/app'),
+    resealedStudy('vite-dev', 15, 'apps/mobile'),
     resealedStudy('react-scripts-dev', 15, undefined),
     resealedStudy('next-dev-webpack', 15, undefined),
   ])

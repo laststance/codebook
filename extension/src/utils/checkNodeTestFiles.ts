@@ -28,7 +28,7 @@ type CheckedNodeTestFiles = {
  * @param path - The declared path.
  * @returns The real file.
  * @throws An `INVALID_CONFIGURATION` {@link StudyError} for a path that is no regular file inside the repository, a missing one included.
- * @example await ownedFile('/repo', 'testFile', 'app/lib/data.test.ts') // => '/repo/app/lib/data.test.ts'
+ * @example await ownedFile('/repo', 'testFile', 'lib/orders.test.ts') // => '/repo/lib/orders.test.ts'
  */
 async function ownedFile(
   root: string,
@@ -54,7 +54,7 @@ async function ownedFile(
  * @throws An `INVALID_CONFIGURATION` {@link StudyError} for a path that is not a file, for a changed test file and for a test file written for the other test runner than the declared adapter ({@link assertTestFileFitsAdapter}); a `SOURCE_CHANGED` one for a declared stop whose source changed.
  * @example
  * await checkNodeTestFiles('/repo', configuration)
- * // => { root: '/repo', testFile: '/repo/app/lib/data.test.ts', stops: [{ file: '/repo/app/lib/data.ts', source, inspections }] }
+ * // => { root: '/repo', testFile: '/repo/lib/orders.test.ts', stops: [{ file: '/repo/lib/orders.ts', source, inspections }] }
  */
 export async function checkNodeTestFiles(
   workspace: string,

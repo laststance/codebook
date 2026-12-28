@@ -11,7 +11,7 @@ import {
  * @param observation - The observation, live or saved; a saved one may name an inspection by its index (`inspection:0`).
  * @param inspections - The stop's declared inspections.
  * @returns The missing ones in declared order, as `<mode>:<path>` with their reasons; empty when every required value was read.
- * @example unreadRequiredInspections({ unavailableValues: [{ path: 'value:todos.length', reason: '…' }] }, stop.inspections) // => [{ label: 'value:todos.length', reason: '…' }]
+ * @example unreadRequiredInspections({ unavailableValues: [{ path: 'value:items.length', reason: '…' }] }, stop.inspections) // => [{ label: 'value:items.length', reason: '…' }]
  */
 export function unreadRequiredInspections(
   observation: Pick<ConfiguredObservation, 'unavailableValues'>,

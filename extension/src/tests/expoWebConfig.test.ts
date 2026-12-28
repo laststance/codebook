@@ -26,7 +26,7 @@ function configuration(
       anchorIndex: 0,
     },
     source: {
-      path: 'apps/app/src/hooks/use-auth-form.ts',
+      path: 'apps/mobile/src/hooks/use-auth-form.ts',
       hash: 'a'.repeat(64),
       line: 56,
       column: 5,
@@ -50,7 +50,7 @@ function messageOf(input: unknown): string {
 // Value: protects=DX-1: a version 3 expo-web-dev configuration is accepted with packageRoot absent, "." and nested, and absent stays absent; fails_when=the adapter value is refused or packageRoot becomes required; why_new=Cycle 0089 adds the fourth adapter to version 3; seam=the live schema; no_claim=that the folder is an Expo app (resolved at the start)
 test('a version 3 expo-web-dev configuration is accepted with packageRoot absent, "." or nested', () => {
   // Arrange
-  const spellings = [{}, { packageRoot: '.' }, { packageRoot: 'apps/app' }]
+  const spellings = [{}, { packageRoot: '.' }, { packageRoot: 'apps/mobile' }]
   // Act
   const results = spellings.map((extra) =>
     liveRepositoryConfigSchema.safeParse(configuration(extra)),
@@ -101,7 +101,7 @@ test('a server participant is refused under expo-web-dev', () => {
       {
         participant: 'server',
         source: {
-          path: 'apps/app/src/index.ts',
+          path: 'apps/mobile/src/index.ts',
           hash: 'b'.repeat(64),
           line: 3,
           column: 1,
@@ -138,7 +138,7 @@ test('a stop in an Expo Router API route is refused and an ordinary route file i
   const apiStops = apiFiles.map((file) =>
     configuration({
       source: {
-        path: `apps/app/src/app/${file}`,
+        path: `apps/mobile/src/app/${file}`,
         hash: 'a'.repeat(64),
         line: 3,
         column: 1,
@@ -150,7 +150,7 @@ test('a stop in an Expo Router API route is refused and an ordinary route file i
       {
         participant: 'browser',
         source: {
-          path: 'apps/app/src/app/hello+api.ts',
+          path: 'apps/mobile/src/app/hello+api.ts',
           hash: 'b'.repeat(64),
           line: 3,
           column: 1,
@@ -167,7 +167,7 @@ test('a stop in an Expo Router API route is refused and an ordinary route file i
     messageOf(
       configuration({
         source: {
-          path: `apps/app/src/app/${file}`,
+          path: `apps/mobile/src/app/${file}`,
           hash: 'a'.repeat(64),
           line: 3,
           column: 1,

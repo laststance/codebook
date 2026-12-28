@@ -3,6 +3,7 @@ import { stripTerminalControls } from './stripTerminalControls'
 
 /** The kind of replay a Save notice calls the saved study. */
 export type ReplayLabel =
+  | 'Test'
   | 'Server'
   | 'Extension'
   | 'Script'
@@ -24,8 +25,8 @@ export type ProfileSaveOutcome =
   | { kind: 'explanation-missing' }
 
 /**
- * Words the notice that ends a Save of a server or extension run: saved, saved as partial with its first reason, or saved with the chat's explanation still missing; each offers Open replay.
- * Called by the describe functions of both profiles and by {@link ProfileLearningSave.finishSaved}.
+ * Words the notice that ends a Save: saved, saved as partial with the first thing its recording lacks, or saved before the chat's explanation is; each offers Open replay.
+ * Called by the describe functions of the profiles, by {@link ProfileLearningSave.finishSaved} and, for a test run nothing explains yet, by {@link NodeLearningSave}.
  * @param label - The kind of replay the notice names.
  * @param outcome - Which of the three notices.
  * @returns The notice's text and its Open replay action.

@@ -31,10 +31,10 @@ import { rustTestRunHarness } from './utils/rustTestRunHarness'
 import { createRustWorkspace } from './utils/rustWorkspaceFixture'
 
 /** The test binary the debugger launches. */
-const TEST_BINARY = '/repo/target/debug/deps/fallow_types-1a2b3c'
+const TEST_BINARY = '/repo/target/debug/deps/pantry_types-1a2b3c'
 /** What a stop names once `lldb-dap` is gone and the debugger did not confirm the test's exit. */
 const TEST_BINARY_NOTICE =
-  "the test binary fallow_types-1a2b3c may still be running: the debugger did not confirm the test's exit; look for /repo/target/debug/deps/fallow_types-1a2b3c"
+  "the test binary pantry_types-1a2b3c may still be running: the debugger did not confirm the test's exit; look for /repo/target/debug/deps/pantry_types-1a2b3c"
 /** A stop whose cleanup is confirmed. */
 const CONFIRMED = { cleanupConfirmed: true, remainingProcesses: [] }
 /** A stop that completes with the test binary named. */
@@ -51,9 +51,9 @@ const realKill = process.kill.bind(process)
 /** The one declared stop of the debugger runs. */
 const STOP: CheckedRustStop = {
   index: 0,
-  declaredPath: 'crates/types/src/levenshtein.rs',
-  citedPath: 'crates/types/src/levenshtein.rs',
-  realPath: '/repo/crates/types/src/levenshtein.rs',
+  declaredPath: 'crates/types/src/near_misses.rs',
+  citedPath: 'crates/types/src/near_misses.rs',
+  realPath: '/repo/crates/types/src/near_misses.rs',
   hash: 'a'.repeat(64),
   line: 18,
   column: 9,
@@ -102,7 +102,7 @@ async function stopPathDebugger(script: FakeDapScript = {}) {
     adapterEnvironment: { PATH: '/usr/bin:/bin' },
     lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
     executable: TEST_BINARY,
-    testName: 'levenshtein::tests::closest_match_finds_typo',
+    testName: 'near_misses::tests::nearest_label_finds_typo',
     stops: [STOP],
     initCommands: [],
     citedSources: [],
@@ -133,7 +133,7 @@ function expectedLaunch(isStopAdmitted: () => boolean): ExpectedLldbLaunch {
     sessionName: 'codebook rust test rust-run-1',
     lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
     program: TEST_BINARY,
-    args: ['--exact', 'levenshtein::tests::closest_match_finds_typo'],
+    args: ['--exact', 'near_misses::tests::nearest_label_finds_typo'],
     cwd: '/repo/crates/types',
     env: { PATH: '/usr/bin:/bin' },
     adapterEnv: { PATH: '/usr/bin:/bin' },
@@ -220,7 +220,7 @@ test('a run and its stop read no process Codebook did not spawn', async (context
       path: STOP.realPath,
       line: STOP.line,
       column: 9,
-      name: 'closest_match',
+      name: 'nearest_label',
     },
     'breakpoint',
     [harness.dap().breakpointId(STOP.realPath, STOP.line)],

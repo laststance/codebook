@@ -9,9 +9,9 @@ test('a breakpoint at the declared source position remains eligible for Node his
   // Arrange
   const frame: DebugProtocol.StackFrame = {
     id: 1,
-    name: 'fetchInvoiceById',
+    name: 'fetchBookingById',
     source: { path: '/project/data.ts' },
-    line: 224,
+    line: 61,
     column: 17,
   }
 
@@ -19,7 +19,7 @@ test('a breakpoint at the declared source position remains eligible for Node his
   const result = selectCheckedNodeFrame(
     [frame],
     '/project/data.ts',
-    224,
+    61,
     17,
     'breakpoint',
   )
@@ -33,7 +33,7 @@ test('a moved Node breakpoint reports its real source position before the global
   // Arrange
   const frame: DebugProtocol.StackFrame = {
     id: 1,
-    name: 'fetchInvoiceById',
+    name: 'fetchBookingById',
     source: { path: '/project/data.ts' },
     line: 225,
     column: 5,
@@ -43,7 +43,7 @@ test('a moved Node breakpoint reports its real source position before the global
   const result = selectCheckedNodeFrame(
     [frame],
     '/project/data.ts',
-    224,
+    61,
     17,
     'breakpoint',
   )
@@ -66,7 +66,7 @@ test('an unrelated debugger pause does not claim the declared Node source stop',
   const result = selectCheckedNodeFrame(
     [frame],
     '/project/data.ts',
-    224,
+    61,
     17,
     'pause',
   )
@@ -79,16 +79,16 @@ test('a pause inside a callee is not saved as the declared stop even when the de
   // Arrange: a learner breakpoint paused the callee while the declared line is only its caller.
   const callee: DebugProtocol.StackFrame = {
     id: 1,
-    name: 'formatCurrency',
+    name: 'formatDuration',
     source: { path: '/project/utils.ts' },
     line: 3,
     column: 9,
   }
   const declaredCaller: DebugProtocol.StackFrame = {
     id: 2,
-    name: 'fetchInvoiceById',
+    name: 'fetchBookingById',
     source: { path: '/project/data.ts' },
-    line: 224,
+    line: 61,
     column: 17,
   }
 
@@ -96,7 +96,7 @@ test('a pause inside a callee is not saved as the declared stop even when the de
   const result = selectCheckedNodeFrame(
     [callee, declaredCaller],
     '/project/data.ts',
-    224,
+    61,
     17,
     'breakpoint',
   )

@@ -17,7 +17,12 @@ import { createBashScriptHarness } from './utils/bashScriptHarness'
 import { configuredServiceHarness } from './utils/configuredServiceHarness'
 import { ControlledOperationsRuntime } from './utils/controlledOperationsRuntime'
 import { defer } from './utils/defer'
+import { FakeChromeExtensionRuntime } from './utils/fakeChromeExtensionRuntime'
 import { realProcessStart } from './utils/realProcessStart'
+import {
+  chromeExtensionConfigurationOf,
+  startFakeChromeExtensionRun,
+} from './utils/startFakeChromeExtensionRun'
 import { startFakeNodeServerRun } from './utils/startFakeNodeServerRun'
 
 before(async () => {
@@ -143,7 +148,7 @@ test('a browser run says that the editor asks while the learner confirms its ope
       book: configuration.book,
       source: configuration.source,
       participant: 'browser',
-      entryPath: '/dashboard/invoices/create',
+      entryPath: '/reception/bookings/create',
       afterOperation: 1,
       before: configuration.action.before,
       after: configuration.action.after,
@@ -205,7 +210,7 @@ test('a browser run says that the editor asks while the learner reviews its oper
       book: configuration.book,
       source: configuration.source,
       participant: 'browser',
-      entryPath: '/dashboard/invoices/create',
+      entryPath: '/reception/bookings/create',
       afterOperation: 1,
       before: configuration.action.before,
       after: configuration.action.after,
@@ -239,6 +244,108 @@ test('a browser run says that the editor asks while the learner reviews its oper
   assert.equal('whileAsking' in declined, false)
   assert.equal(asking.whileAsking, WHILE_ASKING)
   assert.equal('whileAsking' in confirmed, false)
+})
+
+const COME_BACK =
+  /in front\. Tell the learner once, in one sentence, to come back to that window/
+
+// Protects: a learner who asked the chat and turned to another window. The chat read only "preparing" until the start failed, and nobody told them that the run waited for them.
+test('a chat that waits for a page run is told at once that the learner has to come back to the editor window', async (context) => {
+  // Arrange
+  const { service, configuration, runtimes } = await configuredServiceHarness(
+    context,
+    undefined,
+    (directory, definition) =>
+      new ControlledOperationsRuntime(directory, definition),
+  )
+  const receipt = service.start({
+    instanceId: service.instanceId,
+    profile: 'repository-browser',
+    key: 'start',
+    configuration,
+  })
+  const record = service.record(receipt)
+  await record.preparation
+  const [runtime] = runtimes
+  assert.ok(runtime)
+  record.prepared = false
+  const view = runtime.view()
+  const shown = context.mock.method(runtime, 'view', () => ({
+    ...view,
+    awaitsWindow: true,
+  }))
+  const read = await chatOf(context, service)
+  const runUri = service.uri(record.id)
+
+  // Act
+  const away = await read(runUri, 45)
+  let hasAnswered = false
+  const next = read(runUri, 45).finally(() => (hasAnswered = true))
+  await delay(700)
+  const answeredWhileAway = hasAnswered
+  shown.mock.restore()
+  record.prepared = true
+  const back = await next
+
+  // Assert
+  assert.equal(away.state, 'preparing')
+  assert.match(String(away.message), /^Waiting for the editor window/)
+  assert.match(away.whileAsking ?? '', COME_BACK)
+  assert.equal(answeredWhileAway, false)
+  assert.equal(back.state, 'ready')
+  assert.equal('whileAsking' in back, false)
+  assert.equal('message' in back, false)
+})
+
+// Protects: the same for a Chrome extension, whose Application view waits for the window as well.
+test('a Chrome extension run says that it waits for the editor window, and stops saying so when the learner is back', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { service, record, created } =
+    await startFakeChromeExtensionRun(harness)
+  const [input] = created
+  assert.ok(input?.onWindowAwaited)
+
+  // Act
+  input.onWindowAwaited(true)
+  const away = service.state(record)
+  input.onWindowAwaited(false)
+  const back = service.state(record)
+
+  // Assert
+  assert.match(away.message ?? '', /^Waiting for the editor window/)
+  assert.match(away.whileAsking ?? '', COME_BACK)
+  assert.equal('message' in back, false)
+  assert.equal('whileAsking' in back, false)
+})
+
+// Protects: the minute in which the learner can still come back. The start of an extension run answered only after 40 s, when 20 s were left.
+test('the start of a Chrome extension run answers as soon as it waits for the editor window', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { service } = harness
+  const run = new FakeChromeExtensionRuntime()
+  run.prepareGate = defer<void>()
+  service.environment.createChromeExtensionRun = async (input) => {
+    setTimeout(() => input.onWindowAwaited?.(true), 20)
+    return run
+  }
+
+  // Act
+  const answer = await service.startOnStoredBook({
+    instanceId: service.instanceId,
+    profile: 'chrome-extension',
+    key: 'start',
+    configuration: chromeExtensionConfigurationOf(harness),
+  })
+  run.prepareGate.resolve()
+  await service.record(answer).preparation
+
+  // Assert
+  assert.equal(answer.phase, 'installing')
+  assert.match(answer.whileAsking ?? '', COME_BACK)
 })
 
 // Protects: a learner who reads what the version changes finds why the chat does not ask them again.

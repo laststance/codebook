@@ -7,6 +7,7 @@ import type { NodeServerHistorySink } from '../nodeServerHistorySink'
 
 import { isHeldOutput, joinHeldOutput, type HeldOutput } from './joinHeldOutput'
 import { maskHeldOutput } from './maskHeldOutput'
+import { maskStopCaptureText } from './maskStopCaptureText'
 import { StopsFirstQueue } from './stopsFirstQueue'
 import type { TextStage } from './trackedStage'
 
@@ -20,6 +21,8 @@ type HeldEntry = HeldOutput | Report
 type RunMasks = {
   text: (text: string) => string
   data: <Value>(value: Value) => Value
+  /** Hides what a request took into its path; the declaration's own words stay ({@link maskTakenIntoPath}). */
+  path: (path: string, requestNumber: number | undefined) => string
   /** Makes the stage that masks what one output channel printed, also a value that lies across two chunks. */
   outputStage: () => TextStage
 }
@@ -37,7 +40,7 @@ function hasMoreThanASealWrites(entries: readonly HeldEntry[]): boolean {
  *
  * Why it exists: a request may create the very cookie or token that a later answer gives, or renew the session of a run that signed in. A stop can show it long before, also a stop of an earlier request; nobody knows then that it is one, and a journal is never rewritten. So every report waits here, in memory and in the order and with the time it happened, until no answer can teach the run another value or the run ends. Created by the node-server run when it signs in or a request carries something ({@link CarriedValues}).
  * @example
- * const history = new HeldServerHistory(sink, { text: maskText, data: maskData, outputStage })
+ * const history = new HeldServerHistory(sink, { text: maskText, data: maskData, path: maskPath, outputStage })
  * history.stop(…) // nothing is written yet
  * history.startWriting() // the last answer came: the stop is masked and written
  * history.release() // the run ends: whatever still waits is written now
@@ -164,14 +167,14 @@ export class HeldServerHistory implements NodeServerHistorySink {
       )
     })
 
-  /** Masks what a request took into its path and names as its values: a later answer may name one of them a secret. The property a value came from is the declaration's own word, which the journal's rules compare. */
+  /** Masks what a request took into its path and names as its values: a later answer may name one of them a secret. The rest of the path and the property a value came from are the declaration's own words, and the journal's rules compare the property. */
   private maskedRequest(
     request: Parameters<NodeServerHistorySink['openRequest']>[1],
   ): Parameters<NodeServerHistorySink['openRequest']>[1] {
-    const { path, carriedValues } = request
+    const { path, requestNumber, carriedValues } = request
     return {
       ...request,
-      path: this.masks.text(path),
+      path: this.masks.path(path, requestNumber),
       ...(carriedValues
         ? {
             carriedValues: carriedValues.map((carried) => ({
@@ -213,7 +216,13 @@ export class HeldServerHistory implements NodeServerHistorySink {
     cause,
   ) =>
     this.report((sink) =>
-      sink.stop(elapsedMs, pause, generation, this.masks.data(read), cause),
+      sink.stop(
+        elapsedMs,
+        pause,
+        generation,
+        maskStopCaptureText(read, this.masks.text),
+        cause,
+      ),
     )
 
   /** The end of a hold takes its place behind an answer that came before it and still waits for another stop. */

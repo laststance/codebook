@@ -4390,7 +4390,7 @@ test('a stop whose first frame with source lies past the first Call Stack page a
         line: 1,
         column: 1,
         source: {
-          name: 'app/ui/login-form.tsx',
+          name: 'app/view/login-form.tsx',
           text: sourceText,
           hash: sha256(sourceText),
           line: 1,

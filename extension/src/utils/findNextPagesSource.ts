@@ -1,10 +1,9 @@
-import { NEXT_PAGES_SOURCE_EXTENSIONS } from '../constants'
+import { NEXT_DEFAULT_PAGE_EXTENSIONS } from '../constants'
 
 import {
   findNextRouteFolder,
   type NextRouteFolder,
 } from './findNextRouteFolder'
-import { findNextSourceWithOtherExtension } from './findNextSourceWithOtherExtension'
 import { isUnlinkedRegularFile } from './isUnlinkedRegularFile'
 
 /** What {@link findNextPagesSource} found for a compiled Pages path. */
@@ -20,19 +19,18 @@ type NextPagesSourceLookup =
       folder: NextRouteFolder<'pages'>
       /** Every package-relative candidate, in the order Next tries them. */
       tried: string[]
-      /** A file with a candidate's stem and another extension, e.g. `pages/about.mdx`: a custom `pageExtensions` source, so the listing is not stale. Absent when no such file exists. */
-      otherExtension?: string
     }
 
 /**
- * Finds the source file of a compiled Pages page the way Next does (`findPageFile`): in the root `pages/` folder when it exists, else in `src/pages/`, trying `.tsx`, `.ts`, `.jsx`, `.js` and, for each, the page file before its folder's `index` file.
+ * Finds the source file of a compiled Pages page the way Next does (`findPageFile`): in the root `pages/` folder when it exists, else in `src/pages/`, trying each page extension and, for each, the page file before its folder's `index` file.
  * Called by the Pages run after {@link resolveNextPagesRoute} matched the entry path, to name the page's source, or the candidates tried when none exists, and by the router contest of {@link readNextRouteManifests} for a more specific Pages route. Only `lstat` is asked; a link, or a file under a linked folder, is never followed and never found.
  * @param workspace - The package root (the Next project root; the repository root for a root app).
  * @param compiledPath - The Pages manifest value of the route, e.g. `pages/posts/[id].js`.
  * @param signal - Ends the lookup with the abort reason when the run is cancelled.
+ * @param pageExtensions - The extensions the project's Next reads pages with ({@link ResolvedNextPackage.pageExtensions}).
  * @returns
  * - `found` with the first existing regular file and its folder
- * - `missing` with the folder and every candidate tried, and `otherExtension` when a file with a candidate's stem has another extension ({@link findNextSourceWithOtherExtension})
+ * - `missing` with the folder and every candidate tried
  * @throws When the compiled path is not a contained `pages/….js` path, so no candidate could leave the workspace; the abort reason when `signal` aborts before or while a candidate is looked up.
  * @example
  * await findNextPagesSource('/repo', 'pages/posts.js')
@@ -42,12 +40,13 @@ export async function findNextPagesSource(
   workspace: string,
   compiledPath: string,
   signal?: AbortSignal,
+  pageExtensions: readonly string[] = NEXT_DEFAULT_PAGE_EXTENSIONS,
 ): Promise<NextPagesSourceLookup> {
   const pagePath = pagePathOfCompiled(compiledPath)
   // Next's rule: the root folder wins; without it Next reads src/pages, so that is where a missing page is looked for.
   const folder = (await findNextRouteFolder(workspace, 'pages')) ?? 'src/pages'
   const stems = pageSourceStems(folder, pagePath)
-  const tried = NEXT_PAGES_SOURCE_EXTENSIONS.flatMap((extension) =>
+  const tried = pageExtensions.flatMap((extension) =>
     stems.map((stem) => `${stem}.${extension}`),
   )
   for (const candidate of tried) {
@@ -56,16 +55,6 @@ export async function findNextPagesSource(
     // A run cancelled while the candidate was looked up ends with its abort reason, not with an answer.
     signal?.throwIfAborted()
     if (isFound) return { kind: 'found', path: candidate, folder }
-  }
-  // Without a default-extension source, a file with a candidate's stem tells a custom pageExtensions apart from a gone page.
-  for (const stem of stems) {
-    const otherExtension = await findNextSourceWithOtherExtension(
-      workspace,
-      stem,
-      signal,
-    )
-    if (otherExtension)
-      return { kind: 'missing', folder, tried, otherExtension }
   }
   return { kind: 'missing', folder, tried }
 }

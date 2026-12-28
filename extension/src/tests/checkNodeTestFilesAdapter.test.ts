@@ -91,7 +91,7 @@ test('a vitest-node start whose test file imports bun:test is refused, naming bu
   assert.equal(refusal.code, 'INVALID_CONFIGURATION')
   assert.equal(
     refusal.message,
-    'node-test preparation refused: testFile test/slug.test.ts imports bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" (API 1.47 or later) and start with a new key.',
+    'node-test preparation refused: testFile test/slug.test.ts loads bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" and start with a new key.',
   )
 })
 
@@ -206,7 +206,7 @@ test('a vitest-node start is refused for a test file that loads bun:test with im
   assert.equal(refusal.code, 'INVALID_CONFIGURATION')
   assert.equal(
     refusal.message,
-    'node-test preparation refused: testFile test/slug.test.ts imports bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" (API 1.47 or later) and start with a new key.',
+    'node-test preparation refused: testFile test/slug.test.ts loads bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" and start with a new key.',
   )
   assert.equal(checked.testFile, join(typing.root, 'test', 'slug.test.ts'))
 })
@@ -273,7 +273,7 @@ test('a vitest-node start is refused for a minified test file that imports bun:t
   assert.equal(refusal.code, 'INVALID_CONFIGURATION')
   assert.equal(
     refusal.message,
-    'node-test preparation refused: testFile test/slug.test.ts imports bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" (API 1.47 or later) and start with a new key.',
+    'node-test preparation refused: testFile test/slug.test.ts loads bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" and start with a new key.',
   )
   assert.equal(checked.testFile, join(typing.root, 'test', 'slug.test.ts'))
 })
@@ -380,12 +380,12 @@ test('a vitest-node start is refused for a test file that declares an import of 
   assert.equal(importRefusal.code, 'INVALID_CONFIGURATION')
   assert.equal(
     importRefusal.message,
-    'node-test preparation refused: testFile test/slug.test.ts imports bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" (API 1.47 or later) and start with a new key.',
+    'node-test preparation refused: testFile test/slug.test.ts loads bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" and start with a new key.',
   )
   assert.equal(requireRefusal.code, 'INVALID_CONFIGURATION')
   assert.equal(
     requireRefusal.message,
-    'node-test preparation refused: testFile test/slug.test.ts imports bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" (API 1.47 or later) and start with a new key.',
+    'node-test preparation refused: testFile test/slug.test.ts loads bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" and start with a new key.',
   )
 })
 
@@ -479,7 +479,7 @@ test('a test file whose only mention of the declared runner is a type-only impor
   assert.equal(vitestNodeRefusal.code, 'INVALID_CONFIGURATION')
   assert.equal(
     vitestNodeRefusal.message,
-    'node-test preparation refused: testFile test/slug.test.ts imports bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" (API 1.47 or later) and start with a new key.',
+    'node-test preparation refused: testFile test/slug.test.ts loads bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" and start with a new key.',
   )
   assert.equal(bunTestRefusal.code, 'INVALID_CONFIGURATION')
   assert.equal(

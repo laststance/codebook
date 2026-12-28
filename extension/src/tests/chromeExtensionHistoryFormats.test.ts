@@ -165,8 +165,51 @@ test('a complete wxt-build history is written as header format 2 with its build 
   assert.deepEqual(history.header.build, { tool: 'wxt', version: '0.20.6' })
 })
 
-// protects=a header of a format above 3 is refused with the format-newer sentence, and its folder is neither listed nor deleted; fails_when=format 4 parses, fails with a schema dump, or its files are removed; no_claim=what a newer Codebook writes into it
-test('a header of format 4 is refused with the format-newer sentence and its folder stays on disk', async (context) => {
+// protects=a run of a project's own build, or with more stops than the first formats hold, is saved, listed and opened as format 4, while every other run keeps the format older versions read; fails_when=such a run is not saved, or a run older versions could open moves to format 4; no_claim=a real build
+test('a project build and a run of eight stops are written as header format 4, listed and opened', async (context) => {
+  // Arrange
+  const base = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  const captures: [CapturedExtensionStop, CapturedExtensionStop] = [
+    capturedStop({ stopIndex: 1, context: 'page' }),
+    capturedStop({ stopIndex: 2, context: 'service-worker' }),
+  ]
+  const built = {
+    ...base,
+    build: { tool: 'project' as const, folder: 'dist', script: 'build' },
+  }
+  const manyStops = {
+    ...base,
+    declaredStops: [
+      ...base.declaredStops,
+      ...[3, 4, 5, 6, 7, 8].map((index) => ({
+        index,
+        path: 'popup.js',
+        line: index,
+        context: 'page',
+      })),
+    ],
+  }
+
+  // Act
+  const ofBuild = await completeHistory(context, built, captures)
+  const ofStops = await completeHistory(context, manyStops, captures)
+  const buildHistory = await ofBuild.store.read(base.studyId)
+  const stopsHistory = await ofStops.store.read(base.studyId)
+
+  // Assert
+  assert.equal(buildHistory.header.formatVersion, 4)
+  assert.deepEqual(buildHistory.header.build, {
+    tool: 'project',
+    folder: 'dist',
+    script: 'build',
+  })
+  assert.equal((await ofBuild.store.list()).length, 1)
+  assert.equal(stopsHistory.header.formatVersion, 4)
+  assert.equal(stopsHistory.header.declaredStops.length, 8)
+})
+
+// protects=a header of a format above 4 is refused with the format-newer sentence, and its folder is neither listed nor deleted; fails_when=format 5 parses, fails with a schema dump, or its files are removed; no_claim=what a newer Codebook writes into it
+test('a header of format 5 is refused with the format-newer sentence and its folder stays on disk', async (context) => {
   // Arrange
   const header = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
   const { store, folder } = await completeHistory(context, header, [
@@ -176,7 +219,7 @@ test('a header of format 4 is refused with the format-newer sentence and its fol
   const stored = (await readJson(folder, 'header.json')) as object
   const newer = {
     ...stored,
-    formatVersion: 4,
+    formatVersion: 5,
     build: { tool: 'wxt', version: '0.20.6' },
   }
   await writeFile(join(folder, 'header.json'), JSON.stringify(newer))

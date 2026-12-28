@@ -43,8 +43,8 @@ async function twoStopEntryRun(context: TestContext) {
     {
       participant: 'server',
       serverSeal: 'rsc',
-      serverRuntime: { route: '/dashboard/invoices' },
-      entryPath: '/dashboard/invoices',
+      serverRuntime: { route: '/reception/bookings' },
+      entryPath: '/reception/bookings',
       documentReadyState: 'loading',
       mappings: COMPONENT_MAP,
       fixture: { source: COMPONENT_SOURCE, citationEndLine: 3 },
@@ -287,8 +287,8 @@ async function idleAfterEntryRun(context: TestContext) {
     {
       participant: 'server',
       serverSeal: 'rsc',
-      serverRuntime: { route: '/dashboard/invoices' },
-      entryPath: '/dashboard/invoices',
+      serverRuntime: { route: '/reception/bookings' },
+      entryPath: '/reception/bookings',
       documentReadyState: 'loading',
       mappings: COMPONENT_MAP,
       fixture: { source: COMPONENT_SOURCE, citationEndLine: 3 },
@@ -296,7 +296,7 @@ async function idleAfterEntryRun(context: TestContext) {
         operations: [
           {
             kind: 'click',
-            title: 'Create Invoice',
+            title: 'Create Booking',
             selector: 'button[type=submit]',
           },
         ],

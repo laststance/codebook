@@ -32,12 +32,11 @@ test('a page whose text marks code with backticks shows code in the article and 
     ])
 
     // Act
-    const html = (
-      await renderWikiPages(manifest, {
-        projectRoot: root,
-        outputDirectory: join(root, 'wiki'),
-      })
-    ).get('index.html')
+    const { pages } = await renderWikiPages(manifest, {
+      projectRoot: root,
+      outputDirectory: join(root, 'wiki'),
+    })
+    const html = pages.get('index.html')
 
     // Assert
     assert.ok(html.includes('<h1 id="article-title">What limit stops</h1>'))

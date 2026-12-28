@@ -33,10 +33,10 @@ import {
 import { removeTestFolder } from './utils/removeTestFolder'
 import { replaySavedServerStop } from './utils/replaySavedServerStop'
 
-/** The folder of the nested Next app, shaped like P02's `examples/react/nextjs`. */
-const PACKAGE_ROOT = 'examples/react/nextjs'
+/** The folder of the nested Next app, an example three folders below the repository root. */
+const PACKAGE_ROOT = 'examples/starter/nextjs'
 
-/** The page of P02's example: a Pages page whose data function is `getStaticProps` (the stand-in keeps the line layout of the `getServerSideProps` page: `const count = 3` on line 5, the return on line 6). */
+/** The page of the example: a Pages page whose data function is `getStaticProps` (the stand-in keeps the line layout of the `getServerSideProps` page: `const count = 3` on line 5, the return on line 6). */
 const GET_STATIC_PROPS_PAGE = PAGES_SERVER_PAGE_SOURCE.replace(
   'getServerSideProps({ query })',
   'getStaticProps()',
@@ -110,7 +110,7 @@ test('a getStaticProps stop of a Pages app below the repository root saves as fo
   assert.equal(baseStudyFormatOf(study), 9)
   assert.equal(
     'packageRoot' in study.configuration && study.configuration.packageRoot,
-    'examples/react/nextjs',
+    'examples/starter/nextjs',
   )
   assert.equal(
     files.some((file) => file.endsWith('.study.v26.json')),
@@ -148,7 +148,7 @@ test('a symlinked alias packageRoot run serves the target folder, so the served 
   assert.equal(
     'packageRoot' in view.definition.configuration &&
       view.definition.configuration.packageRoot,
-    'examples/react/nextjs',
+    'examples/starter/nextjs',
   )
   assert.equal(
     sha256(JSON.stringify(view.definition.configuration)),
@@ -200,7 +200,7 @@ test('a symlinked alias packageRoot runs the target app and saves the target pat
   assert.equal(baseStudyFormatOf(study), 9)
   assert.equal(
     'packageRoot' in study.configuration && study.configuration.packageRoot,
-    'examples/react/nextjs',
+    'examples/starter/nextjs',
   )
 })
 
@@ -289,7 +289,7 @@ test('a server stop of an App Router app below the repository root reaches the r
   const prepared = harness.run.prepare()
   // Act
   await armedEntry(harness)
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   const pause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published entry-render pause',
@@ -307,7 +307,7 @@ test('a server stop of an App Router app below the repository root reaches the r
   const attach = harness.serverLaunches[0]
   assert.equal(attach?.cwd, packageDirectory)
   assert.deepEqual(plain(attach?.sourceMapPathOverrides), {
-    'webpack://_N_E/./*': `${packageDirectory}/*`,
+    'webpack://?:*/./*': `${packageDirectory}/*`,
   })
   // The package-relative module the server sealed maps to <packageRoot>/<file> on disk.
   const sealed = harness.run.view().snapshots[0]?.source
@@ -504,7 +504,7 @@ async function appServerEvidence(context: TestContext, nested: boolean) {
   const harness = await entryRenderHarness(context, placement(nested))
   const prepared = harness.run.prepare()
   await armedEntry(harness)
-  harness.server!.hit({ route: '/dashboard' })
+  harness.server!.hit({ route: '/reception' })
   const pause = await waitUntil(
     () => harness.run.view().participants.server?.snapshot,
     'the published entry-render pause',

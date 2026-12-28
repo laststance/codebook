@@ -29,9 +29,9 @@ const STAND_IN_FOR_AGY = `require('node:child_process')
 /** The fields a VS Code window's descriptor lacks next to a Devin Desktop one: it carries no Devin chat mark. */
 const NO_DEVIN_MARK = { devinChat: false, devinSetupInstallation: undefined }
 
-/** What the agent reads when the window was already gone before the request was sent; the repository folder is named `nextjs-dashboard` in these tests. */
+/** What the agent reads when the window was already gone before the request was sent; the repository folder is named `nextjs-reception` in these tests. */
 const NOT_RUN_TEXT =
-  'Codebook cannot reach the Antigravity window for nextjs-dashboard: the window was closed or reloaded, its extension host ended, or its Codebook server was restarted. This call did not run. To fix it, open nextjs-dashboard in Antigravity, run Codebook: Set Up AI Chat if Codebook asks for it, reload the window, then ask again.'
+  'Codebook cannot reach the Antigravity window for nextjs-reception: the window was closed or reloaded, its extension host ended, or its Codebook server was restarted. This call did not run. To fix it, open nextjs-reception in Antigravity, run Codebook: Set Up AI Chat if Codebook asks for it, reload the window, then ask again.'
 
 /** What the fake window answers to each request that has a result, by its JSON-RPC method. */
 const RESULT_BY_METHOD: Record<string, unknown> = {
@@ -172,7 +172,7 @@ async function connectBridgeToFakeWindow(
 ): Promise<ConnectedBridge> {
   const { agentDir } = await createFolders(context),
     folder = dirname(agentDir),
-    repositoryFolder = join(folder, 'nextjs-dashboard'),
+    repositoryFolder = join(folder, 'nextjs-reception'),
     window = await startFakeWindow(options.beforeAnswering)
   await mkdir(repositoryFolder)
   context.after(() => window.close())

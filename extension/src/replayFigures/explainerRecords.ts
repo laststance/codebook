@@ -11,8 +11,12 @@ import { traceTableSchema } from './traceTable'
 
 /** The version of the records this Codebook draws in a saved replay. A release that adds a kind or a field raises it, so an older Codebook tells a record it cannot know from a mistake ({@link readExplainerRecord}). */
 export const EXPLAINER_RECORDS_VERSION = 2
-/** Bounds of one saved replay: its records, all of them as JSON in bytes, and the values and gaps Codebook draws for them. */
-export const REPLAY_FIGURE_LIMITS = { records: 24, bytes: 131_072, cells: 600 }
+/**
+ * Bounds of the figures of one saved replay, however many they are; a save over one of them is refused with its number.
+ * - `bytes`: all records as JSON, about as much as the saved explanation itself may take.
+ * - `cells`: the values and gaps Codebook draws for them. They reach the Study pane with each message, and a pane with several thousand boxes scrolls late.
+ */
+export const REPLAY_FIGURE_LIMITS = { bytes: 131_072, cells: 600 }
 /** The form of a record of each kind this Codebook draws in a saved replay. */
 type RecordSchema =
   | typeof carrySchema
@@ -49,7 +53,6 @@ export const explainersInputSchema = z
       point: z.string().optional(),
     }),
   )
-  .max(REPLAY_FIGURE_LIMITS.records)
   .optional()
   .describe(
     "Optional figures of the saved explanation (Explainer Patterns), drawn from the recorded values of this run: a list of records. Read references/explainer-recorded.md in Codebook's skill folder for the kinds and their fields. They are saved with the content or the learningSummary of the same call. Leave the field out to keep the figures the replay has; [] takes them away.",

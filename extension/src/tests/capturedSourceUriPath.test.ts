@@ -10,7 +10,7 @@ test('two files of one study with the same name and the same content get a captu
   const sharedByBothFiles = {
     owner:
       '11111111-1111-4111-8111-111111111111_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-    itemId: 'repository/dashboard/login',
+    itemId: 'repository/reception/login',
     hash: 'ab12',
     fallbackName: 'login.mts',
   }
@@ -28,11 +28,11 @@ test('two files of one study with the same name and the same content get a captu
   // Assert
   assert.equal(
     firstRoute,
-    '/11111111-1111-4111-8111-111111111111_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/repository%2Fdashboard%2Flogin/ab12/app/login/Captured-page.tsx',
+    '/11111111-1111-4111-8111-111111111111_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/repository%2Freception%2Flogin/ab12/app/login/Captured-page.tsx',
   )
   assert.equal(
     secondRoute,
-    '/11111111-1111-4111-8111-111111111111_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/repository%2Fdashboard%2Flogin/ab12/app/signup/Captured-page.tsx',
+    '/11111111-1111-4111-8111-111111111111_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/repository%2Freception%2Flogin/ab12/app/signup/Captured-page.tsx',
   )
 })
 
@@ -41,14 +41,14 @@ test('the declared file of a captured source is read back from its document path
   // Arrange
   const nestedFile = capturedSourceUriPath({
     owner: 'study',
-    itemId: 'repository/dashboard/login',
+    itemId: 'repository/reception/login',
     hash: 'ab12',
-    declaredPath: 'app/(overview)/[id]/page.tsx',
+    declaredPath: 'app/(calendar)/[id]/page.tsx',
     fallbackName: 'login.mts',
   })
   const rootFile = capturedSourceUriPath({
     owner: 'study',
-    itemId: 'repository/dashboard/login',
+    itemId: 'repository/reception/login',
     hash: 'ab12',
     declaredPath: 'auth.ts',
     fallbackName: 'login.mts',
@@ -67,20 +67,20 @@ test('the declared file of a captured source is read back from its document path
     rootFile,
     withoutDeclaredFile,
     '/node-history/study/3/ab12/Captured-data.ts',
-    '/study/repository%2Fdashboard%2Flogin/ab12/notes.txt',
+    '/study/repository%2Freception%2Flogin/ab12/notes.txt',
   ].map((uriPath) => capturedSourceDeclaredPath(uriPath))
 
   // Assert
   assert.equal(
     rootFile,
-    '/study/repository%2Fdashboard%2Flogin/ab12/Captured-auth.ts',
+    '/study/repository%2Freception%2Flogin/ab12/Captured-auth.ts',
   )
   assert.equal(
     withoutDeclaredFile,
     '/source-derived/repository%2Fworkspace%2Foverview/ab12/Captured-overview.mts',
   )
   assert.deepEqual(declaredPaths, [
-    'app/(overview)/[id]/page.tsx',
+    'app/(calendar)/[id]/page.tsx',
     'auth.ts',
     'overview.mts',
     undefined,

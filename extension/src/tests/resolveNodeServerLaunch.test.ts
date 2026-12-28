@@ -53,7 +53,7 @@ async function writeServerEntry(repository: string): Promise<void> {
 }
 
 test('a TypeScript server in a pnpm monorepo package runs through the tsx the repository root installed', async (t) => {
-  // protects: S1's loader resolution (switch-time layout); fails_when: the walk up from apps/api misses the root's tsx or the realpath leaves the store; no_claim: tsx works.
+  // protects: the loader of a package in a workspace, installed at the root; fails_when: the walk up from apps/api misses the root's tsx or the realpath leaves the store; no_claim: tsx works.
   // Arrange
   const { repository } = await temporaryFolders(t)
   await writeServerEntry(repository)

@@ -33,7 +33,7 @@ interface RequestView {
 
 /**
  * Says whether a path is of the shape a saved study accepts and a one-line sentence can name ({@link REQUEST_PATH_PATTERN}, {@link LINE_BREAK_OR_CONTROL_CHARACTER_PATTERN}).
- * @example isSavedShape('/invoices') // => true; isSavedShape('/in?voices') // => false
+ * @example isSavedShape('/orders') // => true; isSavedShape('/in?voices') // => false
  */
 function isSavedShape(path: string): boolean {
   return (
@@ -135,17 +135,17 @@ function masksAfterOrigin(mask: TextMasker, url: URL): boolean {
  *
  * Boundary, not recognized: a value the application itself rewrites before it sends it (re-cased, hashed, cut into pieces).
  *
- * Cost, accepted: a path that starts with or holds an env-file value (`/api/v1/invoices` with `/api/v1` hidden), a request whose query or fragment holds a hidden value, and a path that holds a learner secret read `/[masked]` whole, so two such requests are told apart only by their methods. A mask that changes the origin is called once more for each character of the origin.
+ * Cost, accepted: a path that starts with or holds an env-file value (`/api/v1/orders` with `/api/v1` hidden), a request whose query or fragment holds a hidden value, and a path that holds a learner secret read `/[masked]` whole, so two such requests are told apart only by their methods. A mask that changes the origin is called once more for each character of the origin.
  * @param url - The parsed request URL.
  * @param masking.maskers - The run's masks, each a text in and a text out.
  * @param masking.learnerSecrets - The secrets the learner typed so far in any run of the service.
  * @returns
  * - the path as sent, when it is plain, within both bounds, holds no learner secret, and no mask changes anything after the origin
- * - `/[masked]` otherwise: `/api/v1/invoices` with `/api/v1` hidden, `/dashboard/invoices?page=2` with `page=2` hidden, `/files/caf%C3%A9`, `/a+b`, or a path over a bound
+ * - `/[masked]` otherwise: `/api/v1/orders` with `/api/v1` hidden, `/shop/orders?page=2` with `page=2` hidden, `/files/caf%C3%A9`, `/a+b`, or a path over a bound
  * @example
- * keptRequestPathOf(new URL('http://app.test/dashboard/invoices?page=2'), { maskers: [(text) => text.replaceAll('http://app.test', '[masked]')], learnerSecrets: [] }) // => '/dashboard/invoices'
- * keptRequestPathOf(new URL('http://app.test/dashboard/invoices?page=2'), { maskers: [(text) => text.replaceAll('page=2', '[masked]')], learnerSecrets: [] }) // => '/[masked]'
- * keptRequestPathOf(new URL('http://app.test/api/v1/invoices'), { maskers: [(text) => text.replaceAll('/api/v1', '[masked]')], learnerSecrets: [] }) // => '/[masked]'
+ * keptRequestPathOf(new URL('http://app.test/shop/orders?page=2'), { maskers: [(text) => text.replaceAll('http://app.test', '[masked]')], learnerSecrets: [] }) // => '/shop/orders'
+ * keptRequestPathOf(new URL('http://app.test/shop/orders?page=2'), { maskers: [(text) => text.replaceAll('page=2', '[masked]')], learnerSecrets: [] }) // => '/[masked]'
+ * keptRequestPathOf(new URL('http://app.test/api/v1/orders'), { maskers: [(text) => text.replaceAll('/api/v1', '[masked]')], learnerSecrets: [] }) // => '/[masked]'
  * keptRequestPathOf(new URL('http://app.test/users/hunter2/edit'), { maskers: [], learnerSecrets: ['hunter2'] }) // => '/[masked]'
  */
 export function keptRequestPathOf(

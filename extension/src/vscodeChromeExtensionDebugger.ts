@@ -66,7 +66,7 @@ import { withoutFragment } from './utils/withoutFragment'
 
 type StackBody = DebugProtocol.StackTraceResponse['body']
 
-/** The reason a `wxt-build` pause is kept without a capture: its top frame is not in the stop's own source. */
+/** The reason a pause of a built extension is kept without a capture: its top frame is not in the stop's own source. */
 const FRAME_SOURCE_MISMATCH = 'frame-source-mismatch'
 
 /** The adapter's later news about one of its breakpoints: its id, optional reason, and whether it is verified in the session. */
@@ -116,7 +116,7 @@ function kindOfContext(context: ExtensionStopContext): StoppableSessionKind {
 
 /**
  * The editor's side of a chrome-extension run: one js-debug `pwa-chrome` attach to Codebook's own browser, the run's child sessions told apart by target type, the declared stops as physical breakpoints with logical stops per context, and the pause set.
- * Created by {@link createVscodeChromeExtensionDebugger} when the run is made; it follows the tracker and pause bookkeeping of {@link VscodeNodeServerDebugger} but keeps a pause set instead of one pause (ER16) and several sessions (page and worker).
+ * Created by {@link createVscodeChromeExtensionDebugger} when the run is made; it follows the tracker and pause bookkeeping of {@link VscodeNodeServerDebugger} but keeps a pause set instead of one pause and several sessions (page and worker).
  */
 class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   private readonly name: string
@@ -263,7 +263,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   }
 
   /**
-   * Decides what a session is from the session tree js-debug builds, never from its name (SR14) and never from `__pendingTargetId`.
+   * Decides what a session is from the session tree js-debug builds, never from its name and never from `__pendingTargetId`.
    * The surface is the first page child of the primary attach (`page` or `content-script`); the hidden worker helper is the first page child of the secondary attach (`worker-host`); the extension's worker is a worker child of `page` or `worker-host`; everything else is `other`.
    */
   private classify(entry: SessionEntry): void {
@@ -346,7 +346,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     return this.entriesOf(kindOfContext(context)).map((entry) => entry.session)
   }
 
-  /** A new worker instance: later captures carry the new generation, and an action in progress fails (ER17). */
+  /** A new worker instance: later captures carry the new generation, and an action in progress fails. */
   private bumpGeneration(): void {
     this.generation += 1
     // The first worker of the run, seen before any action, is no restart.
@@ -377,7 +377,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       )
       return
     }
-    // A worker that ends while a pause was open lost the pause and the run's state (ER8).
+    // A worker that ends while a pause was open lost the pause and the run's state.
     if (kind === 'worker' && endedPauses > 0) {
       this.fail(
         new StudyError(
@@ -506,7 +506,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     }
   }
 
-  /** Routes a `breakpoint` event; tracks worker restarts (ER17) and content-script reload withdrawals. */
+  /** Routes a `breakpoint` event; tracks worker restarts and content-script reload withdrawals. */
   private onBreakpointEvent(
     entry: SessionEntry,
     event: DebugProtocol.Event,
@@ -602,7 +602,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     return this.registry.verdictOf(session, context, ids)
   }
 
-  /** The adapter reports a stop: classified by reason, owned breakpoint id and location, then kept or resumed (ER13). */
+  /** The adapter reports a stop: classified by reason, owned breakpoint id and location, then kept or resumed. */
   private async onStopped(
     entry: SessionEntry,
     body: DebugProtocol.StoppedEvent['body'],
@@ -927,7 +927,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     const frame = stack.stackFrames[0]
     if (!frame) throw new Error('The paused stack has no frame.')
     assertCurrent()
-    // Confirm the top frame matches the stop's own source for every `wxt-build` stop and every `content-script` stop (unpacked or built).
+    // Confirm the top frame matches the stop's own source for every stop of a built extension and every `content-script` stop (unpacked or built).
     if (
       (this.input.run.build !== undefined ||
         pause.context === 'content-script') &&
@@ -979,7 +979,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   }
 
   /**
-   * Reads the stop's file and requires the bytes pinned at `starting` (ER20).
+   * Reads the stop's file and requires the bytes pinned at `starting`.
    * @returns The text of the pinned file.
    * @throws A {@link StudyError} `SOURCE_CHANGED` when the file's hash differs.
    */
@@ -1034,7 +1034,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
         'the continuation',
         signal,
       )
-      // Only this pause ends here, and only if no answer ended it yet: the adapter's answer already closed it when the tracker saw it, and the thread's next stop may be reported before this call returns; that newer pause stays open (ER16).
+      // Only this pause ends here, and only if no answer ended it yet: the adapter's answer already closed it when the tracker saw it, and the thread's next stop may be reported before this call returns; that newer pause stays open.
       if (this.pauseSet.isCurrent(pause))
         this.resumeThreads(pause.sessionId, pause.threadId)
     } catch (error) {
@@ -1129,6 +1129,9 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
               : {}),
             [`chrome-extension://${run.extensionId}/`]: `${run.root}/`,
           },
+          ...(run.sourceMapPathOverrides === undefined
+            ? {}
+            : { sourceMapPathOverrides: run.sourceMapPathOverrides }),
           targetSelection: 'automatic',
           internalConsoleOptions: 'neverOpen',
         },
@@ -1159,7 +1162,8 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
         'SURFACE_NOT_ATTACHED',
         `The debugger could not attach to the ${surfaceLabel}.`,
       )
-    await this.startOneAttach(this.name, run.surfaceUrl, signal, refusal)
+    const attachUrl = this.input.waitingSurfaceUrl ?? run.surfaceUrl
+    await this.startOneAttach(this.name, attachUrl, signal, refusal)
     const surfaceKind = this.surfaceSessionKind()
     const surface = await this.waitOr(
       async () => this.entriesOf(surfaceKind)[0],
@@ -1170,7 +1174,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     )
     await this.verifyPageTarget(
       surface,
-      run.surfaceUrl,
+      attachUrl,
       this.input.surfaceTargetId,
       refusal,
       'surface',
@@ -1261,7 +1265,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
 
   /**
    * Starts the extension's worker when no worker session of the surface is attached, then waits for its child session; called by {@link waitForWorker} at `waking` and by {@link ensureWorkerReady} before each click.
-   * Why: the launch stops every worker so js-debug can attach (TZ3), and an idle worker stops by itself later (SR1); either way nothing starts it but this, and the start is journaled as an intervention (CR10).
+   * Why: the launch stops every worker so js-debug can attach, and an idle worker stops by itself later; either way nothing starts it but this, and the start is journaled as an intervention.
    * @param signal - The run's abort signal.
    * @throws {@link StudyError} `SERVICE_WORKER_NOT_ATTACHED` when no worker session appears within the wake bound.
    */
@@ -1331,7 +1335,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
             target.type === 'service_worker' &&
             normalizedUrl(target.url).startsWith(origin),
         )
-        // Exactly the extension's worker among the extension's own: js-debug's child names no target id, so a second worker of the extension could be the one adopted; another origin's worker (a component extension, a web worker) is never the extension's. Chrome lists the url encoded and normalized, so both sides are compared normalized (LR-D6).
+        // Exactly the extension's worker among the extension's own: js-debug's child names no target id, so a second worker of the extension could be the one adopted; another origin's worker (a component extension, a web worker) is never the extension's. Chrome lists the url encoded and normalized, so both sides are compared normalized.
         return (
           workers.length === 1 &&
           normalizedUrl(workers[0]?.url ?? '') ===
@@ -1442,7 +1446,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       )
     }
     if (!this.needsWorkerDebugger()) return
-    // The worker went idle: Codebook starts it again before the click (SR1).
+    // The worker went idle: Codebook starts it again before the click.
     await this.wakeWorker(signal)
     await this.waitOr(
       () => this.workerStopsBound(),

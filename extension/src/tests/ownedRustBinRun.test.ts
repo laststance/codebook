@@ -94,7 +94,7 @@ async function createRunFixture(
   const srcPath = join(workspace, 'crates/cli/src/list.rs')
   const mainPath = join(workspace, 'crates/cli/src/main.rs')
   const targetDirectory = join(workspace, 'target')
-  const binary = join(targetDirectory, 'debug', 'fallow')
+  const binary = join(targetDirectory, 'debug', 'pantry')
   await mkdir(dirname(srcPath), { recursive: true })
   await mkdir(dirname(binary), { recursive: true })
   await mkdir(cargoHome, { recursive: true })
@@ -109,22 +109,22 @@ async function createRunFixture(
   )
   await writeFile(
     join(workspace, 'crates/cli/Cargo.toml'),
-    '[package]\nname = "fallow-cli"\n',
+    '[package]\nname = "pantry-cli"\n',
   )
   await writeFile(binary, '#!/bin/sh\nexit 0\n')
   await chmod(binary, 0o755)
   const sourceHash = sha256(sourceText)
-  const packageId = 'path+file:///ws/crates/cli#fallow-cli@0.1.0'
+  const packageId = 'path+file:///ws/crates/cli#pantry-cli@0.1.0'
   const metadataJson = JSON.stringify({
     packages: [
       {
         id: packageId,
-        name: 'fallow-cli',
+        name: 'pantry-cli',
         manifest_path: join(workspace, 'crates/cli/Cargo.toml'),
         features: {},
         targets: [
           {
-            name: 'fallow',
+            name: 'pantry',
             kind: ['bin'],
             src_path: await realpath(mainPath),
             'required-features': [],
@@ -145,8 +145,8 @@ async function createRunFixture(
       nodeId: 'list-cmd',
       anchorIndex: 0,
     },
-    package: 'fallow-cli',
-    bin: 'fallow',
+    package: 'pantry-cli',
+    bin: 'pantry',
     args: ['list', '--token', 'top-secret-arg'],
     cwd: cwdRelative,
     source: {
@@ -240,8 +240,8 @@ function createFakeSpawner(
       if (first === 'build') {
         request.onOutput(
           artifactLine({
-            packageId: 'path+file:///ws/crates/cli#fallow-cli@0.1.0',
-            name: 'fallow',
+            packageId: 'path+file:///ws/crates/cli#pantry-cli@0.1.0',
+            name: 'pantry',
             kind: 'bin',
             srcPath: join(fixture.workspace, 'crates/cli/src/main.rs'),
             executable: fixture.binary,
@@ -262,10 +262,10 @@ function createFakeSpawner(
       if (first === 'run') {
         await writeCaptureRecord(request, {
           folder: fixture.workspace,
-          arguments: ['target/debug/fallow'],
+          arguments: ['target/debug/pantry'],
           environment: {
             PATH: '/usr/bin',
-            CARGO_PKG_NAME: 'fallow-cli',
+            CARGO_PKG_NAME: 'pantry-cli',
           },
         })
         finish(0)
@@ -394,7 +394,7 @@ test('OwnedRustBinRun asks learner before history/build, runs binary with args i
         line: 2,
         column: 5,
       },
-      frame: { name: 'fallow_cli::list::run_list', line: 2, column: 5 },
+      frame: { name: 'pantry_cli::list::run_list', line: 2, column: 5 },
       facts: [{ path: 'count', mode: 'value', display: '3' }],
       unavailableFacts: [],
       capturedAtMs: 10,
@@ -594,7 +594,7 @@ test('InlineLldbDebugAdapter refuses DAP launch when cwdIdentity drifted before 
     workspace,
     sessionName: 'codebook rust bin r1',
     lldbDapExecutable: '/usr/bin/lldb-dap',
-    program: '/repo/target/debug/fallow',
+    program: '/repo/target/debug/pantry',
     args: ['list'],
     cwd: verified.realPath,
     cwdIdentity: verified.identity,
@@ -835,9 +835,9 @@ test('createRustBinRunAsker formats modal title and detail naming package, bin, 
   const ok = await ask(
     {
       runId: 'abcdef123456',
-      packageName: 'fallow-cli',
+      packageName: 'pantry-cli',
       kind: 'bin',
-      binName: 'fallow',
+      binName: 'pantry',
       cargoFeatures: {},
       cwd: 'crates/cli',
       argsPreview: ', 2 arguments ["list", "--json"]',
@@ -847,8 +847,8 @@ test('createRustBinRunAsker formats modal title and detail naming package, bin, 
 
   // Assert
   assert.equal(ok, true)
-  assert.equal(shown[0]?.title, 'Build and run Rust binary fallow once?')
-  assert.equal(shown[0]?.detail.includes('fallow-cli'), true)
+  assert.equal(shown[0]?.title, 'Build and run Rust binary pantry once?')
+  assert.equal(shown[0]?.detail.includes('pantry-cli'), true)
   assert.equal(shown[0]?.detail.includes('crates/cli'), true)
   assert.equal(shown[0]?.detail.includes('["list", "--json"]'), true)
 })
@@ -933,7 +933,7 @@ test('InlineLldbDebugAdapter refuses DAP launch when programIdentity drifted bef
     await mkdtemp(join(tmpdir(), 'codebook-adapter-bin-')),
   )
   context.after(() => removeTestFolder(outer))
-  const binaryPath = join(outer, 'fallow')
+  const binaryPath = join(outer, 'pantry')
   await writeFile(binaryPath, 'compiled-v1')
   const identity = readFileIdentity(binaryPath)
   assert.ok(identity)
@@ -1002,7 +1002,7 @@ test('verifyRustBinaryForLaunch throws RUST_BIN_FAILED for rust-bin and RUST_TES
     await mkdtemp(join(tmpdir(), 'codebook-bin-profile-')),
   )
   context.after(() => removeTestFolder(outer))
-  const binaryPath = join(outer, 'fallow')
+  const binaryPath = join(outer, 'pantry')
   await writeFile(binaryPath, 'fresh-binary')
 
   // Act / Assert — rust-bin profile throws RUST_BIN_FAILED
@@ -1120,7 +1120,7 @@ test('VscodeRustLldbDebugger fails rust-bin as debugger-exited on missing exitCo
 /** A random run of letters and digits as an argument without a flag, built at run time so that no secret scan reads it here. */
 const RANDOM_KEY = ['q7RzT0aX', 'b93LkVw2', 'MnY4pS1d'].join('')
 
-// protects=the learner's own word stays readable in what the program prints, and a secret is caught also when two chunks split it; fails_when=every argument is masked (`nub run gret` once read "[masked]" at each stop), or the value of a secret flag or a random key is not
+// protects=the learner's own word stays readable in what the program prints, and a secret is caught also when two chunks split it; fails_when=every argument is masked (`pantry run plum` once read "[masked]" at each stop), or the value of a secret flag or a random key is not
 test('OwnedRustBinRun masks secret CLI argument values across chunked stdout and stderr while keeping ordinary words readable', async (context) => {
   // Arrange
   const fixture = await createRunFixture(context)
@@ -1132,7 +1132,7 @@ test('OwnedRustBinRun masks secret CLI argument values across chunked stdout and
       'json',
       '--token',
       'demo-flag-val',
-      'gret',
+      'plum',
       RANDOM_KEY,
     ],
   }
@@ -1170,7 +1170,7 @@ test('OwnedRustBinRun masks secret CLI argument values across chunked stdout and
   const launched = fakeDbg.getInput()
   assert.ok(launched)
   launched.onOutput(
-    `command gret format json ${RANDOM_KEY.slice(0, 9)}`,
+    `command plum format json ${RANDOM_KEY.slice(0, 9)}`,
     'stdout',
   )
   launched.onOutput(`${RANDOM_KEY.slice(9)} tok=demo-flag-val\n`, 'stdout')
@@ -1188,23 +1188,23 @@ test('OwnedRustBinRun masks secret CLI argument values across chunked stdout and
   assert.equal(tailText.includes(RANDOM_KEY), false)
   assert.equal(tailText.includes('demo-flag-val'), false)
   assert.equal(
-    allRecorded.includes('command gret format json [masked] tok=[masked]'),
+    allRecorded.includes('command plum format json [masked] tok=[masked]'),
     true,
   )
   assert.equal(allRecorded.includes('stderr:err [masked]\n'), true)
   // The debugger hides the texts of a stop, its values and its frames, with this function.
   assert.equal(
-    launched.hideRoots?.(`selector = "gret", key = "${RANDOM_KEY}"`),
-    'selector = "gret", key = "[masked]"',
+    launched.hideRoots?.(`selector = "plum", key = "${RANDOM_KEY}"`),
+    'selector = "plum", key = "[masked]"',
   )
   // Verify launch input also passes sanitizeEditorOutput masking CLI args, root-hidden paths, and secret patterns for Debug Console.
   assert.ok(launched.sanitizeEditorOutput)
   const fakePat = `${'ghp'}_${'a'.repeat(36)}`
   assert.equal(
     launched.sanitizeEditorOutput(
-      `gret ${RANDOM_KEY} demo-flag-val Bearer ${fakePat}`,
+      `plum ${RANDOM_KEY} demo-flag-val Bearer ${fakePat}`,
     ),
-    'gret [masked] [masked] Bearer [masked]',
+    'plum [masked] [masked] Bearer [masked]',
   )
 })
 
@@ -1223,7 +1223,7 @@ test('InlineLldbDebugAdapter sanitizes Debug Console output events fail-closed w
     workspace: outer,
     sessionName: 'codebook rust bin r-mask',
     lldbDapExecutable: '/usr/bin/lldb-dap',
-    program: join(outer, 'fallow'),
+    program: join(outer, 'pantry'),
     args: ['--token', 'secret-arg-99'],
     cwd: outer,
     env: { PATH: '/usr/bin' },

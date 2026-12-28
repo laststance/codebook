@@ -117,10 +117,7 @@ const REFUSED_FORMS = [
   ['/home/murakami/x', '/home/murakami/x'],
   ['C:\\Users\\murakami\\x', 'C:\\Users\\murakami\\x'],
   ['file:///tmp/x', 'file:///tmp/x'],
-  [
-    '/Users/ryotamurakami/repository/nextjs-dashboard-other/x',
-    '/Users/ryotamurakami/repository/nextjs-dashboard-other/x',
-  ],
+  ['/Users/lumen/trials/x', '/Users/lumen/trials/x'],
   ['/Users/lume/qa/../x', '/Users/lume/qa/../x'],
   ['/mnt/c/Users/murakami/x', '/mnt/c/Users/murakami/x'],
   ['/users/ryotamurakami/x', '/users/ryotamurakami/x'],
@@ -176,7 +173,7 @@ const ALLOWED_FORMS = [
   'https://example.com/home/a',
   'artifacts/Users/a',
   '/Users/lume/qa/c68/x',
-  '/Users/ryotamurakami/repository/nextjs-dashboard/app/lib/actions.ts',
+  '/Users/lume/trials/0226/acme-shop/app/desk/actions.ts',
   'artifacts/c68-n68/manifest.sha256',
 ]
 
@@ -265,7 +262,7 @@ test('refuses a home path after a dot, dash or underscore but keeps URL forms al
     'https://example.com/home/a',
     'artifacts/Users/a',
     '/Users/lume/qa/c68/x',
-    '/Users/ryotamurakami/repository/nextjs-dashboard/app/lib/actions.ts',
+    '/Users/lume/trials/0226/acme-shop/app/desk/actions.ts',
     'artifacts/c68-n68/manifest.sha256',
   ].join('\n')
 

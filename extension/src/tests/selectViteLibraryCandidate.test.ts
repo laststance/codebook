@@ -86,43 +86,35 @@ test('selects the one served library module whose inline map names the stop file
   })
 })
 
-// protects=decision table row 2 (bound): a walk that ended at the module or byte bound is refused as library-build-unmapped with cause bound, never guessed from a partial list; fails_when=a partial list seals a module; no_claim=the launcher's own bounds (Lane A)
-test('refuses a walk that ended at the module bound as library-build-unmapped with cause bound', async () => {
-  // Arrange
-  const modules = { [MODERN]: served() }
-  // Act
-  const result = await select(modules, { walk: { bound: 'modules' } })
-  // Assert
-  assert.deepEqual(result, {
-    kind: 'refused',
-    facts: { reason: 'library-build-unmapped', cause: 'bound' },
-  })
-})
-
-// protects=decision table row 2 (bound): the byte bound is the same cause as the module bound; fails_when=bytes is reported as another cause; no_claim=none beyond protects
-test('refuses a walk that ended at the byte bound as library-build-unmapped with cause bound', async () => {
+// protects=a stop whose module the walk found is sealed also when the walk ended early; fails_when=a large app refuses a stop that was found; no_claim=that no other module carries the same file
+test('selects the module that carries the stop although the walk ended early', async () => {
   // Arrange
   const modules = { [MODERN]: served() }
   // Act
   const result = await select(modules, { walk: { bound: 'bytes' } })
   // Assert
-  assert.deepEqual(result, {
-    kind: 'refused',
-    facts: { reason: 'library-build-unmapped', cause: 'bound' },
-  })
+  assert.equal(result.kind, 'selected')
 })
 
-// protects=decision table row 2 (deadline): a walk that ended at the time bound is cause deadline; fails_when=deadline is reported as bound; no_claim=none beyond protects
-test('refuses a walk that ended at the time bound as library-build-unmapped with cause deadline', async () => {
+// protects=a walk that ended early never says that the library does not hold the stop: it names the limit; fails_when=an empty or unrelated list reads as no-map or library-not-in-build; no_claim=the launcher's own bounds
+test('names the limit when a cut walk did not list the module of the stop', async () => {
   // Arrange
-  const modules = { [MODERN]: served() }
+  const unrelated = { [MODERN]: 'export const other = 1' }
   // Act
-  const result = await select(modules, { walk: { bound: 'deadline' } })
+  const results = [
+    await select({}, { walk: { bound: 'bytes' } }),
+    await select(unrelated, { walk: { bound: 'bytes' } }),
+    await select(unrelated, { walk: { bound: 'deadline' } }),
+  ]
   // Assert
-  assert.deepEqual(result, {
-    kind: 'refused',
-    facts: { reason: 'library-build-unmapped', cause: 'deadline' },
-  })
+  assert.deepEqual(
+    results.map((result) => result.kind === 'refused' && result.facts),
+    [
+      { reason: 'library-build-unmapped', cause: 'bound' },
+      { reason: 'library-build-unmapped', cause: 'bound' },
+      { reason: 'library-build-unmapped', cause: 'deadline' },
+    ],
+  )
 })
 
 // protects=decision table row 3: a library the page reaches only through an optimized dependency is refused as prebundled; fails_when=it is refused as not-in-build or sealed; no_claim=a real optimizer (the walk answer is scripted)

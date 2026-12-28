@@ -78,7 +78,7 @@ test('the node-test help’s bunTest refusals carry the codes and sentences the 
       {
         code: 'INVALID_CONFIGURATION',
         message:
-          'node-test preparation refused: testFile <testFile> imports bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" (API 1.47 or later) and start with a new key.',
+          'node-test preparation refused: testFile <testFile> loads bun:test, Bun\'s test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" and start with a new key.',
       },
       {
         code: 'PREREQUISITE_MISSING',

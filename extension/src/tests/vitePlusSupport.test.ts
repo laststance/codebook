@@ -225,21 +225,38 @@ async function expectStudyError(
   assert.fail('Expected StudyError refusal, but promise resolved')
 }
 
-// Value: protects=Vite 6 and Vite 7 apps (such as sveltejs/svelte playgrounds/sandbox on Vite 7.3.8) are accepted by vite-dev while Vite 5 and Vite 9 remain refused; fails_when=Vite 6 or 7 is rejected or Vite 5 or 9 passes; no_claim=running Vite itself
-test('vite-dev accepts Vite 6 and Vite 7 apps and refuses Vite 5 and Vite 9', async (context) => {
+// Value: protects=an app on an older Vite that works (4 to 7) is accepted by vite-dev, while one whose maps cannot be tied to the file (3) and one nobody tried (9) are refused with that reason; fails_when=Vite 4 to 7 is rejected, or Vite 3 or 9 passes; no_claim=running Vite itself
+test('vite-dev accepts Vite 4 to 7 apps and refuses Vite 3 and Vite 9 with the reason', async (context) => {
   // Arrange
-  const vite5Root = await makeFolder(context)
+  const vite3Root = await makeFolder(context)
   await put(
-    join(vite5Root, 'package.json'),
+    join(vite3Root, 'package.json'),
     JSON.stringify({
-      name: 'vite5-app',
-      devDependencies: { vite: '^5.4.11' },
+      name: 'vite3-app',
+      devDependencies: { vite: '^3.2.11' },
       scripts: { dev: 'vite' },
     }),
   )
-  await installVitePackage(join(vite5Root, 'node_modules/vite'), {
-    version: '5.4.11',
+  await installVitePackage(join(vite3Root, 'node_modules/vite'), {
+    version: '3.2.11',
   })
+
+  // Arrange: the two majors before environments existed
+  const olderRoots = await Promise.all(
+    ['4.5.14', '5.4.21'].map(async (version) => {
+      const root = await makeFolder(context)
+      await put(
+        join(root, 'package.json'),
+        JSON.stringify({
+          name: 'older-app',
+          devDependencies: { vite: version },
+          scripts: { dev: 'vite' },
+        }),
+      )
+      await installVitePackage(join(root, 'node_modules/vite'), { version })
+      return root
+    }),
+  )
 
   const vite6Root = await makeFolder(context)
   await put(
@@ -259,7 +276,7 @@ test('vite-dev accepts Vite 6 and Vite 7 apps and refuses Vite 5 and Vite 9', as
   await put(
     join(vite7Root, 'package.json'),
     JSON.stringify({
-      name: 'svelte-sandbox',
+      name: 'sandbox',
       devDependencies: { vite: '^7.3.8' },
       scripts: { dev: 'SVELTE_INSPECTOR_OPTIONS=false vite --host' },
     }),
@@ -283,8 +300,13 @@ test('vite-dev accepts Vite 6 and Vite 7 apps and refuses Vite 5 and Vite 9', as
   })
 
   // Act
-  const refusal5 = await expectStudyError(
-    assessViteWorkspace(vite5Root, process.execPath, SIGNAL),
+  const refusal3 = await expectStudyError(
+    assessViteWorkspace(vite3Root, process.execPath, SIGNAL),
+  )
+  const assessedOlder = await Promise.all(
+    olderRoots.map((root) =>
+      assessViteWorkspace(root, process.execPath, SIGNAL),
+    ),
   )
   const assessed6 = await assessViteWorkspace(
     vite6Root,
@@ -311,16 +333,20 @@ test('vite-dev accepts Vite 6 and Vite 7 apps and refuses Vite 5 and Vite 9', as
   )
 
   // Assert
-  assert.equal(refusal5.code, 'VITE_UNSUPPORTED')
+  assert.equal(refusal3.code, 'VITE_UNSUPPORTED')
   assert.equal(
-    refusal5.message,
-    'Vite 5.4.11 is installed; Codebook supports Vite 6, 7, 8 only.',
+    refusal3.message,
+    'Vite 3.2.11 is installed; Codebook supports Vite 4 to 8: the source maps of Vite 3 and older name a file in a form that Codebook cannot tie to the module the page loaded; a newer major than these has not been tried with Codebook.',
+  )
+  assert.deepEqual(
+    assessedOlder.map(({ installation }) => installation.major),
+    [4, 5],
   )
   assert.equal(assessed6.installation.major, 6)
   assert.equal(assessed6.installation.version, '6.4.6')
   assert.equal(readiness6['vite-dev'].ready, true)
   assert.equal(readiness6['vite-dev'].supported, true)
-  assert.deepEqual(readiness6['vite-dev'].supportedMajors, [6, 7, 8])
+  assert.deepEqual(readiness6['vite-dev'].supportedMajors, [4, 5, 6, 7, 8])
   assert.equal(assessed7.installation.major, 7)
   assert.equal(assessed7.installation.version, '7.3.8')
   assert.deepEqual(assessed7.script.assignments, {
@@ -329,11 +355,11 @@ test('vite-dev accepts Vite 6 and Vite 7 apps and refuses Vite 5 and Vite 9', as
   assert.equal(readiness7['vite-dev'].ready, true)
   assert.equal(readiness7['vite-dev'].supported, true)
   assert.equal(readiness7['vite-dev'].supportedMajor, 8)
-  assert.deepEqual(readiness7['vite-dev'].supportedMajors, [6, 7, 8])
+  assert.deepEqual(readiness7['vite-dev'].supportedMajors, [4, 5, 6, 7, 8])
   assert.equal(refusal9.code, 'VITE_UNSUPPORTED')
   assert.equal(
     refusal9.message,
-    'Vite 9.0.0 is installed; Codebook supports Vite 6, 7, 8 only.',
+    'Vite 9.0.0 is installed; Codebook supports Vite 4 to 8: the source maps of Vite 3 and older name a file in a form that Codebook cannot tie to the module the page loaded; a newer major than these has not been tried with Codebook.',
   )
 })
 
@@ -454,7 +480,7 @@ test('@voidzero-dev/vite-plus-core uses bundledVersions.vite and refuses malform
     bundledViteVersion: '8.3.7',
   })
 
-  // Arrange: core bundling unsupported Vite 5.4.0
+  // Arrange: core bundling unsupported Vite 3.2.0
   const rootOld = await makeFolder(context)
   await put(
     join(rootOld, 'package.json'),
@@ -467,7 +493,7 @@ test('@voidzero-dev/vite-plus-core uses bundledVersions.vite and refuses malform
   await put(join(rootOld, 'index.html'), '<!doctype html><h1>VPOld</h1>')
   await installPnpmVitePlus(rootOld, rootOld, {
     coreVersion: '8.0.0',
-    bundledViteVersion: '5.4.0',
+    bundledViteVersion: '3.2.0',
   })
 
   // Arrange: malformed bundledVersions (null and non-string vite)
@@ -502,15 +528,15 @@ test('@voidzero-dev/vite-plus-core uses bundledVersions.vite and refuses malform
   assert.equal(refusalOld.code, 'VITE_UNSUPPORTED')
   assert.equal(
     refusalOld.message,
-    'Vite 5.4.0 is installed; Codebook supports Vite 6, 7, 8 only.',
+    'Vite 3.2.0 is installed; Codebook supports Vite 4 to 8: the source maps of Vite 3 and older name a file in a form that Codebook cannot tie to the module the page loaded; a newer major than these has not been tried with Codebook.',
   )
   assert.equal(refusalMalformed.code, 'VITE_UNSUPPORTED')
   assert.ok(refusalMalformed.message.includes('bundledVersions.vite'))
 })
 
-// Value: protects=command-aware Vite resolution prevents an unrelated local or hoisted vite from shadowing vite-plus for vp dev (including refused vp scripts and root apps) and keeps plain vite on direct node_modules/vite; fails_when=wrong source wins or refused vp script surfaces unrelated Vite 5 error; no_claim=Vite launcher startup
+// Value: protects=command-aware Vite resolution prevents an unrelated local or hoisted vite from shadowing vite-plus for vp dev (including refused vp scripts and root apps) and keeps plain vite on direct node_modules/vite; fails_when=wrong source wins or refused vp script surfaces unrelated Vite 3 error; no_claim=Vite launcher startup
 test('vp dev prefers vite-plus (even on refused vp flags and at root) while plain vite resolves direct vite only', async (context) => {
-  // Arrange: monorepo with hoisted vite-plus (8.4.4) at root AND unrelated vite@5.4.0 inside nested spa
+  // Arrange: monorepo with hoisted vite-plus (8.4.4) at root AND unrelated vite@3.2.0 inside nested spa
   const root = await makeFolder(context)
   await installPnpmVitePlus(root, root, {
     coreVersion: '8.4.4000',
@@ -526,10 +552,10 @@ test('vp dev prefers vite-plus (even on refused vp flags and at root) while plai
     }),
   )
   await installVitePackage(join(spa, 'node_modules/vite'), {
-    version: '5.4.0',
+    version: '3.2.0',
   })
 
-  // Arrange: refused vp script (`vp dev --strictPort`) alongside unrelated vite@5.4.0 must report --strictPort, not Vite 5
+  // Arrange: refused vp script (`vp dev --strictPort`) alongside unrelated vite@3.2.0 must report --strictPort, not Vite 3
   const refusedVpSpa = join(root, 'playground/strict')
   await put(
     join(refusedVpSpa, 'package.json'),
@@ -540,10 +566,10 @@ test('vp dev prefers vite-plus (even on refused vp flags and at root) while plai
     }),
   )
   await installVitePackage(join(refusedVpSpa, 'node_modules/vite'), {
-    version: '5.4.0',
+    version: '3.2.0',
   })
 
-  // Arrange: root vp dev app with BOTH node_modules/vite@5.4.0 and node_modules/vite-plus (8.4.4)
+  // Arrange: root vp dev app with BOTH node_modules/vite@3.2.0 and node_modules/vite-plus (8.4.4)
   const rootVp = await makeFolder(context)
   await put(
     join(rootVp, 'package.json'),
@@ -555,7 +581,7 @@ test('vp dev prefers vite-plus (even on refused vp flags and at root) while plai
   )
   await put(join(rootVp, 'index.html'), '<!doctype html><h1>RootVP</h1>')
   await installVitePackage(join(rootVp, 'node_modules/vite'), {
-    version: '5.4.0',
+    version: '3.2.0',
   })
   await installPnpmVitePlus(rootVp, rootVp, {
     coreVersion: '8.4.4000',
@@ -628,7 +654,7 @@ test('vp dev prefers vite-plus (even on refused vp flags and at root) while plai
   assert.equal(spaAssessed.installation.packageVersion, '8.4.4000')
   assert.equal(refusedVpError.code, 'VITE_UNSUPPORTED')
   assert.ok(refusedVpError.message.includes('--strictPort'))
-  assert.ok(!refusedVpError.message.includes('5.4.0'))
+  assert.ok(!refusedVpError.message.includes('3.2.0'))
   assert.equal(rootVpAssessed.installation.version, '8.4.4')
   assert.deepEqual(rootVpMissingLookup, {
     found: false,
@@ -877,8 +903,11 @@ test('vite-plus-only app detection keeps vite-dev and static-page aligned across
     strictSpaManifest,
     strictSpaDir,
   )
-  const monorepoDemoProblem = await judgeStaticPage(monorepoRoot, '/demo.html')
-  const staticProblem = await judgeStaticPage(staticDir, '/')
+  const { problem: monorepoDemoProblem } = await judgeStaticPage(
+    monorepoRoot,
+    '/demo.html',
+  )
+  const { problem: staticProblem } = await judgeStaticPage(staticDir, '/')
   const notAViteAppError = await expectStudyError(
     resolveVitePackage(nestedRepo, 'tools/pkg'),
   )
@@ -1011,7 +1040,7 @@ test('readVitestPrerequisite and readVitestViaVitePlusPrerequisite enforce manif
 
 // Value: protects=configless nested workspace regression, vite-plus Vitest preference over unrelated hoisted vitest@2, containment of prefersVitePlusAt package.json reads, and truthful refusal/search wording; fails_when=configless nested workspace fails, outside package.json influences preference, or fabricated vitest.mjs path appears; no_claim=running Vitest itself
 test('node-test resolves vite-plus bundled Vitest in a configless nested workspace, ignores outside-symlinked package.json, and words refusals truthfully', async (context) => {
-  // Arrange: P13-shaped monorepo where root declares vite-plus (without vitest), has an unrelated old hoisted vitest@2, and packages/core has no config file
+  // Arrange: a monorepo whose root declares vite-plus (without vitest), has an unrelated old hoisted vitest@2, and packages/core has no config file
   const root = await makeFolder(context)
   await put(
     join(root, 'package.json'),
@@ -1716,7 +1745,7 @@ test('vp test precedence, searchRepositoryVitest alignment, configless nested pa
 })
 
 // Value: protects=skill, help, server instructions, error recovery, configuredProfile, and README stay aligned on Vite 6-8 and vite-plus support (minimum API 1.58); fails_when=any public doc, MCP instruction, help section, or version constant drifts; no_claim=runtime behavior // pregate-literal: API_VERSION=1.58 VITE_PLUS_MINIMUM_API stays 1.58
-test('constants, help, MCP instructions, error recovery, README, and bundled skill document Vite 6-8 and vite-plus (since API 1.58)', async (context) => {
+test('constants, help, MCP instructions, error recovery, README, and bundled skill document the supported Vite and vite-plus', async (context) => {
   // Arrange
   const harness = await createHarness()
   context.after(() => harness.close())
@@ -1739,13 +1768,11 @@ test('constants, help, MCP instructions, error recovery, README, and bundled ski
   // Act / Assert
   assert.equal(VITE_PLUS_MINIMUM_API, '1.58') // pregate-literal: API_VERSION=1.58 VITE_PLUS_MINIMUM_API stays 1.58
   assert.equal(VITE_SUPPORTED_MAJOR, 8)
-  assert.deepEqual(VITE_SUPPORTED_MAJORS, [6, 7, 8])
+  assert.deepEqual(VITE_SUPPORTED_MAJORS, [4, 5, 6, 7, 8])
   assert.ok(VITE_APP_SELECTION_RULE.includes('vite-plus'))
   assert.ok(VITE_APP_SELECTION_RULE.includes('node_modules/vite-plus'))
   assert.ok(
-    protocolSource.includes(
-      'since API 1.58 vite-dev supports Vite 6, 7 or 8 and vite-plus',
-    ),
+    protocolSource.includes('vite-dev supports Vite 4 to 8 and vite-plus'),
   )
   assert.ok(
     protocolSource.includes(
@@ -1754,16 +1781,16 @@ test('constants, help, MCP instructions, error recovery, README, and bundled ski
   )
   assert.ok(nodeTestHelpText.includes('vite-plus'))
   assert.ok(nodeTestHelpText.includes("'vite-plus/test'"))
-  assert.ok(CONFIGURED_PROFILE.scope.includes('Vite 6, 7 or 8 and vite-plus'))
-  assert.ok(ERROR_RECOVERY.VITE_UNSUPPORTED.includes('Vite 6, 7 or 8'))
+  assert.ok(CONFIGURED_PROFILE.scope.includes('Vite 4 to 8 and vite-plus'))
+  assert.ok(ERROR_RECOVERY.VITE_UNSUPPORTED.includes('Vite 4 to 8'))
   assert.ok(ERROR_RECOVERY.VITE_UNSUPPORTED.includes('vp dev'))
-  assert.ok(help.viteQuickStart.summary.includes('6, 7, 8'))
+  assert.ok(help.viteQuickStart.summary.includes('Vite (4 to 8)'))
   assert.ok(help.viteQuickStart.summary.includes('vite-plus'))
   assert.ok(help.viteSupport.supported.some((line) => line.includes('vp dev')))
   assert.ok(readme.includes('API 1.58 is additive:'))
   assert.ok(readme.includes('or `vp test`, since MCP API 1.58'))
   assert.ok(readme.includes('(or node_modules/vite-plus)'))
-  assert.ok(browserRef.includes('Vite 6, 7 or 8 and `vite-plus` (`vp dev`'))
+  assert.ok(browserRef.includes('Vite 4 to 8 and `vite-plus` (`vp dev`'))
   assert.ok(testRef.includes("'vite-plus/test'"))
 })
 

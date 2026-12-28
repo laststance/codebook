@@ -15,11 +15,8 @@ import {
 import { fileURLToPath } from 'node:url'
 
 import {
-  LIBRARY_BUILD_DISCOVERY_TIMEOUT_MS,
   LIBRARY_BUILD_ENTRY_LIMIT_COUNT,
-  LIBRARY_BUILD_MAP_LIMIT_COUNT,
   LIBRARY_BUILD_TOTAL_LIMIT_BYTES,
-  LIBRARY_PACKAGE_JSON_LIMIT_BYTES,
   REPOSITORY_DISCOVERY_LIMIT_BYTES,
   REPOSITORY_DISCOVERY_TIMEOUT_MS,
   REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
@@ -43,6 +40,8 @@ import { appReachesLibrary } from './appReachesLibrary'
 import type { NextPagesDiscoveryCache } from './createNextPagesDiscoveryCache'
 import { isAtOrInsideFolder } from './isAtOrInsideFolder'
 import { linksToRealFolder } from './linksToRealFolder'
+import { packageOutputFolders } from './packageOutputFolders'
+import { readPackageManifest } from './readPackageManifest'
 import { readRepositoryBuildText } from './readRepositoryBuildText'
 import { resolveArmedPlace } from './resolveArmedPlace'
 import type { ResolvedPackage } from './resolveNextPackage'
@@ -95,7 +94,7 @@ export type FreezeLibraryBuildRequest = Readonly<{
   signal: AbortSignal
   /** The run's discovery budget; bytes read and time spent are added to it. */
   budget: LibraryBuildBudget
-  /** Overrides {@link LIBRARY_BUILD_DISCOVERY_TIMEOUT_MS}; a test seam for the deadline. */
+  /** Overrides {@link REPOSITORY_DISCOVERY_TIMEOUT_MS}; a test seam for the deadline. */
   timeoutMs?: number
   /** Overrides {@link readRepositoryBuildText}; a test seam for a read in flight. */
   readText?: typeof readRepositoryBuildText
@@ -148,7 +147,7 @@ export type FrozenLibraryBuild = Readonly<{
    * Gives the module path as Next writes it relative to the app folder.
    * @param builtPath - A candidate's built path (repository-relative).
    * @param packageRootRelative - The app's package root (repository-relative).
-   * @returns For example `../../../packages/lib/build/modern/a.js`.
+   * @returns For example `../../../packages/lib/dist/esm/a.js`.
    */
   runtimePath(builtPath: string, packageRootRelative: string): string
   /**
@@ -160,9 +159,6 @@ export type FrozenLibraryBuild = Readonly<{
   matchesBuiltText(builtPath: string, text: string): boolean
 }>
 
-/** Library folders below which build maps are looked for. */
-const BUILD_FOLDERS = ['build', 'dist', 'lib'] as const
-
 /** An npm package name; anything else is never joined into a path. */
 const PACKAGE_NAME_PATTERN =
   /^(@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/
@@ -172,41 +168,15 @@ function toPosix(path: string): string {
   return path.split(sep).join('/')
 }
 
-/**
- * Reads the `name` of a folder's `package.json` without ever blocking on a non-regular file.
- *
- * Why it exists: detection runs before the freeze's deadline exists, so a `package.json` that is a FIFO must not hang the read. Called by {@link libraryOfFile} for each ancestor folder of the stop file.
- * @param folder - An absolute folder.
- * @returns The valid npm name, or `undefined` for a missing, unreadable, non-regular, oversized or nameless `package.json`.
- * @example
- * await readPackageName('/repo/packages/core') // => '@scope/core'
- */
+/** Reads the valid npm name of a folder's package, or `undefined`. Called by {@link libraryOfFile} for each ancestor folder of the stop file. @example await readPackageName('/repo/packages/core') // => '@scope/core' */
 async function readPackageName(folder: string): Promise<string | undefined> {
-  const file = join(folder, 'package.json')
-  let handle: Awaited<ReturnType<typeof open>> | undefined
-  try {
-    // O_NONBLOCK makes opening a FIFO return at once instead of waiting for a writer.
-    handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK)
-    const info = await handle.stat()
-    if (!info.isFile() || info.size > LIBRARY_PACKAGE_JSON_LIMIT_BYTES)
-      return undefined
-    // Read from the same handle, one byte past the limit to notice growth after the stat.
-    const buffer = Buffer.alloc(LIBRARY_PACKAGE_JSON_LIMIT_BYTES + 1)
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
-    if (bytesRead > LIBRARY_PACKAGE_JSON_LIMIT_BYTES) return undefined
-    const parsed: unknown = JSON.parse(buffer.toString('utf8', 0, bytesRead))
-    const name =
-      typeof parsed === 'object' && parsed !== null && 'name' in parsed
-        ? parsed.name
-        : undefined
-    return typeof name === 'string' && PACKAGE_NAME_PATTERN.test(name)
-      ? name
-      : undefined
-  } catch {
-    return undefined
-  } finally {
-    await handle?.close()
-  }
+  const name: unknown = Reflect.get(
+    Object(await readPackageManifest(folder)),
+    'name',
+  )
+  return typeof name === 'string' && PACKAGE_NAME_PATTERN.test(name)
+    ? name
+    : undefined
 }
 
 /**
@@ -299,7 +269,7 @@ class UnmappedCause extends Error {
 /** The mutable counters of one discovery. */
 type Spend = { totalBytes: number; entries: number }
 
-/** Lists the build maps below the library's `build/`, `dist/` and `lib/`, never following a linked folder and skipping a map link that leaves the repository. */
+/** Lists the build maps in the folders the library's build writes ({@link packageOutputFolders}), never following a linked folder and skipping a map link that leaves the repository. */
 async function listLibraryMaps(
   root: string,
   library: WorkspaceLibrary,
@@ -307,18 +277,20 @@ async function listLibraryMaps(
   spend: Spend,
 ): Promise<string[]> {
   const maps: string[] = []
-  const pending = BUILD_FOLDERS.map((name) => join(library.realFolder, name))
+  const pending = packageOutputFolders(
+    await readPackageManifest(library.realFolder),
+  ).map((name) => join(library.realFolder, name))
   while (pending.length > 0) {
     signal.throwIfAborted()
     const folder = pending.pop()!
     const entries = await readFolderEntries(folder, signal, spend)
-    pending.push(...subfoldersOf(folder, entries))
+    // Beside `package.json` lies the whole project: only the maps there belong to the build.
+    if (folder !== library.realFolder)
+      pending.push(...subfoldersOf(folder, entries))
     for (const entry of entries) {
       const real = await realMapPath(root, join(folder, entry.name), entry)
       if (real !== undefined) maps.push(real)
     }
-    if (maps.length > LIBRARY_BUILD_MAP_LIMIT_COUNT)
-      throw new UnmappedCause('bound')
   }
   // The found maps (not every entry) are sorted, so the order of the freeze does not depend on the listing order.
   return maps.sort()
@@ -867,7 +839,7 @@ async function readBuiltFile(
  * @param builtPath - The built file's repository-relative `/` path.
  * @param url - The comment's URL.
  * @returns The repository-relative `/` path the comment names, or `undefined` for an inline `data:` map, another scheme, an absolute path, an invalid percent escape or a path leaving the repository.
- * @example resolveMapComment('build/modern/core.js', './core.js.map') // => 'build/modern/core.js.map'
+ * @example resolveMapComment('dist/esm/core.js', './core.js.map') // => 'dist/esm/core.js.map'
  */
 function resolveMapComment(builtPath: string, url: string): string | undefined {
   // A scheme (`data:`, `file:`, `https:`) or an absolute path is not a repository-relative map.
@@ -998,17 +970,20 @@ async function freezeWithin(
  * @throws {@link StudyError} `NEXT_STOP_NOT_SEALED`, `details.sideEffects: "none"`: `library-build-stale` (`libraryBuildStaleRefusal`) or `library-build-unmapped` with the cause (`libraryBuildUnmappedRefusal`). Rethrows the signal's reason when the run's own signal aborts.
  * @example
  * const frozen = await freezeLibraryBuild({ repositoryRoot, packageRootRelative, library, stop, signal, budget })
- * frozen.toBuilt(frozen.armedSourceLine) // => [{ builtPath: 'packages/core/build/modern/a.js', builtLine: 12 }]
+ * frozen.toBuilt(frozen.armedSourceLine) // => [{ builtPath: 'packages/core/dist/esm/a.js', builtLine: 12 }]
  */
 export async function freezeLibraryBuild(
   request: FreezeLibraryBuildRequest,
 ): Promise<FrozenLibraryBuild> {
   const started = performance.now()
+  // A timer takes whole milliseconds, and the time spent so far has fractions.
   const timeoutMs = Math.max(
     1,
-    Math.min(
-      request.timeoutMs ?? LIBRARY_BUILD_DISCOVERY_TIMEOUT_MS,
-      REPOSITORY_DISCOVERY_TIMEOUT_MS - request.budget.spentMs,
+    Math.floor(
+      Math.min(
+        request.timeoutMs ?? REPOSITORY_DISCOVERY_TIMEOUT_MS,
+        REPOSITORY_DISCOVERY_TIMEOUT_MS - request.budget.spentMs,
+      ),
     ),
   )
   const signal = AbortSignal.any([

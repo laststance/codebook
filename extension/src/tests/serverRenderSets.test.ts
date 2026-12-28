@@ -10,14 +10,14 @@ import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
 
 const submit: RepositoryOperation = {
   kind: 'click',
-  title: 'Create Invoice',
+  title: 'Create Booking',
   selector: 'button[type=submit]',
 }
 /** A required value of the harness page at a stop, as the single-action tests declare it. */
 const ENABLED_STOP = [
   { path: 'enabled', mode: 'value', required: true },
 ] as const
-/** The module of the set tests: a stop on line 1 and one on line 3 with a mapped statement between them, so a pause on one line cannot pass for the other stop's slid binding (spike s07-cdg: lines 78 and 91 of fetchCardData). Generated line n is source line n + 1 under the map {@link TWO_LINE_MAP}. */
+/** The module of the set tests: a stop on line 1 and one on line 3 with a mapped statement between them, so a pause on one line cannot pass for the other stop's slid binding (spike s07-cdg: lines 78 and 91 of fetchDeskData). Generated line n is source line n + 1 under the map {@link TWO_LINE_MAP}. */
 const TWO_LINE_SOURCE =
   'var nextTheme = "dark";\nvar between = 1;\nvar enabled = false;\n'
 const TWO_LINE_MAP = 'AAAA;AACA;AACA'
@@ -40,7 +40,7 @@ function controlOf(context: TestContext): RuntimeControl {
 }
 
 /**
- * Opens a version 3 run with two server stops declared after operation 1 (a set) on the invoices route, prepared and with the operation sent.
+ * Opens a version 3 run with two server stops declared after operation 1 (a set) on the bookings route, prepared and with the operation sent.
  * @param seal - The layer the stops are sealed in.
  * @param verifiedLines - The source lines whose registration the adapter verifies at once; the others stay pending until their pause.
  * @example const harness = await twoStopSet(context, 'rsc')
@@ -57,8 +57,8 @@ async function twoStopSet(
     {
       participant: 'server',
       serverSeal: seal,
-      serverRuntime: { route: '/dashboard/invoices' },
-      entryPath: '/dashboard/invoices',
+      serverRuntime: { route: '/reception/bookings' },
+      entryPath: '/reception/bookings',
       mappings: TWO_LINE_MAP,
       fixture: { source: TWO_LINE_SOURCE, citationEndLine: 3 },
       operations: {
@@ -108,7 +108,7 @@ function nextPause(
   }, 'the published server pause')
 }
 
-// Value: protects=AC 5a and D15: two render stops of one set in branches of one Promise.all both pause, one after the other, whichever branch the render runs first; the pauses carry declaredIndex and executionIndex (spike s07-cdg: lines 78 and 91 of fetchCardData paused in execution order); fails_when=the stop that runs second in declaration order fails the run as an unexpected stop, the set is armed one at a time, or the indexes follow the declared order; no_claim=that the real render runs these branches in this order
+// Value: protects=AC 5a and D15: two render stops of one set in branches of one Promise.all both pause, one after the other, whichever branch the render runs first; the pauses carry declaredIndex and executionIndex (spike s07-cdg: lines 78 and 91 of fetchDeskData paused in execution order); fails_when=the stop that runs second in declaration order fails the run as an unexpected stop, the set is armed one at a time, or the indexes follow the declared order; no_claim=that the real render runs these branches in this order
 test('two render stops of one set pause in the order the render runs them, whichever branch runs first', async (context) => {
   // Arrange
   const harness = await twoStopSet(context, 'rsc')
@@ -228,8 +228,8 @@ test('a stop sealed in action-browser pauses in the rsc instance of a render and
     {
       participant: 'server',
       serverSeal: 'action-browser',
-      serverRuntime: { route: '/dashboard/invoices' },
-      entryPath: '/dashboard/invoices',
+      serverRuntime: { route: '/reception/bookings' },
+      entryPath: '/reception/bookings',
       operations: {
         operations: [submit],
         stopOperations: [1],
@@ -274,8 +274,8 @@ test('a text operation is followed by two render pauses observed after operation
     {
       participant: 'server',
       serverSeal: 'rsc',
-      serverRuntime: { route: '/dashboard/invoices' },
-      entryPath: '/dashboard/invoices',
+      serverRuntime: { route: '/reception/bookings' },
+      entryPath: '/reception/bookings',
       mappings: TWO_LINE_MAP,
       fixture: { source: TWO_LINE_SOURCE, citationEndLine: 3 },
       operations: {
@@ -283,7 +283,7 @@ test('a text operation is followed by two render pauses observed after operation
           {
             kind: 'text',
             title: 'Search',
-            selector: 'input[placeholder="Search invoices..."]',
+            selector: 'input[placeholder="Search bookings..."]',
             text: 'de',
           },
         ],

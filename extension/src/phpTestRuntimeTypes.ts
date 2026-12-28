@@ -31,9 +31,11 @@ export type PhpTestRunQuestion = {
   phpVersion: string
   phpPath: string
   xdebugVersion: string
-  /** The class with its namespace. */
-  testClass: string
+  /** The class with its namespace; absent for a test of Pest. */
+  testClass?: string
+  /** The method, or the name by which Pest reports a test of its own. */
   testName: string
+  testFile: string
   packageRoot: string
 }
 
@@ -50,8 +52,11 @@ export type PhpTestTargetFacts = {
   xdebugVersion: string
   /** Absent when the project's PHPUnit does not say its version where every release does. */
   phpunitVersion?: string
+  /** Where Pest starts the test. */
+  pestVersion?: string
   runner: (typeof PHPUNIT_RUNNERS)[number]
-  testClass: string
+  /** The class with its namespace; absent for a test of Pest, which has none that the project wrote. */
+  testClass?: string
 }
 
 /**

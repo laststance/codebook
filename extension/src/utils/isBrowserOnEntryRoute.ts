@@ -8,8 +8,8 @@ import { nextRoutePrecedenceOf } from './nextRoutePrecedenceOf'
  * @param entryPattern - The entry route's URL pattern ({@link entryRoutePatternOf}).
  * @returns `true` when the URL's path is a path of the pattern; `false` otherwise, also for an unreadable URL.
  * @example
- * isBrowserOnEntryRoute('http://localhost:3000/dashboard/invoices/abc/edit?x=1', '/dashboard/invoices/[id]/edit') // => true
- * isBrowserOnEntryRoute('http://localhost:3000/login', '/dashboard') // => false
+ * isBrowserOnEntryRoute('http://localhost:3000/shop/orders/abc/edit?x=1', '/shop/orders/[id]/edit') // => true
+ * isBrowserOnEntryRoute('http://localhost:3000/login', '/shop') // => false
  */
 export function isBrowserOnEntryRoute(
   browserUrl: string,

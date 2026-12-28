@@ -5,12 +5,28 @@ import {
   type PreparedTextState,
 } from './redactPreparedTexts'
 
+type DeclaredAction = ChromeExtensionConfiguration['clicks'][number]
+
+/** One action with its declared texts redacted: a `text` action's own text, or each input typed before a pointer click; any other action holds no text. */
+function redactAction(
+  action: DeclaredAction,
+  states: readonly (PreparedTextState | undefined)[],
+  form: 'canonical' | 'view',
+): DeclaredAction {
+  if (action.kind === 'text') {
+    const [redacted] = redactPreparedTexts([action], states, form)
+    return redacted ?? action
+  }
+  if (!('inputs' in action) || action.inputs === undefined) return action
+  return { ...action, inputs: redactPreparedTexts(action.inputs, states, form) }
+}
+
 /**
- * Gives a Chrome extension declaration with each click's input texts redacted for one form.
+ * Gives a Chrome extension declaration with the text of each `text` action and of each click's inputs redacted for one form.
  *
- * Why it exists: an extension click's `inputs` are served in the manifest resource, so a password typed there needs the same masking as a repository-browser prepared text. Called by the study service for the manifest resource and the configuration hash.
+ * Why it exists: the declaration is served in the manifest resource, so a password typed by an action needs the same masking as a repository-browser prepared text. Called by the study service for the manifest resource and the configuration hash.
  * @param configuration - The validated declaration with the learner-declared texts.
- * @param states - The state of each click's inputs by click then input (zero-based), as the run's view reports.
+ * @param states - The state of each action's texts by action then text (zero-based; a `text` action has one), as the run's view reports.
  * @param form - `canonical` (hashed; every text not known plain is masked) or `view` (manifest resource; `[pending]` until typed).
  * @returns A copy with each input text replaced; clicks without inputs are unchanged.
  * @example
@@ -24,16 +40,7 @@ export function redactExtensionInputs(
   return {
     ...configuration,
     clicks: configuration.clicks.map((click, clickIndex) =>
-      click.kind === 'reload' || click.inputs === undefined
-        ? click
-        : {
-            ...click,
-            inputs: redactPreparedTexts(
-              click.inputs,
-              states[clickIndex] ?? [],
-              form,
-            ),
-          },
+      redactAction(click, states[clickIndex] ?? [], form),
     ),
   }
 }

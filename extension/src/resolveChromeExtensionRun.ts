@@ -29,6 +29,7 @@ import {
 } from './utils/chromeMatchPattern'
 import { extensionFileUrl } from './utils/extensionFileUrl'
 import { extensionPermissionsNeedingAcknowledgement } from './utils/extensionPermissionsNeedingAcknowledgement'
+import { extensionSeedCalls } from './utils/extensionSeedCalls'
 import { isInsideFolder } from './utils/isInsideFolder'
 import {
   readExtensionManifest,
@@ -37,6 +38,7 @@ import {
 } from './utils/readExtensionManifest'
 import { readFileOrRefuse } from './utils/readFileOrRefuse'
 import { resolveExtensionFile } from './utils/resolveExtensionFile'
+import { splitExtensionPageAddress } from './utils/splitExtensionPageAddress'
 import { hasDotSegment } from './utils/startStaticPageServer'
 
 /**
@@ -86,7 +88,7 @@ function assertManifestDeclaresSurfaces(
 }
 
 /**
- * Refuses a manifest whose reaching-out permissions are not acknowledged exactly (ER5).
+ * Refuses a manifest whose reaching-out permissions are not acknowledged exactly.
  * @throws `PERMISSIONS_NEED_ACKNOWLEDGEMENT` listing the entries, unless `acknowledged` holds exactly them (order and repeats ignored).
  */
 function assertPermissionsAcknowledged(
@@ -112,15 +114,22 @@ function assertPermissionsAcknowledged(
   )
 }
 
-/** Resolves the surface page's real path from the configuration or the manifest's popup. */
+/** Resolves the surface page's real path from the configuration or the manifest's popup; `suffix` is the query and fragment the page is opened with. */
 async function resolveSurfacePage(
   configuration: ChromeExtensionConfiguration,
   manifest: ExtensionManifest,
   extensionRoot: string,
-): Promise<{ kind: 'popup' | 'page'; path: string; absolutePath: string }> {
+): Promise<{
+  kind: 'popup' | 'page'
+  path: string
+  suffix: string
+  absolutePath: string
+}> {
   const { surface } = configuration
   const isPage = surface.kind === 'page'
-  const path = isPage ? surface.path : (manifest.popupPath ?? '')
+  const { path, suffix } = splitExtensionPageAddress(
+    isPage ? surface.path : (manifest.popupPath ?? ''),
+  )
   const absolutePath = await resolveExtensionFile({
     extensionRoot,
     relativePath: path,
@@ -132,33 +141,69 @@ async function resolveSurfacePage(
   return {
     kind: isPage ? 'page' : 'popup',
     path: posix.normalize(path),
+    suffix,
     absolutePath,
   }
 }
 
-/** Adds the 1-based index and the click kind default to each declared action. */
+/** Adds the 1-based index and the empty inputs default to each declared action. */
 function resolveClicks(
   configuration: ChromeExtensionConfiguration,
 ): ResolvedExtensionClick[] {
   return configuration.clicks.map((click, position): ResolvedExtensionClick => {
-    if (click.kind === 'reload') {
-      return {
-        index: position + 1,
-        title: click.title,
-        kind: 'reload',
-        ...(click.dialog === undefined ? {} : { dialog: click.dialog }),
-        inputs: [],
-      }
-    }
-    return {
-      index: position + 1,
-      title: click.title,
-      selector: click.selector,
-      kind: click.kind,
-      ...(click.dialog === undefined ? {} : { dialog: click.dialog }),
-      inputs: click.inputs ?? [],
-    }
+    const index = position + 1
+    // Only a pointer click may type inputs before it.
+    return click.kind === 'click' || click.kind === 'dblclick'
+      ? { ...click, index, inputs: click.inputs ?? [] }
+      : { ...click, index, inputs: [] }
   })
+}
+
+/**
+ * Tells the debugger where the sources lie that a bundler counts from its own folder: each stop's exact name, and every other `webpack://` name below the project folder, where such a build runs.
+ * @returns js-debug's `sourceMapPathOverrides`; `undefined` when every stop's map names files.
+ */
+function sourceMapPathOverridesOf(
+  source: ExtensionSource,
+  stops: readonly ResolvedExtensionStop[],
+): Record<string, string> | undefined {
+  const named = stops.flatMap((stop) =>
+    stop.mapSource === undefined ? [] : [[stop.mapSource, stop.absolutePath]],
+  )
+  if (named.length === 0) return undefined
+  return {
+    'webpack:///*': `${source.projectRoot}/*`,
+    'webpack://?:*/*': `${source.projectRoot}/*`,
+    ...Object.fromEntries(named),
+  }
+}
+
+/** The fields of a resolved run that come from its source and its manifest, the same for every surface. */
+function resolvedCommon(
+  configuration: ChromeExtensionConfiguration,
+  source: ExtensionSource,
+  manifest: ExtensionManifest,
+  extensionId: string,
+  stops: readonly ResolvedExtensionStop[],
+) {
+  const sourceMapPathOverrides = sourceMapPathOverridesOf(source, stops)
+  return {
+    root: source.loadRoot,
+    ...(source.build === undefined ? {} : { build: source.build }),
+    ...(sourceMapPathOverrides === undefined ? {} : { sourceMapPathOverrides }),
+    extensionId,
+    manifestName: manifest.name,
+    manifestVersion: manifest.version,
+    permissions: manifest.permissions,
+    hostPermissions: manifest.hostPermissions,
+    ...(manifest.workerPath === undefined
+      ? {}
+      : { workerPath: manifest.workerPath }),
+    stops,
+    clicks: resolveClicks(configuration),
+    seed: extensionSeedCalls(configuration.seed),
+    observe: configuration.observe,
+  }
 }
 
 /** Encodes a normalized repository-relative path into a root-anchored HTTP pathname (`/dir/host.html`). */
@@ -608,7 +653,7 @@ async function resolveContentScriptSurfaceAndStops(options: {
 
 /**
  * Runs every pre-launch check of a chrome-extension run in a fixed order and returns what the launch, the debugger and the executor need.
- * Order: the extension source (duplicate stops, extension root and, for `wxt-build`, the build), link walk (ER6), manifest (readable, V3), declared surfaces, permissions (ER5), surface page, then each stop in declaration order, checked by the source (confinement, line, static load or source map, inline script, bundled rule). The first refusal is thrown. Pins the SHA-256 of the manifest, the surface page and every stop file (ER20).
+ * Order: the extension source (duplicate stops, extension root and, for an adapter that builds, the build), link walk, manifest (readable, V3), declared surfaces, permissions, surface page, then each stop in declaration order, checked by the source (confinement, line, static load or source map, inline script, bundled rule). The first refusal is thrown. Pins the SHA-256 of the manifest, the surface page and every stop file.
  * The manifest, the surface, the static loads and the link walk run on the source's load root; the stops resolve through the source; the repository identity stays on the repository root.
  * Called by the chrome-extension start after {@link parseChromeExtensionConfiguration}.
  * @param options.repositoryRoot - The opened repository's canonical path.
@@ -632,28 +677,18 @@ async function resolveContentScriptDeclaration(options: {
   const resolved = await resolveContentScriptSurfaceAndStops(options)
   const primary = resolved.candidates[0]!
   return {
-    root: source.loadRoot,
-    ...(source.build === undefined ? {} : { build: source.build }),
-    extensionId,
-    manifestName: manifest.name,
-    manifestVersion: manifest.version,
-    permissions: manifest.permissions,
-    hostPermissions: manifest.hostPermissions,
+    ...resolvedCommon(
+      configuration,
+      source,
+      manifest,
+      extensionId,
+      primary.stops,
+    ),
     surface: { kind: 'content-script', path: resolved.surfacePath },
     hostPage: primary.hostPage,
     ...(resolved.candidates.length > 1
       ? { hostCandidates: resolved.candidates }
       : {}),
-    ...(manifest.workerPath === undefined
-      ? {}
-      : { workerPath: manifest.workerPath }),
-    stops: primary.stops,
-    clicks: resolveClicks(configuration),
-    seed: {
-      bookmarks: configuration.seed.bookmarks ?? [],
-      storage: configuration.seed.storage ?? {},
-    },
-    observe: configuration.observe,
     pinnedHashes: primary.pinnedHashes,
   }
 }
@@ -668,7 +703,7 @@ export async function resolveChromeExtensionRun(options: {
     options.source ??
     (await prepareExtensionSource({ repositoryRoot, configuration }))
   const root = source.loadRoot
-  // The walk's confinement is the load root: nothing Chrome serves may link out of it (for an unpacked extension it is the repository, as before).
+  // Nothing Chrome serves may link out of the repository; WXT's build lies outside it, in the run's private folder, and may not link out of itself.
   await assertExtensionLinksInside(
     source.adapter === 'wxt-build' ? root : repositoryRoot,
     root,
@@ -709,25 +744,13 @@ export async function resolveChromeExtensionRun(options: {
   // The names may differ while the files are the same (link alias, case variant): compare the resolved paths.
   assertNoDuplicateResolvedStops(stops)
   return {
-    root,
-    ...(source.build === undefined ? {} : { build: source.build }),
-    extensionId,
-    manifestName: manifest.name,
-    manifestVersion: manifest.version,
-    permissions: manifest.permissions,
-    hostPermissions: manifest.hostPermissions,
+    ...resolvedCommon(configuration, source, manifest, extensionId, stops),
     surface: { kind: surface.kind, path: surface.path },
-    surfaceUrl: extensionFileUrl(surface.path, extensionId).href,
-    ...(manifest.workerPath === undefined
-      ? {}
-      : { workerPath: manifest.workerPath }),
-    stops,
-    clicks: resolveClicks(configuration),
-    seed: {
-      bookmarks: configuration.seed.bookmarks ?? [],
-      storage: configuration.seed.storage ?? {},
-    },
-    observe: configuration.observe,
+    // Written as Chrome writes it, since the run finds its page by this address.
+    surfaceUrl: new URL(
+      surface.suffix,
+      extensionFileUrl(surface.path, extensionId),
+    ).href,
     pinnedHashes: {
       [join(root, 'manifest.json')]: manifest.sha256,
       [surface.absolutePath]: sha256(surfaceBytes),

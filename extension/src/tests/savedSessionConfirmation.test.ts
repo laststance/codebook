@@ -23,7 +23,7 @@ import { NEVER_HELD } from './utils/neverHeld'
 const OPERATION_ACTION = 'repository-operation'
 
 const FOUR_OPERATIONS = [
-  { kind: 'choose', title: 'Customer', selector: '#customer', value: 'c1' },
+  { kind: 'choose', title: 'Attendee', selector: '#attendee', value: 'c1' },
   { kind: 'text', title: 'Amount', selector: '#amount', text: '120' },
   { kind: 'click', title: 'Pending', selector: '#pending' },
   {
@@ -56,7 +56,7 @@ async function startRun(
       book: configuration.book,
       source: configuration.source,
       participant: 'browser',
-      entryPath: '/dashboard/invoices/create',
+      entryPath: '/reception/bookings/create',
       afterOperation: 1,
       before: configuration.action.before,
       after: configuration.action.after,
@@ -508,7 +508,7 @@ test('the dialog names the page and each operation, hides a secret and shows a c
   // Arrange
   const withFacts = await startRun(context, { session: 'saved' })
   withFacts.runtime.confirmationFacts = [
-    { index: 1, found: true, secret: false, optionLabel: 'Evil Rabbit' },
+    { index: 1, found: true, secret: false, optionLabel: 'Ada Quillen' },
   ]
   const failing = await startRun(context, { session: 'saved' })
   failing.runtime.confirmationFactsFailure = new Error('page gone')
@@ -530,10 +530,10 @@ test('the dialog names the page and each operation, hides a secret and shows a c
     }),
   )
   // Assert
-  assert.equal(first.questions[0]?.entryPath, '/dashboard/invoices/create')
+  assert.equal(first.questions[0]?.entryPath, '/reception/bookings/create')
   assert.deepEqual(
     first.questions[0]?.operations.map((line) => line.value),
-    ['Evil Rabbit', '120', undefined, '(hidden)'],
+    ['Ada Quillen', '120', undefined, '(hidden)'],
   )
   assert.equal(second.questions[0]?.operations[0]?.value, '(chosen when sent)')
 })
@@ -640,7 +640,7 @@ test('the Output lines record the confirmation without any operation value', asy
     session: 'saved',
   })
   runtime.confirmationFacts = [
-    { index: 1, found: true, secret: false, optionLabel: 'Evil Rabbit' },
+    { index: 1, found: true, secret: false, optionLabel: 'Ada Quillen' },
   ]
   const lines: string[] = []
   service.outputLog = (line) => lines.push(line.text)
@@ -661,7 +661,7 @@ test('the Output lines record the confirmation without any operation value', asy
     /Run <run>: saved-session confirmation of 4 operations shown/,
   )
   assert.match(joined, /declined/)
-  assert.doesNotMatch(joined, /120|Evil Rabbit|c1/)
+  assert.doesNotMatch(joined, /120|Ada Quillen|c1/)
 })
 
 // protects=AC6a/DX-6 over MCP: a decline reaches the chat as isError true, ok false, code OPERATIONS_NOT_CONFIRMED; fails_when=the decline reads as a success; no_claim=the native dialog

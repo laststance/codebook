@@ -21,9 +21,9 @@ import {
   type OwnedBrowserLaunchOptions,
 } from '../runtimeSupport/ownedExtensionBrowser'
 import { readCdpWorkerVersions } from '../runtimeSupport/utils/cdpFieldReaders'
-import { ownedBrowserBookmarks } from '../runtimeSupport/utils/ownedBrowserBookmarks'
 import { readDevToolsActivePort } from '../runtimeSupport/utils/readDevToolsActivePort'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { extensionSeedCalls } from '../utils/extensionSeedCalls'
 
 import {
   fakeOwnedChrome,
@@ -33,7 +33,7 @@ import {
 } from './utils/fakeOwnedChrome'
 import { removeTestFolder } from './utils/removeTestFolder'
 
-const EXTENSION_ID = 'kgdakicbeoenmomkdpkiobphgcknpomd'
+const EXTENSION_ID = 'mkghdbdjipfifkeldbamjjplpapkmfdn'
 /** The id of another extension, whose worker the install wait must not wait for. */
 const OTHER_EXTENSION_ID = 'aaaabbbbccccddddeeeeffffgggghhhh'
 const EXTENSION_ROOT = '/Users/learner/private/project/extension'
@@ -64,7 +64,7 @@ function launchOptions(
       surface: { kind: 'popup', path: 'popup.html' },
       surfaceUrl: `chrome-extension://${EXTENSION_ID}/popup.html`,
       workerPath: 'worker.js',
-      seed: {
+      seed: extensionSeedCalls({
         bookmarks: [
           {
             title: 'Reading',
@@ -72,7 +72,7 @@ function launchOptions(
           },
         ],
         storage: { viewMode: 'popup' },
-      },
+      }),
       ...overrides,
     },
   }
@@ -99,8 +99,8 @@ async function failureOf(
   throw new Error('the launch was expected to fail')
 }
 
-// Value: protects=the order of the launch (install, stop, seed, read back, surface, stop again before the debugger attaches); fails_when=a step moves, for example the seed is written before the worker is stopped (the late default of the extension then wins) or the last stop is dropped (a running worker deadlocks the surface at the attach); no_claim=real Chrome (own integration test)
-test('launch installs the extension, stops the worker before seeding, reads the seed back, opens the popup and stops the worker again', async (context) => {
+// Value: protects=the order of the launch (install, idle, stop, seed, surface after the worker is idle, stop again before the debugger attaches); fails_when=a step moves, for example the worker is stopped before it is idle (its install handler loses the defaults it was writing), the seed comes before the stop (a late default of the extension then wins) or the last stop is dropped (a running worker deadlocks the surface at the attach); no_claim=real Chrome (own integration test)
+test('launch lets the installed worker end its work, stops it, seeds, opens the popup once the worker is idle again and stops the worker before the attach', async (context) => {
   // Arrange
   const root = await profileRoot(context)
   const chrome = fakeOwnedChrome(healthy())
@@ -112,21 +112,44 @@ test('launch installs the extension, stops the worker before seeding, reads the 
   // Assert
   const methods = chrome.commands
     .map(({ method }) => method)
-    .filter((method) => method !== 'Target.getTargets')
+    .filter(
+      (method) =>
+        !['Target.getTargets', 'Runtime.getHeapUsage'].includes(method),
+    )
   assert.deepEqual(methods, [
     'Browser.getVersion',
     'Target.attachToTarget',
     'Extensions.loadUnpacked',
     'ServiceWorker.enable',
+    // The installed worker is watched until it is idle.
+    'Target.attachToTarget',
+    'Network.enable',
+    'Target.detachFromTarget',
     'ServiceWorker.stopAllWorkers',
+    // The seed's calls, in a page of the extension's own once it is there.
     'Target.createTarget',
     'Target.attachToTarget',
-    'Extensions.setStorageItems',
-    'Extensions.getStorageItems',
+    'Runtime.evaluate',
+    'Runtime.evaluate',
     'Target.closeTarget',
+    'ServiceWorker.stopAllWorkers',
+    // The started worker is watched until it is idle, then the popup opens.
     'ServiceWorker.startWorker',
+    'Target.attachToTarget',
+    'Network.enable',
+    'Target.detachFromTarget',
     'Extensions.triggerAction',
     'ServiceWorker.stopAllWorkers',
+  ])
+  assert.deepEqual(chrome.seedCalls, [
+    { method: 'chrome.bookmarks.create', arguments: [{ title: 'Reading' }] },
+    {
+      method: 'chrome.bookmarks.create',
+      arguments: [
+        { title: 'Docs', url: 'https://docs.example/', parentId: 'id-1' },
+      ],
+    },
+    { method: 'chrome.storage.local.set', arguments: [{ viewMode: 'popup' }] },
   ])
   assert.equal(browser.port, 45678)
   assert.equal(browser.surfaceTargetId, 'popup-1')
@@ -161,8 +184,8 @@ test('launch starts Chrome with its own profile and a random port, and never wit
   await browser.close()
 })
 
-// Value: protects=ER12 and ER18 (the folder is known to the sweep, the seed is in the profile before Chrome starts, and a close removes everything); fails_when=the markers or the Bookmarks file are missing or the folder stays after close; no_claim=a crashed editor
-test('launch writes both owner markers and the seeded Bookmarks file before Chrome starts, and close removes the folder', async (context) => {
+// Value: protects=the profile folder is known to the sweep of abandoned ones, and a close removes everything; fails_when=a marker is missing or the folder stays after close; no_claim=a crashed editor
+test('launch writes both owner markers into the profile, and close removes the folder', async (context) => {
   // Arrange
   const root = await profileRoot(context)
   const chrome = fakeOwnedChrome(healthy())
@@ -174,43 +197,12 @@ test('launch writes both owner markers and the seeded Bookmarks file before Chro
   const owner = JSON.parse(
     await readFile(join(browser.profile, 'codebook-owner.json'), 'utf8'),
   )
-  const bookmarks = JSON.parse(
-    await readFile(join(browser.profile, 'Default', 'Bookmarks'), 'utf8'),
-  )
   await stat(join(browser.profile, 'codebook-owned-browser'))
   await browser.close()
   // Assert
   assert.equal(owner.pid, process.pid)
   assert.equal(owner.hostname, 'workstation')
-  assert.equal(bookmarks.roots.other.children[0].name, 'Reading')
   assert.deepEqual(await readdir(root), [])
-})
-
-// Value: protects=ER12's fixed template; fails_when=a root id, a node id order, a date or the checksum changes; no_claim=Chrome loading the file (real-Chrome test)
-test('the seeded Bookmarks file has Chrome’s fixed root ids, sequential node ids, zero dates and no checksum', () => {
-  // Arrange
-  const seed = [
-    {
-      title: 'Reading',
-      children: [{ title: 'Ünï コード', url: 'https://docs.example/' }],
-    },
-    { title: 'Home', url: 'https://home.example/' },
-  ]
-  // Act
-  const file = JSON.parse(ownedBrowserBookmarks(seed))
-  // Assert
-  assert.deepEqual(
-    [file.roots.bookmark_bar.id, file.roots.other.id, file.roots.synced.id],
-    ['1', '2', '3'],
-  )
-  assert.equal(file.checksum, undefined)
-  const other = file.roots.other.children
-  assert.deepEqual(
-    [other[0].id, other[0].children[0].id, other[1].id],
-    ['4', '5', '6'],
-  )
-  assert.equal(other[0].children[0].name, 'Ünï コード')
-  assert.equal(other[1].date_added, '0')
 })
 
 // Value: protects=SR28 and the EXTENSION_ID_MISMATCH contract; fails_when=another id is accepted or the message leaks the private part of the root; no_claim=the id rule
@@ -256,7 +248,6 @@ test('launch fails with EXTENSION_LOAD_FAILED carrying Chrome’s message withou
 for (const missingMethod of [
   'Extensions.loadUnpacked',
   'ServiceWorker.stopAllWorkers',
-  'Extensions.setStorageItems',
   'ServiceWorker.startWorker',
   'Extensions.triggerAction',
 ]) {
@@ -277,26 +268,174 @@ for (const missingMethod of [
   })
 }
 
-// Value: protects=ER19; fails_when=a stored value that differs from the seed is accepted; no_claim=a late write by the extension (real-Chrome test)
-test('launch fails with SEED_NOT_APPLIED naming the key whose stored value differs', async (context) => {
+// Value: protects=a seed call Chrome refuses ends the start and says which declared field it came from, with Chrome's own reason; fails_when=the refusal is swallowed, names another field or leaves the browser open; no_claim=which calls a real Chrome refuses
+test('launch fails with SEED_NOT_APPLIED naming the declared call Chrome refused and its reason', async (context) => {
   // Arrange
   const root = await profileRoot(context)
   const chrome = fakeOwnedChrome(
-    healthy({ storedData: { viewMode: 'fullpage' } }),
+    healthy({
+      chromeApi: {
+        tabs: {
+          create: async () => {
+            throw new Error('No window with id: 7.')
+          },
+        },
+      },
+    }),
+  )
+  const seed = extensionSeedCalls({
+    calls: [{ method: 'chrome.tabs.create', arguments: [{ windowId: 7 }] }],
+  })
+  // Act
+  const error = await failureOf(launchOptions(root, { seed }), chrome)
+  // Assert
+  assert.equal(error.code, 'SEED_NOT_APPLIED')
+  assert.equal(
+    error.message,
+    'The seed was not applied: Chrome refused seed.calls[0] (chrome.tabs.create): Error: No window with id: 7.',
+  )
+  assert.equal(chrome.closed(), true)
+})
+
+// Value: protects=a seed for an API the manifest does not permit says so; fails_when=the start goes on without the state or reports a script error; no_claim=which APIs a permission opens
+test('launch fails with SEED_NOT_APPLIED when the page of the extension has no such API', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(healthy({ chromeApi: { runtime: {} } }))
+  const seed = extensionSeedCalls({
+    calls: [
+      {
+        method: 'chrome.history.addUrl',
+        arguments: [{ url: 'https://docs.example/' }],
+      },
+    ],
+  })
+  // Act
+  const error = await failureOf(launchOptions(root, { seed }), chrome)
+  // Assert
+  assert.equal(error.code, 'SEED_NOT_APPLIED')
+  assert.equal(
+    error.message,
+    "The seed was not applied: seed.calls[0] (chrome.history.addUrl) is not there in the extension's page. The manifest's permissions do not include its API, or this Chrome has no such function.",
+  )
+})
+
+// Value: protects=the seed's calls run in the extension's own document, not in the empty one a new tab holds for a moment; fails_when=the first look decides, so a permitted API reads as missing on a slow machine; no_claim=how long a real tab holds it
+test('launch makes the seed calls only once the page of the extension is there', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(healthy({ emptyDocumentLooks: 3 }))
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root),
+    chrome.dependencies,
+  )
+  // Assert
+  assert.equal(chrome.seedCalls.length, 3)
+  await browser.close()
+})
+
+// Value: protects=a seed call that never answers ends the start at its bound instead of hanging it; fails_when=the bound is not sent with the command or the failure reads as a runtime failure; no_claim=a real API that never answers
+test('launch fails with SEED_NOT_APPLIED when the seed calls do not end in time', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const clock = virtualClock()
+  const chrome = fakeOwnedChrome(
+    healthy({
+      clock,
+      neverAnswers: ({ method, params }) =>
+        method === 'Runtime.evaluate' && params.awaitPromise === true,
+    }),
   )
   // Act
   const error = await failureOf(launchOptions(root), chrome)
   // Assert
   assert.equal(error.code, 'SEED_NOT_APPLIED')
-  assert.equal(error.message, 'The seeded storage was not applied: viewMode.')
-  assert.equal(chrome.closed(), true)
+  assert.equal(error.message, 'The seed calls did not end within 10 s.')
 })
 
-// Value: protects=the Chrome 157 popup dismissal: a popup opened while the storage host page is still closing vanishes about 100 ms later; fails_when=the launch triggers the action before Chrome has dropped the closed host page from its target list; no_claim=real Chrome (chromeExtensionRealChrome.test.ts)
-test('launch opens the popup only after the closed storage host page has left the target list', async (context) => {
+// Value: protects=the popup opens after the worker's own work, however long it takes; fails_when=a fixed pause returns while the heap still changes, or the quiet period counts from an older change; no_claim=that a real worker's heap changes with its work (real-Chrome test)
+test('launch waits for a worker that is still working before it opens the popup', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  // The heap changes until the sixth look; an empty seed leaves the two waits of the install and the popup.
+  const chrome = fakeOwnedChrome(
+    healthy({ workerHeap: [100, 110, 120, 130, 140, 150] }),
+  )
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root, { seed: [] }),
+    chrome.dependencies,
+  )
+  // Assert: the first look, 5 that saw a change, then 5 quiet ones 100 ms apart, before the first stop.
+  const methods = chrome.commands.map(({ method }) => method)
+  const looksBeforeStop = methods
+    .slice(0, methods.indexOf('ServiceWorker.stopAllWorkers'))
+    .filter((method) => method === 'Runtime.getHeapUsage').length
+  assert.equal(looksBeforeStop, 11)
+  await browser.close()
+})
+
+// Value: protects=a worker that never rests (a timer, a poll) holds the start for the longest wait only; fails_when=the wait has no end; no_claim=the wait's real duration
+test('launch goes on after the longest wait when the worker never rests', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const clock = virtualClock()
+  const chrome = fakeOwnedChrome(
+    healthy({
+      clock,
+      workerHeap: Array.from({ length: 2_000 }, (_unused, index) => index),
+    }),
+  )
+  const startedAtMs = clock.now()
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root, { seed: [] }),
+    chrome.dependencies,
+  )
+  // Assert: 5 s after the install and 5 s before the popup.
+  assert.equal(browser.surfaceTargetId, 'popup-1')
+  const elapsedMs = clock.now() - startedAtMs
+  // gstack-timing-ok: the clock is the test's own and stands still between its steps
+  assert.ok(elapsedMs >= 10_000 && elapsedMs < 11_000, `${elapsedMs} ms`)
+  await browser.close()
+})
+
+// Value: protects=Chrome's own hidden page lists as about:blank for a moment while Chrome starts, and the action is then tried again; fails_when=one refusal of that kind ends the start; no_claim=how long a real Chrome lists it
+test('launch opens the popup on the next look when the first blank tab shows in no window', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(healthy({ windowlessTabs: 2 }))
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root),
+    chrome.dependencies,
+  )
+  // Assert
+  assert.equal(browser.surfaceTargetId, 'popup-1')
+  await browser.close()
+})
+
+// Value: protects=the Chrome 157 popup dismissal: a popup opened while the seed's host page is still closing vanishes about 100 ms later; fails_when=the launch triggers the action before Chrome has dropped the closed host page from its target list; no_claim=real Chrome (chromeExtensionRealChrome.test.ts)
+test('launch opens the popup only after the closed host page of the seed has left the target list', async (context) => {
   // Arrange
   const root = await profileRoot(context)
   const chrome = fakeOwnedChrome(healthy({ closingPageListedForLooks: 3 }))
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root),
+    chrome.dependencies,
+  )
+  // Assert
+  assert.equal(browser.surfaceTargetId, 'popup-1')
+  await browser.close()
+})
+
+// Value: protects=an extension whose popup has a router that keeps its route behind `#`: its address differs from the manifest's as soon as it runs; fails_when=the popup is looked for by its whole address and the launch says that no popup opened; seam=the stand-in Chrome's target list; no_claim=a real Chrome
+test('launch finds the popup whose router has already written a route behind its address', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(healthy({ popupRoute: '#/home' }))
   // Act
   const browser = await launchOwnedExtensionBrowser(
     launchOptions(root),
@@ -339,8 +478,8 @@ test('a popup that never opens still fails with POPUP_NOT_OPENED when Chrome tak
   )
 })
 
-// Value: protects=a page surface and an empty seed; fails_when=a page run sends popup commands or storage commands; no_claim=real Chrome
-test('a page surface is opened with createTarget, an empty storage seed sends no storage command, and no popup action is triggered', async (context) => {
+// Value: protects=a page surface and an empty seed; fails_when=a page run sends popup commands or opens the seed's host page; no_claim=real Chrome
+test('a page surface is opened with createTarget, an empty seed opens no page of its own, and no popup action is triggered', async (context) => {
   // Arrange
   const root = await profileRoot(context)
   const chrome = fakeOwnedChrome(healthy())
@@ -350,19 +489,19 @@ test('a page surface is opened with createTarget, an empty storage seed sends no
     launchOptions(root, {
       surface: { kind: 'page', path: 'page.html' },
       surfaceUrl,
-      seed: { bookmarks: [], storage: {} },
+      seed: [],
     }),
     chrome.dependencies,
   )
   // Assert
   const methods = chrome.commands.map(({ method }) => method)
-  assert.equal(methods.includes('Extensions.setStorageItems'), false)
+  assert.equal(methods.includes('Runtime.evaluate'), false)
   assert.equal(methods.includes('Extensions.triggerAction'), false)
   assert.equal(browser.surfaceTargetId, `created-1-${surfaceUrl}`)
   await browser.close()
 })
 
-// Value: protects=N62-2: an extension that opens its own copy of the surface page on install (P06's full page) leaves one page at the surface url for the debugger's tie, and the copy closes before the workers stop for the attach; fails_when=the copy stays open (the tie refuses with SURFACE_NOT_ATTACHED), the launch closes its own surface or a page at another url, or the close comes after the last worker stop; no_claim=real Chrome, the debugger's tie (vscodeChromeExtensionDebugger tests)
+// Value: protects=an extension that opens its own copy of the surface page on install leaves one page at the surface url for the debugger's tie, and the copy closes before the workers stop for the attach; fails_when=the copy stays open (the tie refuses with SURFACE_NOT_ATTACHED), the launch closes its own surface or a page at another url, or the close comes after the last worker stop; no_claim=real Chrome, the debugger's tie (vscodeChromeExtensionDebugger tests)
 test("a page surface the extension also opened itself keeps the launch's own page and closes the extension's copy before the workers stop", async (context) => {
   // Arrange
   const root = await profileRoot(context)
@@ -380,7 +519,7 @@ test("a page surface the extension also opened itself keeps the launch's own pag
     launchOptions(root, {
       surface: { kind: 'page', path: 'fullpage.html' },
       surfaceUrl,
-      seed: { bookmarks: [], storage: {} },
+      seed: [],
     }),
     chrome.dependencies,
   )
@@ -448,7 +587,7 @@ test('a copy of the surface page whose close fails leaves the launch going and c
     launchOptions(root, {
       surface: { kind: 'page', path: 'fullpage.html' },
       surfaceUrl,
-      seed: { bookmarks: [], storage: {} },
+      seed: [],
     }),
     chrome.dependencies,
   )
@@ -469,7 +608,7 @@ test('a page surface without a copy of the extension closes no page', async (con
     launchOptions(root, {
       surface: { kind: 'page', path: 'page.html' },
       surfaceUrl,
-      seed: { bookmarks: [], storage: {} },
+      seed: [],
     }),
     chrome.dependencies,
   )
@@ -591,45 +730,6 @@ test('a worker version report is read only from entries with a version id, a scr
   assert.deepEqual(withoutList, [])
 })
 
-// Value: protects=ER19 and B3 (Chrome answers object keys sorted); fails_when=the read-back compares JSON text, so a seed whose keys are not sorted fails SEED_NOT_APPLIED on a healthy Chrome; no_claim=values Chrome changes
-test('launch accepts a nested seed whose keys Chrome answers in sorted order', async (context) => {
-  // Arrange
-  const root = await profileRoot(context)
-  const chrome = fakeOwnedChrome(healthy())
-  const seed = {
-    zebra: { second: 2, first: [{ b: 1, a: 2 }] },
-    apple: 'fruit',
-  }
-  // Act
-  const browser = await launchOwnedExtensionBrowser(
-    launchOptions(root, { seed: { bookmarks: [], storage: seed } }),
-    chrome.dependencies,
-  )
-  // Assert
-  assert.equal(browser.surfaceTargetId, 'popup-1')
-  assert.deepEqual(await browser.close(), {
-    profileLeft: false,
-    exitConfirmed: true,
-  })
-})
-
-// Value: protects=ER12 and CR-B2 (a seed node without url or children is a folder); fails_when=an empty folder is written as a url node with url ''; no_claim=Chrome loading the file
-test('the seeded Bookmarks file writes a node without url or children as an empty folder', () => {
-  // Arrange
-  const seed = [
-    { title: 'Empty' },
-    { title: 'Home', url: 'https://home.example/' },
-  ]
-  // Act
-  const file = JSON.parse(ownedBrowserBookmarks(seed))
-  // Assert
-  const [empty, home] = file.roots.other.children
-  assert.deepEqual(
-    [empty.type, empty.children, empty.url, home.type, home.url],
-    ['folder', [], undefined, 'url', 'https://home.example/'],
-  )
-})
-
 // Value: protects=B7 (the stop-again branch); fails_when=a worker that starts with the popup is left running when the debugger attaches; no_claim=real worker timing
 test('launch stops a worker that starts again when the popup opens, before it returns', async (context) => {
   // Arrange
@@ -746,27 +846,11 @@ for (const { order, label } of ENABLE_REPORT_ORDERS) {
     // Assert
     assert.deepEqual(
       chrome.workerStops.map(({ versionStatuses }) => versionStatuses),
-      [{ '0': 'activated' }, { '0': 'activated' }],
+      [{ '0': 'activated' }, { '0': 'activated' }, { '0': 'activated' }],
     )
-    assert.equal(chrome.workerStops[0]?.afterEnableMs, 300)
-    const methods = chrome.commands
-      .map(({ method }) => method)
-      .filter((method) => method !== 'Target.getTargets')
-    assert.deepEqual(methods, [
-      'Browser.getVersion',
-      'Target.attachToTarget',
-      'Extensions.loadUnpacked',
-      'ServiceWorker.enable',
-      'ServiceWorker.stopAllWorkers',
-      'Target.createTarget',
-      'Target.attachToTarget',
-      'Extensions.setStorageItems',
-      'Extensions.getStorageItems',
-      'Target.closeTarget',
-      'ServiceWorker.startWorker',
-      'Extensions.triggerAction',
-      'ServiceWorker.stopAllWorkers',
-    ])
+    // 300 ms until the activation, then the 500 ms the worker has to be idle.
+    assert.equal(chrome.workerStops[0]?.afterEnableMs, 800)
+    assert.equal(browser.surfaceTargetId, 'popup-1')
     await browser.close()
   })
 
@@ -782,7 +866,8 @@ for (const { order, label } of ENABLE_REPORT_ORDERS) {
       }),
     )
     // A report before the answer is seen by the look right after the enable; one after the answer by the look after the wait's first 100 ms pause.
-    const stopAfterEnableMs = { 'before-answer': 0, 'after-answer': 100 }
+    // The settled worker is idle for 500 ms before it is stopped.
+    const stopAfterEnableMs = { 'before-answer': 500, 'after-answer': 600 }
     // Act
     const browser = await launchOwnedExtensionBrowser(
       launchOptions(root),
@@ -818,7 +903,8 @@ for (const { order, label } of ENABLE_REPORT_ORDERS) {
     )
     // Assert
     assert.deepEqual(chrome.workerStops[0], {
-      afterEnableMs: 600,
+      // 600 ms until the activation, then the 500 ms the worker has to be idle.
+      afterEnableMs: 1_100,
       versionStatuses: { '0': 'activated' },
     })
     await browser.close()
@@ -845,7 +931,8 @@ for (const { order, label } of ENABLE_REPORT_ORDERS) {
     )
     // Assert
     assert.deepEqual(chrome.workerStops[0], {
-      afterEnableMs: 100,
+      // One pause until the report, then the 500 ms the worker has to be idle.
+      afterEnableMs: 600,
       versionStatuses: { '0': 'redundant' },
     })
     assert.equal(browser.surfaceTargetId, 'popup-1')
@@ -883,7 +970,8 @@ for (const { order, label } of ENABLE_REPORT_ORDERS) {
     )
     // Assert
     assert.deepEqual(chrome.workerStops[0], {
-      afterEnableMs: 500,
+      // 500 ms until both versions settled, then the 500 ms the worker has to be idle.
+      afterEnableMs: 1_000,
       versionStatuses: {
         '0': 'activated',
         '1': 'activated',
@@ -1120,7 +1208,7 @@ for (const { order, label } of ENABLE_REPORT_ORDERS) {
 for (const phase of [
   'Browser.getVersion',
   'ServiceWorker.stopAllWorkers',
-  'Extensions.getStorageItems',
+  'Runtime.evaluate',
   'Extensions.triggerAction',
 ]) {
   // Value: protects=CR14 and B6 (an accepted stop ends the launch in every phase); fails_when=a phase does not look at the signal, so the launch goes on to the next step; no_claim=the stop's own handling
@@ -1410,7 +1498,7 @@ test('launch reports the same three phases for a page surface', async (context) 
       ...launchOptions(root, {
         surface: { kind: 'page', path: 'page.html' },
         surfaceUrl: `chrome-extension://${EXTENSION_ID}/page.html`,
-        seed: { bookmarks: [], storage: {} },
+        seed: [],
       }),
       onPhase: (name) => names.push(name),
     },
@@ -1672,7 +1760,8 @@ test('content-script launch creates a background worker helper before the host p
   assert.ok(browser.workerHostTargetId)
   assert.ok(browser.acquireExtensionStorageSession)
 
-  assert.equal(browser.stoppedWorkersCount, 1)
+  // Once after the install and once after the seed.
+  assert.equal(browser.stoppedWorkersCount, 2)
   // Verify launch ordering: background manifest.json helper + foreground host page (no post-load worker stop during launch so startup messages finish before OwnedChromeExtensionRun stops workers ahead of js-debug attach)
   const createTargets = chrome.commands.filter(
     (c) => c.method === 'Target.createTarget',
@@ -1766,7 +1855,7 @@ test('content-script launch creates a background worker helper before the host p
       },
       surfaceUrl: 'http://127.0.0.1:41234/index.html',
       needsWorkerHost: false,
-      seed: { bookmarks: [], storage: {} },
+      seed: [],
     }),
     chrome2.dependencies,
   )
@@ -1805,7 +1894,7 @@ test('content-script launch creates a background worker helper before the host p
       },
       surfaceUrl: 'http://127.0.0.1:41234/index.html',
       needsWorkerHost: false,
-      seed: { bookmarks: [], storage: {} },
+      seed: [],
     }),
     chrome3.dependencies,
   )
@@ -1863,7 +1952,7 @@ test('content-script launch creates a background worker helper before the host p
       },
       surfaceUrl: 'http://127.0.0.1:41234/index.html',
       needsWorkerHost: true,
-      seed: { bookmarks: [], storage: {} },
+      seed: [],
     }),
     chrome4.dependencies,
   )
@@ -1926,7 +2015,7 @@ test('content-script launch creates a background worker helper before the host p
       },
       surfaceUrl: 'http://127.0.0.1:41234/index.html',
       needsWorkerHost: false,
-      seed: { bookmarks: [], storage: {} },
+      seed: [],
     }),
     wrappedDeps5,
   )

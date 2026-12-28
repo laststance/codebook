@@ -42,12 +42,11 @@ export const flowDotsSchema = z.strictObject({
       z.strictObject({
         from: plainText(PART_CHARS),
         to: plainText(PART_CHARS),
-        label: plainText(TEXT_LIMITS.label).optional(),
+        label: plainText(TEXT_LIMITS.name).optional(),
         fact: factPath,
       }),
     )
-    .min(2)
-    .max(6),
+    .min(1),
 })
 type FlowDotsRecord = z.infer<typeof flowDotsSchema>
 /** What one way shows besides its moment. */

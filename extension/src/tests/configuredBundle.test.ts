@@ -9,7 +9,10 @@ import {
 import type { BundleSource } from '../repositoryBundle'
 import type * as CreateBundleVerifierModule from '../utils/createBundleVerifier'
 import { createBundleVerifier } from '../utils/createBundleVerifier'
-import { extractDevelopmentModule } from '../utils/extractDevelopmentModule'
+import {
+  bundleOfEvaluatedModule,
+  extractDevelopmentModule,
+} from '../utils/extractDevelopmentModule'
 import { isSourcePosition } from '../utils/isSourcePosition'
 import { sameScriptUrl } from '../utils/sameScriptUrl'
 import { sourceMapMappedPositions } from '../utils/sourceMapMappedPositions'
@@ -117,8 +120,8 @@ test('a failed source stop can show mapped coordinates only for the selected cit
 
 test('delimiter-only source maps report partial hints after bounded empty lines or segments', () => {
   // Arrange
-  const emptyLines = `AAAA;${';'.repeat(100_000)}`
-  const emptySegments = `AAAA,${','.repeat(200_000)}`
+  const emptyLines = `AAAA;${';'.repeat(1_000_000)}`
+  const emptySegments = `AAAA,${','.repeat(4_000_000)}`
   // Act / Assert
   assert.deepEqual(sourceMapMappedPositions(emptyLines, 0, 1, 1), {
     positions: [{ line: 1, column: 1 }],
@@ -132,7 +135,7 @@ test('delimiter-only source maps report partial hints after bounded empty lines 
 
 test('an oversized undelimited source map tail reports partial hints before decoding it', () => {
   // Arrange
-  const mappings = `AAAA;${'A'.repeat(4_194_305)}`
+  const mappings = `AAAA;${'A'.repeat(33_554_433)}`
   // Act / Assert
   assert.deepEqual(sourceMapMappedPositions(mappings, 0, 1, 1), {
     positions: [{ line: 1, column: 1 }],
@@ -377,11 +380,14 @@ test('missing, duplicate and oversized evaluated modules cannot become a sealed 
   const oversizedModule = `work();${'x'.repeat(REPOSITORY_JAVASCRIPT_LIMIT_BYTES)}\n//# sourceURL=webpack-internal:///theme.tsx\n`
   assert.throws(
     () =>
-      extractDevelopmentModule(
-        `eval(${JSON.stringify(oversizedModule)});`,
-        sourcePath,
-        source,
-        '/repo/layout.js',
+      bundleOfEvaluatedModule(
+        oversizedModule,
+        {
+          sourcePath,
+          source,
+          chunkPath: '/repo/layout.js',
+          chunkHash: 'a'.repeat(64),
+        },
         'webpack-internal:///theme.tsx',
       ),
     /Selected JavaScript module exceeds byte limit/,

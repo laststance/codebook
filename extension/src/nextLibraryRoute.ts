@@ -11,9 +11,8 @@ import {
   type WebpackLibraryFlavor,
 } from './webpackLibraryRoute'
 
-/** The Next flavor: the direct relation (decision D4), the Next preload, server scripts observed, and one `wrapped` line per compiler (decision D20). */
+/** The Next flavor: the Next preload, server scripts observed, and one `wrapped` line per compiler (decision D20). */
 const NEXT_FLAVOR: WebpackLibraryFlavor = {
-  dependencyRelation: 'direct',
   preloadLabel: 'Next preload',
   observesServer: true,
   buildPreload: buildNextLibraryPreloadSource,
@@ -49,7 +48,7 @@ export class NextLibraryRoute extends WebpackLibraryRoute {
   private isServerAttached = false
 
   /**
-   * @param input - The run's facts and seams; the dependency relation is fixed to `direct` here (decision D4).
+   * @param input - The run's facts and seams.
    */
   constructor(input: LibraryRouteInput) {
     super(input, NEXT_FLAVOR)

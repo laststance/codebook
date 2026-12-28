@@ -10,20 +10,22 @@ import {
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import type { LIBRARY_PACK_ERROR_STEPS } from './constants'
+import type {
+  LIBRARY_PACK_ERROR_STEPS,
+  LibraryPackageManagerName,
+} from './constants'
 import {
   EXTENSION_BUILD_GIT_MAX_BUFFER_BYTES,
   EXTENSION_BUILD_GIT_TIMEOUT_MS,
-  LIBRARY_BUILD_TIMEOUT_MS,
   LIBRARY_CLEANUP_BOUND_MS,
   LIBRARY_OBSERVATION_LIMIT_BYTES,
+  PROJECT_BUILD_TIMEOUT_MS,
 } from './constants'
 import type { NodeScriptConfiguration } from './nodeScriptConfigSchemas'
 import {
   assertLibraryRouteSupported,
   libraryBuildPath,
   type SupportedLibrary,
-  type LibraryDependencyRelation,
 } from './utils/assertLibraryRouteSupported'
 import { buildProcessEnvironment } from './utils/buildProcessEnvironment'
 import type {
@@ -33,15 +35,19 @@ import type {
 } from './utils/buildProcessTypes'
 import { createBuildSpawner } from './utils/createBuildSpawner'
 import { createLibraryBuildError } from './utils/createLibraryBuildError'
+import { declaredEntryFiles } from './utils/declaredEntryFiles'
 import { endBuildTree } from './utils/endBuildTree'
 import { extractPackageTarball } from './utils/extractPackageTarball'
 import { findChangedTrackedFile } from './utils/findChangedTrackedFile'
 import { hashTrackedFiles } from './utils/hashTrackedFiles'
+import { isFile } from './utils/isFile'
+import { libraryBuildCommand } from './utils/libraryBuildCommand'
 import {
   buildLibraryHookSource,
   type LibraryHookConfiguration,
 } from './utils/libraryHookScript'
 import { listTrackedFiles } from './utils/listTrackedFiles'
+import { overlongBuildClause } from './utils/overlongBuildClause'
 import { readInstalledPackageManifest } from './utils/readInstalledPackageManifest'
 import {
   readLibraryObservation,
@@ -88,8 +94,8 @@ export type LibraryPackageDependencies = {
   hostEnvironment?: NodeJS.ProcessEnv
   platform?: NodeJS.Platform
   isProgramFile?: (path: string) => Promise<boolean>
-  /** How the Example must depend on the library (API 1.35); `direct` when absent. Passed on to {@link assertLibraryRouteSupported}, which this core calls a second time. */
-  dependencyRelation?: LibraryDependencyRelation
+  /** Set for a plain page, which loads the library from a CDN; passed on to {@link assertLibraryRouteSupported}, which this core calls a second time. */
+  isLoadedFromCdn?: boolean
   /** Reads the repository's HEAD; the real `git rev-parse HEAD` unless a test names its own. */
   readRevision?: (repositoryRoot: string) => Promise<string>
   /** How long a removal that follows a failure or a stop is waited for. */
@@ -106,7 +112,7 @@ export type LibraryPackageFacts = {
   revision: string
   /** Whether the library folder had uncommitted or untracked changes before the build. */
   dirty: boolean
-  packageManager: { name: 'pnpm' | 'npm'; version: string | null }
+  packageManager: { name: LibraryPackageManagerName; version: string | null }
   buildMs: number
   packMs: number
   tarballSha256: string
@@ -213,19 +219,35 @@ async function readDirty(libraryRoot: string): Promise<boolean> {
   return output.trim() !== ''
 }
 
-/** The `<pm> run build` or pack argument list of a manager. */
-function packArguments(
-  library: SupportedLibrary,
-  privateFolder: string,
-): string[] {
-  return library.packageManager.name === 'pnpm'
-    ? [
+/**
+ * The pack command of the repository's package manager: into the private folder, and without the package's own scripts where the manager can leave them out.
+ * Called by {@link packLibrary}.
+ * @param context - The library, its package manager and the private folder.
+ * @returns The arguments. Yarn 2 and later has no switch for the scripts: it runs `prepack`, which is where a package of such a repository is built.
+ * @example packArguments(context) // => ['pack', '--pack-destination', '/tmp/run', '--ignore-scripts']
+ */
+function packArguments(context: RouteContext): string[] {
+  const { packageManager } = context.library
+  const { privateFolder } = context.roots
+  // Yarn names the file, the others the folder.
+  const tarball = join(privateFolder, 'library.tgz')
+  switch (packageManager.name) {
+    case 'pnpm':
+      return [
         'pack',
         '--pack-destination',
         privateFolder,
         '--config.ignore-scripts=true',
       ]
-    : ['pack', '--pack-destination', privateFolder, '--ignore-scripts']
+    case 'npm':
+      return ['pack', '--pack-destination', privateFolder, '--ignore-scripts']
+    case 'bun':
+      return ['pm', 'pack', '--destination', privateFolder, '--ignore-scripts']
+    case 'yarn':
+      return packageManager.packsWithScripts
+        ? ['pack', '--out', tarball]
+        : ['pack', '--filename', tarball, '--ignore-scripts']
+  }
 }
 
 /** The failure of a process that did not finish cleanly, or `undefined` when it exited with code 0. */
@@ -236,14 +258,11 @@ function processFailure(
   command: string,
 ): StepFailure | undefined {
   const lines = end.outputLines.join('\n')
-  const details = {
-    ...context.commandDetails,
-    command: `${command} in ${context.library.relativeRoot}`,
-  }
-  if (end.ending === 'timeout')
+  const details = { ...context.commandDetails, command }
+  if (end.ending === 'timeout' || end.ending === 'silent')
     return {
       reason: 'timeout',
-      sentence: `The library ${step} was stopped after its time limit and its processes were ended.\n${lines}`,
+      sentence: `The library ${step} ${overlongBuildClause(end.ending)}, so it and its processes were ended.\n${lines}`,
       details,
     }
   if (end.ending === 'cancelled' || end.exit?.code === 0) return undefined
@@ -261,10 +280,11 @@ function processFailure(
   }
 }
 
-/** Runs one manager command in the library folder under what is left of the shared budget. */
+/** Runs one manager command under what is left of the shared budget, in the library folder unless another is named. */
 async function runManagerCommand(
   context: BudgetedContext,
   commandArguments: string[],
+  folder = context.library.libraryRoot,
 ): Promise<BuildProcessEnd | undefined> {
   const remainingMs = context.deadlineMs - context.clock.nowMs()
   // The budget was used up by the earlier step.
@@ -273,7 +293,7 @@ async function runManagerCommand(
     {
       executable: context.library.packageManager.executable,
       arguments: commandArguments,
-      cwd: context.library.libraryRoot,
+      cwd: folder,
       environment: context.environment,
     },
     context.spawner,
@@ -333,45 +353,67 @@ function packedImportsMap(
   return Object.fromEntries(Object.entries(importsValue))
 }
 
+/**
+ * Lists the scripts a packed manifest names when the pack holds none of them.
+ *
+ * Why it exists: the build is found by the names a project gives its scripts, and a script that builds something else must not leave the learner with a page that merely fails to load. Called by {@link unpackTarball}.
+ * @param packedFolder - The unpacked package.
+ * @param manifest - Its parsed `package.json`.
+ * @returns The names, at most three; empty when one of them is there or the manifest names none.
+ * @example await missingEntries('/tmp/run/node_modules/lib', { main: './out/index.js' }) // => ['./out/index.js']
+ */
+async function missingEntries(
+  packedFolder: string,
+  manifest: unknown,
+): Promise<string[]> {
+  const entries = declaredEntryFiles(Object(manifest))
+  for (const entry of entries)
+    if (await isFile(join(packedFolder, entry))) return []
+  return entries.slice(0, 3)
+}
+
+/** Finds the one tarball the pack left in the run's private folder. Called by {@link unpackTarball}. @returns Its path, or the sentence that says why there is none to take. */
+async function findTarball(
+  privateFolder: string,
+): Promise<{ path: string } | { problem: string }> {
+  let names: string[]
+  try {
+    names = await readdir(privateFolder)
+  } catch (error) {
+    return {
+      problem: `The private folder could not be listed after the pack: ${describeError(error)}`,
+    }
+  }
+  const tarballs = names.filter((name) => name.endsWith('.tgz'))
+  const [tarball] = tarballs
+  if (tarball === undefined || tarballs.length > 1)
+    return {
+      problem: `The pack left ${tarballs.length} tarballs in the private folder; exactly one was expected.`,
+    }
+  return { path: join(privateFolder, tarball) }
+}
+
 /** Finds the one tarball, unpacks it into `node_modules/<name>` and reads its manifest. */
 async function unpackTarball(
   context: RouteContext,
 ): Promise<{ failure: StepFailure } | PackedManifest> {
   const { privateFolder } = context.roots
-  let tarballs: string[]
-  try {
-    tarballs = (await readdir(privateFolder)).filter((name) =>
-      name.endsWith('.tgz'),
-    )
-  } catch (error) {
-    return {
-      failure: packStepFailure(
-        context,
-        'tarball',
-        `The private folder could not be listed after the pack: ${describeError(error)}`,
-      ),
-    }
-  }
-  if (tarballs.length !== 1)
-    return {
-      failure: packStepFailure(
-        context,
-        'tarball',
-        `The pack left ${tarballs.length} tarballs in the private folder; exactly one was expected.`,
-      ),
-    }
-  const tarballPath = join(privateFolder, tarballs[0] ?? '')
+  const refuse = (
+    step: (typeof LIBRARY_PACK_ERROR_STEPS)[number],
+    sentence: string,
+  ): { failure: StepFailure } => ({
+    failure: packStepFailure(context, step, sentence),
+  })
+  const tarball = await findTarball(privateFolder)
+  if ('problem' in tarball) return refuse('tarball', tarball.problem)
   const packedFolder = join(privateFolder, 'node_modules', context.library.name)
   try {
-    await extractPackageTarball(tarballPath, packedFolder)
+    await extractPackageTarball(tarball.path, packedFolder)
   } catch (error) {
-    return {
-      failure: packStepFailure(
-        context,
-        'unpack',
-        `The tarball could not be unpacked: ${describeError(error)}`,
-      ),
-    }
+    return refuse(
+      'unpack',
+      `The tarball could not be unpacked: ${describeError(error)}`,
+    )
   }
   let manifest: unknown
   try {
@@ -384,27 +426,27 @@ async function unpackTarball(
       },
     )
   } catch (error) {
-    return {
-      failure: packStepFailure(
-        context,
-        'metadata',
-        `The packed package.json could not be read: ${describeError(error)}`,
-      ),
-    }
+    return refuse(
+      'metadata',
+      `The packed package.json could not be read: ${describeError(error)}`,
+    )
   }
   const name = manifestField(manifest, 'name')
   const version = manifestField(manifest, 'version')
   if (name !== context.library.name || typeof version !== 'string')
-    return {
-      failure: packStepFailure(
-        context,
-        'metadata',
-        `The packed package.json names ${String(name)} ${String(version)}, not ${context.library.name} with a version.`,
-      ),
-    }
+    return refuse(
+      'metadata',
+      `The packed package.json names ${String(name)} ${String(version)}, not ${context.library.name} with a version.`,
+    )
+  const missing = await missingEntries(packedFolder, manifest)
+  if (missing.length > 0)
+    return refuse(
+      'metadata',
+      `The packed package.json names ${missing.join(', ')}, and the pack holds none of them, so nothing could load the library: the build did not write them.`,
+    )
   return {
     tarballSha256: createHash('sha256')
-      .update(await readFile(tarballPath))
+      .update(await readFile(tarball.path))
       .digest('hex'),
     version,
     peers: packedPeerNames(manifestField(manifest, 'peerDependencies')),
@@ -418,11 +460,8 @@ async function packLibrary(context: BudgetedContext): Promise<{
   failure?: StepFailure
   packed?: StepsResult['packed']
 }> {
-  const command = `${context.library.packageManager.name} pack`
-  const end = await runManagerCommand(
-    context,
-    packArguments(context.library, context.roots.privateFolder),
-  )
+  const command = `${context.library.packageManager.name} pack in ${context.library.relativeRoot}`
+  const end = await runManagerCommand(context, packArguments(context))
   if (end === undefined)
     return {
       end,
@@ -458,7 +497,7 @@ async function runBuildAndPack(context: RouteContext): Promise<StepsResult> {
     return await runBuildAndPackSteps(
       {
         ...context,
-        deadlineMs: context.clock.nowMs() + LIBRARY_BUILD_TIMEOUT_MS,
+        deadlineMs: context.clock.nowMs() + PROJECT_BUILD_TIMEOUT_MS,
       },
       progress,
     )
@@ -485,14 +524,33 @@ async function runBuildAndPackSteps(
 ): Promise<StepsResult> {
   const { clock, dependencies } = context
   const buildStartMs = clock.nowMs()
-  const buildCommand = `${context.library.packageManager.name} run build`
-  const buildEnd = await runManagerCommand(context, ['run', 'build'])
+  const { build, packageManager } = context.library
+  // A library that ships its source, or that is built by its pack, has no step of its own.
+  const buildEnd =
+    build.script === undefined
+      ? undefined
+      : await runManagerCommand(
+          context,
+          ['run', build.script],
+          build.owner === 'repository'
+            ? context.roots.repositoryRoot
+            : context.library.libraryRoot,
+        )
   const buildMs = clock.nowMs() - buildStartMs
   const endings = buildEnd === undefined ? [] : [buildEnd]
   const buildFailure =
     buildEnd === undefined
       ? undefined
-      : processFailure(context, 'build', buildEnd, buildCommand)
+      : processFailure(
+          context,
+          'build',
+          buildEnd,
+          libraryBuildCommand(
+            packageManager.name,
+            build,
+            context.library.relativeRoot,
+          ) ?? packageManager.name,
+        )
   if (buildFailure !== undefined)
     return {
       failure: buildFailure,
@@ -659,7 +717,7 @@ export type PreparedLibraryCore = {
 /**
  * Builds the checked-out library with the repository's package manager, packs it into the run's private folder and unpacks it to `<private>/node_modules/<name>`: the part of the library route both runtimes share.
  *
- * Order: the checks (nothing starts when one fails); the source snapshot of the whole repository and HEAD; `<pm> run build` in the library folder; a script-free pack into the private folder, unpacked into `node_modules/<name>`; then, on every ending, the process trees confirmed ended and the snapshot and HEAD compared. Precedence: `tracked-file-changed`, `tracked-files-unverified`, `source-changed`, `timeout`, `pack-error`, `build-error`.
+ * Order: the checks (nothing starts when one fails); the source snapshot of the whole repository and HEAD; the build the project names ({@link findLibraryBuild}), if it needs one; the pack into the private folder, unpacked into `node_modules/<name>`; then, on every ending, the process trees confirmed ended and the snapshot and HEAD compared. Precedence: `tracked-file-changed`, `tracked-files-unverified`, `source-changed`, `timeout`, `pack-error`, `build-error`.
  * Called by {@link prepareLibraryPackage} (the `node-script` route, which adds the resolve hook) and by the Vite library route (which adds the anchor file and the redirect plugin). Its input is the declared folder and the roots, not a runtime configuration.
  * @param declared - The declared `library.packageRoot`, relative to the repository root.
  * @param roots - The repository, the Example's folder and the run's private folder.
@@ -667,8 +725,8 @@ export type PreparedLibraryCore = {
  * @returns The packed root, the packed manifest facts, the correspondence facts and the disposer.
  * @throws `StudyError` `LIBRARY_BUILD_UNSUPPORTED` (nothing started) or `LIBRARY_BUILD_FAILED` (`details.cleanup` says whether the private folder is `removed` or `pending`); {@link LibraryPackageCancelled} when the stop ended the build and the sources are verified unchanged.
  * @example
- * const prepared = await prepareLibraryCore('packages/toolkit', roots, { node, signal })
- * // => { packedRoot: '/tmp/run/node_modules/@reduxjs/toolkit', peers: ['react', 'react-redux'], facts: { package: '@reduxjs/toolkit', … }, … }
+ * const prepared = await prepareLibraryCore('packages/widgets', roots, { node, signal })
+ * // => { packedRoot: '/tmp/run/node_modules/@acme/widgets', peers: ['react'], facts: { package: '@acme/widgets', … }, … }
  */
 export async function prepareLibraryCore(
   declared: string,
@@ -690,7 +748,7 @@ export async function prepareLibraryCore(
     pathText,
     platform: dependencies.platform,
     isProgramFile: dependencies.isProgramFile,
-    dependencyRelation: dependencies.dependencyRelation,
+    isLoadedFromCdn: dependencies.isLoadedFromCdn,
   })
   const privateFolder = await realpath(roots.privateFolder)
   const processes: BuildProcess[] = []
@@ -832,7 +890,7 @@ export async function prepareLibraryCore(
  * @throws `StudyError` `LIBRARY_BUILD_UNSUPPORTED` (nothing started) or `LIBRARY_BUILD_FAILED` (`details.cleanup` says whether the private folder is `removed` or `pending`); {@link LibraryPackageCancelled} when the stop ended the build and the sources are verified unchanged.
  * @example
  * const library = await prepareLibraryPackage(configuration, roots, { node, signal })
- * // => { nodeArguments: ['--import', 'file:///tmp/run/library-hook.mjs'], facts: { package: '@reduxjs/toolkit', version: '2.14.0', … }, … }
+ * // => { nodeArguments: ['--import', 'file:///tmp/run/library-hook.mjs'], facts: { package: '@acme/widgets', version: '1.2.0', … }, … }
  */
 export async function prepareLibraryPackage(
   configuration: Pick<NodeScriptConfiguration, 'library'>,

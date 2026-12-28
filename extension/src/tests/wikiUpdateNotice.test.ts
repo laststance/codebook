@@ -110,7 +110,8 @@ test('a watch that reached its bound is an error notice with Open LLM Wiki whose
       state: 'timed-out',
       host: 'vscode',
       finishedAt: '2026-10-03T12:10:00.000Z',
-      timeoutMs: 900_000,
+      timeoutMs: 1_200_000,
+      wasSilent: true,
       site: 'kept',
       ...OUTPUT,
     },
@@ -122,7 +123,7 @@ test('a watch that reached its bound is an error notice with Open LLM Wiki whose
     severity: 'error',
     actions: ['Open LLM Wiki'],
     message:
-      'No new site appeared within 15 minutes, so Codebook stopped watching at 21:10. Nothing had been replaced by then. Check the VS Code chat: answer it if it waits for you; let it finish if it is still working (it can still publish, and the Wiki page says when it has). If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for that chat.',
+      'No new site appeared: nothing was written for 20 minutes, so Codebook stopped watching at 21:10. Nothing had been replaced by then. Check the VS Code chat: answer it if it waits for you; let it finish if it is still working (it can still publish, and the Wiki page says when it has). If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for that chat.',
   })
 })
 
@@ -228,7 +229,7 @@ test('a run that is still going and a window with no run have no notice', () => 
       state: 'running',
       host: 'vscode',
       startedAt: '2026-10-03T12:03:00.000Z',
-      timeoutMs: 900_000,
+      timeoutMs: 1_200_000,
       candidateStaged: false,
       ...OUTPUT,
     },
@@ -285,11 +286,23 @@ test('the notification of an update that replaced the site points to the freshne
       at2110,
     ),
     wikiUpdateNotice(
-      { state: 'timed-out', host: 'cursor', timeoutMs: 900_000, ...replaced },
+      {
+        state: 'timed-out',
+        host: 'cursor',
+        timeoutMs: 1_200_000,
+        wasSilent: true,
+        ...replaced,
+      },
       at2110,
     ),
     wikiUpdateNotice(
-      { state: 'timed-out', host: 'vscode', timeoutMs: 900_000, ...replaced },
+      {
+        state: 'timed-out',
+        host: 'vscode',
+        timeoutMs: 1_200_000,
+        wasSilent: true,
+        ...replaced,
+      },
       at2110,
     ),
     wikiUpdateNotice(
@@ -308,8 +321,8 @@ test('the notification of an update that replaced the site points to the freshne
   assert.deepEqual(messages, [
     'Update cancelled at 21:10. Cursor Agent was stopped after it replaced the site on disk; check the freshness label in the browser reader.',
     'Stopped watching at 21:10. A new site was published just before; check the freshness label in the browser reader.',
-    'Update timed out: Cursor Agent did not finish within 15 minutes and was stopped at 21:10 after it replaced the site on disk; check the freshness label in the browser reader.',
-    'No new site appeared within 15 minutes, so Codebook stopped watching at 21:10. The site on disk changed during the watch; check the freshness label in the browser reader.',
+    'Update timed out: Cursor Agent wrote nothing for 20 minutes and was stopped at 21:10 after it replaced the site on disk; check the freshness label in the browser reader.',
+    'No new site appeared: nothing was written for 20 minutes, so Codebook stopped watching at 21:10. The site on disk changed during the watch; check the freshness label in the browser reader.',
     'Update stopped at 21:10: it would overwrite your own file in the Wiki folder (notes/mine.md). The site on disk changed during the run; check the freshness label in the browser reader. Move or rename the file. The VS Code chat was not stopped: answer it and it can publish, or stop it and press Update LLM Wiki, then Update anyway if Codebook still waits for it.',
   ])
 })

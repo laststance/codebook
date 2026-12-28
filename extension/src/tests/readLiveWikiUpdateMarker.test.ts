@@ -81,16 +81,16 @@ async function createMarkedWiki(marker: {
 }
 
 // Value: protects=the Update button of every window after an editor was killed or the machine lost power during an update; fails_when=a run's marker counts for as long as some process has its recorded id (ids start again at every boot), so every press is refused with "Another editor window is updating this Wiki", without "Update anyway", until the learner deletes the file by hand; why_new=Cycle 0045 local review wiki-1 #2; seam=none
-test('a run marker whose process id still answers stops counting as a running update once no run of its host can still last', async () => {
-  // Arrange: a VS Code run lasts at most its chat's opening (30 s) and its watch (15 minutes); a Cursor run 15 minutes. A marker counts for 60 s and the clock tolerance of 5 minutes longer.
+test('a run marker whose process id still answers stops counting as a running update once no run can still last', async () => {
+  // Arrange: a run lasts at most its chat's opening (30 s) and 4 hours. A marker counts for 60 s and the clock tolerance of 5 minutes longer.
   const nowMs = Date.now()
   const vsCodePast = await createMarkedWiki({
     host: 'vscode',
-    startedAtMs: nowMs - 22 * MINUTE_MS,
+    startedAtMs: nowMs - 247 * MINUTE_MS,
   })
   const cursorPast = await createMarkedWiki({
     host: 'cursor',
-    startedAtMs: nowMs - 22 * MINUTE_MS,
+    startedAtMs: nowMs - 247 * MINUTE_MS,
   })
   try {
     // Act
@@ -123,8 +123,8 @@ test('a stopped watch’s reservation still protects a reloaded window after its
   )
 
   // Act
-  const beforeTheBound = await lookAt(outputDirectory, NOW_MS + 899_999)
-  const atTheBound = await lookAt(outputDirectory, NOW_MS + 900_000)
+  const beforeTheBound = await lookAt(outputDirectory, NOW_MS + 1_199_999)
+  const atTheBound = await lookAt(outputDirectory, NOW_MS + 1_200_000)
 
   // Assert
   assert.equal(beforeTheBound.kind, 'live')
@@ -299,10 +299,10 @@ test('a marker file that cannot be read at this moment counts as one being writt
   // Act
   const looks = {
     after3Seconds: await lookAtTheHeldMarker(NOW_MS + 3_000),
-    after61Minutes30Seconds: await lookAtTheHeldMarker(NOW_MS + 3_690_000),
-    after61Minutes30SecondsAnd1Ms: await lookAtTheHeldMarker(
-      NOW_MS + 3_690_001,
+    after4Hours6Minutes30Seconds: await lookAtTheHeldMarker(
+      NOW_MS + 14_790_000,
     ),
+    past4Hours6Minutes30Seconds: await lookAtTheHeldMarker(NOW_MS + 14_790_001),
     written5MinutesAhead: await lookAtTheHeldMarker(NOW_MS - 300_000),
     writtenFurtherAhead: await lookAtTheHeldMarker(NOW_MS - 300_001),
   }
@@ -314,25 +314,25 @@ test('a marker file that cannot be read at this moment counts as one being writt
       heldBy: {
         beingWrittenSinceMs: 1_790_000_000_000,
         unreadableMarkerPath: markerPath,
-        countsUntilMs: 1_790_003_690_000,
+        countsUntilMs: 1_790_014_790_000,
       },
     },
-    after61Minutes30Seconds: {
+    after4Hours6Minutes30Seconds: {
       kind: 'being-written',
       heldBy: {
         beingWrittenSinceMs: 1_790_000_000_000,
         unreadableMarkerPath: markerPath,
-        countsUntilMs: 1_790_003_690_000,
+        countsUntilMs: 1_790_014_790_000,
       },
     },
-    after61Minutes30SecondsAnd1Ms: { kind: 'unowned' },
+    past4Hours6Minutes30Seconds: { kind: 'unowned' },
     // A file dated ahead of the clock is named as well, so its refusal does not ask to wait a moment (Cycle 0047 row 129).
     written5MinutesAhead: {
       kind: 'being-written',
       heldBy: {
         beingWrittenSinceMs: 1_790_000_000_000,
         unreadableMarkerPath: markerPath,
-        countsUntilMs: 1_790_003_690_000,
+        countsUntilMs: 1_790_014_790_000,
       },
     },
     writtenFurtherAhead: { kind: 'unowned' },
@@ -404,7 +404,7 @@ test('a marker file that cannot be read still counts as one being written, and n
       heldBy: {
         beingWrittenSinceMs: 1_790_000_000_000,
         unreadableMarkerPath: markerPath,
-        countsUntilMs: 1_790_003_690_000,
+        countsUntilMs: 1_790_014_790_000,
       },
     },
   })
@@ -476,7 +476,7 @@ test('a marker file that cannot be read and is dated ahead of the clock names it
       heldBy: {
         beingWrittenSinceMs: 1_790_000_000_000,
         unreadableMarkerPath: markerPath,
-        countsUntilMs: 1_790_003_690_000,
+        countsUntilMs: 1_790_014_790_000,
       },
     },
     dated5MinutesAhead: {
@@ -484,7 +484,7 @@ test('a marker file that cannot be read and is dated ahead of the clock names it
       heldBy: {
         beingWrittenSinceMs: 1_790_000_000_000,
         unreadableMarkerPath: markerPath,
-        countsUntilMs: 1_790_003_690_000,
+        countsUntilMs: 1_790_014_790_000,
       },
     },
   })
@@ -586,7 +586,7 @@ test('the marker of a running window of this machine stays live after the clock 
 
 // Value: protects=two computers that update one Wiki on a shared folder; fails_when=a marker of another machine is judged by a process id of this one, looks gone and is removed, so both machines update the Wiki (row 17), or it counts for good after its machine was switched off; why_new=Cycle 0046 row 17 (PL-9), rule 3; seam=the clock handed to the look
 test('a marker of another machine is live until its run marker expires, although no process has its id here', async (context) => {
-  // Arrange: the marker of a VS Code run on a machine with other digests; a VS Code run counts for 30 s, 15 minutes, 60 s and the clock tolerance of 5 minutes.
+  // Arrange: the marker of a VS Code run on a machine with other digests; a run counts for 30 s, 4 hours, 60 s and the clock tolerance of 5 minutes.
   const marked = await wikiWithMarkerFile(
     context,
     JSON.stringify({
@@ -603,8 +603,8 @@ test('a marker of another machine is live until its run marker expires, although
 
   // Act
   const looks = {
-    atItsBound: (await lookAt(marked, NOW_MS + 1_290_000)).kind,
-    pastItsBound: (await lookAt(marked, NOW_MS + 1_290_001)).kind,
+    atItsBound: (await lookAt(marked, NOW_MS + 14_790_000)).kind,
+    pastItsBound: (await lookAt(marked, NOW_MS + 14_790_001)).kind,
   }
 
   // Assert
@@ -719,7 +719,7 @@ test('a marker of the other editor on this computer, with another machine id dig
 
 // Value: protects=a Windows window and a WSL window that update one Wiki on one project folder (they share a host name, never a process id); fails_when=the other system's marker is judged by a process id of this system, looks gone and is removed, so both update the Wiki; why_new=Cycle 0046 row 58 at the marker (ER-7 after package LKA); seam=the clock handed to the look
 test('a marker of a window in the other system of this computer, whose process start has another form, is live until its run marker expires, although no process has its id here', async (context) => {
-  // Arrange: the marker of a Cursor run in a Windows window on the host this Linux window runs on; a Cursor run counts for 15 minutes, 60 s and the clock tolerance of 5 minutes.
+  // Arrange: the marker of a Cursor run in a Windows window on the host this Linux window runs on; a run counts for 30 s, 4 hours, 60 s and the clock tolerance of 5 minutes.
   const marked = await wikiWithMarkerFile(
     context,
     JSON.stringify({
@@ -735,8 +735,8 @@ test('a marker of a window in the other system of this computer, whose process s
 
   // Act
   const looks = {
-    atItsBound: (await lookAt(marked, NOW_MS + 1_260_000)).kind,
-    pastItsBound: (await lookAt(marked, NOW_MS + 1_260_001)).kind,
+    atItsBound: (await lookAt(marked, NOW_MS + 14_790_000)).kind,
+    pastItsBound: (await lookAt(marked, NOW_MS + 14_790_001)).kind,
   }
 
   // Assert
@@ -744,7 +744,7 @@ test('a marker of a window in the other system of this computer, whose process s
 })
 
 // Value: protects=a running update whose marker is read by a window with a clock up to 5 minutes ahead, or after the clock moved forward; fails_when=the run's bound has no clock tolerance, so late in a long update the marker of the running window expires for the reader and a second update starts beside it (decision D11), or the tolerance is unbounded and a killed editor's marker never expires; why_new=Cycle 0046 row 17 (ER-7, ER-13); seam=the clock handed to the look
-test('a run marker read with a clock 2 minutes ahead late in a long update is live, and it expires only past its host’s longest run plus 60 s plus the 5 minutes of clock tolerance', async (context) => {
+test('a run marker read with a clock 2 minutes ahead late in a long update is live, and it expires only past the longest run plus 60 s plus the 5 minutes of clock tolerance', async (context) => {
   // Arrange: markers as 0.2.29.0 writes them, whose process id answers, so only their age decides.
   const markerOf = (host: 'vscode' | 'cursor'): Promise<string> =>
     wikiWithMarkerFile(
@@ -759,20 +759,20 @@ test('a run marker read with a clock 2 minutes ahead late in a long update is li
   const cursorRun = await markerOf('cursor')
   const vsCodeRun = await markerOf('vscode')
 
-  // Act: minute 14 of a Cursor run of at most 15, read by a clock 2 minutes ahead, is minute 16, where the bound without a clock tolerance ends.
+  // Act: minute 240 of a run of at most 240, read by a clock 2 minutes ahead, is minute 242, where the bound without a clock tolerance ends.
   const looks = {
-    cursorMinute14ReadTwoMinutesAhead: (
-      await lookAt(cursorRun, NOW_MS + 16 * MINUTE_MS + 1)
+    lastMinuteReadTwoMinutesAhead: (
+      await lookAt(cursorRun, NOW_MS + 242 * MINUTE_MS)
     ).kind,
-    cursorAtItsBound: (await lookAt(cursorRun, NOW_MS + 1_260_000)).kind,
-    cursorPastItsBound: (await lookAt(cursorRun, NOW_MS + 1_260_001)).kind,
-    vsCodeAtItsBound: (await lookAt(vsCodeRun, NOW_MS + 1_290_000)).kind,
-    vsCodePastItsBound: (await lookAt(vsCodeRun, NOW_MS + 1_290_001)).kind,
+    cursorAtItsBound: (await lookAt(cursorRun, NOW_MS + 14_790_000)).kind,
+    cursorPastItsBound: (await lookAt(cursorRun, NOW_MS + 14_790_001)).kind,
+    vsCodeAtItsBound: (await lookAt(vsCodeRun, NOW_MS + 14_790_000)).kind,
+    vsCodePastItsBound: (await lookAt(vsCodeRun, NOW_MS + 14_790_001)).kind,
   }
 
   // Assert
   assert.deepEqual(looks, {
-    cursorMinute14ReadTwoMinutesAhead: 'live',
+    lastMinuteReadTwoMinutesAhead: 'live',
     cursorAtItsBound: 'live',
     cursorPastItsBound: 'unowned',
     vsCodeAtItsBound: 'live',
@@ -840,80 +840,5 @@ test('a marker whose boot is written in another form than a kernel boot id is st
       boot: undefined,
       processStart: 'win:2026-10-05T09:12:33.1234567Z',
     },
-  })
-})
-
-// Value: protects=Eng decision 74, another window's generation of up to 55 minutes; fails_when=its marker expires at an update's 21 minutes 30 seconds, so a second window starts an agent beside it, or a marker with a kind this version does not know counts longer than an update's; no_claim=a marker whose owner is judged gone (tests above); seam=the clock handed to the look
-test('a generation’s marker of another machine stays live past an update’s bound until a generation’s, and a marker of an unknown kind is an update’s', async (context) => {
-  // Arrange: two markers of a VS Code run on a machine with other digests; a generation counts for 30 s, 55 minutes, 60 s and the clock tolerance of 5 minutes.
-  const ofAnotherMachine = (runKind: string): string =>
-    JSON.stringify({
-      pid: ID_OF_NO_PROCESS,
-      windowId: 'other-window',
-      host: 'vscode',
-      startedAtMs: NOW_MS,
-      runKind,
-      machineKey: '1fb1404a9738d5ed',
-      hostKey: '5f0c1a8d2e3b4a69',
-      boot: { id: 'boot-of-the-other-machine' },
-      processStart: 'linux@4026531836:500',
-    })
-  const generation = await wikiWithMarkerFile(
-    context,
-    ofAnotherMachine('generate'),
-  )
-  const unknownKind = await wikiWithMarkerFile(
-    context,
-    ofAnotherMachine('rebuild'),
-  )
-
-  // Act
-  const looks = {
-    generationPastAnUpdatesBound: (await lookAt(generation, NOW_MS + 1_290_001))
-      .kind,
-    generationAtItsBound: (await lookAt(generation, NOW_MS + 3_690_000)).kind,
-    generationPastItsBound: (await lookAt(generation, NOW_MS + 3_690_001)).kind,
-    unknownKindPastAnUpdatesBound: (
-      await lookAt(unknownKind, NOW_MS + 1_290_001)
-    ).kind,
-  }
-
-  // Assert
-  assert.deepEqual(looks, {
-    generationPastAnUpdatesBound: 'live',
-    generationAtItsBound: 'live',
-    generationPastItsBound: 'unowned',
-    unknownKindPastAnUpdatesBound: 'unowned',
-  })
-})
-
-// Value: protects=Eng decision 74, a stopped VS Code generation whose chat may still publish for up to 55 minutes; fails_when=its reservation ends at an update's 15 minutes, so a new start sends a second chat beside it; no_claim=the publish that ends a reservation early (findUnacknowledgedWikiLeftover tests); seam=the clock handed to the look
-test('a stopped generation’s reservation lasts 55 minutes after its watch ended, past an update’s 15 minutes', async (context) => {
-  // Arrange
-  const outputDirectory = await wikiWithMarkerFile(
-    context,
-    JSON.stringify({
-      pid: ID_OF_NO_PROCESS,
-      windowId: 'stopped-window',
-      host: 'vscode',
-      startedAtMs: NOW_MS - 60_000,
-      watchEndedAtMs: NOW_MS,
-      runKind: 'generate',
-      ...THIS_WINDOW,
-    }),
-  )
-
-  // Act
-  const looks = {
-    pastAnUpdatesBound: (await lookAt(outputDirectory, NOW_MS + 900_000)).kind,
-    beforeItsBound: (await lookAt(outputDirectory, NOW_MS + 3_299_999)).kind,
-    atItsBound: (await lookAt(outputDirectory, NOW_MS + 3_300_000)).kind,
-  }
-
-  // Assert
-  assert.deepEqual(looks, {
-    pastAnUpdatesBound: 'live',
-    beforeItsBound: 'live',
-    atItsBound: 'unowned',
   })
 })

@@ -14,6 +14,8 @@ import {
   REDACTION_MASK,
   REPOSITORY_BROWSER_ACTION,
   REPOSITORY_BROWSER_PROFILE,
+  REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
+  REPOSITORY_MAP_LIMIT_BYTES,
   REPOSITORY_SOURCE_LIMIT_BYTES,
   RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
@@ -25,7 +27,6 @@ import type { ResourceContent } from '../resources'
 import type { RuntimeSnapshot, RuntimeSource, RuntimeView } from '../runtime'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { StudyRecord, StudyService } from '../service'
-import { DEFAULT_SOURCE_MAP_LIMITS } from '../sourceMapLimits'
 
 import { declaredStopOfSnapshot } from './declaredStopOfSnapshot'
 import { describeStudy } from './describeStudy'
@@ -499,7 +500,6 @@ function sourceOfKind(
 ) {
   const sealed = snapshotSourceHashes(snapshot)
   const executed = source.redacted ? source.executedHashes : undefined
-  const limits = source.limits ?? DEFAULT_SOURCE_MAP_LIMITS
   switch (kind) {
     case 'typescript':
       return {
@@ -516,7 +516,7 @@ function sourceOfKind(
           ? `${source.javascript}\n${REDACTED_MODULE_LABEL}\n`
           : source.javascript,
         mimeType: 'text/javascript',
-        limitBytes: limits.bundleBytes,
+        limitBytes: REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
         sealedHash: sealed.javascript,
         keptHash: executed?.javascript ?? sha256(source.javascript),
       }
@@ -524,7 +524,7 @@ function sourceOfKind(
       return {
         text: source.sourceMap,
         mimeType: 'application/json',
-        limitBytes: limits.mapBytes,
+        limitBytes: REPOSITORY_MAP_LIMIT_BYTES,
         sealedHash: sealed.sourceMap,
         keptHash: executed?.sourceMap ?? sha256(source.sourceMap),
       }

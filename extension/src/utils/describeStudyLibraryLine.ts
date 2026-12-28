@@ -9,8 +9,8 @@ import { describeLibraryObservation } from './describeLibraryObservation'
  * @param library - The saved library facts, absent for a study of any other format.
  * @returns The sentence, or `undefined` when the study has no library facts or the library was never built (nothing was served, so there is nothing to claim or disclaim).
  * @example
- * describeStudyLibraryLine({ package: '@acme/widgets', packageRoot: 'packages/widgets', prepared: true, version: '1.2.0', revision: '7114787aaaa', dirty: false, packageManager: { name: 'pnpm', version: null }, buildMs: 1, packMs: 1, tarballSha256: 'a'.repeat(64), installedVersion: '1.1.0', observation: 'complete', loaded: true, loadCount: 3, publishedCopyLoaded: false })
- * // => 'Ran on the checked-out @acme/widgets 1.2.0 built from 7114787 (packed by pnpm)'
+ * describeStudyLibraryLine({ package: '@acme/widgets', packageRoot: 'packages/widgets', prepared: true, version: '1.2.0', revision: '5c0e1f9aaaa', dirty: false, packageManager: { name: 'pnpm', version: null }, buildMs: 1, packMs: 1, tarballSha256: 'a'.repeat(64), installedVersion: '1.1.0', observation: 'complete', loaded: true, loadCount: 3, publishedCopyLoaded: false })
+ * // => 'Ran on the checked-out @acme/widgets 1.2.0 built from 5c0e1f9 (packed by pnpm)'
  */
 export function describeStudyLibraryLine(
   library: LibraryRunFacts | undefined,

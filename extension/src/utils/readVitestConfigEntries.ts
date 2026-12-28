@@ -126,7 +126,7 @@ async function classifyEntry(
  * @returns The config files, the entries that refuse a Vitest started there, and the entries nothing can load, by name.
  * @throws The {@link unreadableFolderRefusal} of an entry whose `lstat` fails with anything but a missing entry.
  * @example
- * await readVitestConfigEntries('/repo', '/repo/packages/toolkit', testFile)
+ * await readVitestConfigEntries('/repo', '/repo/packages/widgets', testFile)
  * // => { configFiles: ['vitest.config.mts'], refusedEntries: [], skippedEntries: [] }
  */
 export async function readVitestConfigEntries(
@@ -321,7 +321,7 @@ export async function readVitestWorkspaceBasis(
  *
  * @param realPath - Canonical real path of the config file inside the repository root.
  * @returns `{ status: 'ok', identity }`, `{ status: 'too-large' }`, or `{ status: 'unreadable' }`.
- * @example await readExplicitConfigIdentity('/repo/packages/eve/vitest.unit.config.ts')
+ * @example await readExplicitConfigIdentity('/repo/packages/core/vitest.unit.config.ts')
  */
 async function readExplicitConfigIdentity(
   realPath: string,
@@ -360,7 +360,7 @@ async function readExplicitConfigIdentity(
  * @param allowRoot - Whether `root` itself is permitted (`true` for `packageRoot`, `false` for `config`).
  * @returns Lexically contained candidate path under `root`.
  * @throws An `INVALID_CONFIGURATION` {@link StudyError} when `declaredPath` is empty, absolute, or escapes `root`.
- * @example resolveContainedCandidatePath('/repo', 'packages/eve/vitest.unit.config.ts', 'config', false)
+ * @example resolveContainedCandidatePath('/repo', 'packages/core/vitest.unit.config.ts', 'config', false)
  */
 function resolveContainedCandidatePath(
   root: string,
@@ -390,7 +390,7 @@ function resolveContainedCandidatePath(
  * @param declaredPath - Declared repository-relative config file path.
  * @returns Frozen {@link ExplicitVitestConfig}.
  * @throws An `INVALID_CONFIGURATION` {@link StudyError} when the path is outside `root`, missing/dangling, a directory, or not a readable regular file.
- * @example await resolveExplicitVitestConfig('/repo', 'packages/eve/vitest.unit.config.ts')
+ * @example await resolveExplicitVitestConfig('/repo', 'packages/core/vitest.unit.config.ts')
  */
 export async function resolveExplicitVitestConfig(
   root: string,
@@ -446,7 +446,7 @@ export async function resolveExplicitVitestConfig(
  * @param declaredPackageRoot - Declared `packageRoot` (`"."` or relative path).
  * @returns Frozen {@link ExplicitVitestPackageRoot} with canonical path and directory identity.
  * @throws An `INVALID_CONFIGURATION` {@link StudyError} when the path is outside `root`, missing/dangling, or not a directory.
- * @example await resolveExplicitVitestPackageRoot('/repo', 'packages/eve') // => { declaredPath: 'packages/eve', realPath: '/repo/packages/eve', identity: '16777220:12345' }
+ * @example await resolveExplicitVitestPackageRoot('/repo', 'packages/core') // => { declaredPath: 'packages/core', realPath: '/repo/packages/core', identity: '16777220:12345' }
  */
 export async function resolveExplicitVitestPackageRoot(
   root: string,

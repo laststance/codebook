@@ -17,7 +17,6 @@ import {
   type PlannedLibrary,
 } from './libraryRoute'
 import type { LibraryRunView } from './nodeScriptRuntimeTypes'
-import type { LibraryDependencyRelation } from './utils/assertLibraryRouteSupported'
 import type { WebpackLibraryPreloadConfiguration } from './utils/webpackLibraryPreloadBody'
 import type {
   WebpackLibraryReportReader,
@@ -29,13 +28,11 @@ import { WebpackReportAttribution } from './webpackLibraryAttribution'
 const ANCHOR_MANIFEST_TEXT = `${JSON.stringify({ name: 'codebook-library-anchor', private: true })}\n`
 
 /**
- * What differs between the webpack bundlers' library routes: the dependency relation, the generated preload and how a missing redirect is asserted.
+ * What differs between the webpack bundlers' library routes: the generated preload and how a missing redirect is asserted.
  *
  * Why it exists: the react-scripts and Next routes share the whole shell ({@link WebpackLibraryRoute}); a flavor is the small record each passes to it.
  */
 export type WebpackLibraryFlavor = {
-  /** How the Example must depend on the library. */
-  dependencyRelation: LibraryDependencyRelation
   /** Names the bundler in the message of a preload that could not be written (`The <label> could not be written`). */
   preloadLabel: string
   /** Whether the server's scripts are observed too and the report must show every compiler wrapped (Next); see {@link WebpackReportAttribution.reportFaultCause}. */
@@ -80,7 +77,7 @@ export class WebpackLibraryRoute implements LibraryRunRoute {
   }
 
   /**
-   * @param input - The run's facts and seams; the dependency relation is the flavor's and the anchor writer is this route's own.
+   * @param input - The run's facts and seams; the anchor writer is this route's own.
    * @param flavor - What differs for this bundler.
    */
   constructor(
@@ -97,7 +94,6 @@ export class WebpackLibraryRoute implements LibraryRunRoute {
     this.core = new LibraryRoute(
       {
         ...input,
-        dependencyRelation: flavor.dependencyRelation,
         dependencies: {
           ...input.dependencies,
           writeAnchor: (prepared) => this.writePreload(prepared),
@@ -206,7 +202,7 @@ export class WebpackLibraryRoute implements LibraryRunRoute {
    * The packed library a stop in the checked-out library is sealed through (decision D3).
    * Called by {@link ConfiguredBrowserRun} when it seals a library stop and when it words a library build change at a pause.
    * @returns The package name, the real checked-out folder and the real packed folder; `undefined` before the library was prepared.
-   * @example route.packedLibrary() // => { packageName: 'redux', libraryRoot: '/repo', packedRoot: '/tmp/run/node_modules/redux' }
+   * @example route.packedLibrary() // => { packageName: '@acme/widgets', libraryRoot: '/repo', packedRoot: '/tmp/run/node_modules/@acme/widgets' }
    */
   packedLibrary():
     | { packageName: string; libraryRoot: string; packedRoot: string }

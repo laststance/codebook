@@ -263,7 +263,7 @@ type RustHeaderOptions = {
  * Called by {@link buildRustTestHistoryHeader} and {@link buildRustBinHistoryHeader}.
  * @param options - The declaration's options.
  * @param hideRoots - Hides the private roots of a text, frozen for the run.
- * @example recordedCargoOptions({ cargoFolder: 'vendor/aube', allFeatures: false }, (text) => text) // => { cargoFolder: 'vendor/aube' }
+ * @example recordedCargoOptions({ cargoFolder: 'vendor/clay', allFeatures: false }, (text) => text) // => { cargoFolder: 'vendor/clay' }
  */
 export function recordedCargoOptions(
   options: RustCargoOptions,

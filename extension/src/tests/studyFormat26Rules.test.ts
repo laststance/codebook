@@ -36,7 +36,7 @@ const NOTHING_OBSERVED: PageRequestsFact = {
 /** The page's POST after operation 4, still waiting for its answer while the server pause serves it. */
 const POST_REQUEST: PageRequest = {
   method: 'POST',
-  path: '/dashboard/invoices',
+  path: '/reception/bookings',
   type: 'fetch',
   sentAfterMs: 40,
   state: 'unanswered',
@@ -51,7 +51,7 @@ const POST_OBSERVED: PageRequestsFact = {
   settled: true,
   basis: 'observed',
   sentence:
-    "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (40 ms after the input, no answer yet).",
+    "Between operation 4's input and this pause, Codebook observed the page send 1 request to the application: POST /reception/bookings (40 ms after the input, no answer yet).",
 }
 
 /** The `apiServer` declaration of an `expo-web-dev` run, whose study takes format 19. */
@@ -88,13 +88,13 @@ function apiServerConfiguration(): Configuration {
   const base = serverStopConfiguration()
   if (base.version !== 3) throw new Error('expected a version 3 study')
   const moved: Record<string, string> = {
-    'src/theme.ts': 'apps/app/src/theme.ts',
+    'src/theme.ts': 'apps/mobile/src/theme.ts',
     'src/mode.ts': 'apps/api/src/mode.ts',
   }
   return operationsRepositoryConfigSchema.parse({
     ...base,
     adapter: 'expo-web-dev',
-    packageRoot: 'apps/app',
+    packageRoot: 'apps/mobile',
     apiServer: API_SERVER,
     source: { ...base.source, path: moved[base.source.path] },
     additionalStops: base.additionalStops!.map((stop) => ({
@@ -127,11 +127,11 @@ function observationWithEveryField(): Observation {
     apiRequest: {
       state: 'attributed',
       method: 'POST',
-      path: '/dashboard/invoices',
+      path: '/reception/bookings',
       operation: 4,
       basis: 'time-window',
       sentence:
-        "While the API paused here, the page's POST /dashboard/invoices, sent after operation 4, was the only request waiting for it.",
+        "While the API paused here, the page's POST /reception/bookings, sent after operation 4, was the only request waiting for it.",
     },
     pageRequests: POST_OBSERVED,
   }

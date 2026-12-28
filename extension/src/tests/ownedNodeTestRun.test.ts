@@ -13,13 +13,13 @@ import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
 import type * as OwnedNodeTestRunModule from '../ownedNodeTestRun'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import type { ListVitestTestFilesRequest } from '../utils/listVitestTestFiles'
 import {
-  VitestListingDeadlineError,
-  VitestListingFailedError,
-  type ListVitestTestFilesRequest,
-  type RetryVitestListingRelease,
-  type VitestListingReleaseFailure,
-} from '../utils/listVitestTestFiles'
+  RunnerListingDeadlineError,
+  RunnerListingFailedError,
+  type RetryRunnerListingRelease,
+  type RunnerListingReleaseFailure,
+} from '../utils/listWithTestRunner'
 import type { CauseRoots } from '../utils/sanitizeCause'
 import * as vitestOwnTimeout from '../utils/vitestOwnTimeout'
 
@@ -52,15 +52,13 @@ const LEARNER_BREAKPOINT_ID = 12
  * @param options.exitCode - The process result, which a repository plugin can reset even after a failed assertion.
  * @param options.firstPause - A pause that is not Codebook's (a learner breakpoint, for example) reached before the first declared stop; `file` is relative to the test repository.
  * @param options.neverReachStop - The test keeps running after the entry pause without reaching a declared stop.
- * @param options.budgetMs - Replaces the 45 s per-phase budget so deadline behavior can be observed quickly.
+ * @param options.budgetMs - Replaces the time of one debugger step and of the test's own running, so an end by time can be observed quickly.
  * @param options.acknowledgements - Uses the real breakpoint tracker instead of the stand-in: the adapter's registration reply for each owned breakpoint in the order they are armed, passed through the run's own tracker as the editor would send it.
  * @param options.listingNotReleased - The preparation asks the run for its Vitest listing, as the real one does, and the listing answers that its release failed with this report.
  * @param options.listingFailure - The preparation asks the run for its Vitest listing, and the listing fails with this error.
  * @param options.listingRelease - The retry the failed listing hands to the run, which runs it at its release; without it the retry succeeds at once.
  * @param options.endsWhileFirstStopIsRevealed - Right after the first stop was captured, its test process exits, the owned session ends and the output tab cannot be shown, so the preparation fails after its stop.
  * @param options.launchListingMs - The preparation asks the run for its Vitest listing, which takes this long and ends early only when its signal aborts, as the real one does.
- * @param options.listingPhaseMs - Replaces the shared budget of the launch's Vitest listings.
- * @param options.afterListingMs - How long the launch's preparation still works after its last listing (reading its result, releasing it, checking the plan).
  * @param options.typedWhileRunning - The learner types this text into the cited source right after Codebook's continue request with this number (1 is the continue of the entry pause, 2 the first continuation of a declared stop), while the test runs to its next stop.
  * @param options.openDocumentText - The text the editor holds for the cited source `theme.ts` from the start, whose file and article text is `export const nextTheme = "dark";\n`; without it the editor has no document open until a test types into the source (`typeIntoCitedSource`).
  * @param options.closeFailures - How many first releases of the owned test process fail, each with "process group still running (close <n>)"; the later ones succeed.
@@ -99,8 +97,6 @@ async function nodeRunHarness({
   listingRelease = async () => undefined,
   endsWhileFirstStopIsRevealed = false,
   launchListingMs,
-  listingPhaseMs,
-  afterListingMs,
   declaredColumn = 14,
   pausedColumn,
   verifiedByNews,
@@ -171,14 +167,12 @@ async function nodeRunHarness({
   bindingReportedLater?: { verified: boolean; line: number; column: number }
   /** The adapter never answers when it is asked where an owned breakpoint is bound. */
   bindingReadUnanswered?: boolean
-  listingNotReleased?: VitestListingReleaseFailure
+  listingNotReleased?: RunnerListingReleaseFailure
   /** The preparation asks the run for its Vitest listing, and the listing fails with this error, as Vitest's own failure or deadline does. */
   listingFailure?: Error
-  listingRelease?: RetryVitestListingRelease
+  listingRelease?: RetryRunnerListingRelease
   endsWhileFirstStopIsRevealed?: boolean
   launchListingMs?: number
-  listingPhaseMs?: number
-  afterListingMs?: number
   /** One-based column every stop is declared at on line 1; at column 1 the editor's breakpoint has no column of its own. */
   declaredColumn?: number
   /** The column the debugger reports for the paused frame when it is not the declared one: the debugger bound the declared line at another column. */
@@ -281,7 +275,7 @@ async function nodeRunHarness({
   // How often the run began to check and seal its test, the step that asks Vitest for its files: nothing of the test is listed, launched or attached before it.
   let launchPreparations = 0
   /** The failed releases the launch's own listing callback heard of, beside the run's journal. */
-  const releaseFailuresHeardByLaunch: VitestListingReleaseFailure[] = []
+  const releaseFailuresHeardByLaunch: RunnerListingReleaseFailure[] = []
   // The text the editor holds for the cited source, and the editor's open documents: the cited source's document once it has a text.
   let documentText = ''
   const textDocuments: Array<{
@@ -788,8 +782,8 @@ async function nodeRunHarness({
         ...constants,
         NODE_TEST_ATTACH_TIMEOUT_MS:
           budgetMs ?? constants.NODE_TEST_ATTACH_TIMEOUT_MS,
-        NODE_TEST_LISTING_PHASE_TIMEOUT_MS:
-          listingPhaseMs ?? constants.NODE_TEST_LISTING_PHASE_TIMEOUT_MS,
+        PROGRAM_RUNNING_TIMEOUT_MS:
+          budgetMs ?? constants.PROGRAM_RUNNING_TIMEOUT_MS,
       },
       './ownedRepositoryBreakpoint': trackerModule,
       './nodeTestOutputTerminal': { NodeTestOutputTerminal: OutputTerminal },
@@ -815,8 +809,6 @@ async function nodeRunHarness({
                 releaseFailuresHeardByLaunch.push(failure),
             })
           // The preparation goes on after its last listing ended, ignoring the listings' signal as the real one does.
-          if (afterListingMs !== undefined)
-            await new Promise((resolve) => setTimeout(resolve, afterListingMs))
           return launch
         },
       },
@@ -856,8 +848,8 @@ async function nodeRunHarness({
         listVitestTestFiles: async (request: {
           signal?: AbortSignal
           onReleaseFailed?: (
-            failure: VitestListingReleaseFailure,
-            retryRelease: RetryVitestListingRelease,
+            failure: RunnerListingReleaseFailure,
+            retryRelease: RetryRunnerListingRelease,
           ) => void
         }) => {
           // A slow listing: it ends early only when the signal it was given aborts.
@@ -1074,7 +1066,7 @@ async function nodeRunHarness({
     /** When the target child session started, in wall-clock milliseconds; absent before it did. */
     childStartedAt: (): number | undefined => childStartedAt,
     launchPreparations: (): number => launchPreparations,
-    releaseFailuresHeardByLaunch: (): VitestListingReleaseFailure[] =>
+    releaseFailuresHeardByLaunch: (): RunnerListingReleaseFailure[] =>
       releaseFailuresHeardByLaunch,
     closeRequests: (): number => closeRequests,
     /** How many times the run brought its test output tab back to the front. */
@@ -2456,11 +2448,11 @@ test('a Vitest listing whose process group could not be released is journaled by
 // Value: protects=a node-test run that Vitest itself ends before its first stop (the cited-test listing fails or times out, or the test exits before stop 1) ending with RUNTIME_FAILED and a recovery for a test run, not the browser-click wording; fails_when=the recovery still says to read the terminal reason and not retry the click, or omits fixing Vitest's error in the Vitest root and starting anew deliberately; why_new=Cycle 0067 F5 (native VS Code run with an unresolvable jsdom); seam=a stand-in listing that fails or times out and a fake process that exits after the entry pause; no_claim=a real Vitest or the service's sanitizing of the text (service tests)
 test('a node-test run that Vitest ends before its first stop reports a recovery for a test run, not the click wording', async () => {
   // Arrange
-  const listingExit = new VitestListingFailedError(
+  const listingExit = new RunnerListingFailedError(
     "Vitest could not list the cited test file (exit code 1): MISSING DEPENDENCY Cannot find dependency 'jsdom'",
   )
-  const listingDeadline = new VitestListingDeadlineError(
-    'Vitest did not list its test files within 15000 ms.',
+  const listingDeadline = new RunnerListingDeadlineError(
+    'Vitest did not list the cited test file within 300 seconds.',
   )
   const described = async (
     options: Parameters<typeof nodeRunHarness>[0],
@@ -2507,7 +2499,7 @@ test('a node-test run that Vitest ends before its first stop reports a recovery 
     code: 'RUNTIME_FAILED',
     message:
       'The node-test run ended before its first stop: Vitest did not list the cited test file in time.',
-    cause: 'Vitest did not list its test files within 15000 ms.',
+    cause: 'Vitest did not list the cited test file within 300 seconds.',
     recovery,
     docs: 'codebook://help/errors/RUNTIME_FAILED',
   })
@@ -2593,85 +2585,6 @@ test('a launch whose Vitest listings take longer than the attach budget still at
   }
 })
 
-// Value: protects=the launch's Vitest listings ending at their shared budget with a sentence naming them, so a run with several slow listings neither waits on each listing's own deadline in turn nor fails with a bare timeout; fails_when=the listings have no shared bound, or its end is reported without naming the listings; why_new=Cycle 0054 /ship Step 9 pass 2 red team (the listing phase had no overall bound once the attach budget started after it); seam=a stand-in listing that outlasts a shortened phase budget; no_claim=the real per-listing deadline (listVitestTestFiles tests)
-test("a launch whose Vitest listings outlast their shared budget fails naming the test's listings", async () => {
-  // Arrange
-  const harness = await nodeRunHarness({
-    launchListingMs: 500,
-    listingPhaseMs: 200,
-  })
-  try {
-    // Act
-    const failure = await harness.run.prepare().then(
-      () => 'prepared',
-      (error: unknown) => String(error),
-    )
-
-    // Assert
-    assert.equal(
-      failure,
-      "Error: Timed out waiting for the test's Vitest listings",
-    )
-  } finally {
-    await harness.run.stop().catch(() => undefined)
-    await harness.cleanup()
-  }
-})
-
-// Value: protects=the shared listing budget ending the start when it passed while the last listing's result was read or released, before the attach begins; fails_when=the expired budget is dropped once the listings returned, so an over-budget preparation launches the test; why_new=Cycle 0054 /ship Step 11 (Codex adversarial and structured review); seam=a preparation that works on after its last listing; no_claim=the real result read and release
-test('a launch whose listing budget passes after its last listing ended stops before the attach', async () => {
-  // Arrange
-  const harness = await nodeRunHarness({
-    launchListingMs: 50,
-    afterListingMs: 300,
-    listingPhaseMs: 200,
-  })
-  try {
-    // Act
-    const failure = await harness.run.prepare().then(
-      () => 'prepared',
-      (error: unknown) => String(error),
-    )
-
-    // Assert
-    assert.equal(
-      failure,
-      "Error: Timed out waiting for the test's Vitest listings",
-    )
-    assert.equal(harness.debugStartOptions.length, 0)
-  } finally {
-    await harness.run.stop().catch(() => undefined)
-    await harness.cleanup()
-  }
-})
-
-// protects=the private Vitest report folder that the launch's preparation created is removed by the run's release also when the listing budget passes after the last listing ended, so a start that ends before the attach leaves no report folder behind; fails_when=the run reads the expired budget before the sealed launch is its own, so its release knows no report folder to remove; no_claim=the real folder's creation (prepareNodeTestLaunch tests)
-test('a launch whose listing budget passes after its last listing ended removes its private Vitest report folder', async () => {
-  // Arrange
-  const harness = await nodeRunHarness({
-    launchListingMs: 50,
-    afterListingMs: 300,
-    listingPhaseMs: 200,
-  })
-  try {
-    // Act
-    const failure = await harness.run.prepare().then(
-      () => 'prepared',
-      (error: unknown) => String(error),
-    )
-
-    // Assert
-    assert.equal(
-      failure,
-      "Error: Timed out waiting for the test's Vitest listings",
-    )
-    await assert.rejects(stat(harness.reportDirectory), { code: 'ENOENT' })
-  } finally {
-    await harness.run.stop().catch(() => undefined)
-    await harness.cleanup()
-  }
-})
-
 // Value: protects=a continuation whose next stop was reached keeping the capture's own error when the session ends while that stop's values are read; fails_when=the capture failure is reworded as the test exiting before the stop it reached; why_new=Cycle 0054 /ship Step 11 (Codex adversarial and structured review: frame-checked exact, then reported as not reached); seam=the inspection stand-in ends the session during the second stop's capture; no_claim=which capture request fails in a real session
 test('a continuation whose next stop was reached keeps the capture error when the session ends while it is captured', async () => {
   // Arrange
@@ -2729,7 +2642,7 @@ test('a preparation that fails after its first stop was captured keeps its own e
 // Value: protects=a failed listing release reaching the launch's own listing callback beside the run's journal, so the root claim asked again at launch refuses a clean failure whose process group may still run instead of reading it as listing-failed; fails_when=the run's listing keeps the failure to itself; why_new=Cycle 0054 task 2 (CR-OD1); seam=the launch stand-in asks for the listing with its own callback; no_claim=the launch's refusal itself (nodeTestVitestRootLaunch tests)
 test('a Vitest listing whose release failed is told to the launch that asked for it as well as journaled by the run', async () => {
   // Arrange
-  const failure: VitestListingReleaseFailure = {
+  const failure: RunnerListingReleaseFailure = {
     processGroup: 4141,
     directory: '/tmp/codebook-vitest-list-left',
     reason: 'Error: kill EPERM',
@@ -3143,7 +3056,7 @@ test('a declared stop that a freely running test never reaches still fails at th
     // Assert
     await assert.rejects(
       preparing,
-      /Timed out waiting for checked Node source stop/,
+      /^Error: The test ran for 0\.3 seconds, its pauses left out, without reaching theme\.ts:1\.$/,
     )
     assert.ok(
       performance.now() - startedAt < 5_000,

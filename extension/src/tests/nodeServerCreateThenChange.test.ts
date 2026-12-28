@@ -294,7 +294,7 @@ test(
     )
     assert.deepEqual(
       [explained.learningCoverage, explained.captureMissing],
-      ['complete', []],
+      ['saved', []],
     )
     assert.equal(history.status, 'complete')
     assert.equal(history.header.formatVersion, 10)

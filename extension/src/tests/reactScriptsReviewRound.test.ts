@@ -188,8 +188,8 @@ test('an unreadable react-scripts version is refused without a phrase as install
   assert.equal((refusal as StudyError).details?.installedVersion, undefined)
 })
 
-// Value: protects=B3: once Next and Vite are full the scan stops reading manifests even though no react-scripts app exists, and the cut-short react-scripts list says limit; fails_when=a later Next app is still visited, or the react-scripts list claims to be complete; no_claim=timing
-test('a full Next and Vite list ends the scan although no react-scripts app was found', async (context) => {
+// Value: protects=a full list of one kind costs no further visit of that kind and never hides a later app of another kind; fails_when=a Next app past the limit is still judged, or full Next and Vite lists end the search before the react-scripts app is read; no_claim=timing
+test('full Next and Vite lists do not hide a react-scripts app that comes later', async (context) => {
   // Arrange
   const root = await makeRepository(context)
   const next = JSON.stringify({ name: 'n', dependencies: { next: '16.4.3' } })
@@ -203,6 +203,11 @@ test('a full Next and Vite list ends the scan although no react-scripts app was 
   await put(root, 'apps/c/package.json', next)
   await put(root, 'apps/d/package.json', vite)
   await put(root, 'apps/e/package.json', next)
+  await put(
+    root,
+    'apps/f/package.json',
+    JSON.stringify({ name: 'r', dependencies: { 'react-scripts': '5.0.1' } }),
+  )
   await executeFile('git', ['add', '--', 'apps'], { cwd: root })
   const visitedNext: string[] = []
   // Act
@@ -220,7 +225,8 @@ test('a full Next and Vite list ends the scan although no react-scripts app was 
   )
   // Assert
   assert.deepEqual(visitedNext, ['apps/a', 'apps/c'])
-  assert.deepEqual(scan.reactScripts, { items: [], truncation: 'limit' })
+  assert.deepEqual(scan.next, { items: ['apps/a'], truncation: 'limit' })
+  assert.deepEqual(scan.reactScripts, { items: ['apps/f'] })
 })
 
 // Value: protects=B6: a root package.json that cannot be read as a file yields a not-ready react-scripts report instead of a rejection of codebook_status; fails_when=readRepositoryAdapterReadiness rejects; no_claim=the wording of the gap

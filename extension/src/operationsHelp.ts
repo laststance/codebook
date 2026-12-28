@@ -23,6 +23,7 @@ import {
   TYPING_PACE_MAX_MS,
   TYPING_PACE_MIN_MS,
   UNMET_DECLARATION_MINIMUM_API,
+  EXPLAIN_A_STOP,
 } from './constants'
 import { ERROR_RECOVERY, type ErrorCode } from './errors'
 import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
@@ -243,12 +244,12 @@ export function operationsHelp() {
       callOrder: [
         'codebook_status: confirm 3 is in profiles[].configurationVersions and the adapter you configure is ready under profiles[].prerequisites.adapters; copy instanceId.',
         'codebook_sources, then codebook_source: read the file each stop is in; copy its path, full SHA-256 and the line and column from numberedText.',
-        'codebook_publish_book: publish a source-only article whose node cites that file; copy bookId, revision and nodeId.',
+        'codebook_publish_book: publish an article whose node cites that file (one short sentence of text is enough); copy bookId, revision and nodeId.',
         'codebook_start: profile repository-browser, the configuration above with the copied values and a stable key; the answer is a receipt with a run id, not success.',
         'Poll the run resource it names while it reads preparing, until it reads ready, paused (read inspectionUri and sourceUri, then codebook_continue) or a failed state with an error code; read nextActions: it offers repository-operation while an operation is left.',
         `codebook_action ${REPOSITORY_OPERATION_ACTION}: one call per operation, each with a new key; the run takes the next declared operation in order, so a call names no index.`,
         'Read the run resource after every call; its operations[i] tell what the run did.',
-        'At each pause read inspectionUri and sourceUri, explain the values in the chat, then codebook_continue with the continueArguments of the current run resource. Send the next operation only when the run reads ready again. A stop declared with hold: "record" (API 1.43) is never paused, so do not wait for it and do not call codebook_continue for it; after the operation\'s result read recordedStops and the recorded observations, then explain them.',
+        `At each pause read inspectionUri and sourceUri and ${EXPLAIN_A_STOP}. Then codebook_continue with the continueArguments of the current run resource. Send the next operation only when the run reads ready again. A stop declared with hold: "record" (API 1.43) is never paused, so do not wait for it and do not call codebook_continue for it; after the operation's result read recordedStops and the recorded observations, then explain them.`,
       ],
       receipt: {
         shape: '{ operationId, key, runUri, operationIndex, accepted: true }',
@@ -289,14 +290,14 @@ export function operationsHelp() {
       },
       drawnControls: {
         minimumApi: UNMET_DECLARATION_MINIMUM_API,
-        rule: 'Many design systems lay the real check box, switch or select over or under their own drawing with opacity 0. Name the real control (input.toggle): Codebook operates it, and a visible condition on it holds, when it has a box, is enabled, is not hidden by display or visibility, and a click at its middle meets it or its own label. conditionNotes says that the control itself is transparent. A transparent message is not visible, and no secret goes to a transparent field.',
+        rule: 'A page can lay the real check box, switch or select with opacity 0 over or under its own drawing. Name the real control, the input or select element itself: Codebook operates it, and a visible condition on it holds, when it has a box, is enabled, is not hidden by display or visibility, and a click at its middle meets it or its own label. conditionNotes says that the control itself is transparent. A transparent message is not visible, and no secret goes to a transparent field.',
       },
       recordedStops: {
         minimumApi: '1.43',
         field:
           'hold: "explain" (the default, and what a stop without the field does) or hold: "record", optional on the top-level stop and on each additionalStops entry of a version 3 configuration. A stop with afterOperation 0 refuses "record" with the field\'s path, and a version 1 or 2 configuration refuses hold as an unknown field.',
         whenToRecord:
-          "Declare record for a stop inside a request that the app bounds with its own deadline or timeout, which you find by reading that request's code (a client wrapper, server middleware or a transaction helper): the target's own clocks keep running while a held stop waits, so a long explanation ends the request before the next stop or the result. Never declare record merely to avoid explaining; a stop in code without a deadline stays held.",
+          "Declare record for a stop inside a request that the app bounds with its own deadline or timeout, which you find by reading the code around the request on both sides: the target's own clocks keep running while a held stop waits, so a long explanation ends the request before the next stop or the result. Never declare record merely to avoid explaining; a stop in code without a deadline stays held.",
         whatHappens:
           "Codebook captures a recorded stop's observation (values, scopes, call stack and image) as for a held stop, then continues at once without the chat. The run never shows it paused; the run resource lists the zero-based declared stop indexes recorded in recordedStops, in order (the top-level stop is 0, additionalStops[i] is i + 1). Held and recorded stops may be mixed.",
         explaining:
@@ -311,7 +312,7 @@ export function operationsHelp() {
       anchor: 'codebook://help/repository-browser#declare-operations',
       kinds: [
         'text: { kind: "text", title, selector, text } puts the whole text into a text-like input, a textarea or a number input at once: one insertion with one input event and no key events. Add typing to type it key by key (see typing). Or { kind: "text", title, selector, secret: "ask-learner" } for a secret, with no text. Exactly one of text and secret.',
-        'choose: { kind: "choose", title, selector, value } selects the enabled option with that value in a native single <select>. A custom select (shadcn, Base UI and the like) is no native select: drive it with click operations, one to open it and one for its option.',
+        'choose: { kind: "choose", title, selector, value } selects the enabled option with that value in a native single <select>. A list that is no select element (a button that opens one) is driven with click operations: one opens it, one takes the option.',
         'click: { kind: "click", title, selector } presses the one visible enabled target at its centre.',
       ],
       limits: `Up to ${REPOSITORY_OPERATION_LIMIT} operations; titles are distinct; a text or choose selector must match one visible enabled control, otherwise the operation is refused with INPUT_NOT_ACCEPTED and nothing is sent (goesOnWithout.refusedOperation says how to send it corrected). An optional after on an operation is checked before the next operation is offered. A text operation needs none for the text itself: Codebook reads it back (valueCheck).`,
@@ -341,7 +342,7 @@ export function operationsHelp() {
         "Each stop (the first and every additionalStops entry) declares afterOperation, from 1 to the number of operations, never lower than the stop before it; under next-dev-webpack, afterOperation 0 on a browser stop pauses client code that runs while the entry page loads (declare it after every server stop of the entry load). Stops of different operations are armed one operation at a time, so a stop's line cannot pause the run before its turn.",
       navigation: [
         "Client-side navigation within the app's origin between operations is followed.",
-        'A full document load before the last operation fails a Next run with NAVIGATION_BEFORE_LAST_OPERATION: the next operation would act on another page. A load after the last operation is the result (a redirect, for example) and is accepted. Split a flow that navigates in the middle into two runs, the first ending with the operation that navigates. The vite-dev adapter keeps its own reload handling.',
+        'A full document load before the last operation ends the run (NAVIGATION_BEFORE_LAST_OPERATION; VITE_PAGE_RELOADED in a vite-dev run): the next operation would act on another page. A load after the last operation is its result (a redirect, a sent form, the same page opened again) and is accepted: a page stop declared for that operation pauses in the new document too, so end the run with it to show what a page does when it is opened again. Split a flow that navigates in the middle into two runs, the first ending with the operation that navigates.',
       ],
       settleWait: `Before each operation Codebook waits for the page to be complete with no main-frame navigation for ${OPERATION_SETTLE_QUIET_MS} ms. It watches navigation events and document.readyState only; network traffic and long-lived connections do not delay it. The wait is bounded at ${SETTLE_BOUND_SECONDS} s with no override: past it the run fails with NAVIGATION_NOT_SETTLED and sends nothing more. A route that compiles slowly on first use (a Next development server compiles on demand) is the usual cause: warm it in the run-level before conditions, or split the flow into two runs.`,
       cannotDrive:
@@ -354,7 +355,7 @@ export function operationsHelp() {
         values:
           "The run resource reads confirmation: awaiting-learner until the learner answers (the first repository-operation shows the dialog); confirmed after Run <N> operations; declined after Cancel, a closed dialog or no answer in time; not-needed for a run without the saved session, or with the learner's setting off (then confirmationSetting reads off).",
         declined:
-          "After a decline the call answers OPERATIONS_NOT_CONFIRMED with isError true. Nothing was sent, the run stays ready and the key stays unused. Every later repository-operation answers OPERATIONS_NOT_CONFIRMED at once, with no dialog, until the learner chooses Review again in the editor's Operations not confirmed notification or the saved-session status item. Relay it and never ask the learner to confirm in the chat. Read the run resource at most every 10 s for at most 5 minutes, and send the next operation (same or new key) only when confirmation reads confirmed.",
+          "After a decline the call answers OPERATIONS_NOT_CONFIRMED with isError true. Nothing was sent, the run stays ready and the key stays unused. Every later repository-operation answers OPERATIONS_NOT_CONFIRMED at once, with no dialog, until the learner chooses Review again in the editor's Operations not confirmed notification or the saved-session status item. Tell the learner so, and never ask the learner to confirm in the chat. Read the run resource at most every 10 s for at most 5 minutes, and send the next operation (same or new key) only when confirmation reads confirmed.",
         whileAsking:
           'Another key while the dialog is open answers BUSY with reason awaiting-confirmation; the same key joins the dialog. Codebook cannot close a dialog it stopped waiting for (no answer in time, or codebook_stop); an answer to that dialog is ignored and sends nothing. If your call ends before the learner answers (a client timeout), recover by reading the run resource or by sending the same key again, never a new one.',
         fresh:

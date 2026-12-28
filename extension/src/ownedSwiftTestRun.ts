@@ -5,12 +5,16 @@ import { join } from 'node:path'
 import {
   NODE_SERVER_STOP_DEADLINE_MS,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
-  SWIFT_TEST_RUN_TIMEOUT_MS,
+  PROGRAM_RUNNING_TIMEOUT_MS,
 } from './constants'
 import type { OutputChannel } from './domainTypes'
 import { StudyError } from './errors'
 import { OwnedLldbRunBase, type SharedLldbRunInput } from './ownedLldbRunBase'
-import type { SwiftTestConfiguration } from './swiftTestConfigSchemas'
+import type {
+  SwiftCommandConfiguration,
+  SwiftPackageConfiguration,
+  SwiftTestConfiguration,
+} from './swiftTestConfigSchemas'
 import type {
   SwiftTestHistorySink,
   SwiftTestResult,
@@ -24,6 +28,7 @@ import type {
 import { awaitRunConfirmation } from './utils/awaitRunConfirmation'
 import type { BuildClock, BuildSpawner } from './utils/buildProcessTypes'
 import { buildSwiftEnvironment } from './utils/buildSwiftEnvironment'
+import { buildSwiftPackageTest } from './utils/buildSwiftPackageTest'
 import {
   assertSourcesCompiled,
   buildSwiftTestProgram,
@@ -31,9 +36,12 @@ import {
 import { checkProbedSwiftToolchain } from './utils/checkProbedSwiftToolchain'
 import { compileSwiftCommandRecorder } from './utils/compileSwiftCommandRecorder'
 import { createBuildSpawner } from './utils/createBuildSpawner'
+import { createSwiftPackageTestReader } from './utils/createSwiftPackageTestReader'
 import { createSwiftTestLineFinder } from './utils/createSwiftTestLineFinder'
 import { isLldbErrorValue } from './utils/isLldbErrorValue'
 import { OwnedProcessTrees } from './utils/ownedProcessTrees'
+import type { CheckedRustStop } from './utils/planRustTestExecution'
+import { planSwiftPackageTest } from './utils/planSwiftPackageTest'
 import {
   planSwiftTestExecution,
   type SwiftTestPlan,
@@ -48,6 +56,8 @@ import { resolveDeclaredSwiftCommand } from './utils/resolveDeclaredSwiftCommand
 import type { ResolveSwiftToolchainDependencies } from './utils/resolveSwiftToolchain'
 import { swiftBuildError } from './utils/swiftBuildError'
 import { SwiftHitCounter } from './utils/swiftHitCounter'
+import { swiftTestIdentityOf } from './utils/swiftTestIdentityOf'
+import type { RustLldbLaunchInput } from './vscodeRustLldbDebugger'
 
 /** What {@link OwnedSwiftTestRun} runs with; everything but the declaration has a stand-in in tests. */
 export type OwnedSwiftTestRunDependencies = Omit<
@@ -71,10 +81,35 @@ const QUIET_SYSTEM_LOG = { IDE_DISABLED_OS_ACTIVITY_DT_MODE: '1' }
 const PRIVATE_FOLDER_LEFT =
   'Codebook could not remove its private build folder in the temporary directory.'
 
+/** What a checked declaration still needs before its test can start. */
+type PlannedSwiftTest = {
+  workspace: string
+  stops: CheckedRustStop[]
+  /** Builds the test; called once the learner confirmed. */
+  build(): Promise<BuiltSwiftTest>
+}
+
+/** A built test: the program, how it is started, and what tells its stops from another test's. */
+type BuiltSwiftTest = Pick<
+  RustLldbLaunchInput,
+  | 'cwd'
+  | 'environment'
+  | 'executable'
+  | 'executableIdentity'
+  | 'args'
+  | 'testBundle'
+  | 'testEntry'
+> & {
+  executableIdentity: NonNullable<RustLldbLaunchInput['executableIdentity']>
+  sourceFileCount?: number
+}
+
 /**
- * One live `swift-test` run: the tools and the declaration are checked, the learner confirms, the project's command is read with a recorder in place of `swiftc`, the program is compiled once for the debugger and runs under `codebook-lldb` with the declared stops kept to the declared test.
+ * One live `swift-test` run: the tools and the declaration are checked, the learner confirms, the test is built, and it runs under `codebook-lldb` with the declared stops.
+ * - A package's test is built by SwiftPM and run by the runner that `swift test` starts, alone.
+ * - A test of a program that holds its own tests is built after the project's command, read with a recorder in place of `swiftc`: such a command builds without debug information, and its program runs every test, so the declared stops are kept to the declared one.
  *
- * Why it exists: Swift programs that hold their own tests are built by scripts of the project, without debug information and with no way to choose one test.
+ * Why it exists: `swift test` and a project's script both start their program themselves, where no debugger can follow it.
  * Created by `StudyEnvironment.createSwiftTestRun` and owned by `StudyService`.
  *
  * @example
@@ -89,7 +124,13 @@ export class OwnedSwiftTestRun
   implements SwiftTestRuntime
 {
   private readonly trees: OwnedProcessTrees
-  private readonly testLines: ReturnType<typeof createSwiftTestLineFinder>
+  /** Reads what the program prints about the declared test. */
+  private readonly testLines: {
+    read(line: string): void
+    lines(): string[]
+    /** Whether a package's runner said that the test began. */
+    hasStarted?(): boolean
+  }
   private privateFolder?: string
   private history?: SwiftTestHistorySink
   private testFunction?: string
@@ -99,10 +140,14 @@ export class OwnedSwiftTestRun
   constructor(private readonly deps: OwnedSwiftTestRunDependencies) {
     super(
       deps,
-      { runProfile: 'swift-test', runTimeoutMs: SWIFT_TEST_RUN_TIMEOUT_MS },
+      { runProfile: 'swift-test', runTimeoutMs: PROGRAM_RUNNING_TIMEOUT_MS },
       'preparing',
     )
-    this.testLines = createSwiftTestLineFinder(deps.configuration.testName)
+    const { adapter, testName } = deps.configuration
+    this.testLines =
+      adapter === 'swift-package'
+        ? createSwiftPackageTestReader(testName)
+        : createSwiftTestLineFinder(testName)
     this.trees = new OwnedProcessTrees(deps.spawner ?? createBuildSpawner, () =>
       this.runAbort.signal.throwIfAborted(),
     )
@@ -136,13 +181,9 @@ export class OwnedSwiftTestRun
   }
 
   view(): SwiftTestView {
-    const { command, testFile, testName, testLine } = this.deps.configuration
     return {
       ...this.commonViewFields(),
-      command,
-      testFile,
-      testName,
-      testLine,
+      ...swiftTestIdentityOf(this.deps.configuration),
       ...(this.testFunction ? { testFunction: this.testFunction } : {}),
       ...this.unattributedHits.fields(),
       ...(this.result ? { result: this.result } : {}),
@@ -157,18 +198,82 @@ export class OwnedSwiftTestRun
       spawner: this.trees.spawner,
       toolchainDeps: this.deps.toolchainDeps,
     })
-    const plan = await planSwiftTestExecution(
-      this.deps.workspace,
-      this.deps.configuration,
-      signal,
-    )
+    const { configuration } = this.deps
+    const planned =
+      configuration.adapter === 'swift-package'
+        ? await this.planPackageTest(tools, configuration)
+        : await this.planCommandTest(tools, configuration)
     await this.confirm()
     this.history = await this.deps.onConfirmed?.()
     signal.throwIfAborted()
     this.transition('building')
     await this.openOutputTerminal('Test')
     signal.throwIfAborted()
-    await this.buildAndLaunch(tools, plan, versions)
+    const built = await planned.build()
+    signal.throwIfAborted()
+    await this.launch(tools, planned, built, versions)
+  }
+
+  /** SwiftPM, the project's command, the compiler and the debugger use one developer directory, whatever the editor's environment names. */
+  private buildEnvironment(tools: SwiftTools): Record<string, string> {
+    return {
+      ...this.adapterEnvironment(),
+      DEVELOPER_DIR: tools.developerDirectory,
+    }
+  }
+
+  /** A package's test: SwiftPM builds the package, and its runner runs the declared test alone, so every stop is this test's. */
+  private async planPackageTest(
+    tools: SwiftTools,
+    configuration: SwiftPackageConfiguration,
+  ): Promise<PlannedSwiftTest> {
+    const { signal } = this.runAbort
+    const plan = await planSwiftPackageTest(
+      this.deps.workspace,
+      configuration,
+      tools.developerDirectory,
+      signal,
+    )
+    return {
+      workspace: plan.workspace,
+      stops: plan.stops,
+      build: async () => {
+        const environment = this.buildEnvironment(tools)
+        const built = await buildSwiftPackageTest(
+          {
+            plan,
+            tools,
+            environment,
+            signal,
+            onLine: (line) =>
+              this.terminalSlot.writeText(`${this.privateRootHider(line)}\n`),
+          },
+          { spawner: this.trees.spawner, clock: this.deps.buildClock },
+        )
+        return {
+          ...built,
+          cwd: plan.packageFolder,
+          environment: { ...environment, ...built.environment },
+        }
+      },
+    }
+  }
+
+  /** A test of a program that holds its own tests: the project's command is recorded, and its program is compiled again for the debugger. */
+  private async planCommandTest(
+    tools: SwiftTools,
+    configuration: SwiftCommandConfiguration,
+  ): Promise<PlannedSwiftTest> {
+    const plan = await planSwiftTestExecution(
+      this.deps.workspace,
+      configuration,
+      this.runAbort.signal,
+    )
+    return {
+      workspace: plan.workspace,
+      stops: plan.stops,
+      build: () => this.buildCommandTest(tools, plan),
+    }
   }
 
   /** Asks the learner once; nothing of the project has run before the answer. */
@@ -176,11 +281,10 @@ export class OwnedSwiftTestRun
     const { signal } = this.runAbort
     signal.throwIfAborted()
     this.transition('confirming')
-    const { command, testName, testFile } = this.deps.configuration
     const outcome = await awaitRunConfirmation(
       (closed) =>
         this.deps.confirmRun(
-          { runId: this.id, command, testName, testFile },
+          { runId: this.id, ...swiftTestIdentityOf(this.deps.configuration) },
           closed,
         ),
       signal,
@@ -211,11 +315,7 @@ export class OwnedSwiftTestRun
     const { signal } = this.runAbort
     const { spawner } = this.trees
     const processes = { spawner, clock: this.deps.buildClock }
-    // The command, the compiler and the debugger use one developer directory, whatever the editor's environment names.
-    const environment = {
-      ...this.adapterEnvironment(),
-      DEVELOPER_DIR: tools.developerDirectory,
-    }
+    const environment = this.buildEnvironment(tools)
     const compiled = await compileSwiftCommandRecorder(
       { folder, workspace: plan.workspace, environment, signal },
       processes,
@@ -244,49 +344,62 @@ export class OwnedSwiftTestRun
     )
   }
 
-  private async buildAndLaunch(
+  private async buildCommandTest(
     tools: SwiftTools,
     plan: SwiftTestPlan,
-    versions: SwiftTestTargetFacts['toolchain'],
-  ): Promise<void> {
-    const { signal } = this.runAbort
+  ): Promise<BuiltSwiftTest> {
     const folder = await realpath(
       await mkdtemp(join(tmpdir(), 'codebook-swift-')),
     )
     this.privateFolder = folder
-    const recorded = await this.record(tools, plan, folder)
+    const { compile, compileEnvironment, launch } = await this.record(
+      tools,
+      plan,
+      folder,
+    )
     const built = await buildSwiftTestProgram(
       {
         plan,
-        compile: recorded.compile,
-        environment: recorded.compileEnvironment,
+        compile,
+        environment: compileEnvironment,
         folder,
-        signal,
+        signal: this.runAbort.signal,
       },
       { spawner: this.trees.spawner, clock: this.deps.buildClock },
     )
-    signal.throwIfAborted()
+    return {
+      ...built,
+      ...launch,
+      testEntry: { ...plan.test, citedPath: plan.test.declaredPath },
+      sourceFileCount: compile.sources.length,
+    }
+  }
+
+  private async launch(
+    tools: SwiftTools,
+    planned: PlannedSwiftTest,
+    { sourceFileCount, testBundle, testEntry, ...program }: BuiltSwiftTest,
+    versions: SwiftTestTargetFacts['toolchain'],
+  ): Promise<void> {
     this.launchedAtMs = this.deps.runClock.now()
     this.tellHistory((history) =>
       history.target(this.elapsedSinceLaunchMs(), {
         toolchain: versions,
-        sourceFileCount: recorded.compile.sources.length,
+        ...(sourceFileCount === undefined ? {} : { sourceFileCount }),
       }),
     )
     this.runningLimit.start()
     await this.deps.debugger.launch(
       this.buildLaunchInput({
-        workspace: plan.workspace,
-        cwd: recorded.launch.cwd,
-        environment: { ...recorded.launch.environment, ...QUIET_SYSTEM_LOG },
+        ...program,
+        workspace: planned.workspace,
+        environment: { ...program.environment, ...QUIET_SYSTEM_LOG },
         lldbDapExecutable: tools.lldbDap,
-        executable: built.executable,
-        executableIdentity: built.executableIdentity,
-        args: recorded.launch.args,
-        stops: plan.stops,
+        stops: planned.stops,
         initCommands: [],
         language: {
-          testEntry: { ...plan.test, citedPath: plan.test.declaredPath },
+          testBundle,
+          testEntry,
           onTestEntered: (functionName) => {
             this.testFunction = this.hideRoots(functionName)
             this.listeners.notify()
@@ -301,7 +414,7 @@ export class OwnedSwiftTestRun
           opensLocalsForReplay: true,
         },
       }),
-      signal,
+      this.runAbort.signal,
     )
     if (this.state === 'building') this.transition('running')
   }
@@ -354,8 +467,13 @@ export class OwnedSwiftTestRun
 
   protected handleEnded(exitCode: number | null): void {
     if (!this.beginNaturalEnd()) return
+    // A package's runner runs the declared test alone, so a stop that paused was that test's.
+    const isReached =
+      this.deps.configuration.adapter === 'swift-package'
+        ? this.testLines.hasStarted?.() === true || this.stopsReached.length > 0
+        : this.testFunction !== undefined
     const result: SwiftTestResult = {
-      testReached: this.testFunction !== undefined,
+      testReached: isReached,
       ...(this.testFunction ? { testFunction: this.testFunction } : {}),
       exitCode,
       testLines: this.testLines.lines(),

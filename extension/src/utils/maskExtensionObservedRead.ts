@@ -8,9 +8,10 @@ import { isSecretName } from './isSecretName'
 import { maskFactString } from './maskFactString'
 import { redactSecretText } from './redactSecretText'
 import { hidePrivateRoots, type CauseRoots } from './sanitizeCause'
+import { isNoValue } from './saysNoValue'
 
 /**
- * Masks one JSON value for the report: a member under a secret-like key is replaced whole, and every string loses credential shapes (a Cookie-shaped or Authorization-shaped string whole, the secret values of a URL query, {@link maskFactString}) and private roots.
+ * Masks one JSON value for the report: a member under a secret-like key is replaced whole unless it holds nothing ({@link isNoValue}), and every string loses credential shapes (a Cookie-shaped or Authorization-shaped string whole, the secret values of a URL query, {@link maskFactString}) and private roots.
  * @param value - Any JSON value read from the extension.
  * @param roots - The private roots a text must not show.
  * @returns The value with the same shape.
@@ -24,7 +25,9 @@ function maskNode(value: unknown, roots: CauseRoots): unknown {
     return Object.fromEntries(
       Object.entries(value).map(([key, member]) => [
         key,
-        isSecretName(key) ? REDACTION_MASK : maskNode(member, roots),
+        isSecretName(key) && !isNoValue(member)
+          ? REDACTION_MASK
+          : maskNode(member, roots),
       ]),
     )
   return value
@@ -35,7 +38,7 @@ function maskNode(value: unknown, roots: CauseRoots): unknown {
  * Called by the run for the baseline and the after read, after `changed` was decided on the unmasked values.
  * @param read - The raw read.
  * @param roots - The private roots a text must not show.
- * @param isSecretValue - The read is the value of an observed storage key with a secret-like name (`password`, `token`, ...): the whole value is replaced, as a member under such a key is.
+ * @param isSecretValue - The read is the value of an observed storage key with a secret-like name (`password`, `token`, ...): the whole value is replaced, as a member under such a key is, unless it holds nothing.
  * @returns A value (a cut one reads as its JSON or text prefix), `missing`, or `unavailable` with its masked cause.
  * @example
  * maskExtensionObservedRead({ value: { token: 'abc', n: 1 } }, {}) // => { value: { token: '[masked]', n: 1 } }
@@ -53,7 +56,7 @@ export function maskExtensionObservedRead(
       cause: hidePrivateRoots(redactSecretText(read.cause), roots),
     }
   // The observed key itself names a secret: its value is never shown, whatever its shape.
-  if (isSecretValue) return { value: REDACTION_MASK }
+  if (isSecretValue && !isNoValue(read.value)) return { value: REDACTION_MASK }
   const masked = maskNode(read.value, roots)
   const text = typeof masked === 'string' ? masked : JSON.stringify(masked)
   // A value that fits keeps its own shape; a longer one reads as its first characters.

@@ -153,7 +153,7 @@ test('a page pause in the page’s own script that no stop owns ends the run and
   await waitUntil(() => harness.run.view().operation?.inputDispatched, 'input')
   // Act
   harness.pauseBrowserInOwnScript(
-    'webpack-internal:///(app-pages-browser)/./app/ui/search.tsx',
+    'webpack-internal:///(app-pages-browser)/./app/view/search.tsx',
     { lineNumber: 4, columnNumber: 2 },
   )
   await waitUntil(() => harness.run.view().status === 'failed', 'run ended')
@@ -166,7 +166,7 @@ test('a page pause in the page’s own script that no stop owns ends the run and
     {
       sessionId: 'browser-session',
       ownsSession: true,
-      url: 'webpack-internal:///(app-pages-browser)/./app/ui/search.tsx',
+      url: 'webpack-internal:///(app-pages-browser)/./app/view/search.tsx',
       line: 5,
       column: 3,
       hitBreakpoints: ['page-own'],
@@ -287,7 +287,7 @@ test('a page pause that ends the run out of turn before the operation’s input 
   await harness.run.prepare()
   // Act
   harness.pauseBrowserInOwnScript(
-    'webpack-internal:///(app-pages-browser)/./app/ui/invoices/pagination.tsx',
+    'webpack-internal:///(app-pages-browser)/./app/view/bookings/pagination.tsx',
     { lineNumber: 9, columnNumber: 4 },
   )
   await waitUntil(() => harness.run.view().status === 'failed', 'run ended')
@@ -300,7 +300,7 @@ test('a page pause that ends the run out of turn before the operation’s input 
     {
       sessionId: 'browser-session',
       ownsSession: true,
-      url: 'webpack-internal:///(app-pages-browser)/./app/ui/invoices/pagination.tsx',
+      url: 'webpack-internal:///(app-pages-browser)/./app/view/bookings/pagination.tsx',
       line: 10,
       column: 5,
       hitBreakpoints: ['page-own'],
@@ -310,7 +310,7 @@ test('a page pause that ends the run out of turn before the operation’s input 
   ])
 })
 
-// protects=F2's located cause (Cycle 0136 E-F2, Cursor run b7e60f6b on build ff9c3973): the page answered the registration of the server stop app/ui/invoices/table.tsx:17 with id 9 at a place the stop refuses, then paused in React's copy of the module under id 9; that pause is resumed as the stop's copy and the server stop still commits; fails_when=the refused answer leaves the id unknown and the pause ends the run ("Unowned browser DAP stop invalidated the declared operation", natively "Unexpected or additional browser stop invalidated the declared operation"); no_claim=the harness page answers every registration at line 40 to stand in for js-debug's binding in React's copy, and its copy is a stand-in script (the native Cursor run shows the real answer)
+// protects=F2's located cause (Cycle 0136 E-F2, Cursor run b7e60f6b on build ff9c3973): the page answered the registration of the server stop app/view/bookings/table.tsx:17 with id 9 at a place the stop refuses, then paused in React's copy of the module under id 9; that pause is resumed as the stop's copy and the server stop still commits; fails_when=the refused answer leaves the id unknown and the pause ends the run ("Unowned browser DAP stop invalidated the declared operation", natively "Unexpected or additional browser stop invalidated the declared operation"); no_claim=the harness page answers every registration at line 40 to stand in for js-debug's binding in React's copy, and its copy is a stand-in script (the native Cursor run shows the real answer)
 test('a page pause in React’s copy under the id the page gave a server stop’s breakpoint at a refused place is resumed as that stop’s copy', async (context) => {
   // Arrange
   const harness = await nativeParticipantsHarness(context, ['server'])
@@ -389,7 +389,7 @@ test('a page pause held for the page’s registration answer is resumed when onl
   harness.announceScript(
     'browser',
     'chunk',
-    'webpack-internal:///(app-pages-browser)/./app/ui/chunk.ts',
+    'webpack-internal:///(app-pages-browser)/./app/view/chunk.ts',
   )
   harness.emitUnannouncedPause('browser', {
     scriptId: 'chunk',
@@ -483,7 +483,7 @@ test('a page pause held for the page’s registration answer is resumed when the
   harness.announceScript(
     'browser',
     'search',
-    'webpack-internal:///(app-pages-browser)/./app/ui/search.tsx',
+    'webpack-internal:///(app-pages-browser)/./app/view/search.tsx',
   )
   // Act: the adapter's `continued` for the earlier pause and its `stopped` at the server breakpoint are read first; then that earlier pause and its resume on the page's channel, the page's pause at the breakpoint and the page's answer.
   harness.emitContinued('browser')

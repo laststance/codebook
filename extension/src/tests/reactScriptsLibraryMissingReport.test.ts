@@ -16,7 +16,6 @@ import type {
 } from '../libraryPackage'
 import type { LibraryRouteDependencies } from '../libraryRoute'
 import { ReactScriptsLibraryRoute } from '../reactScriptsLibraryRoute'
-import type { LibraryDependencyRelation } from '../utils/assertLibraryRouteSupported'
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -28,7 +27,7 @@ const BUNDLE_HASH = 'a'.repeat(64)
 const isOwned = (origin: string): boolean => origin === ORIGIN
 
 const FACTS: LibraryPackageFacts = {
-  package: 'redux',
+  package: 'statebox',
   version: '5.0.1',
   packageRoot: '.',
   revision: 'a'.repeat(40),
@@ -38,7 +37,7 @@ const FACTS: LibraryPackageFacts = {
   packMs: 3,
   tarballSha256: 'b'.repeat(64),
   installedVersion: '5.0.1',
-  reachedThrough: ['@reduxjs/toolkit', 'react-redux'],
+  reachedThrough: ['@statebox/toolkit', 'react-statebox'],
   reachedThroughCount: 2,
 }
 
@@ -65,7 +64,7 @@ async function buildRoute(
     await mkdtemp(join(tmpdir(), 'codebook-rs-route-')),
   )
   context.after(() => removeTestFolder(root))
-  const appRoot = join(root, 'examples', 'counter')
+  const appRoot = join(root, 'examples', 'clicker')
   const libraryRoot = root
   const privateFolder = join(
     root,
@@ -77,22 +76,18 @@ async function buildRoute(
   const realPrivateFolder = await realpath(privateFolder)
   context.after(() => removeTestFolder(realPrivateFolder))
   const journal: { type: string; detail?: unknown }[] = []
-  const seen: { relations: (LibraryDependencyRelation | undefined)[] } = {
-    relations: [],
-  }
-  const packedRoot = join(realPrivateFolder, 'node_modules', 'redux')
+  const packedRoot = join(realPrivateFolder, 'node_modules', 'statebox')
   const dependencies: LibraryRouteDependencies = {
     confirm: async () => true,
     resolveNode: async () => ({
       executable: process.execPath,
       version: '24.0.0',
     }),
-    assertSupported: async (inputs) => {
-      seen.relations.push(inputs.dependencyRelation)
+    assertSupported: async () => {
       return {
         libraryRoot,
         relativeRoot: '.',
-        name: 'redux',
+        name: 'statebox',
         version: '5.0.1',
         peers: [],
         packageManager: {
@@ -100,13 +95,14 @@ async function buildRoute(
           name: 'pnpm',
           version: '11.23.0',
           executable: '/bin/pnpm',
+          packsWithScripts: false,
         },
+        build: { script: 'build', owner: 'library' },
       }
     },
     readManifest: async () => ({ peers: [] }),
     allocatePrivateFolder: async () => realPrivateFolder,
-    prepareCore: async (_declared, _roots, prepareDependencies) => {
-      seen.relations.push(prepareDependencies.dependencyRelation)
+    prepareCore: async () => {
       await mkdir(packedRoot, { recursive: true })
       const prepared: PreparedLibraryCore = {
         facts: FACTS,
@@ -132,7 +128,7 @@ async function buildRoute(
     declared: '.',
     workspace: root,
     appRoot,
-    appRootRelative: 'examples/counter',
+    appRootRelative: 'examples/clicker',
     record: (type, detail) => journal.push({ type, detail }),
     dependencies,
   })
@@ -145,7 +141,6 @@ async function buildRoute(
     reportPath: join(realPrivateFolder, 'report.jsonl'),
     route,
     journal,
-    seen,
     controller: new AbortController(),
   }
 }
@@ -229,7 +224,7 @@ test('marks the observation unreadable when every compilation public path is unu
 test('keeps the observation complete when the compilation line arrives after the page parsed the script', async (context) => {
   // Arrange
   const run = await stage(context)
-  const file = await put(join(run.packedRoot, 'dist', 'redux.mjs'))
+  const file = await put(join(run.packedRoot, 'dist', 'statebox.mjs'))
   await appendFile(run.reportPath, '{"wrapped":true}\n')
   run.route.observeParsedScript(bundleScript('1'))
   await appendFile(
@@ -279,7 +274,7 @@ test('does not call the observation unreadable for an inline script alone', asyn
 test('keeps a matched packed asset complete and loaded', async (context) => {
   // Arrange
   const run = await stage(context)
-  const file = await put(join(run.packedRoot, 'dist', 'redux.mjs'))
+  const file = await put(join(run.packedRoot, 'dist', 'statebox.mjs'))
   await appendFile(
     run.reportPath,
     `{"wrapped":true}\n${compilationLine([{ name: 'static/js/bundle.js', sha256: BUNDLE_HASH, resources: [file] }])}`,

@@ -1,5 +1,7 @@
 import type { z } from 'zod'
 
+import { EXTENSION_ACTION_KINDS } from '../chromeExtensionContracts'
+
 /**
  * Formats a configuration field path as an agent copies it: `configuration.clicks[0].title`.
  * @param path - The issue's path inside the configuration.
@@ -42,7 +44,7 @@ function flattenIssues(
       flat.push({
         code: 'custom',
         path: [...issue.path, 'kind'],
-        message: 'Invalid option: expected one of "click"|"dblclick"|"reload"',
+        message: `Invalid option: expected one of ${EXTENSION_ACTION_KINDS.map((kind) => `"${kind}"`).join('|')}`,
       })
       continue
     }

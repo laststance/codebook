@@ -24,8 +24,8 @@ export async function createSealedRustBinReplay(
     version: 1,
     adapter: 'cargo-bin',
     book: { bookId: 'cli', revision: 1, nodeId: 'run-cli', anchorIndex: 0 },
-    package: 'fallow-cli',
-    bin: 'fallow',
+    package: 'pantry-cli',
+    bin: 'pantry',
     args: ['list', '--secret', 'never-on-disk'],
     cwd: '.',
     source: { path: 'src/main.rs', hash: SOURCE_HASH, line: 3, column: 5 },
@@ -48,7 +48,7 @@ export async function createSealedRustBinReplay(
       instanceId,
       runId,
       createdAtMs: Date.UTC(2026, 11, 16, 2, 0, 0),
-      question: 'How does fallow list run?',
+      question: 'How does pantry list run?',
       configuration,
       configurationHash: sha256(JSON.stringify(configuration)),
     },
@@ -58,8 +58,8 @@ export async function createSealedRustBinReplay(
   })
   assert.ok('recorder' in begun)
   begun.recorder.sink.target(0, {
-    packageName: 'fallow-cli',
-    binName: 'fallow',
+    packageName: 'pantry-cli',
+    binName: 'pantry',
     cwd: '.',
     toolchain: { cargoVersion: 'cargo 1.100.0 (abc 2026-11-05)' },
     prettyPrintersLoaded: true,
@@ -71,7 +71,7 @@ export async function createSealedRustBinReplay(
     {
       stopIndex: 0,
       source: { path: 'src/main.rs', hash: SOURCE_HASH, line: 3, column: 5 },
-      frame: { name: 'fallow_cli::run_cli', line: 3, column: 5 },
+      frame: { name: 'pantry_cli::run_cli', line: 3, column: 5 },
       facts: [{ path: 'count', mode: 'value', display: '21', type: 'usize' }],
       unavailableFacts: [],
       capturedAtMs: 20,
@@ -80,7 +80,7 @@ export async function createSealedRustBinReplay(
       version: 1,
       frames: [
         {
-          name: 'fallow_cli::run_cli',
+          name: 'pantry_cli::run_cli',
           line: 3,
           column: 5,
           source: {
@@ -102,7 +102,7 @@ export async function createSealedRustBinReplay(
     {
       stopIndex: 1,
       source: { path: 'src/main.rs', hash: SOURCE_HASH, line: 8, column: 5 },
-      frame: { name: 'fallow::main', line: 8, column: 5 },
+      frame: { name: 'pantry::main', line: 8, column: 5 },
       facts: [{ path: 'total', mode: 'value', display: '42', type: 'usize' }],
       unavailableFacts: [],
       capturedAtMs: 30,
@@ -111,7 +111,7 @@ export async function createSealedRustBinReplay(
       version: 1,
       frames: [
         {
-          name: 'fallow::main',
+          name: 'pantry::main',
           line: 8,
           column: 5,
           source: {

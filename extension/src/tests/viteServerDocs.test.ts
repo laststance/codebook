@@ -58,7 +58,7 @@ test('the help says which server code is not paused and what the chat does inste
     'The server render of the entry page is not paused: to observe a load function, start on another page and declare a click on the link that leads to it.',
     'Nitro (SolidStart 2 and TanStack Start with nitro/vite) in a worker thread, the Cloudflare plugin in workerd',
     'Not together with library or apiServer in one run.',
-    'A plain link or form that loads a new document still pauses at its server stops, then the run ends with VITE_PAGE_RELOADED.',
+    'One that loads a new document (a form without JavaScript, for example) has to be the last operation: its server stops pause, and so do its page stops in the document it opens.',
     'The Vite dev server answers nothing while its code is paused',
     'saved as study format 30 (.study.v30.json)',
     'adds a one-time header (x-codebook-request)',
@@ -94,7 +94,7 @@ test('the README and the bundled skill tell a learner and a chat about server co
   )
   assert.ok(
     readme.includes(
-      'A plain link or form that loads a new document still pauses at its server stops, then the run ends with `VITE_PAGE_RELOADED`',
+      'A link or form that loads a new document has to be the last operation: its server stops pause, and so do its page stops in the document it opens',
     ),
   )
   assert.ok(

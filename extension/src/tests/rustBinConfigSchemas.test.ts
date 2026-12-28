@@ -22,8 +22,8 @@ function validConfig(overrides: Record<string, unknown> = {}) {
     version: 1,
     adapter: 'cargo-bin',
     book: VALID_BOOK,
-    package: 'fallow-cli',
-    bin: 'fallow',
+    package: 'pantry-cli',
+    bin: 'pantry',
     args: ['list', '--format', 'json'],
     source: {
       path: 'crates/cli/src/list.rs',
@@ -190,15 +190,15 @@ test('formatRustBinArgsForModal renders every argument in full within the modal 
 test('cargoBinSelectionArgs adds package, bin, and per-package profile.dev debuginfo overrides including macOS split-debuginfo', () => {
   // Arrange
   const plan = {
-    packageName: 'fallow-cli',
+    packageName: 'pantry-cli',
     manifestPath: '/repo/crates/cli/Cargo.toml',
     cargoFeatures: {},
     bin: {
       kind: 'bin' as const,
-      name: 'fallow',
+      name: 'pantry',
       srcRealPath: '/repo/crates/cli/src/main.rs',
     },
-    debugInfoPackages: ['fallow-cli', 'fallow-core'],
+    debugInfoPackages: ['pantry-cli', 'pantry-core'],
     stopDependencies: [],
   }
 
@@ -209,21 +209,25 @@ test('cargoBinSelectionArgs adds package, bin, and per-package profile.dev debug
   // Assert
   assert.deepEqual(macArgs, [
     '--package',
-    'fallow-cli',
+    'pantry-cli',
     '--bin',
-    'fallow',
+    'pantry',
     '--config',
-    'profile.dev.package.fallow-cli.debug=true',
+    'profile.dev.package.pantry-cli.debug=true',
     '--config',
-    'profile.dev.package.fallow-cli.strip="none"',
+    'profile.dev.package.pantry-cli.strip="none"',
     '--config',
-    'profile.dev.package.fallow-cli.split-debuginfo="unpacked"',
+    'profile.dev.package.pantry-cli.opt-level=0',
     '--config',
-    'profile.dev.package.fallow-core.debug=true',
+    'profile.dev.package.pantry-cli.split-debuginfo="unpacked"',
     '--config',
-    'profile.dev.package.fallow-core.strip="none"',
+    'profile.dev.package.pantry-core.debug=true',
     '--config',
-    'profile.dev.package.fallow-core.split-debuginfo="unpacked"',
+    'profile.dev.package.pantry-core.strip="none"',
+    '--config',
+    'profile.dev.package.pantry-core.opt-level=0',
+    '--config',
+    'profile.dev.package.pantry-core.split-debuginfo="unpacked"',
   ])
   assert.equal(
     linuxArgs.some((arg) => arg.includes('split-debuginfo')),
@@ -245,7 +249,7 @@ test('createRustBinArgSanitizer masks the arguments that say they are secret and
   // Act / Assert — ordinary arguments, wherever they stand
   const plain = [
     'run',
-    'gret',
+    'plum',
     '--tenant=northwind',
     '--format',
     'acme',
@@ -274,7 +278,7 @@ test('createRustBinArgSanitizer masks the arguments that say they are secret and
   assert.equal(shown(['--token', '--', 'abc'], '-- abc'), '-- [masked]')
   assert.equal(shown(['--', '--token', 'abc'], 'run abc'), 'run [masked]')
   // A flag without a value masks nothing.
-  assert.equal(shown(['--token=', 'gret'], 'run gret ='), 'run gret =')
+  assert.equal(shown(['--token=', 'plum'], 'run plum ='), 'run plum =')
 
   // Act / Assert — by the shape of the value
   for (const secret of [

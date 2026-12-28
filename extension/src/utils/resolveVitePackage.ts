@@ -43,8 +43,8 @@ export function rootVitePackage(repositoryRoot: string): ResolvedVitePackage {
  * @returns The resolved package; for an absent or `"."` value the root package, unchanged.
  * @throws `INVALID_CONFIGURATION` (details `field`, `packageRoot`, `reason`, `suggestions`, `sideEffects: "none"`); nothing was started.
  * @example
- * const vite = await resolveVitePackage('/repo', 'examples/react/basic')
- * vite.toPackageRelative('examples/react/basic/src/index.tsx') // => 'src/index.tsx'
+ * const vite = await resolveVitePackage('/repo', 'examples/widgets-vite')
+ * vite.toPackageRelative('examples/widgets-vite/src/index.tsx') // => 'src/index.tsx'
  */
 export async function resolveVitePackage(
   repositoryRoot: string,

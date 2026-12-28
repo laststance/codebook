@@ -55,41 +55,25 @@ test('the help of every kind of run sends the chat to citableEvents, and to /eve
   }
 })
 
-// Protects from: a skill that names the long list first, and from one that names a field an older Codebook does not answer.
-test('the skill names citableEvents with its API for every kind of run that it saves, and the README says what it holds', async () => {
+// Protects from: a skill that sends a chat to the long list of events, or names a field an older Codebook does not answer without saying so.
+test('both run references of the skill name citableEvents with its API and /events for output, and the README says what it holds', async () => {
   // Arrange
-  const skill = [
-    await readBundledSkillFile('references/test-extension-script-runs.md'),
-    await readBundledSkillFile('references/browser-and-server-runs.md'),
-  ]
+  const references = [
+    'references/test-extension-script-runs.md',
+    'references/browser-and-server-runs.md',
+  ] as const
   const readme = await readPackaged('README.md')
 
   // Act
-  const missing = [
-    'rustTest',
-    'rustBin',
-    'nodeScript',
-    'chromeExtension',
-    'nodeServer',
-  ].filter(
-    (block) =>
-      !skill
-        .join('')
-        .includes(
-          `Otherwise read \`${block}.historyUri\`: its \`citableEvents\` (from API 1.64 on; before it, only its \`/events\`) list `,
-        ),
-  )
+  const lacking: string[] = []
+  for (const reference of references) {
+    const text = await readBundledSkillFile(reference)
+    if (!/`citableEvents`[^\n]*from API 1\.64 on[^\n]*`\/events`/.test(text))
+      lacking.push(reference)
+  }
 
   // Assert
-  assert.deepEqual(missing, [])
-  assert.equal(
-    skill
-      .join('')
-      .split(
-        'else read `historyUri`, whose `citableEvents` list every stop and the end (`/events` only for output, or before API 1.64)',
-      ).length,
-    3,
-  )
+  assert.deepEqual(lacking, [])
   assert.ok(
     readme.includes(
       'So the chat reads the longer events list only for output it wants to cite.',

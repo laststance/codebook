@@ -27,13 +27,13 @@ function endReason({
     return {
       code: CODES.runStopped,
       params: {},
-      text: 'The run was stopped before PHPUnit ended on its own.',
+      text: 'The run was stopped before the test ended on its own.',
     }
   const { code = 'unknown', reason = 'unknown' } = failure ?? {}
   return {
     code: CODES.runFailed,
     params: { code, reason },
-    text: `The run failed with ${code} (reason ${reason}) before PHPUnit ended on its own.`,
+    text: `The run failed with ${code} (reason ${reason}) before the test ended on its own.`,
   }
 }
 
@@ -57,7 +57,7 @@ export function evaluatePhpTestCapture(
       facts,
       endReason,
       CODES.endMissing,
-      'The recording ended before PHPUnit ended.',
+      'The recording ended before the test ended.',
     ),
     ...evaluateRustCommonCapture(
       header,

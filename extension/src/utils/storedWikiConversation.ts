@@ -35,6 +35,9 @@ const turnSchema = z.object({
     withheldNames: z.array(z.string()),
     changedPaths: z.array(z.string()),
     changedCount: z.number().optional(),
+    tooLarge: z
+      .object({ paths: z.array(z.string()), count: z.number() })
+      .optional(),
     droppedMarks: z.number(),
   }),
   /** Why the question was not answered, or where it waits. */

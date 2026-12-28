@@ -1575,7 +1575,7 @@ test('a later stop whose executed module differs from the sealed bundle ends the
   assert.equal(commands.filter((command) => command === 'continue').length, 0)
 })
 
-// Value: protects=an agent knowing which declared line its action never ran; fails_when=the deadline of an unmoved first stop says only "Repository input reached no verified pause"; why_new=Cycle 0036 P03 (0043 named the stop only when its binding had moved); seam=none
+// Value: protects=an agent knowing which declared line its action never ran; fails_when=the deadline of an unmoved first stop says only "Repository input reached no verified pause"; seam=none
 test('an accepted action whose first stop is never hit ends the run naming that declared stop and that its line must run after the input', async (context) => {
   // Arrange
   const { run, suppressInputPause, advance, mouse } =
@@ -1688,7 +1688,7 @@ test('a declared line the sealed map is too large to scan completely does not re
     context,
     undefined,
     [],
-    { mappings: `${';'.repeat(100_000)}AAAA` },
+    { mappings: `${';'.repeat(1_000_000)}AAAA` },
   )
   // Act
   await run.prepare()
@@ -1706,7 +1706,7 @@ test('a binding failure on a sealed map too large to scan completely says its ma
     context,
     undefined,
     [],
-    { mappings: `${';'.repeat(100_000)}AAAA` },
+    { mappings: `${';'.repeat(1_000_000)}AAAA` },
   )
   bindFirstStopAt(2, 1)
   // Act
@@ -2094,7 +2094,7 @@ test('a pause the debugger makes for itself in another script between two browse
   await run.prepare()
   announceScript(
     'actions',
-    'webpack-internal:///(app-pages-browser)/./app/lib/actions.ts',
+    'webpack-internal:///(app-pages-browser)/./app/desk/actions.ts',
   )
   run.action('ordered', 'repository-click')
   const first = await waitUntil(
@@ -2135,12 +2135,13 @@ test('a pause the debugger makes for itself in another script between two browse
     { ...detail, pausedForMs: 'an integer, checked above' },
     {
       participant: 'browser',
-      url: 'webpack-internal:///(app-pages-browser)/./app/lib/actions.ts',
+      url: 'webpack-internal:///(app-pages-browser)/./app/desk/actions.ts',
       line: 1,
       column: 1,
       functionName: '',
       hitBreakpoints: ['br:2:0:0:actions'],
-      place: 'webpack-internal:///(app-pages-browser)/./app/lib/actions.ts 1:1',
+      place:
+        'webpack-internal:///(app-pages-browser)/./app/desk/actions.ts 1:1',
       pausedForMs: 'an integer, checked above',
     },
   )
@@ -2562,7 +2563,7 @@ test('a browser stop the debugger binds two lines below is refused when the seal
     undefined,
     [],
     {
-      mappings: `${';'.repeat(100_000)}AAAA`,
+      mappings: `${';'.repeat(1_000_000)}AAAA`,
       fixture: { source: THREE_LINE_SOURCE, citationEndLine: 3 },
     },
   )
@@ -3144,7 +3145,7 @@ test('a stop declared with a column on a blank line is admitted and requested at
   assert.equal(JSON.stringify(facts.armed), '{"line":3,"column":1}')
 })
 
-// Value: protects=the first admitted run of an agent that declared a stop on the line that declares the binding it requires (the Cursor agent of N14-d: app/ui/login-form.tsx 21:3 on `const [state, dispatch] = useActionState(…)` with value:state); fails_when=the stop is requested on its declaring line, where the debugger pauses before the binding has a value, and the run ends at that stop; why_new=Cycle 0045 N14d-15 (DX-1 a): cause 11 was closed by texts only and ended two of the three Cursor submissions; seam=the runtime harness's adapter, which verifies a breakpoint on lines 1 and 2 and pauses where it was requested
+// Value: protects=the first admitted run of an agent that declared a stop on the line that declares the binding it requires (the Cursor agent of N14-d: app/view/login-form.tsx 21:3 on `const [state, dispatch] = useActionState(…)` with value:state); fails_when=the stop is requested on its declaring line, where the debugger pauses before the binding has a value, and the run ends at that stop; why_new=Cycle 0045 N14d-15 (DX-1 a): cause 11 was closed by texts only and ended two of the three Cursor submissions; seam=the runtime harness's adapter, which verifies a breakpoint on lines 1 and 2 and pauses where it was requested
 test('a stop that requires a value its own line declares is requested on the first mapped line after it and reaches its pause with the value', async (context) => {
   // Arrange: line 1 declares nextTheme, which the stop requires; line 2 is the next mapped line, and the citation covers lines 1 to 2.
   const { run, breakpoints, verifyBreakpointsOnlyOnLines } =
@@ -3240,7 +3241,7 @@ test('a stop moved off the line that declares its required binding is journaled 
   assert.equal(JSON.stringify(facts.armed), '{"line":2,"column":1}')
   assert.equal(
     facts.place,
-    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); Codebook requested the breakpoint on line 2 and the debugger paused at it on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner.',
+    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); Codebook requested the breakpoint on line 2 and the debugger paused at it on line 2. Explain line 2, where the program stands.',
   )
 })
 
@@ -3550,19 +3551,19 @@ test('a required inspection whose name the paused frame does not define is not t
   )
 })
 
-// Value: protects=a chat that requires an outer value at a stop inside a callback whose code does not use it learning from the run's failure why the value is unavailable and what to require instead (Issue 429, criterion 2; Devin Local run 6f290e55 required value:revenue.length inside the revenue.map callback); fails_when=the run's failure reason ends after "readable." without the callback sentence, or the run does not pass the read's not-defined list to the failure's wording; no_claim=V8's real scope pruning: the stand-in debugger holds only the callback's names (month, as the frame of a real callback that never uses revenue does) and answers the read of revenue with V8's `ReferenceError: revenue is not defined`, its class and message, and the native check observes the real frame
+// Value: protects=a chat that requires an outer value at a stop inside a callback whose code does not use it learning from the run's failure why the value is unavailable and what to require instead (Issue 429, criterion 2; Devin Local run 6f290e55 required value:arrivals.length inside the arrivals.map callback); fails_when=the run's failure reason ends after "readable." without the callback sentence, or the run does not pass the read's not-defined list to the failure's wording; no_claim=V8's real scope pruning: the stand-in debugger holds only the callback's names (month, as the frame of a real callback that never uses arrivals does) and answers the read of arrivals with V8's `ReferenceError: arrivals is not defined`, its class and message, and the native check observes the real frame
 test('a run whose stop inside a callback requires an outer value the paused frame does not hold pauses and says what a stop inside a callback reads', async (context) => {
-  // Arrange: the stop is inside the forEach callback on line 2 and requires revenue.length; the paused frame holds the callback's month but no revenue.
+  // Arrange: the stop is inside the forEach callback on line 2 and requires arrivals.length; the paused frame holds the callback's month but no arrivals.
   const { run } = await configuredRuntimeHarness(context, undefined, [], {
     mappings: 'AAAA;AACA;AACA',
     fixture: {
       source:
-        'revenue.forEach((month) => {\n  setHeight(month.revenue);\n});\n',
+        'arrivals.forEach((month) => {\n  setHeight(month.arrivals);\n});\n',
       citationEndLine: 3,
       declaredLine: 2,
     },
-    inspections: [{ path: 'revenue.length', mode: 'value', required: true }],
-    inspectionScope: { month: { revenue: 2_000 } },
+    inspections: [{ path: 'arrivals.length', mode: 'value', required: true }],
+    inspectionScope: { month: { arrivals: 2_000 } },
   })
   await run.prepare()
 
@@ -3577,7 +3578,7 @@ test('a run whose stop inside a callback requires an outer value the paused fram
   // Assert
   assert.equal(
     run.view().snapshots[0]?.unavailableValues[0]?.reason,
-    "Required inspection value:revenue.length could not be read at this stop. A stop inside a callback (a function passed to map, forEach or then, or an event handler) reads that callback's parameters, the bindings its own body declares and those names of the enclosing functions that the callback's own code uses; an outer name the callback does not use can be unavailable there, so require a name the callback uses, declare the outer value optional (required: false), or declare a stop on a line of the enclosing function for it.",
+    "Required inspection value:arrivals.length could not be read at this stop. A stop inside a callback (a function passed to map, forEach or then, or an event handler) reads that callback's parameters, the bindings its own body declares and those names of the enclosing functions that the callback's own code uses; an outer name the callback does not use can be unavailable there, so require a name the callback uses, declare the outer value optional (required: false), or declare a stop on a line of the enclosing function for it.",
   )
   assert.equal(run.view().finalOutcome, 'not-demonstrated')
 })
@@ -3644,7 +3645,7 @@ test('a stop declared on a blank line with only blank or comment lines after it 
     undefined,
     [],
     {
-      mappings: `${';'.repeat(100_000)}AAAA`,
+      mappings: `${';'.repeat(1_000_000)}AAAA`,
       fixture: {
         source: THREE_LINE_SOURCE,
         citationEndLine: 3,
@@ -3676,7 +3677,7 @@ test('a stop declared on a blank line with a code line after it in its citation 
     listPossibleBreakLines,
     mouse,
   } = await configuredRuntimeHarness(context, undefined, [], {
-    mappings: `${'A,'.repeat(200_000)}A;;AAEA`,
+    mappings: `${'A,'.repeat(4_000_000)}A;;AAEA`,
     fixture: {
       source: '// toggles the theme\n\nconst nextTheme = "dark";\n',
       citationEndLine: 3,
@@ -3732,7 +3733,7 @@ test('a stop declared on the first line of a block comment in a partly scanned m
     verifyBreakpointsOnlyOnLines,
     listPossibleBreakLines,
   } = await configuredRuntimeHarness(context, undefined, [], {
-    mappings: `${'A,'.repeat(200_000)}A;;;AAGA`,
+    mappings: `${'A,'.repeat(4_000_000)}A;;;AAGA`,
     fixture: {
       source: '/* toggles\n   the theme\n*/\nconst nextTheme = "dark";\n',
       citationEndLine: 4,
@@ -3770,7 +3771,7 @@ test('a stop on the first line of a declaration over several lines in a partly s
     verifyBreakpointsOnlyOnLines,
     listPossibleBreakLines,
   } = await configuredRuntimeHarness(context, undefined, [], {
-    mappings: `${'A,'.repeat(200_000)}A;AACA;AACA;AACA`,
+    mappings: `${'A,'.repeat(4_000_000)}A;AACA;AACA;AACA`,
     fixture: {
       source: 'const nextTheme = pick(\n  "dark",\n)\nsetTheme(nextTheme)\n',
       citationEndLine: 4,
@@ -3807,7 +3808,7 @@ test('a stop declared on an opening tag in a partly scanned module is requested 
     verifyBreakpointsOnlyOnLines,
     listPossibleBreakLines,
   } = await configuredRuntimeHarness(context, undefined, [], {
-    mappings: `${'A,'.repeat(200_000)}A;;AAEA`,
+    mappings: `${'A,'.repeat(4_000_000)}A;;AAEA`,
     fixture: {
       source: '<form\n>\n<input name="theme" />\n',
       citationEndLine: 3,
@@ -3840,11 +3841,11 @@ test('a stop declared on an opening tag in a partly scanned module is requested 
 test('a stop whose declared line a partial scan found, or the debugger can pause on, is requested on its declared line', async (context) => {
   // Arrange: in the first module the scan reads the mapping of line 1 before it stops at its segment limit. In the second it stops on generated line 0, before the mappings of generated lines 1 and 2, which hold source lines 1 and 2; the debugger lists a break location on each.
   const found = await configuredRuntimeHarness(context, undefined, [], {
-      mappings: `AAAA,${'A,'.repeat(200_000)}A;AACA`,
+      mappings: `AAAA,${'A,'.repeat(4_000_000)}A;AACA`,
       fixture: { citationEndLine: 2 },
     }),
     notFound = await configuredRuntimeHarness(context, undefined, [], {
-      mappings: `${'A,'.repeat(200_000)}A;AAAA;AACA`,
+      mappings: `${'A,'.repeat(4_000_000)}A;AAAA;AACA`,
       fixture: {
         source: 'var nextTheme = "dark";\nsetTheme(nextTheme);\nrender();\n',
         citationEndLine: 2,
@@ -4245,7 +4246,7 @@ test('a browser stop adopted after the debugger moved it past a line that can pa
   assert.ok('text' in inspection)
   assert.equal(
     JSON.parse(JSON.parse(inspection.text).content).place,
-    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Name line 2 as the place of this pause in the interpretation, in the learning summary and in your answer to the learner. Line 1 can pause at column 1; declare that column to stop there.',
+    'src/theme.ts: this stop paused on line 2, column 1. You declared line 1 (configuration.source); the debugger paused at its breakpoint on line 2. Explain line 2, where the program stands. Line 1 can pause at column 1; declare that column to stop there.',
   )
   assert.equal(run.view().failures.length, 0)
 })

@@ -163,35 +163,36 @@ test('a Swift constant of another file, named after its type, reaches the model 
   const { excerpts } = await ask(
     context,
     {
-      'hud/Bar.swift': [
+      'overlay/Bar.swift': [
         ...padding(200, 'alpha'),
-        '    let notchGap = ActingRule.notchMargin // the label stays this far from the notch',
+        '    let edgeGap = PlacingRule.edgeMargin // the label stays this far from the edge',
         ...padding(200, 'beta'),
       ].join('\n'),
-      'hud/ActingRules.swift': [
+      'overlay/PlacingRules.swift': [
         // These match the question better than the constant, so they take the places of the excerpt.
-        ...padding(120, 'notchLabelFar'),
-        'enum ActingRule {',
-        '    /// Points between the notch and a label.',
-        '    static let notchMargin: CGFloat = 10.0',
+        ...padding(120, 'edgeLabelFar'),
+        'enum PlacingRule {',
+        '    /// Points between the edge and a label.',
+        '    static let edgeMargin: CGFloat = 8.0',
         '}',
         ...padding(120, 'delta'),
       ].join('\n'),
-      'hud/Other.swift': 'struct Other {\n    static let notchMargin = 99\n}\n',
+      'overlay/Other.swift':
+        'struct Other {\n    static let edgeMargin = 99\n}\n',
     },
-    'How far from the notch must the label in hud/Bar.swift stay?',
+    'How far from the edge must the label in overlay/Bar.swift stay?',
   )
 
   // Assert
   assert.ok(
-    linesOf(excerpts, 'hud/ActingRules.swift').includes(
-      '123:     static let notchMargin: CGFloat = 10.0',
+    linesOf(excerpts, 'overlay/PlacingRules.swift').includes(
+      '123:     static let edgeMargin: CGFloat = 8.0',
     ),
   )
 })
 
 // Bug: with the definitions, hard-coded keys would leave the machine more often than before.
-test('the definition of a constant named for a secret and a key of a known shape in a quoted line never leave for the model, and the page names what was not sent', async (context) => {
+test('the value of a constant named for a secret and a key of a known shape in a quoted line never leave for the model, and the page names what was not sent', async (context) => {
   // Arrange
   const shapedKey = ['ghp', 'b'.repeat(24)].join('_')
   const files = {
@@ -222,12 +223,13 @@ test('the definition of a constant named for a secret and a key of a known shape
       `${secret.slice(0, 7)} left for the model`,
     )
   assert.deepEqual(linesOf(excerpts, 'src/config.ts'), [
+    '1: export const API_KEY = [masked]',
     "2: export const CLIENT_NAME = 'reader'",
   ])
   assert.deepEqual(answer.notSeen.withheldNames, ['API_KEY'])
   assert.ok(
     describeWikiReading(answer.readSources, answer.notSeen).includes(
-      'Not sent, because the line names a secret: the values on the line of API_KEY. A value on another line than its name can still be sent.',
+      'Not sent, because it can be a secret: the value of API_KEY. A secret whose name does not say so can still be sent.',
     ),
   )
 })
@@ -237,9 +239,9 @@ test('the constant of a source that is excluded or changed since the Wiki was ma
   // Arrange
   const { root, sources } = await writeWikiSources(context, {
     'src/view.ts':
-      "import { ROWS_LIMIT } from './limits'\nimport { ROWS_STEP } from './.private/step'\nexport const rows = [ROWS_LIMIT, ROWS_STEP]\n",
+      "import { ROWS_LIMIT } from './limits'\nimport { ROWS_STEP } from './secrets/step'\nexport const rows = [ROWS_LIMIT, ROWS_STEP]\n",
     'src/limits.ts': 'export const ROWS_LIMIT = 71\n',
-    'src/.private/step.ts': 'export const ROWS_STEP = 72\n',
+    'src/secrets/step.ts': 'export const ROWS_STEP = 72\n',
   })
   const prompts: string[] = []
 
@@ -715,28 +717,32 @@ for (const { what, path, files, own, unseen } of [
   })
 
 // Bug: a function that no longer fitted beside two others was missing without a word, and the answer guessed what it does.
-test('a definition that a limit leaves out is reported as not read', async (context) => {
-  // Arrange: three functions of another file, one more than a question brings.
+test('a definition that has no room is reported as not read', async (context) => {
+  // Arrange: three functions of another file, of which the second alone takes more than all definitions may.
   const names = ['firstRows', 'secondRows', 'thirdRows']
+  const bodyOf = (name: string): string =>
+    name === 'secondRows'
+      ? "  step('what the statement does here')\n".repeat(1_000)
+      : '  return read()\n'
 
   // Act
   const { excerpts, unseen } = await askForRows(context, 'src/table.ts', {
     'src/table.ts': `import { ${names.join(', ')} } from './rows'\nexport const rows = () => [${names.map((name) => `${name}()`).join(', ')}]\n`,
     'src/rows.ts': names
-      .map((name) => `export function ${name}() {\n  return read()\n}\n`)
+      .map((name) => `export function ${name}() {\n${bodyOf(name)}}\n`)
       .join(''),
   })
 
   // Assert
   const quoted = linesOf(excerpts, 'src/rows.ts').join('\n')
   assert.match(quoted, /firstRows/)
-  assert.match(quoted, /secondRows/)
-  assert.doesNotMatch(quoted, /thirdRows/)
-  assert.deepEqual(unseen, ['thirdRows'])
+  assert.match(quoted, /thirdRows/)
+  assert.doesNotMatch(quoted, /secondRows/)
+  assert.deepEqual(unseen, ['secondRows'])
 })
 
-// Bug: the file a function is imported from was not found when its name says it is a secret, because the path of the module is masked with the line.
-test('a function named for a secret is followed to its file, though the line of its import is masked', async (context) => {
+// Bug: the file a function is imported from was not found when its name says it is a secret, because the path of the module was hidden with the line.
+test('a function named for a secret is followed to its file, and the line that imports it can be read', async (context) => {
   // Act
   const { request, excerpts } = await askForRows(context, 'src/table.ts', {
     'src/table.ts':
@@ -748,7 +754,7 @@ test('a function named for a secret is followed to its file, though the line of 
   assert.deepEqual(linesOf(excerpts, 'src/auth.ts'), [
     '1: export const readToken = () => read()',
   ])
-  assert.doesNotMatch(request, /'\.\/auth'/)
+  assert.match(request, /import \{ readToken \} from '\.\/auth'/)
 })
 
 // Bug: a long Rust file was read again for its imports once for every other file and every name, which held the editor for more than a second.

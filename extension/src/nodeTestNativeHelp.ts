@@ -2,9 +2,9 @@ import { NODE_TEST_OWN_TIMEOUT_HELP } from './constants'
 import { nodeOptionsHelp } from './nodeOptionsHelp'
 import {
   NODE_NATIVE_TEST_API,
-  NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT,
+  followedTestOutsideStopText,
   NODE_NATIVE_TEST_REPORT_LIMIT_BYTES,
-  NODE_NATIVE_TEST_UNREACHED_STOP_TEXT,
+  followedTestUnreachedStopText,
   NODE_NATIVE_TIMING_DOUBT_TEXT,
   NODE_TEST_TIMING_STOP_TEXT,
   nodeNativeTestGlobPathRefusalText,
@@ -26,7 +26,7 @@ import { NODE_NATIVE_REPORT_REFUSAL } from './utils/verifyNodeNativeTestResult'
  */
 export function nodeTestNativeHelp() {
   return {
-    declare: `Declare adapter "node-native" (API ${NODE_NATIVE_TEST_API} or later) when the test file runs under Node's built-in test runner (\`node --test\`, using \`node:test\`) with a JS/TS test filename (*.test.* or *.spec.* with .js, .mjs, .cjs, .ts, .mts or .cts; JSX/TSX files are unsupported). The adapter is declared, never detected.`,
+    declare: `Declare adapter "node-native" (API ${NODE_NATIVE_TEST_API} or later) when the test file runs under Node's built-in test runner (\`node --test\`, using \`node:test\`), whatever the file is called: Codebook gives Node that one file. Node loads .js, .mjs, .cjs, .ts, .mts and .cts by itself; for JSX and TSX the project's own loader has to be declared in nodeOptions. The adapter is declared, never detected.`,
     workingFolder:
       'The test runs in its working folder: the nearest directory at or above the test file inside the repository that holds a package.json (or the repository root when none does). The run manifest records runner "node-native" and repository-relative workingFolder ("." at the root).',
     prerequisite:
@@ -82,7 +82,7 @@ export function nodeTestNativeHelp() {
     ],
     results: [
       `Codebook verifies the private 0700 NDJSON report after confirmed process-group exit using a bounded O_NOFOLLOW regular-file read (limit ${NODE_NATIVE_TEST_REPORT_LIMIT_BYTES} bytes). Exactly one executed leaf matching the exact testTitles array and canonical testFile, plus a terminal test:complete summary, is required. Report refusals: "${NODE_NATIVE_REPORT_REFUSAL.noReport}", "${NODE_NATIVE_REPORT_REFUSAL.incomplete}", "${NODE_NATIVE_REPORT_REFUSAL.noMatch('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.severalTests('<N>', '<testFile>', '<their title paths>')}", "${NODE_NATIVE_REPORT_REFUSAL.differentTest('<its title path>')}", "${NODE_NATIVE_REPORT_REFUSAL.otherFile('<file>')}", "${NODE_NATIVE_REPORT_REFUSAL.missingFile}", "${NODE_NATIVE_REPORT_REFUSAL.hookFailed('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.cancelled('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.skipped('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.todo('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.countMismatch}", "${NODE_NATIVE_REPORT_REFUSAL.unreadable}", and "${NODE_NATIVE_REPORT_REFUSAL.tooLarge(NODE_NATIVE_TEST_REPORT_LIMIT_BYTES)}".`,
-      `When a test exits before a declared stop, Codebook reads the private NDJSON report first and reports any pattern/report problem; otherwise it appends "${NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT}" if the stop paused only outside the cited test body, or "${NODE_NATIVE_TEST_UNREACHED_STOP_TEXT}".`,
+      `When a test exits before a declared stop, Codebook reads the private NDJSON report first and reports any pattern/report problem; otherwise it appends "${followedTestOutsideStopText('node-native')}" if the stop paused only outside the cited test body, or "${followedTestUnreachedStopText('node-native')}".`,
       `A stop counts as the cited test's when the test's own work reaches it (its calls, awaits, timers, streams and the request handlers of a server it opened), and also when work without an async context of its own reaches it while the cited test, and only that test, runs: Node 24 gives the events of an accepted connection (its close, its end, a plain socket's data) and all they start no async context, so library code that a disconnecting client runs counts this way. Such a stop carries attribution "timing" and attributionNote in nodeTest.stops, in its node-stops/<index> resource and in the saved history's events: "${NODE_TEST_TIMING_STOP_TEXT}" Say so when you explain it, and write neither that the test called it nor that an event did; the test replay shows the same sentence. A stop without attribution is the test's own work.`,
       `Work that Codebook cannot tell from other work is resumed, not counted: node-test.stop-outside-test then names the reason, and the error of a run that ends before the stop repeats it. The reasons: "${NODE_NATIVE_TIMING_DOUBT_TEXT['other-server']}", "${NODE_NATIVE_TIMING_DOUBT_TEXT['other-work']}" and "${NODE_NATIVE_TIMING_DOUBT_TEXT['unmarked-load']}"`,
       `If the report cannot confirm exclusive execution of the cited leaf, or if a pause occurred after a second test entered ("${severalNodeNativeTestsEnteredText('<N>', '<testFile>', '<K>')}") or with an unconfirmed synchronous test window ("${unconfirmedNodeNativeTestWindowText('<testFile>', '<K>')}"), Codebook withdraws stop attribution and seals the history partial with unattributedStops.`,

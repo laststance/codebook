@@ -28,7 +28,6 @@ test('the operations help names hold record, when to declare it, recordedStops a
   const missing = [
     'hold: "record"',
     'own deadline or timeout',
-    "that request's code",
     'Never declare record merely to avoid explaining',
     'recordedStops',
     'zero-based declared stop indexes',
@@ -50,7 +49,6 @@ test('the apiServer help sends a deadline-bound request to recorded stops and ex
   const order = viteHelp().viteApiServer.order.join('\n')
   // Act
   const missing = [
-    "bounded by the app's own deadline or timeout",
     'hold: "record"',
     'operationsQuickStart.recordedStops',
     "explain the recorded stops after the operation's result",

@@ -18,11 +18,11 @@ const STATE_KEY = 'codebook.learningLibrary.state'
 const SAVED_AT = '2026-12-23T05:20:00.000Z'
 const SAVED_TIME = formatSavedTime(SAVED_AT)
 
-const invoiceReplay: SavedReplay = {
+const bookingReplay: SavedReplay = {
   key: 'browser:a_b',
   studyId: 'a_b',
-  label: 'Adding an invoice',
-  question: 'How is an invoice added?',
+  label: 'Adding a booking',
+  question: 'How is a booking added?',
   kind: 'Browser replay',
   savedAt: SAVED_AT,
   version: '1',
@@ -31,7 +31,7 @@ const invoiceReplay: SavedReplay = {
   isRemovable: true,
 }
 const rustReplay: SavedReplay = {
-  ...invoiceReplay,
+  ...bookingReplay,
   key: 'rust-test:c_d',
   studyId: 'c_d',
   profile: 'rust-test',
@@ -78,7 +78,7 @@ const untilState = (
 test('each saved replay is one row with its label, kind and time that opens it and offers Open and Delete', async (context) => {
   // Arrange
   const { fake } = openView(context, {
-    list: { replays: [invoiceReplay, rustReplay] },
+    list: { replays: [bookingReplay, rustReplay] },
   })
 
   // Act
@@ -88,15 +88,15 @@ test('each saved replay is one row with its label, kind and time that opens it a
   assert.deepEqual(fake.rows(), [
     {
       id: 'browser:a_b',
-      label: 'Adding an invoice',
+      label: 'Adding a booking',
       description: `Browser replay · ${SAVED_TIME}`,
       tooltip: undefined,
       contextValue: '[open][delete]',
-      accessibleName: `Adding an invoice, Browser replay · ${SAVED_TIME}`,
+      accessibleName: `Adding a booking, Browser replay · ${SAVED_TIME}`,
       icon: 'globe',
       command: {
         command: 'codebook.learningLibrary.openReplay',
-        title: 'Adding an invoice',
+        title: 'Adding a booking',
         arguments: ['browser:a_b'],
       },
     },
@@ -124,7 +124,7 @@ test('a study that cannot be opened stays listed with its reason and offers no O
     list: {
       replays: [
         {
-          ...invoiceReplay,
+          ...bookingReplay,
           state: 'unopenable',
           reason: 'Its catalog file is missing.',
           isRepairable: true,
@@ -142,10 +142,7 @@ test('a study that cannot be opened stays listed with its reason and offers no O
     row?.description,
     `cannot be opened · Browser replay · ${SAVED_TIME}`,
   )
-  assert.equal(
-    row?.tooltip,
-    'Adding an invoice\n\nIts catalog file is missing.',
-  )
+  assert.equal(row?.tooltip, 'Adding a booking\n\nIts catalog file is missing.')
   assert.equal(row?.contextValue, '[repair][delete]')
   assert.equal(row?.icon, 'warning')
 })
@@ -199,13 +196,13 @@ test('the view says that it reads until the first list is there, and an empty li
 test('a part of the storage that cannot be read is named first, above the replays that can, and one press reads again', async (context) => {
   // Arrange
   const { fake, view, storage } = openView(context, {
-    list: { replays: [invoiceReplay], failure: 'EACCES: permission denied' },
+    list: { replays: [bookingReplay], failure: 'EACCES: permission denied' },
   })
   await untilState(fake, 'failed')
   const whileFailed = fake.rows()
 
   // Act
-  storage.list = { replays: [invoiceReplay, rustReplay] }
+  storage.list = { replays: [bookingReplay, rustReplay] }
   await view.refresh()
 
   // Assert
@@ -214,7 +211,7 @@ test('a part of the storage that cannot be read is named first, above the replay
     [
       { label: 'Some saved replays could not be read', description: 'Retry' },
       {
-        label: 'Adding an invoice',
+        label: 'Adding a booking',
         description: `Browser replay · ${SAVED_TIME}`,
       },
     ],
@@ -226,7 +223,7 @@ test('a part of the storage that cannot be read is named first, above the replay
   )
   assert.deepEqual(
     fake.rows().map((row) => row.label),
-    ['Adding an invoice', 'Finding the closest match'],
+    ['Adding a booking', 'Finding the closest match'],
   )
   assert.equal(fake.contextKeys[STATE_KEY], 'listed')
 })
@@ -235,7 +232,7 @@ test('a part of the storage that cannot be read is named first, above the replay
 test('a read that fails as a whole keeps the rows read before under the cause', async (context) => {
   // Arrange
   const { fake, view, storage } = openView(context, {
-    list: { replays: [invoiceReplay] },
+    list: { replays: [bookingReplay] },
   })
   await untilState(fake, 'listed')
 
@@ -246,7 +243,7 @@ test('a read that fails as a whole keeps the rows read before under the cause', 
   // Assert
   assert.deepEqual(
     fake.rows().map((row) => row.label),
-    ['Some saved replays could not be read', 'Adding an invoice'],
+    ['Some saved replays could not be read', 'Adding a booking'],
   )
   assert.match(
     fake.rows()[0]?.tooltip ?? '',
@@ -258,13 +255,13 @@ test('a read that fails as a whole keeps the rows read before under the cause', 
 test('the list is read from the storage again when the window gets the focus back', async (context) => {
   // Arrange
   const { fake, storage, reads } = openView(context, {
-    list: { replays: [invoiceReplay] },
+    list: { replays: [bookingReplay] },
   })
   await untilState(fake, 'listed')
 
   // Act
   fake.setFocused(false)
-  storage.list = { replays: [rustReplay, invoiceReplay] }
+  storage.list = { replays: [rustReplay, bookingReplay] }
   fake.setFocused(true)
   await waitUntil(() => fake.rows().length === 2, 'the second replay', 2_000)
 
@@ -277,7 +274,7 @@ test('a hidden view reads nothing, and reads the storage once it is shown', asyn
   // Arrange
   const { fake, view, reads } = openView(
     context,
-    { list: { replays: [invoiceReplay] } },
+    { list: { replays: [bookingReplay] } },
     false,
   )
   view.follow('rows')
@@ -298,12 +295,12 @@ test('a hidden view reads nothing, and reads the storage once it is shown', asyn
 test('changes of this window’s reader reach the list together, without a read of the storage', async (context) => {
   // Arrange
   const { fake, view, storage, reads } = openView(context, {
-    list: { replays: [invoiceReplay] },
+    list: { replays: [bookingReplay] },
   })
   await untilState(fake, 'listed')
 
   // Act
-  storage.list = { replays: [rustReplay, invoiceReplay] }
+  storage.list = { replays: [rustReplay, bookingReplay] }
   view.follow('rows')
   view.follow('rows')
   view.follow('rows')
@@ -317,7 +314,7 @@ test('changes of this window’s reader reach the list together, without a read 
 test('a read that finds the same rows does not touch the tree', async (context) => {
   // Arrange
   const { fake, view } = openView(context, {
-    list: { replays: [invoiceReplay] },
+    list: { replays: [bookingReplay] },
   })
   await untilState(fake, 'listed')
   const changesBefore = fake.treeChanges()
@@ -350,7 +347,7 @@ test('a replay that was explained again has its hover text read anew', async (co
 test('coming back from another window makes the editor ask again for the hover text it holds, and for no other row', async (context) => {
   // Arrange
   const { fake } = openView(context, {
-    list: { replays: [invoiceReplay] },
+    list: { replays: [bookingReplay] },
   })
   await untilState(fake, 'listed')
   await fake.hover('browser:a_b')
@@ -373,7 +370,7 @@ test('coming back from another window makes the editor ask again for the hover t
 test('an understanding choice makes the editor ask for the hover texts again', async (context) => {
   // Arrange
   const { fake, view } = openView(context, {
-    list: { replays: [invoiceReplay] },
+    list: { replays: [bookingReplay] },
   })
   await untilState(fake, 'listed')
   const changesBefore = fake.treeChanges()
@@ -395,7 +392,7 @@ test('a window without a project folder lists nothing, and lists the project onc
   // Arrange
   const { fake, reads } = openView(
     context,
-    { list: { replays: [invoiceReplay] } },
+    { list: { replays: [bookingReplay] } },
     false,
   )
   fake.openFolders(undefined)
@@ -410,5 +407,5 @@ test('a window without a project folder lists nothing, and lists the project onc
   // Assert
   assert.deepEqual(rowsWithoutFolder, [])
   assert.deepEqual(reads, ['disk'])
-  assert.equal(fake.rows()[0]?.label, 'Adding an invoice')
+  assert.equal(fake.rows()[0]?.label, 'Adding a booking')
 })

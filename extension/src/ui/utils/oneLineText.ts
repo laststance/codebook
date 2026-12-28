@@ -4,7 +4,7 @@
  * It reads nothing outside its argument, because the pane runs its source text.
  * @param text - The line that names the selected moment, with the saved words it quotes.
  * @returns The text with each line break as one space: the breaks Unicode line breaking forces (line feed, carriage return, next line, line tabulation, form feed, line and paragraph separators), a carriage return and line feed pair as one.
- * @example oneLineText('sent after operation 4 "Add\ninvoice"') // => 'sent after operation 4 "Add invoice"'
+ * @example oneLineText('sent after operation 4 "Add\norder"') // => 'sent after operation 4 "Add order"'
  */
 export function oneLineText(text: string): string {
   // The pattern stays inside the function: the pane receives this function's source text alone.

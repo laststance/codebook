@@ -164,8 +164,8 @@ async function refusalOf(
 
 /** The map of a runtime or vendors script: no file of the app. */
 const OTHER_MAP = {
-  sources: ['/elsewhere/node_modules/redux/es/redux.js'],
-  sourcesContent: ['export const redux = 1\n'],
+  sources: ['/elsewhere/node_modules/statebox/es/statebox.js'],
+  sourcesContent: ['export const statebox = 1\n'],
 }
 
 // Value: protects=a react-scripts 4 app (runtime, vendors chunk, app chunk) seals a stop in src/ from the map of the chunk that names it; fails_when=the reader takes only the first script or only a script named bundle.js; no_claim=a real webpack 4 compile
@@ -358,14 +358,14 @@ test('readiness does not accept maps that name no file of the app', async (conte
 test('a library file named only by the vendors map is sealed', async (context) => {
   // Arrange
   const repository = await createReactScriptsRepository(context)
-  const libraryText = 'export function createStore() {\n  return 1\n}\n'
+  const libraryText = 'export function createBox() {\n  return 1\n}\n'
   const libraryRoot = join(repository.root, 'packages/lib')
   const packedRoot = join(repository.root, 'private/node_modules/lib')
-  const checkedOut = join(libraryRoot, 'src/createStore.ts')
+  const checkedOut = join(libraryRoot, 'src/createBox.ts')
   await mkdir(dirname(checkedOut), { recursive: true })
   await writeFile(checkedOut, libraryText)
   await mkdir(join(packedRoot, 'src'), { recursive: true })
-  await writeFile(join(packedRoot, 'src/createStore.ts'), libraryText)
+  await writeFile(join(packedRoot, 'src/createBox.ts'), libraryText)
   const { origin } = await serveScripts(context, {
     'bundle.js': {
       map: { sources: ['webpack/bootstrap'], sourcesContent: [''] },
@@ -380,9 +380,9 @@ test('a library file named only by the vendors map is sealed', async (context) =
     {
       appRoot: libraryRoot,
       packageRootRelative: 'packages/lib',
-      packageRelativePath: 'src/createStore.ts',
+      packageRelativePath: 'src/createBox.ts',
       source: {
-        path: 'packages/lib/src/createStore.ts',
+        path: 'packages/lib/src/createBox.ts',
         hash: sha256(libraryText),
         line: 2,
         column: 1,
@@ -394,7 +394,7 @@ test('a library file named only by the vendors map is sealed', async (context) =
     },
     {
       packageName: 'lib',
-      examplePackageRoot: 'examples/counter',
+      examplePackageRoot: 'examples/clicker',
       packedRoot,
     },
   )

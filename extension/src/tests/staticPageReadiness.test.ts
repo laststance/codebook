@@ -1,13 +1,4 @@
 import assert from 'node:assert/strict'
-import {
-  mkdir,
-  mkdtemp,
-  realpath,
-  rename,
-  symlink,
-  writeFile,
-} from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -19,7 +10,7 @@ import {
   staticPageEntryFile,
 } from '../utils/readStaticPageReadiness'
 
-import { removeTestFolder } from './utils/removeTestFolder'
+import { folderWith } from './utils/folderWith'
 import { createStaticPageRepository } from './utils/staticPageFixture'
 
 // Value: protects=AC 1 a plain page whose scripts exist as written (and whose imports are URLs) is listed ready with its entry file; fails_when=a servable page is listed not ready or loses its entry; no_claim=that a browser runs the page (no browser here)
@@ -41,7 +32,7 @@ test('a page whose script src is not a file of the folder is listed needs-bundle
   })
   // Act
   const readiness = await readStaticPageReadiness(repository.pageFolder)
-  const problem = await judgeStaticPage(repository.pageFolder, '/')
+  const { problem } = await judgeStaticPage(repository.pageFolder, '/')
   // Assert
   assert.deepEqual(readiness, {
     ready: false,
@@ -60,7 +51,7 @@ test('an inline module script importing a bare specifier is listed needs-bundler
   // Arrange
   const bare = await createStaticPageRepository(context, {
     'index.html':
-      '<!doctype html><script type="module">\nimport { createStore } from "redux"\ncreateStore()\n</script>',
+      '<!doctype html><script type="module">\nimport { createBox } from "statebox"\ncreateBox()\n</script>',
   })
   const sideEffect = await createStaticPageRepository(context, {
     'index.html':
@@ -79,7 +70,7 @@ test('an inline module script importing a bare specifier is listed needs-bundler
   // Assert
   assert.deepEqual(
     results.map((result) => result.missing),
-    [['needs-bundler: redux'], ['needs-bundler: left-pad'], []],
+    [['needs-bundler: statebox'], ['needs-bundler: left-pad'], []],
   )
 })
 
@@ -90,7 +81,7 @@ test('a same-origin module script that imports a bare specifier makes the page n
     'main.js': 'import dayjs from "dayjs"\nwindow.day = dayjs()\n',
   })
   // Act
-  const problem = await judgeStaticPage(repository.pageFolder, '/')
+  const { problem } = await judgeStaticPage(repository.pageFolder, '/')
   // Assert
   assert.deepEqual(problem, {
     gap: 'needs-bundler',
@@ -103,15 +94,21 @@ test('a same-origin module script that imports a bare specifier makes the page n
 test('a missing entry file is no-entry-page, a named existing entry is ready and a Vite app is not-a-static-page', async (context) => {
   // Arrange
   const empty = await createStaticPageRepository(context, {
-    'other.html': '<html></html>',
+    'other.html': '<html><script>run()</script></html>',
   })
   const viteApp = await createStaticPageRepository(context, {
     'package.json': JSON.stringify({ devDependencies: { vite: '^8.0.0' } }),
   })
   // Act
-  const notThere = await judgeStaticPage(empty.pageFolder, '/missing.html')
-  const named = await judgeStaticPage(empty.pageFolder, '/other.html')
-  const vite = await judgeStaticPage(viteApp.pageFolder, '/')
+  const { problem: notThere } = await judgeStaticPage(
+    empty.pageFolder,
+    '/missing.html',
+  )
+  const { problem: named } = await judgeStaticPage(
+    empty.pageFolder,
+    '/other.html',
+  )
+  const { problem: vite } = await judgeStaticPage(viteApp.pageFolder, '/')
   // Assert
   assert.deepEqual(notThere, { gap: 'no-entry-page', entry: 'missing.html' })
   assert.equal(named, undefined)
@@ -156,80 +153,169 @@ test('the bare-import finder reads every import form and ignores paths and URLs'
   assert.deepEqual(skipped, [undefined, undefined, undefined, undefined])
 })
 
-// Value: protects=AC 1 status lists the pages under examples and apps (and the root when it is a page) with their own readiness, skipping other adapters' apps; fails_when=a page is missing, an app of another adapter is listed, or the readiness is not per page; no_claim=Git placement (the listing needs none)
-test('the discovery lists examples and apps pages with their readiness and skips other adapters apps', async (context) => {
+// Value: protects=status lists the plain pages wherever the project keeps them, nearest to the root first, each with its own readiness, without the apps of other adapters; fails_when=a folder's name or depth hides a page, an app of another adapter is listed, or the readiness is not per page; no_claim=that a browser runs a listed page
+test('the discovery lists the pages of any folder with their readiness and skips other adapters apps', async (context) => {
   // Arrange
-  const repository = await createStaticPageRepository(context, {
-    '../needs/index.html': '<script src="/src/main.tsx"></script>',
-    '../vite-app/index.html': '<html></html>',
-    '../vite-app/package.json': JSON.stringify({ dependencies: { vite: '1' } }),
+  const { folder: root, dispose } = await folderWith({
+    'handbook/site/pages/start/index.html':
+      '<!doctype html><p>Hi</p><script>greet()</script>',
+    'needs/index.html': '<script src="/src/main.tsx"></script>',
+    'vite-app/index.html': '<html></html>',
+    'vite-app/package.json': JSON.stringify({ dependencies: { vite: '1' } }),
   })
+  context.after(() => dispose())
   // Act
-  const discovery = await discoverStaticPages(repository.root)
+  const discovery = await discoverStaticPages(root)
   // Assert
-  assert.equal(discovery.rootIsApp, false)
+  assert.deepEqual(discovery, {
+    rootIsApp: false,
+    packages: [
+      {
+        packageRoot: 'needs',
+        ready: false,
+        missing: ['needs-bundler: /src/main.tsx'],
+        entry: 'index.html',
+      },
+      {
+        packageRoot: 'handbook/site/pages/start',
+        ready: true,
+        missing: [],
+        entry: 'index.html',
+      },
+    ],
+    packagesTruncated: false,
+  })
+})
+
+// Value: protects=the HTML file that an application's build fills is not offered as a page of its own, also with a snippet in it, while a plain page of the same kind of repository is; fails_when=public/index.html or src/index.html of a bundled application is listed, or a start serves it; no_claim=a template that a project keeps in another place
+test('the template of a bundled application is no plain page, whatever tool fills it', async (context) => {
+  // Arrange
+  const template =
+    '<!doctype html><script>window.dataLayer = []</script><div id="root"></div>'
+  const packageOf = (name: string): string =>
+    JSON.stringify({ devDependencies: { [name]: '1' } })
+  const { folder: root, dispose } = await folderWith({
+    'shop/package.json': packageOf('react-scripts'),
+    'shop/public/index.html': template,
+    'desk/package.json': packageOf('@vue/cli-service'),
+    'desk/public/index.html': template,
+    'maps/package.json': packageOf('@angular/core'),
+    'maps/src/index.html': template,
+    'notes/package.json': packageOf('html-webpack-plugin'),
+    'notes/src/index.html': template,
+    'notes/demo/index.html': template,
+  })
+  context.after(() => dispose())
+  // Act
+  const discovery = await discoverStaticPages(root)
+  const { problem } = await judgeStaticPage(
+    join(root, 'desk/public'),
+    '/',
+    root,
+  )
+  // Assert
+  assert.deepEqual(
+    discovery.packages.map(({ packageRoot, ready }) => [packageRoot, ready]),
+    [['notes/demo', true]],
+  )
+  assert.deepEqual(problem, {
+    gap: 'not-a-static-page',
+    templateOf: '@vue/cli-service',
+  })
+})
+
+// Value: protects=a plain demo page below a repository whose own application is bundled: it stands in a folder called public or src of its own and runs as written; fails_when=the tool the repository's root declares refuses every page with such a folder name; no_claim=an Angular workspace, whose applications lie below its package
+test('a plain page in a public folder of its own is offered beside a bundled application', async (context) => {
+  // Arrange
+  const { folder: root, dispose } = await folderWith({
+    'package.json': JSON.stringify({ dependencies: { 'react-scripts': '5' } }),
+    'public/index.html': '<!doctype html><div id="root"></div>',
+    'docs/demo/public/index.html': '<!doctype html><script>demo()</script>',
+  })
+  context.after(() => dispose())
+  // Act
+  const discovery = await discoverStaticPages(root)
+  // Assert
   assert.deepEqual(discovery.packages, [
     {
-      packageRoot: 'examples/needs',
+      packageRoot: 'docs/demo/public',
+      ready: true,
+      missing: [],
+      entry: 'index.html',
+    },
+  ])
+})
+
+// Value: protects=a page without any script is not called ready, and a folder whose index has none is listed with its page that has one; fails_when=the chat starts a page that has nothing to pause in; no_claim=code in event attributes
+test('a page that loads no script is not ready, and the folder offers the page that does', async (context) => {
+  // Arrange
+  const { folder: root, dispose } = await folderWith({
+    'about/index.html': '<!doctype html><p>About</p>',
+    'demo/index.html': '<!doctype html><a href="slider.html">Slider</a>',
+    'demo/slider.html': '<!doctype html><script>slide()</script>',
+    // Data for search engines and a script in a comment are no code a browser runs.
+    'shop/index.html':
+      '<!doctype html><script type="application/ld+json">{}</script><!-- <script>old()</script> -->',
+    'shop/cart.html': '<!doctype html><script>cart()</script>',
+  })
+  context.after(() => dispose())
+  // Act
+  const discovery = await discoverStaticPages(root)
+  // Assert
+  assert.deepEqual(discovery.packages, [
+    {
+      packageRoot: 'about',
       ready: false,
-      missing: ['needs-bundler: /src/main.tsx'],
+      missing: ['no-script'],
       entry: 'index.html',
     },
-    {
-      packageRoot: 'examples/page',
-      ready: true,
-      missing: [],
-      entry: 'index.html',
-    },
+    { packageRoot: 'demo', ready: true, missing: [], entry: 'slider.html' },
+    { packageRoot: 'shop', ready: true, missing: [], entry: 'cart.html' },
   ])
-  assert.equal(discovery.packagesTruncated, false)
 })
 
-// Value: protects=a discovery parent that links out of the repository lists no page, as a start would refuse it; fails_when=a page behind the outside link is listed; why_new=Cycle 0105 hosted review (parent real path); seam=discoverStaticPages; no_claim=links on Windows without symlink privilege (test skipped there)
-test('the discovery lists no page when examples is a link to a folder outside the repository', async (context) => {
+// Value: protects=a folder without an index.html is listed with its first whole page, the root included, while a folder of templates alone is not; fails_when=a demo page of another name is hidden, or a fragment is offered as a page; no_claim=a template that is a whole page by its text
+test('a folder without index.html is listed with its first whole page, a folder of fragments is not', async (context) => {
   // Arrange
-  if (process.platform === 'win32') {
-    context.skip('symlinks need privileges on Windows')
-    return
-  }
-  const repository = await createStaticPageRepository(context)
-  const outside = await realpath(await mkdtemp(join(tmpdir(), 'codebook-out-')))
-  context.after(() => removeTestFolder(outside))
-  await mkdir(join(outside, 'page'), { recursive: true })
-  await writeFile(join(outside, 'page', 'index.html'), '<html></html>')
-  await rename(
-    join(repository.root, 'examples'),
-    join(repository.root, 'moved'),
-  )
-  await symlink(outside, join(repository.root, 'examples'))
+  const { folder: root, dispose } = await folderWith({
+    'slider.html': '<!DOCTYPE html><script>slide()</script>',
+    'demo/a-row.html': '<li>{{ name }}</li>',
+    'demo/zoom.html': '<html><script>zoom()</script></html>',
+    'views/row.html': '<li>{{ name }}</li>',
+  })
+  context.after(() => dispose())
   // Act
-  const discovery = await discoverStaticPages(repository.root)
+  const discovery = await discoverStaticPages(root)
   // Assert
-  assert.deepEqual(discovery.packages, [])
+  assert.deepEqual(discovery, {
+    rootIsApp: true,
+    ready: true,
+    missing: [],
+    entry: 'slider.html',
+    packages: [
+      { packageRoot: 'demo', ready: true, missing: [], entry: 'zoom.html' },
+    ],
+    packagesTruncated: false,
+  })
 })
 
-// Value: protects=a discovery parent that links to a folder inside the repository lists its page ready under the declared folder name; fails_when=the page is reported no-entry-page or not listed; why_new=Cycle 0105 hosted review (parent real path); seam=discoverStaticPages; no_claim=links on Windows without symlink privilege (test skipped there)
-test('the discovery lists the page of examples when examples is a link to a folder inside the repository', async (context) => {
+// Value: protects=a list of pages that was cut says why; fails_when=the pages past the number vanish without a word; no_claim=the number itself
+test('a list of more pages than status names is reported as cut', async (context) => {
   // Arrange
-  if (process.platform === 'win32') {
-    context.skip('symlinks need privileges on Windows')
-    return
-  }
-  const repository = await createStaticPageRepository(context)
-  await rename(
-    join(repository.root, 'examples'),
-    join(repository.root, 'demos'),
+  const { folder: root, dispose } = await folderWith(
+    Object.fromEntries(
+      Array.from({ length: 51 }, (_, index) => [
+        `page${String(index).padStart(2, '0')}/index.html`,
+        '<html></html>',
+      ]),
+    ),
   )
-  await symlink('demos', join(repository.root, 'examples'))
+  context.after(() => dispose())
   // Act
-  const discovery = await discoverStaticPages(repository.root)
+  const discovery = await discoverStaticPages(root)
   // Assert
-  assert.deepEqual(discovery.packages, [
-    {
-      packageRoot: 'examples/page',
-      ready: true,
-      missing: [],
-      entry: 'index.html',
-    },
-  ])
+  assert.equal(discovery.packages.length, 50)
+  assert.equal(discovery.packages[49]?.packageRoot, 'page49')
+  assert.equal(discovery.packagesTruncated, true)
+  assert.equal(discovery.packagesTruncatedReason, 'limit')
 })

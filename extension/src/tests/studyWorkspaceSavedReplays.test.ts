@@ -29,7 +29,7 @@ type Harness = Awaited<ReturnType<typeof workspaceHarness>>
 /**
  * Saves a browser study under a run of its own; with `learning` it holds the chat's title and question.
  * @returns The saved study.
- * @example const study = await saveStudy(library, '2026-09-20T00:00:01.000Z', { title: 'Adding an invoice', question: 'How is an invoice added?' })
+ * @example const study = await saveStudy(library, '2026-09-20T00:00:01.000Z', { title: 'Adding a booking', question: 'How is a booking added?' })
  */
 async function saveStudy(
   library: LearningLibrary,
@@ -94,8 +94,8 @@ test('the Learning Library names every saved replay by its title, its question o
   try {
     const library = await harness.reader.learningStorage()
     const titled = await saveStudy(library, '2026-12-01T00:00:00.000Z', {
-      title: 'Adding an invoice',
-      question: 'How is an invoice added?',
+      title: 'Adding a booking',
+      question: 'How is a booking added?',
     })
     const untitled = await saveStudy(library, '2026-11-20T00:00:00.000Z')
     const store = harness.service.nodeHistoryStore!
@@ -119,7 +119,7 @@ test('the Learning Library names every saved replay by its title, its question o
       rows.map(({ key, label, kind }) => [key, `${label} | ${kind}`]),
     )
     assert.deepEqual(labels, {
-      [`browser:${titled.id}`]: 'Adding an invoice | Browser replay',
+      [`browser:${titled.id}`]: 'Adding a booking | Browser replay',
       [`browser:${untitled.id}`]: 'Theme | Browser replay',
       [`node-test:${plainTest.studyId}`]:
         'theme › switches to dark | Test replay',
@@ -141,8 +141,8 @@ test('a study that cannot be opened stays in the list with its reason, and the o
   try {
     const library = await harness.reader.learningStorage()
     const sound = await saveStudy(library, '2026-12-01T00:00:00.000Z', {
-      title: 'Adding an invoice',
-      question: 'How is an invoice added?',
+      title: 'Adding a booking',
+      question: 'How is a booking added?',
     })
     await addRecording(library, sound.id)
     const damaged = await saveStudy(library, '2026-11-01T00:00:00.000Z')
@@ -172,7 +172,7 @@ test('a study that cannot be opened stays in the list with its reason, and the o
       return row && { label: row.label, state: row.state }
     }
     assert.deepEqual(shown(sound.id), {
-      label: 'Adding an invoice',
+      label: 'Adding a booking',
       state: 'openable',
     })
     assert.deepEqual(shown(damaged.id), {
@@ -210,8 +210,8 @@ test('repairing a study from the library makes it open again', async () => {
   try {
     const library = await harness.reader.learningStorage()
     const study = await saveStudy(library, '2026-12-01T00:00:00.000Z', {
-      title: 'Adding an invoice',
-      question: 'How is an invoice added?',
+      title: 'Adding a booking',
+      question: 'How is a booking added?',
     })
     await addRecording(library, study.id)
     const catalogFile = (await readdir(library.directory)).find(
@@ -232,8 +232,8 @@ test('repairing a study from the library makes it open again', async () => {
         row?.isRepairable,
       ]),
       [
-        ['Adding an invoice', 'unopenable', true],
-        ['Adding an invoice', 'openable', false],
+        ['Adding a booking', 'unopenable', true],
+        ['Adding a booking', 'openable', false],
       ],
     )
   } finally {
@@ -388,8 +388,8 @@ test('deleting a study from the library asks the usual question by the study’s
   try {
     const library = await harness.reader.learningStorage()
     const study = await saveStudy(library, '2026-12-01T00:00:00.000Z', {
-      title: 'Adding an invoice',
-      question: 'How is an invoice added?',
+      title: 'Adding a booking',
+      question: 'How is a booking added?',
     })
     await namedRows(harness)
 
@@ -410,7 +410,7 @@ test('deleting a study from the library asks the usual question by the study’s
     assert.match(dialog?.title ?? '', /^Move this saved study to the /)
     assert.match(
       JSON.stringify(dialog?.options),
-      /Adding an invoice · Repository browser study · /,
+      /Adding a booking · Repository browser study · /,
     )
     assert.equal(removed?.status, 'moved')
     assert.match(removed?.text ?? '', /The library now holds 0 of 64/)
@@ -429,8 +429,8 @@ test('the hover text of a browser replay holds the whole question, the result an
     const library = await harness.reader.learningStorage()
     const savedAt = '2026-12-01T00:00:00.000Z'
     const study = await saveStudy(library, savedAt, {
-      title: 'Adding an invoice',
-      question: 'How is an invoice added?\nStart at the button.',
+      title: 'Adding a booking',
+      question: 'How is a booking added?\nStart at the button.',
     })
     await namedRows(harness)
 
@@ -441,7 +441,7 @@ test('the hover text of a browser replay holds the whole question, the result an
 
     // Assert
     assert.deepEqual(text?.split('\n'), [
-      'How is an invoice added?',
+      'How is a booking added?',
       'Start at the button.',
       '',
       `Browser replay · ${study.finalOutcome} · no recording`,
@@ -567,8 +567,8 @@ test('the Saved studies list names a browser study and a test replay by the labe
   try {
     const library = await harness.reader.learningStorage()
     const study = await saveStudy(library, '2026-12-01T00:00:00.000Z', {
-      title: 'Adding an invoice',
-      question: 'How is an invoice added?',
+      title: 'Adding a booking',
+      question: 'How is a booking added?',
     })
     const history = await saveTwoStopNodeHistory(
       harness.service.nodeHistoryStore!,
@@ -583,7 +583,7 @@ test('the Saved studies list names a browser study and a test replay by the labe
     await waitUntil(
       () =>
         lastView(harness)?.studies.some(
-          ({ label }) => label === 'Adding an invoice',
+          ({ label }) => label === 'Adding a booking',
         ) === true,
       'the name of the browser study',
       READER_RESULT_BOUND_MS,
@@ -593,7 +593,7 @@ test('the Saved studies list names a browser study and a test replay by the labe
     const labels = Object.fromEntries(
       lastView(harness)!.studies.map(({ id, label }) => [id, label]),
     )
-    assert.equal(labels[study.id], 'Adding an invoice')
+    assert.equal(labels[study.id], 'Adding a booking')
     assert.equal(labels[history.studyId], 'switches to dark')
   } finally {
     await harness.close()

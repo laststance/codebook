@@ -16,9 +16,9 @@ import { openServerRepository } from './nodeServerHistoryFixture'
 
 const executeFile = promisify(execFile)
 
-/** The crate file the article cites: `closest_match` on lines 1 to 4 and its unit test on lines 6 to 12. */
+/** The crate file the article cites: `nearest_label` on lines 1 to 4 and its unit test on lines 6 to 12. */
 export const RUST_FIXTURE_SOURCE = [
-  'pub fn closest_match(input: &str) -> usize {',
+  'pub fn nearest_label(input: &str) -> usize {',
   '    let distance = input.len();',
   '    distance',
   '}',
@@ -26,15 +26,15 @@ export const RUST_FIXTURE_SOURCE = [
   '#[cfg(test)]',
   'mod tests {',
   '    #[test]',
-  '    fn closest_match_finds_typo() {',
-  '        assert_eq!(super::closest_match("abc"), 3);',
+  '    fn nearest_label_finds_typo() {',
+  '        assert_eq!(super::nearest_label("abc"), 3);',
   '    }',
   '}',
   '',
 ].join('\n')
 
 /**
- * Tracks `src/lib.rs` in a harness's repository and publishes the book `crate` whose node `closest-match` cites the whole file, so a rust-test declaration over it pins as a real start does.
+ * Tracks `src/lib.rs` in a harness's repository and publishes the book `crate` whose node `nearest-label` cites the whole file, so a rust-test declaration over it pins as a real start does.
  * @param harness - A service harness ({@link createHarness}, or a reader harness built on it).
  * @returns A rust-test declaration that passes `rustTestConfigSchema`: stops on lines 3 and 10, one required value each.
  * @example const configuration = await publishRustArticle(harness)
@@ -55,10 +55,10 @@ export async function publishRustArticle(harness: {
     key: 'crate-article',
     document: {
       title: 'Crate',
-      summary: 'How closest_match measures a typo.',
+      summary: 'How nearest_label measures a typo.',
       nodes: [
         {
-          id: 'closest-match',
+          id: 'nearest-label',
           title: 'Closest match',
           sections: [
             { title: 'Closest match', text: 'Source-derived explanation.' },
@@ -76,12 +76,12 @@ export async function publishRustArticle(harness: {
     book: {
       bookId: 'crate',
       revision: 1,
-      nodeId: 'closest-match',
+      nodeId: 'nearest-label',
       anchorIndex: 0,
     },
     testFile: 'src/lib.rs',
     testHash: hash,
-    testName: 'tests::closest_match_finds_typo',
+    testName: 'tests::nearest_label_finds_typo',
     source: { path: 'src/lib.rs', hash, line: 3, column: 5 },
     inspections: [{ path: 'distance', mode: 'value', required: true }],
     additionalStops: [

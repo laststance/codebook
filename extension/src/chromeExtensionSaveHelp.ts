@@ -6,6 +6,7 @@ import {
   OPEN_SAVED_REPLAY_HELP,
 } from './constants'
 import { citableEventsHelp } from './utils/citableEventsHelp'
+import { keptReplayHelp } from './utils/keptReplayHelp'
 
 /** One code of a chrome-extension history, as the `save` section words it for an agent. */
 interface ExtensionSaveCodeHelp {
@@ -121,7 +122,7 @@ const EXTENSION_SAVE_CODE_HELP: Record<
 }
 
 /**
- * Builds the `save` section of `codebook://help/chrome-extension`: the one canonical text for saving a chrome-extension run as an Extension replay (the route, the references, the verdicts, one row per history code and one worked example that a doc test parses with the material schema).
+ * Builds the `save` section of `codebook://help/chrome-extension`: the one canonical text for saving a chrome-extension run as an Extension replay (the route, the references, the verdicts, one row per history code and one invented example that a doc test parses with the material schema).
  * Called by {@link chromeExtensionHelp}; the README and the skill link here instead of retelling it.
  * @returns The JSON-serializable section.
  * @example chromeExtensionSaveHelp().example.tool // => 'codebook_explain_node_history'
@@ -134,11 +135,10 @@ export function chromeExtensionSaveHelp() {
       'codebook_status reports API 1.13 or later (compare the number after the dot as a whole number: 1.13 is later than 1.9). On an older API, tell the learner to update Codebook and do not try to save an extension explanation.',
     historyByteLimit: `${EXTENSION_HISTORY_JOURNAL_LIMIT_BYTES} bytes of events, snapshots and sources per history (frame files are apart); past it later entries are not recorded and the history reads partial (${EXTENSION_HISTORY_REASON_CODES.sizeLimit}).`,
     route: [
-      'Explain each stop in chat as before, then codebook_stop after the last explained click: the history is sealed. Read chromeExtension.history and chromeExtension.historyIssue; a history that is unavailable or failed saves nothing, so say why.',
+      'Explain each stop in the chat while the extension stands there, then codebook_stop after the last explained click: the history is sealed. Read chromeExtension.history and chromeExtension.historyIssue; a history that is unavailable or failed saves nothing, so say why.',
       `${citableEventsHelp('chromeExtension.historyUri', 'every captured stop (with the context its step has to name) and the result')} A pause you want to cite stands in /events too; one entry in full is its own resource.`,
-      'codebook_explain_node_history with expectedRevision 0 (or the current revision) and content whose steps cite every stop you explained (with its sourceHash and context), a pause you rely on, and the result.',
-      'Read the run resource again: chromeExtension.learningCoverage and chromeExtension.learningMissing say what the material still lacks; add it and save again with the revision the answer names.',
-      'Claim a saved replay only when chromeExtension.learningCoverage is complete and chromeExtension.captureMissing is an empty list.',
+      'codebook_explain_node_history with expectedRevision 0 (or the current revision) and content whose steps answer the question; each observed step cites the recorded entry it rests on: a stop (with its sourceHash and context), a pause or the result.',
+      keptReplayHelp('chromeExtension'),
       OPEN_SAVED_REPLAY_HELP,
     ],
     references: [
@@ -158,10 +158,8 @@ export function chromeExtensionSaveHelp() {
       saved:
         'The history is sealed: the Learning Library lists it and opens it as an Extension replay.',
       captureComplete: `captureMissing is an empty list: no partial reason holds. captureMissing lists {code, text, params} with the codes below, at most ${NODE_SERVER_MISSING_LIST_LIMIT} plus captureMissingCount.`,
-      learningComplete:
-        'learningCoverage is complete: the material cites every captured stop that was reached and the result. learningMissing lists what it still lacks.',
-      claimRule:
-        'Say a saved replay exists only when learningCoverage is complete and captureMissing is empty; otherwise name each missing part and what would add it.',
+      explained:
+        'learningCoverage reads saved: an explanation is saved. learningMissing lists the recorded entries without a step; it is information and makes the replay no worse.',
     },
     codes: Object.entries(EXTENSION_HISTORY_REASON_CODES).map(
       ([key, code]) => ({
@@ -197,25 +195,30 @@ export function chromeExtensionSaveHelp() {
       },
     ],
     example: {
+      invented:
+        "An invented reading-list extension, to show the form and the tone: say why a step is there and what would go wrong without it, not that a script is paused. Use none of its words; write about the learner's code, in their language.",
       tool: 'codebook_explain_node_history',
       arguments: {
         studyId:
           '<chromeExtension.historyUri without codebook://node-history/>',
         expectedRevision: 0,
         content: {
-          question: 'What does the popup button do?',
-          title: 'The popup button through the worker',
+          question: 'What does the Keep button in the popup do?',
+          title: 'Keeping a page survives the popup',
           summary:
-            'The popup sends a message, the service worker answers it, and the popup shows the answer.',
-          participants: [{ id: 'extension', label: 'Extension' }],
+            'Keep puts the open page on the reading list. The popup closes as soon as somebody clicks elsewhere, and everything it was doing ends with it. So it only asks, and the service worker, which goes on without the popup, writes the list and answers how many pages are on it.',
+          participants: [
+            { id: 'popup', label: 'Popup' },
+            { id: 'worker', label: 'Service worker' },
+          ],
           steps: [
             {
-              id: 'stop-1',
-              from: 'extension',
-              to: 'extension',
-              label: 'Popup stop',
+              id: 'ask',
+              from: 'popup',
+              to: 'worker',
+              label: 'Hands the page over',
               explanation:
-                'The popup script is paused before it sends the message.',
+                'The popup sends the address of the open page and writes nothing itself. A write it had begun could be cut off when the popup closes.',
               evidence: 'observed',
               reference: {
                 type: 'stop',
@@ -225,11 +228,12 @@ export function chromeExtensionSaveHelp() {
               },
             },
             {
-              id: 'stop-2',
-              from: 'extension',
-              to: 'extension',
-              label: 'Worker stop',
-              explanation: 'The service worker is paused as it receives it.',
+              id: 'keep',
+              from: 'worker',
+              to: 'worker',
+              label: 'Adds it once',
+              explanation:
+                'The worker looks first whether the page is on the list, so a second click changes nothing. known is false here: the page is new and goes on the list.',
               evidence: 'observed',
               reference: {
                 type: 'stop',
@@ -239,11 +243,12 @@ export function chromeExtensionSaveHelp() {
               },
             },
             {
-              id: 'result',
-              from: 'extension',
-              to: 'extension',
-              label: 'Result',
-              explanation: 'The popup shows the recorded answer.',
+              id: 'count',
+              from: 'worker',
+              to: 'popup',
+              label: 'Tells how many',
+              explanation:
+                'The popup shows the new number. For the person who clicked, this is the only sign that the page was kept.',
               evidence: 'observed',
               reference: { type: 'result', sequence: 9 },
             },
@@ -251,7 +256,7 @@ export function chromeExtensionSaveHelp() {
         },
       },
       successCheck:
-        'The answer carries the new revision. Read the run resource: chromeExtension.learningCoverage complete and chromeExtension.captureMissing empty means saved and complete.',
+        'The answer carries the new revision: the explanation is saved. The run resource then says what the recording lacks (chromeExtension.captureMissing) and what no step cites (chromeExtension.learningMissing).',
       conflictFix:
         'IDEMPOTENCY_CONFLICT names the current revision: re-read the learning material, retry once with that revision. INVALID_REFERENCE names the citation and the nearest valid sequences: re-read the history events, correct the citation, retry once.',
     },

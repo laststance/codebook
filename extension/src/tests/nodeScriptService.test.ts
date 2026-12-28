@@ -44,7 +44,11 @@ function scriptConfigurationOf(harness: Pick<Harness, 'configuration'>) {
 /** Starts a script run on a service whose environment creates a {@link FakeNodeScriptRuntime}, and waits for its preparation unless the confirmation is held. */
 async function startFakeScriptRun(
   harness: Harness,
-  options: { key?: string; holdConfirmation?: boolean } = {},
+  options: {
+    key?: string
+    holdConfirmation?: boolean
+    library?: { packageRoot: string }
+  } = {},
 ) {
   const { service } = harness
   const run = new FakeNodeScriptRuntime()
@@ -66,7 +70,10 @@ async function startFakeScriptRun(
     instanceId: service.instanceId,
     profile: NODE_SCRIPT_PROFILE,
     key: options.key ?? 'first',
-    configuration: scriptConfigurationOf(harness),
+    configuration: {
+      ...scriptConfigurationOf(harness),
+      ...(options.library ? { library: options.library } : {}),
+    },
   })
   const record = service.record(receipt)
   if (!options.holdConfirmation) await record.preparation
@@ -138,7 +145,7 @@ test('the run resource carries the nodeScript block with the names the help docu
   assert.equal(ended.nodeScript.end.exitCode, 3)
 })
 
-// protects=a chat that ends a script run is told to save what it explained, with the events a step cites; fails_when=the stop's answer lacks beforeAnswering or explainArguments for a script; no_claim=the other kinds of runs (beforeAnswering tests)
+// protects=a chat that ends a script run is told to save what it explained; fails_when=the stop's answer lacks beforeAnswering or explainArguments for a script; no_claim=the other kinds of runs (beforeAnswering tests)
 test('stopping a script run at its first stop asks the chat to save an explanation before it answers', async (context) => {
   // Arrange
   const harness = await createHarness()
@@ -165,17 +172,11 @@ test('stopping a script run at its first stop asks the chat to save an explanati
   // Assert
   assert.match(
     state.beforeAnswering ?? '',
-    /^The learner can replay this run, but nothing explains its stops yet\./,
+    /^The learner can replay this run, but nothing explains it yet\./,
   )
   assert.deepEqual(state.explainArguments, {
     studyId: `${service.instanceId}_${record.id}`,
     expectedRevision: 0,
-    content: {
-      steps: [
-        { reference: { type: 'stop', sequence: 2 } },
-        { reference: { type: 'end', sequence: 3 } },
-      ],
-    },
   })
 })
 
@@ -328,7 +329,7 @@ test('a script start that declares library and nodeOptions is refused before any
   assert.equal(createdRuns, 0)
 })
 
-// protects=codebook_status lists the node-script profile with its help, adapter, no action and the 60 s running-time limit; fails_when=the profile is missing or advertises an action; no_claim=the machine readiness
+// protects=codebook_status lists the node-script profile with its help, adapter, no action and its running-time limit; fails_when=the profile is missing or advertises an action; no_claim=the machine readiness
 test('codebook_status lists the node-script profile with its help and limits', async (context) => {
   // Arrange
   const harness = await createHarness()
@@ -349,7 +350,7 @@ test('codebook_status lists the node-script profile with its help and limits', a
     profile?.limits && 'scriptRunningTimeoutMs' in profile.limits
       ? profile.limits.scriptRunningTimeoutMs
       : undefined,
-    60_000,
+    300_000,
   )
   assert.equal(profile?.prerequisites.ready, true)
 })
@@ -450,4 +451,20 @@ test('a script run is prepared with the time left of the service deadline', asyn
 
   // Assert
   assert.equal(run.prepareLimits?.runTimeoutMs, 600_000)
+})
+
+// Value: protects=a run that builds a library first has the time of that build on top of the time every run has; fails_when=a build of minutes eats the time the learner has at the stops; no_claim=the run's own timer
+test('a script run that builds a library has the time of the build on top', async (context) => {
+  // Arrange
+  const nowMs = 1_000_000
+  const harness = await createHarness({ now: () => nowMs })
+  context.after(() => harness.close())
+
+  // Act
+  const { run } = await startFakeScriptRun(harness, {
+    library: { packageRoot: 'packages/widgets' },
+  })
+
+  // Assert
+  assert.equal(run.prepareLimits?.runTimeoutMs, 1_800_000)
 })

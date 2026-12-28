@@ -16,6 +16,18 @@ export type PhpTestClass = {
   mayInheritTests: boolean
 }
 
+const pestTestSchema = z.object({
+  /** As the file writes it; `null` when the program puts it together, from a variable or a loop. */
+  title: z.string().nullable(),
+  /** Whether it is declared with `it()`, which Pest puts before the title. */
+  isIt: z.boolean(),
+  /** The titles of the `describe` blocks around it, the outermost first. */
+  blocks: z.array(z.string().nullable()),
+})
+
+/** A test a file declares with Pest's functions, as its text says it; nothing was loaded. */
+export type PestTest = z.infer<typeof pestTestSchema>
+
 const testFileAnswerSchema = z.union([
   z.object({
     classes: z.array(
@@ -27,23 +39,23 @@ const testFileAnswerSchema = z.union([
         mayInheritTests: z.boolean(),
       }),
     ),
-    hasPestTests: z.boolean(),
+    pestTests: z.array(pestTestSchema),
   }),
   z.object({ syntaxError: z.string() }),
 ])
 
 /**
- * Reads which classes and methods a test file declares, by PHP's own tokenizer.
+ * Reads which classes and methods, and which tests of Pest, a test file declares, by PHP's own tokenizer.
  *
  * Why it exists: a test that PHPUnit would not find ends as a run without a stop, which says nothing about the reason; here the refusal can list what is there. PHP reads the file as it does before a run and executes none of it.
  * Called by {@link planPhpTestExecution}.
  *
  * @param checker - The PHP of the run.
  * @param file - The file's real path, and how a sentence names it.
- * @returns The classes in the file's order and whether tests of Pest stand in it; or PHP's sentence about a file it cannot parse.
+ * @returns The classes and the tests of Pest, each in the file's order; or PHP's sentence about a file it cannot parse.
  * @throws `PHP_TEST_SOURCE_REFUSED` (`test-file`) when PHP gives no answer about it.
  * @example await readPhpTestFile(checker, { realPath: '/repo/tests/CartTest.php', path: 'tests/CartTest.php' })
- * // => { classes: [{ name: 'Shop\\Tests\\CartTest', isAbstract: false, hasParent: true, methods: ['testTotal'], mayInheritTests: false }], hasPestTests: false }
+ * // => { classes: [{ name: 'Shop\\Tests\\CartTest', isAbstract: false, hasParent: true, methods: ['testTotal'], mayInheritTests: false }], pestTests: [] }
  */
 export async function readPhpTestFile(
   checker: PhpChecker,

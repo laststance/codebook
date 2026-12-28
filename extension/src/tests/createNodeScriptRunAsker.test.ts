@@ -11,7 +11,7 @@ import { defer } from './utils/defer'
 const QUESTION = {
   runId: '1234567890abcdef',
   entry: 'test-esm.mjs',
-  packageRoot: 'examples/publish-ci/node',
+  packageRoot: 'examples/release-check/node',
 }
 
 // protects=the dialog names the entry, the package folder and the run, and says the script may change files, databases or remote services; fails_when=the learner is not told what runs or that it has real effects; no_claim=the editor's rendering of the modal
@@ -32,7 +32,7 @@ test('the dialog names the script, its package folder and the run and warns of i
   // Assert
   assert.equal(accepted, true)
   assert.equal(shown[0]?.message, 'Run test-esm.mjs once?')
-  assert.match(shown[0]?.detail ?? '', /examples\/publish-ci\/node/)
+  assert.match(shown[0]?.detail ?? '', /examples\/release-check\/node/)
   assert.match(shown[0]?.detail ?? '', /run 12345678\./)
   assert.match(
     shown[0]?.detail ?? '',

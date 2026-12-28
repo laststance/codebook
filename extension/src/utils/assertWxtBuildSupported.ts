@@ -1,20 +1,13 @@
 import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { MIN_NODE_MAJOR_VERSION, WXT_SUPPORTED_MAJOR_MINOR } from '../constants'
+import { MIN_NODE_MAJOR_VERSION, WXT_CONFIG_FILE_NAMES } from '../constants'
 import type { StudyError } from '../errors'
 
 import { createExtensionBuildError } from './createExtensionBuildError'
+import type { WxtBuildInput } from './extensionBuildTypes'
 import { listTrackedFiles } from './listTrackedFiles'
 import { readInstalledWxtVersion } from './readInstalledWxtVersion'
-import type { WxtBuildInput } from './wxtBuildTypes'
-
-const WXT_CONFIG_NAMES = [
-  'wxt.config.ts',
-  'wxt.config.mts',
-  'wxt.config.js',
-  'wxt.config.mjs',
-]
 
 /** Raises the refusal of a `wxt-build` run that cannot start: nothing started, so the build did not run and Chrome did not start. */
 function refuse(
@@ -38,11 +31,11 @@ async function exists(path: string): Promise<boolean> {
 }
 
 /**
- * Checks everything that can be known before the WXT build process starts, and refuses with `EXTENSION_BUILD_UNSUPPORTED` and a `details.reason` when one fails.
+ * Checks everything that can be known before the WXT build process starts, and refuses with `EXTENSION_BUILD_UNSUPPORTED` and a `details.reason` when one fails. The installed WXT's version is no reason: whether its `build()` works shows when it runs.
  * Called first by {@link buildWxtExtension}; nothing is spawned or written when it throws.
  * @param input - The build input: roots and the resolved external Node.
- * @returns The installed WXT version (a `0.21.x` release).
- * @throws `StudyError` `EXTENSION_BUILD_UNSUPPORTED` with reason `no-wxt-config`, `wxt-not-installed`, `wxt-version`, `node-version` or `wxt-dir-tracked`, checked in that order.
+ * @returns The installed WXT version.
+ * @throws `StudyError` `EXTENSION_BUILD_UNSUPPORTED` with reason `no-wxt-config`, `wxt-not-installed`, `node-version` or `wxt-dir-tracked`, checked in that order.
  * @example
  * await assertWxtBuildSupported(input) // => '0.21.4'
  */
@@ -51,7 +44,9 @@ export async function assertWxtBuildSupported(
 ): Promise<string> {
   const hasConfig = (
     await Promise.all(
-      WXT_CONFIG_NAMES.map((name) => exists(join(input.projectRoot, name))),
+      WXT_CONFIG_FILE_NAMES.map((name) =>
+        exists(join(input.projectRoot, name)),
+      ),
     )
   ).some(Boolean)
   if (!hasConfig)
@@ -64,17 +59,6 @@ export async function assertWxtBuildSupported(
     throw refuse(
       'wxt-not-installed',
       "WXT is not installed for `extensionRoot`; install the project's dependencies.",
-    )
-  // Release versions only: a prerelease such as 0.21.0-beta.1 does not match.
-  if (
-    !new RegExp(
-      `^${WXT_SUPPORTED_MAJOR_MINOR.replace('.', '\\.')}\\.\\d+$`,
-    ).test(wxtVersion)
-  )
-    throw refuse(
-      'wxt-version',
-      `This version builds WXT ${WXT_SUPPORTED_MAJOR_MINOR} only; the project has ${wxtVersion}.`,
-      { version: wxtVersion },
     )
   const nodeMajor = Number(input.node?.version.split('.')[0])
   if (

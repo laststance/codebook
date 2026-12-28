@@ -1,5 +1,3 @@
-import { NEXT_PAGES_PAGE_EXPRESSION } from '../constants'
-
 import { pagesCompiledPathOfModuleUrl } from './pagesCompiledPathOfModuleUrl'
 import type { PagesHitReader, PagesManifest } from './pagesHitReader'
 import { pagesRequestPathOf } from './pagesRequestPathOf'
@@ -28,10 +26,14 @@ type PagesRenderedPage =
 type PagesPageReadFacts = {
   /** The synchronous frame of the renderer's traced call (`renderToHTMLImpl`), where `pathname` is in scope; `undefined` when the stack holds none (after an `await`). */
   pathnameCallFrameId: string | undefined
+  /** The renderer's variable that holds the page's route on that frame ({@link NextPagesDataFunctionCall.pageExpression}). */
+  pageExpression: string
   /** The script addresses of the frames inside the data-function call frame, the one nearest the call frame first. */
   insideFrameUrls: readonly string[]
   /** The entry page's route (its `pages-manifest.json` key). */
   entryRoute: string
+  /** The extensions the project's Next reads pages with ({@link ResolvedNextPackage.pageExtensions}); Next's defaults when absent. */
+  pageExtensions?: readonly string[] | undefined
 }
 
 /** What one source of the page came to: a route, nothing, or a spent budget. */
@@ -61,7 +63,7 @@ type ManifestReader = () => Promise<BudgetedRead<PagesManifest | undefined>>
  * - `unreadable` when no source named a page: one request for another route, more than one request, or a manifest that cannot be read leaves the request without an answer, and a module frame that the request contradicts, or that names another page without a request to back it, is not an answer
  * - `timed-out` when the budget ended during a read
  * @example
- * await readPagesRenderedPage({ pathnameCallFrameId: 'f3', insideFrameUrls: [], entryRoute: '/' }, reader, budget) // => { state: 'read', route: '/', evidence: 'frame' }
+ * await readPagesRenderedPage({ pathnameCallFrameId: 'f3', pageExpression: 'pathname', insideFrameUrls: [], entryRoute: '/' }, reader, budget) // => { state: 'read', route: '/', evidence: 'frame' }
  */
 export async function readPagesRenderedPage(
   facts: PagesPageReadFacts,
@@ -71,11 +73,7 @@ export async function readPagesRenderedPage(
   >,
   budget: VerdictBudget,
 ): Promise<PagesRenderedPage> {
-  const fromPathname = await routeFromPathname(
-    facts.pathnameCallFrameId,
-    reader,
-    budget,
-  )
+  const fromPathname = await routeFromPathname(facts, reader, budget)
   if (fromPathname.status !== 'none') return pageOfFrameRead(fromPathname)
   // The module frame and the request both need the manifest; one read serves both.
   let manifestRead: ReturnType<ManifestReader> | undefined
@@ -84,10 +82,7 @@ export async function readPagesRenderedPage(
       () => reader.pagesManifest(),
       budget,
     ))
-  const fromModule = await routeFromPageModuleFrame(
-    facts.insideFrameUrls,
-    readManifest,
-  )
+  const fromModule = await routeFromPageModuleFrame(facts, readManifest)
   if (fromModule.status === 'timeout') return { state: 'timed-out' }
   const fromRequest = await routeFromRequests(
     reader.outstandingRequests(),
@@ -106,18 +101,19 @@ function pageOfFrameRead(
     : { state: 'read', route: read.route, evidence: 'frame' }
 }
 
-/** Evaluates `pathname` on the traced call's synchronous frame; the frame does not exist after an `await`. */
+/** Evaluates the renderer's route variable (`pathname`) on the traced call's synchronous frame; the frame does not exist after an `await`. */
 async function routeFromPathname(
-  callFrameId: string | undefined,
+  facts: Pick<PagesPageReadFacts, 'pathnameCallFrameId' | 'pageExpression'>,
   reader: Pick<PagesHitReader, 'evaluateOnCallFrame'>,
   budget: VerdictBudget,
 ): Promise<PageSourceRead> {
+  const { pathnameCallFrameId: callFrameId, pageExpression } = facts
   if (callFrameId === undefined) return NO_ROUTE
   const read = await readWithinVerdictBudget(
     () =>
       reader.evaluateOnCallFrame({
         callFrameId,
-        expression: NEXT_PAGES_PAGE_EXPRESSION,
+        expression: pageExpression,
         // The expression is a plain identifier; these flags keep it from running anything else.
         silent: true,
         throwOnSideEffect: true,
@@ -139,11 +135,11 @@ async function routeFromPathname(
 
 /** Moves from the page-module frame nearest the data-function call frame to its route through the manifest. */
 async function routeFromPageModuleFrame(
-  insideFrameUrls: readonly string[],
+  facts: Pick<PagesPageReadFacts, 'insideFrameUrls' | 'pageExtensions'>,
   readManifest: ManifestReader,
 ): Promise<PageSourceRead> {
-  const compiledPaths = insideFrameUrls
-    .map(pagesCompiledPathOfModuleUrl)
+  const compiledPaths = facts.insideFrameUrls
+    .map((url) => pagesCompiledPathOfModuleUrl(url, facts.pageExtensions))
     .filter((path) => path !== undefined)
   // A stack without a page-module frame costs no manifest read.
   if (compiledPaths.length === 0) return NO_ROUTE

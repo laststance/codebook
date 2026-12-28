@@ -14,7 +14,7 @@ import {
  * @param appKind - Whose app the folder must hold, for the folder refusals' words.
  * @returns The real repository root and the real app folder (the same path for the root app).
  * @throws `INVALID_CONFIGURATION` when `packageRoot` is no folder inside the repository ({@link resolveDeclaredFolder}).
- * @example await resolveReadinessFolders('/repo', 'apps/app', 'expoWeb') // => { repositoryRoot: '/repo', packageRoot: '/repo/apps/app' }
+ * @example await resolveReadinessFolders('/repo', 'apps/mobile', 'expoWeb') // => { repositoryRoot: '/repo', packageRoot: '/repo/apps/mobile' }
  */
 export async function resolveReadinessFolders(
   repositoryRoot: string,

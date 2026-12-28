@@ -53,6 +53,52 @@ export function deepActiveElement(): Element | null {
   return active
 }
 
+/**
+ * Stands in for `document` where page code written for a plain page looks into open shadow roots too: its searches, its focused element and its hit test go through them, everything else is the document's own.
+ * Serialized into browser evaluation payloads by {@link throughOpenShadowRoots}; must remain self-contained.
+ */
+function shadowPiercingDocument(
+  collect: typeof collectShadowMatches,
+  hitAtPoint: typeof deepHitAtPoint,
+  activeElement: typeof deepActiveElement,
+): Document {
+  return new Proxy(document, {
+    get: (target, name): unknown => {
+      if (name === 'querySelectorAll') return collect
+      if (name === 'elementFromPoint') return hitAtPoint
+      if (name === 'activeElement') return activeElement()
+      const value: unknown = Reflect.get(target, name)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+}
+
+/**
+ * Rewrites a command that evaluates page code so the code's `document` looks into open shadow roots ({@link shadowPiercingDocument}); any other command stays as it is.
+ * Called by {@link prepareExtensionOperation} on a `content-script` surface, where the extension draws its controls in a shadow root and the page run's engine searches the document alone.
+ * @param method - The CDP method.
+ * @param params - Its parameters.
+ * @returns The parameters to send.
+ * @example throughOpenShadowRoots('Runtime.evaluate', { expression: "document.querySelectorAll('#q').length" })
+ */
+export function throughOpenShadowRoots(
+  method: string,
+  params: Record<string, unknown>,
+): Record<string, unknown> {
+  const piercing = `(${shadowPiercingDocument.toString()})(${collectShadowMatches.toString()}, ${deepHitAtPoint.toString()}, ${deepActiveElement.toString()})`
+  if (method === 'Runtime.evaluate')
+    return {
+      ...params,
+      expression: `((document) => (${String(params.expression)}))(${piercing})`,
+    }
+  if (method === 'Runtime.callFunctionOn')
+    return {
+      ...params,
+      functionDeclaration: `function(...args) { return ((document) => (${String(params.functionDeclaration)}))(${piercing}).apply(this, args); }`,
+    }
+  return params
+}
+
 /** Checks whether a text control is connected, enabled, writable, and visible on screen. */
 export function isEditableTextControlVisible(
   element: HTMLInputElement | HTMLTextAreaElement,

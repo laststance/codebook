@@ -113,7 +113,7 @@ test('probeRustHostTriple fails with sideEffects none when rustc -vV omits host'
   )
 })
 
-// protects=a repository that pins a toolchain rustup has to install first (oxc's 1.101.0) starts, and one that rustup cannot install says so; fails_when=the install is cut off after the probe's five seconds, or the refusal hides rustup's words
+// protects=a repository that pins a toolchain rustup has to install first starts, and one that rustup cannot install says so; fails_when=the install is cut off after the probe's five seconds, or the refusal hides rustup's words
 test('the host triple waits for rustup to install a pinned toolchain and names what rustup answered', async () => {
   // Arrange
   const clock = createLibraryClock()

@@ -62,6 +62,18 @@ test('a server stop is refused when nothing proves where the server code runs', 
   ])
 })
 
+// Protects from: a server stop in an app on Vite 4 or 5 being armed although nothing can prove the line that ran, or being refused as code that runs elsewhere.
+test('a server stop with a Vite that knows no environments is refused for its version', () => {
+  // Arrange
+  const olderVite = describeViteServerRuntime({}, ['vite:json'], undefined)
+  // Act
+  const refusal = viteServerCodeRefusal(olderVite)
+  // Assert
+  assert.equal(refusal?.code, 'VITE_UNSUPPORTED')
+  assert.equal(refusal?.details?.reason, 'server-stop-vite-version')
+  assert.match(refusal?.message ?? '', /older than 6/)
+})
+
 // Protects from: an app on Cloudflare's plugin being told only that it is not supported, with no name to look for.
 test('server code in workerd is refused with the name of what runs it', () => {
   // Arrange

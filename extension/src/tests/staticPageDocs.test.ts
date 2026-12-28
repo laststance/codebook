@@ -30,7 +30,7 @@ test('the README describes the static-page adapter, the needs-bundler gap and it
     'is listed not ready with the gap `needs-bundler`',
     "imports a bare specifier such as `import 'lib'`",
     '`examples/page`',
-    '`STATIC_PAGE_UNSUPPORTED` (reasons `no-entry-page`, `needs-bundler`, `entry-unreadable` and `not-a-static-page`)',
+    '`STATIC_PAGE_UNSUPPORTED` (reasons `no-entry-page`, `no-script`, `needs-bundler`, `entry-unreadable` and `not-a-static-page`)',
     '`STATIC_PAGE_SERVER_FAILED` (reasons `listen-failed`',
     '`STATIC_PAGE_SEAL_FAILED` (reasons `outside-package`, `node-modules`, `not-in-page-script`, `ambiguous-source`, `unmapped-line`, `map-limit`, `map-unreadable`',
     'The `staticPageQuickStart` section of the repository-browser help',
@@ -39,23 +39,26 @@ test('the README describes the static-page adapter, the needs-bundler gap and it
   assert.deepEqual(missing, [])
 })
 
-// Value: protects=the README tells a learner that library redirects the page's CDN import to the checked-out library, that an absent path ends the run with library-path-absent, and that without library the page loads the published copy and the run says so; fails_when=the redirect, the refusal or the published-copy sentence is removed; no_claim=that the redirect works for a given CDN URL
-test('the README explains the CDN redirect with library, library-path-absent and the published copy without it', async () => {
+// Value: protects=the README and the help name each cause for which the packed library cannot stand in for the CDN's file, so a chat that meets one finds what it means; fails_when=a cause leaves either; no_claim=that the run raises it
+test('README and help name every cause of library-path-absent', async () => {
   // Arrange
-  const readme = await readPackaged('README.md')
+  const texts = [
+    await readPackaged('README.md'),
+    JSON.stringify(staticPageHelp()),
+  ]
+  const causes = [
+    'absent',
+    'too-large',
+    'unreadable',
+    'imports-by-name',
+    'integrity',
+  ]
   // Act
-  const missing = [
-    'declares `library` (the pack route), Codebook builds and packs the checked-out library',
-    "in place of the page's CDN import of that package",
-    '`https://unpkg.com/<name>@<version>/<path>` and `https://cdn.jsdelivr.net/npm/<name>@<version>/<path>`',
-    "with the build's source map inline",
-    '`REPOSITORY_BROWSER_LIBRARY_REFUSED` and the reason `library-path-absent`',
-    'Its `details.cause` is `absent` (the packed build lacks the path), `too-large` (a file over 32 MiB) or `unreadable` (a directory or a read error).',
-    'Without `library`, the page loads the published copy from the CDN (named in the served page or in one of its same-origin scripts), and the run says so',
-    'that copy is not the checked-out library',
-  ].filter((phrase) => !readme.includes(phrase))
+  const missing = texts.map((text) =>
+    causes.filter((cause) => !text.includes(cause)),
+  )
   // Assert
-  assert.deepEqual(missing, [])
+  assert.deepEqual(missing, [[], []])
 })
 
 // Value: protects=the README states the API 1.42 version line, the study format 23 save and the older-Codebook listing for a static-page run; fails_when=the API line still says 1.41, or format 23 or the update sentence is missing; no_claim=that the study writer saves format 23
@@ -141,26 +144,24 @@ test('README, skill and help state page discovery and the contents rules of a st
   const help = JSON.stringify(staticPageHelp())
   // Act
   const missingFromReadme = [
-    'in `examples/*` and in `apps/*`; a `packageRoot` you declare elsewhere is judged with the same rules when the run starts',
+    'the folders of the `.html` pages Git tracks',
     'A reference that starts with `//` or with a scheme (`https:`, `data:`, `blob:` and any other) is remote',
     'Only a `<link>` whose `rel` contains `stylesheet` or `modulepreload`, or `preload` with `as="script"` or `as="style"`, is judged',
     'a malformed import map is ignored',
     'malformed percent-encoding counts as a missing file',
     'answers only requests for its own loopback host (`127.0.0.1:<port>` or `localhost:<port>`) and never serves a file or folder whose name starts with `.`',
     'also behind a backslash or through a link',
-    'at most 3 levels and 16 files, so a code-split chunk is covered',
   ].filter((phrase) => !readme.includes(phrase))
   const missingFromSkill = [
-    'in `examples/*` and in `apps/*`, and a declared `packageRoot` elsewhere is judged when the run starts',
+    'the folders of the `.html` pages Git tracks',
   ].filter((phrase) => !skill.includes(phrase))
   const missingFromHelp = [
-    'examples/* and in apps/*',
+    'the folders of the .html pages Git tracks',
     'starts with // or with a scheme',
     'rel contains stylesheet or modulepreload',
     'malformed import map is ignored',
     'answers 403 to a request whose Host is not its own',
     'also behind a backslash or through a link',
-    'at most 3 levels and 16 files',
   ].filter((phrase) => !help.includes(phrase))
   // Assert
   assert.deepEqual(missingFromReadme, [])

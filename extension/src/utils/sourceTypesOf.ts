@@ -12,6 +12,7 @@ import type { SourceType, SourceTypes, TypeWay } from './writtenType'
 const TYPED_SCRIPT_PATH = /\.(?:[cm]?tsx?|vue|svelte|astro)$/i
 
 const NOTHING_READ: SourceTypes = {
+  isKnownLanguage: false,
   isRead: true,
   at: () => undefined,
   named: () => undefined,
@@ -162,15 +163,22 @@ export function sourceTypesOf(
   const text = lines.join('\n')
   if (TYPED_SCRIPT_PATH.test(path)) {
     const scripts = placedScriptsOf(lines, path)
-    if (!scripts || !syntax) return { ...NOTHING_READ, isRead: false }
+    if (!scripts || !syntax)
+      return { ...NOTHING_READ, isKnownLanguage: true, isRead: false }
     const types = scriptTypesOf(text, scripts, shownWord)
-    return { isRead: true, ...types, ...scriptWaysOf(syntax, types.named) }
+    return {
+      isKnownLanguage: true,
+      isRead: true,
+      ...types,
+      ...scriptWaysOf(syntax, types.named),
+    }
   }
   const language = wordLanguageOf(path)
   if (!language) return NOTHING_READ
   const source = tokenizedSourceOf(lines, path)
   const types = wordTypesOf(source, language, shownWord)
   return {
+    isKnownLanguage: true,
     isRead: true,
     lines: types.map(({ line }) => line),
     at: (line) => types.find((type) => type.line === line),

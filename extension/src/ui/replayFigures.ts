@@ -297,7 +297,9 @@ export function installReplayFigures(
     // An arrow down runs along the right side of the states, an arrow back up along the left one.
     const arrows = figure.moves.map(({ from, to, events }) => {
       const isDown = to > from
-      const reach = Math.min(64, 20 + Math.abs(to - from) * 9)
+      // Each length of an arrow has a reach of its own, up to what the strip holds, so no two lie on each other.
+      const reach =
+        20 + Math.abs(to - from) * Math.min(9, 44 / (figure.states.length - 1))
       const x = (distance: number): number =>
         isDown ? distance : gutter - distance
       const leaves = from * pitch + middle + (isDown ? 5 : -5),

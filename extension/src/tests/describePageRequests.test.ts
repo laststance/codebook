@@ -6,14 +6,14 @@ import type { PageRequest } from '../utils/pageRequestsFact'
 
 const unanswered: PageRequest = {
   method: 'GET',
-  path: '/dashboard/invoices',
+  path: '/reception/bookings',
   type: 'fetch',
   sentAfterMs: 312,
   state: 'unanswered',
 }
 const answered: PageRequest = {
   method: 'POST',
-  path: '/dashboard/invoices',
+  path: '/reception/bookings',
   type: 'xhr',
   sentAfterMs: 418,
   state: 'answered',
@@ -73,7 +73,7 @@ test('two listed requests are named with their delay and their no answer yet and
   // Assert
   assert.equal(
     sentence,
-    "Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: GET /dashboard/invoices (312 ms after the input, no answer yet); POST /dashboard/invoices (418 ms after the input, status 200 received).",
+    "Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: GET /reception/bookings (312 ms after the input, no answer yet); POST /reception/bookings (418 ms after the input, status 200 received).",
   )
 })
 
@@ -92,7 +92,7 @@ test('one failed request reads 1 request and failed or cancelled', () => {
   // Assert
   assert.equal(
     sentence,
-    "Between operation 2's input and this pause, Codebook observed the page send 1 request to the application: GET /dashboard/invoices (312 ms after the input, failed or cancelled).",
+    "Between operation 2's input and this pause, Codebook observed the page send 1 request to the application: GET /reception/bookings (312 ms after the input, failed or cancelled).",
   )
 })
 
@@ -111,7 +111,7 @@ test('listed requests of the entry load window are timed from the start of the e
   // Assert
   assert.equal(
     sentence,
-    'Between the start of the entry load and this pause, Codebook observed the page send 1 request to the application: GET /dashboard/invoices (12 ms after the start of the entry load, status 200 received).',
+    'Between the start of the entry load and this pause, Codebook observed the page send 1 request to the application: GET /reception/bookings (12 ms after the start of the entry load, status 200 received).',
   )
 })
 
@@ -131,8 +131,8 @@ test('omitted requests end the sentence with how many are not listed', () => {
   assert.deepEqual(
     [several, one],
     [
-      "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET /dashboard/invoices (312 ms after the input, no answer yet). 3 more requests of this window are not listed.",
-      "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET /dashboard/invoices (312 ms after the input, no answer yet). 1 more request of this window is not listed.",
+      "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET /reception/bookings (312 ms after the input, no answer yet). 3 more requests of this window are not listed.",
+      "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET /reception/bookings (312 ms after the input, no answer yet). 1 more request of this window is not listed.",
     ],
   )
 })
@@ -156,7 +156,7 @@ test('a list that was not confirmed in time says it may be incomplete', () => {
     [emptySentence, listedSentence],
     [
       "No request of the page to the application was observed between operation 1's input and this pause. The page's connection did not confirm in time, so this list may be incomplete.",
-      "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET /dashboard/invoices (312 ms after the input, no answer yet). 2 more requests of this window are not listed. The page's connection did not confirm in time, so this list may be incomplete.",
+      "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: GET /reception/bookings (312 ms after the input, no answer yet). 2 more requests of this window are not listed. The page's connection did not confirm in time, so this list may be incomplete.",
     ],
   )
 })
@@ -190,7 +190,7 @@ test('an answered request without a status reads status received', () => {
   // Assert
   assert.equal(
     sentence,
-    "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: POST /dashboard/invoices (418 ms after the input, status received).",
+    "Between operation 1's input and this pause, Codebook observed the page send 1 request to the application: POST /reception/bookings (418 ms after the input, status received).",
   )
 })
 
@@ -212,6 +212,6 @@ test('an answer of the browser’s cache or a service worker reads status receiv
   // Assert
   assert.equal(
     sentence,
-    "Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: POST /dashboard/invoices (418 ms after the input, status 200 received from the browser's cache); GET /dashboard/invoices (418 ms after the input, status 200 received from a service worker).",
+    "Between operation 1's input and this pause, Codebook observed the page send 2 requests to the application: POST /reception/bookings (418 ms after the input, status 200 received from the browser's cache); GET /reception/bookings (418 ms after the input, status 200 received from a service worker).",
   )
 })

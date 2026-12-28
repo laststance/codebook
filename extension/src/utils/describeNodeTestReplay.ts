@@ -119,12 +119,17 @@ type NodeTestReplayTestName = {
 }
 
 /**
- * The name a test replay gives the runner that ran its test, by the configuration's `adapter` (Cycle 0156): a Bun test replay names Bun's test runner before its test, and a Vitest replay names none, so it reads as it did before Bun's runner existed.
+ * The name a test replay gives the runner that ran its test, by the configuration's `adapter`; a Vitest replay names none, as in every version before other runners existed.
  * Read by {@link describeNodeTestReplay} for the Application pane's test line and accessible name.
  */
 const NODE_TEST_RUNNER_NAMES: Readonly<
   Partial<Record<NodeTestConfiguration['adapter'], string>>
-> = { 'bun-test': 'Bun test', 'node-native': 'Node test' }
+> = {
+  'bun-test': 'Bun test',
+  'node-native': 'Node test',
+  jest: 'Jest test',
+  mocha: 'Mocha test',
+}
 
 /**
  * Words what a test replay shows the learner outside its Save, so Saved studies, the Study pane and the Application pane read as the String catalog writes them; called by the Study workspace for each Saved studies row, by {@link projectNodeTestSection} for the Study pane's test replay section, and by {@link projectNodeTestApplication} for the Application pane.

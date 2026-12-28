@@ -137,6 +137,45 @@ test('two windows save the same revision of a server learning material and exact
   assert.equal(stored?.revision, 1)
 })
 
+// Value: protects=a long explanation the chat was allowed to write: one that uses the whole size a summary may have is saved and read back; fails_when=the file counts what Codebook writes around the summary (study, revision, time) against the summary's own size, so the save fails after the summary was accepted; no_claim=a summary above that size, which is refused with its reason
+test('an explanation as large as a summary may be is saved and opens again', async (context) => {
+  // Arrange: 131,072 bytes of summary, most of them in steps that need no evidence.
+  const { repository } = await openServerRepository(context)
+  const { header, sequences } = await writeServerHistory(repository)
+  const content = serverMaterial({
+    request: sequences.request,
+    stop: sequences.stops[0]!,
+    response: sequences.response,
+  })
+  for (let index = 0; index < 16; index++)
+    content.steps.push({
+      id: `reason-${index}`,
+      from: 'server',
+      to: 'server',
+      label: 'why',
+      explanation: 'x'.repeat(index < 15 ? 8_100 : 1),
+      evidence: 'unknown',
+    })
+  const last = content.steps.at(-1)!
+  last.explanation = 'x'.repeat(
+    131_072 - Buffer.byteLength(JSON.stringify(content)) + 1,
+  )
+
+  // Act
+  await repository.serverHistories.saveLearningMaterial(
+    header.studyId,
+    0,
+    content,
+  )
+
+  // Assert
+  assert.equal(Buffer.byteLength(JSON.stringify(content)), 131_072)
+  const saved = await repository.serverHistories.readLearningMaterial(
+    header.studyId,
+  )
+  assert.deepEqual(saved?.content, content)
+})
+
 // protects=two windows saving the same revision of a test history's material get one success and one conflict under the storage lock; fails_when=the second window's read passes before the first window's write; no_claim=server histories (their own test above)
 test('two windows save the same revision of a test learning material and exactly one succeeds', async (context) => {
   // Arrange
@@ -211,7 +250,7 @@ test('a server learning material saved in another window shows its title and cov
   assert.equal(before?.title, undefined)
   assert.equal(before?.learningCoverage, 'none')
   assert.equal(after?.title, 'Creating an item')
-  assert.equal(after?.learningCoverage, 'complete')
+  assert.equal(after?.learningCoverage, 'saved')
   assert.equal(after?.materialRevision, 1)
 })
 

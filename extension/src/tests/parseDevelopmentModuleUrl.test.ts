@@ -8,7 +8,7 @@ test('reads the layer and the path of a development module address and nothing e
   // Arrange
   const urls = [
     'webpack-internal:///(middleware)/./auth.config.ts',
-    'webpack-internal:///(app-pages-browser)/app/lib/actions.ts?1a2b',
+    'webpack-internal:///(app-pages-browser)/app/desk/actions.ts?1a2b',
     'webpack-internal:///./theme.tsx',
     'file:///app/auth.config.ts',
     undefined,
@@ -18,7 +18,7 @@ test('reads the layer and the path of a development module address and nothing e
   // Assert
   assert.deepEqual(parsed, [
     { layer: 'middleware', path: 'auth.config.ts' },
-    { layer: 'app-pages-browser', path: 'app/lib/actions.ts' },
+    { layer: 'app-pages-browser', path: 'app/desk/actions.ts' },
     { path: 'theme.tsx' },
     undefined,
     undefined,

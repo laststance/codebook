@@ -149,7 +149,7 @@ test('the help and the MCP instructions share one app selection rule', async (co
   assert.ok(protocol.includes('${NEXT_APP_SELECTION_RULE}'))
   assert.ok(NEXT_APP_SELECTION_RULE.includes('rootIsApp'))
   assert.ok(NEXT_APP_SELECTION_RULE.includes('never makes the root the choice'))
-  assert.ok(NEXT_APP_SELECTION_RULE.includes('packagesTruncated'))
+  assert.ok(NEXT_APP_SELECTION_RULE.includes('packageRoot'))
 })
 
 // protects=the refusal-to-fix table has one anchor per new details.reason and the cross-adapter packageRoot table names all three adapters; fails_when=a reason or adapter row leaves the help; no_claim=that another lane's errors carry these reasons yet
@@ -211,7 +211,7 @@ test('the bundled skill 1.0.71 gates packageRoot on API 1.18 and never opens a n
     'never makes the root the choice',
     "Never ask the learner to open the app's folder",
     'say which package runs',
-    '`packagesTruncated` is true',
+    'is not listed',
     '`package-root-fresh-session`',
   ])
     assert.ok(skill.includes(phrase), phrase)

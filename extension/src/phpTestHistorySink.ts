@@ -22,11 +22,16 @@ function recordedVersions({
   phpVersion,
   xdebugVersion,
   phpunitVersion,
+  pestVersion,
 }: PhpTestTargetFacts): Partial<
-  Pick<PhpTestTargetFacts, 'phpVersion' | 'xdebugVersion' | 'phpunitVersion'>
+  Pick<
+    PhpTestTargetFacts,
+    'phpVersion' | 'xdebugVersion' | 'phpunitVersion' | 'pestVersion'
+  >
 > {
+  const versions = { phpVersion, xdebugVersion, phpunitVersion, pestVersion }
   return Object.fromEntries(
-    Object.entries({ phpVersion, xdebugVersion, phpunitVersion }).filter(
+    Object.entries(versions).filter(
       ([, version]) => phpVersionSchema.safeParse(version).success,
     ),
   )
@@ -50,10 +55,14 @@ export class PhpTestHistorySinkImpl
       return this.input.writer.appendTarget({
         ...recordedVersions(facts),
         runner: facts.runner,
-        testClass: cutTextToLength(
-          this.hide(facts.testClass),
-          PHP_NAME_MAX_CHARS,
-        ),
+        ...(facts.testClass === undefined
+          ? {}
+          : {
+              testClass: cutTextToLength(
+                this.hide(facts.testClass),
+                PHP_NAME_MAX_CHARS,
+              ),
+            }),
         elapsedMs: this.structural(elapsedMs),
       })
     })

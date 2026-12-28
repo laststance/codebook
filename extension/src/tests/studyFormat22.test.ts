@@ -198,10 +198,10 @@ test('a replay reopened after a window reload keeps the stops in order with thei
   assert.deepEqual(
     marks.map((mark) => [mark.index, mark.kind, mark.title, mark.state]),
     [
-      [1, 'choose', 'Customer', 'done'],
+      [1, 'choose', 'Attendee', 'done'],
       [2, 'text', 'Amount', 'done'],
       [3, 'click', 'Pending', 'done'],
-      [4, 'click', 'Create Invoice', 'done'],
+      [4, 'click', 'Create Booking', 'done'],
     ],
   )
 })

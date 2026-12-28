@@ -7,8 +7,8 @@ import { nextPathnameOf } from './nextPathnameOf'
  * @param entryPath - The configured entry path (a query does not decide).
  * @returns The committed document's pathname when it differs from the entry path; `undefined` when it is the entry path or the URL names no page.
  * @example
- * pathnameLeftFromEntry('http://localhost:3000/login?next=%2F', '/dashboard') // => '/login'
- * pathnameLeftFromEntry('http://localhost:3000/dashboard/?x=1', '/dashboard') // => undefined
+ * pathnameLeftFromEntry('http://localhost:3000/login?next=%2F', '/shop') // => '/login'
+ * pathnameLeftFromEntry('http://localhost:3000/shop/?x=1', '/shop') // => undefined
  */
 export function pathnameLeftFromEntry(
   committedUrl: string,

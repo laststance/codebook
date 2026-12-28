@@ -26,13 +26,6 @@ const executeFile = promisify(execFile),
   sourceHash =
     '5e707638ceba927d6f9dbef0ee9935ebc85198b1f6bc55531c8dc64a1e13846b'
 
-/** The most bytes of one cited source, as each answer about the repository names them. */
-const SOURCE_LIMITS_NAMED = [
-  ['sourceBytes', 262_144],
-  ['bashSourceBytes', 1_048_576],
-  ['phpSourceBytes', 1_048_576],
-]
-
 /** Connects actual MCP/HTTP/SDK boundaries to real tracked files while leaving all runtime prerequisites absent. @example const harness = await repositoryProtocolHarness() */
 async function repositoryProtocolHarness() {
   const harness = await createHarness({
@@ -183,8 +176,8 @@ test('installed SDK advertises object-shaped repository tools and source-only au
   }
 })
 
-// Value: protects=a chat that decides from the limits whether it can cite a large PHP test class or a long Bash script; fails_when=one of the three answers leaves a language out, so a file that can be cited reads there as too large, or gives another number than the reading does; no_claim=the bound itself, which phpSourceCatalog.test.ts reads files against
-test('the status, the source list and the repository help name the same source limits, those of Bash and PHP files among them', async () => {
+// Protects: a chat that decides from the limits whether it can cite a long file; all three answers tell it the bound a read is held to.
+test('the status, the source list and the repository help name the same source limit', async () => {
   // Arrange
   const harness = await repositoryProtocolHarness()
   try {
@@ -209,14 +202,14 @@ test('the status, the source list and the repository help name the same source l
     // Assert
     const limits = answers.map((answer) =>
       Array.from(
-        answer.matchAll(/\\?"((?:bash|php)?[sS]ourceBytes)\\?":(\d+)/g),
+        answer.matchAll(/\\?"(\w*[sS]ourceBytes)\\?":(\d+)/g),
         ([, name, bytes]) => [name, Number(bytes)],
       ),
     )
     assert.deepEqual(limits, [
-      SOURCE_LIMITS_NAMED,
-      SOURCE_LIMITS_NAMED,
-      SOURCE_LIMITS_NAMED,
+      [['sourceBytes', 1_048_576]],
+      [['sourceBytes', 1_048_576]],
+      [['sourceBytes', 1_048_576]],
     ])
   } finally {
     await harness.close()
@@ -857,7 +850,7 @@ test('the description of codebook_source tells an agent to take every citation a
     // Assert
     assert.equal(
       tools.tools.find((tool) => tool.name === 'codebook_source')?.description,
-      "Read a tracked UTF-8 source with its full-byte hash and line count; of a long file ask for the lines you need with startLine and endLine. numberedText gives the source's lines once, each after its one-based number and a tab: take the line of every citation and every stop from it instead of counting lines. Use that path/hash and inclusive line ranges as article citations. Does not execute or navigate.",
+      "Read a tracked UTF-8 source with its full-byte hash and line count; of a long file ask for the lines you need with startLine and endLine; an endLine behind the last line gives the lines up to the last. numberedText gives the source's lines once, each after its one-based number and a tab: take the line of every citation and every stop from it instead of counting lines. Use that path/hash and inclusive line ranges as article citations. Does not execute or navigate.",
     )
   } finally {
     await harness.close()
@@ -1275,8 +1268,8 @@ test('a publish with an unknown key that is no member of the document is still r
   }
 })
 
-// Value: protects=MCP agents reading `codebook://help/repository` learning that `.svelte`, `.vue`, and `.astro` single-file components are eligible repository sources; fails_when=`resources.ts` omits `COMPONENT_SOURCE_EXTENSIONS` from `boundaries.extensions`; why_new=Cycle 0183 Part 2; seam=none; no_claim=Next Pages server-bundle citation gate (kept separate via `sourceExclusion` default)
-test('codebook://help/repository advertises .svelte, .vue, and .astro in boundaries.extensions', async () => {
+// Protects: a chat that reads the help knows that it may cite a schema or a workflow, why a file is refused, and where a run can pause.
+test('codebook://help/repository names every reason a file is refused and the files a run pauses in', async () => {
   // Arrange
   const harness = await repositoryProtocolHarness()
   try {
@@ -1287,19 +1280,25 @@ test('codebook://help/repository advertises .svelte, .vue, and .astro in boundar
     })
 
     // Assert
-    const extensions = z
+    const { boundaries } = z
       .object({
         data: z.object({
-          boundaries: z.object({ extensions: z.array(z.string()) }),
+          boundaries: z.object({
+            sourceBytes: z.number(),
+            excluded: z.record(z.string(), z.string()),
+            stops: z.string(),
+          }),
         }),
       })
-      .parse(repositoryHelp.structuredContent).data.boundaries.extensions
-    assert.deepEqual(
-      ['.svelte', '.vue', '.astro'].filter((extension) =>
-        extensions.includes(extension),
-      ),
-      ['.svelte', '.vue', '.astro'],
-    )
+      .parse(repositoryHelp.structuredContent).data
+    assert.equal(boundaries.sourceBytes, 1_048_576)
+    assert.deepEqual(Object.keys(boundaries.excluded), [
+      'sensitive-name',
+      'generated-or-dependency',
+      'lockfile',
+      'binary',
+    ])
+    assert.match(boundaries.stops, /\.ts, .*\.rs, .*\.php/)
   } finally {
     await harness.close()
   }

@@ -11,18 +11,18 @@ function entryRenderConfiguration(): Record<string, unknown> {
     book: {
       bookId: 'interface',
       revision: 1,
-      nodeId: 'dashboard-cards',
+      nodeId: 'reception-cards',
       anchorIndex: 0,
     },
     source: {
-      path: 'app/lib/data.ts',
+      path: 'app/desk/data.ts',
       hash: 'a'.repeat(64),
       line: 91,
       column: 3,
     },
     participant: 'server',
     afterOperation: 0,
-    entryPath: '/dashboard',
+    entryPath: '/reception',
     before: [{ kind: 'visible', selector: 'main' }],
     after: [{ kind: 'visible', selector: 'main' }],
     inspections: [{ path: 'data', mode: 'value', required: true }],
@@ -65,7 +65,12 @@ test('a version 3 configuration with operations accepts entry-render server stop
 function browserEntryStop(): Record<string, unknown> {
   return {
     participant: 'browser',
-    source: { path: 'app/ui/a.tsx', hash: 'b'.repeat(64), line: 3, column: 1 },
+    source: {
+      path: 'app/view/a.tsx',
+      hash: 'b'.repeat(64),
+      line: 3,
+      column: 1,
+    },
     anchorIndex: 0,
     inspections: [{ path: 'a', mode: 'value', required: true }],
     afterOperation: 0,
@@ -181,7 +186,7 @@ test('omitted operations with a mixed set of stops names the stop that needs an 
       {
         participant: 'server',
         source: {
-          path: 'app/lib/data.ts',
+          path: 'app/desk/data.ts',
           hash: 'a'.repeat(64),
           line: 120,
           column: 3,

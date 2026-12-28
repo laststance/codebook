@@ -7,10 +7,10 @@ import {
   readRequestAttempts,
 } from './readRequestAttempts'
 
-/** One citation a node run's learning material still owes, and the journal sequences that would satisfy it. */
+/** A recorded entry that a step can explain, and the journal sequences a step may cite for it. */
 export type LearningNeed<Part> = { part: Part; satisfiedBy: number[] }
 
-/** A stop citation a learning material owes: the first recorded hit of a reached declared stop. */
+/** A reached declared stop, named by its first recorded hit. */
 export type StopLearningPart = {
   type: 'stop'
   sequence: number
@@ -19,9 +19,9 @@ export type StopLearningPart = {
 }
 
 /**
- * Lists one need per reached declared stop: the material must cite at least one recorded hit of it.
+ * Lists one entry per reached declared stop; a step that cites any recorded hit of it explains it.
  * @param entries - The journal's entries.
- * @returns The stop needs in declared-stop order of first hit.
+ * @returns The stops in the order of their first hit.
  * @example stopLearningNeeds(entries)[0]?.part.declaredStopIndex // => 0
  */
 export function stopLearningNeeds(
@@ -51,29 +51,29 @@ export function stopLearningNeeds(
 }
 
 /**
- * Decides the verdict of a set of needs against the sequences the saved material cites: `none` when needs exist and none is cited, `complete` when all are, else `partial`.
- * @param needs - Every citation the material owes.
+ * Says whether an explanation is saved, and which recorded entries no step of it cites.
+ *
+ * Why the second is only a list: whoever explains chooses what needs a step. When a replay read as partial because of an entry without one, chats wrote steps that said nothing.
+ * @param needs - The entries a step can explain.
  * @param citedSequences - The sequences the saved material cites; `undefined` before any material was saved.
- * @returns The coverage and every citation still owed, in journal order.
- * @example settleLearningNeeds([], undefined) // => { coverage: 'complete', missing: [] }
+ * @returns The coverage, and the entries without a step in journal order.
+ * @example settleLearningNeeds([], new Set()) // => { coverage: 'saved', missing: [] }
  */
 export function settleLearningNeeds<Part extends { sequence: number }>(
   needs: ReadonlyArray<LearningNeed<Part>>,
   citedSequences: ReadonlySet<number> | undefined,
 ): { coverage: NodeServerLearningCoverage; missing: Part[] } {
-  const unmet = needs.filter(
-    ({ satisfiedBy }) =>
-      !satisfiedBy.some((sequence) => citedSequences?.has(sequence)),
-  )
-  const missing = unmet
+  const missing = needs
+    .filter(
+      ({ satisfiedBy }) =>
+        !satisfiedBy.some((sequence) => citedSequences?.has(sequence)),
+    )
     .map(({ part }) => part)
     .sort((left, right) => left.sequence - right.sequence)
-  if (needs.length > 0 && unmet.length === needs.length)
-    return { coverage: 'none', missing }
-  return { coverage: missing.length === 0 ? 'complete' : 'partial', missing }
+  return { coverage: citedSequences ? 'saved' : 'none', missing }
 }
 
-/** One citation a server history's learning material still owes: the entry a step should cite, with its declared stop and hit for a stop. */
+/** An entry of a server history that no step cites, with its declared stop and hit for a stop. */
 export type NodeServerLearningPart =
   | {
       type: 'sign-in' | 'request' | 'response' | 'request-failed'
@@ -86,14 +86,14 @@ export type NodeServerLearningPart =
       hit: number
     }
 
-/** How much of a server history the chat's material explains: `none` before any needed entry is cited, `complete` when every need is, else `partial`. */
-export type NodeServerLearningCoverage = 'none' | 'partial' | 'complete'
+/** Whether the chat saved an explanation of a history: `none` before the first one, then `saved`. How many entries it cites decides nothing. */
+export type NodeServerLearningCoverage = 'none' | 'saved'
 
 /**
- * Lists one need per request of a history that names them: a step explains a request at its answer or failure, or where it was sent.
+ * Lists one entry per request of a history that names them: a step explains a request at its answer or failure, or where it was sent.
  * Called by {@link evaluateNodeServerLearning}, which uses them for a history of several requests only.
  * @param entries - The journal's entries.
- * @returns The needs in the order the requests were sent; a request that never left owes nothing.
+ * @returns The entries in the order the requests were sent; a request that never left is none.
  * @example severalRequestNeeds(entries).map(({ part }) => part.type) // => ['response', 'response']
  */
 function severalRequestNeeds(
@@ -111,7 +111,7 @@ function severalRequestNeeds(
       outcomeAt === undefined
         ? { part: { type: 'request', sequence }, satisfiedBy: [sequence] }
         : {
-            // The answer comes later than the request and is what the step should show.
+            // The answer comes later than the request and shows what became of it.
             part: {
               type: state === 'broken' ? 'request-failed' : 'response',
               sequence: outcomeAt,
@@ -123,12 +123,12 @@ function severalRequestNeeds(
 }
 
 /**
- * Decides the learning-complete verdict of a server history: the material cites the request (or, when no request was made, the sign-in), at least one recorded hit of every reached declared stop and the recorded terminal entry; further hits and output are optional, and `source` and `end` are never required. A history of several requests owes one citation for each of them instead: its answer or failure, or the request itself.
+ * Says whether a server history has an explanation, and lists what no step of it cites: the request (or, when no request was made, the sign-in), each reached declared stop and the response or failure. Of a history with several requests it lists each request once: at its answer or failure, or where it was sent.
  * Called by the store when it summarizes a server history, by Save and by the MCP resources; the answers cap `missing` with {@link capMissingList}.
  * @param entries - The journal's entries.
  * @param citedSequences - The sequences the saved material cites; `undefined` before any material was saved.
- * @returns The coverage and every citation still owed, in journal order.
- * @example evaluateNodeServerLearning(entries, new Set([1, 3, 6])) // => { coverage: 'complete', missing: [] }
+ * @returns The coverage, and the entries without a step in journal order.
+ * @example evaluateNodeServerLearning(entries, new Set([1, 3, 6])) // => { coverage: 'saved', missing: [] }
  */
 export function evaluateNodeServerLearning(
   entries: readonly NodeServerHistoryEntry[],
@@ -148,7 +148,7 @@ export function evaluateNodeServerLearning(
       satisfiedBy: [request.sequence],
     })
   else {
-    // A history with no request (a failed sign-in, or a run that ended after signing in) still owes one explanation, citing the sign-in.
+    // A history with no request (a failed sign-in, or a run that ended after signing in) begins with the sign-in.
     const signIn = entries.find((entry) => entry.type === 'sign-in')
     if (signIn)
       needs.push({

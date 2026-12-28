@@ -17,7 +17,7 @@ function commonStartOf(one: string, other: string): number {
   while (length < one.length && one[length] === other[length]) length++
   return length
 }
-/** Labels a long value with its start and the words from where it leaves the others that begin alike. Called by {@link stateLabelsOf}. @param alike - The other values with the same start. @example labelWithDifference(value, [other]) // => "'The invoice…the customer is missing in…" */
+/** Labels a long value with its start and the words from where it leaves the others that begin alike. Called by {@link stateLabelsOf}. @param alike - The other values with the same start. @example labelWithDifference(value, [other]) // => "'The order…the customer is missing in…" */
 function labelWithDifference(value: string, alike: readonly string[]): string {
   const differsAt = Math.max(
     ...alike.map((other) => commonStartOf(value, other)),
@@ -41,7 +41,7 @@ function labelWithDifference(value: string, alike: readonly string[]): string {
  * - the value itself when it fits, and {@link EMPTY_TEXT} for an empty one
  * - else its start with an ellipsis, or its start and the words from where it differs, when another one begins alike
  * - with a number behind it when two values still read the same, such as the number 1 and the text "1" that an inspection writes without quotation marks
- * @example stateLabelsOf(['', "'Missing Fields. Failed to Create Invoice.'"]) // => ['(empty text)', "'Missing Fields. Failed to Create Invoi…"]
+ * @example stateLabelsOf(['', "'The order needs a customer and a date first.'"]) // => ['(empty text)', "'The order needs a customer and a date …"]
  */
 export function stateLabelsOf(values: readonly string[]): string[] {
   const starts = values.map((value) =>

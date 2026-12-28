@@ -83,8 +83,8 @@ export type ViteLauncherReport =
   /** The answer to one {@link ViteModuleTransformEvidenceCommand}. */
   | ViteModuleTransformEvidenceReport
 
-/** Why a walk of Vite's client module graph ended early: too many modules, too much transformed code, or its time limit. */
-export type ViteLibraryWalkBound = 'modules' | 'bytes' | 'deadline'
+/** Why a walk of Vite's client module graph ended early: too much transformed code, or its time limit. */
+export type ViteLibraryWalkBound = 'bytes' | 'deadline'
 
 /** Asks the launcher which modules of one library folder Vite's client graph reaches from the entry modules. */
 export type ViteLibraryModulesCommand = {
@@ -95,6 +95,8 @@ export type ViteLibraryModulesCommand = {
   entries: string[]
   /** The real (symlink-resolved) absolute path of the library's folder. */
   libraryFolder: string
+  /** The real absolute paths of the files that hold the run's stops in this library: once Vite serves each of them as a module of its own, the walk ends. Absent when the served library is a build, whose files have other names. */
+  stopFiles?: string[]
 }
 
 /** What the launcher answers to a {@link ViteLibraryModulesCommand}. */
@@ -102,7 +104,7 @@ export type ViteLibraryModulesReport = {
   type: 'vite-library-modules-result'
   /** The `requestId` of the command this answers. */
   requestId: number
-  /** The served URLs (e.g. `/@fs/…/build/modern/query.js`) of every reached module whose real file path lies inside the library folder, in walk order, without duplicates. */
+  /** The served URLs (e.g. `/@fs/…/dist/esm/list.js`) of every reached module whose real file path lies inside the library folder, in walk order, without duplicates; only those of the stop files when each was found. */
   modules: string[]
   /** Whether one of Vite's optimized dependencies has its source inside the library folder (the page may then reach the library pre-bundled). */
   optimizedLibrary: boolean
@@ -110,12 +112,12 @@ export type ViteLibraryModulesReport = {
   bound?: ViteLibraryWalkBound
 }
 
-/** Asks the launcher to verify that one direct plain-JS module's served body differs from disk exclusively in `vite:import-analysis` ESM module specifier rewrites. */
+/** Asks the launcher to verify that one direct plain-JS module's served body differs from disk in nothing but what Vite's own import analysis wrote. */
 export type ViteModuleTransformEvidenceCommand = {
   type: 'vite-module-transform-evidence'
   /** Echoed in the answer so concurrent or timed-out answers never mix. */
   requestId: number
-  /** Served URL path on the owned Vite origin (for example `/@fs/repo/packages/svelte/src/events.js` or `/src/a.js`). */
+  /** Served URL path on the owned Vite origin (for example `/@fs/repo/packages/core/src/events.js` or `/src/a.js`). */
   modulePath: string
   /** Canonical symlink-resolved absolute file path of the declared stop file. */
   expectedRealPath: string
@@ -130,9 +132,9 @@ type ViteModuleTransformEvidenceReport = {
   type: 'vite-module-transform-evidence-result'
   /** The `requestId` of the command this answers. */
   requestId: number
-  /** `true` only when plugin ordering, file identity, pre/post hashes, and ESTree AST comparison all verified specifier-only rewriting. */
+  /** `true` only when plugin ordering, file identity and pre/post hashes prove that Vite's own import analysis alone changed the file. */
   verified: boolean
-  /** Sorted 1-based line numbers whose ESM module specifier literal changed; present when `verified` is `true`. */
+  /** Sorted 1-based lines of the file that Vite rewrote or moved; present when `verified` is `true`. */
   changedLines?: number[]
 }
 

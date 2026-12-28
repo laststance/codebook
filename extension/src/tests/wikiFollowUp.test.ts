@@ -80,10 +80,11 @@ const turnFrom = (
   },
 })
 
+const excerptsOf = (request: string): { path: string; shown: number }[] =>
+  JSON.parse(request.split('Source excerpts: ')[1]!)
+
 const quotedPathsOf = (request: string): string[] =>
-  JSON.parse(request.split('Source excerpts: ')[1]!).map(
-    ({ path }: { path: string }) => path,
-  )
+  excerptsOf(request).map(({ path }) => path)
 
 // Bug: "and why?" was looked up as a question of its own, in files that had nothing to do with the answer before.
 test('a question that only points back reads the last answer’s files again, without asking the model to choose, and tells it the turn before', async (context) => {
@@ -292,7 +293,7 @@ const longFile = (name: string): string =>
   ).join('\n')
 
 // Bug: the file of the answer before took all the room of a small request, and the file the learner asked about was not in it.
-test('when room is short, the file the question names stays and the files of the answer before go', async (context) => {
+test('when room is short, the file the question names gets it, and of the file of the answer before only the cited line is sent', async (context) => {
   // Act
   const requests = await requestsOf(
     context,
@@ -313,7 +314,11 @@ test('when room is short, the file the question names stays and the files of the
   )
 
   // Assert
-  assert.deepEqual(quotedPathsOf(requests.at(-1)!), ['src/two.ts'])
+  const [before, asked] = excerptsOf(requests.at(-1)!)
+  assert.equal(before?.path, 'src/one.ts')
+  assert.equal(before?.shown, 1)
+  assert.equal(asked?.path, 'src/two.ts')
+  assert.ok(asked.shown > 5)
   assert.ok(Buffer.byteLength(requests.at(-1)!) <= 8_192)
 })
 
@@ -346,22 +351,8 @@ test('one long file and a long conversation are cut until the whole request fits
   for (const [request] of requests)
     assert.match(request!, /"path":"src\/one\.ts","shown":\d+,"total":200/)
   await assert.rejects(
-    askWithin(2_000),
+    askWithin(1_800),
     /The editor model takes too little text for this question/,
-  )
-})
-
-// Bug: Cursor's agent began each answer with the question said again and what it was about to do.
-test('the model is asked to begin with the answer itself and to say neither the question nor its plan', async (context) => {
-  // Act
-  const requests = await requestsOf(context, 'And why?', (hashOf) => [
-    turnFrom('How many?', 'Five.', 'src/one.ts', hashOf('src/one.ts')),
-  ])
-
-  // Assert
-  assert.match(
-    requests.at(-1)!,
-    /Begin with the answer itself: the first sentence says what was asked for\. Do not restate the question, name your plan or say how you work\./,
   )
 })
 

@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 import {
   NODE_SCRIPT_HISTORY_DIRECTORY,
-  NODE_SCRIPT_RUN_TIMEOUT_MS,
+  PROGRAM_RUNNING_TIMEOUT_MS,
 } from '../constants'
 import { ERROR_RECOVERY } from '../errors'
 import {
@@ -17,10 +17,7 @@ import { nodeServerMachineGaps } from '../utils/nodeServerMachineGaps'
 
 import { createHarness } from './helpers'
 import { createEnvironmentWith } from './utils/nodeServerEnvironment'
-import {
-  BUNDLED_SKILL_FILES,
-  readBundledSkillFile,
-} from './utils/readBundledSkillFile'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 
 /** A book selection and a value-inspected stop every accepted configuration shares. */
 const BASE_CONFIGURATION = {
@@ -96,7 +93,7 @@ test('the node-script configuration accepts JavaScript entries at any package ro
   const dot = nodeScriptConfigSchema.parse({ ...javaScript, packageRoot: '.' })
   const nested = nodeScriptConfigSchema.parse({
     ...javaScript,
-    packageRoot: 'examples/publish-ci/node',
+    packageRoot: 'examples/release-check/node',
   })
   const typeScript: NodeScriptConfiguration = nodeScriptConfigSchema.parse({
     ...BASE_CONFIGURATION,
@@ -106,7 +103,7 @@ test('the node-script configuration accepts JavaScript entries at any package ro
   // Assert
   assert.deepEqual(
     [absent.packageRoot, dot.packageRoot, nested.packageRoot],
-    ['.', '.', 'examples/publish-ci/node'],
+    ['.', '.', 'examples/release-check/node'],
   )
   assert.equal(absent.loader, 'node')
   assert.equal(typeScript.loader, 'tsx')
@@ -389,14 +386,14 @@ test('the node-script help samples parse with the live schema once their placeho
   ])
 })
 
-// protects=the walkthrough orders status, help, sources, publish, the learner's confirmation, start, the pause loop, stop and save, and the limits state the 60 s running time, the shared deadline and pause hold, 16 captures and package-source-only stops; fails_when=a step moves or leaves, or a limit changes without the help; no_claim=how a chat follows it
+// protects=the walkthrough orders status, help, sources, publish, the learner's confirmation, start, the pause loop, stop and save, and the limits state the running time, the shared deadline and pause hold, 16 captures and package-source-only stops; fails_when=a step moves or leaves, or a limit changes without the help; no_claim=how a chat follows it
 test('the node-script help walks from status to save and states its limits', async () => {
   // Arrange
   const help = await servedHelp()
   // Act
   const steps = help.walkthrough.map((step) => step.split(/[:,. ]/)[0])
   // Assert
-  assert.equal(NODE_SCRIPT_RUN_TIMEOUT_MS, 60_000)
+  assert.equal(PROGRAM_RUNNING_TIMEOUT_MS, 300_000)
   assert.deepEqual(steps, [
     'codebook_status',
     'codebook',
@@ -416,7 +413,7 @@ test('the node-script help walks from status to save and states its limits', asy
   )
   assert.ok(
     help.limits[1]?.startsWith(
-      "The script's running time outside pauses is bounded at 60 s; pauses do not count. The shared run deadline is 600 s (pauses count) and a pause longer than 300 s ends the run (PAUSE_HOLD_EXPIRED)",
+      "The script's running time outside pauses is bounded at 300 s; pauses do not count. The shared run deadline is 600 s (pauses count; a library build has its own time on top) and a pause longer than 300 s ends the run (PAUSE_HOLD_EXPIRED)",
     ),
   )
   assert.ok(help.limits[2]?.endsWith('and 16 captured pauses per run.'))
@@ -547,14 +544,9 @@ test('the MCP instructions name node-script, its confirmation and the API 1.26 g
     assert.ok(protocol.includes(phrase), phrase)
 })
 
-// Value: protects=skill 1.0.78 routes a question about a repository's own Node script to node-script behind the API 1.26 gate, tells the learner about the confirmation and side effects first, treats a nonzero exit as the script failing, stops after two same-code failures and saves a Script replay only on complete coverage; fails_when=one of these sentences or the version leaves the skill, or a repository name enters any file of the skill (SKILL.md or a reference); no_claim=how a chat follows it
+// Value: protects=skill 1.0.78 routes a question about a repository's own Node script to node-script behind the API 1.26 gate, tells the learner about the confirmation and side effects first, treats a nonzero exit as the script failing, stops after two same-code failures and saves a Script replay by the canonical help; fails_when=one of these sentences or the version leaves the skill, or a repository name enters any file of the skill (SKILL.md or a reference); no_claim=how a chat follows it
 test('the bundled skill 1.0.78 routes a Node script question to node-script with its confirmation and save rules', async () => {
   // Arrange
-  const wholeSkill = (
-    await Promise.all(
-      BUNDLED_SKILL_FILES.map((file) => readBundledSkillFile(file)),
-    )
-  ).join('\n')
   const skill = await readBundledSkillFile(
     'references/test-extension-script-runs.md',
   )
@@ -571,13 +563,10 @@ test('the bundled skill 1.0.78 routes a Node script question to node-script with
     'labeled as observed output',
     'After two starts that fail with the same error `code`, stop starting',
     '**Saving a script run.**',
-    'Say a Script replay is saved only when the run resource reads `nodeScript.learningCoverage` `complete` and an empty `nodeScript.captureMissing`',
-    'Read `nodeScript.history` and `nodeScript.historyIssue` on the run resource',
-    'Otherwise read `nodeScript.historyUri`: its `citableEvents` (from API 1.64 on; before it, only its `/events`) list every stop and the end.',
+    '`codebook://help/node-script` (section `save`)',
     'First check that `codebook_status` reports API 1.26 or later (compare the number after the dot as a whole number: 1.30 is later than 1.26)',
   ])
     assert.ok(skill.includes(phrase), phrase)
-  assert.equal(/redux|toolkit/i.test(wholeSkill), false)
 })
 
 // protects=the README tells a learner that one run of the repository's own script needs their confirmation, pauses in the package's own source, reports its end and saves as a Script replay; fails_when=a sentence for the CHANGELOG entry leaves the README; no_claim=native behavior

@@ -9,7 +9,7 @@ import { createEnvironmentWith } from './utils/nodeServerEnvironment'
 test('codebook_status lists the WXT project and the external Node for the chrome-extension profile', async (context) => {
   // Arrange
   const { environment } = await createEnvironmentWith(context, { gaps: [] })
-  const project = join(environment.workspace, 'browser-extension')
+  const project = join(environment.workspace, 'web-extension')
   await mkdir(join(project, 'node_modules', 'wxt'), { recursive: true })
   await writeFile(join(project, 'wxt.config.ts'), '')
   await writeFile(
@@ -22,7 +22,7 @@ test('codebook_status lists the WXT project and the external Node for the chrome
   ]
   // Assert
   assert.deepEqual(JSON.parse(JSON.stringify(profile?.wxtProjects)), [
-    { folder: 'browser-extension', wxtVersion: '0.21.4', supported: true },
+    { folder: 'web-extension', wxtVersion: '0.21.4' },
   ])
   assert.deepEqual(
     { ...profile?.wxtNode },
@@ -30,7 +30,7 @@ test('codebook_status lists the WXT project and the external Node for the chrome
   )
 })
 
-// protects=the external Node is reported only when a WXT project is listed, so a repository without WXT sees no new field about Node; fails_when=wxtNode appears for a repository without a WXT project; no_claim=that wxtProjects is empty for repositories whose config is deeper than two levels, which the discovery test covers
+// protects=the external Node is reported only when a WXT project is listed, so a repository without WXT sees no new field about Node; fails_when=wxtNode appears for a repository without a WXT project; no_claim=where a project may lie, which the discovery test covers
 test('codebook_status reports no external Node for the chrome-extension profile without a WXT project', async (context) => {
   // Arrange
   const { environment } = await createEnvironmentWith(context, { gaps: [] })
@@ -61,6 +61,6 @@ test('codebook_status reports the external Node as not ready when none resolves 
     { nodeVersion: null, nodeReady: false },
   )
   assert.deepEqual(JSON.parse(JSON.stringify(profile?.wxtProjects)), [
-    { folder: '.', wxtVersion: 'missing', supported: false },
+    { folder: '.', wxtVersion: 'missing' },
   ])
 })

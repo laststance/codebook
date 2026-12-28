@@ -11,11 +11,11 @@ import type { BundleSource } from '../repositoryBundle'
 import type { RepositoryConfiguration } from '../repositoryConfigSchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
+import { isComponentSourcePath } from './componentScriptLines'
 import type {
   NextPagesChunkModules,
   NextPagesDiscoveryCache,
 } from './createNextPagesDiscoveryCache'
-import { selectEvaluatedModule } from './extractDevelopmentModule'
 import { parseNextManifest } from './parseNextManifest'
 import { spendOnAcceptedPagesSource } from './readAcceptedPagesSource'
 import type { readDevelopmentBundle } from './readDevelopmentBundle'
@@ -29,11 +29,13 @@ import {
   isSafeCompiledPagePath,
   type NextPagesRoute,
 } from './resolveNextPagesRoute'
+import { selectNextModule } from './selectNextModule'
 import { singleBundleOf } from './singleBundleOf'
 import { sourceExclusion } from './sourceExclusion'
 import type { NextPagesDiscoveryStep } from './spendNextPagesDiscovery'
 
-const PAGES_MANIFEST = '.next/dev/server/pages-manifest.json'
+/** The Pages manifest, in the build folder. */
+const PAGES_MANIFEST = 'server/pages-manifest.json'
 
 const pagesManifestSchema = z.record(z.string(), z.string())
 
@@ -69,19 +71,19 @@ type PagesServerBundleResult =
   | {
       kind: 'not-in-server-compile'
       route: NextPagesRoute['route']
-      /** The compile and the server chunks searched, as paths in `.next/dev`. */
+      /** The compile and the server chunks searched, as paths in the build folder. */
       chunks: string[]
     }
   | {
-      /** The stop's file is not a source a run can cite: a module under `node_modules`, a hidden path, a lockfile, a name Codebook never reads. */
+      /** The stop's file is no source of a Pages compile: a module under `node_modules`, a lockfile, a component of another framework, a name Codebook never reads. */
       kind: 'not-a-workspace-source'
     }
 
 /**
  * Seals one declared server stop of a Pages route from the page's server compile and the server chunks it requires, before the browser opens, so the Next server's debugger can bind it when the server parses the module.
  *
- * Why it exists: the App Router reader ({@link readDevelopmentBundle}) reads only `app-paths-manifest.json` and the `rsc` and `action-browser` layers, and a Pages page's server code lives elsewhere: `pages-manifest.json` names the page's compile (`.next/dev/server/pages/index.js`), whose `(pages-dir-node)` modules are the page and the workspace code it imports. Called by {@link sealPagesServerStop} for each server stop of a Pages run.
- * It verifies the stop's source against the accepted hash (the source keeps its absolute path and SHA-256 whichever package it is in), resolves the route in `.next/dev/server/pages-manifest.json` below the package root to the compile, and takes the eval module `webpack-internal:///(pages-dir-node)/./<package-relative path>` from the compile, else from the server chunks the compile's startup call requires (never a `vendor-chunks/` chunk: it holds `node_modules` code, never a tracked workspace source), without executing any of it. The compile and each server chunk are read and decoded once per run through the cache; the Pages manifest and the stop's source are read again for each stop. Every read is charged to the run's discovery budget ({@link spendOnAcceptedPagesSource}). A module the sealed map does not attribute to the exact workspace original is no match, so Next's own code and a `node_modules` module are never sealed.
+ * Why it exists: the App Router reader ({@link readDevelopmentBundle}) reads only `app-paths-manifest.json` and the `rsc` and `action-browser` layers, and a Pages page's server code lives elsewhere: `pages-manifest.json` names the page's compile (`server/pages/index.js` in the build folder), whose `(pages-dir-node)` modules are the page and the workspace code it imports. Called by {@link sealPagesServerStop} for each server stop of a Pages run.
+ * It verifies the stop's source against the accepted hash (the source keeps its absolute path and SHA-256 whichever package it is in), resolves the route in the build's `server/pages-manifest.json` to the compile, and takes the eval module `webpack-internal:///(pages-dir-node)/./<package-relative path>` from the compile, else from the server chunks the compile's startup call requires (never a `vendor-chunks/` chunk: it holds `node_modules` code, never a tracked workspace source), without executing any of it. The compile and each server chunk are read and decoded once per run through the cache; the Pages manifest and the stop's source are read again for each stop. Every read is charged to the run's discovery budget ({@link spendOnAcceptedPagesSource}). A module the sealed map does not attribute to the exact workspace original is no match, so Next's own code and a `node_modules` module are never sealed.
  * @param request - The repository, the Next package, the stop's source (repository-relative), the route and the run's cache.
  * @returns
  * - `sealed` with the module, the layer `pages-dir-node` and what its discovery measured
@@ -97,8 +99,11 @@ export async function readPagesServerBundle(
 ): Promise<PagesServerBundleResult> {
   const { selected, route } = request
   const nextPackage = request.nextPackage ?? rootNextPackage(request.workspace)
-  // A file under node_modules, a hidden path or a name Codebook never reads is no tracked workspace source: nothing is read for it.
-  if (sourceExclusion(selected.path) !== undefined)
+  // A file under node_modules or with a name Codebook never reads is no tracked workspace source, and Next compiles no Svelte, Vue or Astro component: nothing is read for it.
+  if (
+    sourceExclusion(selected.path) !== undefined ||
+    isComponentSourcePath(selected.path)
+  )
     return { kind: 'not-a-workspace-source' }
   // A file outside the package (a `../` module of Next) is no module of this package's compile: it never seals one.
   if (nextPackage.toPackageRelative(selected.path) === undefined)
@@ -131,7 +136,7 @@ export async function readPagesServerBundle(
  * Resolves a route in the Pages manifest to the path of its server compile; called by {@link readPagesServerBundle}.
  * @param step - The discovery step, which charges the manifest read to the run's budget.
  * @param route - The Pages manifest key, e.g. `/posts/[id]`.
- * @returns The manifest's hash and the compile's path in `.next/dev` (`server/pages/index.js`), absent when the manifest does not list the route or lists an unsafe path.
+ * @returns The manifest's hash and the compile's path in the build folder (`server/pages/index.js`), absent when the manifest does not list the route or lists an unsafe path.
  * @throws When the manifest is unreadable, not JSON or not a record of strings.
  * @example
  * await compileOfRoute(step, '/') // => { manifestHash: '9f2c…', compilePath: 'server/pages/index.js' }
@@ -140,15 +145,14 @@ export async function compileOfRoute(
   step: NextPagesDiscoveryStep,
   route: NextPagesRoute['route'],
 ): Promise<{ manifestHash: string; compilePath?: string }> {
+  const file = `${step.buildFolder}/${PAGES_MANIFEST}`
   const manifest = await step.readBuildText(
-    PAGES_MANIFEST,
+    file,
     REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
   )
-  const compiledPath = parseNextManifest(
-    PAGES_MANIFEST,
-    manifest,
-    pagesManifestSchema,
-  )[route]
+  const compiledPath = parseNextManifest(file, manifest, pagesManifestSchema)[
+    route
+  ]
   return {
     manifestHash: sha256(manifest),
     ...(compiledPath !== undefined && isSafeCompiledPagePath(compiledPath)
@@ -162,7 +166,7 @@ export async function compileOfRoute(
  * The compile is searched first and the chunks are read only when it does not hold the module, so a stop in the page itself costs no chunk read.
  * @param step - The discovery step.
  * @param request - The stop's request (cache, selected source).
- * @param compilePath - The compile's path in `.next/dev`, e.g. `server/pages/index.js`.
+ * @param compilePath - The compile's path in the build folder, e.g. `server/pages/index.js`.
  * @param original - The source's absolute path, its verified text and its package-relative path.
  * @returns The sealed module (`undefined` when none of the files carries it) and the path of every file searched, in order.
  * @throws `Ambiguous application source chunk` for differing copies; a read, budget or decoding failure.
@@ -179,11 +183,11 @@ async function searchServerBuild(
   },
 ): Promise<{ bundle?: BundleSource; searched: string[] }> {
   // Next names the module by its package-relative path, never by the repository-relative one.
-  const scriptUrl = `webpack-internal:///(pages-dir-node)/./${original.packageRelative}`
+  const modulePath = `./${original.packageRelative}`
   const searched = [compilePath]
   const compile = await readNextChunkModules(step, request.cache, compilePath)
   if (!compile) return { searched }
-  const inCompile = moduleOf(step, compile, original, scriptUrl)
+  const inCompile = moduleOf(step, compile, original, modulePath)
   if (inCompile) return { bundle: inCompile, searched }
   const bundles: BundleSource[] = []
   for (const id of compile.requiredChunks) {
@@ -193,7 +197,7 @@ async function searchServerBuild(
     searched.push(chunkPath)
     // A listed chunk with no file establishes nothing about the module.
     const chunk = await readNextChunkModules(step, request.cache, chunkPath)
-    const bundle = chunk && moduleOf(step, chunk, original, scriptUrl)
+    const bundle = chunk && moduleOf(step, chunk, original, modulePath)
     if (bundle) bundles.push(bundle)
     // Yield between bounded chunks so state/stop remain responsive during preparation.
     await setImmediate(undefined, { signal: request.signal })
@@ -202,26 +206,26 @@ async function searchServerBuild(
 }
 
 /**
- * Takes the stop's `(pages-dir-node)` module out of one decoded file; called by {@link searchServerBuild}.
+ * Takes the stop's Pages module out of one decoded file; called by {@link searchServerBuild}.
  * @param step - The discovery step, whose deadline bounds the search.
  * @param chunk - The decoded compile or server chunk.
  * @param original - The source's absolute path and its verified text.
- * @param scriptUrl - The address the module must carry.
+ * @param modulePath - The module as Next names it, e.g. `./src/pages/index.tsx`.
  * @returns The sealed module, or `undefined` when the file does not carry it.
  * @throws When two modules carry the address, a module's identity or map is malformed, or the deadline passes.
  * @example
- * moduleOf(step, compile, { sourcePath, source }, 'webpack-internal:///(pages-dir-node)/./src/pages/index.tsx') // => BundleSource
+ * moduleOf(step, compile, { sourcePath, source }, './src/pages/index.tsx') // => BundleSource
  */
 function moduleOf(
   step: NextPagesDiscoveryStep,
   chunk: NextPagesChunkModules,
   original: Pick<BundleSource, 'sourcePath' | 'source'>,
-  scriptUrl: string,
+  modulePath: string,
 ): BundleSource | undefined {
-  return selectEvaluatedModule(
+  return selectNextModule(
     chunk.moduleTexts,
     { ...original, chunkPath: chunk.chunkPath, chunkHash: chunk.chunkHash },
-    scriptUrl,
+    { layer: 'pages-dir-node', modulePath },
     step.deadline,
   )
 }

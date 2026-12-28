@@ -1,7 +1,6 @@
 import { z } from 'zod'
 
 import {
-  BASH_SCRIPT_SOURCE_LIMIT_BYTES,
   BOOK_MAX_ANCHORS,
   BOOK_MAX_EDGES,
   BOOK_MAX_LINKS,
@@ -12,9 +11,11 @@ import {
   BOOK_SCHEMA_VERSION,
   BOOK_SCHEMA_VERSION_V2,
   BOOK_SECTION_LIMIT_CHARS,
+  LEARNER_LANGUAGE_NOTE,
   BOOK_TITLE_LIMIT_CHARS,
   KEY_LENGTH_LIMIT,
   REPOSITORY_SOURCE_LIMIT_BYTES,
+  SOURCE_WHOLE_ANSWER_LIMIT_BYTES,
   SOURCE_RANGE_MAX_LINES,
 } from './constants'
 import { bookIdSchema, learningItemSchema } from './identitySchemas'
@@ -36,8 +37,7 @@ export {
 export const repositorySourceSchema = z.strictObject({
   path: repositoryPathSchema,
   hash: repositoryHashSchema,
-  // The bound of a Bash or PHP file; {@link validateRepositoryBook} holds each source to the bound of its own language.
-  text: z.string().max(BASH_SCRIPT_SOURCE_LIMIT_BYTES),
+  text: z.string().max(REPOSITORY_SOURCE_LIMIT_BYTES),
   lineCount: z.number().int().positive(),
 })
 export const sourceListSchema = z.strictObject({
@@ -57,7 +57,7 @@ export const sourceReadSchema = z.strictObject({
     .positive()
     .optional()
     .describe(
-      `The first line to answer, for a long file; hash and lineCount stay the whole file's. A Bash script and a PHP file may have up to ${BASH_SCRIPT_SOURCE_LIMIT_BYTES} bytes; one of more than ${REPOSITORY_SOURCE_LIMIT_BYTES} is only read in ranges.`,
+      `The first line to answer, for a long file; hash and lineCount stay the whole file's. A source may have up to ${REPOSITORY_SOURCE_LIMIT_BYTES} bytes; one of more than ${SOURCE_WHOLE_ANSWER_LIMIT_BYTES} is only read in ranges.`,
     ),
   endLine: z
     .number()
@@ -75,12 +75,24 @@ export const bookObservationLinkSchema = z.strictObject({
 })
 export const bookNodeSchema = z.strictObject({
   id: bookIdSchema,
-  title: z.string().min(1).max(BOOK_TITLE_LIMIT_CHARS),
+  title: z
+    .string()
+    .min(1)
+    .max(BOOK_TITLE_LIMIT_CHARS)
+    .describe(LEARNER_LANGUAGE_NOTE),
   sections: z
     .array(
       z.strictObject({
-        title: z.string().min(1).max(BOOK_TITLE_LIMIT_CHARS),
-        text: z.string().min(1).max(BOOK_SECTION_LIMIT_CHARS),
+        title: z
+          .string()
+          .min(1)
+          .max(BOOK_TITLE_LIMIT_CHARS)
+          .describe(LEARNER_LANGUAGE_NOTE),
+        text: z
+          .string()
+          .min(1)
+          .max(BOOK_SECTION_LIMIT_CHARS)
+          .describe(LEARNER_LANGUAGE_NOTE),
       }),
     )
     .min(1)
@@ -95,8 +107,16 @@ export const bookNodeSchema = z.strictObject({
 })
 export const bookDocumentSchema = z
   .strictObject({
-    title: z.string().min(1).max(BOOK_TITLE_LIMIT_CHARS),
-    summary: z.string().min(1).max(BOOK_SECTION_LIMIT_CHARS),
+    title: z
+      .string()
+      .min(1)
+      .max(BOOK_TITLE_LIMIT_CHARS)
+      .describe(LEARNER_LANGUAGE_NOTE),
+    summary: z
+      .string()
+      .min(1)
+      .max(BOOK_SECTION_LIMIT_CHARS)
+      .describe(LEARNER_LANGUAGE_NOTE),
     nodes: z.array(bookNodeSchema).min(1).max(BOOK_MAX_NODES),
     // A document published without this member is one without relationships; the saved revision always holds the list.
     edges: z

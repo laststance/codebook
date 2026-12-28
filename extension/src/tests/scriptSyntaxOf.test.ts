@@ -70,7 +70,7 @@ test('a call is read with its whole name, its function, and what its first word 
   ])
 })
 
-// Value: protects=the same reader; fails_when=a call that is written without brackets of its own is told as something else; why_new=Cycle 0211 (a query of nextjs-dashboard was said to be handed on); seam=none
+// Value: protects=the same reader; fails_when=a call that is written without brackets of its own is told as something else (a query in a template said to be handed on); seam=none
 test('a tagged template, an optional call, new, and a borrowed function are calls, also inside a template text', () => {
   // Arrange
   const source = [

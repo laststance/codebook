@@ -50,7 +50,9 @@ async function cursorHarness(): Promise<Harness> {
 /** What a learner sees of the summary's place, and what the editor was asked for it. */
 function summaryPlaceOf(harness: Harness) {
   return {
-    belowApplication: harness.summaryPart.html.includes('id="learning-title"'),
+    belowApplication: harness.summaryPart.html.includes(
+      'id="learning-material"',
+    ),
     isShown: harness.isSummaryShown(),
     viewCommands: harness.viewFocusCommands
       .map((call) => call.command)
@@ -298,7 +300,7 @@ test('Move Learning Summary… moves the summary of the open replay to a view an
     await harness.reader.moveLearningSummary()
     const inView = {
       belowApplication: harness.summaryPart.html,
-      view: harness.summary.webview.html.includes('id="learning-title"'),
+      view: harness.summary.webview.html.includes('id="learning-material"'),
       place: harness.profileState.get('codebook.learningSummary.place.v1'),
       moveViewLists: harness.commands.filter(
         (command) => command === 'workbench.action.moveFocusedView',
@@ -351,7 +353,7 @@ test('Show it here in the summary’s view brings the open replay’s summary th
     // Act
     harness.summaryViewSays({ type: 'summary-here' })
     await waitUntil(
-      () => harness.summary.webview.html.includes('id="learning-title"'),
+      () => harness.summary.webview.html.includes('id="learning-material"'),
       'the view shows the summary',
       READER_RESULT_BOUND_MS,
     )
@@ -381,7 +383,7 @@ test('In a view of its own… shows the summary in its view before the editor’
     assert.deepEqual(
       {
         isShown: harness.isSummaryShown(),
-        inView: harness.summary.webview.html.includes('id="learning-title"'),
+        inView: harness.summary.webview.html.includes('id="learning-material"'),
         commands: harness.commands.slice(commandsBefore),
         viewCommands: harness.viewFocusCommands.slice(viewCommandsBefore),
       },
@@ -557,7 +559,7 @@ test('with the Application pane closed the summary stands in its own view, and l
     await harness.reader.showLearningSummary()
     const withoutPane = {
       view: harness.summary.visible,
-      summary: harness.summary.webview.html.includes('id="learning-title"'),
+      summary: harness.summary.webview.html.includes('id="learning-material"'),
     }
     await harness.reader.action('focus-app')
     await waitUntil(

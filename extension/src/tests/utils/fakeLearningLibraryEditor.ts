@@ -44,7 +44,7 @@ export type ShownQuickPick = {
  * @example
  * const fake = createFakeLearningLibraryEditor()
  * const library = registerLearningLibrary({ ...fake.options, savedReplays })
- * fake.rows().map((row) => row.label) // => ['Adding an invoice']
+ * fake.rows().map((row) => row.label) // => ['Adding a booking']
  */
 export function createFakeLearningLibraryEditor(
   fakeOptions: { isVisible?: boolean } = {},
