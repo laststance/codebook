@@ -754,7 +754,7 @@ test('a pause in an instance is the stop’s at the column that instance’s map
     () => hasEvent(harness, 'stop.instance-sealed'),
     'the other layer accepted as an instance of the module',
   )
-  const stop = harness.run['stops'][0]!
+  const stop = harness.run['moduleStops'][0]!
   stop.bound = { line: 1, column: 12 }
   const pauseIn = (columnNumber: number) =>
     debuggerPausedEvent({
@@ -919,7 +919,7 @@ test('an older script’s read that ends after a newer script of the same addres
     'the older script accepted',
   )
   // Assert
-  const instances = [...harness.run['stops'][0]!.instances.keys()].sort()
+  const instances = [...harness.run['moduleStops'][0]!.instances.keys()].sort()
   assert.deepEqual(instances, ['save-1', 'save-2'])
 })
 

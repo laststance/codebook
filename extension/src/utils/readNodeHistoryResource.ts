@@ -255,6 +255,8 @@ async function readOneHistory(
   suffix: string | undefined,
 ): Promise<ResourceContent> {
   const store = historyStoreOf(service)
+  // A run that has just ended may still write its last entries.
+  await service.settleHistoryOf(studyId)
   // A server, extension, script or Rust test history reads through its own resource module.
   const resolved = service.nodeHistoryRepository?.resolve(studyId)
   return resolved && resolved.profile !== 'node-test'

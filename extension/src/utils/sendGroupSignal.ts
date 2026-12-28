@@ -7,7 +7,7 @@ export type GroupSignalOutcome = 'group-exists' | 'no-such-group'
 
 /**
  * Sends a signal to every member of an owned process group and says what the system answered, so an owner that saw its leader exit can take "no such group" as the group's end at once instead of asking again under an id another group may take by then ({@link watchBuildTree}).
- * Called by {@link signalProcessGroup} (which keeps only the delivery) and through {@link watchBuildTree}'s `deliver` by the group owners {@link createBuildSpawner} and {@link spawnLldbDapProcess}.
+ * Called by {@link signalProcessGroup} (which keeps only the delivery) and through {@link watchBuildTree}'s `deliver` by the group owners {@link createBuildSpawner}, {@link spawnLldbDapProcess} and {@link launchDevelopmentServer}.
  * @param processGroup - Process group id, the pid of the detached group leader.
  * @param signal - The signal to deliver.
  * @returns `no-such-group` when the system answered `ESRCH`; `group-exists` when the signal was delivered or, on macOS, the group holds only exited members not reaped yet (`EPERM`, see {@link isUnreapedProcessGroupError}).

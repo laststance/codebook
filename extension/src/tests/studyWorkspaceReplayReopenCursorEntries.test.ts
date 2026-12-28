@@ -89,7 +89,7 @@ function editorGroupTabs(
  * Names the tab in front of each editor group, in column order, so a test can tell a source that stands in front of the Application from one that stands in a group of its own.
  * @param harness - The harness whose groups are listed.
  * @returns The label of each group's front tab; `undefined` for a group that shows no tab.
- * @example frontTabLabels(harness) // => ['codebook · Recorded application', 'Captured-source.mts', 'New Agent']
+ * @example frontTabLabels(harness) // => ['codebook · Recorded application', 'Captured-source', 'New Agent']
  */
 function frontTabLabels(
   harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
@@ -193,7 +193,7 @@ for (const moment of [
       // Assert: the Application is alone in its group, the source stands in a group of its own, the chat part's group is last, and the replay is ready at the saved moment.
       assert.deepEqual(editorGroupTabs(harness), [
         { column: 1, tabs: ['codebook · Recorded application'] },
-        { column: 2, tabs: ['Captured-source.mts'] },
+        { column: 2, tabs: ['Captured-source'] },
         { column: 3, tabs: ['New Agent'] },
       ])
       assert.deepEqual(replayAfterEntry(harness), {
@@ -224,7 +224,7 @@ for (const moment of [
       // Assert: the Application is alone in its group, the source stands in a group of its own, the chat part's group is last, and the replay is ready at the committed moment.
       assert.deepEqual(editorGroupTabs(harness), [
         { column: 1, tabs: ['codebook · Recorded application'] },
-        { column: 2, tabs: ['Captured-source.mts'] },
+        { column: 2, tabs: ['Captured-source'] },
         { column: 3, tabs: ['New Agent'] },
       ])
       assert.deepEqual(replayAfterEntry(harness), {
@@ -263,13 +263,13 @@ test('in Cursor, clicking a Learning Outline item after Close All Editor Groups 
     // Assert: the Application is alone in the first group, the learner's two files stay (the first one's group takes the source behind its place), the chat part's group is last, and the replay is ready at the clicked moment.
     assert.deepEqual(editorGroupTabs(harness), [
       { column: 1, tabs: ['codebook · Recorded application'] },
-      { column: 2, tabs: ['package.json', 'Captured-source.mts'] },
+      { column: 2, tabs: ['package.json', 'Captured-source'] },
       { column: 3, tabs: ['README.md'] },
       { column: 4, tabs: ['New Agent'] },
     ])
     assert.deepEqual(frontTabLabels(harness), [
       'codebook · Recorded application',
-      'Captured-source.mts',
+      'Captured-source',
       'README.md',
       'New Agent',
     ])

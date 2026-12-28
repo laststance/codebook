@@ -112,7 +112,7 @@ test('in Cursor, a learner’s first replay open with the keyboard in the Agent 
       {
         groups: [
           { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 2, tabs: ['Captured-source'] },
           { column: 3, tabs: ['New Agent'] },
         ],
         keyboard: {
@@ -157,7 +157,7 @@ test('in Cursor, an agent’s first replay open with the keyboard in the Agent c
       {
         groups: [
           { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 2, tabs: ['Captured-source'] },
           { column: 3, tabs: ['New Agent'] },
         ],
         keyboard: {
@@ -237,7 +237,7 @@ test('in Cursor, an agent’s replay open at a live run’s pause with the keybo
       for (const group of harness.groups) {
         const labels = group.tabs.map((tab) => tab.label)
         if (
-          labels.includes('Captured-source.mts') &&
+          labels.includes('Captured-source') &&
           labels.some(
             (label) =>
               label.startsWith('codebook · Application') ||
@@ -273,7 +273,7 @@ test('in Cursor, an agent’s replay open at a live run’s pause with the keybo
         sourceOverApplication,
         applicationGroup: editorGroupTabs(harness)[0],
         sourceColumn: editorGroupTabs(harness).find((group) =>
-          group.tabs.includes('Captured-source.mts'),
+          group.tabs.includes('Captured-source'),
         )?.column,
         separatePartHasKeyboard: chat.focused(),
         readiness: harness.controller.state().readiness,
@@ -330,7 +330,7 @@ for (const closedTab of [
         {
           groups: [
             { column: 1, tabs: ['codebook · Recorded application'] },
-            { column: 2, tabs: ['Captured-source.mts'] },
+            { column: 2, tabs: ['Captured-source'] },
             { column: 3, tabs: ['New Agent'] },
           ],
           separatePartHasKeyboard: true,
@@ -370,7 +370,7 @@ test('in Cursor, clicking a Learning Outline item after only the recorded source
       {
         groups: [
           { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['notes.ts', 'Captured-source.mts'] },
+          { column: 2, tabs: ['notes.ts', 'Captured-source'] },
           { column: 3, tabs: ['New Agent'] },
         ],
         separatePartHasKeyboard: true,
@@ -424,7 +424,7 @@ test('in VS Code beside a floating window of a text tab, clicking a Learning Out
       {
         groups: [
           { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['main.ts', 'Captured-source.mts'] },
+          { column: 2, tabs: ['main.ts', 'Captured-source'] },
           { column: 3, tabs: ['notes.ts'] },
         ],
         floatingTabStillOpen: true,

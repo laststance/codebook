@@ -1,5 +1,6 @@
 import type { ConfiguredStudy } from '../configuredStudySchemas'
 import {
+  LARAVEL_STUDY_VERSION,
   OPERATIONS_CONFIG_VERSION,
   TYPED_TEXT_STUDY_VERSION,
 } from '../constants'
@@ -11,7 +12,7 @@ import { declaresTypedText } from './declaresTypedText'
 import { typedCharactersOf } from './typedKeys'
 
 /**
- * Pairs format 32 with a declared `typing`, and checks every saved count of typed characters: it stands on a typed operation or at one of its stops, and never exceeds the declared text.
+ * Pairs format 32 with a declared `typing`, which only a format 33 study may hold beside it, and checks every saved count of typed characters: it stands on a typed operation or at one of its stops, and never exceeds the declared text.
  * Called by {@link validateConfiguredStudyEvidence}.
  * @param study - The saved study, without its images.
  * @throws When the format and the declaration do not go together, or a count contradicts the declaration.
@@ -25,8 +26,9 @@ export function assertTypedCharacters(
 ): void {
   const { configuration } = study
   if (
+    study.version !== LARAVEL_STUDY_VERSION &&
     (study.version === TYPED_TEXT_STUDY_VERSION) !==
-    declaresTypedText(configuration)
+      declaresTypedText(configuration)
   )
     throw new Error('Only a study of format 32 keeps a text typed key by key.')
   const operations =

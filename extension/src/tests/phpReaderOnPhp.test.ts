@@ -148,7 +148,7 @@ pause(new Hooked(), new Magic());
         hook,
         hook,
         hook,
-        'was not set at this stop',
+        'could not be read: the object has no such property, and its class answers for one by code of the program (__get), which Codebook does not run',
         'could not be read: the step before it is no array',
         'could not be read: the step before it is a lazy object that the program has not initialized',
         'Bag',

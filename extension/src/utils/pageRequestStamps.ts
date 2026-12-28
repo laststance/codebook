@@ -4,7 +4,8 @@ import type { Protocol } from 'devtools-protocol'
 
 import {
   ROUTE_HANDLER_REQUEST_LIMIT,
-  VITE_REQUEST_STAMP_HEADER,
+  PAGE_REQUEST_STAMP_HEADER,
+  PAGE_REQUEST_STAMP_PREFIX,
 } from '../constants'
 import type { Cdp } from '../runtimeSupport/cdp'
 
@@ -42,12 +43,12 @@ type PageRequestStampsOptions = Readonly<{
 /**
  * Gives each request the page sends to its own server a one-time stamp, so a pause in the server names the very request it serves.
  *
- * Why it exists: nothing else is known on both sides. A method, a path and a `User-Agent` are the same for a poll, another tab and the click, and the browser's protocol gives no port of the socket, which is all Node knows (measured on Chrome 159). The stamp is a request header put on in the browser's network layer: the page's own code never sees it, and the launcher takes it off before any code of the server runs ({@link ViteRequestTracker}). Created by {@link ConfiguredBrowserRun} before the page's first load of a run with a stop in the Vite dev server's process.
- * A pause reads as matched by time only for what no stamp names: a request of a worker or a service worker, one of another tab, and one of the server itself.
+ * Why it exists: nothing else is known on both sides. A method, a path and a `User-Agent` are the same for a poll, another tab and the click, and the browser's protocol gives no port of the socket, which is all Node knows (measured on Chrome 159). The stamp is a request header put on in the browser's network layer: the page's own code never sees it, and it is taken off before any code of the server runs: by the launcher in the Vite dev server ({@link ViteRequestTracker}), by Codebook's debugger in PHP ({@link PhpRequestJudge}). Created by {@link ConfiguredBrowserRun} before the page's first load of a run with a stop in one of the two ({@link declaresServedRequestStop}).
+ * What no stamp names is a request of a worker or a service worker, one of another tab, and one of the server itself: a pause of the Vite dev server for it reads as matched by time only, and PHP does not pause for it.
  * @example
  * const stamps = new PageRequestStamps({ cdp, origins: ['http://localhost:5173'], record })
  * await stamps.enable() // before the page's first load
- * stamps.requestOf('7f0c…') // => { requestId: '7', method: 'POST', url: 'http://localhost:5173/api/notes' }
+ * stamps.requestOf('codebook-request-7f0c…') // => { requestId: '7', method: 'POST', url: 'http://localhost:5173/api/notes' }
  */
 export class PageRequestStamps {
   private readonly held: HeldPageRequests
@@ -114,7 +115,7 @@ export class PageRequestStamps {
   private async stamp(event: Protocol.Fetch.RequestPausedEvent): Promise<void> {
     const { requestId, networkId, request } = event
     const { method, url } = request
-    const stamp = randomUUID()
+    const stamp = `${PAGE_REQUEST_STAMP_PREFIX}${randomUUID()}`
     if (networkId !== undefined)
       this.requests.set(stamp, { requestId: networkId, method, url })
     // The oldest goes first when the bound is passed, as in the run's own list of the page's requests.
@@ -124,7 +125,7 @@ export class PageRequestStamps {
       name,
       value: String(value),
     }))
-    headers.push({ name: VITE_REQUEST_STAMP_HEADER, value: stamp })
+    headers.push({ name: PAGE_REQUEST_STAMP_HEADER, value: stamp })
     await this.options.cdp.requestQuietly('Fetch.continueRequest', {
       requestId,
       headers,

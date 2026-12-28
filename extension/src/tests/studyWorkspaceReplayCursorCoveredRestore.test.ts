@@ -55,8 +55,8 @@ async function coveredApplicationBesideAgentChat(): Promise<Harness> {
     assert.deepEqual(editorGroupTabs(harness), [
       {
         column: 1,
-        tabs: [APPLICATION_TAB_LABEL, 'Captured-source.mts'],
-        front: 'Captured-source.mts',
+        tabs: [APPLICATION_TAB_LABEL, 'Captured-source'],
+        front: 'Captured-source',
       },
       { column: 2, tabs: ['New Agent'], front: 'New Agent' },
     ])
@@ -108,8 +108,8 @@ const REPLAY_RECOVERED_BESIDE_AGENT_CHAT: ReturnType<typeof replayPicture> = {
     },
     {
       column: 2,
-      tabs: ['Captured-source.mts'],
-      front: 'Captured-source.mts',
+      tabs: ['Captured-source'],
+      front: 'Captured-source',
     },
     { column: 3, tabs: ['New Agent'], front: 'New Agent' },
   ],
@@ -196,7 +196,7 @@ test('in Cursor beside the Agent chat part, Focus Application whose group for th
       {
         application: {
           column: 1,
-          tabs: [APPLICATION_TAB_LABEL, 'Captured-source.mts', 'notes.ts'],
+          tabs: [APPLICATION_TAB_LABEL, 'Captured-source', 'notes.ts'],
           front: 'notes.ts',
         },
         paneWithKeyboard: undefined,

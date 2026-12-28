@@ -1,7 +1,9 @@
+import { LARAVEL_ADAPTER } from './constants'
 import type {
   DevelopmentApp,
   DevelopmentServerAdapter,
 } from './developmentServerAdapter'
+import { type LaravelSetupPage, planLaravelSetupPage } from './laravelSetupPage'
 import type { ReverseProxyDeclaration } from './reverseProxyDeclarationSchema'
 import {
   ReverseProxyGate,
@@ -36,6 +38,8 @@ export interface SavedSessionServerDependencies {
   startForwarder(port: number): Promise<Ipv6LoopbackForwarder | undefined>
   /** Builds the gate of a setup at a declared `reverseProxy` origin (API 1.40). */
   createGate(options: ReverseProxyGateOptions): SetupReverseProxyGate
+  /** Plans the PHP that serves the page of a Laravel application, and brings the adapter that starts what stands beside it. */
+  planLaravelPage: typeof planLaravelSetupPage
 }
 
 /** What a setup's server start needs from the setup. */
@@ -54,12 +58,33 @@ const REAL_SERVER_DEPENDENCIES: SavedSessionServerDependencies = {
   assertPortFree: assertDevelopmentPortFree,
   startForwarder: startIpv6LoopbackForwarder,
   createGate: (options) => new ReverseProxyGate(options),
+  planLaravelPage: planLaravelSetupPage,
+}
+
+/**
+ * Closes the parts of a setup one after the other, each also when one before it failed.
+ * Called by {@link startSavedSessionServer}.
+ * @throws What the last part that failed threw, as nested `finally` blocks give it.
+ * @example await closeInOrder([() => forwarder.close(), () => app.close()])
+ */
+async function closeInOrder(
+  closes: ReadonlyArray<() => Promise<void> | undefined>,
+): Promise<void> {
+  let failure: { cause: unknown } | undefined
+  for (const close of closes)
+    try {
+      await close()
+    } catch (cause) {
+      failure = { cause }
+    }
+  if (failure) throw failure.cause
 }
 
 /**
  * Starts the repository's own development server for a saved-session setup and waits until its sign-in path answers.
  * Why it exists: the learner signs in against the app on the project's own port (its auth origin points there), so the setup starts the server exactly as a run does and owns `[::1]` for `localhost`, but records nothing and opens no run.
  * With a `reverseProxy` declaration (API 1.40) the setup opens the app at the declared origin: it resolves the host, starts the server on the declared upstream port with the identity preload, proves that the origin reaches that server through the same {@link ReverseProxyGate} a run uses (so the pin rule and the proof have one owner), and only then asks for the sign-in path. Any failure closes everything it started, the gate included, and a refusal of the gate becomes the {@link reverseProxyRefusal} of its reason.
+ * For a Laravel application the plan's own adapter starts the Vite of the page's modules, where it has one, and PHP is started beside it without a debugger ({@link planLaravelSetupPage}); the learner signs in at PHP's address, and PHP ends first.
  * Called through `StudyEnvironment.startSavedSessionServer` by the setup state machine; the caller closes the returned server in its own `finally`.
  * @param adapter - The repository's development server adapter.
  * @param request - The workspace, Node, sign-in path, a signal and, for a declared origin, the declaration with the Chrome binary.
@@ -84,19 +109,17 @@ export async function startSavedSessionServer(
       })
     : undefined
   let app: DevelopmentApp | undefined
+  let page: LaravelSetupPage | undefined
   let forwarder: Ipv6LoopbackForwarder | undefined
   let closing: Promise<void> | undefined
   const closeParts = async (): Promise<void> => {
-    // The forwarder frees its port first; the server's own close is awaited even when the forwarder's fails, and the gate goes last.
-    try {
-      await forwarder?.close()
-    } finally {
-      try {
-        await app?.close()
-      } finally {
-        await gate?.dispose()
-      }
-    }
+    // The forwarder frees its port first, then the server of the page, then that of its modules; each is closed even when one before it fails, and the gate goes last.
+    await closeInOrder([
+      () => forwarder?.close(),
+      () => page?.close(),
+      () => app?.close(),
+      () => gate?.dispose(),
+    ])
   }
   // One close for every exit path, so a refusal that confirms the release and the catch below never close twice.
   const closeAll = (): Promise<void> => (closing ??= closeParts())
@@ -121,7 +144,9 @@ export async function startSavedSessionServer(
       request.node,
       request.signal,
     )
-    const started = await adapter.start({
+    if (adapter.name === LARAVEL_ADAPTER)
+      page = await dependencies.planLaravelPage(request)
+    const started = await (page?.adapter ?? adapter).start({
       workspace: request.workspace,
       node: request.node,
       record: () => undefined,
@@ -146,20 +171,23 @@ export async function startSavedSessionServer(
     const proofFailure = await gate?.prove(started.app, request.signal)
     if (proofFailure) return await refuse(proofFailure)
     // A 3xx or 404 of the sign-in path is fine: the page the learner reaches is the app's own answer.
-    const { origin } = await started.app.readyEntry(
-      request.signal,
-      request.signInPath,
-      undefined,
-      undefined,
-      declared?.origin,
-    )
-    forwarder = await dependencies.startForwarder(started.port)
+    const { origin } = page
+      ? await page.serve(started)
+      : await started.app.readyEntry(
+          request.signal,
+          request.signInPath,
+          undefined,
+          undefined,
+          declared?.origin,
+        )
+    const port = Number(new URL(origin).port)
+    forwarder = await dependencies.startForwarder(port)
     request.signal.throwIfAborted()
     if (gate && declared)
-      return declaredServerOf(gate, declared, origin, started.port, closeAll)
+      return declaredServerOf(gate, declared, origin, port, closeAll)
     return {
       origin: browserOriginOf(origin),
-      port: started.port,
+      port,
       cookieHost: 'localhost',
       close: closeAll,
     }

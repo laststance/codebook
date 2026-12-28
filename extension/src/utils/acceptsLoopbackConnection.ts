@@ -1,4 +1,4 @@
-import { connect } from 'node:net'
+import { acceptsConnection } from './acceptsConnection'
 
 /**
  * A loopback address that Codebook reaches a server it started at: a Node server run's own, or the API of a page's run.
@@ -27,25 +27,5 @@ export function acceptsLoopbackConnection(
   timeoutMs: number,
   signal: AbortSignal,
 ): Promise<boolean> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason)
-      return
-    }
-    const socket = connect({ host, port })
-    const finish = (accepted: boolean): void => {
-      signal.removeEventListener('abort', onAbort)
-      socket.destroy()
-      resolve(accepted)
-    }
-    const onAbort = (): void => {
-      socket.destroy()
-      reject(signal.reason)
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
-    socket.setTimeout(timeoutMs, () => finish(false))
-    socket.once('connect', () => finish(true))
-    // A refused or unreachable address is an answer, not a failure.
-    socket.once('error', () => finish(false))
-  })
+  return acceptsConnection(host, port, timeoutMs, signal)
 }

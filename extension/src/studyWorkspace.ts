@@ -10005,7 +10005,7 @@ export class StudyWorkspace {
     const uri = vscode.Uri.from({
       scheme: STUDY_SOURCE_SCHEME,
       authority: canonicalUri.authority,
-      path: `/source-view/${randomUUID()}/Captured-source.mts`,
+      path: `/source-view/${randomUUID()}/Captured-source`,
     })
     // A pinned copy stays the reader's view until the new display is shown ({@link adoptSourceView}); a first display replaces nothing and is retained at once.
     if (!current) this.sourceView = { uri, studyId }

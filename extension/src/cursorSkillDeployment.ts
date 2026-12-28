@@ -129,6 +129,7 @@ const SKILL_REFERENCE_RELATIVE_PATHS = [
   'wiki-recovery.md',
   ...WIKI_FIGURE_REFERENCES,
   'explainer-recorded.md',
+  'laravel-runs.md',
 ].map((name) => `references/${name}`)
 /** The files the Wiki publisher loads when it runs, by their path inside the installation: its own modules, the page shell it prints into, and the extension's reading of source files. A test holds the list equal to what the publisher's modules import. Without one of them every Wiki update fails, so setup and reconnect refuse such an installation as they refuse one without the publisher ({@link assertPublisherIsWhole}). */
 const WIKI_PUBLISHER_PART_RELATIVE_PATHS = [

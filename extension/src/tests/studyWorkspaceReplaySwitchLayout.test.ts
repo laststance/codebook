@@ -97,7 +97,7 @@ for (const host of ['VS Code', 'Cursor'] as const) {
       // Assert
       assert.deepEqual(tabsInFront(harness), [
         'codebook · Recorded application',
-        'Captured-source.mts',
+        'Captured-source',
       ])
       assert.equal(layoutLineOfSummary(harness), undefined)
       assert.equal(
@@ -123,7 +123,7 @@ for (const host of ['VS Code', 'Cursor'] as const) {
       // Assert
       assert.deepEqual(tabsInFront(harness), [
         'codebook · Recorded application',
-        'Captured-source.mts',
+        'Captured-source',
       ])
       assert.equal(layoutLineOfSummary(harness), undefined)
       assert.equal(
@@ -160,7 +160,7 @@ for (const host of ['VS Code', 'Cursor'] as const) {
       })
       assert.deepEqual(tabsInFront(harness), [
         'codebook · Recorded application',
-        'Captured-source.mts',
+        'Captured-source',
       ])
       assert.equal(layoutLineOfSummary(harness), undefined)
       assert.equal(harness.reader.presentationState().layoutConfirmed, true)
@@ -184,7 +184,7 @@ for (const host of ['VS Code', 'Cursor'] as const) {
         // Assert
         assert.deepEqual(tabsInFront(harness), [
           'codebook · Recorded application',
-          'Captured-source.mts',
+          'Captured-source',
         ])
         assert.equal(layoutLineOfSummary(harness), undefined)
         assert.equal(
@@ -210,7 +210,7 @@ for (const host of ['VS Code', 'Cursor'] as const) {
       // Assert
       assert.deepEqual(tabsInFront(harness), [
         'codebook · Recorded application',
-        'Captured-source.mts',
+        'Captured-source',
       ])
       assert.equal(layoutLineOfSummary(harness), undefined)
       assert.equal(harness.reader.presentationState().layoutConfirmed, true)

@@ -12,6 +12,7 @@ test('the public repository-browser catalog names the vite-dev adapter and its s
     'react-scripts-dev',
     'expo-web-dev',
     'static-page',
+    'laravel-dev',
   ]
   // Act
   const { adapters, scope } = CONFIGURED_PROFILE
@@ -51,12 +52,12 @@ test('the public repository-browser catalog names the Next routers next-dev-webp
   )
 })
 
-// Value: protects=the public scope describes all five adapters, the react-scripts and Expo ones with their API; fails_when=the scope says three runtimes or omits react-scripts-dev or expo-web-dev; no_claim=the adapter readiness
-test('the public repository-browser scope describes five adapters including react-scripts-dev, expo-web-dev and static-page', () => {
+// Value: protects=the public scope describes all six adapters, the react-scripts and Expo ones with their API; fails_when=the scope says three runtimes or omits react-scripts-dev or expo-web-dev; no_claim=the adapter readiness
+test('the public repository-browser scope describes six adapters including react-scripts-dev, expo-web-dev, static-page and laravel-dev', () => {
   // Arrange
   const { scope } = CONFIGURED_PROFILE
   // Act / Assert
-  assert.match(scope, /^Five development runtimes/)
+  assert.match(scope, /^Six development runtimes/)
   assert.match(scope, /expo-web-dev \(Expo SDK 51 to 59, since API 1\.30\)/)
   assert.match(
     scope,

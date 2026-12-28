@@ -46,6 +46,7 @@ const createReader: PhpDebugTarget['createReader'] = (evaluator) => ({
     const value = await evaluator.evaluate(`\\json_encode(${path})`)
     return { variable: { name: path, value, type: 'json' } }
   },
+  keptSecrets: async () => [],
 })
 
 /** What a run under the real Xdebug gave. */

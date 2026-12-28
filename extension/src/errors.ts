@@ -3,7 +3,11 @@ import {
   EXTENSION_CONTEXT_SOURCES_LIMIT,
   LIBRARY_BUILD_FAILED_REASONS,
   LIBRARY_PACK_ERROR_STEPS,
+  LARAVEL_READY_TIMEOUT_MS,
+  LARAVEL_REFUSAL_REASONS,
+  LARAVEL_SERVER_FAILURE_REASONS,
   LIBRARY_BUILD_UNSUPPORTED_REASONS,
+  MILLISECONDS_PER_SECOND,
   MIN_NODE_MAJOR_VERSION,
   OPEN_SAVED_REPLAY_HELP,
   OPERATION_PRESS_REASONS,
@@ -105,6 +109,65 @@ export const REVERSE_PROXY_REFUSAL_RECOVERY: Record<
     'the proof accepted the certificate but the browser rejected it for another reason (details.browserError); tell the learner and change no trust setting unless they know the cause.',
   'browser-address-mismatch':
     'the browser reached an address other than the one Codebook checked (details.address is the checked address, details.browserAddress the one the browser used; a system proxy, a PAC file or a VPN may route the host elsewhere); tell the learner to let the browser reach the host directly (a proxy bypass for the host), then start once.',
+}
+
+/** The recovery sentence of each `LARAVEL_REFUSED` reason. Typed by {@link LARAVEL_REFUSAL_REASONS}, so a new reason cannot ship without its recovery. */
+const LARAVEL_REFUSAL_RECOVERY: Record<
+  (typeof LARAVEL_REFUSAL_REASONS)[number],
+  string
+> = {
+  'not-laravel':
+    'packageRoot holds no artisan file: declare the folder that holds it, relative to the repository root.',
+  'dependencies-missing':
+    "the project's PHP packages are not installed: show the learner the command that the message quotes and ask them to run it; Codebook installs nothing.",
+  'web-root':
+    'public/index.php is missing, or public or public/hot is a link or no ordinary file: tell the learner what the message says and change nothing yourself.',
+  'env-missing':
+    'the application has no .env file: ask the learner to set it up as its README says, then start again.',
+  'settings-unreadable':
+    'an .env file could not be read, so Codebook cannot hide the secrets in it: ask the learner to make it readable or valid.',
+  'config-cached':
+    "Laravel's configuration is cached, so the application does not read its .env file: show the learner the command that the message quotes and ask them to run it.",
+  'vite-missing':
+    "a stop lies in a script that the project's Vite dev server would serve, and Codebook cannot start that server, for the gap that the message names: tell the learner; never edit the project to make it run. A start without that stop needs no Vite.",
+  'assets-missing':
+    'assets is "built", and the application has no build: ask the learner to run the command that the message quotes, or leave assets out.',
+  'dev-server-running':
+    'a dev server of the project (Vite or Laravel Mix) already runs: ask the learner to stop it where it runs, then start again; never end that process yourself.',
+  'hot-file-left':
+    'public/hot names a dev server that is gone, and Laravel would look for the scripts of the page there: ask the learner to delete that file, then start again; never delete it yourself.',
+  'stop-file':
+    'nothing can pause in the file of a stop: correct the path that the message names, or, for a script of the page, tell the learner how its build has to be made.',
+  'stop-line':
+    "the line of a stop holds no code: the message names the nearest lines that do; change that stop's line and, when needed, its citation.",
+  'syntax-error':
+    "PHP cannot read the file of a stop: tell the learner PHP's own sentence, which the message quotes.",
+}
+
+/** The recovery sentence of each `LARAVEL_SERVER_FAILED` reason of a page's run. Typed by {@link LARAVEL_SERVER_FAILURE_REASONS}. */
+const LARAVEL_SERVER_FAILURE_RECOVERY: Record<
+  (typeof LARAVEL_SERVER_FAILURE_REASONS)[number],
+  string
+> = {
+  'hot-file':
+    "public/hot does not name the address of the run's Vite, or Vite could not write it safely: the project's Vite config has to use laravel-vite-plugin with its default hot file, and public/hot has to be an ordinary file; tell the learner what the message says and do not retry.",
+  'dev-server-running':
+    "the learner started a Vite dev server while Codebook read the project's Vite config: ask them to stop it where it runs, then start again; never end that process yourself.",
+  'server-not-started':
+    "PHP's web server did not start, and the message quotes its first lines: start once more with a new key, and tell the learner when it happens again.",
+  'debugger-not-reached':
+    'the page answered and Xdebug did not reach Codebook inside this machine: ask the learner whether a security tool blocks local connections before another start.',
+  'entry-error':
+    'the entry page answered with the error that the message names, with the next step. A visitor who is not signed in may only need **Codebook: Set Up Saved Session…**; otherwise ask the learner to open the application as they usually do, and start again once it runs.',
+  'entry-not-found':
+    'the application has no page at entryPath, or hides it from a visitor who is not signed in: declare the path as its address bar shows it, or let the learner run **Codebook: Set Up Saved Session…**. A route that belongs to a domain of its own (`Route::domain`) has no page at localhost: explain it from its source, as not observed.',
+  'not-answered': `the application did not answer within ${LARAVEL_READY_TIMEOUT_MS / MILLISECONDS_PER_SECOND} seconds: tell the learner what its servers wrote, which the message quotes.`,
+  'server-exited':
+    "PHP's web server ended during the run: tell the learner its last lines, which the message quotes, and ask before a new start.",
+  'connection-lost':
+    'the connection to Xdebug broke while a request stood at a stop; what was recorded until then is kept: ask the learner before a new start.',
+  'script-changed':
+    'the built script of a stop, or its source, was written after Codebook had read it: wait until the build of the project ends, then start again.',
 }
 
 /** Joins per-reason recovery sentences into one recovery text, `reason: sentence`, in the order of the reason list. */
@@ -398,6 +461,10 @@ export const ERROR_RECOVERY = {
     "Tell the learner the PHP test was not run because its confirmation in the editor was cancelled or not answered. Recovery: learner decision. Nothing of the project was started (sideEffects none). Start again with a new key only if the learner asks, at most once more; the learner confirms in the editor's dialog, never the chat. See codebook://help/php-test#PHP_TEST_NOT_CONFIRMED.",
   PHP_TEST_FAILED:
     "The debugger run of the PHP test failed (details.reason: debugger-not-reached, connection-lost, launch-timeout, launch-failed, binary-changed, cwd-changed, breakpoint-unbound, pause-failed, run-timeout, run-deadline, debugger-exited, or cleanup-unconfirmed). debugger-not-reached means PHP started and its Xdebug did not connect to Codebook inside this machine within 10 seconds, or PHP ended before it did: the message quotes PHP's first lines; the test may have run without a pause, so ask the learner before another start, and whether a security tool blocks local connections. connection-lost means Xdebug's connection broke while PHP still ran; what was recorded until then is kept. launch-failed with sideEffects none means PHP was not started, for the reason the message names, so nothing of the test ran. breakpoint-unbound means a declared stop's breakpoint was removed or disabled before the test started, or the editor's breakpoints are deactivated (then details.stops names every one), and the test did not run: ask the learner to activate breakpoints in the Run and Debug view, and start one new run with a new key. binary-changed means the test's file changed, or its name led to another file, after Codebook checked it, so it was not started: read the source again and publish the article again. When its message names `php` instead, another PHP stood there, or its files or settings had changed, once the learner had agreed, and nothing ran: tell the learner which one it is now, and start one new run. pause-failed means PHP did not resume or did not answer in time, so its state is unknown: start one new run. run-timeout means the test ran, its pauses left out, for all the time a run gives a program, which the message names, without ending: choose a test, an input or arguments that end sooner. run-deadline means the run reached its whole-run limit first; Codebook ends PHP, and the run's history ends as failed with run-deadline. debugger-exited means the session ended before PHP's end was known; start one new run. cleanup-unconfirmed names the process group that may still be alive: ask the learner to end it, then stop the run again. A failing test, a fatal error of PHP, or a stop that was not reached, is never this code; it is the run's result. See codebook://help/php-test#PHP_TEST_FAILED.",
+  LARAVEL_REFUSED: `Nothing of the Laravel project was run (sideEffects none). Correct what details.reason names, then start again. ${joinReasonRecovery(LARAVEL_REFUSAL_REASONS, LARAVEL_REFUSAL_RECOVERY)} See codebook://help/laravel-dev#LARAVEL_REFUSED.`,
+  LARAVEL_NOT_CONFIRMED:
+    "Tell the learner the Laravel application was not started because its confirmation in the editor was cancelled or not answered. Recovery: learner decision. Nothing of the project was run (sideEffects none). Start again with a new key only if the learner asks, at most once more; the learner confirms in the editor's dialog, never the chat. See codebook://help/laravel-dev#LARAVEL_NOT_CONFIRMED.",
+  LARAVEL_SERVER_FAILED: `The servers of the Laravel page run failed. Unless details.sideEffects reads none, what the page and the application did until then is unknown, and Codebook does not undo it. ${joinReasonRecovery(LARAVEL_SERVER_FAILURE_REASONS, LARAVEL_SERVER_FAILURE_RECOVERY)} Another reason is one of PHP's debugger, and the message says what it met: ask the learner before a new start. See codebook://help/laravel-dev#LARAVEL_SERVER_FAILED.`,
 } as const
 export type ErrorCode = keyof typeof ERROR_RECOVERY
 
@@ -427,7 +494,7 @@ export const SAVED_SESSION_INITIAL_STORAGE_RECOVERY =
  * Set as the {@link StudyError.recoveryOverride} by the service when the failure text restores that reason ({@link refusalFailureOf}); no setup command applies, because the saved session cannot be set up below the root in this version.
  */
 export const PACKAGE_ROOT_FRESH_SESSION_RECOVERY =
-  'Audience: learner. The run declared a packageRoot other than ".", so it started with a fresh profile and did not use the repository\'s saved session, which was set up for the root app. Do not set up a saved session and do not ask the learner to run Codebook: Set Up Saved Session…: without apiServer this app cannot sign in below the root in this version. A run that declares apiServer signs in inside the run instead, which only a Vite or Expo app can declare: set entryPath to the app\'s sign-in page (not in signInPaths) and read viteApiServer.signInInRun or expoWebQuickStart.apiServer.signInInRun in the help. Without apiServer, tell the learner which package ran, then choose a flow of this package that needs no sign-in, or explain that this flow cannot run here. Never type a password to get past sign-in, and never resume the refused run. Recovery: change the question or the flow, then start one new run deliberately. See codebook://help/repository-browser#SIGN_IN_REQUIRED.'
+  'Audience: learner. The run declared a packageRoot other than ".", so it started with a fresh profile and did not use the repository\'s saved session, which was set up for the root app. Do not set up a saved session and do not ask the learner to run Codebook: Set Up Saved Session…: without apiServer this app cannot sign in below the root in this version. A run that declares apiServer signs in inside the run instead, which only a Vite or Expo app can declare: set entryPath to the app\'s sign-in page (not in signInPaths) and read viteApiServer.signInInRun or expoWebQuickStart.apiServer.signInInRun in the help. A Laravel application signs in inside the run without it, where its sign-in loads no new document (Inertia, wire:navigate): set entryPath to the sign-in page and leave that page out of signInPaths. Without either, tell the learner which package ran, then choose a flow of this package that needs no sign-in, or explain that this flow cannot run here. Never type a password to get past sign-in, and never resume the refused run. Recovery: change the question or the flow, then start one new run deliberately. See codebook://help/repository-browser#SIGN_IN_REQUIRED.'
 
 /**
  * The recovery of a node-test run that Vitest itself ended before its first stop (its listing of the cited file failed or timed out, or the test exited before its declared stop), in place of the general `RUNTIME_FAILED` recovery, which is worded for a browser click.

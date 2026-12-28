@@ -8,6 +8,7 @@ import {
   PHP_READ_NAME_LIMIT_BYTES,
   PHP_READ_PAGE_MEMBERS,
   PHP_READ_TEXT_LIMIT_BYTES,
+  PHP_SECRET_HOLDER_CLASSES,
   PHP_SUPERGLOBALS,
 } from '../constants'
 import type { PhpEvaluator } from '../phpDebugTypes'
@@ -28,6 +29,7 @@ const BOUNDS = {
   maxValues: PHP_READ_MAX_VALUES,
   maxBytes: PHP_READ_MAX_BYTES,
   superglobals: PHP_SUPERGLOBALS,
+  secretHolders: PHP_SECRET_HOLDER_CLASSES,
 }
 
 /** The program's limit, what it has taken from the system, and what of that it uses. Short enough for PHP to answer near the limit. */
@@ -102,7 +104,7 @@ async function evaluated(
  * Called by {@link PhpValueReader} for each thing it shows.
  *
  * @param evaluator - The pause.
- * @param request - The question; the bounds and the names of the superglobals are added here.
+ * @param request - The question; the bounds, the names of the superglobals and the classes that only keep secrets are added here.
  * @returns The answer to it.
  * @throws {@link PhpReaderFailure} when the reader failed or answered another question, when a signal of the program ended the look, or when the program is so near its memory limit that a look would end it; the evaluator's own error when the process does not stand at this pause any more.
  * @example (await askPhpReader(evaluator, { kind: 'test' })).test // => { className: 'U2hvcA==', methodName: 'dGVzdFRvdGFs' }

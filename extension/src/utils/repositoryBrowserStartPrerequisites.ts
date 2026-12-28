@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises'
 
-import { REPOSITORY_BROWSER_PROFILE } from '../constants'
+import { LARAVEL_ADAPTER, REPOSITORY_BROWSER_PROFILE } from '../constants'
 import type { RunPrerequisites } from '../runtime'
 
 import { assertDevelopmentWorkspace } from './assertDevelopmentWorkspace'
@@ -45,6 +45,7 @@ const STATIC_PAGE_READINESS_UNAVAILABLE =
  * @returns
  * - The `vite-dev` readiness when a repository-browser run declares `adapter: "vite-dev"` and the environment reports adapters
  * - A not-ready result with one `missing` sentence when the run declares `adapter: "vite-dev"` and the environment reported the repository-browser profile's readiness without an entry for the adapter (a `react-scripts-dev` run gets a sentence about the react-scripts adapter), so the Next readiness never judges a Vite or react-scripts app
+ * - For `adapter: "laravel-dev"` what blocks every start alone ({@link sharedStartPrerequisites})
  * - `undefined` for any other profile or adapter, or when the environment reported no profile readiness at all, so the caller keeps the profile's own or the window's overall prerequisites
  * @example
  * repositoryBrowserStartPrerequisites(prerequisites, 'repository-browser', { adapter: 'vite-dev' })
@@ -63,6 +64,9 @@ export function repositoryBrowserStartPrerequisites(
     'adapter' in configuration
       ? configuration.adapter
       : undefined
+  // A Laravel application is judged by its run, with its declaration and before anything of it starts (its folder, its PHP, its Vite): the status asks for PHP in the root only.
+  if (adapter === LARAVEL_ADAPTER)
+    return sharedStartPrerequisites(prerequisites)
   // The Next adapter is what the profile's own readiness already describes.
   if (
     adapter !== 'vite-dev' &&

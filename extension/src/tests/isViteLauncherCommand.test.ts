@@ -31,6 +31,22 @@ test('accepts the listen, refuse and await-optimizer commands and rejects any ot
   ])
 })
 
+// Value: protects=the launcher tells the file of a running dev server from one that is nobody's by times it can trust; fails_when=a listen command with anything but times is taken; no_claim=what the launcher does with them
+test('accepts the times of left files with the listen command and nothing else in their place', () => {
+  // Arrange
+  const values = [
+    { type: 'vite-listen', leftFiles: {} },
+    { type: 'vite-listen', leftFiles: { 'public/hot': 1_798_400_000_000.5 } },
+    { type: 'vite-listen', leftFiles: { 'public/hot': 'now' } },
+    { type: 'vite-listen', leftFiles: null },
+    { type: 'vite-listen', leftFiles: 'public/hot' },
+  ]
+  // Act
+  const results = values.map((value) => isViteLauncherCommand(value))
+  // Assert
+  assert.deepEqual(results, [true, true, false, false, false])
+})
+
 // protects=the library-modules command is accepted only with every field well-formed, so a malformed walk request never reaches the walk; fails_when=a missing or mistyped requestId, entries or libraryFolder is accepted; no_claim=the launcher's reaction to the refusal (see viteLauncher.test.ts)
 test('accepts a well-formed library-modules command and rejects one with a missing or mistyped field', () => {
   // Arrange
@@ -89,4 +105,31 @@ test('rejects a library-modules command with a relative library folder, an entry
   ].map((value) => isViteLauncherCommand(value))
   // Assert
   assert.deepEqual(results, [false, false, false, true])
+})
+
+// Value: protects=the launcher never signals its own group or every process of the learner; fails_when=a group of 0 or 1, a number of another kind, or a leader without a start is taken; no_claim=whose the group is, which its start tells
+test('accepts the two commands about a process group and rejects one that names no single group', () => {
+  // Arrange
+  const wellFormed = {
+    type: 'vite-keep-group',
+    group: 4711,
+    startedAt: 'ps:Mon Dec 28 00:22:51 2026',
+  }
+  const malformed = [
+    { ...wellFormed, group: 0 },
+    { ...wellFormed, group: 1 },
+    { ...wellFormed, group: -4711 },
+    { ...wellFormed, group: 4711.5 },
+    { ...wellFormed, group: '4711' },
+    { ...wellFormed, startedAt: '' },
+    { ...wellFormed, startedAt: undefined },
+  ]
+  // Act
+  const accepted = [wellFormed, { type: 'vite-release-group' }].map((value) =>
+    isViteLauncherCommand(value),
+  )
+  const rejected = malformed.map((value) => isViteLauncherCommand(value))
+  // Assert
+  assert.deepEqual(accepted, [true, true])
+  assert.deepEqual(rejected, Array(7).fill(false))
 })

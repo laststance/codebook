@@ -169,7 +169,7 @@ for (const keyboard of [
           // The floating window's group is renumbered from column 2 to column 3 by the placed groups before it.
           groups: [
             { column: 1, tabs: ['codebook · Recorded application'] },
-            { column: 2, tabs: ['Captured-source.mts'] },
+            { column: 2, tabs: ['Captured-source'] },
             { column: 3, tabs: ['notes.ts'] },
           ],
         },
@@ -229,7 +229,7 @@ test('in Cursor beside the Agent chat part, clicking a Learning Outline item aft
         },
         groups: [
           { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 2, tabs: ['Captured-source'] },
           { column: 3, tabs: ['New Agent'] },
         ],
       },
@@ -249,7 +249,7 @@ async function closeMainWindowTabsByHand(
   harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
   floatingLabels: string[],
 ): Promise<void> {
-  const sourceTab = findTab(harness, 'Captured-source.mts')
+  const sourceTab = findTab(harness, 'Captured-source')
   assert.ok(sourceTab)
   const applicationTab = findTab(harness, 'codebook · Recorded application')
   assert.ok(applicationTab)
@@ -388,7 +388,7 @@ for (const keyboard of [
           // The floating window's groups are renumbered from columns 2 and 3 to 3 and 4 by the placed groups before them.
           groups: [
             { column: 1, tabs: ['codebook · Recorded application'] },
-            { column: 2, tabs: ['Captured-source.mts'] },
+            { column: 2, tabs: ['Captured-source'] },
             { column: 3, tabs: ['notes.ts'] },
             { column: 4, tabs: ['readme.md'] },
           ],
@@ -432,7 +432,7 @@ test('in VS Code beside a floating window of two groups, Reload saved recording 
         floatingGroupsStillHoldTabs: true,
         groups: [
           { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 2, tabs: ['Captured-source'] },
           { column: 3, tabs: ['notes.ts'] },
           { column: 4, tabs: ['readme.md'] },
         ],
@@ -485,7 +485,7 @@ test('in VS Code beside a floating window of three groups, clicking a Learning O
         floatingGroupsStillHoldTabs: true,
         groups: [
           { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 2, tabs: ['Captured-source'] },
           { column: 3, tabs: ['notes.ts'] },
           { column: 4, tabs: ['readme.md'] },
           { column: 5, tabs: ['todo.md'] },
@@ -520,7 +520,7 @@ test('in VS Code beside a floating window of one group whose notes.ts holds the 
     floating.focus(0)
     assert.deepEqual(editorGroupTabs(harness), [
       { column: 1, tabs: [] },
-      { column: 2, tabs: ['Captured-source.mts'] },
+      { column: 2, tabs: ['Captured-source'] },
       { column: 3, tabs: ['notes.ts'] },
     ])
 
@@ -548,7 +548,7 @@ test('in VS Code beside a floating window of one group whose notes.ts holds the 
         floatingGroupsStillHoldTabs: true,
         groups: [
           { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 2, tabs: ['Captured-source'] },
           { column: 3, tabs: ['notes.ts'] },
         ],
       },
@@ -597,7 +597,7 @@ test('in VS Code beside a floating window of one group, clicking a Learning Outl
       {
         groups: [
           { column: 1, tabs: [] },
-          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 2, tabs: ['Captured-source'] },
           { column: 3, tabs: ['notes.ts'] },
         ],
         namedColumn: 1,
@@ -629,7 +629,7 @@ test('in VS Code beside a floating window of one group, clicking a Learning Outl
         floatingGroupsStillHoldTabs: true,
         groups: [
           { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 2, tabs: ['Captured-source'] },
           { column: 3, tabs: ['notes.ts'] },
         ],
       },
@@ -670,7 +670,7 @@ test('in Cursor beside the Agent chat part whose input holds the keyboard, click
       {
         groups: [
           { column: 1, tabs: [] },
-          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 2, tabs: ['Captured-source'] },
           { column: 3, tabs: ['New Agent'] },
         ],
         namedColumn: 1,
@@ -700,7 +700,7 @@ test('in Cursor beside the Agent chat part whose input holds the keyboard, click
         emptiedGroupStillListed: false,
         groups: [
           { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 2, tabs: ['Captured-source'] },
           { column: 3, tabs: ['New Agent'] },
         ],
       },
@@ -783,7 +783,7 @@ test('in VS Code beside a floating window of two groups, a floating group the le
         floatingGroupsStillHoldTabs: true,
         groups: [
           { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 2, tabs: ['Captured-source'] },
           { column: 3, tabs: ['notes.ts'] },
         ],
       },
@@ -859,7 +859,7 @@ test('in VS Code beside a floating window of two groups, a floating group closed
         },
         groups: [
           { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 2, tabs: ['Captured-source'] },
           { column: 3, tabs: ['notes.ts'] },
         ],
       },
@@ -930,7 +930,7 @@ test('in VS Code beside a floating window of two groups, a keyboard round trip i
         floatingGroupsStillHoldTabs: true,
         groups: [
           { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 2, tabs: ['Captured-source'] },
           { column: 3, tabs: ['notes.ts'] },
           { column: 4, tabs: ['readme.md'] },
         ],
@@ -1064,7 +1064,7 @@ test('in VS Code beside a floating window of two groups, the Learning Outline cl
         floatingGroupsStillHoldTabs: true,
         groups: [
           { column: 1, tabs: ['codebook · Recorded application'] },
-          { column: 2, tabs: ['Captured-source.mts'] },
+          { column: 2, tabs: ['Captured-source'] },
           { column: 3, tabs: ['notes.ts'] },
           { column: 4, tabs: ['readme.md'] },
         ],

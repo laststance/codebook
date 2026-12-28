@@ -6,7 +6,7 @@ import {
 } from '../constants'
 
 import type { captureReplayDebugSnapshot } from './captureReplayDebugSnapshot'
-import type { PreparedStop } from './configuredBrowserRunHelpers'
+import type { ModuleStop } from './configuredBrowserRunHelpers'
 
 /**
  * Gives the limits a stop's replay snapshot is captured with, when they differ from the capture's own: in a request handler, a request object can spend the whole variable budget before the handler's other locals (`res`, …), so every local is kept first.
@@ -16,7 +16,7 @@ import type { PreparedStop } from './configuredBrowserRunHelpers'
  * @example snapshotLimitsOf(stop).limits?.topLevelFirst // => true for a stop in app/api/items/route.ts
  */
 export function snapshotLimitsOf(
-  stop: Pick<PreparedStop, 'apiRoute' | 'routeHandler'>,
+  stop: Pick<ModuleStop, 'apiRoute' | 'routeHandler'>,
 ): Pick<Parameters<typeof captureReplayDebugSnapshot>[0], 'limits'> {
   if (!stop.apiRoute && !stop.routeHandler) return {}
   return {

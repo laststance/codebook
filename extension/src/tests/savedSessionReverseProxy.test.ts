@@ -173,6 +173,10 @@ function serverStandIns(options: { appCloseFails?: boolean } = {}) {
       return forwarder
     },
     createGate: () => gate,
+    // Only the setup of a Laravel application starts a second server.
+    planLaravelPage: async () => {
+      throw new Error('this setup has no PHP')
+    },
   })
   return { steps, startRequests, readyEntryCalls, adapter, dependencies }
 }

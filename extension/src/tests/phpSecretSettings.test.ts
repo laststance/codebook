@@ -5,6 +5,8 @@ import { test, type TestContext } from 'node:test'
 
 import { StudyError } from '../errors'
 import { PhpRunSecrets } from '../phpRunSecrets'
+import { createKnownValueMaskStage } from '../utils/createKnownValueMaskStage'
+import { decodePhpBytes } from '../utils/decodePhpBytes'
 import type { PhpunitSetting } from '../utils/readPhpunitSettings'
 
 import { folderWith } from './utils/folderWith'
@@ -236,6 +238,42 @@ test("the application's name and a driver in quotes stay readable, a password ne
   ])
 })
 
+// Value: protects=the question before a start names the project, and a path its folder; fails_when=a database that is called as the application or its folder, in small letters or with another sign between the words, blanks that name; no_claim=a database of another name
+test('a database that is called as the project hides no name of it', async (context) => {
+  // Arrange
+  const env = [
+    'APP_NAME="Order Desk"',
+    'DB_DATABASE=order_desk',
+    'QUEUE_NAME=shop-floor',
+    'CACHE_PREFIX=other_shop',
+  ].join('\n')
+  const repository = await folderWith({ 'shop_floor/.env': env })
+  context.after(() => repository.dispose())
+  const secrets = new PhpRunSecrets((text) => text, 'f00dfeed'.repeat(4))
+  await secrets.read({
+    root: repository.folder,
+    packageRoot: repository.at('shop_floor'),
+    settings: [],
+  })
+  const secret = await maskWith(context, {
+    '.env': `${env}\nDB_PASSWORD=order-desk`,
+  })
+
+  // Act
+  const shown = [
+    secrets.mask.hide(
+      'Start order_desk? /work/shop-floor/app.php of other_shop',
+    ),
+    secret.hide('Start order-desk?'),
+  ]
+
+  // Assert
+  assert.deepEqual(shown, [
+    'Start order_desk? /work/shop-floor/app.php of [masked]',
+    'Start [masked]?',
+  ])
+})
+
 // Value: protects=the keys a Laravel application used before, which still open its old cookies and records; fails_when=of `APP_PREVIOUS_KEYS` only the whole list or its last key is hidden, and a key by itself, or without its `base64:`, is shown; no_claim=a key shorter than eight characters
 test('each earlier key of a Laravel application is hidden by itself, with and without its prefix', async (context) => {
   // Arrange
@@ -315,4 +353,85 @@ test('a password among the parameters of an address is hidden as the program dec
 
   // Assert
   assert.deepEqual(shown, ['[masked]', '[masked]', '[masked]'])
+})
+
+// Value: protects=the key by which a Laravel application encrypts its cookies, in each form in which the framework holds it: as it stands in .env, without its prefix, and as bytes, in a value, in a trace, in JSON and in the log; fails_when=the bytes of the key show, since no text of the .env file looks like them; no_claim=a key that the program changed otherwise, as by bin2hex
+test(
+  'the key of a Laravel application is hidden as the bytes it stands for, too',
+  { skip: NO_PHP },
+  async (context) => {
+    // Arrange: every byte a key can hold comes once.
+    const keys = Array.from({ length: 8 }, (_, part) =>
+      Buffer.from(Array.from({ length: 32 }, (_each, at) => part * 32 + at)),
+    )
+    const [current = '', ...previous] = keys.map(
+      (key) => `base64:${key.toString('base64')}`,
+    )
+    const mask = await maskWith(context, {
+      '.env': `APP_KEY=${current}\nAPP_PREVIOUS_KEYS="${previous.join(',')}"\n`,
+    })
+    const program = `
+foreach (json_decode(stream_get_contents(STDIN)) as $key) {
+  $bytes = base64_decode(substr($key, 7));
+  $trace = (fn($argument) => (new Exception)->getTraceAsString())($bytes);
+  $written[] = base64_encode($bytes);
+  $written[] = base64_encode('trace '.substr($trace, strpos($trace, "('") + 2, strpos($trace, "')\\n") - strpos($trace, "('") - 2));
+  $written[] = base64_encode('json '.json_encode($bytes, JSON_PARTIAL_OUTPUT_ON_ERROR));
+}
+echo json_encode($written);`
+    const written: string[] = JSON.parse(
+      execFileSync(
+        'php',
+        ['-n', '-d', 'zend.exception_ignore_args=0', '-r', program],
+        { input: JSON.stringify([current, ...previous]), encoding: 'utf8' },
+      ),
+    )
+
+    // Act
+    const values = written.map((text) => mask.hide(decodePhpBytes(text)))
+    const inLog = keys.map((key) => mask.hide(`key ${key.toString('utf8')}.`))
+    const inFile = [current, ...previous].map((key) =>
+      mask.hide(`APP_KEY is ${key.slice(7)}`),
+    )
+
+    // Assert
+    assert.deepEqual(
+      new Set(values),
+      new Set([
+        '[masked]',
+        'trace [masked]',
+        // Bytes that are no UTF-8 are nothing that JSON holds.
+        'json null',
+        'json "[masked]"',
+      ]),
+    )
+    assert.deepEqual(new Set(inLog), new Set(['key [masked].']))
+    assert.deepEqual(new Set(inFile), new Set(['APP_KEY is [masked]']))
+  },
+)
+
+// Value: protects=the learner's session while a page's run goes on: the cookies of a request and what they typed are hidden from the moment they are known, in the values and in output that comes in pieces; fails_when=only what the .env files hold is hidden, or a short word they typed stays; no_claim=which cookies the run adds (phpRequestDebugServer.test.ts)
+test('what a request brings is hidden as soon as the run knows it', async (context) => {
+  // Arrange
+  const repository = await folderWith({})
+  context.after(() => repository.dispose())
+  const secrets = new PhpRunSecrets(
+    (text) => text.replaceAll('/Users/ada', '~'),
+    'f00dfeed'.repeat(4),
+  )
+  const stage = createKnownValueMaskStage(secrets.mask.knownOutput, undefined)
+  const text = 'session=eyJpdiI6%2Bvalue%3D pin 4711 path ~/shop/.secret'
+
+  // Act
+  const before = secrets.mask.hide(text)
+  secrets.add(['eyJpdiI6+value=', '4711', '', '/Users/ada/shop/.secret'])
+  const after = secrets.mask.hide(text)
+  secrets.add(['codebook-request-7f0c'])
+  const output =
+    stage.write('X-Codebook-Request: codebook-req') + stage.write('uest-7f0c\n')
+
+  // Assert
+  assert.equal(before, text)
+  assert.equal(after, 'session=[masked] pin [masked] path [masked]')
+  assert.equal(output, 'X-Codebook-Request: [masked]\n')
 })

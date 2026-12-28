@@ -6,8 +6,11 @@ import { loadModule } from './loadModule'
 
 /** The compiled files of `configuredBrowserRun/` that the run loads. */
 const PARTS = [
+  'laravelRun',
+  'laravelRunHost',
   'pauseBinding',
   'pauseBindingHost',
+  'phpStopsHost',
   'stopBinding',
   'stopBindingHost',
 ]

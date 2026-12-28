@@ -13,7 +13,7 @@ type DescribedVariable<Shown> = {
  * The references the editor walks through at one pause of a debugger of Codebook's own.
  *
  * Why it exists: the editor asks for the members of a value by a number, and a number of an earlier pause must name nothing.
- * Made anew for every pause by {@link BashDebugServer} (as {@link BashVariableTree}) and {@link PhpDebugServer}.
+ * Made anew for every pause by {@link BashDebugServer} (as {@link BashVariableTree}) and {@link PhpSessionServer}.
  *
  * @example
  * const tree = new DebugVariableTree<ShownPhpVariable>((shown) => shown)

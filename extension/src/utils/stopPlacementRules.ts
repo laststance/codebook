@@ -16,7 +16,7 @@ import {
 } from './breakLocationLinesOnTheWay'
 import type {
   pausedServerBindingSchema,
-  PreparedStop,
+  ModuleStop,
   RegistrationStatus,
   RouteHandlerStop,
   ServerStopPlace,
@@ -57,7 +57,7 @@ import {
  * ```
  */
 export function breakLocationsOnTheWayTo(
-  stop: PreparedStop,
+  stop: ModuleStop,
   bound: { line: OneBasedLine; column: OneBasedColumn },
   places: MappedBreakLocation[],
   pausedThere: GeneratedPosition | undefined,
@@ -83,7 +83,7 @@ export function breakLocationsOnTheWayTo(
  * ```
  */
 export function boundColumnIn(
-  stop: PreparedStop,
+  stop: ModuleStop,
   module: StopModule,
 ): { line: OneBasedLine; column: OneBasedColumn } | undefined {
   const { bound } = stop
@@ -109,13 +109,13 @@ export function boundColumnIn(
  * Says whether a server stop would be armed inside the statement its declared line begins, with no debugger to ask for a later place, as the first check of {@link confirmRequestedPlace}.
  * A stop whose declared line declares a binding it requires is requested after that whole statement ({@link requestAfterSelfDeclaringLine}). When the map was too large to scan completely and the partial scan found no position after the statement, the place chosen at preparation lies on the declared line, and only the debugger's break locations can move it. A browser stop's module is parsed when the stop is armed; a server module is often loaded only by the application input, and then nothing can be asked.
  * @param stop - The stop being armed for the first time.
- * @returns `true` for a server stop with a partial scan, a module that is not parsed yet, and a place before its earliest line ({@link PreparedStop.earliestRequestLine}); `false` otherwise, also for every browser stop and for a complete scan, whose place the scan already chose.
+ * @returns `true` for a server stop with a partial scan, a module that is not parsed yet, and a place before its earliest line ({@link ModuleStop.earliestRequestLine}); `false` otherwise, also for every browser stop and for a complete scan, whose place the scan already chose.
  * @example
  * ```ts
  * armsInsideDeclarationUnasked(stop) // true for a server stop on `export const mode = pick(` whose statement ends on line 3, partly scanned, before the server loaded the module
  * ```
  */
-export function armsInsideDeclarationUnasked(stop: PreparedStop): boolean {
+export function armsInsideDeclarationUnasked(stop: ModuleStop): boolean {
   return (
     stop.participant === 'server' &&
     !stop.scan.complete &&
@@ -136,7 +136,7 @@ export function armsInsideDeclarationUnasked(stop: PreparedStop): boolean {
  * ```
  */
 export function isStillRefusedAt(
-  stop: PreparedStop,
+  stop: ModuleStop,
   session: vscode.DebugSession,
   place: { line: OneBasedLine; column: OneBasedColumn },
 ): boolean {
@@ -156,7 +156,7 @@ export function isStillRefusedAt(
  * ```
  */
 export function isBoundAtHeldColumn(
-  stop: PreparedStop,
+  stop: ModuleStop,
   binding: { line: OneBasedLine; column: OneBasedColumn } | undefined,
   location: Protocol.Debugger.Location,
 ): boolean {
@@ -178,7 +178,7 @@ export function isBoundAtHeldColumn(
  * ```
  */
 export function keepsMapRuleUnasked(
-  stop: PreparedStop,
+  stop: ModuleStop,
   line: OneBasedLine,
   citation: { endLine: OneBasedLine },
 ): boolean {
@@ -193,13 +193,13 @@ export function keepsMapRuleUnasked(
 /**
  * Says whether a stop keeps the place its scan chose without the debugger being asked, as the second check of {@link confirmRequestedPlace}.
  * @param stop - The stop being armed for the first time.
- * @returns `true` for a complete scan, for a partial one that found the line the stop is requested on when that line is not before its earliest line ({@link PreparedStop.earliestRequestLine}): they already chose the place, and for a module that is not parsed yet (the debugger cannot be asked); `false` when the break locations must decide.
+ * @returns `true` for a complete scan, for a partial one that found the line the stop is requested on when that line is not before its earliest line ({@link ModuleStop.earliestRequestLine}): they already chose the place, and for a module that is not parsed yet (the debugger cannot be asked); `false` when the break locations must decide.
  * @example
  * ```ts
  * keepsPlaceUnasked(stop) // true for a stop whose map was scanned completely
  * ```
  */
-export function keepsPlaceUnasked(stop: PreparedStop): boolean {
+export function keepsPlaceUnasked(stop: ModuleStop): boolean {
   // A complete scan, and a partial one that found the requested line from the stop's earliest line on, already chose the place.
   return (
     stop.scan.complete ||
@@ -222,7 +222,7 @@ export function keepsPlaceUnasked(stop: PreparedStop): boolean {
  * ```
  */
 export function isJudgedInScript(
-  stop: PreparedStop,
+  stop: ModuleStop,
   module: StopModule,
 ): boolean {
   const judged = stop.judgedBinding
@@ -245,7 +245,7 @@ export function isJudgedInScript(
  * ```
  */
 export function isAcknowledgedInSource(
-  stop: PreparedStop,
+  stop: ModuleStop,
   binding: z.infer<typeof pausedServerBindingSchema>,
   breakpointId: number,
 ): boolean {
@@ -266,8 +266,8 @@ export function isAcknowledgedInSource(
  * ```
  */
 export function isDeclaredElsewhereInFile(
-  candidate: PreparedStop,
-  stop: PreparedStop,
+  candidate: ModuleStop,
+  stop: ModuleStop,
 ): boolean {
   return (
     candidate.participant === stop.participant &&
@@ -286,7 +286,7 @@ export function isDeclaredElsewhereInFile(
  * hasLaterCodeLine(stop, 95) // false for a stop declared above nothing but comments
  * ```
  */
-function hasLaterCodeLine(stop: PreparedStop, endLine: OneBasedLine): boolean {
+function hasLaterCodeLine(stop: ModuleStop, endLine: OneBasedLine): boolean {
   const limit = effectiveSfcCitationEndLine(endLine, stop.sfcRegion)
   for (let line = stop.source.line + 1; line <= limit; line++)
     if (!isStopLineBlankOrComment(stop, line)) return true
@@ -340,7 +340,7 @@ export function hasPausableColumn(
  * ```
  */
 export function isBoundAt(
-  candidate: PreparedStop,
+  candidate: ModuleStop,
   place: { line: OneBasedLine; column: OneBasedColumn },
 ): boolean {
   return (
@@ -358,7 +358,7 @@ export function placeAfterLine(
 }
 
 /** Names the place a stop's breakpoint was requested at when that is not the declared position (the first mapped position after an unmapped declared line, or a second request on its line), for the deadline texts of a server stop, whose breakpoint waits there. @example requestedElsewhere(stop) // 'requested at 39:9', or undefined for a stop requested where it was declared */
-export function requestedElsewhere(stop: PreparedStop): string | undefined {
+export function requestedElsewhere(stop: ModuleStop): string | undefined {
   const { armed, source } = stop
   return armed.line === source.line && armed.column === source.column
     ? undefined
@@ -393,7 +393,7 @@ export function isUnacknowledged(
  * requestedAt(stop) // 'requested column 9'
  * ```
  */
-export function requestedAt(stop: PreparedStop): string {
+export function requestedAt(stop: ModuleStop): string {
   const { armed, source, firstRequest } = stop
   // A second request names the column it replaced on its line.
   if (firstRequest)
@@ -416,7 +416,7 @@ export function boundAt(place: {
 
 /** Says whether a line the debugger bound a browser stop on is refused by the stop's rule and no second request can help, for each look of {@link verifiedBrowserBinding}: a refused line up to the requested one (a line before the declared line). @example isRefusedBeforeRequest(stop, 21) // true for a stop declared and requested on line 22 */
 export function isRefusedBeforeRequest(
-  stop: PreparedStop,
+  stop: ModuleStop,
   line: OneBasedLine,
 ): boolean {
   return !stop.acceptsBoundLine(line) && line <= stop.armed.line
@@ -424,9 +424,9 @@ export function isRefusedBeforeRequest(
 
 /** Gives {@link isRefusalJudged} the judgement a stop's rule was last built for when it was this binding's line and column. @example judgementOf(stop, { line: 7, column: 3 }) // { line: 7, column: 3, generated: { lineNumber: 6, columnNumber: 2 } } */
 function judgementOf(
-  stop: PreparedStop,
+  stop: ModuleStop,
   bound: { line: OneBasedLine; column: OneBasedColumn },
-): PreparedStop['judgedBinding'] {
+): ModuleStop['judgedBinding'] {
   const judged = stop.judgedBinding
   return judged?.line === bound.line && judged.column === bound.column
     ? judged
@@ -435,7 +435,7 @@ function judgementOf(
 
 /** Tells {@link bindParsedScript} whether a stop's module was already announced under another script id than the one announced now. @example isSealedAsAnotherScript(stop, event) // false for the module's first announcement */
 export function isSealedAsAnotherScript(
-  stop: PreparedStop,
+  stop: ModuleStop,
   event: Protocol.Debugger.ScriptParsedEvent,
 ): boolean {
   return stop.script !== undefined && stop.script.scriptId !== event.scriptId
@@ -443,7 +443,7 @@ export function isSealedAsAnotherScript(
 
 /** Tells whether a script id names the sealed script of a stop's module or an accepted instance of it for another webpack layer. @example isScriptOfModule(stop, '1904') // true for the accepted (middleware) instance */
 export function isScriptOfModule(
-  stop: PreparedStop,
+  stop: ModuleStop,
   scriptId: CdpScriptId,
 ): boolean {
   return scriptId === stop.script?.scriptId || stop.instances.has(scriptId)
@@ -475,7 +475,7 @@ export function receiptStatus(
  */
 export function isFrameAtOwnedPlace(
   session: vscode.DebugSession,
-  stop: PreparedStop,
+  stop: ModuleStop,
   frame: { line: OneBasedLine; column: OneBasedColumn },
 ): boolean {
   const place =
@@ -486,7 +486,7 @@ export function isFrameAtOwnedPlace(
 /** Tells whether a pause's top frame is in the sealed script of a stop's module or in an accepted instance of it for another layer. @example isPauseInModuleOf(event, stop) // true for a pause in the (middleware) instance of the stop's file */
 export function isPauseInModuleOf(
   event: Protocol.Debugger.PausedEvent,
-  stop: PreparedStop,
+  stop: ModuleStop,
 ): boolean {
   return (
     isPauseInScript(event, stop.script) ||
@@ -499,7 +499,7 @@ export function isPauseInModuleOf(
 /** Tells {@link unboundPauseInModule} whether a pause's top frame names the script id of a stop's module (the sealed script or an accepted instance for another layer), as far as either is known. @example hasTopFrameInScriptOf(event, stop) // false for a pause in another script */
 export function hasTopFrameInScriptOf(
   event: Protocol.Debugger.PausedEvent,
-  stop: PreparedStop,
+  stop: ModuleStop,
 ): boolean {
   const scriptId = event.callFrames[0]?.location.scriptId
   return (
@@ -510,7 +510,7 @@ export function hasTopFrameInScriptOf(
 
 /** Tells {@link bindParsedScript} whether a script a server runtime announced is the module of a declared server stop loaded for another webpack layer than the sealed one. @example isModuleInAnotherLayerOfStop(stop, 'server', event) // true for (middleware)/./auth.config.ts while the stop was sealed as (action-browser)/./auth.config.ts */
 export function isModuleInAnotherLayerOfStop(
-  stop: PreparedStop,
+  stop: ModuleStop,
   name: Participant,
   event: Protocol.Debugger.ScriptParsedEvent,
 ): boolean {
@@ -524,7 +524,7 @@ export function isModuleInAnotherLayerOfStop(
 
 /** Tells {@link bindParsedScript} whether a server stop's module announced again under a new script id is a coexisting instance and no change of the sealed module: a stop of a server participant, in an App Router run and, since a recompile or HMR of a page's server compile announces it again, in a Pages run too (browser stops keep failing on a re-announced module). @example isCoexistingModule(stop, 'server') // true for a server stop of an App Router run or a Pages run */
 export function isCoexistingModule(
-  stop: PreparedStop,
+  stop: ModuleStop,
   name: Participant,
 ): boolean {
   return stop.participant === 'server' && name === 'server'
@@ -540,10 +540,7 @@ export function isCoexistingModule(
  * moduleOf(stop, '1904').verifier // the map of the (middleware) instance
  * ```
  */
-export function moduleOf(
-  stop: PreparedStop,
-  scriptId?: CdpScriptId,
-): StopModule {
+export function moduleOf(stop: ModuleStop, scriptId?: CdpScriptId): StopModule {
   return (
     (scriptId === undefined ? undefined : stop.instances.get(scriptId)) ?? stop
   )
@@ -595,7 +592,7 @@ export function isScriptOfRouteHandlerStop(
  * translateLibraryFrame(stop, { id: 2, name: 'double', source: { path: builtAbsolutePath }, line: 9, column: 1 }) // => { name: 'core.ts', path: 'packages/lib/src/core.ts', line: 3, column: 1 }
  */
 export function translateLibraryFrame(
-  stop: PreparedStop,
+  stop: ModuleStop,
   frame: DebugProtocol.StackFrame,
 ):
   | { name: string; path: string; line: OneBasedLine; column: OneBasedColumn }
@@ -657,7 +654,7 @@ export function isLibraryModuleIn(
  * ```
  */
 export function canLaterLineBind(
-  stop: PreparedStop,
+  stop: ModuleStop,
   endLine: OneBasedLine,
 ): boolean {
   if (stop.scan.positions.some((position) => position.line > stop.source.line))
@@ -679,7 +676,7 @@ export function canLaterLineBind(
  * ```
  */
 export function isRuleBuiltForPlace(
-  stop: PreparedStop,
+  stop: ModuleStop,
   line: OneBasedLine,
   pausedThere: GeneratedPosition,
 ): boolean {
@@ -702,7 +699,7 @@ export function isRuleBuiltForPlace(
  * ```
  */
 export function isRefusalJudged(
-  stop: PreparedStop,
+  stop: ModuleStop,
   bound: { line: OneBasedLine; column: OneBasedColumn },
   pausedThere: GeneratedPosition | undefined,
   module: StopModule = stop,
@@ -721,13 +718,13 @@ export function isRefusalJudged(
  * @param bound - Where the debugger reported the stop's breakpoint.
  * @returns
  * - `breakpoint.frame-column-attributed` with the frame's place, for a frame in the stop's file on the bound line at another column
- * - `breakpoint.frame-place-attributed` with the frame's place, for a frame in the stop's file on an earlier line that the stop's rule accepts ({@link PreparedStop.acceptsBoundLine}, which refuses every line before the declared one)
+ * - `breakpoint.frame-place-attributed` with the frame's place, for a frame in the stop's file on an earlier line that the stop's rule accepts ({@link ModuleStop.acceptsBoundLine}, which refuses every line before the declared one)
  * - `undefined` for no frame, a frame at the bound place or in another file, a line after the bound one, and a line the rule refuses
  * @example
  * frameAttributionOf(stop, frame, { line: 22, column: 24 }) // { entry: 'breakpoint.frame-place-attributed', place: { line: 18, column: 5 } } for a stop declared at 17:3
  */
 export function frameAttributionOf(
-  stop: PreparedStop,
+  stop: ModuleStop,
   frame: DebugProtocol.StackFrame | undefined,
   bound: { line: OneBasedLine; column: OneBasedColumn },
 ):

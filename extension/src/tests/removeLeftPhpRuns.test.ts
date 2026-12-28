@@ -1,15 +1,25 @@
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, lstatSync, readdirSync, symlinkSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+} from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
+import { listenOnLoopback } from '../ownDebugServer'
 import { isProcessGone } from '../utils/isProcessGone'
 import { readProcessStart } from '../utils/readProcessStart'
 import { removeLeftPhpRuns } from '../utils/removeLeftPhpRuns'
 
+import { freePort } from './utils/createViteRepository'
 import { endProcessesAfter } from './utils/endProcessesAfter'
 import { folderWith } from './utils/folderWith'
 
@@ -47,7 +57,7 @@ async function endedProcess(context: TestContext) {
 async function leftFolder(context: TestContext, owner: unknown) {
   const parent = await folderWith({})
   context.after(() => parent.dispose())
-  const folder = parent.at('codebook-php-1-abc')
+  const folder = parent.at('codebook-php-4711-x1Yz9a')
   await mkdir(folder)
   await writeFile(
     join(folder, 'owner.json'),
@@ -115,7 +125,7 @@ test('a test that a killed editor left running is ended with its group, and its 
   ])
   assert.equal(existsSync(left.folder), false)
   assert.deepEqual(left.log, [
-    `Ended a PHP test that an editor window left running when it was closed by force (process ${stubborn.pid}).`,
+    `Ended a PHP program that an editor window left running when it was closed by force (process ${stubborn.pid}).`,
   ])
 })
 
@@ -177,7 +187,7 @@ test('a left test whose number nobody can vouch for after the first signal gets 
     assert.equal(isProcessGone(pid), false)
     assert.equal(existsSync(folder), true)
     assert.deepEqual(log, [
-      `Asked a PHP test that an editor window left running to end (process ${pid}). Codebook cannot tell any more whether that process is the test, so it did not kill it. The next PHP test run looks again.`,
+      `Asked a PHP program that an editor window left running to end (process ${pid}). Codebook cannot tell any more whether that process is the program, so it did not kill it. The next run with PHP looks again.`,
     ])
   }
 })
@@ -226,8 +236,136 @@ test('programs left in the group of an ended test are named and stay', async (co
   assert.deepEqual(left.signals, [])
   assert.equal(existsSync(left.folder), true)
   assert.deepEqual(left.log, [
-    `A PHP test of a closed editor window has ended, but programs of its process group ${leader.pid} still run. Codebook cannot tell whose they are, so it ended none of them. List them with "pgrep -l -g ${leader.pid}".`,
+    `A PHP program of a closed editor window has ended, but programs of its process group ${leader.pid} still run. Codebook cannot tell whose they are, so it ended none of them. List them with "pgrep -l -g ${leader.pid}".`,
   ])
+})
+
+// Value: protects=PHP's web server that a killed editor had just started, and could not write down, is not forgotten: each later run names its port until it is gone; fails_when=the folder goes while the server still listens, so nobody ever hears of it; no_claim=whose program listens there, which nobody can tell
+test('a web server whose process was never noted keeps its folder while something listens at its port', async (context) => {
+  // Arrange
+  const server = createServer()
+  const port = await listenOnLoopback(server)
+  context.after(() => server.close())
+  const left = await leftFolder(context, {
+    host: await endedProcess(context),
+    port,
+  })
+
+  // Act
+  await removeLeftPhpRuns(left.inputs)
+  const isThereWhileItListens = existsSync(left.folder)
+  await new Promise((resolve) => server.close(resolve))
+  await removeLeftPhpRuns(left.inputs)
+
+  // Assert
+  assert.equal(isThereWhileItListens, true)
+  assert.equal(existsSync(left.folder), false)
+  assert.deepEqual(left.signals, [])
+  assert.deepEqual(left.log, [
+    `An editor window was closed by force while it started PHP's web server on 127.0.0.1:${port}, and something still listens there. Codebook cannot tell whether it is that server, so it did not end it. Find it with "lsof -nP -iTCP:${port} -sTCP:LISTEN".`,
+  ])
+})
+
+// Value: protects=the temporary folder does not fill with folders of runs that were killed before they could say whose they are, and a run that is just making its own keeps it; fails_when=such a folder stays forever, or the one of another window goes in the moment it is made; no_claim=none
+test('a folder that never said whose it is goes after a minute', async (context) => {
+  // Arrange
+  const [old, young] = await Promise.all(
+    [90, 30].map(async (seconds) => {
+      const left = await leftFolder(context, {})
+      rmSync(join(left.folder, 'owner.json'))
+      const then = Date.now() / 1_000 - seconds
+      utimesSync(left.folder, then, then)
+      return left
+    }),
+  )
+
+  // Act
+  await removeLeftPhpRuns(old!.inputs)
+  await removeLeftPhpRuns(young!.inputs)
+
+  // Assert
+  assert.equal(existsSync(old!.folder), false)
+  assert.equal(existsSync(young!.folder), true)
+})
+
+// Value: protects=folders of the learner and of other programs in the shared temporary folder: only what has the exact name of a run's folder, and holds nothing that a run would not write, is one; fails_when=a folder goes because its name begins like ours; no_claim=none
+test('a folder that is not certainly a run’s own is never removed', async (context) => {
+  // Arrange
+  const parent = await folderWith({})
+  context.after(() => parent.dispose())
+  const old = Date.now() / 1_000 - 3_600
+  const make = async (
+    name: string,
+    files: readonly string[],
+  ): Promise<void> => {
+    await mkdir(parent.at(name))
+    for (const file of files) await writeFile(join(parent.at(name), file), '')
+    utimesSync(parent.at(name), old, old)
+  }
+  const temporary = 'owner.json.0b0c7a52-8a43-4b5e-9d5c-3c6f3a1d2e4f.tmp'
+  await make('codebook-php-notes', [])
+  await make('codebook-php-4711-notes', [])
+  await make('codebook-php-4711-mynote1', [])
+  await make('codebook-php-4711-aaaaaa', ['shopping.txt'])
+  await make('codebook-php-4711-bbbbbb', ['codebook.ini', 'shopping.txt'])
+  // What a run leaves that was killed as it began, or while its folder went.
+  await make('codebook-php-4711-cccccc', [])
+  await make('codebook-php-4711-dddddd', [temporary])
+  await make('codebook-php-4711-eeeeee', ['codebook.ini', 'phpunit'])
+
+  // Act
+  await removeLeftPhpRuns({ parent: parent.folder })
+
+  // Assert
+  assert.deepEqual(readdirSync(parent.folder).toSorted(), [
+    'codebook-php-4711-aaaaaa',
+    'codebook-php-4711-bbbbbb',
+    'codebook-php-4711-mynote1',
+    'codebook-php-4711-notes',
+    'codebook-php-notes',
+  ])
+})
+
+// Value: protects=a server or a test whose start the system did not tell is not forgotten: the record says which number and port it had, nothing is signalled by a number alone, and the folder goes once nobody has it; fails_when=such a record is refused as a whole, so nobody hears of the server and its folder stays forever; no_claim=whose program has the number by then
+test('a program without a noted start keeps its folder as long as it may run', async (context) => {
+  // Arrange
+  const server = createServer()
+  const port = await listenOnLoopback(server)
+  context.after(() => server.close())
+  const host = await endedProcess(context)
+  const { processId: over } = await endedProcess(context)
+  const { pid: alive } = await startLeader(context)
+  const left = (processId: number, serverPort?: number) =>
+    leftFolder(context, {
+      host,
+      test: { processId },
+      ...(serverPort === undefined ? {} : { port: serverPort }),
+    })
+  const answering = await left(alive, port)
+  const silent = await left(alive, await freePort())
+  const running = await left(alive)
+  const ended = await left(over)
+  const portOfAnother = await left(over, port)
+  const all = [answering, silent, running, ended, portOfAnother]
+
+  // Act
+  for (const { inputs } of all) await removeLeftPhpRuns(inputs)
+
+  // Assert
+  assert.deepEqual(
+    all.map(({ folder, signals }) => [existsSync(folder), signals]),
+    [
+      [true, []],
+      [false, []],
+      [true, []],
+      [false, []],
+      [false, []],
+    ],
+  )
+  assert.match(
+    answering.log.join('\n'),
+    new RegExp(`127\\.0\\.0\\.1:${port}, `),
+  )
 })
 
 // Value: protects=what cannot be judged stays, and one such folder does not keep the next one from being cleared; fails_when=a folder is removed or a process ended on a guess; no_claim=none
@@ -250,7 +388,7 @@ test('a folder that does not say for certain whose it is stays as it is', async 
   })
   const cleared = await leftFolder(context, { host })
   // Another user of the machine can lay anything into a shared temporary folder, a link to a folder of the learner's too.
-  const link = join(unjudged[0]!.parent, 'codebook-php-2-link')
+  const link = join(unjudged[0]!.parent, 'codebook-php-4712-linked')
   symlinkSync(cleared.folder, link)
 
   // Act

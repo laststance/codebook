@@ -310,6 +310,7 @@ import {
   makePrivateAgentFolder,
 } from './utils/makePrivateAgentFolder'
 import { mayWikiChatStillPublish } from './utils/mayWikiChatStillPublish'
+import { missingNodeSentence } from './utils/missingNodeSentence'
 import { noticeWithSetupStep } from './utils/noticeWithSetupStep'
 import { offerAntigravityEntry } from './utils/offerAntigravityEntry'
 import { openMcpConfigDocument } from './utils/openMcpConfigDocument'
@@ -1479,6 +1480,22 @@ export function activate(
         vscode.workspace.getConfiguration?.('codebook'),
       ),
   })
+  /** Finds the external Node.js 24 or later the learner's `codebook.nodeExecutable` setting names (`node` on PATH by default), which the Cursor bridge and the Claude Code and Antigravity launchers run on. @example await resolveConfiguredNode() // => '/usr/local/bin/node' */
+  const resolveConfiguredNode = (): Promise<string> =>
+    resolveExternalNodeExecutable(
+      vscode.workspace
+        .getConfiguration('codebook')
+        .get<string>('nodeExecutable', 'node'),
+    )
+  /**
+   * Finds the Node.js Cursor starts Codebook's bridge with, for a setup and for the registration at a window's start; called by {@link performSetupAiChat} and {@link registerCursorBridge}.
+   * @throws With {@link missingNodeSentence}, in place of the lookup's own text (`spawn node ENOENT`).
+   * @example await resolveCursorNode() // => '/usr/local/bin/node'
+   */
+  const resolveCursorNode = (): Promise<string> =>
+    resolveConfiguredNode().catch(() => {
+      throw new Error(missingNodeSentence('Cursor', 'Cursor'))
+    })
   /**
    * Registers this server's stdio bridge in Cursor under the server's instance name, replacing this window's earlier registration.
    *
@@ -1499,12 +1516,7 @@ export function activate(
     validatedNodeExecutable: string | undefined,
   ): Promise<void> => {
     const nodeExecutable =
-      validatedNodeExecutable ??
-      (await resolveExternalNodeExecutable(
-        vscode.workspace
-          .getConfiguration('codebook')
-          .get<string>('nodeExecutable', 'node'),
-      ))
+      validatedNodeExecutable ?? (await resolveCursorNode())
     await verifyManagedCursorSkill(
       context.extensionPath,
       context.globalStorageUri.fsPath,
@@ -1670,11 +1682,7 @@ export function activate(
   const performSetupAiChat = async (): Promise<void> => {
     requireWorkspace()
     const cursorNodeExecutable = isCursorHost
-      ? await resolveExternalNodeExecutable(
-          vscode.workspace
-            .getConfiguration('codebook')
-            .get<string>('nodeExecutable', 'node'),
-        )
+      ? await resolveCursorNode()
       : undefined
     if (isCursorHost) {
       assertCursorSetupAvailable()
@@ -3146,13 +3154,6 @@ export function activate(
     devinSetup = tracked
     return tracked
   }
-  /** Finds the external Node.js 24 or later the learner's `codebook.nodeExecutable` setting names (`node` on PATH by default), which the Claude Code and Antigravity launchers run on. @example await resolveConfiguredNode() // => '/usr/local/bin/node' */
-  const resolveConfiguredNode = (): Promise<string> =>
-    resolveExternalNodeExecutable(
-      vscode.workspace
-        .getConfiguration('codebook')
-        .get<string>('nodeExecutable', 'node'),
-    )
   /** What the Claude Code setup reads from this window each time it runs: the install folders, Codebook's private storage, the opened folders (for a project's own `codebook` server) and the lookup of the external Node. @example await setUpClaudeCode(claudeSetupInput()) */
   const claudeSetupInput = (): ClaudeCodeSetupInput => ({
     extensionPath: context.extensionPath,

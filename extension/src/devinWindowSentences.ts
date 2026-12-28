@@ -2,6 +2,7 @@ import {
   DEVIN_REFRESH_UNDER_LOCK_BUDGET_MS,
   DEVIN_SETUP_ROLLBACK_BUDGET_MS,
 } from './constants'
+import { missingNodeSentence } from './utils/missingNodeSentence'
 import { SET_UP_AI_CHAT_COMMAND } from './utils/startOverBy'
 
 /** What Set Up AI Chat, the activation refresh and the removal answer in a Devin Desktop window that runs in a remote (WSL, SSH, a container): Devin's skill and MCP config folders and the bridge Devin starts are those of the remote machine, which no check has covered (Cycle 0143). */
@@ -27,8 +28,10 @@ export const DEVIN_LATE_MARK_SETUP_GONE_SENTENCE = `Codebook checked this window
 export const DEVIN_SETUP_STORAGE_DIRECTORY = 'devin-setup'
 
 /** What Set Up AI Chat answers in Devin Desktop when the Node named by `codebook.nodeExecutable` cannot be used; fixed text, so the executable's own output never reaches a notice or the Output. */
-export const DEVIN_SETUP_NODE_FAILURE_SENTENCE =
-  'Codebook could not use the Node.js named by codebook.nodeExecutable, so it did not set up Devin Desktop. Check that setting, then run Codebook: Set Up AI Chat again.'
+export const DEVIN_SETUP_NODE_FAILURE_SENTENCE = missingNodeSentence(
+  'Devin Desktop',
+  'Devin Desktop',
+)
 
 /** What a Devin Desktop setup or removal answers once it has waited about ten seconds for another Devin Desktop window that is still changing the setup (another window is another extension host process); never the learning-storage sentence of the lock. */
 export const DEVIN_SETUP_LOCK_HELD_SENTENCE =

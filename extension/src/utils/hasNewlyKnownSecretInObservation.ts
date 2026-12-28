@@ -207,6 +207,14 @@ function hasSecretInspectionKey(
   return hasUnmaskedLearnerSecret(key, secrets)
 }
 
+/** Says whether the address of the paused script holds an active secret; a PHP file has none. Called by {@link hasNewlyKnownSecretInObservation}. */
+function hasSecretScriptUrl(
+  { source: { scriptUrl } }: ConfiguredObservation,
+  secrets: ReadonlySet<string>,
+): boolean {
+  return scriptUrl !== undefined && hasUnmaskedLearnerSecret(scriptUrl, secrets)
+}
+
 function hasNewlyKnownSecretInObservation(
   observation: ConfiguredObservation,
   secrets: ReadonlySet<string>,
@@ -228,8 +236,7 @@ function hasNewlyKnownSecretInObservation(
     )
   )
     return true
-  if (hasUnmaskedLearnerSecret(observation.source.scriptUrl, secrets))
-    return true
+  if (hasSecretScriptUrl(observation, secrets)) return true
   if (
     observation.debugger &&
     hasSecretInDebugger(observation.debugger, secrets)

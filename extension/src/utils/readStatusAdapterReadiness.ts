@@ -1,4 +1,5 @@
 import { realpath } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import {
   NEXT_PACKAGE_DISCOVERY_MANIFEST_BYTES,
@@ -11,14 +12,17 @@ import {
   describeNestedWorkspaceRecovery,
 } from './describeNestedWorkspace'
 import { describePackagesTruncation } from './describePackagesTruncation'
+import { discoverLaravelApplications } from './discoverLaravelApplications'
 import {
   discoverPackages,
   type DiscoverPackagesOptions,
 } from './discoverNextPackages'
 import { discoverStaticPages } from './discoverStaticPages'
+import { isFile } from './isFile'
 import { manifestDeclaresExpo } from './manifestDeclaresPackage'
 import { manifestNamesNext } from './nextManifest'
 import { manifestDeclaresReactScripts } from './reactScriptsManifest'
+import { LARAVEL_ONLY_BELOW_ROOT } from './readLaravelReadiness'
 import { readNextRouterKind } from './readNextRouterKind'
 import {
   readRepositoryAdapterReadiness,
@@ -209,8 +213,9 @@ export async function readStatusAdapterReadiness(
       describeNestedWorkspaceRecovery(
         describeNestedWorkspace(nested.gitRoot, nested.workspace),
       ),
+      await isFile(join(workspace, 'artisan')),
     )
-  const [base, rootApps, discovery, pages] = await Promise.all([
+  const [base, rootApps, discovery, pages, laravel] = await Promise.all([
     readRepositoryAdapterReadiness(workspace, node, signal),
     readRootApps(workspace),
     discoverPackages(workspace, {
@@ -221,6 +226,11 @@ export async function readStatusAdapterReadiness(
     }),
     staticPageListing(workspace, {
       now,
+      timeoutMs: Math.max(0, deadlineAt - now()),
+      signal,
+    }),
+    discoverLaravelApplications(workspace, {
+      node,
       timeoutMs: Math.max(0, deadlineAt - now()),
       signal,
     }),
@@ -258,6 +268,32 @@ export async function readStatusAdapterReadiness(
     'react-scripts-dev': withTruncationNote(reactScripts, 'react-scripts apps'),
     'expo-web-dev': withTruncationNote(expoWeb, 'Expo apps'),
     'static-page': withTruncationNote(staticPage, 'plain pages', '.html'),
+    ...laravelBelowRoot(laravel),
+  }
+}
+
+/**
+ * Reports `laravel-dev` for a repository with applications below its root; {@link readLaravelReadiness} adds the root's own and PHP.
+ * Called by {@link readStatusAdapterReadiness}.
+ * @param discovery - What the search for `artisan` found.
+ * @returns The one member `laravel-dev`, or none for a repository without such an application.
+ * @example laravelBelowRoot({ packages: [], packagesTruncated: false }) // => {}
+ */
+function laravelBelowRoot(
+  discovery: Awaited<ReturnType<typeof discoverLaravelApplications>>,
+): Pick<RepositoryAdapterReadiness, 'laravel-dev'> {
+  if (discovery.packages.length === 0) return {}
+  return {
+    'laravel-dev': withTruncationNote(
+      {
+        ready: false,
+        rootIsApp: false,
+        missing: [LARAVEL_ONLY_BELOW_ROOT],
+        ...discovery,
+      },
+      'Laravel applications',
+      'artisan',
+    ),
   }
 }
 
@@ -266,12 +302,14 @@ export async function readStatusAdapterReadiness(
  * Called by {@link readStatusAdapterReadiness}.
  * @param base - Each adapter's facts of the opened folder.
  * @param recovery - The sentence that names the folder to open and the `packageRoot` to declare.
+ * @param isLaravel - Whether the opened folder holds a Laravel application; {@link readLaravelReadiness} keeps what is said of it here.
  * @returns The report without any listed app.
- * @example nestedReadinessOf(base, 'This folder lies inside …')['vite-dev'].ready // => false
+ * @example nestedReadinessOf(base, 'This folder lies inside …', false)['vite-dev'].ready // => false
  */
 function nestedReadinessOf(
   base: RepositoryAdapterReadiness,
   recovery: string,
+  isLaravel: boolean,
 ): RepositoryAdapterReadiness {
   const refused = {
     ready: false,
@@ -286,6 +324,7 @@ function nestedReadinessOf(
     'react-scripts-dev': { ...base['react-scripts-dev'], ...refused },
     'expo-web-dev': { ...base['expo-web-dev'], ...refused },
     'static-page': { ...base['static-page'], ...refused },
+    ...(isLaravel ? { 'laravel-dev': refused } : {}),
   }
 }
 

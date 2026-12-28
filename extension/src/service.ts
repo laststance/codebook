@@ -43,6 +43,7 @@ import {
   CHROME_EXTENSION_START_ANSWER_MS,
   CONTINUE_ANSWER_CALL_BUDGET_MS,
   CONTINUE_ANSWER_GRACE_MS,
+  ENDED_HISTORY_WAIT_MS,
   MAINTENANCE_INTERVAL_MS,
   MAX_EXPLANATIONS,
   MAX_RUNS,
@@ -408,6 +409,7 @@ import {
   sessionFieldsOf,
 } from './utils/runResourceFields'
 import { sameAcceptedDefinition } from './utils/sameAcceptedDefinition'
+import { sanitizeAdapterReadiness } from './utils/sanitizeAdapterReadiness'
 import {
   createRootHider,
   sanitizeCause,
@@ -1829,6 +1831,8 @@ export class StudyService {
   oneTimeRunHistoryStartBoundMs = ONE_TIME_RUN_HISTORY_START_BOUND_MS
   /** How long the seal of a node-server history may take before it is abandoned; a test sets a short one. */
   nodeServerHistorySealBoundMs = NODE_SERVER_HISTORY_SEAL_BOUND_MS
+  /** The longest an answer waits for the recording of a run that is over ({@link StudyService.settleEndedHistory}); a test shortens it. */
+  endedHistoryWaitMs = ENDED_HISTORY_WAIT_MS
   /** How long a chrome-extension run waits for its history to start, and for it to seal; a test sets short ones. */
   chromeExtensionHistoryStartBoundMs = EXTENSION_HISTORY_START_BOUND_MS
   chromeExtensionHistorySealBoundMs = EXTENSION_HISTORY_SEAL_BOUND_MS
@@ -2063,6 +2067,25 @@ export class StudyService {
   }
 
   /**
+   * Writes every explanation of a run again, hidden by what is known now. The chat's answers and the study are hidden where they are read and saved; this file was written once.
+   * Called by the run of a Laravel page ({@link RuntimeControl.saveExplanationsAgain}) once a request told a secret that a pause before it shows.
+   * @param record - The run.
+   * @example await this.saveExplanationsAgain(record) // agent-explanation-<id>.json reads '[masked]' where it held the token
+   */
+  private async saveExplanationsAgain(record: StudyRecord): Promise<void> {
+    if (!record.runtime) return
+    for (const explanation of record.explanations.values())
+      await this.saveExplanationWithSecretPermit(
+        record.runtime.evidence,
+        explanation,
+        declaredInspectionsOf(
+          record,
+          this.snapshot(record, explanation.snapshotUri),
+        ) ?? [],
+      )
+  }
+
+  /**
    * Masks the learner's secrets in a sentence the service words, writes or answers (ENG-4).
    * @param text - Any text.
    * @returns The text with every learner secret, raw or JSON-escaped, masked.
@@ -2214,64 +2237,10 @@ export class StudyService {
       // Each adapter's gaps are sentences too (they can quote a file error), so they pass the same sanitizer.
       ...(prerequisite.adapters
         ? {
-            adapters: {
-              'next-dev-webpack': {
-                ...prerequisite.adapters['next-dev-webpack'],
-                missing: prerequisite.adapters['next-dev-webpack'].missing.map(
-                  (sentence) => this.sanitizedCause(sentence),
-                ),
-                // Each nested app's gaps are sentences too (a file error, a folder name), so they pass the same sanitizer.
-                ...(prerequisite.adapters['next-dev-webpack'].packages
-                  ? {
-                      packages: prerequisite.adapters[
-                        'next-dev-webpack'
-                      ].packages.map((entry) => ({
-                        ...entry,
-                        missing: entry.missing.map((sentence) =>
-                          this.sanitizedCause(sentence),
-                        ),
-                      })),
-                    }
-                  : {}),
-              },
-              'vite-dev': {
-                ...prerequisite.adapters['vite-dev'],
-                missing: prerequisite.adapters['vite-dev'].missing.map(
-                  (sentence) => this.sanitizedCause(sentence),
-                ),
-              },
-              'react-scripts-dev': {
-                ...prerequisite.adapters['react-scripts-dev'],
-                missing: prerequisite.adapters['react-scripts-dev'].missing.map(
-                  (sentence) => this.sanitizedCause(sentence),
-                ),
-              },
-              'expo-web-dev': {
-                ...prerequisite.adapters['expo-web-dev'],
-                missing: prerequisite.adapters['expo-web-dev'].missing.map(
-                  (sentence) => this.sanitizedCause(sentence),
-                ),
-              },
-              // A `needs-bundler` gap quotes a reference the page wrote, so each listed page's gaps pass the same sanitizer.
-              'static-page': {
-                ...prerequisite.adapters['static-page'],
-                missing: prerequisite.adapters['static-page'].missing.map(
-                  (sentence) => this.sanitizedCause(sentence),
-                ),
-                ...(prerequisite.adapters['static-page'].packages
-                  ? {
-                      packages: prerequisite.adapters[
-                        'static-page'
-                      ].packages.map((entry) => ({
-                        ...entry,
-                        missing: entry.missing.map((sentence) =>
-                          this.sanitizedCause(sentence),
-                        ),
-                      })),
-                    }
-                  : {}),
-              },
-            },
+            adapters: sanitizeAdapterReadiness(
+              prerequisite.adapters,
+              (sentence) => this.sanitizedCause(sentence),
+            ),
           }
         : {}),
     })
@@ -5057,6 +5026,53 @@ export class StudyService {
   }
 
   /**
+   * Waits until the history of a run that is over stands whole on the disk, for {@link ENDED_HISTORY_WAIT_MS} at most.
+   *
+   * Why: the seal begins as the run ends and goes on by itself. A chat that was told `ended` before it was through read a history without its last stop, and a run that did not know yet of the explanation the chat had just saved (seen on a busy computer, 2026-12-28).
+   * Called for the answer of a continuation, and by {@link readResource} for a run and for a history. A run that still goes on, and one without a history, has nothing to wait for.
+   *
+   * @param record - Any run.
+   * @param withinMs - What is left of the caller's own time; none for a read.
+   * @example await service.settleEndedHistory(record)
+   */
+  async settleEndedHistory(
+    record: StudyRecord,
+    withinMs = Number.POSITIVE_INFINITY,
+  ): Promise<void> {
+    await settledWithin(
+      this.wholeHistoryOf(record),
+      Math.max(0, Math.min(withinMs, this.endedHistoryWaitMs)),
+    )
+  }
+
+  /** Gives what the history of a run that is over waits for: its seal or, where the run is released first (a script, a page of an extension, a stopped run), that release, which ends with the seal. `undefined` for a run that goes on or has none. Called by {@link StudyService.settleEndedHistory}. */
+  private wholeHistoryOf(record: StudyRecord): Promise<unknown> | undefined {
+    const statesByProfile = [
+      record.nodeServer,
+      record.nodeScript,
+      record.rustTest,
+      record.rustBin,
+      record.swiftTest,
+      record.bashScript,
+      record.phpTest,
+      record.chromeExtension,
+    ]
+    // A run has one profile, so one of them at most has a history.
+    const history = statesByProfile.find((state) => state?.history)?.history
+    if (history?.status !== 'recording') return history?.whenSealed()
+    // A release that fails tells the run so itself; the wait only ends.
+    return record.stopPromise
+      ? record.stopPromise.catch(() => undefined)
+      : history.whenSealed()
+  }
+
+  /** Waits as {@link StudyService.settleEndedHistory} for the run of a history, where this window holds it. Called before a history is read for a chat. @example await service.settleHistoryOf(studyId) */
+  async settleHistoryOf(studyId: StudyId): Promise<void> {
+    const record = this.recordOfStudyId(studyId)
+    if (record) await this.settleEndedHistory(record)
+  }
+
+  /**
    * Finds the run this window holds for a history's study id.
    * @param studyId - The history's id, `<instance id>_<run id>`.
    * @returns The run's record, or `undefined` for a run another window holds.
@@ -6242,21 +6258,29 @@ export class StudyService {
    * Says that the editor waits for the learner, for an answer or for its window to come to the front, and what the chat does meanwhile.
    * Called by {@link StudyService.state}; {@link waitForRunNews} takes the sentence for the sign of an open question.
    * @param reading - The run as it was read ({@link StudyService.readRun}).
-   * @param shown - Its state, and the phase of a library's build: both read `confirming` while a start waits for the learner.
+   * @param shown - Its state, the phase of a library's build and the state of a Laravel application: each reads `confirming` while a start waits for the learner.
    * @returns `whileAsking`, or nothing.
    * @example this.openQuestionOf(reading, { state: 'confirming' }).whileAsking // => 'The editor asks the learner now. …'
    */
   private openQuestionOf(
     reading: RunReading,
-    { state, libraryPhase }: { state: string; libraryPhase?: string },
+    {
+      state,
+      libraryPhase,
+      laravel,
+    }: {
+      state: string
+      libraryPhase?: string
+      laravel?: { state: string }
+    },
   ): { whileAsking?: string } {
     const { record } = reading
+    // The dialog of Review again has no pending call.
+    const dialogs = [record.operationsConfirmation, record.nodeServer]
     const isAsking =
-      [state, libraryPhase].includes('confirming') ||
+      [state, libraryPhase, laravel?.state].includes('confirming') ||
       record.operationAsk !== undefined ||
-      // The dialog of Review again has no pending call.
-      record.operationsConfirmation?.isAsking === true ||
-      record.nodeServer?.isAsking === true
+      dialogs.some((dialog) => dialog?.isAsking === true)
     if (isAsking) return { whileAsking: WHILE_EDITOR_ASKS }
     return isWindowAwaited(reading) ? { whileAsking: WHILE_WINDOW_AWAITED } : {}
   }
@@ -8126,10 +8150,12 @@ export class StudyService {
         preparationDeadlineAt: record.createdAt + REPOSITORY_SETUP_TIMEOUT_MS,
         // A version 3 run names its operations by the service's run id in its log lines and failure fields.
         runId: record.id,
+        privateRoots: this.causeRoots,
         outputLog: (line) => this.writeOutputLine(line),
         // Read-only: a request path the run keeps is cut at a secret the learner typed in an earlier run too.
         learnerSecretsOfRuns: () => this.learnerSecretsOfRuns(),
         registerLearnerSecrets: (values) => this.registerLearnerSecrets(values),
+        saveExplanationsAgain: () => this.saveExplanationsAgain(record),
         snapshotLearnerSecrets: () => this.snapshotLearnerSecrets(),
         withSecretWritePermit: (snapshot, work) =>
           this.withSecretWritePermit(snapshot, work),
@@ -10078,6 +10104,21 @@ export class StudyService {
       startedAtMs,
       signal,
     )
+    return this.answerOfContinuation(record, receipt, next, startedAtMs)
+  }
+
+  /** Gives the answer of a continuation once the run did something; an ended run is told with its history whole ({@link StudyService.settleEndedHistory}). */
+  private async answerOfContinuation<Receipt extends object>(
+    record: StudyRecord,
+    receipt: Receipt,
+    next: string | undefined,
+    startedAtMs: number,
+  ) {
+    // The wait takes what the call has left of its own time.
+    await this.settleEndedHistory(
+      record,
+      startedAtMs + CONTINUE_ANSWER_CALL_BUDGET_MS - this.now(),
+    )
     return { ...receipt, ...(next && { next }), state: this.state(record) }
   }
 
@@ -10403,7 +10444,7 @@ export class StudyService {
       startedAtMs,
       signal,
     )
-    return { ...receipt, ...(next && { next }), state: this.state(record) }
+    return this.answerOfContinuation(record, receipt, next, startedAtMs)
   }
 
   /**
@@ -11216,7 +11257,7 @@ export class StudyService {
       startedAtMs,
       signal,
     )
-    return { ...receipt, ...(next && { next }), state: this.state(record) }
+    return this.answerOfContinuation(record, receipt, next, startedAtMs)
   }
 
   /**
@@ -11584,7 +11625,7 @@ export class StudyService {
       startedAtMs,
       signal,
     )
-    return { ...receipt, ...(next && { next }), state: this.state(record) }
+    return this.answerOfContinuation(record, receipt, next, startedAtMs)
   }
 
   /**

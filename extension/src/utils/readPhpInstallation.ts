@@ -45,8 +45,34 @@ export type PhpInstallation = {
 /** Why no run can start with this machine's PHP: a sentence, and the version when PHP told it. */
 type MissingPhp = { missing: string; version?: string }
 
+/** What a PHP is looked for, as the sentences about a missing one say it. */
+type PhpPurpose = {
+  /** Who needs it: `a php-test run`, `a PHP stop`. */
+  subject: string
+  /** What runs, in the plural: `PHP tests`. */
+  runs: string
+}
+
+/** What {@link readPhpInstallation} looks for unless it is told otherwise. */
+const PHP_TEST_PURPOSE: PhpPurpose = {
+  subject: 'a php-test run',
+  runs: 'PHP tests',
+}
+
+/** What PHP is looked for when it only serves the pages of an application: no Xdebug. */
+export const LARAVEL_PAGE_PURPOSE: PhpPurpose = {
+  subject: 'a Laravel page run',
+  runs: 'Laravel pages',
+}
+/** What PHP is looked for when a stop of a page run lies in PHP. */
+export const LARAVEL_STOP_PURPOSE: PhpPurpose = {
+  subject: 'a PHP stop',
+  runs: 'Laravel pages',
+}
+
 /** The machine PHP is looked for on; a test names its own. */
 export type PhpPlaces = {
+  purpose?: PhpPurpose
   platform?: NodeJS.Platform
   herdFolder?: string
   /** How long PHP may take to answer; {@link PHP_CHECK_TIMEOUT_MS} by default. */
@@ -99,17 +125,26 @@ function turnedOffFunction(answer: InstallationAnswer): string | undefined {
   return PHP_READER_FUNCTIONS.find((name) => turnedOff.has(name))
 }
 
-/** Says why a PHP that answered cannot run a test here, before Xdebug is looked for. */
+/** Says why a PHP that answered cannot run here, before Xdebug is looked for. */
 async function refusalOf(
   php: string,
   answer: InstallationAnswer,
   systemName: string,
+  subject: string,
 ): Promise<string | undefined> {
   // A PHP in a container names a program that is not there, or another system.
   if (answer.system !== systemName || !(await isFile(answer.binary)))
     return inContainerSentence(php)
   if (isOlder(answer.version, PHP_MINIMUM_VERSION))
-    return `The \`php\` on PATH (${php}) is PHP ${answer.version}; a php-test run needs PHP ${PHP_MINIMUM_VERSION} or later.`
+    return `The \`php\` on PATH (${php}) is PHP ${answer.version}; ${subject} needs PHP ${PHP_MINIMUM_VERSION} or later.`
+  return undefined
+}
+
+/** Says which function that Codebook's debugger needs this PHP turns off, or nothing. */
+function turnedOffSentence(
+  php: string,
+  answer: InstallationAnswer,
+): string | undefined {
   const turnedOff = turnedOffFunction(answer)
   return turnedOff === undefined
     ? undefined
@@ -217,7 +252,7 @@ function isOldXdebug(version: string): boolean {
  * @param environment - The run's environment ({@link buildPhpEnvironment}).
  * @param folder - Where the test will start.
  * @param signal - Ends the checks.
- * @param places - The system, Laravel Herd's folder of Xdebug files, and PHP's time to answer.
+ * @param places - What PHP is looked for, the system, Laravel Herd's folder of Xdebug files, and PHP's time to answer.
  * @returns The installation, or the sentence that names what is missing.
  * @throws The signal's reason when the run was stopped.
  * @example await readPhpInstallation({ PATH: '/opt/homebrew/bin' }, '/repo', signal) // => { php: '/opt/homebrew/bin/php', version: '8.5.13', xdebug: { … }, … }
@@ -228,17 +263,57 @@ export async function readPhpInstallation(
   signal: AbortSignal,
   places: PhpPlaces = {},
 ): Promise<PhpInstallation | MissingPhp> {
+  const asked = await askInstalledPhp(environment, folder, signal, places)
+  if ('missing' in asked) return asked
+  const { checker, answer } = asked
+  const missing = turnedOffSentence(checker.php, answer)
+  if (missing) return { missing, version: answer.version }
+  return withExtensions(checker, answer, places)
+}
+
+/**
+ * Finds the first `php` of `PATH` for a program that runs without a debugger, or says what is missing; no Xdebug is looked for.
+ *
+ * Why it exists: a page run without a PHP stop, and the server of a saved session, need the learner's PHP alone.
+ * Called by {@link planLaravelRun}, and by {@link createPhpStatusCheck} for the readiness of `laravel-dev`.
+ * @param environment - The run's environment ({@link buildPhpEnvironment}).
+ * @param folder - Where PHP will start.
+ * @param signal - Ends the check.
+ * @param places - As for {@link readPhpInstallation}.
+ * @returns Its path as found and its version, or the sentence that names what is missing.
+ * @throws The signal's reason when the run was stopped.
+ * @example await readPlainPhp({ PATH: '/opt/homebrew/bin' }, '/repo', signal) // => { php: '/opt/homebrew/bin/php', version: '8.5.13' }
+ */
+export async function readPlainPhp(
+  environment: Readonly<Record<string, string>>,
+  folder: string,
+  signal: AbortSignal,
+  places: PhpPlaces = {},
+): Promise<{ php: string; version: string } | MissingPhp> {
+  const asked = await askInstalledPhp(environment, folder, signal, places)
+  return 'missing' in asked
+    ? asked
+    : { php: asked.checker.php, version: asked.answer.version }
+}
+
+/** Finds the first `php` of `PATH` and asks it about itself; a PHP that is too old, or no program of this machine, is refused. */
+async function askInstalledPhp(
+  environment: Readonly<Record<string, string>>,
+  folder: string,
+  signal: AbortSignal,
+  places: PhpPlaces,
+): Promise<{ checker: PhpChecker; answer: InstallationAnswer } | MissingPhp> {
+  const { timeoutMs, purpose = PHP_TEST_PURPOSE } = places
   const systemName = SYSTEM_NAMES[places.platform ?? process.platform]
   if (systemName === undefined)
     return {
-      missing: 'PHP tests run on macOS and Linux only in this version.',
+      missing: `${purpose.runs} run on macOS and Linux only in this version.`,
     }
   const php = await findExecutable('php', environment.PATH ?? '')
   if (php === undefined)
     return {
       missing: `No \`php\` was found on PATH. Install PHP ${PHP_MINIMUM_VERSION} or later, or start the editor where \`php\` is found.`,
     }
-  const { timeoutMs } = places
   const checker = { php, environment, folder, signal, timeoutMs }
   const asked = await askPhpCheck(
     checker,
@@ -247,9 +322,8 @@ export async function readPhpInstallation(
   )
   if ('failure' in asked) return { missing: noAnswerSentence(checker, asked) }
   const { answer } = asked
-  const missing = await refusalOf(php, answer, systemName)
-  if (missing) return { missing, version: answer.version }
-  return withExtensions(checker, answer, places)
+  const missing = await refusalOf(php, answer, systemName, purpose.subject)
+  return missing ? { missing, version: answer.version } : { checker, answer }
 }
 
 /** Gives the Xdebug that was found, or says what is the matter with it, or that there is none. */
@@ -257,10 +331,11 @@ function usableXdebug(
   named: string,
   { extensionDirectory, xdebugVersion: loaded }: InstallationAnswer,
   found: FoundExtension | undefined,
+  subject: string,
 ): FoundExtension | string {
   const version = loaded || found?.answer.xdebugVersion
   if (version && isOldXdebug(version))
-    return `${named} has Xdebug ${version}; a php-test run needs Xdebug ${XDEBUG_MINIMUM_MAJOR}.`
+    return `${named} has Xdebug ${version}; ${subject} needs Xdebug ${XDEBUG_MINIMUM_MAJOR}.`
   if (found) return found
   return loaded
     ? `${named} loads Xdebug ${loaded}, but Codebook found its file neither in PHP's settings nor in ${extensionDirectory}. Codebook needs the file to check the stops before anything runs.`
@@ -281,7 +356,7 @@ function noOpcacheSentence(
 async function withExtensions(
   checker: PhpChecker,
   answer: InstallationAnswer,
-  { herdFolder = HERD_XDEBUG_FOLDER }: PhpPlaces,
+  { herdFolder = HERD_XDEBUG_FOLDER, purpose = PHP_TEST_PURPOSE }: PhpPlaces,
 ): Promise<PhpInstallation | MissingPhp> {
   const { version } = answer
   const named = `PHP ${version} (${checker.php})`
@@ -293,6 +368,7 @@ async function withExtensions(
       xdebugCandidates(answer, checker.folder, herdFolder),
       ({ xdebugVersion }) => xdebugVersion !== '',
     ),
+    purpose.subject,
   )
   if (typeof xdebug === 'string') return { version, missing: xdebug }
   const hasOwnOpcache = xdebug.answer.hasOpcache

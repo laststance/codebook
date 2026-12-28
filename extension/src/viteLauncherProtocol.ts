@@ -1,5 +1,6 @@
 import type { ViteFacts } from './utils/assessViteSettings'
 import type { ViteServerRuntimeFacts } from './utils/describeViteServerRuntime'
+import type { LaravelDevFileTimes } from './utils/laravelDevFileTimes'
 import type { LibraryBlockers } from './viteLibraryRedirect'
 
 /** What the extension passes the launcher on its command line (one JSON argument). */
@@ -16,9 +17,19 @@ export type ViteLauncherOptions = {
   port: number | undefined
   /** The checked-out library to serve from its packed copy (the library route); absent for every other run. */
   library?: ViteLauncherLibraryOptions
+  /** Set when Laravel serves the page and this Vite its modules: the launcher keeps laravel-vite-plugin on the address Vite listens at, whatever certificate or host the project has for it. Absent for every other run. */
+  laravel?: true
+  /** The opened repository of such a run, whose folders' names stay readable; absent for every other run. */
+  repositoryRoot?: string
   /** Set for a run with a server stop: the launcher opens its own inspector before it listens and can say which request the running code serves. Absent for every other run. */
   inspectServer?: true
 }
+
+/** What the extension passes the launcher when it has no Vite to start: it is there for {@link ViteKeepGroupCommand} alone, beside the PHP of a page that needs no Vite ({@link launchProcessKeeper}). */
+export type ProcessKeeperOptions = { keepsGroupOnly: true }
+
+/** What such a launcher tells once it hears commands. */
+export type ProcessKeeperReport = { type: 'vite-keeping' }
 
 /** What the launcher needs to redirect the Example's imports of one library to its packed copy; every path is absolute. */
 export type ViteLauncherLibraryOptions = {
@@ -138,9 +149,19 @@ type ViteModuleTransformEvidenceReport = {
   changedLines?: number[]
 }
 
+/** Names the process group of the page's PHP. The launcher is the one process of the run that notices an editor that was killed, so it ends the group then. */
+type ViteKeepGroupCommand = {
+  type: 'vite-keep-group'
+  /** The process that leads the group; its id is the group's number. */
+  group: number
+  /** Its start ({@link readProcessStart}), by which it is told from a later process of the same id. */
+  startedAt: string
+}
+
 /** What the extension tells the launcher after the facts. */
 export type ViteLauncherCommand =
-  | { type: 'vite-listen' }
+  /** `leftFiles` says for the page of a Laravel application when the files were written that no dev server wanted at the extension's last look. */
+  | { type: 'vite-listen'; leftFiles?: LaravelDevFileTimes }
   | { type: 'vite-refuse' }
   /** Sent after listening: the launcher answers `vite-optimizer-idle` once Vite's dependency optimizer is idle. */
   | { type: 'vite-await-optimizer' }
@@ -148,3 +169,7 @@ export type ViteLauncherCommand =
   | ViteLibraryModulesCommand
   /** Sent after listening: the launcher answers `vite-module-transform-evidence-result`. */
   | ViteModuleTransformEvidenceCommand
+  /** Sent after listening, once PHP runs. */
+  | ViteKeepGroupCommand
+  /** Sent once PHP was ended: its number is nobody's any more. */
+  | { type: 'vite-release-group' }

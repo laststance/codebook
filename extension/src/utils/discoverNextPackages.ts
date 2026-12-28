@@ -24,7 +24,7 @@ import {
   type VitePackageReadiness,
 } from './readRepositoryAdapterReadiness'
 import { readViteWorkspaceGaps } from './readViteWorkspaceGaps'
-import { resolveNextPackage } from './resolveNextPackage'
+import { resolveNextPackage, type ResolvedPackage } from './resolveNextPackage'
 import { resolveVitePackage } from './resolveVitePackage'
 import { sanitizeCause } from './sanitizeCause'
 import {
@@ -233,6 +233,25 @@ async function readVitePackageReadiness(
       missing: [describeReadFailure(error)],
     }
   }
+  return readViteEntry(resolved, packageRoot, readNode)
+}
+
+/**
+ * Reads what the Vite of a resolved folder says, whether or not the folder counts as a Vite app.
+ *
+ * Why it stands apart from {@link readVitePackageReadiness}: a Laravel application is found by its `artisan`, and its `package.json` can hold a `dev` script that only wraps Vite.
+ * Called by {@link readVitePackageReadiness} and by {@link discoverLaravelApplications}.
+ * @param resolved - The folder as a start resolves it.
+ * @param packageRoot - The folder as it is listed.
+ * @param readNode - Reads the run's Node version once for the whole discovery.
+ * @returns The entry; one whose files cannot be read is not ready and says so.
+ * @example (await readViteEntry(resolved, 'apps/shop', readNode)).startableWith // => 'devServer.command'
+ */
+export async function readViteEntry(
+  resolved: Pick<ResolvedPackage, 'packageRoot' | 'repositoryRoot'>,
+  packageRoot: string,
+  readNode: () => Promise<string | undefined>,
+): Promise<VitePackageReadiness> {
   let reading: Awaited<ReturnType<typeof readViteWorkspaceGaps>>
   try {
     reading = await readViteWorkspaceGaps(
@@ -251,7 +270,7 @@ async function readVitePackageReadiness(
     }
   }
   // The gap sentences reach the chat, so a private root in one is hidden as in every other cause.
-  const roots = causeRootsFor([], repositoryRoot)
+  const roots = causeRootsFor([], resolved.repositoryRoot)
   return {
     packageRoot,
     installed: reading.installation !== undefined,

@@ -99,8 +99,8 @@ async function replayFailedBehindDraggedSource(): Promise<Harness> {
     await harness.controller.settle()
     // The Application stands behind the source's tab, and the move to 228 ms was refused for that.
     assert.deepEqual(applicationGroup(harness), {
-      tabs: [APPLICATION_TAB_LABEL, 'Captured-source.mts'],
-      front: 'Captured-source.mts',
+      tabs: [APPLICATION_TAB_LABEL, 'Captured-source'],
+      front: 'Captured-source',
     })
     assert.equal(harness.controller.state().readiness, 'failed')
     assert.equal(
@@ -211,8 +211,8 @@ test('Reload saved recording after a refused Restore starts no load over the cov
         'Error: Focus this Codebook work window before changing its presentation.',
       ],
       application: {
-        tabs: [APPLICATION_TAB_LABEL, 'Captured-source.mts'],
-        front: 'Captured-source.mts',
+        tabs: [APPLICATION_TAB_LABEL, 'Captured-source'],
+        front: 'Captured-source',
       },
     })
     assert.deepEqual(replayAfterReload(harness), {

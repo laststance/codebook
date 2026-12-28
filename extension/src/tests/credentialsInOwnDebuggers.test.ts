@@ -133,7 +133,7 @@ test('an ordinary PHP text stays as the program holds it', () => {
   const texts = [
     'tea',
     '',
-    'App\\Models\\Diary',
+    'App\\Models\\Order',
     'C:\\shop\\',
     'Basic information',
     'Invalid token: expected ;',
@@ -151,7 +151,7 @@ test('an ordinary PHP text stays as the program holds it', () => {
   assert.deepEqual(live, [
     "'tea'",
     "''",
-    "'App\\\\Models\\\\Diary'",
+    "'App\\\\Models\\\\Order'",
     "'C:\\\\shop\\\\'",
     "'Basic information'",
     "'Invalid token: expected ;'",

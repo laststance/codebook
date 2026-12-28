@@ -191,13 +191,19 @@ test('codebook_status keeps the apps that a declaration starts, and their count,
                 startableWith: 'devServer.command',
               })),
             },
+            // A folder of a Laravel application, which the other adapter starts.
+            'react-scripts-dev': {
+              ready: false,
+              missing: [],
+              startableWith: 'adapter: "laravel-dev"',
+            },
           },
         },
       },
     ],
   } as unknown as typeof whole
   // Act
-  const lean = leanStatusOf(status, new Set(['command']))
+  const lean = leanStatusOf(status, new Set(['command', 'laravel']))
   // Assert
   const { adapters } = z
     .object({
@@ -209,6 +215,7 @@ test('codebook_status keeps the apps that a declaration starts, and their count,
                 packages: z.array(z.looseObject({})),
                 moreStartableWithDevServer: z.number(),
               }),
+              'react-scripts-dev': z.object({ startableWith: z.string() }),
             }),
           }),
         }),
@@ -223,6 +230,10 @@ test('codebook_status keeps the apps that a declaration starts, and their count,
     startableWith: 'devServer.command',
   })
   assert.equal(adapters['vite-dev'].moreStartableWithDevServer, 2)
+  assert.equal(
+    adapters['react-scripts-dev'].startableWith,
+    'adapter: "laravel-dev"',
+  )
 })
 
 // protects=a long sentence of the status, such as a missing prerequisite that quotes a program's output: the address that names it leads to all of it; fails_when=the answer names an address below a single text, which nothing answers, or a page shows a part of a secret; no_claim=sentences of ordinary length, which one answer holds

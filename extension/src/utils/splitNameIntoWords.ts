@@ -8,6 +8,8 @@
  * splitNameIntoWords('HTTP_API_KEY') // => ['http', 'api', 'key']
  */
 export function splitNameIntoWords(name: string): string[] {
+  // Most names of a source are one small word; a file of a megabyte asks for a hundred thousand of them.
+  if (/^[a-z0-9]+$/.test(name)) return [name]
   return (
     name
       // A hump between a lowercase letter or digit and an uppercase letter: `accessToken`.

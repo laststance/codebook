@@ -4,9 +4,10 @@ import { resolve } from 'node:path'
 import { VITE_DEFAULT_CONFIG_FILE_NAMES } from '../constants'
 
 /**
- * Names the project's Vite config file for a failure report, without evaluating it.
+ * Names the project's Vite config file without evaluating it.
  *
- * Why it exists: a config that fails before it resolves never reports its path, yet the refusal should name the file to open. Called by the Vite launcher (`viteLauncher.ts`) when it reports such a failure.
+ * Why it exists: a config that fails before it resolves never reports its path, yet the refusal should name the file to open. The adapter of a Laravel page reads it for an option that moves the hot file ({@link movedHotFileIn}).
+ * Called by the Vite launcher (`viteLauncher.ts`) when it reports such a failure, and by {@link LARAVEL_DEV_ADAPTER} before Vite starts.
  *
  * @param root - The package root.
  * @param configFile - The dev script's `--config`, relative to the root; the default config names are tried when it is absent.

@@ -216,6 +216,48 @@ test('one-word session and CSRF cookie names are secret names while ordinary ses
   )
 })
 
+// protects=the password and the token in the body of a form that a program holds as one text, bare or in a debugger's quotes, live and when a saved study is served again, and the one-time code of a sign-in beside the members it is sent with; fails_when=only the pairs behind a `?` are read by their names, or the ordinary members of the form go with them, as the code of a currency; no_claim=a body with blanks, which no page sends, and one inside a sentence
+for (const [body, shown] of [
+  [
+    'title=tea+at+noon&password=opaque77&user%5Btoken%5D=k7',
+    'title=tea+at+noon&password=[masked]&user%5Btoken%5D=[masked]',
+  ],
+  [
+    'title=tea&draft&api_key=k7&note=',
+    'title=tea&draft&api_key=[masked]&note=',
+  ],
+  ['/form?token=k7&title=tea', '/form?token=[masked]&title=tea'],
+  // Nothing tells it from a cookie whose text holds pairs.
+  ['password=opaque77&title=tea', '[masked]'],
+  ['title=tea&place=porch', 'title=tea&place=porch'],
+  ['title=tea&code=JPY', 'title=tea&code=JPY'],
+  [
+    'grant_type=authorization_code&code=opaque77',
+    'grant_type=authorization_code&code=[masked]',
+  ],
+  ['code=opaque77&state=k7', 'code=[masked]&state=k7'],
+  // An address keeps its own rule: the callback of a sign-in may bring the code alone.
+  ['/callback?code=opaque77&page=2', '/callback?code=[masked]&page=2'],
+  ['tea & cake & token = k7', 'tea & cake & token = k7'],
+] as const)
+  test(`the body of a form reads ${shown}`, () => {
+    const live = maskFactString(body)
+    const quoted = maskFactString(`'${body}'`)
+
+    assert.equal(live, shown)
+    assert.equal(quoted, shown === '[masked]' ? shown : `'${shown}'`)
+    assert.equal(maskFactString(live), live)
+  })
+
+// protects=the editor's window while a program holds a large body; fails_when=the look at the pairs of a body starts again at each of them; no_claim=the exact wall time of any machine
+test('a long text of pairs is read in linear time', () => {
+  const pairs = `${'a=b&'.repeat(100_000)} c`
+
+  assertFinishesWithin(500, 'maskFactString on many pairs', () =>
+    maskFactString(pairs),
+  )
+})
+
 // protects=cookie records and single pairs of the Java, PHP and Django session cookies; fails_when={name: 'JSESSIONID', value} keeps its value or the single pair JSESSIONID=ABC stays readable; no_claim=a cookie whose name is no secret name
 test('a JSESSIONID record, a PHPSESSID pair and a csrftoken record are masked', () => {
   // Arrange

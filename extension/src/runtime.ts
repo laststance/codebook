@@ -678,6 +678,8 @@ type ServerRenderFailure = {
   }
   /** Set only for a stop in the Vite dev server's own process (API 1.67) that no request of the page reached: the hits the run resumed by reason. */
   viteServer?: { resumedHits: { reason: string; count: number }[] }
+  /** Set only for a stop in the PHP that serves a `laravel-dev` page: the hits PHP ran past, by reason ({@link PhpPassReason}). */
+  php?: { resumedHits: { reason: string; count: number }[] }
   /** Set only for an API server stop (API 1.44): what the run measured of the API process when the deadline ran out (`details.apiProcess`). */
   apiProcess?: ApiProcessState
   /** Set only for a Pages run: what the failure adds there (`details.router`, `resumedHits`, `attributionMode`, `nextVersion`). */
@@ -717,8 +719,12 @@ export type RuntimeControl = Readonly<{
   outputLog?: (line: { level: RunLogLevel; text: string }) => void
   /** Reads, read-only, the secrets the learner typed in any run of the service as they stand at each read (the service's {@link StudyService.learnerSecretsOfRuns}), so the run's request facts cut a kept path at a secret of an earlier run too; absent for a run no service started, which then knows only its own. */
   learnerSecretsOfRuns?: () => ReadonlySet<string>
+  /** The service's private folders, which the run of a Laravel page hides in PHP's values and output; absent for a run no service started. */
+  privateRoots?: CauseRoots
   /** Awaits exclusive secret registration on {@link StudyService}'s {@link SecretWriteGate} before a secret enters the page or response output. */
   registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>
+  /** Writes the private files of the run's explanations again with every secret known by now hidden: one can cite a value that a later request told as a secret. Absent for a run no service started. */
+  saveExplanationsAgain?: () => Promise<void>
   /** Snapshots active window-wide learner secrets paired with the current monotonic secret epoch. */
   snapshotLearnerSecrets?: () => {
     readonly epoch: number
@@ -747,6 +753,24 @@ export type RuntimeParticipant = {
   snapshot: ConfiguredRuntimeSnapshot | undefined
   continued?: PauseIdentity
   conflict: boolean
+}
+/** How a `laravel-dev` run shows its application ({@link ConfiguredRuntimeView}). */
+export type LaravelRunView = {
+  /** `planning` reads the project and `confirming` waits for the learner, both before anything of the project ran; `starting` starts Vite and PHP. */
+  state: 'planning' | 'confirming' | 'starting' | 'serving' | 'ended' | 'failed'
+  laravelVersion?: string
+  phpVersion?: string
+  /** Absent for a run with page stops only, which needs no Xdebug. */
+  xdebugVersion?: string
+  /** Where the page is opened; PHP serves it. */
+  origin?: string
+  /** Where the page's modules come from. */
+  viteOrigin?: string
+  /** What `phpServer.env` adds to PHP's environment. */
+  environment?: Record<string, string>
+  outputTail?: string
+  /** PHP's process group when its end could not be confirmed; its record and its private folder stay with it. */
+  leftGroup?: number
 }
 /**
  * Which profile a page's run started its browser with: the learner's `saved` sign-in, or a `fresh` one that knows nobody.
@@ -800,6 +824,8 @@ export type ConfiguredRuntimeView = {
     cleanup?: 'failed'
     outputTail?: string
   }
+  /** The Laravel application of a `laravel-dev` run: how far its start came, the versions and addresses once known, what the run adds to PHP's environment, PHP's last lines after a failure or for a stop that was not reached, and the process group whose end could not be confirmed. */
+  laravel?: LaravelRunView
   status: string
   /** The milliseconds preparation was held at continued preparation pauses and entry-load pauses, and by the learner's answer to a library build and that build: the setup deadline moved by that much, so the run resource's `preparationDeadlineAt` moves with it. Absent until there was such a time. */
   preparationHeldMs?: number
@@ -829,7 +855,12 @@ export type ConfiguredRuntimeView = {
   >
   snapshotCaptures?: Record<string, ConfiguredRuntimeView['captures'][string]>
   /** Images the secret frame gate withheld in this run, by reason; present only when one count is above 0. */
-  withheldImages?: { crossOriginFrame: number; secretNotVerified: number }
+  withheldImages?: {
+    crossOriginFrame: number
+    secretNotVerified: number
+    /** Images from the time an error page of the application was on screen; absent while there was none. */
+    errorPage?: number
+  }
   failures: string[]
   events: RecordedEvent[]
   artifactDirectory: string
@@ -911,7 +942,7 @@ export interface StudyRuntime {
   readonly learnerSecrets?: ReadonlySet<string>
   prepare(): Promise<void>
   view(): RuntimeView
-  /** In-memory-only structural receipts for the 13 correlation event types; never included in {@link view}, `runtime.json` or MCP responses. */
+  /** In-memory-only structural receipts for the 14 correlation event types; never included in {@link view}, `runtime.json` or MCP responses. */
   structuralEvents?(): readonly RecordedEvent[]
   /**
    * The masked output tail of the run's own API server, whatever the run's state; empty without one.

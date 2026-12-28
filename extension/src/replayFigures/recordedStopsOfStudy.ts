@@ -1,5 +1,4 @@
 import type {
-  ConfiguredFactValue,
   ConfiguredObservation,
   ConfiguredStudy,
 } from '../configuredStudySchemas'
@@ -15,6 +14,7 @@ import type { NodeTestFact } from '../utils/inspectNodeTestVariables'
 import { maskInspections } from '../utils/maskInspections'
 import { maskedStateOf } from '../utils/maskSavedDebugSnapshot'
 import { maskSavedFacts } from '../utils/maskSavedFacts'
+import { shownFactValue } from '../utils/shownFactValue'
 import { stripTerminalControls } from '../utils/stripTerminalControls'
 
 import type { RecordedStop } from './recordedStops'
@@ -22,14 +22,22 @@ import type { RecordedStop } from './recordedStops'
 /** What a figure reads of one stop of a browser run: the committed snapshot of a live run and the observation of a saved study both have it. */
 type BrowserStop = Pick<
   ConfiguredObservation,
-  'id' | 'participant' | 'elapsedMs' | 'values' | 'debugger' | 'declaredIndex'
+  | 'id'
+  | 'participant'
+  | 'elapsedMs'
+  | 'values'
+  | 'debugger'
+  | 'declaredIndex'
+  | 'apiRequest'
 > & {
   pause: { sessionId: DebugSessionId }
+  /** `scriptId` is absent and `language` told at a pause in PHP, which runs the file itself. */
   source: {
     text: string
     line: OneBasedLine
     column: OneBasedColumn
-    scriptId: CdpScriptId
+    scriptId?: CdpScriptId
+    language?: 'php'
   }
 }
 
@@ -42,27 +50,21 @@ const NO_DEBUGGER_STATE: ReplayDebugSnapshot = {
 }
 
 /**
- * Writes an inspected value as a debugger does, a text in quotation marks, so that a reader tells the text `"120"` from the number `120`.
- * Called by {@link inspectedFactsOf}.
- * @returns The text; undefined for an object or a function, of which the inspection kept nothing but its kind.
- * @example shownValueOf('120') // => '"120"'
- * @example shownValueOf({ type: 'undefined' }) // => 'undefined'
- */
-function shownValueOf(value: ConfiguredFactValue): string | undefined {
-  if (typeof value !== 'object' || value === null) return JSON.stringify(value)
-  return value.type === 'undefined' ? value.type : undefined
-}
-/**
  * Lists what the run inspected at a stop as a test history lists it. A key without a mode names a path that is hidden (`inspection:0`), so no figure can read it.
  * Called by {@link recordedStopsOfStudy}.
- * @example inspectedFactsOf({ 'value:amount': 120 }) // => [{ path: 'amount', mode: 'value', display: '120' }]
+ * @example inspectedFactsOf({ values: { 'value:amount': 120 }, source }) // => [{ path: 'amount', mode: 'value', display: '120' }]
  */
-const inspectedFactsOf = (values: BrowserStop['values']): NodeTestFact[] =>
+const inspectedFactsOf = ({
+  values,
+  source,
+}: Pick<BrowserStop, 'values' | 'source'>): NodeTestFact[] =>
   Object.entries(values).flatMap(([key, value]) => {
     const [, mode, path] = /^(value|type):(.+)$/s.exec(key) ?? []
     if ((mode !== 'value' && mode !== 'type') || path === undefined) return []
     const display =
-      mode === 'type' && typeof value === 'string' ? value : shownValueOf(value)
+      mode === 'type' && typeof value === 'string'
+        ? value
+        : shownFactValue(value, source.language === 'php')
     return display === undefined
       ? []
       : [
@@ -74,12 +76,29 @@ const inspectedFactsOf = (values: BrowserStop['values']): NodeTestFact[] =>
         ]
   })
 
-/** Names the running program a stop belongs to: the page or the server, by its debug session, and the script as it was loaded. A page that is loaded again gives its script a new id, and its variables are other ones. Called by {@link recordedStopsOfStudy}. @example contextOf(stop) // => '["browser","session-1","7"]' */
-const contextOf = ({
-  participant,
-  pause: { sessionId },
-  source: { scriptId },
-}: BrowserStop): string => JSON.stringify([participant, sessionId, scriptId])
+/**
+ * Names the request that a pause in PHP belongs to. PHP begins every request anew, so two requests are two programs, each with variables of its own, also in one method of one file.
+ * Called by {@link contextOf}.
+ * @returns The operation and the request's number after it; the stop's own id where the pause names no request.
+ * @example requestOf(stop) // => ['2', '1']
+ */
+const requestOf = ({
+  id,
+  apiRequest,
+}: Pick<BrowserStop, 'id' | 'apiRequest'>): readonly string[] =>
+  apiRequest?.state !== 'attributed' || apiRequest.requestNumber === undefined
+    ? [id]
+    : [String(apiRequest.operation), String(apiRequest.requestNumber)]
+
+/** Names the running program a stop belongs to: the page or the server, by its debug session, and the script as it was loaded. A page that is loaded again gives its script a new id, and its variables are other ones; a pause in PHP has no script, and the request it serves stands for it ({@link requestOf}). Called by {@link recordedStopsOfStudy}. @example contextOf(stop) // => '["browser","session-1","7"]' */
+const contextOf = (stop: BrowserStop): string =>
+  JSON.stringify([
+    stop.participant,
+    stop.pause.sessionId,
+    ...(stop.source.scriptId === undefined
+      ? requestOf(stop)
+      : [stop.source.scriptId]),
+  ])
 
 /**
  * Reads the stops of a browser run as figures need them, in the form {@link recordedStopsOf} gives those of every other history: masked again and free of terminal controls.
@@ -110,10 +129,7 @@ export function recordedStopsOfStudy(
         sourceText: stop.source.text,
         context: contextOf(stop),
         functionName: stripTerminalControls(snapshot.frames[0]?.name ?? ''),
-        facts: maskInspections(
-          maskSavedFacts(inspectedFactsOf(stop.values)),
-          state,
-        ),
+        facts: maskInspections(maskSavedFacts(inspectedFactsOf(stop)), state),
         snapshot,
       }
     })

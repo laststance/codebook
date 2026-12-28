@@ -144,6 +144,16 @@ export class NodeRunHistoryRecorder<
     return this.sealOperation
   }
 
+  /**
+   * Settles once a seal that has begun ended, within its own bound; at once while the run still records. It never rejects.
+   * Called by {@link StudyService.settleEndedHistory}.
+   * @example await recorder.whenSealed()
+   */
+  // fallow-ignore-next-line unused-class-member
+  whenSealed(): Promise<void> {
+    return this.sealOperation ?? Promise.resolve()
+  }
+
   /** Does the one seal: the output waiting to be coalesced first, then the writer's seal, bounded. */
   private async runSeal(end: End, boundMs: number): Promise<void> {
     this.sink.flush()

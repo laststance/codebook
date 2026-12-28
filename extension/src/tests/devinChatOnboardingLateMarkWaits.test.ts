@@ -90,7 +90,7 @@ test("a late Devin mark whose third fresh read gives no answer while this window
     assert.equal(readsWhileSetupRuns, 4)
     assert.equal(
       setupOutcome,
-      'Codebook could not use the Node.js named by codebook.nodeExecutable, so it did not set up Devin Desktop. Check that setting, then run Codebook: Set Up AI Chat again.',
+      'Codebook found no Node.js 24 or later for its connection to Devin Desktop. Install it from nodejs.org and restart Devin Desktop, or enter its path in the setting codebook.nodeExecutable. Then run Codebook: Set Up AI Chat again.',
     )
     assert.equal(decision, 'decided')
     assert.deepEqual(window.lateMarkDecisions, [true])

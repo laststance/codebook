@@ -22,8 +22,10 @@ import {
 } from './format28Fields'
 import { formatMaskedBoundedText } from './formatMaskedBoundedText'
 import { isExactSecretScalar } from './isExactSecretScalar'
+import { isPhpObservedSource } from './isPhpObservedSource'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
 import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
+import { withScriptUrlMasked } from './withScriptUrlMasked'
 
 /** Masks a key colliding with `secrets` into its snapshot-scoped `inspection:<index>` alias when declared on the stop. */
 function projectObservationKey(
@@ -151,11 +153,18 @@ function projectPath(path: string, secrets: ReadonlySet<string>): string {
   return maskLearnerSecretText(path, secrets) !== path ? '/[masked]' : path
 }
 
-/** Projects `apiRequest` method/path/sentence and regenerates its sentence when method or path changed, always masking the stored sentence against active secrets. */
+/** Tells which server a request was read in, for a sentence that is worded anew. */
+const serverOf = ({
+  source,
+}: Pick<ConfiguredObservation, 'source'>): 'vite' | 'php' =>
+  isPhpObservedSource(source) ? 'php' : 'vite'
+
+/** Projects `apiRequest` method/path/sentence and regenerates its sentence when method or path changed, always masking the stored sentence against active secrets; a pause in PHP keeps the words for PHP. */
 function projectApiRequest(
   fact: ConfiguredObservation['apiRequest'],
   operationTitle: string | undefined,
   secrets: ReadonlySet<string>,
+  server: 'vite' | 'php',
 ): ConfiguredObservation['apiRequest'] {
   if (!fact || fact.state !== 'attributed') return fact
   const method = projectMethod(fact.method, secrets)
@@ -170,6 +179,7 @@ function projectApiRequest(
           operation: fact.operation,
           title: operationTitle ?? '',
           basis: fact.basis,
+          server,
           ...(fact.proxyPath !== undefined
             ? { proxyPath: fact.proxyPath }
             : {}),
@@ -272,6 +282,7 @@ export function projectUnpersistedObservation(
     observation.apiRequest,
     operationTitle,
     secrets,
+    serverOf(observation),
   )
   const pageRequests = projectPageRequests(observation.pageRequests, secrets)
   const interpretations = observation.interpretations.map((interpretation) => ({
@@ -290,15 +301,12 @@ export function projectUnpersistedObservation(
   const { pageRequests: _droppedPageRequests, ...base } = observation
   return {
     ...base,
-    source: {
-      ...observation.source,
-      scriptUrl:
-        formatMaskedBoundedText(
-          observation.source.scriptUrl,
-          secrets,
-          REFERENCE_LENGTH_LIMIT,
-        ) || REDACTION_MASK,
-    },
+    source: withScriptUrlMasked(
+      observation.source,
+      (scriptUrl) =>
+        formatMaskedBoundedText(scriptUrl, secrets, REFERENCE_LENGTH_LIMIT) ||
+        REDACTION_MASK,
+    ),
     values,
     unavailableValues,
     ...(observation.debugger !== undefined && {

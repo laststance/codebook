@@ -210,7 +210,7 @@ function assertAftersNotMet(
 }
 
 /**
- * Pairs formats 31 and 32 with the facts only they keep, and checks them: a study of another format holds none of their fields, one of these two carries `declaredIndex` on every observation and never claims a complete outcome while something declared is missing.
+ * Pairs formats 31 to 33 with the facts only they keep, and checks them: a study of another format holds none of their fields, one of these three carries `declaredIndex` on every observation and never claims a complete outcome while something declared is missing.
  * It may hold none of the facts: a study takes format 31 with the first of them and keeps the format, also when that one is taken back (a corrected selector that was refused too, a summary that no longer cites the result).
  * An older study that ended at a stop whose required value was unavailable keeps its own format: that run did not go on.
  * Called by {@link validateConfiguredStudyEvidence}.

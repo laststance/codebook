@@ -11,6 +11,7 @@ import {
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
  * 1.71 changed two answers: `codebook_playback` `open` answers once the replay is on the screen (1.69 answered at once, with `readiness: "loading"`), and `codebook://<instance>/library` lists eight recordings a page. An `open` takes the `runId` of an ended run of this window in place of its `studyId` and needs no `expectedRevision`; the ended run holds that call as `openReplayArguments`. It waits for a recording that is still being written and then for the screen; one that is not there in time has a `nextStep` and goes on by itself. A run that has not ended is refused (`BUSY`), by either name, and a load that fails is an error (`PLAYBACK_UNAVAILABLE`) where 1.69 left both to the playback resource. The library's entries hold `title`, `savedAt`, `outcome`, `recordingStatus` and `reason` in place of `study` and `recording`, `workspaceKey` is gone, and `total` and `nextUri` are new. The rest is additive: `codebook_explain` accepts `explainers` beside `learningSummary`, so the summary of a browser run is saved with figures too. A record cites a pause by its number (1 for the first one the run made). Figures without a learning summary are refused (`INVALID_REFERENCE`) and nothing is saved then; a summary without the field keeps the figures of the run's last one, and `[]` takes them away. The answer's `explainers` say what each figure shows. Both save tools draw five more kinds: `state-machine-replay`, `place-your-bets`, `scenario-switch`, `operation-state-chain` and `flow-dots`; their records carry version 2, so 1.65 to 1.69 show “this figure needs a newer Codebook” in their place. The figures of a browser study stand beside its archive as `<studyId>.explainers.v1.json`; an older Codebook shows the study without them and leaves that file behind when it removes the study.
+ * 1.75 is additive: the adapter `laravel-dev` of the `repository-browser` profile (`codebook://help/laravel-dev`, a help of its own with its configuration schema; macOS and Linux) runs a page of a Laravel application in a version 3 configuration of its own: `entryPath`, `signInPaths`, `session`, `devServer` for Vite, `assets: "built"` for the scripts of the last build in place of a dev server, `phpServer.env` for PHP, operations, and up to 8 stops, of which one with `participant: "server"` lies in a `.php` file and follows an operation. The editor asks the learner once before the application starts (`laravel.state` `confirming`; `LARAVEL_NOT_CONFIRMED`), Codebook starts PHP's own web server and, where the application's pages use one, the project's Vite, and PHP pauses only for a request that the page sent after the stop's operation, named in `apiRequest`. The run resource has the block `laravel`; `codebook_status` lists `laravel-dev` in a repository that holds a Laravel application, and there `vite-dev` no longer offers that folder; its short answer holds the `notes` of a readiness too, such as that no stop in PHP can work without Xdebug. New errors: `LARAVEL_REFUSED`, `LARAVEL_NOT_CONFIRMED`, `LARAVEL_SERVER_FAILED`. The run is saved as study format 33, which 1.74 lists as saved by a newer Codebook. A snapshot of a pause in PHP serves its source as `text/x-php` and has no compiled script and no source map. `codebook_explain` takes the path of a PHP value without `value:` too.
  * 1.74 is additive. In `chrome-extension` the adapter `project-build` runs a script of the project's own package.json (`build: { folder, script?, arguments? }`), whatever its bundler, loads the folder it wrote and finds the original files through its source maps, `webpack://` names included; a stop of a built extension may stand in any source file of the repository; `wxt-build` builds every installed WXT line, and `wxtProjects[]` no longer holds `supported`. A run declares up to 8 actions and 8 stops, and an action may be `{ kind: "text", selector, text }`, `{ kind: "choose", selector, value }` or `{ kind: "press", key, selector? }`. `seed.calls` runs declared `chrome.*` calls in the extension's own page before the surface opens. A run of the new adapter, or with more than four stops, is saved in history header format 4. While a build runs the status bar names the script or the WXT version. `node-test` takes `adapter: "jest"` and `adapter: "mocha"`, which run a test on the project's own runner (`config`, `packageRoot` and `nodeOptions` for both, `project` for Jest), and `nodeOptions.flags` takes `--experimental-vm-modules`; its prerequisites list the folders of each runner found as `jest`, `mocha` and `otherRunners`, with `testRunnersNote` when folders are missing from them. Such a history has header version 8, which an older Codebook skips. In `repository-browser` and `node-script` a `library` is built and packed with pnpm, npm, Yarn or Bun, by whatever script builds it, may be reached through another package, and its build ends after 5 silent minutes or 20 in all; a study of a Yarn or Bun build does not open in an older Codebook. `supportedMajors` holds Vite 4 to 8, Expo SDK 51 to 59 and react-scripts 3 to 5 (an app on another major has the gap `react-scripts-version`, called `react-scripts-5` before); a server stop with a Vite older than 6 is refused as `server-stop-vite-version`. A `static-page` entry may hold `notChecked`, and its library may come from any known CDN (new causes `imports-by-name` and `integrity`). Every adapter reads scripts of up to 32 MiB and maps of up to 64 MiB, and a run has 300 s to get ready. While the editor window is behind another one, a page run waits for it within that time, and a Chrome extension run for a minute before it goes on without its view. `next-dev-webpack` runs Next 13.5 and later and refuses earlier ones before the start. `swift-test` takes `adapter: "swift-package"` with `packageRoot` and the name `swift test list` prints, for XCTest and Swift Testing; its new reasons are `package-root`, `test-not-found`, `xcode-needed`, `platform-unsupported` and `bundle-missing`, and such a history has header version 2, which an older Codebook skips. `php-test` takes `adapter: "pest"` for Pest 1, 2.2.1 and later, and `testName` may be a title of up to 1,000 characters. Every text file that Git tracks is citable source, up to 1 MiB in every language, except names that can hold a secret, installed packages, lockfiles and generated files; `codebook_status` therefore names no extensions, folders or sizes per language any more. Its searches for applications, pages, WXT projects and tests take every depth, nearest to the root first, and a list that was cut says why (`notes`, `wxtProjectsNote`). An explanation is complete when it is saved: `learningCoverage` is `none` or `saved`, a replay is no longer partial because a stop is not explained, and the numbers of steps and participants have no limit besides the 128 KiB of a summary. An explanation beyond the earlier limits (8 participants, 64 steps, fewer and shorter entries in a figure) is written under the same format versions, so an older Codebook calls the study, the explanation or the figure unreadable instead of newer; its files stay. The explain tools say of each text that the learner reads it in their own language. A Wiki's page data has version 4, which holds the reason and the condition of each part of a figure; pages of version 2 and 3 are read as before.
  * 1.73 is additive: the `php-test` profile (`adapter: "phpunit"`, `codebook://help/php-test`, macOS and Linux) runs one PHPUnit test of the repository once with the project's own PHPUnit and the learner's PHP and Xdebug: the learner confirms in the editor (`confirming` state; `PHP_TEST_NOT_CONFIRMED`), Codebook's own debugger (`codebook-php`) pauses it at up to 8 declared lines, and the run is saved in `php-tests.v1/` as a PHP test replay (`codebook_explain_node_history`; the `phpTest` block of the run resource). `.php` files are citable sources, up to 1,048,576 bytes. The playback resource names `waitingOpen` while an open of the chat waits for the learner's press and the replay before it still stands, and `withdrawnOpen` when the learner ended an open of the chat, by closing its notice or by choosing something newer while it waited, and the replay before it stands again. An older Codebook lists no PHP test replay and names one that is read by its address as a history of a newer Codebook.
  * 1.72 is additive, for a node-server run alone. A stop may declare `hold: "record"`: its values are recorded and the server goes on by itself, listed in `nodeServer.recordedStops` once its request is answered or over; while something else is stopped or the learner asked for a pause it stays held, and `pause.heldBecause` says why. The events are `node-server.stop-recorded` and `node-server.recorded-stop-kept`. `response.heldMs` and `requestFailure.heldMs` say how long stops held the server while that request waited, and after 3 s or more of it `response.heldNotice` (an answer of 500 or more) or the failure's `message` says so. A request of `additionalRequests` may declare `carries.values` (up to four, each `name`, `request` and `field`), whose values go where its path or its JSON body says `{{name}}`; the request the run reports has its real path and `carriedValues`, and a value that is missing or looks like a secret fails it with `REQUEST_VALUE_MISSING`, unsent. A history of a run that declares one of the two has header format 10 (11 with `signIn`), which 1.71 names as a history of a newer Codebook; any other run gets that format only when an answer of 500 or more followed 3 s or more of holding.
@@ -81,7 +82,7 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.74'
+export const API_VERSION = '1.75'
 /** The API from which a history's own page lists what a saved explanation cites ({@link listCitableEvents}). */
 export const CITABLE_EVENTS_MINIMUM_API = '1.64'
 /** How many stops that list holds; a history with more names the events list for the rest. */
@@ -114,9 +115,15 @@ export const PACKAGE_TEST_RUNNER_API = '1.74'
 
 /** What `startableWith` reads in the readiness of a Vite or react-scripts app whose only gap is its own script: the declaration that starts it ({@link startableWithOf}). */
 export const DEV_SERVER_STARTABLE_WITH = 'devServer.command'
+/** What `startableWith` reads in the `vite-dev` readiness of a folder that holds a Laravel application: Vite serves the scripts of its pages and PHP the pages, so another adapter starts it ({@link readLaravelReadiness}). */
+export const LARAVEL_STARTABLE_WITH = 'adapter: "laravel-dev"'
 
 /** The one start of an app that `codebook_status` lists as not ready: the readiness knows no declaration, so an app whose script only wraps its server stays not ready although `devServer.command` starts it. Part of the rules that tell a chat which app to choose. */
 export const DEV_SERVER_READY_EXCEPTION = `One exception (API ${START_OPTIONS_API}): an app whose only gap is its own dev or start script reads startableWith ${DEV_SERVER_STARTABLE_WITH} and is started all the same, with that declaration (see devServer).`
+
+/** What the run-level `after` of a browser run must show: a native run was lost to a link that its page held from the start. Stands where `after` is declared: on the start page of each browser adapter, in the sections on operations, and at the field of the published schema. */
+export const RESULT_CONDITION_RULE =
+  'after must not hold already before the last operation, or the run ends without sending it. Name what only the result shows, never a link or a list that the page may hold before.'
 
 /** Makes a chat that reads the first page of a browser run, or of the Vite or react-scripts adapter, look for `devServer`; what it holds stands in the section named. */
 export const DEV_SERVER_LOOK_UP = `When the app's own dev or start script wraps its server (concurrently, a file that spawns it), or its command sets a variable that the app's config reads (NAME=value), read codebook://help/repository-browser/devServer: devServer names the command and the variables, and starts an app that reads startableWith ${DEV_SERVER_STARTABLE_WITH} although it is not ready (API ${START_OPTIONS_API}).`
@@ -596,7 +603,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When the app the question names is not listed (the list ends at a limit and a depth), declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.204'
+export const EXTENSION_VERSION = '0.2.205'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -661,6 +668,8 @@ export const STORAGE_OWNER_BOOT_TIME_TOLERANCE_MS = 60_000
 export const LARGEST_PROCESS_ID = 2 ** 31 - 1
 /** How long the query for one process's start (`ps` on macOS, PowerShell on Windows) may run before it is ended and the start counts as unreadable. */
 export const PROCESS_START_QUERY_TIMEOUT_MS = 3_000
+/** How long that query may run for a program the run itself has just started. A Laravel page's server whose start is unknown is not used, which ends the run, and a PHP test whose start is unknown is never ended after a killed editor. On a Mac at full load `ps` answered after more than 3 s (2026-12-28), so the query gets 15 s, well inside the 60 s of {@link LARAVEL_READY_TIMEOUT_MS} in which the application has to answer; a stopped run ends it early. */
+export const STARTED_PROGRAM_START_QUERY_TIMEOUT_MS = 15_000
 /** The most bytes the query for one process's start may print; a longer answer is no start. */
 export const PROCESS_START_QUERY_MAX_BYTES = 1_024
 /** How long one query of a port's listening sockets (`lsof` or `ss`) may run before it is ended and the port's owner counts as unknown. */
@@ -2885,6 +2894,8 @@ export const DEBUG_GREETING_TIMEOUT_MS = 5_000
 export const BASH_QUESTION_WAIT_MS = 500
 /** How long after the learner or Codebook asked a debugged program to end it is killed; an `EXIT` trap of a script has that time. */
 export const DEBUGGED_PROCESS_END_DEADLINE_MS = 5_000
+/** How long after its first `SIGTERM` a web server gets a second one: a worker that its main process was just forking can have missed the first. */
+export const DEBUGGED_SERVER_SECOND_TERM_MS = 250
 /** How long Codebook waits after the program's end for output that a process it left behind still holds open. */
 export const DEBUGGED_PROCESS_OUTPUT_DRAIN_MS = 1_000
 /** How long what a debugged program left in its process group may take to end after `SIGTERM`, before `SIGKILL`. */
@@ -3000,6 +3011,8 @@ export const HERD_XDEBUG_FOLDER =
 export const XDEBUG_MINIMUM_MAJOR = 3
 /** Where `artisan config:cache` keeps every setting of a Laravel application with its value, relative to the application's folder; while it is there no `.env` file is read. */
 export const LARAVEL_CACHED_CONFIG = 'bootstrap/cache/config.php'
+/** The same file of an application with a folder `.laravel`, which Laravel then takes in place of `bootstrap`. */
+export const LARAVEL_HIDDEN_CACHED_CONFIG = '.laravel/cache/config.php'
 /** The setting by which a Laravel project moves {@link LARAVEL_CACHED_CONFIG}: a path from the root of the file system, or one below the application's folder. */
 export const LARAVEL_CACHED_CONFIG_SETTING = 'APP_CONFIG_CACHE'
 /** The PHPUnit configurations a folder can have, each read for what it sets. */
@@ -3014,12 +3027,24 @@ export const SCRIPT_COMMAND_LINES_LIMIT = 100_000
 export const PHPUNIT_CONFIGURATION_LIMIT_BYTES = 1_048_576
 /** The shortest value of a project's settings that a run hides; a shorter one would blank ordinary words everywhere. */
 export const PHP_MASKED_VALUE_MIN_CHARS = 8
+/** The shortest value of a cookie that a page's run hides in what PHP shows: the cookies of a session are long, and a short one (`theme=dark`) is an ordinary word. */
+export const PHP_MASKED_COOKIE_MIN_CHARS = 16
+/** The longest text of a request that is hidden by its value when its name calls it a secret; a longer one stays readable where the program gives it another name. */
+export const PHP_REQUEST_SECRET_LIMIT_BYTES = 16_384
+/** The largest body in which a page's run looks for such texts itself, and how much text of one request it takes in at most. */
+export const PHP_REQUEST_BODY_LIMIT_BYTES = 1_048_576
+/** How PHP's own web server names itself in `PHP_SAPI`. */
+export const PHP_WEB_SERVER_SAPI = 'cli-server'
 /** How many escapes inside each other are read back in a text of a PHP program: JSON in JSON in JSON writes a quote behind seven backslashes, and once more in JSON behind fifteen. */
 export const PHP_ESCAPE_LAYERS_MAX = 16
 /** The longest value that can only be a choice among known words, such as a driver's name. */
 export const PHP_CHOICE_VALUE_MAX_CHARS = 32
 /** How long the test of a killed editor has after `SIGTERM` before `SIGKILL`, when the next run ends it. */
 export const PHP_LEFT_RUN_TERM_WAIT_MS = 5_000
+/** How old a run's folder is that never said whose it is, before the next run takes it away: a run writes that first, within milliseconds. */
+export const PHP_LEFT_FOLDER_MIN_AGE_MS = 60_000
+/** How long the port of a killed editor's web server may take to accept a connection before that server counts as gone. */
+export const PHP_LEFT_SERVER_ANSWER_MS = 1_000
 /** The largest file by which a run says which processes are its own. */
 export const PHP_RUN_OWNER_LIMIT_BYTES = 4_096
 /** How many methods, or tests of Pest, a refusal names. */
@@ -3033,6 +3058,8 @@ export const PHP_FIRST_LINES_MAX_CHARS = 2_000
 export const PHP_CONNECTION_LOSS_GRACE_MS = 1_000
 /** The name of a run's private folder in the system's temporary folder (PHP's settings for the run, PHPUnit's cache) starts with this; the extension host's process id and a random part follow, so a later run can take away what a killed editor left. */
 export const PHP_RUN_FOLDER_PREFIX = 'codebook-php-'
+/** The whole name of such a folder: the prefix, the editor's process id, and the six characters that the system adds. */
+export const PHP_RUN_FOLDER_NAME = /^codebook-php-\d+-[\da-zA-Z]{6}$/
 /** The largest DBGp message Codebook reads; the reader's answers stay far below it. */
 export const DBGP_MESSAGE_LIMIT_BYTES = 16 * 1024 * 1024
 /** The variables PHP itself keeps for every program: requests, cookies, sessions, the environment. They are full of secrets, so no list shows them and no declared path begins with one. */
@@ -3047,6 +3074,11 @@ export const PHP_SUPERGLOBALS = [
   '_REQUEST',
   '_ENV',
 ] as const
+/** The classes of Laravel whose objects hold nothing but secrets, under names that do not say so: `key` is the application's key as bytes, `id` is what the session's cookie stands for. No member of such an object is shown, nor of one of a class that descends from it (`EncryptedStore`). */
+export const PHP_SECRET_HOLDER_CLASSES = [
+  'Illuminate\\Encryption\\Encrypter',
+  'Illuminate\\Session\\Store',
+] as const
 /** The functions of PHP that the reader of values calls. PHP lets a program replace one that `disable_functions` turns off, and the reader would then run code of the program, so a PHP that turns one off is refused before a run. */
 export const PHP_READER_FUNCTIONS = [
   'array_diff_key',
@@ -3054,6 +3086,7 @@ export const PHP_READER_FUNCTIONS = [
   'array_key_exists',
   'base64_decode',
   'base64_encode',
+  'class_exists',
   'count',
   'debug_backtrace',
   'gc_disable',
@@ -3073,6 +3106,7 @@ export const PHP_READER_FUNCTIONS = [
   'json_decode',
   'json_encode',
   'memory_get_usage',
+  'method_exists',
   'restore_error_handler',
   'set_error_handler',
   'str_ends_with',
@@ -3080,6 +3114,16 @@ export const PHP_READER_FUNCTIONS = [
   'strlen',
   'substr',
   'var_export',
+] as const
+/**
+ * Where an object of Laravel keeps what its `__get` answers from, in the order it looks: the columns and the loaded relations of an Eloquent model, the form and the query of a request.
+ * A declared path such as `$order->id` names no property of the model, and what stands here can be read without running the program's code.
+ */
+export const PHP_KEPT_BEHIND_GET = [
+  ['->attributes'],
+  ['->relations'],
+  ['->request', '->parameters'],
+  ['->query', '->parameters'],
 ] as const
 /** How far above and below a stop Codebook asks PHP which lines hold code, so a refusal can name the nearest ones. */
 export const PHP_LINE_WINDOW = 10
@@ -3155,6 +3199,97 @@ export const PHP_TEST_FAILURE_REASONS = [
   'run-deadline',
   'debugger-exited',
   'cleanup-unconfirmed',
+] as const
+/**
+ * The `repository-browser` adapter of a page that a Laravel application serves: its modules come from Vite, its requests go to PHP.
+ *
+ * It stands beside {@link OPERATIONS_REPOSITORY_BROWSER_ADAPTERS} and not in it: its configuration has a shape of its own ({@link laravelRepositoryConfigSchema}), which a start checks and `codebook://help/laravel-dev` publishes, and the profile lists both ({@link CONFIGURED_PROFILE}).
+ */
+export const LARAVEL_ADAPTER = 'laravel-dev'
+/** The MCP API that first accepts a `laravel-dev` configuration. */
+export const LARAVEL_API = '1.75'
+/** The format of every study saved from a `laravel-dev` configuration ({@link declaresLaravelPage}), whatever else it declares (a press, a text typed key by key, `devServer`): an older Codebook refuses the adapter, and one rule needs no combination of formats. It follows the format 8 rules and keeps every field that formats 26 to 32 keep, plus the source of a pause in PHP. The suffix `.study.v33.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
+export const LARAVEL_STUDY_VERSION = 33
+/** How long the application may take from the start of PHP until its entry page answered. */
+export const LARAVEL_READY_TIMEOUT_MS = 60_000
+/** The file by which Laravel finds the Vite dev server, below the application's folder; laravel-vite-plugin writes its address there while it listens. */
+export const LARAVEL_HOT_FILE = 'public/hot'
+/** The largest such file that is read: it holds one address. */
+export const LARAVEL_HOT_FILE_LIMIT_BYTES = 4_096
+/** The package whose plugin joins a Laravel project to Vite. */
+export const LARAVEL_VITE_PLUGIN_PACKAGE = 'laravel-vite-plugin'
+/** Where laravel-vite-plugin 3.2 writes the project's fonts while Vite listens, beside {@link LARAVEL_HOT_FILE}; it deletes the file at the end, whoever wrote it. */
+export const LARAVEL_FONTS_FILE = 'public/fonts-manifest.dev.json'
+/** The largest such file that is kept for a dev server of the learner: it holds the styles of each font with its addresses. */
+export const LARAVEL_FONTS_FILE_LIMIT_BYTES = 8_388_608
+/** The npm package by which an application takes its scripts from Laravel Mix, webpack's wrapper for Laravel before Vite; it reads {@link LARAVEL_HOT_FILE} too. */
+export const LARAVEL_MIX_PACKAGE = 'laravel-mix'
+/** How many PHP files of an application are looked through for a use of Vite before it counts as using it: `codebook_status` waits for the answer. */
+export const LARAVEL_SEARCH_FILE_LIMIT = 10_000
+/** How many files and folders of any kind that search looks at before the application counts as using Vite: folders of pictures or data can hold any number, and a look at this many takes about a quarter of a second. */
+export const LARAVEL_SEARCH_ENTRY_LIMIT = 100_000
+/** How many entries of a folder the system is asked for at once. */
+export const DIRECTORY_READ_BUFFER_ENTRIES = 1_024
+/** A longer PHP file is no page or class somebody wrote; it counts as one that may use Vite. */
+export const LARAVEL_SEARCH_FILE_LIMIT_BYTES = 1_048_576
+/** The longest manifest of a build that is read; one of 20,000 files takes about 4 MB. */
+export const LARAVEL_BUILD_MANIFEST_LIMIT_BYTES = 8_388_608
+/** How long the address in {@link LARAVEL_HOT_FILE} may take to accept a connection before its server counts as gone. */
+export const LARAVEL_HOT_FILE_ANSWER_MS = 1_000
+/** What laravel-vite-plugin gives Vite as `server.origin` until it knows the address, in its present form and in that of its releases before 1.0. */
+export const LARAVEL_VITE_PLACEHOLDER_ORIGINS: readonly string[] = [
+  'http://__laravel_vite_placeholder__.test',
+  '__laravel_vite_placeholder__',
+]
+/** How many requests PHP's web server answers at the same time: while one stands at a stop, the page's others go on. */
+export const LARAVEL_SERVER_WORKERS = 4
+/** What a run's server adds to PHP's settings: with OPcache on, a file that is loaded for the first time while others come out of the cache gets its breakpoints on wrong lines. */
+export const LARAVEL_SERVER_SETTINGS: readonly string[] = ['opcache.enable=0']
+/** How many of the last lines of PHP's output a message quotes, and how many characters of them. */
+export const LARAVEL_OUTPUT_TAIL_LINES = 20
+export const LARAVEL_OUTPUT_TAIL_MAX_CHARS = 4_000
+/** The longest line of PHP's output that is kept; a longer one reads as a sentence that says so. */
+export const LARAVEL_OUTPUT_LINE_MAX_CHARS = 65_536
+/** The longest answer to the second question about a page that failed, which Laravel gives as JSON, and how much of an exception's message is told. */
+export const LARAVEL_ERROR_ANSWER_LIMIT_BYTES = 1_048_576
+export const LARAVEL_ERROR_MESSAGE_MAX_CHARS = 500
+/** How often the start of PHP's web server looks whether it accepts. */
+export const LARAVEL_START_POLL_MS = 25
+/** The name of the debug session of a page's PHP starts with this, the run's short id follows; it is none of the names by which a page's run finds its JavaScript sessions. */
+export const LARAVEL_SESSION_NAME_PREFIX = 'codebook laravel '
+/** Every `details.reason` of `LARAVEL_REFUSED`; nothing of the project was run. */
+export const LARAVEL_REFUSAL_REASONS = [
+  'not-laravel',
+  'dependencies-missing',
+  'web-root',
+  'env-missing',
+  'settings-unreadable',
+  'config-cached',
+  'vite-missing',
+  'assets-missing',
+  'dev-server-running',
+  'hot-file-left',
+  'stop-file',
+  'stop-line',
+  'syntax-error',
+] as const
+/** Every `details.reason` a page's run gives `LARAVEL_SERVER_FAILED`; the debugger's own reasons ({@link PHP_TEST_FAILURE_REASONS}) can stand there too. */
+export const LARAVEL_SERVER_FAILURE_REASONS = [
+  'hot-file',
+  'dev-server-running',
+  'server-not-started',
+  'debugger-not-reached',
+  'entry-error',
+  'entry-not-found',
+  'not-answered',
+  'server-exited',
+  'connection-lost',
+  'script-changed',
+] as const
+/** Every `details.reason` a `LARAVEL_SERVER_FAILED` can carry: those of a page's run, and those of PHP's debugger when it can no longer follow PHP. */
+export const EVERY_LARAVEL_SERVER_FAILURE_REASON = [
+  ...LARAVEL_SERVER_FAILURE_REASONS,
+  ...PHP_TEST_FAILURE_REASONS,
 ] as const
 /** The profile of a run of one Swift test of the opened repository: a test of a package, or of a program the project's own command builds with bare `swiftc`. */
 export const SWIFT_TEST_PROFILE = 'swift-test'
@@ -4015,7 +4150,7 @@ export const REQUEST_PATH_QUERY_AND_FRAGMENT_LIMIT_CHARS = 16_384
 /** The fewest candidate requests an `unattributed` `several` fact may count. */
 export const API_REQUEST_SEVERAL_MIN_COUNT = 2
 /** The highest study format this Codebook reads; a saved study above it is listed as saved by a newer Codebook. */
-export const READABLE_STUDY_VERSION = TYPED_TEXT_STUDY_VERSION
+export const READABLE_STUDY_VERSION = LARAVEL_STUDY_VERSION
 /** The replay's operation marks closer than this many pixels stack vertically instead of overlapping. */
 export const OPERATION_MARK_STACK_PX = 24
 /** Below this webview width in pixels the operation marks show their numbers only. */
@@ -4027,6 +4162,12 @@ export const CONFIGURED_STUDY_METADATA_SUFFIX = '.study.meta.v3.json'
 // Highest existing version owns a logical study, including when its bytes are corrupt.
 // A change of the saved study format that an older Codebook cannot read takes the next format number and its own `.study.v<n>.json` suffix in this table; an older Codebook then lists such a study as saved by a newer one and keeps it, instead of failing on its schema.
 export const STUDY_STORAGE_FORMATS = [
+  {
+    version: LARAVEL_STUDY_VERSION,
+    format: 'v33',
+    archiveSuffix: '.study.v33.json',
+    metadataSuffix: '.study.meta.v33.json',
+  },
   {
     version: TYPED_TEXT_STUDY_VERSION,
     format: 'v32',
@@ -4273,6 +4414,8 @@ export const NATIVE_TRIAL_HOLD_LIMIT_MS = 60_000
 export const CONTINUE_ANSWER_GRACE_MS = 2_000
 /** The longest a `codebook_continue` sent with `answer: "next"` may take in total, counted from the call's start. The time the runtime needs before it acknowledges the continuation (arming the next stop, the acknowledgement) is bounded by the runtime's own deadlines and counts against this budget, so the wait after it only gets shorter. Well below the smallest MCP client timeout found for a tool call (120 s idle in Cursor 3.23 and in Codebook's Cursor bridge, {@link CURSOR_MCP_BRIDGE_REQUEST_TIMEOUT_MS}; none in VS Code 1.140). */
 export const CONTINUE_ANSWER_CALL_BUDGET_MS = 45_000
+/** The longest an answer about a run that is over is held until the run's recording is whole ({@link StudyService.settleEndedHistory}). A seal takes milliseconds, on a busy computer some hundred; behind this bound the answer comes as it is, so a disk that does not answer holds no chat. Together with a read that waited 45 s and the read of the summary (10 s) it stays below the 60 s after which the MCP SDK gives a request up. */
+export const ENDED_HISTORY_WAIT_MS = 3_000
 /** The longest a `rust-test` or `rust-bin` run may take in all: the longest build, then the time every other run has. */
 export const RUST_WHOLE_RUN_TIMEOUT_MS =
   RUST_BUILD_TIMEOUT_MS + REPOSITORY_RUN_TIMEOUT_MS
@@ -5097,6 +5240,28 @@ export const SECRET_AUTOCOMPLETE_TOKENS: ReadonlySet<string> = new Set([
 /** How much page-clock time around a frame's capture the secret frame gate still treats as unsafe, so a frame captured just next to an unsafe interval is not trusted (ms). */
 export const SECRET_FRAME_MARGIN_MS = 50
 
+/** How much earlier than Codebook hears of an error answer the page may have drawn it: an image from that time that asks for its verdict only after the next document came is withheld too (ms). */
+export const ERROR_PAGE_NOTICE_MARGIN_MS = 1_000
+
+/** The first HTTP status whose HTML answer can be the exception page of the application, of which no picture is kept; {@link LARAVEL_ERROR_VIEW_STATUSES} are left out. */
+export const ERROR_PAGE_STATUS_MIN = 400
+/**
+ * The error statuses that Laravel answers with a view of its own, which prints nothing of the request, so their picture is kept.
+ * Source: `Illuminate/Foundation/Exceptions/views/` and `Handler::renderHttpException` of Laravel 9.19 to 13.41. With `APP_DEBUG` on, an `HttpException` of any other status (400, 405, 409, 410, 413, 422) is drawn as the exception page, with the cookies of the learner's session on it.
+ * Left out on purpose: 402, whose view 9.19 to 9.45 do not have yet; 500, which every other exception answers with too; and 503. An application can publish views for more statuses; nobody can tell them from the exception page by the status, so their picture is withheld.
+ */
+export const LARAVEL_ERROR_VIEW_STATUSES: ReadonlySet<number> = new Set([
+  401, 403, 404, 419, 429,
+])
+/** How much of the heading and of the first paragraph of an error page a run tells (characters). */
+export const ERROR_PAGE_WORDS_MAX_CHARS = 300
+/** Of how many failing addresses a run tells the error page. */
+export const ERROR_PAGES_READ_LIMIT = 5
+/** How long the browser may take to give the body of an error page, which only names the exception (ms). */
+export const ERROR_PAGE_READ_TIMEOUT_MS = 2_000
+/** How long the run waits, once the entry page of a Laravel application is committed, for the browser's report of what the application answered. The report comes before the commit; the wait covers a channel that delivers it late. */
+export const ENTRY_DOCUMENT_ANSWER_WAIT_MS = 1_000
+
 /** How long cleanup waits for images still queued for the secret frame gate's verdict while the page is alive (ms). */
 export const SECRET_FRAME_DRAIN_TIMEOUT_MS = 1_500
 
@@ -5891,6 +6056,12 @@ export const VITE_LAUNCHER_MESSAGES = {
   moduleTransformEvidence: 'vite-module-transform-evidence',
   /** Report answering {@link VITE_LAUNCHER_MESSAGES.moduleTransformEvidence}: verification verdict and the 1-based lines Vite rewrote. */
   moduleTransformEvidenceResult: 'vite-module-transform-evidence-result',
+  /** Command after listening: names the process group of the page's PHP, which the launcher ends when it loses the editor. */
+  keepGroup: 'vite-keep-group',
+  /** Command after listening: that group is gone, and its number is nobody's any more. */
+  releaseGroup: 'vite-release-group',
+  /** Report of a launcher that starts no Vite and is there for {@link VITE_LAUNCHER_MESSAGES.keepGroup} alone: it hears the command from now on. */
+  keeping: 'vite-keeping',
 } as const
 
 /**
@@ -5910,8 +6081,10 @@ export const VITE_FOREIGN_SERVER_RUNTIMES = [
 export const MISSING_DEPENDENCIES_NAMED_LIMIT = 3
 /** The field Codebook's launcher adds to the inline map of a server module: the lines the module runner puts before the module and the module's own line count ({@link proveServerSourceMaps}). Source map readers ignore a field that starts with `x_`. */
 export const VITE_MAP_PROOF_FIELD = 'x_codebook'
-/** The request header that carries the one-time stamp of a page's request to the Vite dev server, in a run with a server stop ({@link PageRequestStamps}); the launcher takes it off before the app handles the request. */
-export const VITE_REQUEST_STAMP_HEADER = 'x-codebook-request'
+/** The request header that carries the one-time stamp of a page's request to the server a stop lies in ({@link PageRequestStamps}); it is taken off before the app handles the request, for the Vite dev server by the launcher. */
+export const PAGE_REQUEST_STAMP_HEADER = 'x-codebook-request'
+/** How every such stamp begins, a random id follows: a text of the server that still shows one is known by it and hidden. */
+export const PAGE_REQUEST_STAMP_PREFIX = 'codebook-request-'
 
 /** The global function the Vite launcher adds to its process in a run with a server stop ({@link ViteRequestTracker}): it answers the stamp of the page's request the calling code serves. */
 export const VITE_SERVER_REQUEST_READER = '__codebookViteRequest'

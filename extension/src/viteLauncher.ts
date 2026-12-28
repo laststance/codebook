@@ -1,11 +1,12 @@
 import { realpath } from 'node:fs/promises'
 import type { Server } from 'node:http'
 import { open as openInspector, url as inspectorUrl } from 'node:inspector'
-import { join, relative } from 'node:path'
+import { basename, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setFlagsFromString } from 'node:v8'
 
 import {
+  PHP_MASKED_VALUE_MIN_CHARS,
   VITE_DEFAULT_PORT,
   VITE_LOOPBACK_HOST,
   VITE_ERROR_LINE_LIMIT_CHARS,
@@ -16,15 +17,21 @@ import {
   VITE_MASKED_VALUE_MIN_CHARS,
   VITE_MODE_ENV_NAMES,
 } from './constants'
+import { ForeignDevFiles } from './foreignDevFiles'
+import { KeptProcessGroup } from './keptProcessGroup'
 import { V8_BASELINE_TIER_OFF_FLAG } from './runtimeSupport/constants'
 import { describeViteServerRuntime } from './utils/describeViteServerRuntime'
 import { findViteConfigFileName } from './utils/findViteConfigFileName'
+import { foldersUpTo } from './utils/foldersUpTo'
 import { hasOwnHmrListener } from './utils/hasOwnHmrListener'
 import { isMissingModuleError } from './utils/isMissingModuleError'
 import { isViteLauncherCommand } from './utils/isViteLauncherCommand'
 import { isViteLauncherLibraryOptions } from './utils/isViteLauncherLibraryOptions'
+import type { LaravelDevFileTimes } from './utils/laravelDevFileTimes'
 import { maskKnownValues } from './utils/maskKnownValues'
 import { proveServerSourceMaps } from './utils/proveServerSourceMaps'
+import { secretSettingValues } from './utils/secretSettingValues'
+import { createViteOwnAddressPlugin } from './utils/viteOwnAddressPlugin'
 import { ViteRequestTracker } from './utils/viteRequestTracker'
 import {
   createViteTransformObserver,
@@ -40,6 +47,8 @@ import {
 } from './utils/walkViteLibraryModules'
 import { withParsedUrlSpellings } from './utils/withParsedUrlSpellings'
 import type {
+  ProcessKeeperOptions,
+  ProcessKeeperReport,
   ViteLauncherCommand,
   ViteLauncherLibraryOptions,
   ViteLauncherOptions,
@@ -78,7 +87,12 @@ type ViteServer = {
   listen(): Promise<unknown>
   printUrls(): void
   close(): Promise<void>
-  httpServer: Pick<Server, 'address' | 'emit'> | null
+  /** What Vite calls when its config or an `.env` file changed. */
+  restart?: () => Promise<void>
+  httpServer: Pick<
+    Server,
+    'address' | 'emit' | 'once' | 'prependOnceListener'
+  > | null
   /** Vite 6+ environments; the client one owns the dependency optimizer and module graph. */
   environments?: { client?: ViteClientEnvironment }
   /** The page's module graph and transform before Vite 6, which had one of each; later versions keep them as aliases, for their plugins. */
@@ -149,6 +163,7 @@ async function libraryInlineSettings(
  * @param config - The resolved config, once there is one: its `envDir`, `envPrefix` and `mode` are the ones Vite really loaded.
  * @returns The values of at least {@link VITE_MASKED_VALUE_MIN_CHARS} characters; empty when Vite is not loaded or cannot read them.
  * `loadEnv` (not Node's dotenv parser) names and expands the values, so every syntax Vite accepts (`NAME=value`, `NAME: value`, `${VAR}`) is covered. An entry is kept when the launcher's environment did not hold it at start with the same value (an env file defined it, or the project's config set or overwrote it while loading, for example by loading an env file itself) or its name starts with an env prefix (`VITE_` unless the config sets `envPrefix`), which Vite inlines into client code; the mode names ({@link VITE_MODE_ENV_NAMES}) are never kept, so `HOME` or `PATH` stay readable in a refusal. `process.env` is never swapped. Names compare case-sensitively, as `loadEnv` returns them, so an env file's `PATH` stays apart from Windows' `Path`.
+ * For a Laravel project only the values that can be secrets are kept ({@link valuesToMask}).
  * Limit: before the config resolved (an import failure, a config that throws or exits) the values come from the package root and the dev script's mode with the default prefix; values of a custom `envDir` are masked only once the config resolved, which is why {@link run} never quotes the error line of a config that failed before it resolved.
  * @example
  * loadedEnvValues(vite, options, new Map([['HOME', '/Users/me']])) // => ['plainsecretvalue']
@@ -165,18 +180,44 @@ function loadedEnvValues(
     const mode = config?.mode ?? options.mode ?? 'development'
     const prefixes = envPrefixesOf(config)
     const loaded = vite?.loadEnv(mode, envDir, '') ?? {}
-    return Object.entries(loaded)
-      .filter(
-        ([name, value]) =>
-          (launchEnvironment.get(name) !== value ||
-            prefixes.some((prefix) => name.startsWith(prefix))) &&
-          !VITE_MODE_ENV_NAMES.includes(name) &&
-          value.length >= VITE_MASKED_VALUE_MIN_CHARS,
-      )
-      .map(([, value]) => value)
+    const own = Object.entries(loaded).filter(
+      ([name, value]) =>
+        (launchEnvironment.get(name) !== value ||
+          prefixes.some((prefix) => name.startsWith(prefix))) &&
+        !VITE_MODE_ENV_NAMES.includes(name),
+    )
+    return valuesToMask(own, options)
   } catch {
     return []
   }
+}
+
+/**
+ * Picks the values that a message of the launcher must not quote; for a Laravel project by the rules of the run's own mask.
+ *
+ * Why it exists: every value that is long enough counts as a secret, but the `.env` file of a Laravel project holds the settings of the whole application. With each of them masked, `SESSION_DRIVER=database` would blank the word `database` in the source of the page that the learner reads.
+ * Called by {@link loadedEnvValues}.
+ * @param settings - The names and values Vite loaded.
+ * @param options - The launcher's options.
+ * @returns The values; for a Laravel project those that can be secrets, and the secrets inside them.
+ * @example valuesToMask([['SESSION_DRIVER', 'database'], ['DB_PASSWORD', 'hunter2-long']], { laravel: true, root: '/repo' }) // => ['hunter2-long']
+ */
+function valuesToMask(
+  settings: ReadonlyArray<[name: string, value: string]>,
+  {
+    laravel,
+    root,
+    repositoryRoot = root,
+  }: Pick<ViteLauncherOptions, 'laravel' | 'root' | 'repositoryRoot'>,
+): string[] {
+  if (!laravel)
+    return settings
+      .map(([, value]) => value)
+      .filter((value) => value.length >= VITE_MASKED_VALUE_MIN_CHARS)
+  return secretSettingValues(
+    settings.map(([name, value]) => ({ name, value })),
+    foldersUpTo(root, repositoryRoot).map((folder) => basename(folder)),
+  ).filter((value) => value.length >= PHP_MASKED_VALUE_MIN_CHARS)
 }
 
 /**
@@ -410,12 +451,20 @@ async function createLaunchServer(
     clearScreen: false,
     ...libraryConfig,
     // Placed after user and library redirect plugins, so the last one observes right before Vite's core `vite:import-analysis`.
-    plugins: [...libraryPlugins, ...observerPlugins],
+    plugins: [
+      ...libraryPlugins,
+      ...(options.laravel
+        ? [createViteOwnAddressPlugin(process.env.APP_URL)]
+        : []),
+      ...observerPlugins,
+    ],
     server: {
       host: VITE_LOOPBACK_HOST,
       ...(options.port === undefined ? {} : { port: options.port }),
       strictPort: true,
       open: false,
+      // laravel-vite-plugin turns HTTPS on for a site that Laravel Herd or Valet secured; the page of a run is opened over http.
+      ...(options.laravel ? { https: false } : {}),
       ...(fsAllow === undefined ? {} : { fs: { allow: fsAllow } }),
     },
   })
@@ -440,8 +489,11 @@ function readRuntimeViteVersion(vite: { version?: unknown }): string {
 /** Maximum time a cancelled `createServer()` waits to settle and close before the launcher exits cleanly without waiting for parent SIGKILL escalation. */
 const IN_FLIGHT_CREATE_SERVER_EXIT_GRACE_MS = 5_000
 
-/** Builds an idempotent shutdown controller shared across SIGTERM, IPC disconnect, refusal, and startup errors. */
-function createShutdownController() {
+/**
+ * Builds an idempotent shutdown controller shared across SIGTERM, IPC disconnect, refusal, and startup errors.
+ * @param beforeEnd - Runs right before Vite closes, and before this process ends without one.
+ */
+function createShutdownController(beforeEnd: () => void) {
   let server: ViteServer | undefined
   let inCreateServer = false
   let requested = false
@@ -453,12 +505,16 @@ function createShutdownController() {
       graceTimer = undefined
     }
   }
-  const closeOnce = (): Promise<void> =>
-    server
-      ? (closing ??= Promise.resolve()
-          .then(() => server!.close())
-          .catch(() => undefined))
-      : Promise.resolve()
+  const closeOnce = (): Promise<void> => {
+    if (closing) return closing
+    beforeEnd()
+    if (!server) return Promise.resolve()
+    const created = server
+    closing = Promise.resolve()
+      .then(() => created.close())
+      .catch(() => undefined)
+    return closing
+  }
   const requestExit = (): void => {
     if (requested) return
     requested = true
@@ -471,11 +527,12 @@ function createShutdownController() {
       process.exit(0)
       return
     }
+    beforeEnd()
     // While `createServer` is in flight, allow a brief settle window so fast plugins (e.g. workerd) close cleanly without stalling hung configs until SIGKILL.
-    graceTimer = setTimeout(
-      () => process.exit(0),
-      IN_FLIGHT_CREATE_SERVER_EXIT_GRACE_MS,
-    )
+    graceTimer = setTimeout(() => {
+      beforeEnd()
+      process.exit(0)
+    }, IN_FLIGHT_CREATE_SERVER_EXIT_GRACE_MS)
     graceTimer.unref()
   }
   return {
@@ -658,7 +715,9 @@ async function exitIfShutdownRequested(
 }
 
 /** Sends one IPC report to the parent and resolves once flushed; never throws on closed IPC or non-serializable values. */
-function sendLauncherReport(report: ViteLauncherReport): Promise<void> {
+function sendLauncherReport(
+  report: ViteLauncherReport | ProcessKeeperReport,
+): Promise<void> {
   return new Promise((resolve) => {
     try {
       if (process.send && process.connected)
@@ -677,7 +736,7 @@ async function handleFactsCommand(
   observer: ReturnType<typeof createViteTransformObserver>,
   shutdown: ReturnType<typeof createShutdownController>,
   send: (report: ViteLauncherReport) => Promise<void>,
-  onListen: () => void,
+  onListen: (leftFiles?: LaravelDevFileTimes) => void,
   tracker: ViteRequestTracker | undefined,
 ): Promise<void> {
   // Anything but an explicit listen (including an optimizer command sent too early) is a refusal.
@@ -689,7 +748,7 @@ async function handleFactsCommand(
     process.exit(0)
     return
   }
-  onListen()
+  onListen(command.leftFiles)
   const inspector = tracker && admitDebugger(server, tracker)
   await startListeningAndServe(server, observer, shutdown, send, inspector)
 }
@@ -707,21 +766,62 @@ function trackerOfInspectedServer(
   return new ViteRequestTracker()
 }
 
-async function run(): Promise<void> {
+/** Gives what keeps the files of a dev server of the learner through the end of this process; a project that is no Laravel application has none. Called by {@link run} before the project's config runs. */
+function devFilesOf({
+  laravel,
+  root,
+}: ViteLauncherOptions): Pick<
+  ForeignDevFiles,
+  'holdListeners' | 'follow' | 'noteLeft' | 'beforeEnd'
+> {
+  const nothing = (): void => undefined
+  return laravel
+    ? new ForeignDevFiles(root)
+    : {
+        holdListeners: nothing,
+        follow: nothing,
+        noteLeft: nothing,
+        beforeEnd: nothing,
+      }
+}
+
+/**
+ * Waits beside the PHP of a page that needs no Vite, and ends PHP's process group when the editor is killed. Nothing of the project is loaded.
+ * Called by {@link run} for {@link ProcessKeeperOptions}.
+ */
+async function keepGroupOnly(): Promise<void> {
+  const keptGroup = new KeptProcessGroup()
+  process.on('message', (message) => keptGroup.hear(message))
+  process.once('SIGTERM', () => process.exit(0))
+  process.once('disconnect', () => {
+    void keptGroup.end().finally(() => process.exit(0))
+  })
+  await sendLauncherReport({ type: VITE_LAUNCHER_MESSAGES.keeping })
+}
+
+async function run(
+  options: ViteLauncherOptions | ProcessKeeperOptions,
+): Promise<void> {
+  if ('keepsGroupOnly' in options) return keepGroupOnly()
   // Taken before Vite or the project's config runs: a variable that appears or changes later was set by an env file or by the config, so its value is masked.
   const launchEnvironment: ReadonlyMap<string, string | undefined> = new Map(
     Object.entries(process.env),
   )
   const send = sendLauncherReport
-  const options: ViteLauncherOptions = JSON.parse(process.argv[2] ?? '{}')
   const requestTracker = trackerOfInspectedServer(options)
   let phase: ViteLauncherPhase = 'import'
   let configFile: string | undefined
   let viteModule: ViteModule | undefined
   const observer = createViteTransformObserver()
-  const shutdown = createShutdownController()
+  const devFiles = devFilesOf(options)
+  const shutdown = createShutdownController(() => devFiles.beforeEnd())
+  const keptGroup = new KeptProcessGroup()
+  process.on('message', (message) => keptGroup.hear(message))
   process.once('SIGTERM', shutdown.requestExit)
-  process.once('disconnect', shutdown.requestExit)
+  // The editor is gone: the page's PHP ends first, because nobody else would end it.
+  process.once('disconnect', () => {
+    void keptGroup.end().finally(shutdown.requestExit)
+  })
   try {
     const vite: ViteModule = await import(pathToFileURL(options.viteEntry).href)
     viteModule = vite
@@ -739,7 +839,8 @@ async function run(): Promise<void> {
       vite,
       options,
       observer.pluginsForServer(),
-    )
+    ).finally(() => devFiles.holdListeners())
+    devFiles.follow(server)
     shutdown.attachServer(server)
     if (await exitIfShutdownRequested(shutdown)) return
     configFile = server.config.configFile
@@ -759,8 +860,9 @@ async function run(): Promise<void> {
       observer,
       shutdown,
       send,
-      () => {
+      (leftFiles) => {
         phase = 'listen'
+        devFiles.noteLeft(leftFiles)
       },
       requestTracker,
     )
@@ -779,4 +881,4 @@ async function run(): Promise<void> {
   }
 }
 
-void run()
+void run(JSON.parse(process.argv[2] ?? '{}'))

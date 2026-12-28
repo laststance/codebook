@@ -98,6 +98,7 @@ const SUPPORTED_STANDALONE_APP_TYPES: ReadonlySet<string> = new Set([
  * @param facts - The facts the launcher sent.
  * @param packageRoot - The package root (the workspace root this version).
  * @param ownedCacheDir - The run's own private Vite cache (library route): a `cacheDir` outside the package root is accepted only when its real path equals this one; absent for every other run.
+ * @param allowedOrigins - What `server.origin` may hold all the same: the placeholders laravel-vite-plugin sets until it knows the address; none for every other run.
  * @returns One phrase per unsupported setting, empty when the config is supported. `root` and `cacheDir` are judged on real paths, so a symlinked folder that leaves the package root is listed.
  * @example
  * await assessViteSettings({ …facts, base: '/app/', https: true }, '/repo') // => ['base is "/app/"', 'server.https is set']
@@ -106,6 +107,7 @@ export async function assessViteSettings(
   facts: ViteFacts,
   packageRoot: string,
   ownedCacheDir?: string,
+  allowedOrigins: readonly string[] = [],
 ): Promise<string[]> {
   const unsupported: string[] = []
   if (facts.base !== '/')
@@ -123,7 +125,7 @@ export async function assessViteSettings(
       `server.host is not ${VITE_LOOPBACK_HOST} (Codebook owns only the loopback host)`,
     )
   if (facts.https) unsupported.push('server.https is set')
-  if (facts.origin !== undefined)
+  if (facts.origin !== undefined && !allowedOrigins.includes(facts.origin))
     unsupported.push(`server.origin is ${printOrigin(facts.origin)}`)
   if (facts.hmrOwnListener)
     unsupported.push('server.hmr is set (its own port, host or server)')

@@ -16,7 +16,7 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { CompletedBindingPlace } from '../utils/completeBindingPlace'
 import type {
   DebugParticipant,
-  PreparedStop,
+  ModuleStop,
 } from '../utils/configuredBrowserRunHelpers'
 import {
   bindingReceiptSchema,
@@ -61,7 +61,7 @@ export class PauseBinding {
    * ```
    */
   async pauseOfAcceptedStop(
-    stop: PreparedStop,
+    stop: ModuleStop,
   ): Promise<NonNullable<DebugParticipant['stopped']>> {
     const participant = this.host.participants[stop.participant]
     // The held pause whose column was already compared with the binding read again; one read per held pause is enough.
@@ -101,7 +101,7 @@ export class PauseBinding {
    * this.assertNoOverdueEarlyPause(stop) // returns while no pause from before the stop's turn is held
    * ```
    */
-  private assertNoOverdueEarlyPause(stop: PreparedStop): void {
+  private assertNoOverdueEarlyPause(stop: ModuleStop): void {
     const early = this.pauseHeldBeforeTurn(stop)
     if (
       early &&
@@ -123,7 +123,7 @@ export class PauseBinding {
    */
   private unboundPauseInModule(
     participant: DebugParticipant,
-    stop: PreparedStop,
+    stop: ModuleStop,
   ): DebugParticipant['stopped'] {
     const candidate = participant.stopped
     if (!candidate || candidate.generation !== undefined) return undefined
@@ -140,7 +140,7 @@ export class PauseBinding {
    * throw this.unreachedPauseFailure(stop, error)
    * ```
    */
-  private unreachedPauseFailure(stop: PreparedStop, error: unknown): unknown {
+  private unreachedPauseFailure(stop: ModuleStop, error: unknown): unknown {
     // A pause that came before the stop's turn is never adopted; the failure says that the line ran early instead of naming the wait.
     const early = this.host.abort.signal.aborted
       ? undefined
@@ -163,7 +163,7 @@ export class PauseBinding {
    * this.unusableInstanceFailure(stop)?.message // 'Declared stop app/auth.ts:18 paused at … in script 1904 …, another webpack layer's copy of its module that Codebook could not use: Timed out waiting for the text of script 1904.'
    * ```
    */
-  private unusableInstanceFailure(stop: PreparedStop): Error | undefined {
+  private unusableInstanceFailure(stop: ModuleStop): Error | undefined {
     const held = this.host.participants[stop.participant].unannouncedPause,
       scriptId = held?.event.callFrames[0]?.location.scriptId,
       unusable =
@@ -190,7 +190,7 @@ export class PauseBinding {
    * ```
    */
   private async pauseAtMovedColumn(
-    stop: PreparedStop,
+    stop: ModuleStop,
     held: NonNullable<DebugParticipant['unannouncedPause']>,
   ): Promise<DebugParticipant['stopped']> {
     const participant = this.host.participants[stop.participant],
@@ -230,7 +230,7 @@ export class PauseBinding {
    * ```
    */
   private heldLocationOnBoundLine(
-    stop: PreparedStop,
+    stop: ModuleStop,
     held: NonNullable<DebugParticipant['unannouncedPause']>,
   ): Protocol.Debugger.Location | undefined {
     // Only a browser stop has a binding from arming that can move along its line; a pause on another line waits for the bound.
@@ -249,7 +249,7 @@ export class PauseBinding {
    * ```
    */
   private locationOfPauseAtStop(
-    stop: PreparedStop,
+    stop: ModuleStop,
     held: NonNullable<DebugParticipant['unannouncedPause']>,
   ): Protocol.Debugger.Location | undefined {
     const location = held.event.callFrames[0]?.location
@@ -273,7 +273,7 @@ export class PauseBinding {
    * ```
    */
   private pauseHeldBeforeTurn(
-    stop: PreparedStop,
+    stop: ModuleStop,
   ): DebugParticipant['unannouncedPause'] {
     const held = this.host.participants[stop.participant].unannouncedPause
     // The adapter's own pause at the module's first position is no early run of the stop's line.
@@ -284,7 +284,7 @@ export class PauseBinding {
 
   /** Tells {@link pauseHeldBeforeTurn} whether a held pause lies in a stop's module and was held while that stop was not the expected one. @example this.isHeldBeforeTurnOf(stop, held) // true for the pause of a re-render that ran while the stop was being armed */
   private isHeldBeforeTurnOf(
-    stop: PreparedStop,
+    stop: ModuleStop,
     held: NonNullable<DebugParticipant['unannouncedPause']>,
   ): boolean {
     return held.expectedStop !== stop && isPauseInModuleOf(held.event, stop)
@@ -292,7 +292,7 @@ export class PauseBinding {
 
   /** Words the failure of an accepted stop whose only pause came before its turn, so the agent learns that the line ran early instead of reading a timeout. @example this.earlyPauseFailure(stop, held).message // 'Declared stop app/components/form.tsx:22 paused at app/components/form.tsx:22 before its turn: …' */
   private earlyPauseFailure(
-    stop: PreparedStop,
+    stop: ModuleStop,
     held: NonNullable<DebugParticipant['unannouncedPause']>,
   ): Error {
     // A later stop is armed inside the continuation, before its resume is requested, so its line can run in that window as well as earlier.
@@ -319,7 +319,7 @@ export class PauseBinding {
    * ```
    */
   private adoptPauseHeldInModule(
-    stop: PreparedStop,
+    stop: ModuleStop,
   ): DebugParticipant['stopped'] {
     const participant = this.host.participants[stop.participant],
       held = this.pauseHeldForStop(stop)
@@ -348,7 +348,7 @@ export class PauseBinding {
    * this.pauseHeldForStop(stop) // undefined for a pause held between the previous snapshot and its continuation
    * ```
    */
-  pauseHeldForStop(stop: PreparedStop): DebugParticipant['unannouncedPause'] {
+  pauseHeldForStop(stop: ModuleStop): DebugParticipant['unannouncedPause'] {
     const held = this.host.participants[stop.participant].unannouncedPause
     return held?.expectedStop === stop &&
       this.isPauseInOriginalOf(held.event, stop)
@@ -368,7 +368,7 @@ export class PauseBinding {
    */
   private isPauseInOriginalOf(
     event: Protocol.Debugger.PausedEvent,
-    stop: PreparedStop,
+    stop: ModuleStop,
   ): boolean {
     const location = event.callFrames[0]?.location
     // A bundle can hold several originals in one script; a pause the sealed map places in another original cannot be this stop's binding.
@@ -393,7 +393,7 @@ export class PauseBinding {
    * ```
    */
   async serverBindingAtPause(
-    stop: PreparedStop,
+    stop: ModuleStop,
     pause: PauseIdentity,
     breakpointId: number,
     pausedAt: Protocol.Debugger.Location | undefined,
@@ -437,7 +437,7 @@ export class PauseBinding {
    * ```
    */
   private ownedBindingPlace(
-    stop: PreparedStop,
+    stop: ModuleStop,
     answered: unknown,
     breakpointId: number,
     pausedAt: Protocol.Debugger.Location | undefined,
@@ -461,7 +461,7 @@ export class PauseBinding {
    * this.adapterAcknowledgedBinding(stop, 2) // => { id: 2, verified: true, line: 296, column: 22 }
    */
   private adapterAcknowledgedBinding(
-    stop: PreparedStop,
+    stop: ModuleStop,
     breakpointId: number,
   ): z.infer<typeof pausedServerBindingSchema> | undefined {
     const owned = stop.breakpoint!
@@ -494,7 +494,7 @@ export class PauseBinding {
    * ```
    */
   private journalPauseBinding(
-    stop: PreparedStop,
+    stop: ModuleStop,
     pause: PauseIdentity,
     breakpointId: number,
     answered: unknown,
@@ -548,7 +548,7 @@ export class PauseBinding {
    * @example await this.bindBrowserStopAtPause(stop, stopped, pausedAt, current)
    */
   async bindBrowserStopAtPause(
-    stop: PreparedStop,
+    stop: ModuleStop,
     stopped: { adopted?: boolean },
     pausedAt: Protocol.Debugger.Location | undefined,
     current: () => void,
@@ -575,7 +575,7 @@ export class PauseBinding {
    * @example this.ownedPausedPlaceOf(stop, pausedAt) // undefined for a pause at another column than the owned breakpoint's verified one that names no owned id
    */
   private ownedPausedPlaceOf(
-    stop: PreparedStop,
+    stop: ModuleStop,
     pausedAt: Protocol.Debugger.Location | undefined,
   ): { line: OneBasedLine; column: OneBasedColumn } | undefined {
     const participant = this.host.participants.browser
@@ -599,7 +599,7 @@ export class PauseBinding {
    * @example this.pausedPlaceOf(stop, { lineNumber: 31, columnNumber: 12 }) // { line: 14, column: 5 }
    */
   private pausedPlaceOf(
-    stop: PreparedStop,
+    stop: ModuleStop,
     pausedAt: Protocol.Debugger.Location | undefined,
   ): { line: OneBasedLine; column: OneBasedColumn } | undefined {
     return pausedAt && this.host.stopBinding.sourcePlaceOf(stop, pausedAt)
@@ -616,7 +616,7 @@ export class PauseBinding {
    * ```
    */
   private async movedBrowserBinding(
-    stop: PreparedStop,
+    stop: ModuleStop,
     pausedAt: Protocol.Debugger.Location | undefined,
   ): Promise<CompletedBindingPlace | undefined> {
     const answered = await awaitResponse(
@@ -647,7 +647,7 @@ export class PauseBinding {
    * ```
    */
   async bindAtPause(
-    stop: PreparedStop,
+    stop: ModuleStop,
     place: { line: OneBasedLine; column: OneBasedColumn },
     pausedAt: Protocol.Debugger.Location | undefined,
     current: () => void,
@@ -680,7 +680,7 @@ export class PauseBinding {
    * this.attributeFramePlace(stop, frame) // stop.bound 22:24 becomes 18:5 for a stop declared at 17:3 and a frame at 18:5 when hitBreakpointIds names the stop's breakpoint
    */
   attributeFramePlace(
-    stop: PreparedStop,
+    stop: ModuleStop,
     frame: DebugProtocol.StackFrame | undefined,
   ): void {
     const bound = stop.bound
@@ -711,7 +711,7 @@ export class PauseBinding {
    * this.ownedHitOf(stop) // { hitBreakpointIds: [12], ownedBreakpointId: 12 }
    */
   private ownedHitOf(
-    stop: PreparedStop,
+    stop: ModuleStop,
   ): { hitBreakpointIds: number[]; ownedBreakpointId: number } | undefined {
     const participant = this.host.participants[stop.participant]
     const ownedId =

@@ -402,3 +402,21 @@ test('a held PHP gets no command any more and keeps its connection', async (cont
   assert.equal(php.commands.length, asked)
   assert.equal(connection.isClosed, false)
 })
+
+// Value: protects=a request that is none of the page's runs on at full speed and unseen: Xdebug does not connect a second time for it, as behind a connection that only closed; fails_when=PHP is not told `detach`, or whoever waits for it waits for ever; no_claim=that Xdebug keeps to it (phpRequestOnPhp.test.ts).
+test('a PHP whose debugger is taken away is told so before its connection closes', async (context) => {
+  // Arrange
+  const { php, connection } = await connected(context)
+  await connection.init
+
+  // Act
+  await connection.detach()
+  await untilTrue(() => php.isClosed, 'the closed connection')
+
+  // Assert
+  assert.deepEqual(
+    php.commands.map(({ name }) => name),
+    ['detach'],
+  )
+  assert.equal(connection.isClosed, true)
+})

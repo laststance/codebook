@@ -54,7 +54,7 @@ const RESUMES: ReadonlySet<string> = new Set([
  * The half every debugger of Codebook's own has: it speaks `lldb-dap`'s framed messages to {@link InlineLldbDebugAdapter}, starts one program as the leader of its own process group, listens for that program on 127.0.0.1, and shows one pause at a time.
  *
  * Why it exists: Bash and PHP have no debugger the editor brings along, and the adapter with its gate decides whose pause it is for every language alike. What differs is how the program is asked, which the subclass knows.
- * Extended by {@link BashDebugServer} and {@link PhpDebugServer}; the generic is one pause as the subclass keeps it.
+ * Extended by {@link BashDebugServer} and {@link PhpSessionServer}; the generic is one pause as the subclass keeps it.
  *
  * @example
  * const server = new BashDebugServer(target)
@@ -105,6 +105,8 @@ export abstract class OwnDebugServer<
   protected abstract readonly answers: Readonly<
     Record<string, (args: unknown) => unknown>
   >
+  /** Whether what the program started ends with it at once ({@link DebuggedProcess}). */
+  protected readonly endsWithLeader: boolean = false
   /** The answer to a request that needs a pause when there is none. */
   protected abstract readonly notPaused: string
   /** The sentence for a request the debugger does not serve. */
@@ -284,6 +286,7 @@ export abstract class OwnDebugServer<
     this.passOutput('stderr', child.stderr.setEncoding('utf8'), known)
     this.program = new DebuggedProcess(child, child.pid, {
       isPaused: () => this.hasPauseLeft(),
+      endsWithLeader: this.endsWithLeader,
       onEnd: (end) => this.finish(end),
     })
   }

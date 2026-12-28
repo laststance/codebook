@@ -18,6 +18,7 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { startServer } from '../server'
 import { buildRecordingContext } from '../utils/buildRecordingContext'
 import { captureStudy } from '../utils/captureStudy'
+import { isPhpObservedSource } from '../utils/isPhpObservedSource'
 import { projectRecording } from '../utils/projectRecording'
 import { validateRecordingContext } from '../utils/validateRecordingContext'
 
@@ -137,8 +138,10 @@ const bindCommittedSnapshotAt = (
     ControlledRuntime['snapshots'][number]['source']['binding']
   >,
 ): void => {
+  const { source } = snapshot
+  assert.ok(!isPhpObservedSource(source))
   snapshot.source = {
-    ...snapshot.source,
+    ...source,
     ...place,
     ...(binding && { binding }),
   }

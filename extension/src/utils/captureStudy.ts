@@ -34,6 +34,7 @@ import type { LiveStudy } from '../studyModel'
 import { withCanonicalPackageRoot } from './canonicalDefinition'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { declaredStopOfSnapshot } from './declaredStopOfSnapshot'
+import { declaresLaravelPage } from './declaresLaravelPage'
 import { decodeRetainedStudy } from './decodeRetainedStudy'
 import { describeStudy } from './describeStudy'
 import {
@@ -43,6 +44,7 @@ import {
 } from './format28Fields'
 import { formatMaskedBoundedText } from './formatMaskedBoundedText'
 import { hasUnmaskedLearnerSecret } from './hasNewlyKnownSecretInObservation'
+import { isHiddenFurther } from './isHiddenFurther'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
 import { maskLearningSummaryText } from './maskLearningSummaryText'
 import { observationOfFormat } from './observationOfFormat'
@@ -283,16 +285,49 @@ function projectCaptureEntry(
   }
 }
 
-/** Projects one observation: preserving already-persisted observations verbatim (appending only new explanations) and projecting unpersisted ones via {@link projectUnpersistedObservation}. A persisted one saved in a format without `declaredIndex` gets it back from the run, because a later checkpoint can move the study to format 31, which names the stop of every observation; {@link observationOfFormat} drops it again for every other format. */
+/**
+ * Hides in a saved pause of a Laravel page what the run learned after that save: the token a script held before its request said that it is one.
+ * Every other run keeps a saved pause as it is. The names under which the values stand stay here too, since the source shows them. A pause that would change by more than what is hidden stays as it was: a save that is refused would lose what comes after it.
+ * Called by {@link projectObservationEntry}.
+ * @param persisted - The pause as the kept checkpoint holds it.
+ * @param rawObs - The same pause in the run, with its stop's inspections.
+ * @param secrets - Every secret known at this checkpoint.
+ * @returns The pause to save.
+ */
+function withLaterSecretsHidden(
+  persisted: ConfiguredObservation,
+  { stopInspections, operationTitle }: RawCapturedObservation,
+  secrets: ReadonlySet<string>,
+): ConfiguredObservation {
+  const hiddenBy = (
+    inspections: readonly DeclaredInspectionSpec[],
+  ): ConfiguredObservation =>
+    projectUnpersistedObservation(
+      persisted,
+      inspections,
+      secrets,
+      operationTitle,
+    )
+  // Without the stop's inspections no name is replaced by its place among them.
+  const { values, unavailableValues } = hiddenBy([])
+  const hidden = { ...hiddenBy(stopInspections), values, unavailableValues }
+  return isHiddenFurther(persisted, hidden) ? hidden : persisted
+}
+
+/** Projects one observation: preserving already-persisted observations verbatim (appending only new explanations; of a Laravel page with later secrets hidden, {@link withLaterSecretsHidden}) and projecting unpersisted ones via {@link projectUnpersistedObservation}. A persisted one saved in a format without `declaredIndex` gets it back from the run, because a later checkpoint can move the study to format 31, which names the stop of every observation; {@link observationOfFormat} drops it again for every other format. */
 function projectObservationEntry(
   rawObs: RawCapturedObservation,
   priorObservations: readonly ConfiguredObservation[],
   secrets: ReadonlySet<string>,
+  isOfLaravelPage: boolean,
 ): ConfiguredObservation {
-  const persisted = priorObservations.find(
+  const saved = priorObservations.find(
     (entry) => entry.id === rawObs.baseObservation.id,
   )
-  if (persisted) {
+  if (saved) {
+    const persisted = isOfLaravelPage
+      ? withLaterSecretsHidden(saved, rawObs, secrets)
+      : saved
     const { declaredIndex } = rawObs.baseObservation
     const prior =
       persisted.declaredIndex === undefined && declaredIndex !== undefined
@@ -924,12 +959,19 @@ export function projectCapturedStudy(
       allowUndefinedFallback,
     )
   })
+  const isOfLaravelPage = declaresLaravelPage(raw.canonicalConfiguration)
   const observations = raw.observations.map((entry) =>
-    projectObservationEntry(entry, priorArchive?.observations ?? [], secrets),
+    projectObservationEntry(
+      entry,
+      priorArchive?.observations ?? [],
+      secrets,
+      isOfLaravelPage,
+    ),
   )
   const learningSummary = projectSummaryEntry(
     raw.summaryExplanation,
-    priorArchive?.learningSummary,
+    // Worded again from the explanation, so a secret known since then is hidden in it, too.
+    isOfLaravelPage ? undefined : priorArchive?.learningSummary,
     captures,
     secrets,
   )

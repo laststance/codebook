@@ -53,6 +53,11 @@ test('a part of the browser run reads the run and never writes a field of it', a
   )
 
   // Assert
-  assert.deepEqual(hosts.sort(), ['pauseBindingHost.ts', 'stopBindingHost.ts'])
-  assert.deepEqual(setters, [null, null])
+  assert.deepEqual(hosts.sort(), [
+    'laravelRunHost.ts',
+    'pauseBindingHost.ts',
+    'phpStopsHost.ts',
+    'stopBindingHost.ts',
+  ])
+  assert.deepEqual(setters, [null, null, null, null])
 })

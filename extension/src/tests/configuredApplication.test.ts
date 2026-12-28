@@ -16,6 +16,25 @@ import { ownedDevelopmentPortState } from '../utils/ownedDevelopmentPorts'
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
+/** A stand-in for the spawned server that runs until `exit` is called; the group's end is only looked for after its leader ended. */
+function runningChild() {
+  const state: { exitCode: number | null; signalCode: null } = {
+    exitCode: null,
+    signalCode: null,
+  }
+  const child = Object.assign(new EventEmitter(), state, {
+    pid: 42000,
+    stdout: new EventEmitter(),
+    stderr: new EventEmitter(),
+    /** Ends the process as Node tells it: the code first, then the event. */
+    exit(): void {
+      child.exitCode = 0
+      child.emit('exit')
+    },
+  })
+  return child
+}
+
 test('development readiness waits for a complete port across process output chunks', async () => {
   // Arrange
   const filename = join(__dirname, '../utils/launchDevelopmentServer.js'),
@@ -208,13 +227,7 @@ test('shutdown kills surviving workers even when the process group leader alread
     nativeRequire = createRequire(filename)
   const exports: Partial<typeof ServerModule> = {},
     signals: (string | number | undefined)[] = []
-  const child = Object.assign(new EventEmitter(), {
-    pid: 42000,
-    exitCode: 0,
-    signalCode: null,
-    stdout: new EventEmitter(),
-    stderr: new EventEmitter(),
-  })
+  const child = runningChild()
   let groupAlive = true
   // The closer signals through the shared process-group utilities, which use the real process: no signal of this test leaves it.
   context.mock.method(
@@ -223,7 +236,7 @@ test('shutdown kills surviving workers even when the process group leader alread
     (pid: number, signal?: string | number): true => {
       assert.equal(pid, -42000)
       signals.push(signal)
-      if (signal === 'SIGTERM') child.emit('exit')
+      if (signal === 'SIGTERM') child.exit()
       if (signal === 'SIGKILL') groupAlive = false
       if (signal === 0 && !groupAlive)
         throw Object.assign(new Error('missing group'), { code: 'ESRCH' })
@@ -261,7 +274,7 @@ test('shutdown kills surviving workers even when the process group leader alread
   // Act
   await server.close()
   // Assert
-  assert.deepEqual(signals, ['SIGTERM', 0, 'SIGKILL', 0])
+  assert.deepEqual(signals, ['SIGTERM', 0, 0, 'SIGKILL', 0])
   assert.equal(groupAlive, false)
 })
 
@@ -270,13 +283,7 @@ test('a later stop retries an application signal failure instead of replaying it
   const filename = join(__dirname, '../utils/launchDevelopmentServer.js'),
     nativeRequire = createRequire(filename)
   const exports: Partial<typeof ServerModule> = {}
-  const child = Object.assign(new EventEmitter(), {
-    pid: 42000,
-    exitCode: 0,
-    signalCode: null,
-    stdout: new EventEmitter(),
-    stderr: new EventEmitter(),
-  })
+  const child = runningChild()
   let termCount = 0
   // The closer signals through the shared process-group utilities, which use the real process: no signal of this test leaves it.
   context.mock.method(
@@ -287,7 +294,7 @@ test('a later stop retries an application signal failure instead of replaying it
         throw Object.assign(new Error('missing group'), { code: 'ESRCH' })
       if (signal === 'SIGTERM' && ++termCount === 1)
         throw new Error('Transient process signal failure')
-      child.emit('exit')
+      child.exit()
       return true
     },
   )
@@ -327,13 +334,7 @@ test('a failed stop leaves the port claimed as stopping and the retried stop fre
   const filename = join(__dirname, '../utils/launchDevelopmentServer.js'),
     nativeRequire = createRequire(filename)
   const exports: Partial<typeof ServerModule> = {}
-  const child = Object.assign(new EventEmitter(), {
-    pid: 42000,
-    exitCode: 0,
-    signalCode: null,
-    stdout: new EventEmitter(),
-    stderr: new EventEmitter(),
-  })
+  const child = runningChild()
   const port = 39341
   let termCount = 0
   context.mock.method(
@@ -344,7 +345,7 @@ test('a failed stop leaves the port claimed as stopping and the retried stop fre
         throw Object.assign(new Error('missing group'), { code: 'ESRCH' })
       if (signal === 'SIGTERM' && ++termCount === 1)
         throw new Error('Transient process signal failure')
-      child.emit('exit')
+      child.exit()
       return true
     },
   )
@@ -942,13 +943,7 @@ test('a credential the dev server prints last on stderr, without a line end, rea
   const exports: Partial<typeof ServerModule> = {},
     journal: { type: string; detail: unknown }[] = []
   const token = ['ghp', 'ZYXWVUTSRQPONMLKJIHGFEDCBA9876543210'].join('_')
-  const child = Object.assign(new EventEmitter(), {
-    pid: 42000,
-    exitCode: null,
-    signalCode: null,
-    stdout: new EventEmitter(),
-    stderr: new EventEmitter(),
-  })
+  const child = runningChild()
   let groupAlive = true
   context.mock.method(
     process,
@@ -956,7 +951,7 @@ test('a credential the dev server prints last on stderr, without a line end, rea
     (_pid: number, signal?: string | number): true => {
       if (signal === 'SIGTERM') {
         groupAlive = false
-        child.emit('exit')
+        child.exit()
       }
       if (signal === 0 && !groupAlive)
         throw Object.assign(new Error('missing group'), { code: 'ESRCH' })
@@ -1017,13 +1012,7 @@ test('the dev server output still held when it exits reaches the closed journal 
     nativeRequire = createRequire(filename)
   const exports: Partial<typeof ServerModule> = {},
     journal: { type: string; detail: unknown }[] = []
-  const child = Object.assign(new EventEmitter(), {
-    pid: 42000,
-    exitCode: null,
-    signalCode: null,
-    stdout: new EventEmitter(),
-    stderr: new EventEmitter(),
-  })
+  const child = runningChild()
   let groupAlive = true
   context.mock.method(
     process,
@@ -1031,7 +1020,7 @@ test('the dev server output still held when it exits reaches the closed journal 
     (_pid: number, signal?: string | number): true => {
       if (signal === 'SIGTERM') {
         groupAlive = false
-        child.emit('exit')
+        child.exit()
       }
       if (signal === 0 && !groupAlive)
         throw Object.assign(new Error('missing group'), { code: 'ESRCH' })

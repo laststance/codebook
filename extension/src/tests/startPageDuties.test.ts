@@ -270,7 +270,7 @@ test('every browser start page says when the editor asks before the operations a
     // Assert
     assert.ok(
       tellTheLearnerFirst[0].includes(
-        'By default the editor asks the learner once to confirm the operations of a run with their saved session; it does not ask when their setting codebook.confirmSavedSessionOperations is off, nor for a run without the saved session.',
+        'With their saved session the editor asks the learner once to confirm the operations, unless their setting codebook.confirmSavedSessionOperations is off; without it nothing asks before them.',
       ),
       page,
     )

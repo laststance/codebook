@@ -130,8 +130,8 @@ async function replayFailedBehindDraggedSource(): Promise<Harness> {
     await seekTo(harness, 228)
     // The Application stands behind the source's tab, and the move to 228 ms was refused for that.
     assert.deepEqual(applicationGroup(harness), {
-      tabs: [APPLICATION_TAB_LABEL, 'Captured-source.mts'],
-      front: 'Captured-source.mts',
+      tabs: [APPLICATION_TAB_LABEL, 'Captured-source'],
+      front: 'Captured-source',
     })
     assert.equal(harness.controller.state().readiness, 'failed')
     assert.equal(
@@ -420,8 +420,8 @@ test('Focus Application from the covered stop leaves the keyboard in the text th
         paneWithKeyboard: harness.innerFocusedPanel(),
       },
       {
-        fileBeforeClick: 'Captured-source.mts',
-        fileWithKeyboard: 'Captured-source.mts',
+        fileBeforeClick: 'Captured-source',
+        fileWithKeyboard: 'Captured-source',
         paneWithKeyboard: undefined,
       },
     )
@@ -456,7 +456,7 @@ test('Focus Application from the covered stop leaves the keyboard in the file th
         fileWithKeyboard: harness.textEditorWithKeyboard(),
         paneWithKeyboard: harness.innerFocusedPanel(),
       },
-      { fileWithKeyboard: 'Captured-source.mts', paneWithKeyboard: undefined },
+      { fileWithKeyboard: 'Captured-source', paneWithKeyboard: undefined },
     )
   } finally {
     // A test that failed before its release still frees the frame.
@@ -495,8 +495,8 @@ test('Focus Application from the covered stop leaves the keyboard with the learn
         paneWithKeyboard: harness.innerFocusedPanel(),
       },
       {
-        fileBeforeSwitch: 'Captured-source.mts',
-        fileWithKeyboard: 'Captured-source.mts',
+        fileBeforeSwitch: 'Captured-source',
+        fileWithKeyboard: 'Captured-source',
         paneWithKeyboard: undefined,
       },
     )
@@ -572,7 +572,7 @@ test('Focus Application on a recording whose Application is in front leaves ever
   }
 })
 
-// Value: protects=the learner's Repository Wiki after an article Return that parked the recording's Application in the learner's own group: Codebook: Focus Application on an Application a file of the learner covers there fronts the Application and moves no tab, so the recorded source does not land in front of the Wiki's group; fails_when=Focus Application restores the Study layout for an Application parked in the learner's group, putting Captured-source.mts into the Wiki's group in front of the Wiki; no_claim=the Study layout of an Application that has its own group (the tests above) and the pixels of the panes
+// Value: protects=the learner's Repository Wiki after an article Return that parked the recording's Application in the learner's own group: Codebook: Focus Application on an Application a file of the learner covers there fronts the Application and moves no tab, so the recorded source does not land in front of the Wiki's group; fails_when=Focus Application restores the Study layout for an Application parked in the learner's group, putting Captured-source into the Wiki's group in front of the Wiki; no_claim=the Study layout of an Application that has its own group (the tests above) and the pixels of the panes
 test('Focus Application on a parked Application covered by a learner file fronts it and leaves the Wiki group alone', async () => {
   // Arrange: the article Return parked the recording's Application in the learner's group (column 1) beside the Wiki (column 2), and the learner's notes stand in front of it.
   const harness = await articleRecordingLayoutHarness(true, true)
@@ -613,7 +613,7 @@ test('Focus Application on a parked Application covered by a learner file fronts
           tabs: [
             'article-source.ts',
             'mutable-notes.txt',
-            'Captured-source.mts',
+            'Captured-source',
             APPLICATION_TAB_LABEL,
           ],
         },

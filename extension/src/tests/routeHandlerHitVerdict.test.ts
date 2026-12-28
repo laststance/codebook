@@ -269,6 +269,47 @@ test('the request tracker finds the record of each hop of a form POST that redir
   assert.deepEqual(unknown, [undefined, undefined])
 })
 
+// Value: protects=two pauses in PHP belong to one run of the program only when it was one request: each request after an operation has a number of its own, also the hop that a redirect leads back to its own address, and the operation begins the count anew; fails_when=two requests share a number, or the first after an operation is not number 1; no_claim=a real redirect (the test feeds the Network events)
+test('the request tracker numbers the requests of each operation in the order the page sent them', () => {
+  // Arrange
+  const tracker = new RouteHandlerRequests(['/orders', '/login'])
+  const get = (requestId: string, path = '/orders') => ({
+    requestId,
+    method: 'GET',
+    url: `http://localhost:52011${path}`,
+  })
+  // Act
+  tracker.start(get('poll-1'), 0, 1)
+  tracker.start(get('press'), 1, 2)
+  // The browser reports the same start again.
+  tracker.start(get('press'), 1, 3)
+  tracker.start({ ...get('press', '/login'), isRedirect: true }, 1, 4)
+  tracker.start({ ...get('press'), isRedirect: true }, 1, 5)
+  const latestHop = tracker.find(get('press'))
+  tracker.start({ ...get('press'), isRedirect: true }, 1, 6)
+  tracker.start(get('poll-2'), 2, 7)
+  // Assert
+  assert.deepEqual(
+    tracker
+      .list()
+      .map((request) => [
+        request.id,
+        request.window,
+        request.requestNumber,
+        tracker.placeAmongAlike(request),
+      ]),
+    [
+      ['poll-1', 0, 1, undefined],
+      ['press', 1, 1, 1],
+      ['press GET /login', 1, 2, undefined],
+      ['press GET /orders', 1, 3, 2],
+      ['press GET /orders 4', 1, 4, 3],
+      ['poll-2', 2, 1, undefined],
+    ],
+  )
+  assert.equal(latestHop?.requestNumber, 3)
+})
+
 // Value: protects=R3 with the stacks CDP really gives (E2): `run` and `do` by their raw names on the synchronous stack, and after an await the handler above processTicksAndRejections with `run` and `do` at the head of the async stack; fails_when=the classifier only knows a debugger's display names or only the synchronous frames, so every real hit, or every hit after an await, is unclassified; no_claim=Next versions other than E2's 16.2
 test('the route-handler stack is recognised by the raw CDP frame names, also after the handler awaited', () => {
   // Arrange

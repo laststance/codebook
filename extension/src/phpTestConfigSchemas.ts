@@ -2,14 +2,17 @@ import { z } from 'zod'
 
 import {
   CONFIGURED_OBSERVATION_LIMIT,
-  PHP_SUPERGLOBALS,
   PHP_TEST_ADAPTERS,
   PHP_TEST_NAME_LIMIT_CHARS,
-  REPOSITORY_INSPECTION_PATH_LIMIT_CHARS,
 } from './constants'
 import { lldbStopInspectionsSchema } from './lldbStopInspectionsSchema'
 import { nodePackageRootSchema } from './nodeLaunchSchemas'
 import { nodeTestStopSchema } from './nodeTestConfigSchemas'
+import {
+  phpInspectionPathSchema,
+  PHP_INSPECTIONS_DESCRIPTION,
+  PHP_NAME,
+} from './phpInspectionPathSchema'
 import {
   repositoryBookSelectionSchema,
   repositorySourceStopSchema,
@@ -18,25 +21,7 @@ import { repositoryPathSchema } from './sourceSchemas'
 import { addConfigurationSizeIssue } from './utils/addConfigurationSizeIssue'
 import { addStopInspectionIssues } from './utils/addStopInspectionIssues'
 
-/** A name of PHP: a letter or `_`, then also digits; PHP takes every character beyond ASCII for a letter. */
-const PHP_NAME = String.raw`[A-Za-z_\u{80}-\u{10ffff}][\w\u{80}-\u{10ffff}]*`
 const PHP_METHOD_NAME = new RegExp(`^${PHP_NAME}$`, 'u')
-/** A variable, then up to three members: `->name`, `['key']` or `[0]`. A quote or a backslash in a key is written `\'` or `\\`, as in PHP. */
-const PHP_INSPECTION_PATH = new RegExp(
-  String.raw`^\$${PHP_NAME}(?:->${PHP_NAME}|\[(?:0|-?[1-9]\d*)\]|\['(?:[^'\\\p{Cc}]|\\['\\])*'\]){0,3}$`,
-  'u',
-)
-
-/** A path that begins with one of {@link PHP_SUPERGLOBALS}. */
-const PHP_SUPERGLOBAL_PATH = new RegExp(
-  String.raw`^\$(?:${PHP_SUPERGLOBALS.join('|')})(?![\w\u{80}-\u{10ffff}])`,
-  'u',
-)
-
-/** What a chat reads about the inspections of a PHP stop, in the `codebook://help/php-test` schema. */
-const PHP_INSPECTIONS_DESCRIPTION =
-  'Every stop needs at least one inspection with mode "value" and required true. A path is a variable of the paused function (`$sum`, `$this`), then up to three members: a property `->title`, an array key `[\'title\']` or an index `[0]`. It is looked up in what the program holds and never run: no call, no getter, no property hook, no `__get`, no static member. `$_SERVER`, `$_ENV`, `$_SESSION` and the other superglobals of PHP are not read. A private or protected property is read as well. Values are read before the stop\'s line runs, so a variable that this line sets is not set yet: require one set above it, or declare the stop on a later line. An array reads as its size and an object as its class, so require one of their members. Mode "type" reads null, bool, int, float, string, array, resource, the class of an object, or uninitialized.'
-
 const phpSourcePathSchema = repositoryPathSchema.refine(
   (path) => path.endsWith('.php'),
   'Select a PHP source file ending with ".php".',
@@ -47,18 +32,7 @@ const phpStopSchema = repositorySourceStopSchema.extend({
 })
 
 const phpStopInspectionsSchema = lldbStopInspectionsSchema(
-  z
-    .string()
-    .min(1)
-    .max(REPOSITORY_INSPECTION_PATH_LIMIT_CHARS)
-    .regex(
-      PHP_INSPECTION_PATH,
-      "Use a variable such as `$sum`, with up to three members, such as `$data['title']`, `$this->total` or `$lines[0]->name`.",
-    )
-    .refine(
-      (path) => !PHP_SUPERGLOBAL_PATH.test(path),
-      'Codebook does not read $_SERVER, $_ENV, $_COOKIE, $_SESSION and the other superglobals of PHP, which hold secrets. Use the variable the paused function has the value in.',
-    ),
+  phpInspectionPathSchema,
   PHP_INSPECTIONS_DESCRIPTION,
 )
 

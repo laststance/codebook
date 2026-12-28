@@ -141,7 +141,7 @@ function wasKilled(error: unknown): boolean {
  * Lists where a repository holds files of some names, at any depth: the files Git tracks, or, where no Git repository is, the files of its folders.
  *
  * Why it exists: every kind of application is found by a file of its own (a `package.json`, a `wxt.config.ts`, a page), and where a project keeps it is the project's choice, so no search may assume a folder or a depth. Git answers from its index at once, whatever the size of the tree.
- * Called by {@link scanPackages}, {@link discoverWxtProjects}, {@link discoverStaticPages}, {@link searchRepositoryVitest} and {@link searchRepositoryTestRunners}.
+ * Called by {@link scanPackages}, {@link discoverWxtProjects}, {@link discoverStaticPages}, {@link discoverLaravelApplications}, {@link searchRepositoryVitest} and {@link searchRepositoryTestRunners}.
  *
  * @param root - The opened folder's real path; Git lists what lies in it.
  * @param names - File names, each a whole name or `*` with an ending.

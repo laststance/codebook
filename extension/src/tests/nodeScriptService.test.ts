@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { before, test } from 'node:test'
+import { setTimeout } from 'node:timers/promises'
 
 import { NODE_SCRIPT_PROFILE } from '../constants'
 import { StudyError } from '../errors'
 import { readResource } from '../resources'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { createHarness } from './helpers'
 import {
@@ -178,6 +180,75 @@ test('stopping a script run at its first stop asks the chat to save an explanati
     studyId: `${service.instanceId}_${record.id}`,
     expectedRevision: 0,
   })
+})
+
+// protects=a chat that hears a script ended finds the whole recording, also where the end first releases the process and then seals; fails_when=the answer of a continuation comes while the release goes on and the history still records; no_claim=how long a release takes
+test('an ended script run is told only once its release has sealed the recording', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { repository } = await openServerRepository(context)
+  harness.service.oneTimeRunHistoryStartBoundMs = 60_000
+  harness.service.endedHistoryWaitMs = 60_000
+  harness.service.nodeHistoryRepository = repository
+  harness.service.nodeHistoryStore = repository.testHistories
+  const { service, record, run } = await startFakeScriptRun(harness)
+  run.pauseAt(0, { total: 3 })
+  const paused = await runJson(service, record)
+  // The process group takes its time to go.
+  run.holdsStop = true
+
+  // Act
+  const continued = service.continueToNextState(
+    paused.nodeScript.continueArguments,
+  )
+  await waitUntil(() => run.calls.includes('continue:1'), 'the script goes on')
+  run.end()
+  await waitUntil(() => run.calls.includes('stop'), 'the release began')
+  const early = await Promise.race([
+    continued.then(() => 'continuation'),
+    setTimeout(300, 'none answered'),
+  ])
+  const historyBefore = record.nodeScript?.history?.status
+  run.stopGate.resolve()
+  const answer = await continued
+
+  // Assert
+  assert.equal(early, 'none answered')
+  assert.equal(historyBefore, 'recording')
+  assert.equal(record.nodeScript?.history?.status, 'sealed')
+  assert.equal('next' in answer ? answer.next : undefined, 'ended')
+})
+
+// protects=the client's own time limit: a call that has used its 45 seconds answers at once; fails_when=the wait for the recording is added to the time the call has already taken; no_claim=how long the client waits
+test('a continuation that has used its time is answered without waiting for the recording', async (context) => {
+  // Arrange
+  let nowMs = 1_000_000
+  const harness = await createHarness({ now: () => nowMs })
+  context.after(() => harness.close())
+  const { repository } = await openServerRepository(context)
+  harness.service.oneTimeRunHistoryStartBoundMs = 60_000
+  harness.service.endedHistoryWaitMs = 60_000
+  harness.service.nodeHistoryRepository = repository
+  harness.service.nodeHistoryStore = repository.testHistories
+  const { service, record, run } = await startFakeScriptRun(harness)
+  run.pauseAt(0, { total: 3 })
+  const paused = await runJson(service, record)
+  run.holdsStop = true
+
+  // Act
+  const continued = service.continueToNextState(
+    paused.nodeScript.continueArguments,
+  )
+  await waitUntil(() => run.calls.includes('continue:1'), 'the script goes on')
+  nowMs += 45_000
+  run.end()
+  await continued
+  const historyThen = record.nodeScript?.history?.status
+  run.stopGate.resolve()
+
+  // Assert
+  assert.equal(historyThen, 'recording')
 })
 
 // protects=a script that ended by itself, even with a nonzero exit, reads ended with no error and the service releases the run; fails_when=the exit becomes the run's error or the record stays unreleased (the next start answers BUSY); no_claim=the real exit

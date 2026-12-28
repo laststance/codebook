@@ -36,6 +36,7 @@ const STOP_READER: PhpStopReader = {
   runningTest: async () => undefined,
   scopes: async () => [],
   at: async () => ({ missing: 'was not set at this stop' }),
+  keptSecrets: async () => [],
 }
 
 /**

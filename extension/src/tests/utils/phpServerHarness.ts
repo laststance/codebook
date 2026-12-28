@@ -8,6 +8,7 @@ import type {
   PhpRunOutcome,
   PhpStopReader,
 } from '../../phpDebugTypes'
+import type { PhpRequestDebugServer } from '../../phpRequestDebugServer'
 import type { PhpPassedStop } from '../../phpTestRuntimeTypes'
 
 import { type DapClient, dapClientOf } from './dapClientOf'
@@ -107,6 +108,9 @@ export const standInReader: PhpDebugTarget['createReader'] = (
   async at() {
     return { missing: 'was not set at this stop' }
   },
+  async keptSecrets() {
+    return JSON.parse(await evaluator.evaluate('kept secrets'))
+  },
 })
 
 /**
@@ -156,8 +160,103 @@ export function nothingTold(): Told {
   return { order: [], outcomes: [], passed: [], startedAs: [] }
 }
 
+/** A started debugger of PHP, whichever of them, whose PHP processes the test plays. */
+export type PlayedPhpServer = Pick<
+  PhpServerHarness,
+  'dap' | 'port' | 'otherProcesses' | 'connect' | 'serverHasHeard' | 'stopped'
+>
+
 /**
- * Starts a {@link PhpDebugServer} as the editor does, with a stand-in for PHP whose DBGp the test speaks ({@link FakePhp}).
+ * Starts a debugger of PHP as the editor does, with a stand-in for PHP whose DBGp the test speaks ({@link FakePhp}).
+ * Called by {@link startPhpServer} and {@link startPhpRequestServer}.
+ * @param context - Its end closes everything.
+ * @param server - The debugger, not launched yet.
+ * @param options.port - Settles with the debugger's port, once it writes PHP's settings.
+ * @param options.order - Gets the editor's `exited` and `terminated`.
+ * @param options.breakpoints - What the editor sends before the start.
+ * @param options.args - What the program does ({@link STAND_IN_PROGRAM}).
+ */
+export async function playPhpServer(
+  context: TestContext,
+  server: PhpDebugServer | PhpRequestDebugServer,
+  options: {
+    port: Promise<number>
+    order: string[]
+    breakpoints: Array<[path: string, line: number]>
+    args?: string[] | undefined
+  },
+): Promise<PlayedPhpServer> {
+  const dap = dapClientOf(server)
+  server.onStdout((frame) => {
+    const event = /"event":"(exited|terminated)"/.exec(frame.toString())?.[1]
+    if (event) options.order.push(event)
+  })
+  const played: FakePhp[] = []
+  context.after(async () => {
+    context.mock.timers.reset()
+    for (const php of played) php.die()
+    server.signalTree('SIGKILL')
+    await untilTrue(() => server.isTreeGone(), 'the end of the group')
+  })
+  await dap.request('initialize')
+  await dap.request('launch', {
+    args: ['-e', STAND_IN_PROGRAM, ...(options.args ?? [])],
+    cwd: '/',
+    env: { PATH: '/usr/bin:/bin' },
+  })
+  const { breakpoints } = options
+  for (const path of new Set(breakpoints.map(([file]) => file)))
+    await dap.request('setBreakpoints', {
+      source: { path },
+      breakpoints: breakpoints
+        .filter(([file]) => file === path)
+        .map(([, line]) => ({ line })),
+    })
+  await dap.request('configurationDone')
+  const port = await options.port
+  const readyLine = await untilTrue(
+    () =>
+      /ready (\d+) (\d+) /.exec(
+        dap
+          .bodiesOf<DebugProtocol.OutputEvent['body']>('output')
+          .map(({ output }) => output)
+          .join(''),
+      ),
+    'the started program',
+  )
+  const connect: PhpServerHarness['connect'] = async (identity = {}) => {
+    const php = await FakePhp.connect(port, {
+      processId: server.pid ?? 0,
+      session: TOKEN,
+      ...identity,
+    })
+    played.push(php)
+    return php
+  }
+  return {
+    dap,
+    port,
+    otherProcesses: readyLine.slice(1).map(Number),
+    connect,
+    async serverHasHeard(): Promise<void> {
+      // A connection after the others is taken, judged and closed behind them.
+      const nobody = await connect({ session: undefined })
+      await untilTrue(() => nobody.isClosed, 'the server’s turn')
+    },
+    async stopped(count) {
+      return untilTrue(
+        () =>
+          dap.bodiesOf<DebugProtocol.StoppedEvent['body']>('stopped')[
+            count - 1
+          ],
+        `pause ${count}`,
+      )
+    },
+  }
+}
+
+/**
+ * Starts a {@link PhpDebugServer} whose PHP processes the test plays ({@link playPhpServer}).
  * @param context - Its end closes everything.
  * @param options.breakpoints - The breakpoints the editor sends before the start; the declared stops when absent.
  * @param options.stops - The declared stops.
@@ -186,80 +285,23 @@ export async function startPhpServer(
       ...options.target,
     }),
   )
-  const dap = dapClientOf(server)
-  server.onStdout((frame) => {
-    const event = /"event":"(exited|terminated)"/.exec(frame.toString())?.[1]
-    if (event) told.order.push(event)
+  const played = await playPhpServer(context, server, {
+    port: portKnown.promise,
+    order: told.order,
+    breakpoints:
+      options.breakpoints ??
+      stops.map(({ realPath, line }) => [realPath, line]),
+    args: options.args,
   })
-  const played: FakePhp[] = []
-  context.after(async () => {
-    context.mock.timers.reset()
-    for (const php of played) php.die()
-    server.signalTree('SIGKILL')
-    await untilTrue(() => server.isTreeGone(), 'the end of the group')
-  })
-  await dap.request('initialize')
-  await dap.request('launch', {
-    args: ['-e', STAND_IN_PROGRAM, ...(options.args ?? [])],
-    cwd: '/',
-    env: { PATH: '/usr/bin:/bin' },
-  })
-  const { breakpoints = stops.map(({ realPath, line }) => [realPath, line]) } =
-    options
-  for (const path of new Set(breakpoints.map(([file]) => file)))
-    await dap.request('setBreakpoints', {
-      source: { path },
-      breakpoints: breakpoints
-        .filter(([file]) => file === path)
-        .map(([, line]) => ({ line })),
-    })
-  await dap.request('configurationDone')
-  const port = await portKnown.promise
-  const readyLine = await untilTrue(
-    () =>
-      /ready (\d+) (\d+) /.exec(
-        dap
-          .bodiesOf<DebugProtocol.OutputEvent['body']>('output')
-          .map(({ output }) => output)
-          .join(''),
-      ),
-    'the started program',
-  )
-  const connect: PhpServerHarness['connect'] = async (identity = {}) => {
-    const php = await FakePhp.connect(port, {
-      processId: server.pid ?? 0,
-      session: TOKEN,
-      ...identity,
-    })
-    played.push(php)
-    return php
-  }
   return {
+    ...played,
     server,
-    dap,
     told,
-    port,
-    otherProcesses: readyLine.slice(1).map(Number),
-    connect,
     async connectRunner() {
-      const php = await connect()
+      const php = await played.connect()
       php.test = CHOSEN
       await untilTrue(() => php.runsBy, 'the runner was told to go on')
       return php
-    },
-    async serverHasHeard(): Promise<void> {
-      // A connection after the others is taken, judged and closed behind them.
-      const nobody = await connect({ session: undefined })
-      await untilTrue(() => nobody.isClosed, 'the server’s turn')
-    },
-    async stopped(count) {
-      return untilTrue(
-        () =>
-          dap.bodiesOf<DebugProtocol.StoppedEvent['body']>('stopped')[
-            count - 1
-          ],
-        `pause ${count}`,
-      )
     },
     async ended() {
       await untilTrue(() => told.order.includes('terminated'), 'the end')

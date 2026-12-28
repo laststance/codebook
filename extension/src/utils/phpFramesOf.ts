@@ -28,7 +28,7 @@ function frameNameOf(where: string): string {
 
 /**
  * Gives the frames of a stack as Codebook shows them, each with whether its file is the project's own.
- * Called by {@link PhpDebugServer} for every pause.
+ * Called by {@link PhpSessionServer} for every pause.
  * @param stack - What {@link DbgpConnection.stack} gave.
  * @param projectRoot - The project's real folder.
  * @returns One frame for each, in the same order. Code without a file, as PHPUnit's generated doubles, is not the project's own.

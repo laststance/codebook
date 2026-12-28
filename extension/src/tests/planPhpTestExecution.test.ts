@@ -145,6 +145,37 @@ test('a test and its stops are checked before the learner is asked', async (cont
   )
 })
 
+// Value: protects=a stop in a Livewire component pauses in a test too, where the PHPUnit configuration or an .env file moves the compiled views; fails_when=only Laravel's own folder is looked at; no_claim=which of the settings is in force
+test('the folders of compiled views are those that PHPUnit’s configuration and the .env files name', async (context) => {
+  // Act
+  const { answer } = await plan(context, {
+    files: {
+      'phpunit.xml': '<phpunit/>',
+      '.env.testing': 'VIEW_COMPILED_PATH=/var/cache/views\n',
+    },
+    answers: (_php, folder) => ({
+      settings: {
+        holding: [],
+        settings: [
+          {
+            element: 'env',
+            name: 'VIEW_COMPILED_PATH',
+            value: '/tmp/test/views',
+            file: `${folder}/phpunit.xml`,
+          },
+        ],
+      },
+    }),
+  })
+
+  // Assert
+  assert.ok(typeof answer !== 'string', String(answer))
+  assert.deepEqual(answer.compiledViews.toSorted(), [
+    '/tmp/test/views',
+    '/var/cache/views',
+  ])
+})
+
 // Value: protects=a package below the root is checked in its own folder, and its test's path is told as PHPUnit needs it there; fails_when=the root's PHPUnit is taken, or PHP is asked in the root, where a version manager picks another PHP; no_claim=none
 test('a test of a package below the root runs with that package’s PHPUnit', async (context) => {
   // Act

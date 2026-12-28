@@ -85,11 +85,11 @@ test('a server stop is captured in a coexisting instance after a third script of
   // Assert
   assert.equal(server.source.scriptId, 'B')
   assert.equal(server.source.line, 1)
-  assert.deepEqual([...harness.run['stops'][0]!.instances.keys()].sort(), [
-    'B',
-    'C',
-  ])
-  assert.equal(harness.run['stops'][0]!.script?.scriptId, 'server')
+  assert.deepEqual(
+    [...harness.run['moduleStops'][0]!.instances.keys()].sort(),
+    ['B', 'C'],
+  )
+  assert.equal(harness.run['moduleStops'][0]!.script?.scriptId, 'server')
   assert.equal(harness.run.view().failures.length, 0)
 })
 
@@ -109,10 +109,10 @@ test('a coexisting instance whose text was in flight when a newer one was accept
   const server = await pauseReady(harness)
   // Assert
   assert.equal(server.source.scriptId, 'B')
-  assert.deepEqual([...harness.run['stops'][0]!.instances.keys()].sort(), [
-    'B',
-    'C',
-  ])
+  assert.deepEqual(
+    [...harness.run['moduleStops'][0]!.instances.keys()].sort(),
+    ['B', 'C'],
+  )
 })
 
 // Value: protects=a captured pause in a coexisting instance keeping its snapshot and its continue when a later route compiles another instance; fails_when=C's acceptance evicts B or fails the run while B's pause is held, so the continue fails or the snapshot is lost; no_claim=that js-debug resumes the pause in a real run
@@ -134,7 +134,7 @@ test('a pause captured in a coexisting instance keeps its snapshot and continues
   assert.equal(harness.run.view().snapshots.length, 1)
   assert.equal(harness.run.view().snapshots[0]!.id, server.id)
   assert.equal(harness.run.view().failures.length, 0)
-  assert.equal(harness.run['stops'][0]!.instances.has('B'), true)
+  assert.equal(harness.run['moduleStops'][0]!.instances.has('B'), true)
 })
 
 // Value: protects=a binding judgement taken in one coexisting instance not being reused for another whose generated code and break locations differ; fails_when=the second instance's pause at the same generated place is accepted by the kept judgement of the first, so the debugger is not asked for the second instance's break locations; no_claim=that js-debug lists these locations (native trial)
@@ -187,7 +187,7 @@ test('an identical original with other generated code is judged again in the new
     `;${APPENDED_REGISTRATION_MODULE.mappings}`,
   )
   // Act: the same binding at the same generated place is judged in B, then in C
-  const stop = harness.run['stops'][0]!
+  const stop = harness.run['moduleStops'][0]!
   const bound = { line: 7, column: 3 }
   const judgeIn = (scriptId: string) =>
     harness.run['stopBinding'].acceptsByBreakLocations(stop, bound, {
@@ -249,5 +249,5 @@ test('a coexisting instance whose text cannot be read is refused and the run goe
   await acceptInstance(harness, 'C')
   // Assert
   assert.equal(harness.run.view().status === 'failed', false)
-  assert.deepEqual([...harness.run['stops'][0]!.instances.keys()], ['C'])
+  assert.deepEqual([...harness.run['moduleStops'][0]!.instances.keys()], ['C'])
 })

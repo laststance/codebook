@@ -8,7 +8,7 @@ type PhpCallerPlace =
  * Tells where a calling function of a recorded PHP stop ran, in the words the live Call Stack uses for it.
  *
  * Why it exists: the editor folds a row of frames that share an origin into one line, so the project's own calls stand out among those of the framework.
- * Called by {@link ReplayDebugAdapter} for each caller of a `php-test` replay.
+ * Called by {@link ReplayDebugAdapter} for each caller of a PHP stop, in the replay of a `php-test` run and in that of a page of a Laravel application.
  * @param path - The recorded path, relative to the project; absent for a file outside of it, of which only the name was recorded.
  * @returns `project` for the project's own code, else the origin.
  * @example phpCallerPlaceOf('vendor/phpunit/phpunit/src/Framework/TestCase.php') // => 'below vendor/'

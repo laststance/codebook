@@ -289,7 +289,7 @@ test('codebook_start and codebook_action describe themselves so an editor’s co
   assert.ok(start && action)
   assert.match(
     start.description ?? '',
-    /A node-server start sends no request to the server and posts no data: its declared request is sent only later, by codebook_action http-request \(a repository-browser start loads the application's page; a node-test start runs the declared test\)\./,
+    /A node-server start sends no request to the server and posts no data: its declared request is sent only later, by codebook_action http-request \(a repository-browser start loads the application's page, and with adapter laravel-dev the editor asks the learner before it starts the application; a node-test start runs the declared test\)\./,
   )
   assert.doesNotMatch(start.description ?? '', /server and sends no request/)
   assert.equal(start.annotations?.title, 'Start the declared Codebook run')

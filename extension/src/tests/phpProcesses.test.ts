@@ -194,3 +194,29 @@ test('each process of a run is told for what it is', () => {
     'other',
   )
 })
+
+// Value: protects=each request of a worker is followed without a look at the system for each, and its next connection counts although the last one is not seen closed yet; fails_when=a second connection of one process is refused, or `ps` is asked for each request; no_claim=what the connection serves (phpRequestDebugServer.test.ts).
+test('a worker of a web server is of the run at each of its connections, and is looked up once', async () => {
+  // Arrange
+  const lookedUp: number[] = []
+  const processes = new PhpProcesses('the-token', async (processId) => {
+    lookedUp.push(processId)
+    return processId !== 9000
+  })
+  const connections = [
+    initOf(4712, 'the-token'),
+    initOf(4712, 'the-token'),
+    initOf(9000, 'the-token'),
+    initOf(9000, 'the-token'),
+    initOf(4713, 'the-tokem'),
+  ]
+
+  // Act
+  const answers = []
+  for (const init of connections)
+    answers.push(await processes.isOfRun(init, STARTED))
+
+  // Assert
+  assert.deepEqual(answers, [true, true, false, false, false])
+  assert.deepEqual(lookedUp, [4712, 9000])
+})

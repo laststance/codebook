@@ -3305,7 +3305,7 @@ test('Retry at a stop handed to the paused file gives the captured source the ke
 
     // Assert: the captured source Retry shows over the handed-over file takes the keyboard with it, and the window body has none.
     assert.deepEqual(harness.textDocumentShows().slice(showsAfterHandOver), [
-      { name: 'Captured-source.mts', viewColumn: 2, preserveFocus: false },
+      { name: 'Captured-source', viewColumn: 2, preserveFocus: false },
     ])
     assert.equal(harness.keyboardOnBody(), false)
   } finally {

@@ -2,7 +2,7 @@
 name: codebook
 description: Explain live code paths, save or replay learning, or write and update a Wiki (DeepWiki) of the codebase open in this editor.
 metadata:
-  version: "1.1.19"
+  version: "1.1.20"
 ---
 
 # Codebook
@@ -38,11 +38,12 @@ an error's recovery: `codebook://help/errors/<code>`. Read the reference of the 
 
 | The question is about | Profile | Reference |
 | --- | --- | --- |
-| The repository's own web app (a page, a screen, signing in, a form, a button) or what its server does for it, or a Node HTTP server or API route asked on its own | `repository-browser`, or `node-server` for a server with no screen | `references/browser-and-server-runs.md` |
-| An Example app in a library repository, run on the checked-out library (an Example of a bundler with `library.packageRoot`) | `repository-browser` | `references/browser-and-server-runs.md` and `references/test-extension-script-runs.md` |
-| A JavaScript or TypeScript test, or library behavior such a test exercises | `node-test` | `references/test-extension-script-runs.md` |
+| The repository's own web app (a page, a form, signing in) or what its server does for it, or a Node HTTP server or API route asked on its own | `repository-browser`, or `node-server` for a server with no screen | `references/browser-and-server-runs.md` |
+| A page of a Laravel app, and the PHP behind it | `repository-browser` | `references/laravel-runs.md` |
+| An Example app in a library repository, run on the checked-out library (with a bundler: `library.packageRoot`) | `repository-browser` | `references/browser-and-server-runs.md` and `references/test-extension-script-runs.md` |
+| A JavaScript or TypeScript test, or library behavior it exercises | `node-test` | `references/test-extension-script-runs.md` |
 | The repository's own Chrome extension | `chrome-extension` | `references/test-extension-script-runs.md` |
-| What a repository's own Node or Bun script does when it runs | `node-script` | `references/test-extension-script-runs.md` |
+| What a Node or Bun script of the repository does | `node-script` | `references/test-extension-script-runs.md` |
 | A Rust test of a Cargo workspace, or what Rust code does when a test calls it | `rust-test` | `references/test-extension-script-runs.md` |
 | A Rust binary of a Cargo workspace (`cargo run`), or what a Cargo CLI does with arguments | `rust-bin` | `references/test-extension-script-runs.md` |
 | A Swift test of a package (`swift test`), or one that a script builds with `swiftc` | `swift-test` | `references/test-extension-script-runs.md` |

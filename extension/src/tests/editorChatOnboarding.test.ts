@@ -256,10 +256,7 @@ async function boundary(
             deferred.entered()
             await deferred.wait
           }
-          if (!nodeReady)
-            throw new Error(
-              'Expected an absolute external Node.js >=24 executable, not Electron.',
-            )
+          if (!nodeReady) throw new Error('spawn node ENOENT')
           return '/external/node'
         },
       },
@@ -458,6 +455,10 @@ async function boundary(
       catalogGeneration = 'restored-in-another-window'
     },
     catalogPresent: () => catalogPresent,
+    /** From now on no Node.js is found, as in an editor that started without it on its PATH. */
+    loseNode(): void {
+      nodeReady = false
+    },
     failNextCatalogRefresh(): void {
       failCatalogRefresh = true
     },
@@ -699,20 +700,40 @@ test('two rapid Cursor setup commands install one skill and register one MCP con
   }
 })
 
-test('Cursor setup rejects an invalid Node before deploying the skill or reporting chat ready', async (context) => {
+// Value: protects=a learner whose Cursor has no Node.js on its PATH reads what is missing and the two ways out, in Set Up AI Chat and at a window's start; fails_when=the lookup's own text (spawn node ENOENT) is shown, or a setup without Node.js deploys the skill or reports the chat ready; no_claim=which Node.js the real lookup accepts
+test('Cursor without a Node.js says how to get one, in setup and when a set-up window starts its server', async (context) => {
   // Arrange
-  const editor = await boundary(context, 'Cursor', false)
+  const withoutNode = await boundary(context, 'Cursor', false)
+  const reopened = await boundary(context, 'Cursor')
   try {
-    // Act / Assert
-    await assert.rejects(
-      editor.commands.get('codebook.setupAiChat')!(),
-      /external Node.js >=24/,
+    await reopened.commands.get('codebook.setupAiChat')!()
+    await reopened.commands.get('codebook.stopAgentServer')!()
+    reopened.loseNode()
+
+    // Act
+    const refusal = await withoutNode.commands.get(
+      'codebook.setupAiChat',
+    )!().then(
+      () => 'ready',
+      (error: Error) => error.message,
     )
-    assert.equal(editor.skillDeployments(), 0)
-    assert.equal(editor.registrations.length, 0)
-    assert.equal(editor.state.has('codebook.aiChatSetup'), false)
+    await reopened.commands.get('codebook.startAgentServer')!()
+
+    // Assert
+    assert.equal(
+      refusal,
+      'Codebook found no Node.js 24 or later for its connection to Cursor. Install it from nodejs.org and restart Cursor, or enter its path in the setting codebook.nodeExecutable. Then run Codebook: Set Up AI Chat again.',
+    )
+    assert.equal(withoutNode.skillDeployments(), 0)
+    assert.equal(withoutNode.registrations.length, 0)
+    assert.equal(withoutNode.state.has('codebook.aiChatSetup'), false)
+    assert.equal(
+      reopened.warnings().at(-1),
+      'Codebook agent server started, but Cursor MCP registration failed: Codebook found no Node.js 24 or later for its connection to Cursor. Install it from nodejs.org and restart Cursor, or enter its path in the setting codebook.nodeExecutable. Then run Codebook: Set Up AI Chat again.',
+    )
   } finally {
-    await editor.loaded.deactivate()
+    await withoutNode.loaded.deactivate()
+    await reopened.loaded.deactivate()
   }
 })
 

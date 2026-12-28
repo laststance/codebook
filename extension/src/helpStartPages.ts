@@ -1,7 +1,9 @@
 import {
   DEV_SERVER_LOOK_UP,
+  LARAVEL_ADAPTER,
   RECORDING_STOPS_AND_VALUES_API,
   REPOSITORY_BROWSER_PROFILE,
+  RESULT_CONDITION_RULE,
   RUST_CARGO_OPTIONS_API,
   SERVER_REQUESTS_API,
   START_OPTIONS_API,
@@ -26,7 +28,7 @@ export type HelpStartPage = {
   example: string
   /** What to change in the example for the profile's other runners; without it the example's adapter fits every run of the profile. */
   exampleChanges?: string
-  /** Set when the example is the configuration alone, which the page completes to a whole `codebook_start`. */
+  /** Set when the example is the configuration alone, which the page completes to a whole `codebook_start` of this profile; the page names it, since a help can stand for one adapter of a profile. */
   completes?: { profile: string }
   /** What refuses a start or a stop most often. */
   rules: readonly StartPageText[]
@@ -71,10 +73,11 @@ const RECORDING_STOP_LOOK_UP = `When the source limits the work around a stop in
 const TEST_NODE_OPTIONS_LOOK_UP =
   "For Node options beside --test in the project's own command (--import, --conditions, module mocks), read codebook://help/node-test/nodeNative/nodeOptions."
 
-/** How a browser run finds its controls and its stops: the two choices that most often failed a start. */
+/** How a browser run finds its controls and its stops and proves its result: the choices that most often failed a start or lost a run. */
 const BROWSER_PLACE_RULES = [
   "Read each selector in the source of the page the run opens, or in that page as rendered, never from a library's defaults, and write it in the browser's own CSS: :has-text() and other Playwright pseudos fail.",
   "Put a stop on a statement that the action reaches: in the handler's body or, when a library owns the click, in the component's render that runs again after the state change. A JSX attribute or a declaration alone binds nothing.",
+  RESULT_CONDITION_RULE,
 ] as const
 
 /** Makes a chat look for the way the project's own command calls Cargo; what may be declared stands in the section. @example rustCargoLookUp('rust-bin') // names codebook://help/rust-bin/cargo */
@@ -94,7 +97,7 @@ const LIBRARY_BUILD_DUTY =
 
 /** What the clicks and inputs of a browser run do, whatever its adapter. */
 const BROWSER_DUTIES = [
-  'Which page opens and which clicks and inputs you will perform. They are real: they can change data in the services the app is configured for. By default the editor asks the learner once to confirm the operations of a run with their saved session; it does not ask when their setting codebook.confirmSavedSessionOperations is off, nor for a run without the saved session.',
+  'Which page opens and which clicks and inputs you will perform. They are real: they can change data in the services the app is configured for. With their saved session the editor asks the learner once to confirm the operations, unless their setting codebook.confirmSavedSessionOperations is off; without it nothing asks before them.',
   'For a sign-in: ask which account, its non-secret fields only. The learner types the password into the box Codebook shows in the editor, never into the chat.',
 ] as const
 
@@ -351,12 +354,45 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'quickStart.callOrder', beginning: 'Read the run resource' },
     ],
   },
+  [LARAVEL_ADAPTER]: {
+    chooseWhen:
+      "A question about a page of a Laravel application (a folder with artisan): what happens between a press and the changed page, in the page's code and in the PHP behind it. PHP code that a test of the project reaches, asked with no page in the question, belongs to the profile php-test.",
+    example: 'configurationExample',
+    completes: { profile: REPOSITORY_BROWSER_PROFILE },
+    rules: [
+      ARTICLE_RULE,
+      PANES_RULE,
+      { from: 'stops', beginning: 'For one press declare' },
+      { from: 'stops', beginning: 'An Inertia' },
+      { from: 'stops', beginning: "Take a line of the controller's" },
+      { from: 'stops', beginning: 'Put a stop in PHP' },
+      ...BROWSER_PLACE_RULES,
+      { from: 'operations', beginning: 'Only the last operation' },
+      { from: 'values', beginning: 'Name a value of PHP' },
+      { from: 'values', beginning: 'Values are read before' },
+      { from: 'savedSession', beginning: 'Most pages of an application' },
+      'When the question reaches a queued job, a mail or a notification, read codebook://help/laravel-dev/servers first: phpServer.env makes it run inside the request.',
+      SOURCE_RANGE_RULE,
+    ],
+    tellTheLearnerFirst: [
+      ...BROWSER_DUTIES,
+      'That the editor asks them whether to start the application, which the chat cannot answer, and that Codebook starts it against the database of its .env file: what the page saves there stays.',
+      'Where its pages use Vite: that their own Vite dev server for this project has to be stopped for the run.',
+    ],
+    callsToFirstStop: [
+      { from: 'walkthrough', beginning: 'Find the route' },
+      { from: 'walkthrough', beginning: 'Tell the learner what' },
+      { from: 'walkthrough', beginning: 'Read the run resource' },
+      { from: 'walkthrough', beginning: 'Send each operation' },
+      { from: 'walkthrough', beginning: 'At each pause' },
+    ],
+  },
   [REPOSITORY_BROWSER_PROFILE]: {
     chooseWhen:
-      "A question about a page of this repository's own web app, or about what its server does for that page. Take the adapter that codebook_status reports ready and read its own start page, which adapters names here.",
+      "A question about a page of this repository's own web app, or about what its server does for that page. Take the adapter that codebook_status reports ready and read its start page, named in adapters.",
     example: 'viteQuickStart.configuration',
     exampleChanges:
-      'This one is for Vite only. Every other adapter has its own example on its own page, named in adapters.',
+      'This one is for Vite; each other adapter has one on its own page.',
     completes: { profile: REPOSITORY_BROWSER_PROFILE },
     rules: [
       ARTICLE_RULE,
@@ -380,7 +416,7 @@ export const BROWSER_QUICK_START_RULES = [
   SOURCE_RANGE_RULE,
 ] as const
 
-/** Each adapter of the `repository-browser` profile with the section that is its start page, how the names of its sections begin, the apps it runs and what the learner hears first. */
+/** Each adapter of the `repository-browser` profile with the section that is its start page, or the address of a help of its own, how the names of its sections begin, the apps it runs and what the learner hears first. */
 export const BROWSER_ADAPTER_PAGES = {
   'next-dev-webpack': {
     section: 'nextQuickStart',
@@ -421,7 +457,28 @@ export const BROWSER_ADAPTER_PAGES = {
     when: 'a plain index.html without a bundler',
     tellTheLearnerFirst: [...BROWSER_DUTIES, LIBRARY_BUILD_DUTY],
   },
+  // Its start page is that of its own help, with its own rules and duties.
+  [LARAVEL_ADAPTER]: {
+    readAt: `codebook://help/${LARAVEL_ADAPTER}`,
+    sectionPrefixes: [],
+    when: 'a page of a Laravel app (a folder with artisan)',
+  },
 } as const
+
+/**
+ * Gives the address of an adapter's own start page: a section of the browser help, or the help of an adapter that has one.
+ * Called for the `adapters` of the browser help's start page and for the `helpUri` of each adapter in `codebook_status`.
+ * @param page - The adapter's page.
+ * @returns The address a chat reads.
+ * @example adapterPageAddressOf(BROWSER_ADAPTER_PAGES['vite-dev']) // => 'codebook://help/repository-browser/viteQuickStart'
+ */
+export function adapterPageAddressOf(
+  page: (typeof BROWSER_ADAPTER_PAGES)[keyof typeof BROWSER_ADAPTER_PAGES],
+): string {
+  return 'readAt' in page
+    ? page.readAt
+    : `codebook://help/${REPOSITORY_BROWSER_PROFILE}/${page.section}`
+}
 
 /** What each section of a help holds, in a few words, for the list of sections on its start page; a section without an entry is listed by its name alone. */
 export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
@@ -461,12 +518,15 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   nextRefusals: 'errors of a Next start, each with its fix',
   nextReverseProxy: "a Next app behind the learner's own proxy",
   nextSupport: 'which code of a Next app a stop can stand in',
+  notReached: 'a stop that no request reached',
   nodeNative: "a test on Node's own test runner (adapter node-native)",
   jest: 'a test on Jest (adapter jest)',
   mocha: 'a test on Mocha (adapter mocha)',
   otherRunners: 'tests of tape, uvu, tap, Jasmine, AVA or plain assert',
   nodeOptions:
     "Node options of the project's own command (--import, --conditions)",
+  operations:
+    'the four kinds of operation, a search field, and what may load a new page',
   operationsDeclare: 'the fields of an operation',
   operationsErrorCodes: 'errors of operations, each with its fix',
   operationsPress: 'a screen that only a keyboard shortcut opens',
@@ -491,6 +551,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   retainedFormats: 'saved studies of older versions',
   routeHandlerQuickStart: 'a Next route handler (app/**/route.ts)',
   routeHandlerStops: 'stops in a Next route handler',
+  runResource: 'what the run says of the application it started',
   samples: 'more complete configurations',
   save: 'saving the explanation after the run',
   savedSession: 'an app behind sign-in, with a saved session',
@@ -498,6 +559,8 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   startHere: 'how to choose the adapter, the app and the right section',
   seedRules: "the state the extension's browser starts with",
   sequence: 'the run in detail',
+  servers:
+    'the two servers Codebook starts for the page, their addresses and variables',
   serverRenderErrors: 'errors of a server render, each with its fix',
   serverRenderMigration: 'server renders with an older configuration',
   serverRenderQuickStart:
@@ -510,6 +573,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   stopRules: 'where a stop can stand',
   stopping: 'how a run is stopped, and what it can leave running',
   stops: 'where a stop can stand and what it reads',
+  studies: 'how the run is saved and replayed',
   summary: 'what a run does',
   supportedShape: 'what can run',
   test: 'how the test is named and recognized',
@@ -525,6 +589,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   viteSupport: 'which code of a Vite app a stop can stand in',
   vocabulary: 'the words of this help',
   walkthrough: 'every call from the status to the saved replay',
+  whichRequest: 'which request of the page pauses PHP',
   workedExample: 'a whole extension with its run',
   projectBuild: 'an extension any bundler builds',
   wxtBuild: 'an extension built with WXT',

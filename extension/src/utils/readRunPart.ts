@@ -31,6 +31,7 @@ import type { StudyRecord, StudyService } from '../service'
 import { declaredStopOfSnapshot } from './declaredStopOfSnapshot'
 import { describeStudy } from './describeStudy'
 import { hasUnmaskedLearnerSecret } from './hasNewlyKnownSecretInObservation'
+import { isPhpObservedSource } from './isPhpObservedSource'
 import { maskJournalDetail } from './maskJournalDetail'
 import { maskLearnerSecretData } from './maskLearnerSecretData'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
@@ -47,6 +48,7 @@ import { readNodeStopResource } from './readNodeStopResource'
 import { readRunManifest } from './readRunManifest'
 import { snapshotSourceHashes } from './snapshotSourceHashes'
 import { typedSoFarOf } from './typedTextWords'
+import { withScriptUrlMasked } from './withScriptUrlMasked'
 
 /** One read of a part of a run: the service that answers, the run, the whole address and what follows the run in it. */
 interface RunPartRead {
@@ -467,10 +469,9 @@ function readSnapshotOverview(
       ),
       source:
         secrets.size > 0
-          ? {
-              ...source,
-              scriptUrl: maskLearnerSecretText(source.scriptUrl, secrets),
-            }
+          ? withScriptUrlMasked(source, (scriptUrl) =>
+              maskLearnerSecretText(scriptUrl, secrets),
+            )
           : source,
       ...shownValuesOf(record, snapshot, secrets),
     },
@@ -532,6 +533,50 @@ function sourceOfKind(
 }
 
 /**
+ * Gives the source of a pause in PHP: the cited file as it stood at the pause, which the snapshot itself holds, since PHP runs that file and no module beside it.
+ * Called by {@link readSnapshotSource}.
+ * @param source - The pause's source.
+ * @param kind - The kind that is read.
+ * @returns What {@link sourceOfKind} gives for the repository's own text.
+ * @throws `NOT_FOUND` for the script or the map, which PHP does not have.
+ * @example phpSourceOfKind(snapshot.source, 'typescript').mimeType // => 'text/x-php'
+ */
+function phpSourceOfKind(
+  { text, hash }: Pick<RuntimeSnapshot['source'], 'text' | 'hash'>,
+  kind: SnapshotSourceKind,
+) {
+  if (kind !== 'typescript')
+    throw new StudyError(
+      'NOT_FOUND',
+      'PHP ran the cited file itself: this pause has no JavaScript and no source map.',
+    )
+  return {
+    text,
+    mimeType: 'text/x-php',
+    limitBytes: REPOSITORY_SOURCE_LIMIT_BYTES,
+    sealedHash: hash,
+    keptHash: sha256(text),
+  }
+}
+
+/** Gives what is served for a kind of a stop's source, from the module the run sealed or from the file PHP ran. Called by {@link readSnapshotSource}. @throws `EVIDENCE_UNAVAILABLE` when the run holds no source for the stop. @example servedSourceOf(record, snapshot, 'map').mimeType // => 'application/json' */
+function servedSourceOf(
+  record: StudyRecord,
+  snapshot: RuntimeSnapshot,
+  kind: SnapshotSourceKind,
+) {
+  if (isPhpObservedSource(snapshot.source))
+    return phpSourceOfKind(snapshot.source, kind)
+  const source = record.runtime?.source(snapshot.itemId, snapshot.id)
+  if (!source)
+    throw new StudyError(
+      'EVIDENCE_UNAVAILABLE',
+      'The sealed source is unavailable.',
+    )
+  return sourceOfKind(source, snapshot, kind)
+}
+
+/**
  * Answers one kind of the source a stop was sealed with; called by {@link readRunPart} for `snapshots/<id>/source/<kind>`.
  * @param read - The read.
  * @param snapshotPath - The snapshot, as the address writes it.
@@ -549,14 +594,8 @@ function readSnapshotSource(
     record,
     service.uri(record.id, snapshotPath),
   )
-  const source = record.runtime?.source(snapshot.itemId, snapshot.id)
-  if (!source)
-    throw new StudyError(
-      'EVIDENCE_UNAVAILABLE',
-      'The sealed source is unavailable.',
-    )
-  const { text, mimeType, limitBytes, sealedHash, keptHash } = sourceOfKind(
-    source,
+  const { text, mimeType, limitBytes, sealedHash, keptHash } = servedSourceOf(
+    record,
     snapshot,
     kind,
   )

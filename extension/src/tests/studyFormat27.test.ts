@@ -71,7 +71,7 @@ function pageNotDrawnStudy(version = 27, marked = true): ConfiguredStudy {
   }
 }
 
-// Value: protects=Cycle 0170 Task 11, a study with a server stop whose page had not drawn yet is stored as .study.v27.json beside its sidecar and listed as v27, this Codebook reads formats up to 32 and 33 is a newer one's; fails_when=the row is missing or another format number, the study keeps an older suffix, or 27 reads as newer; no_claim=the run that produces such a study (stopImageUnavailable.test.ts)
+// Value: protects=Cycle 0170 Task 11, a study with a server stop whose page had not drawn yet is stored as .study.v27.json beside its sidecar and listed as v27, this Codebook reads formats up to 33 and 33 is a newer one's; fails_when=the row is missing or another format number, the study keeps an older suffix, or 27 reads as newer; no_claim=the run that produces such a study (stopImageUnavailable.test.ts)
 test('a format 27 study is stored as .study.v27.json beside its sidecar, listed as v27, and 33 is saved by a newer Codebook', async (context) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-format-27-'))
@@ -95,10 +95,10 @@ test('a format 27 study is stored as .study.v27.json beside its sidecar, listed 
     archiveSuffix: '.study.v27.json',
     metadataSuffix: '.study.meta.v27.json',
   })
-  assert.equal(READABLE_STUDY_VERSION, 32)
+  assert.equal(READABLE_STUDY_VERSION, 33)
   assert.throws(
-    () => assertReadableStudyFormat({ version: 33 }),
-    /saved in format 33 by a newer Codebook; this Codebook reads formats up to 32/,
+    () => assertReadableStudyFormat({ version: 34 }),
+    /saved in format 34 by a newer Codebook; this Codebook reads formats up to 33/,
   )
 })
 

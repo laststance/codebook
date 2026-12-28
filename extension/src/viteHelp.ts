@@ -576,11 +576,11 @@ export function viteHelp() {
       callOrder: [
         'codebook_status: confirm profiles[].prerequisites.adapters["vite-dev"].ready is true (or it reads startableWith devServer.command); copy instanceId.',
         'codebook_sources, then codebook_source: read the file the stop is in; copy its path, full SHA-256 and the line and column from numberedText.',
-        'codebook_publish_book: publish an article whose node cites that file (one short sentence of text is enough); copy bookId, revision and nodeId.',
+        'codebook_publish_book: publish an article whose node cites that file; copy bookId, revision and nodeId.',
         'codebook_start: profile repository-browser, the configuration above with the copied values and a stable key; the answer is a receipt with a run id.',
-        'Poll the run resource it names until the run reads ready, paused (read inspectionUri and sourceUri, then codebook_continue) or an error: preparation starts Vite, seals the stops and opens the app.',
+        'Poll the run resource it names until the run reads ready, paused or an error: preparation starts Vite, seals the stops and opens the app.',
         'codebook_action repository-click: copy the run id and revision from the run resource (its nextActions), send it once with a stable action key.',
-        `At each pause read inspectionUri and sourceUri and ${EXPLAIN_A_STOP}. Then codebook_continue with the continueArguments of the current run resource. A stop declared with hold set to record (API 1.43) is never paused, so do not wait for it and do not call codebook_continue for it; after the operation's result read recordedStops and the recorded observations, then explain them.`,
+        `At each pause read inspectionUri and sourceUri and ${EXPLAIN_A_STOP}. Then codebook_continue with the continueArguments of the current run resource. A stop with hold set to record (API 1.43) never pauses: do not wait for it and do not call codebook_continue for it; after the operation's result read recordedStops and the recorded observations, then explain them.`,
       ],
     },
     viteSupport: {

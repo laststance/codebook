@@ -78,6 +78,18 @@ const AUTHORIZATION_DIGEST = new RegExp(
   'i',
 )
 
+/** The body of a form as a page sends it: two pairs or more, joined by `&`, without a blank or a quote. An address has a `?` or a `#` before its first pair and is read by {@link maskSecretUrlParts}. */
+const FORM_BODY = /^[^\s&=?#'"`]+=[^\s&'"`]*(?:&[^\s&='"`]*(?:=[^\s&'"`]*)?)+$/
+
+/** Names that stand beside the one-time `code` when a page or a server sends it as a form (RFC 6749, RFC 7636). Alone, `code` is an ordinary field: of a currency, a coupon, a country. */
+const OAUTH_FORM_NAMES = new Set([
+  'client_id',
+  'code_verifier',
+  'grant_type',
+  'redirect_uri',
+  'state',
+])
+
 /** A URL's or path's query: the text after a `?`, up to a blank, a fragment, a closing quote or the next `?` (`/login?next=/cb?code=abc` holds two queries). */
 const URL_QUERY = /\?([^\s#'"`?]*)/g
 
@@ -172,7 +184,7 @@ function isCredentialHeaderName(
 
 /**
  * Tells whether a query parameter hides its value: a secret name, or `code`, the one-time value of an OAuth callback.
- * Called by {@link maskQueryPairs}.
+ * Called by {@link maskQueryPairs} for an address, and by {@link maskFormBody} for a form that has OAuth's other members.
  * @param name - A decoded parameter name.
  * @returns `true` when the value must be masked.
  * @example
@@ -406,29 +418,45 @@ export function findLabelledAuthorizations(
 
 /**
  * Masks the values of the secret parameters in the pairs of a query or a fragment, split at `&` and at `;`.
- * Called by {@link maskSecretUrlQueries} and {@link maskSecretUrlFragments}.
- * @param pairs - The text after a `?` or a `#`.
+ * Called by {@link maskSecretUrlQueries}, {@link maskSecretUrlFragments} and, for the body of a form, {@link maskFormBody}.
+ * @param pairs - The text after a `?` or a `#`, or the body of a form.
  * @param mask - What replaces a secret value.
- * @returns The pairs with each secret value (a secret name, or `code`) replaced by the mask; separators and other pairs unchanged.
+ * @param isSecret - Says which decoded names hide their value; those of an address unless the caller has a rule of its own.
+ * @returns The pairs with each secret value replaced by the mask; separators and other pairs unchanged.
  * @example maskQueryPairs('a=1;token=abc&page=2', '[masked]') // => 'a=1;token=[masked]&page=2'
  */
 function maskQueryPairs(
   pairs: string,
   { mask, namesSecret }: ShapeRules,
+  isSecret = (name: string): boolean =>
+    isSecretQueryParameter(name, namesSecret),
 ): string {
   // The capture group keeps each separator at an odd position.
   return pairs
     .split(/([&;])/)
     .map((part, position) =>
-      position % 2 === 1
-        ? part
-        : maskSecretFormPairs(
-            part,
-            (name) => isSecretQueryParameter(name, namesSecret),
-            mask,
-          ),
+      position % 2 === 1 ? part : maskSecretFormPairs(part, isSecret, mask),
     )
     .join('')
+}
+
+/**
+ * Masks the secret members of a form's body. Its `code` is OAuth's one-time value only beside another member of that exchange ({@link OAUTH_FORM_NAMES}).
+ * Called by {@link maskBareShape}.
+ * @example
+ * maskFormBody('title=tea&code=JPY', rules) // => 'title=tea&code=JPY'
+ * maskFormBody('grant_type=authorization_code&code=abc', rules) // => 'grant_type=authorization_code&code=[masked]'
+ */
+function maskFormBody(body: string, rules: ShapeRules): string {
+  const isOfOAuth = body
+    .split('&')
+    .some((pair) => OAUTH_FORM_NAMES.has(pair.split('=', 1)[0]!.toLowerCase()))
+  return maskQueryPairs(
+    body,
+    rules,
+    // Without one the names alone decide.
+    isOfOAuth ? undefined : rules.namesSecret,
+  )
 }
 
 /**
@@ -544,15 +572,16 @@ function lineEndFrom(text: string, index: number): number {
 }
 
 /**
- * Masks a text that is, as a whole, a Cookie header or an Authorization value, or that holds a URL with secret query or fragment values.
+ * Masks a text that is, as a whole, a Cookie header, an Authorization value or the body of a form, or that holds a URL with secret query or fragment values.
  * Why: one decision for a quoted element of a preview ({@link shapedReplacement}) and for a string a fact or a saved study keeps without quotes ({@link maskFactString}); the predicates stay in this module. A `Bearer` credential is left to {@link redactSecretText}, which masks its token and keeps the word.
  * @param text - A whole string, without quotes.
  * @param mask - What replaces a whole credential; the capture's {@link REDACTION_MASK} unless a caller keeps another marker.
  * @param namesSecret - Says which names hide a value: those of every language, unless the text is of a PHP program ({@link isSecretPhpName}).
- * @returns `mask` for a Cookie-shaped or Authorization-shaped string; one pair that is masked already ({@link MASKED_PAIR}) as it is; the text with each secret query and fragment value masked for a URL; the same text when it holds none.
+ * @returns `mask` for a Cookie-shaped or Authorization-shaped string; one pair that is masked already ({@link MASKED_PAIR}) as it is; the text with each secret value masked for the body of a form and for the query and the fragment of a URL; the same text when it holds none.
  * @example
  * maskBareShape('sid=abc; theme=dark') // => '[masked]'
  * maskBareShape('/cb?code=abc&page=2') // => '/cb?code=[masked]&page=2'
+ * maskBareShape('title=tea&password=abc') // => 'title=tea&password=[masked]'
  * maskBareShape('theme=dark') // => 'theme=dark'
  */
 export function maskBareShape(
@@ -566,7 +595,11 @@ export function maskBareShape(
     (isAuthorizationShape(text) && !BEARER_CREDENTIAL.test(text.trim()))
   )
     return mask
-  return maskSecretUrlParts(text, mask, namesSecret)
+  // A body that begins with a secret name went whole above: a cookie can hold pairs, too, and nothing tells the two apart.
+  const pairs = FORM_BODY.test(text)
+    ? maskFormBody(text, { mask, namesSecret })
+    : text
+  return maskSecretUrlParts(pairs, mask, namesSecret)
 }
 
 /**

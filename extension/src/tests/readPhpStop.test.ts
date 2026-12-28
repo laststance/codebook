@@ -71,6 +71,7 @@ function readStop(input: {
         Promise.resolve(
           inspections.find(([declared]) => declared === path)![1],
         ),
+      keptSecrets: () => Promise.resolve([]),
     },
     runningTest: {
       testClass: 'CartTest',

@@ -1,3 +1,5 @@
+import { scrollMiddleIntoView } from './scrollMiddleIntoView'
+
 /** What a pointer at the middle of an element meets: the element or something inside it, its label (a press there operates the control), anything else, or `outside` for a middle outside the viewport, which the page cannot answer. */
 type PointerTarget = {
   x: number
@@ -6,7 +8,7 @@ type PointerTarget = {
 }
 
 /**
- * Gives the text of a page function that takes {@link pointerAtMiddleOf} as its second argument, for `Runtime.callFunctionOn` on an element: the call passes only its first, serializable argument.
+ * Gives the text of a page function that takes {@link pointerAtMiddleOf} as its second argument and, where it needs it, {@link scrollMiddleIntoView} as its third, for `Runtime.callFunctionOn` on an element: the call passes only its first, serializable argument.
  * Called for {@link describeOperationControl} and {@link inspectInput}, by the operation engine, the text writer and the Chrome extension click executor.
  * @param pageFunction - The function, which reads the element as `this`.
  * @returns The declaration to send.
@@ -17,9 +19,10 @@ export function withPointerAtMiddle(
     this: Element,
     input: never,
     pointerAt: typeof pointerAtMiddleOf,
+    scrollIntoViewport: typeof scrollMiddleIntoView,
   ) => unknown,
 ): string {
-  return `function(input){return (${pageFunction.toString()}).call(this,input,${pointerAtMiddleOf.toString()})}`
+  return `function(input){return (${pageFunction.toString()}).call(this,input,${pointerAtMiddleOf.toString()},${scrollMiddleIntoView.toString()})}`
 }
 
 /**

@@ -3,6 +3,7 @@ import { basename } from 'node:path'
 import type * as vscode from 'vscode'
 
 import {
+  LARAVEL_ADAPTER,
   MILLISECONDS_PER_SECOND,
   REMOVE_SAVED_SESSION_COMMAND,
   REVIEW_SAVED_SESSION_OPERATIONS_COMMAND,
@@ -126,11 +127,16 @@ const CLOSE_SETUP_BUTTON = 'Close setup'
 const REVIEW_OPERATIONS_AGAIN_LABEL = 'Review operations again'
 const ANOTHER_PATH_LABEL = 'Another path…'
 /** The development servers a saved session can start; react-scripts is not among them in this version, so setup never offers or starts it. */
-const SAVED_SESSION_ADAPTER_NAMES = ['next-dev-webpack', 'vite-dev'] as const
+const SAVED_SESSION_ADAPTER_NAMES = [
+  'next-dev-webpack',
+  'vite-dev',
+  LARAVEL_ADAPTER,
+] as const
 type SavedSessionAdapterName = (typeof SAVED_SESSION_ADAPTER_NAMES)[number]
 const ADAPTER_LABELS: Record<SavedSessionAdapterName, string> = {
   'next-dev-webpack': 'Next.js (webpack dev server)',
   'vite-dev': 'Vite dev server',
+  [LARAVEL_ADAPTER]: 'Laravel',
 }
 
 /**
@@ -341,13 +347,13 @@ export function installSavedSessions(
     >['adapters'],
   ): Promise<SavedSessionAdapterName | undefined> => {
     const names = SAVED_SESSION_ADAPTER_NAMES.filter((name) => name in adapters)
-    const ready = names.filter((name) => adapters[name].ready)
+    const ready = names.filter((name) => adapters[name]?.ready)
     if (ready.length === 0) {
       // Only a Create React App app is ready: say plainly that a saved session does not cover it, and start nothing.
       if (adapters['react-scripts-dev'].ready) {
         void showNotice(
           'error',
-          'Saved session setup cannot start: a saved sign-in session is not available for a Create React App (react-scripts) app in this version. It covers Next.js and Vite apps.',
+          'Saved session setup cannot start: a saved sign-in session is not available for a Create React App (react-scripts) app in this version. It covers Next.js, Vite and Laravel apps.',
         )
         return undefined
       }
@@ -355,11 +361,13 @@ export function installSavedSessions(
       if (adapters['expo-web-dev'].ready) {
         void showNotice(
           'error',
-          'Saved session setup cannot start: a saved sign-in session is not available for an Expo web app in this version. It covers Next.js and Vite apps.',
+          'Saved session setup cannot start: a saved sign-in session is not available for an Expo web app in this version. It covers Next.js, Vite and Laravel apps.',
         )
         return undefined
       }
-      const missing = new Set(names.flatMap((name) => adapters[name].missing))
+      const missing = new Set(
+        names.flatMap((name) => adapters[name]?.missing ?? []),
+      )
       void showNotice(
         'error',
         `Saved session setup cannot start: no development server is ready. ${[...missing].join(' ')}`,

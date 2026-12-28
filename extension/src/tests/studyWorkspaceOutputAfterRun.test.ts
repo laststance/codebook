@@ -271,7 +271,7 @@ for (const kind of ['browser replay', 'test replay'] as const)
         kind === 'browser replay'
           ? [
               'codebook · Recorded application',
-              'Captured-source.mts',
+              'Captured-source',
               `browser:${harness.studyId}`,
             ]
           : [

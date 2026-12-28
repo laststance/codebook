@@ -28,7 +28,7 @@ export type PhpAdmission = 'admitted' | 'stranger' | 'second' | 'other-group'
  * The PHP processes of one run: which connections are its own, and which part of the run each process is.
  *
  * Why it exists: any program of the machine can connect to Codebook's port, and a process id is only a claim of whoever connects. A run's own process names the run's token and stands in the run's process group. It has one connection at a time and can have several one after the other: PHP connects for a preload script and then for the program, and `php -S` for each request. A forked process has the class, the method and the data set of the test it was forked from, so its part is told by how it connected and by nothing it says.
- * Used by {@link PhpDebugServer}.
+ * Used by {@link PhpDebugServer}, and by {@link PhpRequestDebugServer} for whose a connection is.
  *
  * @example
  * const processes = new PhpProcesses(target.connectionToken)
@@ -39,6 +39,8 @@ export class PhpProcesses {
   /** Every process with an open connection, also one under check. */
   private readonly connected = new Set<number>()
   private readonly threadIds = new Map<number, number>()
+  /** What the system said of a process, for {@link PhpProcesses.isOfRun}. */
+  private readonly groupAnswers = new Map<number, boolean>()
   private runner?: number
   private hasRunnerEnded = false
 
@@ -63,17 +65,46 @@ export class PhpProcesses {
    * @returns Whether it is followed, or why not. One that is not is closed without a command.
    */
   async admit(init: DbgpInit, startedProcess: number): Promise<PhpAdmission> {
-    const { processId, token = '' } = init
-    if (!isSameSecret(token, this.token)) return 'stranger'
+    const { processId } = init
+    if (!this.namesToken(init)) return 'stranger'
     if (this.connected.has(processId)) return 'second'
     // Known from here on, so a second connection cannot pass while the first is checked.
     this.connected.add(processId)
-    if (processId === startedProcess) return 'admitted'
-    // Where the system gives no answer the token stands alone: only processes of this run have it.
-    if ((await this.isInGroup(processId, startedProcess)) !== false)
-      return 'admitted'
+    if (await this.standsInGroup(processId, startedProcess)) return 'admitted'
     this.connected.delete(processId)
     return 'other-group'
+  }
+
+  /**
+   * Tells whether a connection is one of this run's processes, for a server whose processes connect for each request: a process is looked up once, and a new connection of it is no second one beside the last.
+   * Called by {@link PhpRequestDebugServer} for each connection.
+   * @param init - The first packet.
+   * @param startedProcess - The process Codebook started; it leads the run's process group.
+   * @returns `false` for one without the run's token, and for a process that stands in another group.
+   */
+  async isOfRun(init: DbgpInit, startedProcess: number): Promise<boolean> {
+    const { processId } = init
+    if (!this.namesToken(init)) return false
+    const known = this.groupAnswers.get(processId)
+    if (known !== undefined) return known
+    const answer = await this.standsInGroup(processId, startedProcess)
+    this.groupAnswers.set(processId, answer)
+    return answer
+  }
+
+  private namesToken({ token = '' }: DbgpInit): boolean {
+    return isSameSecret(token, this.token)
+  }
+
+  /** Whether a process that has the run's token stands in the run's group. Where the system gives no answer the token stands alone: only processes of this run have it. */
+  private async standsInGroup(
+    processId: number,
+    startedProcess: number,
+  ): Promise<boolean> {
+    return (
+      processId === startedProcess ||
+      (await this.isInGroup(processId, startedProcess)) !== false
+    )
   }
 
   /** A process told that its last statement ran. Called before it is let go, since it can connect again from then on. */

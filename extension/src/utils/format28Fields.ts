@@ -7,6 +7,7 @@ import type {
 import {
   CAPTURE_HASH_WITHHELD_TEXT,
   DEV_SERVER_STUDY_VERSION,
+  LARAVEL_STUDY_VERSION,
   REDACTED_CITATION_STUDY_VERSION,
   REDACTION_MASK,
   REPOSITORY_INSPECTION_LIMIT,
@@ -51,10 +52,10 @@ export function canonicalInspectionKey(
 }
 
 /**
- * Says whether a study format may hold the learner-secret redaction fields: format 28, and formats 29 (`devServer`), 30 (a stop in the Vite dev server's process), 31 (an unmet declaration) and 32 (a text typed key by key), which keep every field of the format the study takes without their rank.
+ * Says whether a study format may hold the learner-secret redaction fields: format 28, and formats 29 (`devServer`), 30 (a stop in the Vite dev server's process), 31 (an unmet declaration), 32 (a text typed key by key) and 33 (a page of a Laravel application), which keep every field of the format the study takes without their rank.
  * Called wherever a reader or the writer asks whether indexed citations, withheld methods and hash-withheld captures are allowed.
  * @param studyVersion - The study's saved format.
- * @returns `true` for 28 to 32.
+ * @returns `true` for 28 to 33.
  * @example mayHoldFormat28Fields(29) // => true
  */
 export function mayHoldFormat28Fields(studyVersion: number): boolean {
@@ -63,7 +64,8 @@ export function mayHoldFormat28Fields(studyVersion: number): boolean {
     studyVersion === DEV_SERVER_STUDY_VERSION ||
     studyVersion === VITE_SERVER_STUDY_VERSION ||
     studyVersion === UNMET_DECLARATION_STUDY_VERSION ||
-    studyVersion === TYPED_TEXT_STUDY_VERSION
+    studyVersion === TYPED_TEXT_STUDY_VERSION ||
+    studyVersion === LARAVEL_STUDY_VERSION
   )
 }
 

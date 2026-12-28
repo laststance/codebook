@@ -90,7 +90,7 @@ test("a sync's late Devin mark whose fresh read answers while a setup of this wi
     assert.equal(statusWhileSetupRuns, 403)
     assert.equal(
       setupOutcome,
-      'Codebook could not use the Node.js named by codebook.nodeExecutable, so it did not set up Devin Desktop. Check that setting, then run Codebook: Set Up AI Chat again.',
+      'Codebook found no Node.js 24 or later for its connection to Devin Desktop. Install it from nodejs.org and restart Devin Desktop, or enter its path in the setting codebook.nodeExecutable. Then run Codebook: Set Up AI Chat again.',
     )
     assert.equal(isServedAgain, true)
     assert.equal(isNoticeShown, true)
@@ -296,7 +296,7 @@ test("a late Devin mark whose fresh read gets no answer for its whole budget whi
     )
     assert.equal(
       setupOutcome,
-      'Codebook could not use the Node.js named by codebook.nodeExecutable, so it did not set up Devin Desktop. Check that setting, then run Codebook: Set Up AI Chat again.',
+      'Codebook found no Node.js 24 or later for its connection to Devin Desktop. Install it from nodejs.org and restart Devin Desktop, or enter its path in the setting codebook.nodeExecutable. Then run Codebook: Set Up AI Chat again.',
     )
     assert.equal(isServedAgain, true)
     assert.equal(isNoticeShown, true)

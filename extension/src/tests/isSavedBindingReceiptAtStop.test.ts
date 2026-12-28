@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { configuredObservationSchema } from '../configuredStudySchemas'
+import { moduleObservedSourceSchema } from '../configuredStudySchemas'
 import { createBindingLineRule } from '../utils/createBindingLineRule'
 import { isSavedBindingReceiptAtStop } from '../utils/isSavedBindingReceiptAtStop'
 
@@ -66,7 +66,7 @@ test('every line the run’s rule accepts for a stop requested after its declare
 // Cycle 0045 (ST-18): the common blank-line case (natively 38, 39, 39) had no test; green on 6a7a0b8, its control is a strict comparison of the requested and the bound line.
 test('a saved stop declared on a blank line and requested and bound on the next line is read back as that stop', () => {
   // Arrange: the receipt as the study's schema reads it.
-  const binding = configuredObservationSchema.shape.source.shape.binding.parse({
+  const binding = moduleObservedSourceSchema.shape.binding.parse({
     declaredLine: 38,
     requestedLine: 39,
     boundLine: 39,

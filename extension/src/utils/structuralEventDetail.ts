@@ -10,6 +10,7 @@ const STRUCTURAL_EVENT_TYPES: ReadonlySet<string> = new Set([
   'agent.explanation-saved',
   'continue.accepted',
   'cdp.resumed',
+  'php.resumed',
   'session.terminated',
   'run.failed',
   'cleanup.started',
@@ -81,6 +82,7 @@ const NON_CAPTURE_SCHEMAS: Readonly<
   'input.dispatched': { operationIndex: 'number' },
   'agent.explanation-saved': { id: 'string', snapshotId: 'string' },
   'cdp.resumed': { participant: 'string', generation: 'number' },
+  'php.resumed': { participant: 'string', generation: 'number' },
   'session.terminated': { sessionId: 'string' },
   'continue.accepted': {},
   'run.failed': {},
@@ -88,12 +90,12 @@ const NON_CAPTURE_SCHEMAS: Readonly<
 }
 
 /**
- * Extracts only the unmasked structural correlation fields for the 13 event types consumed by archive and recording-context builders.
+ * Extracts only the unmasked structural correlation fields for the 14 event types consumed by archive and recording-context builders.
  * Why it exists: the on-disk journal (`events.jsonl`) masks learner secrets via {@link maskJournalDetail}, which can rewrite `snapshotId`, `sessionId`, `participant` or `operationIndex` when a learner secret collides with them; keeping an in-memory-only structural stream lets internal builders correlate stops, pauses, operations and captures while `events.jsonl` stays masked. Called by {@link Evidence.receiptOf}.
  * @param type - The journal event type.
  * @param detail - The raw unmasked event detail passed to {@link Evidence.record}.
  * @returns
- * - The minimal structural detail object when `type` is one of the 13 consumer event types
+ * - The minimal structural detail object when `type` is one of the 14 consumer event types
  * - `undefined` for every other event type
  * @example
  * structuralEventDetail('cdp.resumed', { participant: 'browser', generation: 2, pausedForMs: 50 }) // => { participant: 'browser', generation: 2 }

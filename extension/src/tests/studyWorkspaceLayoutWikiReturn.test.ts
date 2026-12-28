@@ -1112,7 +1112,7 @@ for (const host of ['VS Code', 'Cursor'] as const)
         {
           confirmedAfterVisit: true,
           groups: [
-            ['article-source.ts', 'Captured-source.mts'],
+            ['article-source.ts', 'Captured-source'],
             ['codebook.repositoryWiki', 'codebook.scopedBrowser'],
             ...(chat ? [['chat']] : []),
           ],
@@ -1546,7 +1546,7 @@ test('in VS Code, a Wiki recording visit in the learner’s uneven columns stays
           groups: [{ size: 524 }, { size: 240 }],
         },
         tabsAfterReturn: [
-          ['article-source.ts', 'Captured-source.mts'],
+          ['article-source.ts', 'Captured-source'],
           ['codebook.repositoryWiki', 'codebook.scopedBrowser'],
         ],
       },
@@ -1764,7 +1764,7 @@ test('in VS Code, View recording pressed again in the Wiki after the article Ret
     // The replay's stop gave the captured source the keyboard before the learner pressed Return to Wiki in the Learning summary.
     harness.focusExistingSource(
       harness.editor.window.visibleTextEditors.find((editor) =>
-        editor.document.uri.path.endsWith('/Captured-source.mts'),
+        editor.document.uri.path.endsWith('/Captured-source'),
       )!,
     )
     await harness.reader.action('return-wiki')
@@ -1811,7 +1811,7 @@ test('in VS Code, View recording pressed again in the Wiki after the article Ret
       },
       {
         tabsBeforeSecondVisit: [
-          ['article-source.ts', 'Captured-source.mts', 'login-form.tsx'],
+          ['article-source.ts', 'Captured-source', 'login-form.tsx'],
           ['codebook.repositoryWiki', 'codebook.scopedBrowser'],
         ],
         secondVisit: {
@@ -1824,7 +1824,7 @@ test('in VS Code, View recording pressed again in the Wiki after the article Ret
           reason: undefined,
           tabs: [
             ['codebook.scopedBrowser'],
-            ['article-source.ts', 'Captured-source.mts', 'login-form.tsx'],
+            ['article-source.ts', 'Captured-source', 'login-form.tsx'],
             ['codebook.repositoryWiki'],
           ],
         },
@@ -1865,7 +1865,7 @@ test('in Cursor, View recording pressed again in the Wiki after the article Retu
     // The replay's stop gave the captured source the keyboard before the learner pressed Return to Wiki in the Learning summary.
     harness.focusExistingSource(
       harness.editor.window.visibleTextEditors.find((editor) =>
-        editor.document.uri.path.endsWith('/Captured-source.mts'),
+        editor.document.uri.path.endsWith('/Captured-source'),
       )!,
     )
     await harness.reader.action('return-wiki')
@@ -1909,7 +1909,7 @@ test('in Cursor, View recording pressed again in the Wiki after the article Retu
         reason: undefined,
         frontTabs: [
           'codebook.scopedBrowser',
-          'Captured-source.mts',
+          'Captured-source',
           'codebook.repositoryWiki',
           'chat',
         ],
@@ -1920,7 +1920,7 @@ test('in Cursor, View recording pressed again in the Wiki after the article Retu
   }
 })
 
-// Value: protects=the fidelity of the workspace harness's article Return, on which every test of the tabs that Return leaves rests: in Cursor 3.23.12's model the Return to Wiki pressed in the Learning summary after a Repository Wiki recording visit leaves the learner's groups as C60's c60-cu-567 read them natively (2-before-enter.json and 5-after-return.json): the Wiki's cited copy of login-form.tsx in front of the first group again with Captured-source.mts right behind it, and the parked Application right behind the Repository Wiki, which is in front of the active group; the Return runs the real Repository Wiki reader's open as extension.ts does, both editors place a tab they open or move into a group right after the tab it shows (workbench.editor.openPositioning, right), and the Wiki's hidden document loads again when its panel comes back to the front; fails_when=the fake editor appends Captured-source.mts and the Application at the ends of their groups or moves the Wiki's tab to the end at its reveal, the Wiki's document never loads again so the Return is refused with "Timed out waiting for the current Repository Wiki article to render", or the Return only restores the layout so Captured-source.mts stays in front of the first group, the Application in front of the Wiki and the first group active (what the row 710 tests set by hand); why_new=Cycle 0046 row 703; seam=articleRecordingLayoutHarness with openRepositoryWiki (the real RepositoryReader, and the Return through its open), useHostAppName, useNativeLayout with 328/329 px rows, addSeparateEditorPart, replaceGroupObjectsOnTabChanges, keepTextEditorReportAfterNewGroup, leavePaneFocusUnreportedBesideChat, closeTabByHand, focusMutableDraft, addOpaqueTab, openRepositoryEvidence with the recording, the Learning summary's return-wiki action, the groups' tabs and editorLayout
+// Value: protects=the fidelity of the workspace harness's article Return, on which every test of the tabs that Return leaves rests: in Cursor 3.23.12's model the Return to Wiki pressed in the Learning summary after a Repository Wiki recording visit leaves the learner's groups as C60's c60-cu-567 read them natively (2-before-enter.json and 5-after-return.json): the Wiki's cited copy of login-form.tsx in front of the first group again with Captured-source right behind it, and the parked Application right behind the Repository Wiki, which is in front of the active group; the Return runs the real Repository Wiki reader's open as extension.ts does, both editors place a tab they open or move into a group right after the tab it shows (workbench.editor.openPositioning, right), and the Wiki's hidden document loads again when its panel comes back to the front; fails_when=the fake editor appends Captured-source and the Application at the ends of their groups or moves the Wiki's tab to the end at its reveal, the Wiki's document never loads again so the Return is refused with "Timed out waiting for the current Repository Wiki article to render", or the Return only restores the layout so Captured-source stays in front of the first group, the Application in front of the Wiki and the first group active (what the row 710 tests set by hand); why_new=Cycle 0046 row 703; seam=articleRecordingLayoutHarness with openRepositoryWiki (the real RepositoryReader, and the Return through its open), useHostAppName, useNativeLayout with 328/329 px rows, addSeparateEditorPart, replaceGroupObjectsOnTabChanges, keepTextEditorReportAfterNewGroup, leavePaneFocusUnreportedBesideChat, closeTabByHand, focusMutableDraft, addOpaqueTab, openRepositoryEvidence with the recording, the Learning summary's return-wiki action, the groups' tabs and editorLayout
 test('in Cursor, the article Return of a Wiki recording visit leaves the Wiki’s cited copy in front of the learner’s first group with the captured source right behind it, and the parked Application right behind the Wiki in front of the active group, as Cursor did natively', async () => {
   // Arrange: c60-cu-567's window before View recording: the learner's two stacked rows beside Cursor's chat part, login-form.tsx's cited copy in front of the first row and the Repository Wiki in front of the second, which is the active group.
   const harness = await articleRecordingLayoutHarness()
@@ -2040,7 +2040,7 @@ test('in Cursor, the article Return of a Wiki recording visit leaves the Wiki’
             tabs: [
               'login-form.tsx',
               'login-form.tsx (codebook-repository-source)',
-              'Captured-source.mts (codebook-source)',
+              'Captured-source (codebook-source)',
               'package.json',
               'actions.ts',
               'auth.ts',
@@ -2073,7 +2073,7 @@ test('in Cursor, the article Return of a Wiki recording visit leaves the Wiki’
   }
 })
 
-// Value: protects=the fidelity of the workspace harness's VS Code model of a Repository Wiki recording visit and its article Return, on which the VS Code tests of the tabs that Return leaves rest (rows 567, 681 and 710): VS Code 1.140.0 read in C60's c60-vs-567 (2-before-enter.json, 3-recording-open.json, 5-after-return.json, ext-observer.json): the visit of a recording with recorded values ends with the learner's first group active, Captured-source.mts in front of it and reported as the active text editor, because the historical debugger's model selection (workbench.action.debug.focusProcess, after the visit's focus return to the Wiki's group) opens the stop's source preserving the focus and so activates its group; the article Return then parks the Application right behind the Repository Wiki in the article's second group, and the Wiki's cited copy stands in front of the learner's first group again with Captured-source.mts right behind it; fails_when=the fake editor answers no focusProcess, so the visit ends with the Wiki's group active and the Return parks the Application in the learner's first group behind Captured-source.mts, which VS Code never did; why_new=Cycle 0046 row 721; seam=articleRecordingLayoutHarness with a recording with recorded values and openRepositoryWiki (the real RepositoryReader, and the Return through its open), useNativeLayout with 343/344 px rows, modelVsCodeStackedRowSizing, keepTextEditorReportAfterNewGroup, closeTabByHand, focusMutableDraft, focusExistingSource and focusWebviewTabKeepingTextEditorReport (the cited copy reported while the Wiki has the keyboard), openRepositoryEvidence with the recording, the Learning summary's return-wiki action, the command log, the groups' tabs, the active text editor and editorLayout
+// Value: protects=the fidelity of the workspace harness's VS Code model of a Repository Wiki recording visit and its article Return, on which the VS Code tests of the tabs that Return leaves rest (rows 567, 681 and 710): VS Code 1.140.0 read in C60's c60-vs-567 (2-before-enter.json, 3-recording-open.json, 5-after-return.json, ext-observer.json): the visit of a recording with recorded values ends with the learner's first group active, Captured-source in front of it and reported as the active text editor, because the historical debugger's model selection (workbench.action.debug.focusProcess, after the visit's focus return to the Wiki's group) opens the stop's source preserving the focus and so activates its group; the article Return then parks the Application right behind the Repository Wiki in the article's second group, and the Wiki's cited copy stands in front of the learner's first group again with Captured-source right behind it; fails_when=the fake editor answers no focusProcess, so the visit ends with the Wiki's group active and the Return parks the Application in the learner's first group behind Captured-source, which VS Code never did; why_new=Cycle 0046 row 721; seam=articleRecordingLayoutHarness with a recording with recorded values and openRepositoryWiki (the real RepositoryReader, and the Return through its open), useNativeLayout with 343/344 px rows, modelVsCodeStackedRowSizing, keepTextEditorReportAfterNewGroup, closeTabByHand, focusMutableDraft, focusExistingSource and focusWebviewTabKeepingTextEditorReport (the cited copy reported while the Wiki has the keyboard), openRepositoryEvidence with the recording, the Learning summary's return-wiki action, the command log, the groups' tabs, the active text editor and editorLayout
 test('in VS Code, a Wiki recording visit with recorded values ends with the learner’s first group active, and the article Return parks the Application right behind the Wiki in the article’s group, as VS Code did natively', async () => {
   // Arrange: c60-vs-567's window before View recording: the learner's two stacked rows, login-form.tsx's cited copy in front of the first row and the Repository Wiki in front of the second, which is the active group with the keyboard while VS Code still reports the cited copy as the active text editor.
   const harness = await articleRecordingLayoutHarness(true, true)
@@ -2210,13 +2210,13 @@ test('in VS Code, a Wiki recording visit with recorded values ends with the lear
             {
               column: 2,
               active: true,
-              front: 'Captured-source.mts (codebook-source)',
+              front: 'Captured-source (codebook-source)',
               tabs: [
                 'actions.ts',
                 'app-page.runtime.dev.js',
                 'login-form.tsx',
                 'login-form.tsx (codebook-repository-source)',
-                'Captured-source.mts (codebook-source)',
+                'Captured-source (codebook-source)',
                 'README.md',
                 'auth.ts',
               ],
@@ -2228,7 +2228,7 @@ test('in VS Code, a Wiki recording visit with recorded values ends with the lear
               tabs: ['auth.ts', 'codebook.repositoryWiki'],
             },
           ],
-          activeTextEditor: 'Captured-source.mts (codebook-source)',
+          activeTextEditor: 'Captured-source (codebook-source)',
           layout: {
             orientation: 1,
             groups: [
@@ -2253,7 +2253,7 @@ test('in VS Code, a Wiki recording visit with recorded values ends with the lear
               'app-page.runtime.dev.js',
               'login-form.tsx',
               'login-form.tsx (codebook-repository-source)',
-              'Captured-source.mts (codebook-source)',
+              'Captured-source (codebook-source)',
               'README.md',
               'auth.ts',
             ],

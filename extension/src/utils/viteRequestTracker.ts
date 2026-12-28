@@ -3,7 +3,7 @@ import { subscribe } from 'node:diagnostics_channel'
 import { IncomingMessage, type Server, type ServerResponse } from 'node:http'
 
 import {
-  VITE_REQUEST_STAMP_HEADER,
+  PAGE_REQUEST_STAMP_HEADER,
   VITE_SERVER_REQUEST_READER,
 } from '../constants'
 
@@ -25,14 +25,14 @@ type TakenStamp = { stamp: string; at: number }
 function takeStamp(request: IncomingMessage): TakenStamp | undefined {
   // Node builds both objects from the raw list at their first read, which is this one.
   const { headers, headersDistinct, rawHeaders } = request
-  const stamp = headers[VITE_REQUEST_STAMP_HEADER]
+  const stamp = headers[PAGE_REQUEST_STAMP_HEADER]
   if (typeof stamp !== 'string') return undefined
-  delete headers[VITE_REQUEST_STAMP_HEADER]
-  delete headersDistinct[VITE_REQUEST_STAMP_HEADER]
+  delete headers[PAGE_REQUEST_STAMP_HEADER]
+  delete headersDistinct[PAGE_REQUEST_STAMP_HEADER]
   // Names and values take turns in the list.
   const at = rawHeaders.findIndex(
     (name, index) =>
-      index % 2 === 0 && name.toLowerCase() === VITE_REQUEST_STAMP_HEADER,
+      index % 2 === 0 && name.toLowerCase() === PAGE_REQUEST_STAMP_HEADER,
   )
   rawHeaders.fill('', at, at + 2)
   return { stamp, at }

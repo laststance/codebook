@@ -32,6 +32,7 @@ import type { BundleVerifier } from './createBundleVerifier'
 import type { HoldAwareTimeout } from './createHoldAwareTimeout'
 import type { RenderRunMessageInput } from './describeRenderRunMessage'
 import type { GeneratedPosition } from './isGeneratedPositionBefore'
+import { isPhpObservedSource } from './isPhpObservedSource'
 import type { FrameDocument } from './isSameFrameDocument'
 import type { launchDevelopmentServer } from './launchDevelopmentServer'
 import type { FrozenLibraryBuild } from './libraryBuildStop'
@@ -164,11 +165,11 @@ export function isPreparationOrigin(
 
 /** What the handling of a page pause at a server stop's breakpoint reads of that stop, whether it has paused already or still waits for its request. */
 export type ServerStopPlace = Pick<PreparedStop, 'participant' | 'source'> &
-  Partial<Pick<PreparedStop, 'library'>> & { declaredIndex: StopIndex }
+  Partial<Pick<ModuleStop, 'library'>> & { declaredIndex: StopIndex }
 
 /** A declared stop whose breakpoint the editor sets in the page's session too: a prepared stop, or one that still waits in the Vite dev server's process. The breakpoint is the same one before and after the stop paused, so it tells the stop. */
 export type PageBreakpointStop = ServerStopPlace &
-  Pick<PreparedStop, 'breakpoint'>
+  Pick<ModuleStop, 'breakpoint'>
 
 /** What a run keeps per stop (server or browser) in a workspace library, frozen before any process starts. */
 export type LibraryFreeze = {
@@ -193,31 +194,44 @@ export type LibraryStopState = LibraryFreeze & {
 /** One server stop of the preparation window: its provisional native breakpoint and the declared source it was placed from. */
 export type ProvisionalStop = {
   stop: ConfiguredStop
-  index: number
+  index: StopIndex
   breakpoint: OwnedRepositoryBreakpoint
   sourcePath: string
   sourceText: string
   packageRelative: string
   requestedLine: number
-  prepared?: PreparedStop
+  prepared?: ModuleStop
 }
 
-/** One server stop in an App Router route handler or Pages API route. */
-export type RouteHandlerStop = {
-  kind: RouteHandlerKind
+/** What every server stop has that waits for a request of the page: its declaration, the operation the request follows, the declared file, and the stop itself once it paused. */
+type WaitingRequestStop = {
   stop: ConfiguredStop
-  index: number
+  index: StopIndex
   route: string
   operationIndex: OperationNumber
   sourcePath: string
   sourceText: string
   packageRelative: string
   requestedLine: number
-  breakpoint?: OwnedRepositoryBreakpoint
   claimedRequest?: string
   prepared?: PreparedStop
+}
+
+/** One server stop in JavaScript that js-debug arms by source in its operation's turn: an App Router route handler, a Pages API route, the app's own API, or the Vite dev server's process. */
+export type RouteHandlerStop = WaitingRequestStop & {
+  kind: Exclude<RouteHandlerKind, 'php-request'>
+  breakpoint?: OwnedRepositoryBreakpoint
   resumed: Map<RouteHandlerResumeReason, number>
 }
+
+/** One stop in the PHP that serves a request of the page. PHP's debugger holds its breakpoint from the start and tells the hits that ran on, so nothing is armed at an operation and nothing is counted here. */
+export type PhpRequestStop = WaitingRequestStop & {
+  kind: 'php-request'
+  breakpoint: StopMark
+}
+
+/** A server stop that waits for a request of the page, whatever language it lies in. */
+export type HandlerStop = RouteHandlerStop | PhpRequestStop
 
 /** The preparation window of a Next run with an entry-render server stop. */
 export type PreparationWindow = {
@@ -228,17 +242,22 @@ export type PreparationWindow = {
   heldDuringRequest: boolean
 }
 
-export type PreparedStop = ConfiguredStop & {
+/** What every prepared stop has, whatever runs its code: its declaration, its place in the declared list and, at a pause in a server, the page's request that code served. */
+type DeclaredStop = ConfiguredStop & {
+  declaredIndex: StopIndex
+  apiRequest?: ApiRequestFact
+}
+
+/** A prepared stop in a module, of the page or of JavaScript on the server: the run sealed the module it lies in, and js-debug pauses it in the script the runtime parsed for that module. */
+export type ModuleStop = DeclaredStop & {
   preparationRequest?: 'readiness' | 'warm-load'
   routeHandler?: { method: string; route: string; path: string }
   apiRoute?: { method: string; route: string; path: string }
-  apiRequest?: ApiRequestFact
   library?: LibraryStopState
   /** Set for `.svelte` and `.vue` browser stops: bounds placement, declaration scans, incomplete-map fallbacks, break locations, and pause acceptance to the declared SFC block. */
   sfcRegion?: SfcStopRegion
   /** Pre-split physical lines of `bundle.source`, retained for SFC-aware fallback and declaration checks without re-splitting per line. */
   sourceLines?: readonly string[]
-  declaredIndex: StopIndex
   bundle: BundleSource
   verifier: BundleVerifier
   script?: Protocol.Debugger.ScriptParsedEvent
@@ -261,6 +280,71 @@ export type PreparedStop = ConfiguredStop & {
     generated?: GeneratedPosition
     scriptId?: CdpScriptId
   }
+}
+
+/** All a run keeps of the breakpoint of a PHP stop: whether PHP still pauses there. PHP's debugger owns the breakpoint itself. */
+export type StopMark = {
+  readonly retired: boolean
+  /** From now on every request runs over the line. */
+  retire(): void
+}
+
+/** A prepared stop in the PHP that serves a request of the page. PHP runs the declared file itself, so there is no bundle, no map, no script and no place a debugger could move the stop to. */
+export type PhpStop = DeclaredStop & {
+  /** Tells the stop from one in a module ({@link isPhpStop}). */
+  language: 'php'
+  /** The declared file, equal to the accepted hash. */
+  sourceText: string
+  breakpoint: StopMark
+}
+
+/** One declared stop, ready to pause. What runs its code decides which of the two it is, and every step that reads a module, a map or a script asks first. */
+export type PreparedStop = ModuleStop | PhpStop
+
+/**
+ * Tells whether a prepared stop lies in PHP.
+ * Called wherever the run goes on to a stop's module, map, script or breakpoint of js-debug.
+ * @param stop - A prepared stop.
+ * @returns `true` for a stop of a `laravel-dev` run's PHP, `false` for a stop in a module.
+ * @example isPhpStop(stop) ? stop.sourceText : stop.bundle.source
+ */
+export function isPhpStop(stop: PreparedStop): stop is PhpStop {
+  return 'language' in stop
+}
+
+/**
+ * Keeps the stops that lie in a module, for a look at scripts, maps or js-debug's breakpoints, which a PHP stop has none of.
+ * @param stops - Prepared stops in any order.
+ * @returns The stops in a module, in the same order.
+ * @example moduleStopsOf(this.stops).some((stop) => stop.script === undefined)
+ */
+export function moduleStopsOf(stops: readonly PreparedStop[]): ModuleStop[] {
+  return stops.filter((stop): stop is ModuleStop => !isPhpStop(stop))
+}
+
+/**
+ * Gives a stop to a step that only a stop in a module can answer: undefined where there is none, and where it lies in PHP.
+ * @param stop - The stop, or undefined past the last one.
+ * @returns The stop in a module.
+ * @example asModuleStop(this.stops[this.stopIndex])?.script
+ */
+export function asModuleStop(
+  stop: PreparedStop | undefined,
+): ModuleStop | undefined {
+  return stop === undefined || isPhpStop(stop) ? undefined : stop
+}
+
+/**
+ * Gives the stop of a pause that js-debug announced. PHP's pauses never take this way: PHP's own debugger reads them.
+ * @param stop - The stop at the run's position.
+ * @returns The stop in a module.
+ * @throws When there is none, or it lies in PHP: a pause was led to a stop it cannot belong to.
+ * @example requireModuleStop(this.stops[this.stopIndex]).bundle.sourcePath
+ */
+export function requireModuleStop(stop: PreparedStop | undefined): ModuleStop {
+  const inModule = asModuleStop(stop)
+  if (!inModule) throw new Error('No declared stop in a module is due here')
+  return inModule
 }
 
 /** The wait `completeOperation` is in, which decides how the run's deadline words its failure. */
@@ -287,7 +371,7 @@ export type DebugParticipant = {
   hitBreakpointIds?: readonly number[]
   unannouncedPause?: {
     event: Protocol.Debugger.PausedEvent
-    expectedStop: PreparedStop | undefined
+    expectedStop: ModuleStop | undefined
     heldAtMs: number
     journaled: boolean
     resumedByRun?: ServerStopPlace
@@ -399,6 +483,20 @@ export const pausedServerBindingSchema = verifiedLineSchema.extend({
   source: z.object({ path: z.string().optional() }).optional(),
 })
 
+/**
+ * Keeps the waiting stops that js-debug arms, for every step that asks a breakpoint of its own about them.
+ * @param stops - The waiting stops of a run.
+ * @returns Those in JavaScript, in the same order; PHP's debugger answers for the others.
+ * @example handlersInModulesOf(this.routeHandlerStops).some((entry) => entry.breakpoint === undefined)
+ */
+export function handlersInModulesOf(
+  stops: readonly HandlerStop[],
+): RouteHandlerStop[] {
+  return stops.filter(
+    (entry): entry is RouteHandlerStop => entry.kind !== 'php-request',
+  )
+}
+
 /** Gives the fields of a route-handler or API-route pause. */
 export function requestPauseFieldsOf(
   stop: PreparedStop,
@@ -409,6 +507,7 @@ export function requestPauseFieldsOf(
 > {
   if (group === undefined) return {}
   if (stop.apiRequest) return { apiRequest: stop.apiRequest }
+  if (isPhpStop(stop)) return {}
   const observed = {
     attribution: 'after-operation' as const,
     operationIndex: group,
@@ -430,8 +529,15 @@ export function entryLoadAttributionOf(
 /** Gives the run message's input for a held route-handler or API-route pause. */
 export function heldRequestPauseOf(
   held: ConfiguredRuntimeSnapshot | undefined,
-): Pick<RenderRunMessageInput, 'routeHandler' | 'apiRoute' | 'apiRequest'> {
-  if (held?.apiRequest) return { apiRequest: held.apiRequest }
+): Pick<
+  RenderRunMessageInput,
+  'routeHandler' | 'apiRoute' | 'apiRequest' | 'isInPhp'
+> {
+  if (held?.apiRequest)
+    return {
+      apiRequest: held.apiRequest,
+      ...(isPhpObservedSource(held.source) ? { isInPhp: true } : {}),
+    }
   if (held?.operationIndex === undefined) return {}
   const operationIndex = held.operationIndex
   if (held.execution === 'api-route' && held.apiRoute)
@@ -458,7 +564,7 @@ export function declaredLineOf(
 }
 
 /** Gives the declared and the armed place of a prepared stop in the terms of the file its `source.path` names. */
-export function sourceTermsOf(stop: PreparedStop): {
+export function sourceTermsOf(stop: ModuleStop): {
   declared: { line: OneBasedLine; column: OneBasedColumn }
   armed: { line: OneBasedLine; column: OneBasedColumn }
 } {
@@ -480,7 +586,7 @@ export function sourceTermsOf(stop: PreparedStop): {
 }
 
 /** Gives the source line of a built line of a library stop for an agent-facing text; any other stop's line is already a source line. */
-export function sourceLineOf(stop: PreparedStop, line: OneBasedLine): number {
+export function sourceLineOf(stop: ModuleStop, line: OneBasedLine): number {
   const { library } = stop
   if (!library) return line
   return (

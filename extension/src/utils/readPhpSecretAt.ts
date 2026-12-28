@@ -39,6 +39,18 @@ function readPlain(text: string, secret: PhpSecretText, from: Step): Step {
   return { at, place }
 }
 
+/** Tells whether a text and a secret part here for good: the text goes on with another plain character, before any place where it may leave out the rest. Called by {@link readPhpSecretAt}. */
+function partsForGood(
+  text: string,
+  secret: PhpSecretText,
+  { at, place }: Step,
+): boolean {
+  if (at === text.length || place >= Math.min(secret.cutFrom, secret.byteCount))
+    return false
+  const code = text.charCodeAt(at)
+  return code !== PLUS && !beginsPhpEscape(code)
+}
+
 /**
  * Reads over a run of backslashes at once. JSON in JSON doubles each of them, so the run holds those of the secret, however many it has, and the last one can belong to an escape behind the run.
  * Called by {@link waysOver}. Without it each of them would be read in as many ways as there are behind it.
@@ -153,7 +165,10 @@ export function readPhpSecretAt(
   secret: PhpSecretText,
 ): PhpSecretReading {
   const reading: PhpSecretReading = { isUnfinished: false, isBegun: false }
-  const open: Step[] = [{ at: start, place: 0 }]
+  const first = readPlain(text, secret, { at: start, place: 0 })
+  // Most places part from the secret after a character or two, and a page's run knows hundreds of cookies that begin alike.
+  if (partsForGood(text, secret, first)) return reading
+  const open: Step[] = [first]
   const tried = new Set<number>()
   for (let from = open.pop(); from; from = open.pop()) {
     const step = readPlain(text, secret, from)

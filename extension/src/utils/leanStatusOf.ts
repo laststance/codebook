@@ -5,13 +5,11 @@ import {
   STATUS_SENTENCE_LIMIT_CHARS,
   STATUS_WORD_LIMIT_CHARS,
 } from '../constants'
-import { BROWSER_ADAPTER_PAGES } from '../helpStartPages'
+import { adapterPageAddressOf, BROWSER_ADAPTER_PAGES } from '../helpStartPages'
 import type { StudyService } from '../service'
 
 import { answerBytesOf, foldToFit } from './foldToFit'
 import { maskLearnerSecretData } from './maskLearnerSecretData'
-
-const BROWSER_HELP_URI = 'codebook://help/repository-browser'
 
 /** Tells a chat where to go from the status. */
 const STATUS_NEXT_STEP =
@@ -31,7 +29,11 @@ const NEEDED_STATUS_MEMBERS: ReadonlySet<string> = new Set([
 type WholeStatus = Awaited<ReturnType<StudyService['status']>>
 
 /** What {@link leanReadinessOf} reads of a profile's or an adapter's prerequisites, whatever else they hold. */
-type Readiness = { ready: boolean; missing?: readonly string[] }
+type Readiness = {
+  ready: boolean
+  missing?: readonly string[]
+  notes?: readonly string[]
+}
 
 /** Says whether a member of a profile's prerequisites is a readiness of its own (an adapter's, a runner's). @example isReadiness({ ready: true, missing: [] }) // => true */
 function isReadiness(value: unknown): value is Readiness {
@@ -102,11 +104,12 @@ function isShortScalar(value: unknown): boolean {
 const WORDED_MEMBERS: ReadonlySet<string> = new Set([
   'ready',
   'missing',
+  'notes',
   'packages',
   'adapters',
 ])
 
-/** Names the members of a readiness that hold more than the status repeats, so a chat that looks for one knows where it went. @example leftOutNamesOf({ ready: true, notes: ['…'] }) // => { more: ['notes'] } */
+/** Names the members of a readiness that hold more than the status repeats, so a chat that looks for one knows where it went. @example leftOutNamesOf({ ready: true, supportedMajors: [7, 8] }) // => { more: ['supportedMajors'] } */
 function leftOutNamesOf(readiness: object): object {
   const names = Object.entries(readiness).flatMap(([name, member]) =>
     WORDED_MEMBERS.has(name) ||
@@ -120,7 +123,7 @@ function leftOutNamesOf(readiness: object): object {
 }
 
 /**
- * Reduces a readiness to what decides a start: whether it is ready, what is missing in short, the single words it reports, and the apps it found; every readiness inside it (a runner's, an adapter's) is reduced the same way.
+ * Reduces a readiness to what decides a start: whether it is ready, what is missing and what it notes in short (that no stop in PHP can work, for one), the single words it reports, and the apps it found; every readiness inside it (a runner's, an adapter's) is reduced the same way.
  * @param readiness - A profile's prerequisites, or one runner's.
  * @param limit - The most entries of a list it names.
  * @returns The short form; its lists and long sentences stand whole at the profile's details, and `more` names those left out.
@@ -128,6 +131,7 @@ function leftOutNamesOf(readiness: object): object {
  */
 function leanReadinessOf(readiness: Readiness, limit: number): object {
   const missing = firstOf('moreMissing', readiness.missing ?? [], limit)
+  const notes = firstOf('moreNotes', readiness.notes ?? [], limit)
   const members = Object.entries(readiness).flatMap(([name, member]) => {
     if (WORDED_MEMBERS.has(name)) return []
     if (isReadiness(member)) return [[name, leanReadinessOf(member, limit)]]
@@ -139,6 +143,8 @@ function leanReadinessOf(readiness: Readiness, limit: number): object {
       missing: missing.list.map(shortSentenceOf),
     }),
     ...missing.rest,
+    ...(notes.list.length > 0 && { notes: notes.list.map(shortSentenceOf) }),
+    ...notes.rest,
     ...Object.fromEntries(members),
     ...leanPackagesOf(readiness, limit),
     ...leftOutNamesOf(readiness),
@@ -147,20 +153,22 @@ function leanReadinessOf(readiness: Readiness, limit: number): object {
 
 /** Reduces the browser adapters' readiness and names each adapter's own start page, so a chat goes there at once. @example leanAdaptersOf({ 'vite-dev': { ready: true, missing: [] } }, 5) // => { 'vite-dev': { ready: true, helpUri: 'codebook://help/repository-browser/viteQuickStart' } } */
 function leanAdaptersOf(adapters: object, limit: number): object {
-  const pages: Readonly<Record<string, { section: string }>> =
-    BROWSER_ADAPTER_PAGES
+  const addresses = new Map(
+    Object.entries(BROWSER_ADAPTER_PAGES).map(([adapter, page]) => [
+      adapter,
+      adapterPageAddressOf(page),
+    ]),
+  )
   return Object.fromEntries(
     Object.entries(adapters).flatMap(([adapter, readiness]) => {
       if (!isReadiness(readiness)) return []
-      const section = pages[adapter]?.section
+      const helpUri = addresses.get(adapter)
       return [
         [
           adapter,
           {
             ...leanReadinessOf(readiness, limit),
-            ...(section && {
-              helpUri: `${BROWSER_HELP_URI}/${section}`,
-            }),
+            ...(helpUri && { helpUri }),
           },
         ],
       ]

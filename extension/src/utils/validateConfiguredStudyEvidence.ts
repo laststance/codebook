@@ -6,6 +6,7 @@ import type {
 import {
   ENTRY_LOAD_OPERATION_KEY,
   DEV_SERVER_STUDY_VERSION,
+  LARAVEL_STUDY_VERSION,
   OPERATIONS_CONFIG_VERSION,
   RECORDED_LOCATION_STUDY_VERSION,
   REDACTION_MASK,
@@ -22,6 +23,7 @@ import { assertTypedCharacters } from './assertTypedCharacters'
 import { type ConfiguredStop, configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { declaresDevServer } from './declaresDevServer'
+import { declaresLaravelPage } from './declaresLaravelPage'
 import { declaresViteServerStop } from './declaresViteServerStop'
 import {
   assertNoFormat28FieldsBelow28,
@@ -31,6 +33,7 @@ import {
 } from './format28Fields'
 import { hasObservedOperationResult } from './hasObservedOperationResult'
 import { isCrossRuntimeStudy } from './isCrossRuntimeStudy'
+import { isPhpObservedSource } from './isPhpObservedSource'
 import { isResultReferable } from './isResultReferable'
 import { isSavedBindingReceiptAtStop } from './isSavedBindingReceiptAtStop'
 import { isSavedSourceAtStop } from './isSavedSourceAtStop'
@@ -48,13 +51,22 @@ import { studyHoldsLibraryFacts } from './studyHoldsLibraryFacts'
 import { assertUnmetDeclarations } from './unmetDeclarations'
 import { validateOperationRecords } from './validateOperationRecords'
 
-/** Says whether a captured value for a `type:` inspection is an allowed JS type string (or Format 28 `[masked]`). */
+/** Says whether a captured value for a `type:` inspection is an allowed JS type string (or Format 28 `[masked]`); a pause in PHP names PHP's own types, the class of an object among them. */
 function isValidCapturedTypeValue(
   capturedValue: ConfiguredObservation['values'][string] | undefined,
-  allowFormat28: boolean,
+  { allowFormat28, isPhp }: CaptureRules,
 ): boolean {
   if (allowFormat28 && capturedValue === REDACTION_MASK) return true
+  if (isPhp) return typeof capturedValue === 'string' && capturedValue !== ''
   return REPOSITORY_CAPTURED_TYPES.some((type) => type === capturedValue)
+}
+
+/** By which rules the captured facts of one observation are judged. */
+type CaptureRules = {
+  /** Whether the study may hold the redaction fields of format 28. */
+  allowFormat28: boolean
+  /** Whether the pause stands in PHP. */
+  isPhp: boolean
 }
 
 /** Validates one declared stop inspection against its resolved captured/unavailable observation maps. */
@@ -62,7 +74,7 @@ function assertDeclaredInspectionResult(
   inspection: ConfiguredStop['inspections'][number],
   values: ReadonlyMap<string, ConfiguredObservation['values'][string]>,
   unavailable: ReadonlyMap<string, string>,
-  allowFormat28: boolean,
+  rules: CaptureRules,
   requiresFacts: boolean,
 ): void {
   const path = `${inspection.mode}:${inspection.path}`
@@ -73,7 +85,7 @@ function assertDeclaredInspectionResult(
   if (
     inspection.mode === 'type' &&
     values.has(path) &&
-    !isValidCapturedTypeValue(values.get(path), allowFormat28)
+    !isValidCapturedTypeValue(values.get(path), rules)
   )
     throw new Error('Configured type inspection is not a captured type string.')
   // Partial source/value evidence remains readable, but it cannot qualify continuation or completed execution.
@@ -117,7 +129,7 @@ function assertObservationFacts(
       inspection,
       values,
       unavailable,
-      allowFormat28,
+      { allowFormat28, isPhp: isPhpObservedSource(observation.source) },
       requiresFacts,
     )
   return values
@@ -178,7 +190,7 @@ function assertObservationFactsAndInterpretations(
 }
 
 /**
- * Refuses a study whose format and configuration do not belong together: format 30 is written exactly for a configuration with a stop in the Vite dev server's process, and format 29 exactly for every other one that declares `devServer`, whatever else the study holds.
+ * Refuses a study whose format and configuration do not belong together: format 33 is written exactly for a page of a Laravel application, whatever else the study holds; of the others format 30 is written exactly for a configuration with a stop in the Vite dev server's process, and format 29 exactly for every other one that declares `devServer`, whatever else the study holds.
  * Called by {@link validateConfiguredStudyEvidence}.
  * @throws When the study holds such a declaration under another format, or the format without the declaration.
  * @example assertFormatOfDeclaration(study) // throws for a format 29 study with a server stop of a Vite dev server
@@ -186,6 +198,9 @@ function assertObservationFactsAndInterpretations(
 function assertFormatOfDeclaration(
   study: Pick<ConfiguredStudy, 'version' | 'configuration'>,
 ): void {
+  const isLaravelStudy = study.version === LARAVEL_STUDY_VERSION
+  if (isLaravelStudy !== declaresLaravelPage(study.configuration))
+    throw new Error('Only a study of format 33 keeps a laravel-dev run.')
   // Format 32 (a typed text) and format 31 (what a run went on without) win over both, whatever else the configuration declares.
   if (mayHoldUnmetDeclarations(study.version)) return
   const hasViteServerStop = declaresViteServerStop(study.configuration)
@@ -203,7 +218,7 @@ function assertFormatOfDeclaration(
 /**
  * Refuses a study whose configuration version does not belong to its format; called by {@link validateConfiguredStudyEvidence}.
  * A new save is the current format of its kind: format 7 or 8 for a version 3 configuration (studyFormatOfConfiguration), the recorded-location format for versions 1 and 2; an older archive keeps the format its configuration implied when it was saved.
- * Formats 28 to 32 are judged by their base format; formats 28 and 31 hold any configuration version, formats 7 to 27, 29, 30 and 32 hold version 3 only.
+ * Formats 28 to 33 are judged by their base format; formats 28 and 31 hold any configuration version, formats 7 to 27, 29, 30, 32 and 33 hold version 3 only.
  * @param study - The saved study.
  * @throws When no Codebook wrote this format for this configuration.
  * @example assertFormatOfConfiguration({ ...study, version: 7 }) // throws for a version 1 configuration
@@ -311,6 +326,25 @@ function assertObservationIdentity(
 }
 
 /**
+ * Says whether a pause stands where its declared stop may pause. PHP pauses at the declared line itself, whose code it named before the run, and at no column; a module's stop can be moved by the debugger ({@link isSavedSourceAtStop}).
+ * Called by {@link sealedSourceOf}.
+ * @param observation - The pause.
+ * @param stop - The declared stop it answers.
+ * @param citation - The cited lines of the stop.
+ * @returns `false` for a pause on another line of PHP, and for a module's place that nothing confirms.
+ * @example isPlaceOfStop({ source: { language: 'php', line: 34, column: 1, … } }, { source: { line: 33, … }, … }, citation) // => false
+ */
+function isPlaceOfStop(
+  { source, debugger: state }: ConfiguredObservation,
+  stop: ConfiguredStop,
+  citation: ConfiguredDescriptor['anchors'][number] | undefined,
+): boolean {
+  if (isPhpObservedSource(source))
+    return source.line === stop.source.line && source.column === 1
+  return isSavedSourceAtStop(source, Boolean(state), stop.source, citation)
+}
+
+/**
  * Gives the copied source a pause stands in, once the pause's own text and place are of it; called by {@link assertObservations}.
  * @param descriptor - The study's bound article.
  * @param observation - The pause.
@@ -334,12 +368,7 @@ function sealedSourceOf(
     observation.source.text !== source.text ||
     observation.source.hash !== source.hash ||
     // The debugger chooses the position: another column of the declared line, or a later line within the stop's citation. A position other than the declared one is kept only when the saved native top frame confirms it, which the debugger check requires.
-    !isSavedSourceAtStop(
-      observation.source,
-      Boolean(observation.debugger),
-      stop.source,
-      descriptor.anchors[stop.anchorIndex],
-    ) ||
+    !isPlaceOfStop(observation, stop, descriptor.anchors[stop.anchorIndex]) ||
     // A moved position must still be a place of the cited text, as a declared one must: a column past its line's end names nothing.
     pausedLine === undefined ||
     observation.source.column > pausedLine.length + 1
@@ -396,6 +425,40 @@ function continuedObservationIndexOf(
 }
 
 /**
+ * Refuses a pause in PHP in a study of a format that has none; called by {@link assertObservations}.
+ * @param study - The saved study.
+ * @param observation - The pause.
+ * @throws When a study of another format than 33 holds the source of a PHP pause.
+ * @example assertSourceLanguage({ version: 32 }, { source: { …, language: 'php' } }) // throws 'Only a study of format 33 keeps a PHP source.'
+ */
+function assertSourceLanguage(
+  { version }: { version: number },
+  { source }: Pick<ConfiguredObservation, 'source'>,
+): void {
+  if (isPhpObservedSource(source) && version !== LARAVEL_STUDY_VERSION)
+    throw new Error('Only a study of format 33 keeps a PHP source.')
+}
+
+/** Refuses a pause whose breakpoint receipt is missing or of another line; PHP runs the cited file itself, so no breakpoint was bound in a module and there is no receipt. Called by {@link assertObservations}. */
+function assertBindingReceipt(
+  { source }: ConfiguredObservation,
+  stop: ConfiguredStop,
+  studyHasBindingReceipts: boolean,
+): void {
+  if (isPhpObservedSource(source)) return
+  if (
+    !isSavedBindingReceiptAtStop(
+      source,
+      stop.source.line,
+      studyHasBindingReceipts,
+    )
+  )
+    throw new Error(
+      'Configured observation binding receipt is missing or differs from its declared and observed lines.',
+    )
+}
+
+/**
  * Refuses observations that are not the declared stops of this run, in the order it paused, each with its own source, debugger state, values and explanations; called by {@link validateConfiguredStudyEvidence}.
  * @param study - The saved study.
  * @param descriptor - Its bound article.
@@ -434,17 +497,9 @@ function assertObservations(
     if (!study.operation?.inputDispatched && !isEntryRenderStop)
       throw new Error('Configured observation has no dispatched operation.')
     assertObservationIdentity(study, descriptor, observation)
+    assertSourceLanguage(study, observation)
     const source = sealedSourceOf(descriptor, observation, stop)
-    if (
-      !isSavedBindingReceiptAtStop(
-        observation.source,
-        stop.source.line,
-        studyHasBindingReceipts,
-      )
-    )
-      throw new Error(
-        'Configured observation binding receipt is missing or differs from its declared and observed lines.',
-      )
+    assertBindingReceipt(observation, stop, studyHasBindingReceipts)
     if (needsDebugger && !observation.debugger)
       throw new Error(
         'Completed cross-runtime history lacks native debugger state.',

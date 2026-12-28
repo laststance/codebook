@@ -2,6 +2,7 @@ import {
   MILLISECONDS_PER_SECOND,
   ROUTE_HANDLER_REQUEST_LIMIT,
 } from '../constants'
+import type { RequestNumber } from '../domainTypes'
 
 import { operationWindowOf } from './operationWindowOf'
 import { routeHandlerPathMatches } from './routeHandlerPathMatches'
@@ -9,6 +10,8 @@ import { routeHandlerPathMatches } from './routeHandlerPathMatches'
 /** One kept request: what the correlation needs and never a header or body. */
 export type TrackedRouteHandlerRequest = {
   id: string
+  /** The browser's own id, which every hop of a redirect shares. */
+  requestId: string
   method: string
   pathname: string
   /** The pathname plus the query string, as the browser sent it: how an API-route pause names its request (E-2). */
@@ -16,10 +19,24 @@ export type TrackedRouteHandlerRequest = {
   /** The URL as the browser sent it, for the run's masks; it never leaves the run. */
   url: URL
   window: number
+  /** Its number among the kept requests of its window, dropped ones counted too. */
+  requestNumber: RequestNumber
+  /** Its place, from 1, among those of its window with its method and pathname. */
+  placeAmongAlike: number
   startedAtMs: number
   /** Wall time of the request's start in epoch milliseconds: the browser's own `wallTime` when the event carried one, else the wall time Codebook received the event. */
   wallTimeMs: number
 }
+
+/** Names a window's requests of one method and pathname, which read alike in a sentence. @example alikeKeyOf({ window: 2, method: 'GET', pathname: '/orders' }) // => '2 GET /orders' */
+const alikeKeyOf = ({
+  window,
+  method,
+  pathname,
+}: Pick<
+  TrackedRouteHandlerRequest,
+  'window' | 'method' | 'pathname'
+>): string => `${window} ${method} ${pathname}`
 
 /** The id of a later hop of a redirected request, which Chrome reports under the first one's id. @example hopIdOf('7', 'GET', '/a') // => '7 GET /a' */
 function hopIdOf(requestId: string, method: string, target: string): string {
@@ -33,12 +50,14 @@ function hopIdOf(requestId: string, method: string, target: string): string {
  * @example
  * const tracker = new RouteHandlerRequests(['/api/items'])
  * tracker.start({ requestId: '7', method: 'POST', url: 'http://localhost:3000/api/items' }, 2, 100)
- * tracker.list() // => [{ id: '7', method: 'POST', pathname: '/api/items', target: '/api/items', window: 2, startedAtMs: 100, wallTimeMs: … }]
+ * tracker.list() // => [{ id: '7', method: 'POST', pathname: '/api/items', target: '/api/items', window: 2, requestNumber: 1, startedAtMs: 100, … }]
  */
 export class RouteHandlerRequests {
   private readonly requests = new Map<string, TrackedRouteHandlerRequest>()
   /** The wall time, in epoch milliseconds, at which Codebook sent each operation's input, by operation order (index 0 is operation 1). */
   private readonly dispatchedAtMs: number[] = []
+  /** How many requests were kept so far, by window and by {@link alikeKeyOf}; a dropped one stays counted, so no number is given twice. */
+  private readonly counts = new Map<string, number>()
 
   /**
    * @param routes - The route patterns the run's route-handler stops declare.
@@ -62,7 +81,7 @@ export class RouteHandlerRequests {
 
   /**
    * Notes a request the browser sent when its pathname matches a declared route; a redirect hop to another declared route or with another method is kept as its own entry (id `<requestId> <METHOD> <target>`, the target being the pathname plus the query string, so a hop that changes only the query is its own entry).
-   * @param event - The method and URL of `Network.requestWillBeSent`, and its `wallTime` in seconds since the epoch when the event has one.
+   * @param event - The method and URL of `Network.requestWillBeSent`, and its `wallTime` in seconds since the epoch when the event has one; `isRedirect` says that a redirect led to it, so also one back to the same address is a request of its own.
    * @param window - The number of operations dispatched so far, when the event arrived.
    * @param nowMs - The run's clock reading.
    * @example tracker.start({ requestId: '7', method: 'GET', url: 'http://localhost:3000/api/items' }, 0, 5)
@@ -73,6 +92,7 @@ export class RouteHandlerRequests {
       method: string
       url: string
       wallTime?: number
+      isRedirect?: boolean
     },
     window: number,
     nowMs: number,
@@ -93,24 +113,31 @@ export class RouteHandlerRequests {
       return
     const method = event.method.toUpperCase()
     const target = `${parsed.pathname}${parsed.search}`
-    const first = this.requests.get(event.requestId)
-    // Chrome reports each redirect hop under the request's id: the same method and target (path plus query) is the same hop, another one is a hop of its own.
-    if (first?.method === method && first.target === target) return
-    const id = first
-      ? hopIdOf(event.requestId, method, target)
-      : event.requestId
-    if (this.requests.has(id)) return
+    // Chrome reports each redirect hop under the request's id: the same method and target (path plus query) is the same hop unless a redirect led back to it, another one is a hop of its own.
+    if (
+      !event.isRedirect &&
+      this.latestHop(event.requestId, method, target) !== undefined
+    )
+      return
     const wallTimeMs =
       event.wallTime === undefined
         ? undefined
         : event.wallTime * MILLISECONDS_PER_SECOND
-    this.requests.set(id, {
-      id,
+    const place = {
+      window: operationWindowOf(this.dispatchedAtMs, window, wallTimeMs),
       method,
       pathname: parsed.pathname,
+    }
+    const requestNumber = this.count(`${place.window}`)
+    const id = this.freeId(event.requestId, method, target, requestNumber)
+    this.requests.set(id, {
+      id,
+      requestId: event.requestId,
+      ...place,
       target,
       url: parsed,
-      window: operationWindowOf(this.dispatchedAtMs, window, wallTimeMs),
+      requestNumber,
+      placeAmongAlike: this.count(alikeKeyOf(place)),
       startedAtMs: nowMs,
       wallTimeMs: wallTimeMs ?? Date.now(),
     })
@@ -125,7 +152,7 @@ export class RouteHandlerRequests {
    * Finds the kept record of one request the browser names, or of one hop of it.
    * Called when the page's request is stamped ({@link PageRequestStamps}).
    * @param event - The request's id, method and URL.
-   * @returns The record; `undefined` for a request that was not kept or was dropped since.
+   * @returns The record, the latest one when a redirect led back to the same address; `undefined` for a request that was not kept or was dropped since.
    * @example tracker.find({ requestId: '7', method: 'POST', url: 'http://localhost:3000/api/items' })?.window // => 2
    */
   find(event: {
@@ -134,12 +161,58 @@ export class RouteHandlerRequests {
     url: string
   }): TrackedRouteHandlerRequest | undefined {
     const { pathname, search } = new URL(event.url)
-    const method = event.method.toUpperCase()
-    const target = `${pathname}${search}`
-    const first = this.requests.get(event.requestId)
-    return first?.method === method && first.target === target
-      ? first
-      : this.requests.get(hopIdOf(event.requestId, method, target))
+    return this.latestHop(
+      event.requestId,
+      event.method.toUpperCase(),
+      `${pathname}${search}`,
+    )
+  }
+
+  /**
+   * Says which one of several alike requests one is, for the sentence of a pause.
+   * Called by {@link PhpStops} when a request reaches a stop.
+   * @param request - A kept request.
+   * @returns Its place, from 1, among the requests of its window with its method and pathname; `undefined` while it is the only one, where the method and the path tell it apart.
+   * @example tracker.placeAmongAlike(secondPoll) // => 2
+   */
+  placeAmongAlike(request: TrackedRouteHandlerRequest): number | undefined {
+    return (this.counts.get(alikeKeyOf(request)) ?? 0) > 1
+      ? request.placeAmongAlike
+      : undefined
+  }
+
+  /** Counts one more request under a name. @returns How many there are now. */
+  private count(name: string): number {
+    const count = (this.counts.get(name) ?? 0) + 1
+    this.counts.set(name, count)
+    return count
+  }
+
+  /** Finds the latest kept hop of a request to one address. Called by {@link start} and {@link find}. */
+  private latestHop(
+    requestId: string,
+    method: string,
+    target: string,
+  ): TrackedRouteHandlerRequest | undefined {
+    return this.list().findLast(
+      (request) =>
+        request.requestId === requestId &&
+        request.method === method &&
+        request.target === target,
+    )
+  }
+
+  /** Gives a hop an id that no kept request has. Called by {@link start}. */
+  private freeId(
+    requestId: string,
+    method: string,
+    target: string,
+    requestNumber: RequestNumber,
+  ): string {
+    if (!this.requests.has(requestId)) return requestId
+    const id = hopIdOf(requestId, method, target)
+    // A redirect led back to an address the same request was sent to before.
+    return this.requests.has(id) ? `${id} ${requestNumber}` : id
   }
 
   /**

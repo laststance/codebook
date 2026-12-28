@@ -84,6 +84,77 @@ outside($input);
   },
 )
 
+// Value: protects=a chat that asks for `$order->id`, as the program itself writes it, reads which path holds the value, to its end, and the program's __get never runs; fails_when=it reads "was not set" and declares a later line, names an array that holds something else under the same key, or a look runs the class's code; no_claim=Eloquent itself, whose arrays these classes copy
+test(
+  'a name that a model or a request answers by code is told with the path that holds it',
+  { skip: skipBelow() },
+  async () => {
+    // Arrange
+    const program = `<?php
+abstract class Model {
+    public $exists = true;
+    protected $casts = ['id' => 'integer'];
+    protected $attributes = [];
+    protected $original = [];
+    protected $relations = [];
+    public function __construct(array $attributes, array $relations = []) { $this->attributes = $this->original = $attributes; $this->relations = $relations; }
+    public function __get(string $name): mixed { echo "asked for $name "; return null; }
+}
+final class User extends Model {}
+final class Order extends Model {}
+final class Bag { public function __construct(protected array $parameters) {} }
+final class OrderRequest { public $request; public $query; public function __construct() { $this->request = new Bag(['title' => 'tea']); $this->query = new Bag(['page' => '2']); }
+    public function __get(string $name): mixed { echo "asked for $name "; return null; } }
+final class Plain { public int $size = 1; }
+$order = new Order(['id' => 61, 'deleted_at' => null], ['user' => new User(['name' => 'Ada'])]);
+$request = new OrderRequest();
+$plain = new Plain();
+$done = true; // @stop
+echo 'over';
+`
+
+    // Act
+    const { read, output } = await atPhpStop(
+      { 'main.php': program },
+      async (evaluator) =>
+        valuesAt(new PhpValueReader(evaluator, { mask }), [
+          '$order->id',
+          '$order->deleted_at',
+          '$order->user->exists',
+          '$order->user->name',
+          '$order->title',
+          '$request->title',
+          '$request->page',
+          '$plain->id',
+          '$order->exists',
+          "$order->attributes['id']",
+        ]),
+    )
+
+    // Assert
+    const why =
+      'could not be read: the object has no such property, and its class answers for one by code of the program (__get), which Codebook does not run'
+    const holds = (path: string): string =>
+      `${why}; ${path} holds what it answers from, so name that path`
+    assert.deepEqual(read, [
+      [
+        `$order->id = ${holds("$order->attributes['id']")}`,
+        `$order->deleted_at = ${holds("$order->attributes['deleted_at']")}`,
+        `$order->user->exists = ${holds("$order->relations['user']->exists")}`,
+        // The path to it would have four members, and a declaration takes three.
+        `$order->user->name = ${why}`,
+        `$order->title = ${why}`,
+        `$request->title = ${holds("$request->request->parameters['title']")}`,
+        `$request->page = ${holds("$request->query->parameters['page']")}`,
+        '$plain->id = was not set at this stop',
+        '$order->exists = true',
+        "$order->attributes['id'] = 61",
+      ],
+    ])
+    assert.equal(output, 'over')
+  },
+)
+
 // Value: protects=the learner who reads a property with a hook: the program gets what the hook gives and never the value that PHP keeps behind it; fails_when=the kept value, or "uninitialized", stands where the program reads another one, also through a child class that declares the property again, or a property that only a `set` hook guards says nothing of its value; no_claim=what the hook would give
 test(
   'a property whose hook answers for it shows no value of its own and says why',

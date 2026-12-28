@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.2.205.0] - 2026-12-28 (development candidate)
+
+Cycle 0224, part two ([Issue #511](https://github.com/laststance/codebook/issues/511)), a feature cycle. **Ask what happens when you press something in a page of your Laravel application, and one run shows both sides: it pauses in the page's own code, then in the PHP that answers this press, with the real values of both. MCP API `1.75`, bundled skill `1.1.20`. Every earlier saved study, history and Wiki stays readable.**
+
+### Added
+
+- **Run a page of a Laravel application** (adapter `laravel-dev`, macOS and Linux). The editor asks you once and names the application, its Laravel and its PHP. Codebook starts PHP's own web server on a free port, opens the page in its own browser, and pauses in the page and in PHP. The Application view stands left, the source right, and Run and Debug shows PHP's variables and call stack.
+- **With Vite or without.** Plain Blade templates, Livewire and Laravel Mix run on PHP alone. Where the pages use Vite, the project's own dev server starts beside PHP, or the page runs with the assets that were built last.
+- **A stop can stand in a Livewire component.** The class that a Volt or Livewire 4 component begins its `.blade.php` file with pauses in the file you wrote, also where Livewire runs a copy of it.
+- **A pause in PHP belongs to the press.** PHP stands only for a request that the page itself sent after the operation, and the pause names that request with its method and path. Requests of another tab, a worker or another program run past the line.
+- **Pages behind a sign-in.** **Codebook: Set Up Saved Session…** finds the sign-in page of a Laravel application and starts what it needs.
+- **The replay shows the page and PHP together,** offline, from the Learning Library: the picture, the source that ran, the values and the call stack of each pause.
+- **Your own dev server stays yours.** While it runs, the start is refused with its address; `public/hot` is as it was before.
+- **Secrets stay hidden** in PHP's values, output, errors, the question and the replay: the values of your `.env` files, each key in `APP_KEY` and `APP_PREVIOUS_KEYS` also as the bytes it stands for, cookies, tokens and passwords. Of a database's error the statement and the row it quotes are left out. No picture is kept of an error page, because Laravel's own prints the cookies of your session.
+
+### Changed
+
+- PHP test runs hide more: the decoded `APP_KEY`, cookies of 16 characters or more, and the members of Laravel's `Encrypter` and session `Store`.
+- The names of your application and of its folder stay readable in a PHP run, also where the database is called the same.
+- **A Wiki is checked against the source once more before it is published:** its numbers, words such as *only* and *never*, and what it says of a button or a setting. A comment in the code no longer counts as proof of what the code does.
+
+### Fixed
+
+- In a PHP test run, a breakpoint of yours on the line of a stop no longer takes the first pause from the chat.
+- Codebook types into a field further down the page: it scrolls there first, as it does for a click.
+- On a busy computer a PHP test run no longer ends because the system is slow to say when PHP started.
+- Your chat finds the last stop in every recording: it is told that a run ended once the recording is whole, also on a busy computer.
+- The tab of the recorded source is named `Captured-source`, without the ending of another language.
+- In Cursor, **Codebook: Set Up AI Chat** says what to do when it finds no Node.js.
+
+**Compatibility.** A study of a Laravel page has format 33; an older Codebook lists it as saved by a newer one and keeps it.
+
 ## [0.2.204.0] - 2026-12-28 (development candidate)
 
 Cycle 0226 ([Issue #543](https://github.com/laststance/codebook/issues/543)), a feature cycle. **Codebook is made for the codebase you open, whichever it is. Nothing in it is fitted to a chosen project any more, and nothing judges what your chat writes by counts, subjects or wording: your chat decides what this code needs explained, and Codebook checks that it is true and safe. MCP API `1.74`, bundled skill `1.1.19`. Every earlier saved study, history and Wiki stays readable.**

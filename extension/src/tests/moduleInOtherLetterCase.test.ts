@@ -154,7 +154,7 @@ test('a page stop pauses in a file the page loaded under another letter case, an
   assert.deepEqual([...run.view().failures], [])
   assert.equal(run.view().stopsNotReached, undefined)
   assert.equal(run.view().finalOutcome, 'demonstrated')
-  assert.match(pause!.source.scriptUrl, /\/src\/Theme\.ts$/)
+  assert.match(pause!.source.scriptUrl!, /\/src\/Theme\.ts$/)
   assert.equal(pause!.source.line, 1)
   assert.equal(pause!.debugger?.frames[0]?.source?.name, 'src/theme.ts')
   assert.ok(reopened.profile === 'repository-browser')
@@ -477,7 +477,7 @@ test('a page stop pauses in the file as the page loaded it after the page was re
   await waitUntil(() => run.view().status === 'paused-browser', 'the page stop')
 
   // Assert
-  assert.match(run.view().snapshots[0]!.source.scriptUrl, /\/src\/Theme\.ts$/)
+  assert.match(run.view().snapshots[0]!.source.scriptUrl!, /\/src\/Theme\.ts$/)
   assert.ok(
     run
       .view()

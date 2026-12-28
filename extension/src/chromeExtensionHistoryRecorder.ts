@@ -323,6 +323,13 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     return this.sealOperation
   }
 
+  /** Settles once a seal that has begun ended, at once before; as {@link NodeRunHistoryRecorder.whenSealed}. */
+  // Called by StudyService through the state of whichever profile a run has.
+  // fallow-ignore-next-line unused-class-member
+  whenSealed(): Promise<void> {
+    return this.sealOperation ?? Promise.resolve()
+  }
+
   /** Closes any pauses still open at seal time and writes the fallback unavailable result when none was observed. */
   private appendPendingSealEntries(end: ExtensionHistoryEnd): void {
     for (const pause of [...this.openPauses.values()])

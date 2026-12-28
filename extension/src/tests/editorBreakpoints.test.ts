@@ -65,10 +65,10 @@ for (const { language, file, breakpointsOf } of [
     language: 'PHP',
     file: 'Cart.php',
     breakpointsOf(real: string) {
-      const breakpoints = new PhpBreakpoints(
-        [{ index: 0, realPath: real, line: 4 }],
-        () => false,
-      )
+      const breakpoints = new PhpBreakpoints({
+        stops: [{ index: 0, realPath: real, line: 4 }],
+        hasChanged: () => false,
+      })
       return {
         set: ((address, asked) =>
           breakpoints.set(address, asked, false)) satisfies SetBreakpoints,

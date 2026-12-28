@@ -2,13 +2,10 @@ import { realpath } from 'node:fs/promises'
 import { basename, relative, resolve } from 'node:path'
 
 import {
-  LARAVEL_CACHED_CONFIG,
-  LARAVEL_CACHED_CONFIG_SETTING,
   PHP_REFUSAL_LISTED_NAMES,
   PHP_TOO_NEW_FOR_PEST_ONE,
 } from '../constants'
-import type { OneBasedLine } from '../domainTypes'
-import { StudyError } from '../errors'
+import { compiledViewFolders } from '../livewireClassCopies'
 import type { ReadPhpCodeLines } from '../phpDebugTypes'
 import type { PhpRunSecrets } from '../phpRunSecrets'
 import type { PhpTestConfiguration } from '../phpTestConfigSchemas'
@@ -16,6 +13,8 @@ import type { PhpTestTargetFacts } from '../phpTestRuntimeTypes'
 
 import type { PhpChecker } from './askPhpCheck'
 import { checkDeclaredStops } from './checkDeclaredStops'
+import { checkPhpStopLines, phpSyntaxError } from './checkPhpStopLines'
+import { findCachedLaravelConfig } from './findCachedLaravelConfig'
 import { findPest, hasPest } from './findPest'
 import { findPestTest } from './findPestTest'
 import { findPhpProject, type PhpProject } from './findPhpProject'
@@ -25,7 +24,7 @@ import {
   type PestInstallation,
   type PhpunitInstallation,
 } from './findPhpunit'
-import { isFile } from './isFile'
+import { missingPhpPrerequisite } from './missingPhpPrerequisite'
 import { pestMethodName } from './pestMethodName'
 import { phpTestRefusal } from './phpTestRefusal'
 import { phpunitProgramsIn } from './phpunitProgramsIn'
@@ -44,7 +43,6 @@ import {
 import { readPhpunitSettings } from './readPhpunitSettings'
 import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
 import { type CheckedRustBinCwd, verifyRustBinCwd } from './verifyRustBinCwd'
-import { withoutQuotes } from './withoutQuotes'
 
 /** A checked `php-test` declaration: a PHP that can be paused, an installed PHPUnit, a test that is there, and lines PHP can pause on. */
 export type PhpTestPlan = {
@@ -52,6 +50,8 @@ export type PhpTestPlan = {
   cwd: CheckedRustBinCwd
   installation: PhpInstallation
   phpunit: PhpunitInstallation
+  /** Other folders than Laravel's own that the settings name for compiled views ({@link compiledViewFolders}). */
+  compiledViews: readonly string[]
   test: {
     /** With its namespace; absent for a test of Pest, which makes a class of its own for the file while it runs. */
     testClass?: string
@@ -176,7 +176,7 @@ async function checkTest(
     )
   const declared = await readPhpTestFile(checker, { realPath, path: testFile })
   if ('syntaxError' in declared)
-    throw syntaxErrorIn(testFile, declared.syntaxError)
+    throw phpSyntaxError(testFile, declared.syntaxError, phpTestRefusal)
   // Pest also runs the classes of PHPUnit, so a file without tests of its own is read as one of those.
   const named =
     phpunit.pest && declared.pestTests.length > 0
@@ -187,69 +187,6 @@ async function checkTest(
     file: { path: realPath, identity },
     relativePath: relative(checker.folder, realPath),
   }
-}
-
-function syntaxErrorIn(path: string, sentence: string): StudyError {
-  return phpTestRefusal(
-    'syntax-error',
-    `PHP cannot read "${path}": ${sentence}.`,
-    { path },
-  )
-}
-
-/** Says at which lines around a stop PHP can pause. */
-function nearestSentence(
-  line: OneBasedLine,
-  codeLines: readonly number[],
-): string {
-  const before = codeLines.filter((near) => near < line).at(-1)
-  const after = codeLines.find((near) => near > line)
-  if (before !== undefined && after !== undefined)
-    return `The nearest lines where it can are ${before} and ${after}.`
-  const only = before ?? after
-  return only === undefined
-    ? 'It can at no line near it.'
-    : `The nearest line where it can is ${only}.`
-}
-
-/** Asks PHP about the stops of one file, and refuses the first one at whose line it cannot pause. */
-async function checkStopLines(
-  stops: readonly CheckedRustStop[],
-  input: PhpTestPlanInput,
-  installation: PhpInstallation,
-): Promise<void> {
-  const [first] = stops
-  if (!first) return
-  const { php, version, xdebug, opcacheFile, readingSettings } = installation
-  const read = await input
-    .readCodeLines(
-      {
-        php,
-        environment: input.environment,
-        xdebugFile: xdebug.file,
-        ...(opcacheFile === undefined ? {} : { opcacheFile }),
-        readingSettings,
-      },
-      { realPath: first.realPath, lines: stops.map(({ line }) => line) },
-      input.signal,
-    )
-    .catch((error: unknown) => {
-      input.signal.throwIfAborted()
-      throw missingPrerequisite(
-        `PHP ${version} (${php}) did not say which lines of a known file hold code, so Codebook cannot check the stops.`,
-        error,
-      )
-    })
-  if ('syntaxError' in read)
-    throw syntaxErrorIn(first.citedPath, read.syntaxError)
-  const codeLines = [...read.codeLines].sort((left, right) => left - right)
-  for (const { index, line, citedPath } of stops)
-    if (!codeLines.includes(line))
-      throw phpTestRefusal(
-        'stop-line',
-        `Stop ${index} cannot pause: PHP cannot pause at the start of "${citedPath}" line ${line}. ${nearestSentence(line, codeLines)}`,
-        { path: citedPath, line, stopIndex: index },
-      )
 }
 
 /**
@@ -272,36 +209,9 @@ export function readPhpTestStops(
   )
 }
 
-/** Checks that every stop is a cited line PHP pauses on, one question for each file. */
-async function checkStops(
-  root: string,
-  input: PhpTestPlanInput,
-  installation: PhpInstallation,
-): Promise<CheckedRustStop[]> {
-  const stops = await readPhpTestStops(root, input.configuration, input.signal)
-  for (const realPath of new Set(stops.map((stop) => stop.realPath)))
-    await checkStopLines(
-      stops.filter((stop) => stop.realPath === realPath),
-      input,
-      installation,
-    )
-  return stops
-}
-
-function missingPrerequisite(sentence: string, cause?: unknown): StudyError {
-  return new StudyError(
-    'PREREQUISITE_MISSING',
-    `${sentence} Nothing of the project was run.`,
-    undefined,
-    undefined,
-    cause,
-    { sideEffects: 'none' },
-  )
-}
-
 /**
  * Refuses a project whose Laravel configuration is cached: the test would take the application's database instead of its own, and the password in the cache is none that Codebook knows.
- * Called by {@link readPhpProjectSettings}. Laravel looks at the place that {@link LARAVEL_CACHED_CONFIG_SETTING} names and else at its usual one; which of the project's files sets it for this test is decided by names that the program can set anywhere, so a cache at any of these places counts.
+ * Called by {@link readPhpProjectSettings}.
  * @param folders - The folder the test starts in, and those above it up to the one with its packages: any can be the application, below which Laravel takes a path without a slash before it.
  * @param settings - What the project's settings files set.
  * @throws `PHP_TEST_SOURCE_REFUSED` (`config-cached`). The sentence names the setting and not its value, which the run's mask hides.
@@ -311,28 +221,25 @@ async function refuseCachedConfiguration(
   settings: readonly NamedValue[],
 ): Promise<void> {
   for (const { path, shown } of folders) {
-    const refusal = (place: string, consequence: string, remedy: string) =>
-      phpTestRefusal(
-        'config-cached',
-        `Laravel's configuration is cached ${place}, so the test would ${consequence}: it could change the database of the application instead of its own, and Codebook could not hide its password. ${remedy}, then start again.`,
-        { packageRoot: shown },
-      )
-    if (await isFile(resolve(path, LARAVEL_CACHED_CONFIG)))
-      throw refusal(
-        `(\`${LARAVEL_CACHED_CONFIG}\`)`,
-        'read neither the .env files nor phpunit.xml',
-        `Run \`php artisan config:clear\` in "${shown}"`,
-      )
-    for (const { name, value } of settings)
-      if (
-        name === LARAVEL_CACHED_CONFIG_SETTING &&
-        (await isFile(resolve(path, withoutQuotes(value))))
-      )
-        throw refusal(
-          `in the file that \`${name}\` names in the PHPUnit configuration or an .env file`,
-          'take its settings from there',
-          'Delete that file',
-        )
+    const cached = await findCachedLaravelConfig(path, settings)
+    if (!cached) continue
+    const [place, consequence, remedy] =
+      'setting' in cached
+        ? [
+            `in the file that \`${cached.setting}\` names in the PHPUnit configuration or an .env file`,
+            'take its settings from there',
+            'Delete that file',
+          ]
+        : [
+            `(\`${cached.path}\`)`,
+            'read neither the .env files nor phpunit.xml',
+            `Run \`php artisan config:clear\` in "${shown}"`,
+          ]
+    throw phpTestRefusal(
+      'config-cached',
+      `Laravel's configuration is cached ${place}, so the test would ${consequence}: it could change the database of the application instead of its own, and Codebook could not hide its password. ${remedy}, then start again.`,
+      { packageRoot: shown },
+    )
   }
 }
 
@@ -342,9 +249,9 @@ async function refuseCachedConfiguration(
  * @param checker - The PHP of the run.
  * @param plan - The repository's real root, the checked folder and the declaration.
  * @param secrets - Gets what is new in the project's settings files.
- * @returns The PHPUnit in force now.
+ * @returns The PHPUnit in force now, and the folders that these settings name for compiled views.
  * @throws `PHP_TEST_SOURCE_REFUSED` for a cached Laravel configuration, for settings that cannot be read, and for a PHPUnit or a Pest that is missing or unknown.
- * @example const phpunit = await readPhpProjectSettings(checker, plan, secrets)
+ * @example const { phpunit } = await readPhpProjectSettings(checker, plan, secrets)
  */
 export async function readPhpProjectSettings(
   checker: PhpChecker,
@@ -355,7 +262,7 @@ export async function readPhpProjectSettings(
   }: Pick<PhpTestPlan, 'workspace' | 'cwd'> &
     Pick<PhpTestPlanInput, 'configuration'>,
   secrets: PhpRunSecrets,
-): Promise<PhpunitInstallation> {
+): Promise<Pick<PhpTestPlan, 'phpunit' | 'compiledViews'>> {
   const isPest = configuration.adapter === 'pest'
   const testFile = resolve(workspace, configuration.testFile)
   const place = { packageRoot: cwd.realPath, repository: workspace }
@@ -365,17 +272,18 @@ export async function readPhpProjectSettings(
       : (await phpunitProgramsIn(folder, workspace)).length > 0,
   )
   const settings = await readPhpunitSettings(checker, project, testFile)
-  await refuseCachedConfiguration(
-    project.folders,
-    await secrets.read({
-      root: workspace,
-      packageRoot: cwd.realPath,
-      settings: settings.settings,
-    }),
-  )
-  return isPest
-    ? findPest(project, settings, testFile)
-    : findPhpunit(checker, project, settings)
+  const everySetting = await secrets.read({
+    root: workspace,
+    packageRoot: cwd.realPath,
+    settings: settings.settings,
+  })
+  await refuseCachedConfiguration(project.folders, everySetting)
+  return {
+    phpunit: await (isPest
+      ? findPest(project, settings, testFile)
+      : findPhpunit(checker, project, settings)),
+    compiledViews: compiledViewFolders(everySetting),
+  }
 }
 
 /**
@@ -427,26 +335,35 @@ export async function planPhpTestExecution(
     cwd.realPath,
     signal,
   )
-  if ('missing' in installation) throw missingPrerequisite(installation.missing)
+  if ('missing' in installation)
+    throw missingPhpPrerequisite(installation.missing)
   const checker = {
     php: installation.php,
     environment,
     folder: cwd.realPath,
     signal,
   }
-  const phpunit = await readPhpProjectSettings(
+  const { phpunit, compiledViews } = await readPhpProjectSettings(
     checker,
     { workspace, cwd, configuration },
     input.secrets,
   )
   refusePhpTooNewForPest(installation, phpunit, configuration.packageRoot)
   const test = await checkTest(workspace, configuration, checker, phpunit)
-  const stops = await checkStops(workspace, input, installation)
+  const stops = await readPhpTestStops(workspace, configuration, signal)
+  await checkPhpStopLines(stops, {
+    installation,
+    environment,
+    readCodeLines: input.readCodeLines,
+    signal,
+    refuse: phpTestRefusal,
+  })
   return {
     workspace,
     cwd,
     installation,
     phpunit,
+    compiledViews,
     test,
     stops,
     target: {

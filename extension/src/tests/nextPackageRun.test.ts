@@ -475,7 +475,7 @@ function pauseEvidence(pause: {
   declaredIndex?: number
   executionIndex?: number
   values: Record<string, unknown>
-  source: { scriptUrl: string; line: number }
+  source: { scriptUrl?: string; line: number }
 }) {
   return plain({
     participant: pause.participant,

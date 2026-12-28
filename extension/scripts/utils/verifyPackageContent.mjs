@@ -51,6 +51,7 @@ export const REQUIRED_PACKAGE_FILES = [
   'skills/codebook/references/wiki-recovery.md',
   ...EXPLAINER_REFERENCES.map((name) => `skills/codebook/references/${name}`),
   'skills/codebook/references/explainer-recorded.md',
+  'skills/codebook/references/laravel-runs.md',
   'skills/codebook/publish-wiki.mjs',
   'skills/codebook/render-wiki.mjs',
   'skills/codebook/render-wiki-diagrams.mjs',

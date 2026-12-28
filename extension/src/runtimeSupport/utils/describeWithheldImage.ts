@@ -1,5 +1,17 @@
 import type { SecretFrameWithholdReason } from '../secretFrameGate'
 
+/** One fixed sentence for each reason: a saved study keeps such a sentence as it is, whatever the learner types later ({@link savedImageReasonOf}), so none of them holds a text of the page. */
+const WITHHELD_IMAGE_SENTENCES: Readonly<
+  Record<SecretFrameWithholdReason, string>
+> = {
+  'secret-not-verified':
+    'An image was withheld while a secret control was not safe to draw.',
+  'cross-origin-frame':
+    'An image was withheld while a frame from another origin, whose content Codebook cannot read, was on screen after a secret was typed.',
+  'error-page':
+    'An image was withheld because the application had answered with an error page, which can print the cookies of your session.',
+}
+
 /**
  * Names, in a sentence for the learner, why an image was withheld.
  *
@@ -13,7 +25,5 @@ import type { SecretFrameWithholdReason } from '../secretFrameGate'
 export function describeWithheldImage(
   reason: SecretFrameWithholdReason,
 ): string {
-  return reason === 'cross-origin-frame'
-    ? 'An image was withheld while a frame from another origin, whose content Codebook cannot read, was on screen after a secret was typed.'
-    : 'An image was withheld while a secret control was not safe to draw.'
+  return WITHHELD_IMAGE_SENTENCES[reason]
 }
