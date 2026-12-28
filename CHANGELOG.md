@@ -1,5 +1,53 @@
 # Changelog
 
+## [0.2.204.0] - 2026-12-28 (development candidate)
+
+Cycle 0226 ([Issue #543](https://github.com/laststance/codebook/issues/543)), a feature cycle. **Codebook is made for the codebase you open, whichever it is. Nothing in it is fitted to a chosen project any more, and nothing judges what your chat writes by counts, subjects or wording: your chat decides what this code needs explained, and Codebook checks that it is true and safe. MCP API `1.74`, bundled skill `1.1.19`. Every earlier saved study, history and Wiki stays readable.**
+
+### Added
+
+- **Swift packages.** Ask about code of a package with a `Package.swift`: your chat runs one of its tests (XCTest or Swift Testing), and it pauses in the editor's debugger, with a replay. Scripts that call `swiftc` themselves work as before.
+- **Tests by Jest, Mocha and tape, test files that Node runs by itself, and PHP tests written with Pest 1 to 4,** wherever in the repository they stand. The project's own runner and configuration decide what a test is.
+- **Next.js 13.5 to 16,** whether your `dev` script uses Turbopack or webpack (Codebook starts it with webpack). An older Next is refused before the start, with its version. A page is explained at whatever address it answers: a middleware or the `rewrites` setting may serve `/` from the page of a language, and the page may stand in a route group.
+- **Chrome extensions with any build,** or none: your chat names the build command and its output folder. Prepared data can be given to any API of Chrome an extension reads.
+- **Vite 4 to 8, Expo 51 to 59 and react-scripts 3 to 5;** libraries built with npm, pnpm, Yarn or Bun; plain pages that load a library from any CDN address your page names.
+- **Every tracked text file can be cited,** whatever its language or folder, up to one size for all.
+- **A run waits for its window.** When the editor window stands behind another one, a page run or an extension run says so, your chat can ask you to come back, and the run goes on once you do.
+- **Flow and sequence diagrams are laid out by Codebook:** no line runs through a box or a label, in Japanese as in English, and a wide one scrolls instead of shrinking.
+
+### Changed
+
+- **A Wiki says what the code is for, when you use it and how one case goes through it,** in the chapters your chat finds right for this repository. There is no smallest number of pages, words, citations or figures. Publishing refuses only what is untrue, unsafe or unreadable: a citation without its line, a quotation that is not the file's, a secret, a broken page, a file of yours that would be lost.
+- **Questions about a Wiki** choose their source the same way for every language, and a Wiki that is being written ends on silence instead of after a fixed time.
+- **Code about signing in can be read.** In a figure of a Wiki and in what a question sends to the model, only a written value that could itself be a credential reads `[masked]`. Lines that merely name a token, a session or a password were hidden too: of 100,000 ordinary lines about 900, now about 20.
+- **What a chat saves for you is written in your language.**
+- **A replay is headed once, by what you wanted to learn.** The long name of the test or the page stands below it.
+- **The question before a run** names the test in quotation marks and its folder in words.
+
+### Fixed
+
+- A Next app whose middleware rewrites an address, as apps with localized routes do, opens. Its first page answered with a redirect to itself for ever.
+- The lock that a killed `next dev` leaves in the build folder no longer refuses a start.
+- A stop in the code of the page that the last operation opens, by a sent form, a link or the app's own script, pauses there. The run ended with a false notice that the source had changed.
+- A run whose declared result, stop or value did not come keeps its whole replay. Once its first stop was saved, every later save was refused with "Recording context rewrites captured facts."
+- A Chrome extension that opens a page of its own when it is installed can be run, and its popup opens.
+- A Chrome extension whose side panel or page connects to its service worker again whenever the connection ends can be run; so can one whose popup or page is opened at a view of it (`popup.html#/home`).
+- A citation of a file with a plus in its name, as every page of a SvelteKit app has (`+page.svelte`), opens that file. A cited file that is gone is named, with the way out.
+- A sign-in password that is an ordinary word no longer hides file names and paths of the saved replay.
+- A learning book that is full says what to do next.
+- A translated Chrome extension is called by its name instead of `__MSG_…__`.
+- A stop in Rust, Swift or C code where a variable has no value yet no longer reads billions of bytes and ends the run without values.
+- A stop in a Rust project that optimizes its tests or its development build shows its variables: the packages that hold the test or a stop are compiled without optimization, every other one as your project builds it.
+- A stop in a large Chrome extension is found, also when its code stands in a bundle that other bundles share, or behind a long chain of imports.
+- A run that recorded nothing says so in the status bar, and no longer offers to save a replay that a click then refuses.
+- A stop shows that a value is missing, whatever its name: `token = undefined` was hidden as a secret, although it is often the answer. So are an empty text, `true` and `false`; everything else under a secret's name stays hidden.
+- Your chat may ask for a source by a round number of lines: a range that runs over the end of the file gives the lines that are there. It was refused, once for every short file.
+
+### For contributors
+
+- `tools/trial-repositories/pick.mjs` draws the repository of each trial at random from open source, refuses the projects of the final acceptance and every repository used before, and keeps the list.
+- Tests use made-up projects only, and one test keeps the names of tried projects out of the skill, the help, the README and the source.
+
 ## [0.2.203.0] - 2026-12-28 (development candidate)
 
 Cycle 0225 ([Issue #539](https://github.com/laststance/codebook/issues/539)), a maintenance cycle on the types of the code. Nothing changes in the extension you install.
