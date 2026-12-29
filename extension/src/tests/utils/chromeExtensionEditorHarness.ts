@@ -570,6 +570,17 @@ export async function extensionEditorHarness(
     started,
     stopped,
     editorBreakpoints,
+    /** The learner sets a breakpoint of their own. */
+    learnerSetsBreakpoint(file: string, line: number): void {
+      editorBreakpoints.push(
+        new SourceBreakpoint(
+          new Location(
+            { fsPath: join(folder, file) },
+            new Position(line - 1, 0),
+          ),
+        ),
+      )
+    },
     /** Holds every `stopDebugging` call (after it is counted) until the test settles `gate`, so a stop stays in flight. */
     holdStopDebugging(gate: Promise<void>): void {
       stopGate = gate

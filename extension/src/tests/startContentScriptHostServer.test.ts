@@ -112,12 +112,13 @@ test('startContentScriptHostServer serves built-in HTML, enforces Host header, a
 // protects=a page reaches the browser as what its declared name says: a PDF opens in the viewer, and a page that is a link to a file without an ending opens as a page; fails_when=either is sent as a stream of bytes, which Chrome loads down; no_claim=Chrome's viewer (chromeExtensionOpeningRealChrome.test.ts)
 test('the host page is served as what its declared name says', async (context) => {
   // Arrange
+  const pageRoot = await realpath(tmpdir())
   const serve = async (pathname: string, absolutePath: string) => {
     const server = await startContentScriptHostServer({
       kind: 'file',
       hostname: '127.0.0.1',
       pathname,
-      pageRoot: tmpdir(),
+      pageRoot,
       absolutePath,
       bytes: Buffer.from('bytes'),
     })

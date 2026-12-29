@@ -64,6 +64,8 @@ const CHROME_EXTENSION_EVENT_WHEN: Record<string, string> = {
     'once, with how many output lines the run dropped after its output limit',
   'chrome-extension.hit-outside':
     'a declared line ran in another operation than its stop names (operation 0 is the opening), or in the opening although its stop names no operation; Codebook let it run on and the stop stays set; once per stop and side',
+  'chrome-extension.stop-replaced':
+    'the editor or its debugger had moved declared stops off their lines; Codebook set them anew',
   'chrome-extension.repeat-hit':
     'a declared stop that was already captured ran again; it is resumed',
   'chrome-extension.surface-lost':
@@ -71,7 +73,7 @@ const CHROME_EXTENSION_EVENT_WHEN: Record<string, string> = {
   'chrome-extension.context-mismatch':
     'a declared line paused in the other context than the stop declares; it is resumed',
   'chrome-extension.intervention':
-    'Codebook stopped or started the service worker, let a declared line of the opening run on (resume-prepare-pause) or re-armed a stop after a worker restart',
+    'Codebook stopped or started the service worker, let a declared line of the opening run on (resume-prepare-pause), let a pause run on that stood where the editor had moved a stop to (resume-moved-stop) or re-armed a stop after a worker restart',
   'chrome-extension.worker-start':
     'once per wake that started the service worker, with how many `ServiceWorker.startWorker` commands Codebook sent before the worker was listed or the wake bound passed',
   'chrome-extension.phase':

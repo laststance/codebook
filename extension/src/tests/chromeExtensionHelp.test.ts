@@ -258,6 +258,7 @@ test('the help lists every journal event the run writes, with its published fiel
         'chrome-extension.hit-outside',
         'stopIndex, path, line, context, operation',
       ],
+      ['chrome-extension.stop-replaced', 'stops'],
       ['chrome-extension.repeat-hit', 'stopIndex, path, line'],
       ['chrome-extension.surface-lost', 'surface'],
       ['chrome-extension.context-mismatch', 'stopIndex, context'],

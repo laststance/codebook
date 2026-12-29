@@ -47,6 +47,7 @@ import {
 } from './constants'
 import type { DebugSessionId, DebugThreadId, StopNumber } from './domainTypes'
 import { StudyError } from './errors'
+import { ownedBreakpointLedger } from './ownedBreakpointLedger'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import { FlatCdpCommandError } from './runtimeSupport/flatCdpConnection'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
@@ -115,6 +116,14 @@ function isStoppableKind(kind: SessionKind): kind is StoppableSessionKind {
 function kindOfContext(context: ExtensionStopContext): StoppableSessionKind {
   if (context === 'service-worker') return 'worker'
   return context === 'content-script' ? 'content-script' : 'page'
+}
+
+/** Whether the learner has a breakpoint of their own in the editor. @example hasLearnerBreakpoint() // => false while only Codebook's stops are set */
+function hasLearnerBreakpoint(): boolean {
+  return vscode.debug.breakpoints.some(
+    (breakpoint) =>
+      breakpoint.enabled !== false && !ownedBreakpointLedger.holds(breakpoint),
+  )
 }
 
 /**
@@ -429,6 +438,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     if (message.type === 'response') {
       const response = message as DebugProtocol.Response
       this.registry.onResponse(entry.session, response)
+      if (response.command === 'setBreakpoints') this.replaceMovedStops(entry)
       this.reconcileSetBreakpoints(entry, response)
       // An accepted resume lets its thread, or every thread, run on; a refused one leaves the pause.
       const ranOn = this.pendingResumes.takeAnswered(entry.session.id, response)
@@ -519,6 +529,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     event: DebugProtocol.Event,
   ): void {
     this.registry.onEvent(entry.session, event)
+    this.replaceMovedStops(entry)
     if (entry.kind !== 'worker' && entry.kind !== 'content-script') return
     const news = breakpointNewsSchema.safeParse(event.body)
     if (!news.success) return
@@ -538,6 +549,16 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       return
     }
     this.trackWorkerBreakpoint(index, verified)
+  }
+
+  /** Sets a stop anew that the editor or its debugger moved off its line, and journals it. The tracker hears of a message before the editor does, so the change waits for the end of this turn. */
+  private replaceMovedStops(entry: SessionEntry): void {
+    queueMicrotask(() => {
+      if (this.releaseBegun) return
+      const stops = this.registry.replaceMoved(entry.session)
+      if (stops.length > 0)
+        this.input.record('chrome-extension.stop-replaced', { stops })
+    })
   }
 
   /** Whether every unretired content-script stop is verified in a content-script session and none is withdrawn after a reload; fails fast if refused. */
@@ -605,7 +626,8 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   ): ExtensionHitVerdict | undefined {
     if (body.reason !== 'breakpoint') return undefined
     const ids = body.hitBreakpointIds ?? []
-    if (this.registry.hasForeignId(session, ids)) return undefined
+    if (hasLearnerBreakpoint() && this.registry.hasForeignId(session, ids))
+      return undefined
     return this.registry.verdictOf(session, context, ids)
   }
 
@@ -642,7 +664,14 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       CONTEXT_OF_KIND[entry.kind],
       body,
     )
-    if (!verdict) return this.keepLearnerPause(entry, threadId, body.reason)
+    if (!verdict) {
+      // A breakpoint that is neither Codebook's nor the learner's is one of Codebook's that was moved: nobody waits there.
+      if (body.hitBreakpointIds?.length && !hasLearnerBreakpoint()) {
+        this.recordIntervention('resume-moved-stop')
+        return this.autoResume(entry, threadId)
+      }
+      return this.keepLearnerPause(entry, threadId, body.reason)
+    }
     await this.actOnVerdict(entry, threadId, body.reason, verdict, epochAtStop)
   }
 

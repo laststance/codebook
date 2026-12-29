@@ -3,6 +3,7 @@ import {
   type ExtensionActionKind,
 } from '../chromeExtensionContracts'
 import {
+  EXTENSION_STOP_LIMIT,
   NODE_SERVER_EVENT_PATH_LIMIT_CHARS,
   NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
   PROCESS_OUTPUT_EVENT_LIMIT_CHARS,
@@ -59,6 +60,11 @@ const CHROME_EXTENSION_EVENT_FIELDS: Record<
     line: integerField(input.line),
     context: contextField(input.context),
     operation: integerField(input.operation),
+  }),
+  'chrome-extension.stop-replaced': (input) => ({
+    stops: Array.isArray(input.stops)
+      ? input.stops.map(integerField).slice(0, EXTENSION_STOP_LIMIT)
+      : [],
   }),
   'chrome-extension.repeat-hit': (input) => ({
     stopIndex: integerField(input.stopIndex),

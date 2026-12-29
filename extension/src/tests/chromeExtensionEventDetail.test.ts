@@ -113,6 +113,7 @@ test('omits an unlisted event type and lists every whitelisted type', () => {
     'chrome-extension.output',
     'chrome-extension.output-dropped',
     'chrome-extension.hit-outside',
+    'chrome-extension.stop-replaced',
     'chrome-extension.repeat-hit',
     'chrome-extension.surface-lost',
     'chrome-extension.context-mismatch',

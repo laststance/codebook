@@ -643,6 +643,7 @@ test('a learner breakpoint on a retired line is kept as the learner’s pause', 
   await until(() => run.debug.pauses()[0]?.status === 'captured')
   run.editor.adapter.learnerContinues(run.page)
   await until(() => run.debug.pauses().length === 0)
+  run.editor.learnerSetsBreakpoint('popup.js', 2)
   // Act
   run.editor.adapter.stop(run.page, 'breakpoint', [9_999], {
     file: run.editor.path('popup.js'),
@@ -663,6 +664,7 @@ test('a learner breakpoint sharing the line of a live declared stop keeps the pa
   // Arrange
   const run = await readyRun([PAGE_STOP])
   const ownedId = run.editor.adapterIdAt(run.page, 'popup.js', 2)
+  run.editor.learnerSetsBreakpoint('popup.js', 2)
   // Act
   run.editor.adapter.stop(run.page, 'breakpoint', [ownedId, 9_999], {
     file: run.editor.path('popup.js'),
@@ -671,6 +673,77 @@ test('a learner breakpoint sharing the line of a live declared stop keeps the pa
   await until(() => run.debug.pauses().length === 1)
   // Assert
   assert.equal(run.debug.pauses()[0]?.kind, 'learner')
+  assert.deepEqual(plain(run.debug.stopsNotReached()), [1])
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
+// protects=a stop that the editor or its debugger moves off its line while the run goes on is set anew there, and pauses there: a run in Devin Desktop once stood at a line that nobody had declared, and nobody could continue it; fails_when=the moved stop stays where it is, or its next hit on the declared line counts for nobody; no_claim=what makes an editor move one
+test('a stop that was moved off its line is set anew and pauses at its line', async () => {
+  // Arrange
+  const run = await readyRun([PAGE_STOP])
+  const movedId = run.editor.adapterIdAt(run.page, 'popup.js', 2)
+  // Act
+  run.editor.adapter.breakpointNews(run.page, movedId, true, 140)
+  await until(() => run.editor.adapterIdAt(run.page, 'popup.js', 2) !== movedId)
+  run.editor.adapter.stop(
+    run.page,
+    'breakpoint',
+    [run.editor.adapterIdAt(run.page, 'popup.js', 2)],
+    { file: run.editor.path('popup.js'), line: 2 },
+  )
+  await until(() => run.debug.pauses()[0]?.status === 'captured')
+  // Assert
+  assert.equal(run.debug.pauses()[0]?.kind, 'declared')
+  assert.deepEqual(plain(run.debug.stopsNotReached()), [])
+  assert.deepEqual(
+    run.events
+      .filter(({ type }) => type === 'chrome-extension.stop-replaced')
+      .map(({ detail }) => plain(detail)),
+    [{ stops: [1] }],
+  )
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
+// protects=a debugger that moves a stop every time does not keep the editor busy without end; fails_when=the stop is set anew after each move; no_claim=how such a stop is told (stopsMissed)
+test('a stop that is moved again and again is set anew three times at most', async () => {
+  // Arrange
+  const run = await readyRun([PAGE_STOP])
+  // Act
+  for (let round = 0; round < 6; round += 1) {
+    run.editor.adapter.breakpointNews(
+      run.page,
+      run.editor.adapterIdAt(run.page, 'popup.js', 2),
+      true,
+      140,
+    )
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  // Assert
+  assert.equal(
+    run.events.filter(({ type }) => type === 'chrome-extension.stop-replaced')
+      .length,
+    3,
+  )
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
+// protects=a run never waits for a learner at a breakpoint that the learner did not set; fails_when=a hit of a moved stop is kept as the learner's pause although the editor holds none of theirs; no_claim=a debugger statement or the learner's Pause, which name no breakpoint
+test('a hit of a breakpoint that nobody set runs on when the learner has none', async () => {
+  // Arrange
+  const run = await readyRun([PAGE_STOP])
+  // Act
+  run.editor.adapter.stop(run.page, 'breakpoint', [9_999], {
+    file: run.editor.path('popup.js'),
+    line: 140,
+  })
+  await until(() =>
+    run.editor.requests.some(({ command }) => command === 'continue'),
+  )
+  // Assert
+  assert.deepEqual(run.debug.pauses(), [])
   assert.deepEqual(plain(run.debug.stopsNotReached()), [1])
   await run.debug.release()
   await run.editor.dispose()
