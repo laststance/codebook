@@ -1,0 +1,17 @@
+{
+  "name": "signed-in-elsewhere",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --webpack"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@types/node": "24",
+    "@types/react": "19"
+  }
+}

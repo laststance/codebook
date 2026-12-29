@@ -10,7 +10,14 @@ const WITHHELD_IMAGE_SENTENCES: Readonly<
     'An image was withheld while a frame from another origin, whose content Codebook cannot read, was on screen after a secret was typed.',
   'error-page':
     'An image was withheld because the application had answered with an error page, which can print the cookies of your session.',
+  'another-site':
+    'The page was on another site, of which Codebook keeps no picture.',
 }
+
+/** Every such sentence, for a reader that tells a picture kept out on purpose from one that was lost ({@link STUDY_UI_OPTIONS}). */
+export const WITHHELD_IMAGE_TEXTS: readonly string[] = Object.values(
+  WITHHELD_IMAGE_SENTENCES,
+)
 
 /**
  * Names, in a sentence for the learner, why an image was withheld.

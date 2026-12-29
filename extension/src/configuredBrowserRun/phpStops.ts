@@ -251,6 +251,8 @@ export class PhpStops implements PhpRequestJudge {
     })
     if (verdict.action === 'resume') return passed(verdict.reason)
     this.pausedRequests.set(stamp, request)
+    // PHP's values are read once this answer is there, with everything hidden that its request can bring.
+    await this.host.sentBackHidden
     return {
       action: 'pause',
       request: servedRequestFactOf(request, {

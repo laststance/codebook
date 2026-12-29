@@ -43,7 +43,11 @@ import {
 } from './constants'
 import { CursorCdpBridge } from './cursorCdpBridge'
 import type { SavedSessionRunLease } from './savedSessionTypes'
-import type { SecretFrameGate, SecretFrameVerdict } from './secretFrameGate'
+import type {
+  SecretFrameGate,
+  SecretFrameVerdict,
+  SecretFrameWithholdReason,
+} from './secretFrameGate'
 import { awaitResponse } from './utils/awaitResponse'
 import { errorWithPathHidden } from './utils/errorWithPathHidden'
 import {
@@ -833,6 +837,16 @@ export class HostBrowser {
       (await this.secretFrameGate?.admitCapture(requestedAtMs, Date.now())) ??
       'pass'
     )
+  }
+
+  /** Declares a time without pictures in the recording ({@link BrowserViewport.declareGap}). Called by {@link ConfiguredBrowserRun} when the page comes to another site. @example browser.declareGap('another-site') */
+  declareGap(reason: SecretFrameWithholdReason): void {
+    this.viewport?.declareGap(reason)
+  }
+
+  /** Lets Chrome draw a page that stands still once more, after a moment ({@link BrowserViewport.drawAgain}). Called by {@link ConfiguredBrowserRun} when the page is back from another site. @example browser.drawAgain(50) */
+  drawAgain(afterMs: number): void {
+    this.viewport?.drawAgain(afterMs)
   }
 
   /**

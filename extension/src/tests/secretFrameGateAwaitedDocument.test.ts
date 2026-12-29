@@ -277,14 +277,19 @@ async function signedInThrough(
         waits.push('ends')
         gate.endDocumentWait()
       },
+      withholdOtherSite: () => gate.withholdOtherSite(),
+      releaseOtherSite: () => gate.releaseOtherSite(),
     },
     isMainFrame: (frameId) => frameId === mainFrameId,
+    isOwned: (asked) => asked === origin,
+    onSentBack: () => undefined,
+    onLongFormSentBack: () => undefined,
   })
   awaited.watch(cdp)
   cdp.on('Page.frameNavigated', ({ frame }) => {
     if (frame.parentId) return
     mainFrameId = frame.id
-    awaited.noteDocument(frame.loaderId)
+    awaited.noteDocument(frame)
   })
   await cdp.request('Page.enable', undefined)
   await cdp.request('Network.enable', {})

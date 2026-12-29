@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.2.209.0] - 2026-12-29 (development candidate)
+
+Cycle 0204 ([Issue #520](https://github.com/laststance/codebook/issues/520)), a feature cycle, last of three parts. **Ask what happens when you sign in with another service.** The run follows the way over that service's site and back, pauses in the code your application takes you back with and goes on to the page behind it, in one run and one replay. MCP API 1.78, skill 1.1.24.
+
+### Added
+
+- **A path may lead over another site that leads back by itself,** such as a sign-in service that already knows you, in Next and Vite apps. Until now another site ended the run. The next operation names its page or opens an address; Codebook waits up to 10 s for your application (20 s for the result) and sends nothing meanwhile.
+- **A stop in the code that the service leads back to** (a callback's route handler, a page's own code, the API server) can pause while the other site still stands. That pause has no picture, and the run then ends as partial.
+- When the page does not come back, the run says what you can do, by how it got its session: set up a saved session, sign in there once more, or leave out `session: "fresh"`. When Chrome cannot reach the service, it says that.
+
+### Fixed
+
+- A link whose text runs over several lines can be clicked. It was refused as covered, because the middle of its whole box lies beside the text.
+- A click on a page that still loads its scripts no longer lets the debugger step on through the bundle until the run ends: Codebook sets the breakpoints of the stops that follow an operation only once the page has finished loading and stands still.
+
+- A replay that lacks pictures on purpose, on another site or while a typed secret could show, says `Recording saved.` with the reason. It read `Recording incomplete` and offered **Retry storage / refresh**, which changed nothing.
+
+### Security
+
+- **Nothing of the other site stands in a recording or in Codebook's records:** no picture, no address, no script and no text. The replay says why the time has no picture.
+- **Every value that the service sends you back with,** such as a code and a state, is hidden from 16 characters on, in your server's code and in your page's. What your code gets in exchange, such as a token, stays readable: use a test account.
+- **A password typed before the way over another site stays in your application's page.** The check that keeps it out of pictures asks only a page that it saw to be your application's.
+
 ## [0.2.208.0] - 2026-12-29 (development candidate)
 
 Cycle 0204 ([Issue #520](https://github.com/laststance/codebook/issues/520)), a feature cycle, second of three parts. **Ask what a visitor gets at a page they may not see, or whether an entry is still there after a reload.** The run opens the address, pauses in the code that guards the page and tells where the application sent the visitor. MCP API 1.77, skill 1.1.23.

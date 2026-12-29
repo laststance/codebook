@@ -25,6 +25,7 @@ export interface PageStopsHost {
   readonly giveUpPageStop: ConfiguredBrowserRun['giveUpPageStop']
   readonly hideCookies: ConfiguredBrowserRun['hideCookies']
   readonly inHitTurn: ConfiguredBrowserRun['inHitTurn']
+  readonly isOnOtherSite: boolean
   readonly isOwned: ConfiguredBrowserRun['isOwned']
   readonly isPageEntryPause: ConfiguredBrowserRun['isPageEntryPause']
   readonly mainFrameUrl: ConfiguredBrowserRun['mainFrameUrl']
@@ -87,6 +88,9 @@ export function createPageStopsHost(run: ConfiguredBrowserRun): PageStopsHost {
     inHitTurn: (...args) => run['inHitTurn'](...args),
     isOwned: (...args) => run['isOwned'](...args),
     isPageEntryPause: (...args) => run['isPageEntryPause'](...args),
+    get isOnOtherSite() {
+      return run['awaitedDocument'].isOnOtherSite
+    },
     get mainFrameUrl() {
       return run['mainFrameUrl']
     },
@@ -114,6 +118,7 @@ export function createPageStopsHost(run: ConfiguredBrowserRun): PageStopsHost {
     pathMasking: () => ({
       maskers: run['requestPathMaskers'],
       learnerSecrets: run['requestPathLearnerSecrets'](),
+      sentBack: run['awaitedDocument'].sentBack,
     }),
     namesForeignBreakpoint: (...args) => run['namesForeignBreakpoint'](...args),
     // The path is the file's real one, so the folder it has to lie in is the repository's real one.

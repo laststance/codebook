@@ -36,6 +36,7 @@ import {
   WITHHOLD_REASON_OF_VERDICT,
   type SecretFrameGate,
   type SecretFrameVerdict,
+  type SecretFrameWithholdReason,
 } from '../../runtimeSupport/secretFrameGate'
 import { CdpRequestTimeoutError } from '../../runtimeSupport/utils/cdpRequestTimeoutError'
 import { describeWithheldImage } from '../../runtimeSupport/utils/describeWithheldImage'
@@ -544,6 +545,8 @@ export async function configuredRuntimeHarness(
       | 'world-refused'
       | 'world-without-id'
       | 'frame-tree-without-frame'
+    /** The form that the page answers with after a moment when it is asked for one that its news left out (`Network.getRequestPostData`); without it the page has none. */
+    longFormBody?: string
     /** The body of every answer the page got (`Network.getResponseBody`); without it the page has none any more. */
     responseBody?: string
     /** Makes the stand-in page refuse `Network.enable` with this message, as an editor's page channel without the Network domain does; by default the page enables it. */
@@ -1247,6 +1250,7 @@ export async function configuredRuntimeHarness(
     heldPhase: string | undefined,
     releaseCapture = (): void => {},
     captureEntered = (): void => {}
+  const applicationPageOrigin = pageOrigin
   let run: ConfiguredBrowserRun
   let currentColumn = 1,
     currentLine = 1,
@@ -1272,6 +1276,7 @@ export async function configuredRuntimeHarness(
   // The source lines the adapter verifies a breakpoint on; a request on any other line stays unverified, as a debugger leaves one on a line without a mapped position.
   let verifiableLines: number[] | undefined
   let recordingObserver = (): ViewportRecordingObserver | undefined => undefined
+  const pictureSteps: string[] = []
   // The generated places the adapter lists as break locations of the module; without them it cannot answer.
   let possibleBreakLocations: GeneratedPlace[] | undefined
   // Every scan of a sealed map the run asked its verifiers for, in order.
@@ -2090,7 +2095,10 @@ export async function configuredRuntimeHarness(
           result: { subtype: 'node', objectId: `control:${selector}` },
         }
       }
-      if (method === 'Runtime.callFunctionOn') {
+      if (
+        method === 'Runtime.callFunctionOn' &&
+        parameters?.objectId !== 'document'
+      ) {
         const answer = {
           result: { value: answerFunctionCall(parameters ?? {}) },
         }
@@ -2122,14 +2130,23 @@ export async function configuredRuntimeHarness(
           })
         return {}
       }
+      // The document that stands, looked at before a typed value goes to it.
+      if (parameters?.expression?.startsWith('globalThis\n'))
+        return { result: { objectId: 'document' } }
+      const askedInDocument =
+        method === 'Runtime.callFunctionOn'
+          ? String(parameters?.functionDeclaration)
+          : undefined
+      if (askedInDocument?.includes('location.href'))
+        return { result: { value: `${pageOrigin}/` } }
+      const gateExpression =
+        askedInDocument ??
+        (method === 'Runtime.evaluate' ? parameters?.expression : undefined)
       // The secret frame gate's in-page observer: installed on a password control, it reports the time a script made the control draw its text.
-      if (
-        method === 'Runtime.evaluate' &&
-        parameters?.expression?.includes(SECRET_FRAME_OBSERVER_GLOBAL)
-      ) {
+      if (gateExpression?.includes(SECRET_FRAME_OBSERVER_GLOBAL)) {
         if (options.isGateUnanswered?.())
-          throw new CdpRequestTimeoutError('Runtime.evaluate')
-        const expression = parameters.expression
+          throw new CdpRequestTimeoutError(method)
+        const expression = gateExpression
         if (expression.startsWith('window['))
           return {
             result: {
@@ -2428,6 +2445,12 @@ export async function configuredRuntimeHarness(
             },
           }
         }
+      }
+      if (method === 'Network.getRequestPostData') {
+        if (options.longFormBody === undefined)
+          throw new Error('No post data available for the request')
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        return { postData: options.longFormBody }
       }
       if (method === 'Network.getResponseBody') {
         if (options.responseBody === undefined)
@@ -3018,6 +3041,17 @@ export async function configuredRuntimeHarness(
             viewportReady = true
           }
           resumeViewport(): void {}
+          drawAgain(): void {
+            pictureSteps.push('drawn again')
+          }
+          declareGap(reason: SecretFrameWithholdReason): void {
+            pictureSteps.push(`gap: ${describeWithheldImage(reason)}`)
+            const observer = recordingObserver()
+            observer?.gap?.({
+              elapsedMs: observer.elapsedMs(),
+              reason: describeWithheldImage(reason),
+            })
+          }
           async endRecordingHistory(): Promise<void> {
             if (options.holdRecordingHistoryEnd) await historyEndReleased
           }
@@ -3794,15 +3828,22 @@ export async function configuredRuntimeHarness(
       path: string,
       kind: 'document' | 'within-document',
       loaderId?: string,
+      unreachableUrl?: string,
     ): void {
       const onRunOrigin = path.startsWith('/')
       const url = onRunOrigin ? `${localhostOrigin}${path}` : path
       // The page's pathname has no query; the event's URL keeps it, as a redirect to sign-in carries a callback.
       pagePathname = new URL(url).pathname
-      if (!onRunOrigin) pageOrigin = new URL(url).origin
+      // Back from another site the page answers with the application's own origin again.
+      pageOrigin = onRunOrigin ? applicationPageOrigin : new URL(url).origin
       if (kind === 'document')
         listeners.get('Page.frameNavigated')?.({
-          frame: { id: 'main', url, ...(loaderId && { loaderId }) },
+          frame: {
+            id: 'main',
+            url,
+            ...(loaderId && { loaderId }),
+            ...(unreachableUrl && { unreachableUrl }),
+          },
         })
       else
         listeners.get('Page.navigatedWithinDocument')?.({
@@ -3825,7 +3866,7 @@ export async function configuredRuntimeHarness(
         listeners.get('Network.requestWillBeSent')?.({
           requestId,
           frameId,
-          request: { url, method },
+          request: { url, method, headers: {} },
           type,
           // The browser's own start of the request, in seconds since the epoch; absent as an older event.
           ...(wallTime === undefined ? {} : { wallTime }),
@@ -4133,6 +4174,8 @@ export async function configuredRuntimeHarness(
     leaveNextBindingLookupUnanswered(): void {
       isNextBindingLookupUnanswered = true
     },
+    /** What the run told the recording beside its pictures: a declared gap by its sentence, and `drawn again`, in order. */
+    pictureSteps,
     observeRecording(
       observer: () => ViewportRecordingObserver | undefined,
     ): void {

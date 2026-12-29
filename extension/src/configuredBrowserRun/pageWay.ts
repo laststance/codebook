@@ -391,8 +391,9 @@ export class PageWay {
       this.heldUntil(nowMs) - (this.heldAtDispatchMs[operation - 1] ?? 0)
     const limitMs = PAGE_ANSWER_LIMIT_MS - (nowMs - sentAtMs - readMs)
     const asked = this.navigations.filter(
-      ({ window, isRefresh, state }) =>
-        window >= operation && !isRefresh && state !== 'over',
+      // What was sent on to another site is no debt of the application any more.
+      ({ window, isRefresh, state, isAway }) =>
+        window >= operation && !isRefresh && !isAway && state !== 'over',
     )
     const isOwed = asked.some(({ endedAtMs }) => endedAtMs === undefined)
     const endedAtMs = Math.max(0, ...asked.map((ask) => ask.endedAtMs ?? 0))

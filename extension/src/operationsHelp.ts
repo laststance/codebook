@@ -17,6 +17,7 @@ import {
   RESULT_CONDITION_RULE,
   SERVER_STOP_IMAGE_UNAVAILABLE_TEXT,
   GUARDED_VISIT_API,
+  OTHER_SITE_API,
   SEVERAL_PAGES_API,
   SERVER_STOP_PAGE_NOT_DRAWN_TEXT,
   STOP_IMAGE_UNAVAILABLE_TEXT,
@@ -31,6 +32,7 @@ import {
 } from './constants'
 import { ERROR_RECOVERY, type ErrorCode } from './errors'
 import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
+import { ACTIVE_TIMEOUT_MS } from './runtimeSupport/constants'
 
 /**
  * Every code a version 3 run adds, in the order the help's error table lists them: the refusals of one operation, then the failures that end a run.
@@ -297,6 +299,9 @@ const PRESS_REFUSAL_ROWS: Record<
 /** The settle bound in whole seconds, as the help words it. */
 const SETTLE_BOUND_SECONDS = OPERATION_SETTLE_BOUND_MS / MILLISECONDS_PER_SECOND
 
+/** How long a run waits for its result, in whole seconds, as the help words it. */
+const RESULT_BOUND_SECONDS = ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND
+
 /**
  * Reads the audience a recovery text of {@link ERROR_RECOVERY} names, so the help's error table cannot disagree with the error.
  * @param code - A code of {@link OPERATIONS_ERROR_CODES}.
@@ -423,7 +428,7 @@ export function operationsHelp() {
       kinds: [
         'text: { kind: "text", title, selector, text } puts the whole text into a text-like input, a textarea or a number input at once: one insertion with one input event and no key events. Add typing to type it key by key (see typing). Or { kind: "text", title, selector, secret: "ask-learner" } for a secret, with no text. Exactly one of text and secret.',
         'choose: { kind: "choose", title, selector, value } selects the enabled option with that value in a native single <select>. A list that is no select element (a button that opens one) is driven with click operations: one opens it, one takes the option.',
-        'click: { kind: "click", title, selector } presses the one visible enabled target at its centre.',
+        'click: { kind: "click", title, selector } presses the one visible enabled target at its centre, a link over several lines at the centre of one of them.',
       ],
       limits: `Up to ${REPOSITORY_OPERATION_LIMIT} operations; titles are distinct; a text or choose selector must match one visible enabled control, otherwise the operation is refused with INPUT_NOT_ACCEPTED and nothing is sent (goesOnWithout.refusedOperation says how to send it corrected). An optional after on an operation is checked before the next operation is offered. A text operation needs none for the text itself: Codebook reads it back (valueCheck).`,
       typing: {
@@ -515,7 +520,18 @@ export function operationsHelp() {
         'Every value is a placeholder: take them as operationsQuickStart.copyFrom says. The article of the book cites the code of every stop; anchorIndex names the citation of each.',
       pauses:
         'page of a pause: { path, route, basis }. address: the browser showed the page. navigation: the page was on its way there, and the browser did not show it yet. route: Next rendered this route on the server. unconfirmed: Codebook could not tell which page the code ran for; say so and never name the page as certain. page of operations[i] is the path that stood in the browser when the input was sent; resultPage is the path in the picture of the result.',
-      limits: `Up to ${REPOSITORY_OPERATION_LIMIT} operations. Another site on the way (a sign-in service, a payment page) ends the run before the next operation: end the run with the operation that leads there.`,
+      anotherSite: {
+        minimumApi: OTHER_SITE_API,
+        use: `The path may lead over another site that leads back by itself, such as a sign-in service that already knows the visitor. Name the page of the next operation, or open an address with it: Codebook waits up to ${SETTLE_BOUND_SECONDS} s for the application, and after the last operation up to ${RESULT_BOUND_SECONDS} s for the result. Nothing is sent there, and no picture, address or text of it stands in the recording: the replay has an unrecorded gap.`,
+        session:
+          'Only the saved session is known there. Leave out session: "fresh", a packageRoot below the root (such a run uses no saved session), and signInPaths when the path leads over the sign-in page. Begin where the control for it stands: the saved session may be signed in to the application already, and then a sign-out comes first. A test account of that service, never a real one.',
+        callback:
+          "A stop in the code that the other site leads back to (a route handler, a page's code, the API server) can pause before the browser shows the application again; its picture then says so. Every value of that request is hidden, from 16 characters on. What the code gets in exchange, such as a token, is a new value and stays readable.",
+        result:
+          'A pause without a picture makes the run end as partial. That is no fault of the application or of the run.',
+        ends: 'OPERATION_PAGE_NOT_SHOWN says when the page did not come back, and what the learner can do; ask before a new run, and after a second one like it stop and tell the learner. A site that stops the debugger by itself ends the run.',
+      },
+      limits: `Up to ${REPOSITORY_OPERATION_LIMIT} operations.`,
     },
     operationsPress: {
       anchor: 'codebook://help/repository-browser#press',

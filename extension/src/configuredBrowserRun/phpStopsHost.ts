@@ -25,6 +25,7 @@ export interface PhpStopsHost {
   readonly participants: ConfiguredBrowserRun['participants']
   readonly requestFactContextOf: ConfiguredBrowserRun['requestFactContextOf']
   readonly routeHandlerRequests: ConfiguredBrowserRun['routeHandlerRequests']
+  readonly sentBackHidden: ConfiguredBrowserRun['sentBackHidden']
   readonly snapshots: ConfiguredBrowserRun['snapshots']
   readonly track: ConfiguredBrowserRun['track']
   readonly typedCharactersAt: ConfiguredBrowserRun['typedCharactersAt']
@@ -79,6 +80,9 @@ export function createPhpStopsHost(run: ConfiguredBrowserRun): PhpStopsHost {
     requestFactContextOf: (...args) => run['requestFactContextOf'](...args),
     get routeHandlerRequests() {
       return run['routeHandlerRequests']
+    },
+    get sentBackHidden() {
+      return run['sentBackHidden']
     },
     get snapshots() {
       return run['snapshots']

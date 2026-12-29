@@ -22,6 +22,7 @@ import {
 } from '../constants'
 import type { NodeHistoryProfile } from '../nodeHistoryRepository'
 import { NODE_TEST_TIMING_STOP_TEXT } from '../nodeTestNativeConstants'
+import { WITHHELD_IMAGE_TEXTS } from '../runtimeSupport/utils/describeWithheldImage'
 import { BASH_SCRIPT_REPLAY_TEXT } from '../utils/describeBashScriptReplay'
 import { NODE_EXTENSION_REPLAY_TEXT } from '../utils/describeExtensionReplay'
 import { NODE_SCRIPT_REPLAY_TEXT } from '../utils/describeNodeScriptReplay'
@@ -268,6 +269,8 @@ export const STUDY_UI_OPTIONS = {
   emptyRoom: { maxPx: 360, maxOfPane: 0.5 },
   /** The outcomes of a study that tell of a failure or of missing evidence, which a replay says before its explanation. */
   failedOutcomes: ['partial', 'not-demonstrated'],
+  /** Why a recording has a time without pictures on purpose: it is saved whole, and nothing can be tried again. */
+  withheldImageTexts: WITHHELD_IMAGE_TEXTS,
   /** Where the learner reads: the first text from a quarter down the pane, looked for in steps smaller than a line. */
   readingLine: { fraction: 0.25, stepPx: 8 },
   /** The states in which this window's run is over, whichever profile it has: the summary of a replay offers no control of such a run ({@link studyHtml}'s live strip). */

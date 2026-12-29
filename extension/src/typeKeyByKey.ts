@@ -28,6 +28,8 @@ export interface TypingPort {
   readonly cdp: Pick<Cdp, 'request'>
   /** The loopback origins the page may be at. */
   origins(): readonly string[]
+  /** Whether the page shows another site or is on its way there: no key is sent then. */
+  mayShowOtherSite?(): boolean
   /** Throws when the run is no longer alive. */
   assertCurrent(): void
   /** Waits for the delay, ending early with a throw when the run is cancelled. */
@@ -150,7 +152,7 @@ type Typing = {
 /**
  * Reads the field through the page's channel.
  * @param typing - The typing under way.
- * @returns The parsed reading; `undefined` when the field's document is gone.
+ * @returns The parsed reading; `undefined` when the field's document is gone or on its way out to another site.
  * @example (await readTarget(typing))?.counts.keydown // => 2
  */
 async function readTarget({
@@ -166,6 +168,8 @@ async function readTarget({
     })
     .catch(() => undefined)
   port.assertCurrent()
+  // The old field still answers while another site is asked for, which could get the next key instead.
+  if (port.mayShowOtherSite?.()) return undefined
   return targetSchema.safeParse(answer?.result?.value).data
 }
 

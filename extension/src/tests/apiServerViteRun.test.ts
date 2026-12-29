@@ -100,6 +100,34 @@ test('a proxied page request is the attributed request of an API pause and the r
   assert.equal(fact.sentence.includes('POST /api/rpc/switches/switchTo'), true)
 })
 
+// Value: protects=a sign-in whose callback stands in the API server: the code of the service is in no recording, and the answer's page is the application's; fails_when=only requests to the page's own origin count as the way back
+test('a sign-in service that leads back to the API server has its code hidden', async (context) => {
+  // Arrange
+  const harness = await apiServerRunHarness(context, { adapter: 'vite-dev' })
+  await harness.run.prepare()
+  await sendOperation(harness, 1)
+  harness.pageRequest.start(
+    '7',
+    'http://127.0.0.1:4555/authorize?client=shop',
+    'Document',
+  )
+  harness.landOn('http://127.0.0.1:4555/authorize', 'document')
+
+  // Act
+  harness.pageRequest.start(
+    '8',
+    'http://localhost:4100/auth/callback?code=made-up-code-0001',
+    'Document',
+    'main',
+    'GET',
+  )
+  await apiServerHit(harness)
+  await publishedPause(harness)
+
+  // Assert
+  assert.deepEqual([...harness.run.learnerSecrets], ['made-up-code-0001'])
+})
+
 // Value: protects=D32 on Vite: the API's pwa-node attach resolves source maps in the opened repository and never in node_modules, so a window opened on another folder still binds the stop; fails_when=the key is absent, covers node_modules, or names the unresolved repository path; no_claim=js-debug binding the breakpoint (the native check)
 test('the API attach of a vite-dev run carries resolveSourceMapLocations for the repository root', async (context) => {
   // Arrange

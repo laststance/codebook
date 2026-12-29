@@ -51,6 +51,10 @@ class FakeElement {
   } {
     return { x: 10, y: 10, ...this.box }
   }
+  /** One box: the control stands on one line. */
+  getClientRects(): ReturnType<FakeElement['getBoundingClientRect']>[] {
+    return [this.getBoundingClientRect()]
+  }
   contains(other: unknown): boolean {
     return other === this
   }

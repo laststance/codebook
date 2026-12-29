@@ -865,6 +865,8 @@ export type ConfiguredRuntimeView = {
     secretNotVerified: number
     /** Images from the time an error page of the application was on screen; absent while there was none. */
     errorPage?: number
+    /** Images from the time the page was on another site or on its way there; absent while it never was. */
+    anotherSite?: number
   }
   failures: string[]
   events: RecordedEvent[]

@@ -34,6 +34,23 @@ test('a redirect during the entry render ends the run as NEXT_ENTRY_REDIRECTED n
   assert.match(failure, /entry path \/reception for \/reception\/other/)
 })
 
+// Value: protects=no address of a sign-in service stands in the reason of a run whose entry page leads there by itself; fails_when=the path of that site is read as one of the application's
+test('an entry page that goes on to another site during the render names no address of it', async (context) => {
+  // Arrange
+  const harness = await entryRenderHarness(context, { holdNavigation: true })
+  const prepared = harness.run.prepare()
+  await armedEntry(harness)
+  // Act
+  harness.landOn('http://127.0.0.1:4555/tenant/acme/authorize', 'document')
+  // Assert
+  await assert.rejects(prepared)
+  assert.match(
+    harness.run.view().failures[0]!,
+    /^NEXT_ENTRY_REDIRECTED: The page left the entry path \/reception for another site once the page loaded/,
+  )
+  assert.doesNotMatch(JSON.stringify(harness.run.view()), /tenant|4555/)
+})
+
 // Value: protects=X22 (AC 19) with the render classification: the shared layout of a redirect target holds the armed stop, its hit is another route's and is resumed without a pause, and the entry rule NEXT_ENTRY_REDIRECTED still decides when the browser commits the target; fails_when=the hit pauses the learner in a render that is not the entry's, or the run ends with another code; no_claim=Next's real redirect response; needs the render hit classification (route read) of the pause intake
 test('a redirect during the entry render resumes the target layout hit as another route before NEXT_ENTRY_REDIRECTED ends the run', async (context) => {
   // Arrange

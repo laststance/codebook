@@ -295,8 +295,14 @@ export async function pageStopsRun(
         harness.emitPageEvent('Network.requestWillBeSent', {
           requestId,
           frameId: 'main',
+          loaderId: `loader-${requestId}`,
           type: 'Document',
-          request: { url, method: 'GET', headers: {} },
+          request: {
+            url: url.split('#')[0],
+            ...(url.includes('#') && { urlFragment: `#${url.split('#')[1]}` }),
+            method: 'GET',
+            headers: {},
+          },
           ...(status !== undefined && { redirectResponse: { status } }),
         })
       ask(`${ORIGIN}${path}`)

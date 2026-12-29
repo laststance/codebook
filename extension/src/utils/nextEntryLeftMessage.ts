@@ -1,3 +1,5 @@
+import { ANOTHER_SITE_PLACE } from '../constants'
+
 import { redactNextEntryPath } from './redactNextEntryPath'
 
 /** When a Pages run found the page away from its entry path, and what that means for what was sent. */
@@ -24,7 +26,7 @@ const MOMENT_CLAUSES: Record<NextEntryLeftMoment, string> = {
  *
  * Why it exists: a Pages run observes only the page its entry path renders, so a client redirect after the load, or one that lands later before an input, ends the run before that input. Called by the configured browser run after the page loaded, before the first initial input and right before the click.
  * @param entryPath - The configured entry path.
- * @param pathname - The page's `location.pathname` when it was read.
+ * @param pathname - The page's `location.pathname` when it was read, or {@link ANOTHER_SITE_PLACE}.
  * @param moment - When it was read.
  * @returns The message.
  * @example
@@ -36,5 +38,7 @@ export function nextEntryLeftMessage(
   pathname: string,
   moment: NextEntryLeftMoment,
 ): string {
-  return `The page left the entry path ${redactNextEntryPath(entryPath)} for ${redactNextEntryPath(pathname)} ${MOMENT_CLAUSES[moment]}; the browser Codebook opened is closed with the run.`
+  const place =
+    pathname === ANOTHER_SITE_PLACE ? pathname : redactNextEntryPath(pathname)
+  return `The page left the entry path ${redactNextEntryPath(entryPath)} for ${place} ${MOMENT_CLAUSES[moment]}; the browser Codebook opened is closed with the run.`
 }

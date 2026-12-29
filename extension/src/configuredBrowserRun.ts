@@ -73,6 +73,11 @@ import {
   MAX_SECRET_EPOCH_RETRIES,
   MILLISECONDS_PER_SECOND,
   OPERATION_SETTLE_BOUND_MS,
+  OTHER_SITE_STOPPED_TEXT,
+  ANOTHER_SITE_PLACE,
+  OTHER_SITE_MARGIN_MS,
+  OTHER_SITE_UNWATCHED_TEXT,
+  PAGE_NEWS_WAIT_MS,
   REFERENCE_LENGTH_LIMIT,
   REPOSITORY_ADAPTER_PAUSE_JOURNAL_LIMIT,
   REPOSITORY_ADAPTER_PAUSE_LIMIT_MS,
@@ -106,6 +111,7 @@ import {
   VITE_SERVER_REQUEST_READER,
   REPOSITORY_RUN_TIMEOUT_MS,
   REPOSITORY_SCRIPT_DIAGNOSTIC_LIMIT,
+  SAVED_SESSION_ADAPTER_NAMES,
   SECRET_FRAME_SOURCE_URL,
   STOP_IMAGE_APPLICATION_NOT_YET_AVAILABLE_TEXT,
   CAPTURE_UNAVAILABLE_REASON,
@@ -257,6 +263,7 @@ import type {
 } from './runtimeSupport/savedSessionTypes'
 import {
   SecretFrameGate,
+  type SecretFrameWithholdReason,
   WITHHOLD_REASON_OF_VERDICT,
 } from './runtimeSupport/secretFrameGate'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
@@ -281,7 +288,6 @@ import {
 } from './staticPageRefusals'
 import type { TypingCounter, TypingProgress } from './typeKeyByKey'
 import { failsOnReload, servesViteModules } from './utils/adapterTraits'
-import { addressOriginOf } from './utils/addressOriginOf'
 import { afterOperationOf } from './utils/afterOperationOf'
 import {
   amongShownElements,
@@ -412,6 +418,7 @@ import { describeRenderRunMessage } from './utils/describeRenderRunMessage'
 import { detectPackedLibraryStop } from './utils/detectPackedLibraryStop'
 import { elapsedMsSince } from './utils/elapsedMsSince'
 import { entryRoutePatternOf } from './utils/entryRoutePatternOf'
+import { evaluateInOwnDocument } from './utils/evaluateInOwnDocument'
 import { bundleOfEvaluatedModule } from './utils/extractDevelopmentModule'
 import { findCdnAddresses } from './utils/findCdnAddresses'
 import { findNextRouteFolder } from './utils/findNextRouteFolder'
@@ -513,6 +520,7 @@ import { OperationAfterTimeoutError } from './utils/operationAfterTimeoutError'
 import { operationRefusalText } from './utils/operationRefusalText'
 import { operationRefusedOf } from './utils/operationRefusedOf'
 import { otherPageCopyNote, otherServerCopyNote } from './utils/otherCopyNote'
+import { otherSiteWords } from './utils/otherSiteWords'
 import { OutstandingPageRequests } from './utils/outstandingPageRequests'
 import {
   browserOriginOf,
@@ -637,6 +645,7 @@ import {
   suggestVitePackageRoots,
 } from './utils/scanNextPackages'
 import { sealedFileStemOf } from './utils/sealedFileStemOf'
+import { secretsWithin } from './utils/secretsWithin'
 import { runUnderSecretWriteGate } from './utils/secretWriteGate'
 import { selfDeclaredInspectionHint } from './utils/selfDeclaredInspectionHint'
 import { servedRequestFactOf } from './utils/servedRequestFactOf'
@@ -701,6 +710,7 @@ import { typedFieldNoteOf, valueCheckOf } from './utils/typedTextWords'
 import { unavailableImageReasonOf } from './utils/unavailableImageReasonOf'
 import { unreadRequiredInspections } from './utils/unreadRequiredInspections'
 import { tellsWindowFocus, untilWindowFocus } from './utils/untilWindowFocus'
+import { valuesOfForm } from './utils/valuesSentWith'
 import { ViteLibraryRegistry } from './utils/viteLibraryRegistry'
 import { requestViteModuleTransformEvidence } from './utils/viteModuleTransformEvidence'
 import { viteResealFailure } from './utils/viteResealFailure'
@@ -931,16 +941,30 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       )
       return answer.result.value
     },
+    evaluateInOwnDocument: (expression, timeoutMs) =>
+      evaluateInOwnDocument(this.requireCdp(), {
+        expression,
+        timeoutMs,
+        sourceUrl: SECRET_FRAME_SOURCE_URL,
+        isOwned: (origin) => this.isOfTheApplication(origin),
+      }),
     onFailure: (reason) => this.failSecretVisible(reason),
     onSummary: (summary) =>
       this.evidence.record('secret-frame.summary', summary),
   })
-  /** Tells {@link secretFrameGate} while the page waits for its next document, when Chrome answers none of its questions. */
+  /** Knows which document the page shows and which one it asked for: Chrome answers no question between the two, and another site is asked nothing. */
   private readonly awaitedDocument = new AwaitedDocument({
     gate: this.secretFrameGate,
     isMainFrame: (frameId) =>
       frameId !== undefined && frameId === this.mainFrameId,
+    isOwned: (origin) => this.isOfTheApplication(origin),
+    onSentBack: (values) => this.hideSentBack(values),
+    onLongFormSentBack: (requestId) => this.hideLongForm(requestId),
   })
+  /** The hiding of what another site sent the page back with; every pause waits for it. */
+  private sentBackHidden: Promise<void> = Promise.resolve()
+  /** When the page came to another site; `undefined` while it shows the application. */
+  private otherSiteSinceMs?: number
   /** Where each prepared text stands; the real texts never leave {@link definition}'s memory. */
   private readonly preparedStates: PreparedTextState[] = []
   private continuation?: Continuation
@@ -1026,6 +1050,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
   /** The URL the main frame is on: the last document it committed, moved by a client-side navigation in a run with a server stop or a sign-in path. Read by the unreadable-route rule and by {@link entryLoadedDeadlineText}. */
   private mainFrameUrl?: string
+  /** The address of the application that the main frame shows, or showed last before it came to another site. */
+  private applicationUrl?: string
   /** The entry route's URL pattern, read once ({@link entryRoutePattern}). */
   private entryPattern?: string
   /** What the run declared and did not get, one sentence each in the order it was found (API 1.68): a required value, an operation's own `after`, a stop its operation did not reach. The run goes on without it, and its outcome is at most `partial`. */
@@ -1381,15 +1407,75 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       ({ participant }) => participant === 'server',
     )
     if (!pausesServer || configuration.adapter === LARAVEL_ADAPTER) return
-    const declared = declaredPathsOf(configuration)
     return new SessionCookies({
-      isPageAddress: (text) =>
-        // What the chat itself wrote into the configuration is no secret.
-        declared.has(percentDecodedText(text)) ||
-        isPageAddress(text, (origin) => this.isOwned(origin)),
+      isPageAddress: (text) => this.namesPage(text),
       origins: () => this.ownedOrigins(),
       register: (secrets) => this.registerSecrets(secrets),
     })
+  }
+
+  /** Whether a text only names a page of the application, or was written into the configuration by the chat itself: neither is a secret. Called for each text of a cookie and of what another site sent back. */
+  private namesPage(text: string): boolean {
+    return (
+      (this.operationsConfiguration !== undefined &&
+        declaredPathsOf(this.operationsConfiguration).has(
+          percentDecodedText(text),
+        )) ||
+      isPageAddress(text, (origin) => this.isOwned(origin))
+    )
+  }
+
+  /** Whether an origin is the application's: that of its pages, or of the API server which the run starts beside them. */
+  private isOfTheApplication(origin: string): boolean {
+    return (
+      this.isOwned(origin) || this.apiRequests?.goesToApiOrigin(origin) === true
+    )
+  }
+
+  /**
+   * Hides what another site sent the page back with, such as the code and the state of a sign-in service, from every pause that is read from now on, whichever code reads it: the server's callback, or the page's own.
+   * Called by {@link AwaitedDocument} as soon as Chrome tells the request.
+   * @param values - The values that were not known before.
+   * @example this.hideSentBack(['made-up-code-0001'])
+   */
+  private hideSentBack(values: readonly string[]): void {
+    this.holdPausesFor(this.registerSentBack(values))
+  }
+
+  /**
+   * Hides the values of a form that another site sent back and that Chrome names only when asked, because it is long.
+   * Called by {@link AwaitedDocument}. A form that cannot be read ends the run: nobody could tell its values from the application's.
+   * @param requestId - The form's request.
+   * @example this.hideLongForm('8')
+   */
+  private hideLongForm(requestId: string): void {
+    const readForm = async (): Promise<void> => {
+      const { postData } = await this.requireCdp().requestQuietly(
+        'Network.getRequestPostData',
+        { requestId },
+      )
+      await this.registerSentBack(valuesOfForm(postData))
+    }
+    this.holdPausesFor(readForm())
+  }
+
+  /** Hides values at once in what the run writes itself, and then in every run of the window. Called by {@link hideSentBack} and {@link hideLongForm}. */
+  private registerSentBack(values: readonly string[]): Promise<void> {
+    const secrets = secretsWithin(values, (text) => this.namesPage(text))
+    for (const secret of secrets) {
+      this.learnerSecretValues.add(secret)
+      // PHP's debugger reads the values itself, right after the request.
+      this.laravel?.hide(secret)
+    }
+    return this.registerSecrets(secrets)
+  }
+
+  /** Lets no pause be read before this work and every one before it is done; one that fails ends the run. Called for what another site sent back. */
+  private holdPausesFor(work: Promise<void>): void {
+    this.sentBackHidden = Promise.all([this.sentBackHidden, work]).then(
+      () => undefined,
+    )
+    this.track(this.sentBackHidden)
   }
 
   /** Hides the cookies that a pause in the project's proxy or middleware can read. Called by {@link PageStops}. @example await this.hideCookies('sid=made-up-session-0001') */
@@ -1397,11 +1483,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     await this.sessionCookies?.hideAll(this.requireCdp(), served)
   }
 
-  /** Hides the visitor's session before a pause of the server is read; one in Codebook's own first request comes before the browser. Called by {@link inspect}. */
+  /** Hides the visitor's session before a pause of the server is read, and before every pause what another site sent back; one in Codebook's own first request comes before the browser. Called by {@link inspect}. */
   private async hideSessionBefore(stop: ModuleStop): Promise<void> {
     const { cdp } = this.participants.browser
     if (stop.participant === 'server' && cdp)
       await this.sessionCookies?.hideHeld(cdp)
+    // Read after the browser's answer: its events come before it, that of the request which the paused code serves among them.
+    await this.sentBackHidden
   }
 
   /**
@@ -1509,11 +1597,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.operationsConfiguration = configuration
       // The same origin test as the route-handler requests, plus the API server's own origin in a run with one; a path of a request any of the run's masks changes after the origin, or one that holds a learner secret of any run of the service (read live because the learner can type one during the run), is not kept.
       this.pageRequestLog = new PageRequestLog({
-        isApplicationOrigin: (origin) =>
-          this.isOwned(origin) ||
-          this.apiRequests?.goesToApiOrigin(origin) === true,
+        isApplicationOrigin: (origin) => this.isOfTheApplication(origin),
         maskers: this.requestPathMaskers,
         learnerSecrets: () => this.requestPathLearnerSecrets(),
+        sentBack: () => this.awaitedDocument.sentBack,
       })
       this.operationRecords.push(
         ...declaredOperationsOf(configuration).map((operation, index) =>
@@ -1525,7 +1612,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           isOwned: (origin) => this.isOwned(origin),
           isMainFrame: (frameId) =>
             frameId !== undefined && frameId === this.mainFrameId,
-          address: () => this.mainFrameUrl,
+          address: () => this.applicationUrl,
           operationsSent: () => this.operationsDispatched,
           onRedirect: (operation, redirect) =>
             this.noteRedirect(operation, redirect),
@@ -8206,7 +8293,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private entryRedirectFailureText(url: string): string | undefined {
     const entryPath = this.definition.configuration.entryPath ?? '/'
-    const left = pathnameLeftFromEntry(url, entryPath)
+    const left = this.placeLeftFor(url, entryPath)
     if (left === undefined) return undefined
     const message = nextEntryLeftMessage(entryPath, left, 'after-load')
     // A Pages redirect keeps the Pages fields through the failure text; an App Router run keeps its plain text.
@@ -8219,6 +8306,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       : formatRefusalFailure('NEXT_ENTRY_REDIRECTED', message)
   }
 
+  /** Names where a page went that left its entry path: a page of the application by its path, another site by no address. Called where a run words that. @example this.placeLeftFor('http://localhost:3000/login', '/') // => '/login' */
+  private placeLeftFor(url: string, entryPath: string): string | undefined {
+    return this.awaitedDocument.isOtherSite(url)
+      ? ANOTHER_SITE_PLACE
+      : pathnameLeftFromEntry(url, entryPath)
+  }
+
   /**
    * Keeps the reason of each load the main frame asks for, for {@link isResultNavigation}; only a Vite run with operations needs it. Called by {@link observeParticipant}.
    * @param cdp - The page's channel.
@@ -8229,7 +8323,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (this.adapter?.name !== 'vite-dev' || !this.operationsConfiguration)
       return
     cdp.on('Page.frameRequestedNavigation', (event) => {
-      if (event.frameId === this.mainFrameId)
+      // Another site that loads itself anew is no reload by Vite.
+      if (
+        event.frameId === this.mainFrameId &&
+        !this.awaitedDocument.isOnOtherSite
+      )
         this.requestedNavigation = event.reason
     })
     events.push('Page.frameRequestedNavigation')
@@ -8257,6 +8355,31 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
+   * Judges a stop that the debugger announces while another site stands: the site stopped the debugger itself, which ends the run, unless the page is back already and only its own news come later than the debugger's.
+   * Called by {@link onStopped}.
+   * @param session - The page's session.
+   * @param event - The `stopped` event.
+   * @example this.track(this.judgeStopElsewhere(session, event))
+   */
+  private async judgeStopElsewhere(
+    session: vscode.DebugSession,
+    event: DebugProtocol.Event,
+  ): Promise<void> {
+    // Not asked of the page's own pauses: the last one there can be over, and the news of its end late as well.
+    await waitUntil(
+      () => !this.awaitedDocument.isOnOtherSite,
+      "the page's own news of its way back",
+      PAGE_NEWS_WAIT_MS,
+      this.abort.signal,
+      ROUTE_HANDLER_REQUEST_POLL_MS,
+    ).catch((error: unknown) => {
+      if (!(error instanceof WaitTimeoutError)) throw error
+    })
+    if (this.awaitedDocument.isOnOtherSite) this.fail(OTHER_SITE_STOPPED_TEXT)
+    else this.onStopped(session, event, 'browser')
+  }
+
+  /**
    * Treats a main-frame page load. In a run with operations, a load after the last one is its result ({@link onOperationsNavigation}). In a Vite run, a reload before the inputs starts a new page generation, and a load that is no result of the last operation ends the run after them.
    * Why: Vite's dependency optimizer can reload the page once after its first load. The stops' earlier script bindings belong to the old page, so they are discarded and bound again from the new parse (which is compared with the sealed bytes again before arming); once inputs may be in the page, a reload makes the click's outcome unknown.
    * Called by the `Page.frameNavigated` observer of {@link observeParticipant}.
@@ -8271,6 +8394,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (this.cleaning || event.frame.parentId || !this.navigationRequested)
       return
     this.noteCommittedDocument(event.frame)
+    if (this.passesOtherSite()) return
     // A landing on a declared sign-in path is judged before any navigation rule, so it is never reported as another refusal (E4).
     if (this.onSignInLanding(event.frame.url)) return
     // A redirect away from the entry path during the entry load decides before any stop of the load does (X22).
@@ -8305,6 +8429,46 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
+   * Follows the page's main frame to another site and back, and says whether it stands there as a part of the path: then the run goes on, sends nothing and waits for the page to come back.
+   * Why it exists: a sign-in service that already knows the visitor leads back by itself, and the question is about the whole way. Nothing of that site is kept, so the journal holds the time alone and the recording a gap.
+   * Called by {@link onPageNavigated} for each document of the main frame.
+   * @returns `false` for a page of the application, and for another site that ends the path ({@link onOperationsNavigation}).
+   * @example if (this.passesOtherSite()) return
+   */
+  private passesOtherSite(): boolean {
+    const sinceMs = this.otherSiteSinceMs
+    if (!this.awaitedDocument.isOnOtherSite) {
+      if (sinceMs !== undefined) {
+        this.evidence.record('page.back-from-another-site', {
+          afterMs: Math.round(performance.now() - sinceMs),
+        })
+        // A page that stands still is drawn once, maybe while its picture was still withheld.
+        this.browser.drawAgain(OTHER_SITE_MARGIN_MS)
+      }
+      this.otherSiteSinceMs = undefined
+      return false
+    }
+    if (!this.mayPassOtherSite()) return false
+    if (sinceMs === undefined) {
+      this.otherSiteSinceMs = performance.now()
+      this.evidence.record('page.on-another-site', {
+        operationIndex: this.operationsDispatched,
+      })
+      this.browser.declareGap('another-site')
+    }
+    return true
+  }
+
+  /** Says whether the path can lead over another site now: after the last operation, whose result may come back, and before one that names its page or opens an address. Called by {@link passesOtherSite}. @example this.mayPassOtherSite() // => false during the entry load */
+  private mayPassOtherSite(): boolean {
+    if (!this.operationsConfiguration || !this.awaitedDocument.canFollow)
+      return false
+    const sent = this.operationsDispatched
+    const total = declaredOperationsOf(this.operationsConfiguration).length
+    return sent > 0 && (sent >= total || this.isPageOfNextNamed())
+  }
+
+  /**
    * Notes the document the page's main frame committed, for {@link onPageNavigated} before it judges the navigation.
    * @param frame - The main frame as the commit names it.
    * @example this.noteCommittedDocument(event.frame)
@@ -8313,12 +8477,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.lastNavigationAtMs = performance.now()
     this.mainFrameId ??= frame.id
     this.mainFrameUrl = frame.url
+    this.awaitedDocument.noteDocument(frame)
+    if (!this.awaitedDocument.isOnOtherSite) this.applicationUrl = frame.url
     this.pageWay?.noteAddress(true)
     // A commit that names no loader leaves the document unknown, so no pause can be bound to it.
     this.committedMainFrameDocument = frameDocumentOf(frame)
     // From the first commit the run sees, a pause is bound to the committed document, never to the entry navigation's.
     this.entryNavigation = undefined
-    this.awaitedDocument.noteDocument(frame.loaderId)
     this.addressOpening.noteDocument(frame.loaderId)
     this.laravel?.noteDocument(frame.loaderId)
     // The entry load counts only the document the main frame commits for this navigation (X17).
@@ -8693,7 +8858,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   ): NextEntryResponse {
     const { warmedDocument, mainFrameUrl } = this
     const left = [warmedDocument?.url, mainFrameUrl]
-      .map((url) => url && pathnameLeftFromEntry(url, entryPath))
+      .map((url) => url && this.placeLeftFor(url, entryPath))
       .find(Boolean)
     if (left)
       throw this.pagesRefusalAfterReadiness(
@@ -9255,10 +9420,18 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     moment: NextEntryLeftMoment,
   ): void {
     const entryPath = this.definition.configuration.entryPath ?? '/'
-    if (nextPathnameOf(state.pathname) !== nextPathnameOf(entryPath))
+    const isElsewhere = this.awaitedDocument.isOtherSite(state.origin ?? '')
+    if (
+      isElsewhere ||
+      nextPathnameOf(state.pathname) !== nextPathnameOf(entryPath)
+    )
       throw nextRefusal(
         'NEXT_ENTRY_REDIRECTED',
-        nextEntryLeftMessage(entryPath, state.pathname, moment),
+        nextEntryLeftMessage(
+          entryPath,
+          isElsewhere ? ANOTHER_SITE_PLACE : state.pathname,
+          moment,
+        ),
         { details: PAGES_STOP_REFUSAL_DETAILS },
       )
   }
@@ -10699,8 +10872,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
     let observedScripts = 0
     cdp.on('Debugger.scriptParsed', (event) => {
-      // The secret frame gate's own expressions are no page script: not listed, not bound.
-      if (event.url === SECRET_FRAME_SOURCE_URL) return
+      if (this.isNoScriptOfTheRun(name, event.url)) return
       // The journal lists only the first scripts; a pause in a later one still needs its URL.
       participant.scriptUrls.set(event.scriptId, event.url)
       if (name === 'browser') this.pageStops?.noteScript(event.url)
@@ -10729,10 +10901,18 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     cdp.on('Debugger.paused', (event) => {
       // The inspector's receipt of a pause can come before the adapter's `stopped`: the earlier of the two is the pause's own time (Cycle 0166).
       this.firstReceiptOf(event)
+      // The debugger pauses there for itself, too, and goes on; one that stays is announced ({@link onStopped}).
+      participant.isPausedElsewhere =
+        name === 'browser' && this.awaitedDocument.isOnOtherSite
+      if (participant.isPausedElsewhere) return
       if (name === 'browser') this.pageStops?.notePause(event)
       this.onCdpPausedOrDiscover(name, event)
     })
-    cdp.on('Debugger.resumed', () => this.onCdpResumed(name))
+    cdp.on('Debugger.resumed', () => {
+      const isOfThePauseElsewhere = participant.isPausedElsewhere === true
+      participant.isPausedElsewhere = false
+      if (!isOfThePauseElsewhere) this.onCdpResumed(name)
+    })
     const events = [
       'Debugger.scriptParsed',
       'Debugger.paused',
@@ -10757,13 +10937,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         this.stops.some((stop) => stop.participant === 'server'))
     ) {
       cdp.on('Page.navigatedWithinDocument', (event) => {
-        if (
-          this.cleaning ||
-          !this.navigationRequested ||
-          event.frameId !== this.mainFrameId
-        )
-          return
+        if (!this.isMoveOfTheApplication(event.frameId)) return
         this.mainFrameUrl = event.url
+        this.applicationUrl = event.url
         // An operation that declares its page waits until the page stands still, too; what a page only writes into its address moves nothing.
         if (this.pageWay?.noteAddress(false))
           this.lastNavigationAtMs = performance.now()
@@ -10782,6 +10958,24 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.alive()
   }
 
+  /** Whether a script is neither the application's nor the server's: the secret frame gate's own expressions, which are not listed or bound, and what another site runs, whose address is kept nowhere. Called by {@link observeParticipant}. */
+  private isNoScriptOfTheRun(name: Participant, url: string): boolean {
+    return (
+      url === SECRET_FRAME_SOURCE_URL ||
+      (name === 'browser' && this.awaitedDocument.isOnOtherSite)
+    )
+  }
+
+  /** Whether an address that changed without a new document is the application's own page in the main frame. Called by {@link observeParticipant}. */
+  private isMoveOfTheApplication(frameId: string): boolean {
+    return (
+      !this.cleaning &&
+      this.navigationRequested &&
+      frameId === this.mainFrameId &&
+      !this.awaitedDocument.isOnOtherSite
+    )
+  }
+
   /**
    * Starts the page request trackers this run needs on the browser's channel.
    * Called by {@link observeParticipant} for the browser participant; a run that needs none subscribes no `Network` event and never enables the domain.
@@ -10790,7 +10984,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.trackBrowserRequests(cdp) // ['Network.requestWillBeSent', 'Network.requestServedFromCache', 'Network.responseReceived', 'Network.loadingFailed'] for a version 3 run
    */
   private trackBrowserRequests(cdp: Cdp): string[] {
-    const events: string[] = []
+    // First of all: what another site sends the page back with is hidden before any other listener writes about the request.
+    const events = this.operationsConfiguration
+      ? this.awaitedDocument.watch(cdp)
+      : []
     // A Pages run that pauses its server follows the browser's page requests: they name the page of a hit whose stack cannot.
     if (this.mayPauseInPagesData())
       events.push(...this.trackOutstandingPageRequests(cdp))
@@ -10806,10 +11003,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // A version 3 run follows the page's own requests to the application: every pause tells what the page was observed to send (Cycle 0166).
     // The same run can type a learner's secret, and its form can load a document whose answer the server holds back.
     if (this.pageRequestLog)
-      events.push(
-        ...this.trackPageRequestLog(cdp, this.pageRequestLog),
-        ...this.awaitedDocument.watch(cdp),
-      )
+      events.push(...this.trackPageRequestLog(cdp, this.pageRequestLog))
     // The page of a Laravel run is watched for its requests' secrets and for error answers, whose page can print the learner's cookies.
     if (this.laravel) events.push(...this.laravel.watchRequests(cdp))
     return events
@@ -10859,6 +11053,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     try {
       await cdp.request('Network.enable', {})
     } catch (error) {
+      this.secretFrameGate.awaitNewsOfSites()
       // Only the log keeps the refusal: no pause may claim that no request was observed.
       if (this.pageRequestLog)
         this.evidence.record('page.requests-unavailable', {
@@ -12085,6 +12280,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       title: this.operationRecords[operationIndex - 1]!.title,
       maskers: this.requestPathMaskers,
       learnerSecrets: this.requestPathLearnerSecrets(),
+      sentBack: this.awaitedDocument.sentBack,
     }
   }
 
@@ -13591,7 +13787,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Sends one operation of a version 3 run: verifies the sources, arms the stops that follow it, waits for the page to settle, resolves its control, then sends its input once.
+   * Sends one operation of a version 3 run: verifies the sources, waits for the page to settle, arms the stops that follow it, resolves its control, then sends its input once.
    * Why: a reserved operation is sent in the background so its receipt never waits on the page; called by {@link reserveOperation} through {@link track}, so a failure fails the run with its code.
    * @param index - The reserved operation (1-based).
    * @param operation - Its declaration, with the corrected selector when the chat sent one.
@@ -13612,18 +13808,20 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // Register any supplied ask-learner secret through SecretWriteGate before async page/debugger awaits so epoch advances immediately.
     if (learnerSecret !== undefined) await this.registerSecrets([learnerSecret])
     await this.verifySources()
-    // The first drawing of the page would hit the stops that belong to this operation's input. Its control is waited for once, below.
+    // The first drawing of the page would hit the stops that belong to this operation's input. And js-debug, which pauses the page at the start of each module named like a stop's file, can take such a pause for somebody's and step on through the bundle without end when the stop is placed while the page still loads its modules. The control is waited for once, below.
     const expected = this.expectedPageOf(operation)
-    if (expected) {
-      await waitForSettledPage(this.operationPort(), index, undefined, {
-        ...expected,
-        isControlThere: async () => true,
-      })
-      // The time the page took does not shorten the wait for its control, whose refusal says what is wrong with the selector.
-      this.progressDeadline(ACTIVE_TIMEOUT_MS, () =>
-        this.unreachedOperationReason(index),
-      )
-    }
+    await waitForSettledPage(
+      this.operationPort(),
+      index,
+      undefined,
+      expected && { ...expected, isControlThere: async () => true },
+    ).catch((error: unknown) => {
+      throw this.refusalOfOperationFailure(index, error, undefined)
+    })
+    // The time the page took does not shorten the wait for its control, whose refusal says what is wrong with the selector.
+    this.progressDeadline(ACTIVE_TIMEOUT_MS, () =>
+      this.unreachedOperationReason(index),
+    )
     await this.armStopsOfOperation(index)
     for (const stop of this.armedServerStops()) {
       await this.stopBinding.registeredStop(stop)
@@ -13843,6 +14041,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         }
       },
       origins: () => this.ownedOrigins(),
+      mayShowOtherSite: () => this.isPassingOtherSite,
+      otherSiteWords: () => this.otherSiteWords(),
       assertCurrent: (): void => this.alive(),
       millisecondsSinceNavigation: () =>
         performance.now() - this.lastNavigationAtMs,
@@ -14076,6 +14276,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       isSameFrameDocument(this.committedMainFrameDocument, document)
     if (
       isSameDocument &&
+      !this.awaitedDocument.mayShowOtherSite &&
       // A server action that a page repeats by itself is no reason to keep an input back at the last moment.
       (page === undefined || this.standsStill(page, false))
     )
@@ -14419,6 +14620,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.operationAfterTimeoutText() // "Timed out waiting for the operation's after conditions: condition 2 not-visible"
    */
   private operationAfterTimeoutText(): string {
+    if (this.isPassingOtherSite)
+      return `Timed out waiting for the operation's after conditions: ${this.otherSiteWords()}`
     const failure = this.lastOperationAfterFailure
     return `Timed out waiting for the operation's after conditions${failure ? `: condition ${(failure.conditionIndex ?? 0) + 1} ${failure.reason}` : ''}`
   }
@@ -14616,6 +14819,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const operations = declaredOperationsOf(this.operationsConfiguration!)
     const sent = this.operationsDispatched
     if (sent === 0) return
+    // Another site comes here only where the way over it cannot be followed ({@link passesOtherSite}).
+    if (sent >= operations.length && this.awaitedDocument.isOnOtherSite) {
+      this.fail(OTHER_SITE_UNWATCHED_TEXT)
+      return
+    }
     if (sent >= operations.length) {
       this.evidence.record('page.navigated-after-last-operation')
       this.startNextDocument()
@@ -14646,13 +14854,21 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private navigationRefusalText(sent: number): string {
     const between = `after operation ${sent} and before operation ${sent + 1} could be sent`
-    const address = this.mainFrameUrl
-    if (address !== undefined && !this.isOwned(addressOriginOf(address)))
-      return `The page went to another site ${between}. Codebook follows no path over another site: end the run with operation ${sent}, or declare a path that stays in the application.`
     const canName = ['next-dev-webpack', 'vite-dev'].includes(
       this.operationsConfiguration?.adapter ?? '',
     )
+    if (this.awaitedDocument.isOnOtherSite)
+      return `The page went to another site ${between}. ${this.wayOnFromOtherSite(sent, canName)}`
+    if (this.apiRequests?.goesToApiOrigin(this.mainFrameUrl ?? '') === true)
+      return `The page went to a page of the API server ${between}, where Codebook sends nothing: end the run with operation ${sent}, or declare a path that stays on the application's own pages.`
     return `The page loaded a new document ${between}, so the next operation would act on another page.${canName ? ` When that page is part of the path, declare it as operations[${sent}].page.` : ''}`
+  }
+
+  /** Says what keeps a way over another site in one run, or that nothing does. Called by {@link navigationRefusalText}. @example this.wayOnFromOtherSite(1, false) // => 'Codebook follows no path over another site here: …' */
+  private wayOnFromOtherSite(sent: number, canName: boolean): string {
+    return canName && !this.isPageOfNextNamed()
+      ? `When that site leads back by itself, as a sign-in service does that knows the visitor, declare the page it leads back to as operations[${sent}].page.`
+      : `Codebook follows no path over another site here: end the run with operation ${sent}, or declare a path that stays in the application.`
   }
 
   /**
@@ -14662,13 +14878,15 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.isNextPageDeclared() // true while operations[1].page is declared and the first operation was sent
    */
   private isNextPageDeclared(): boolean {
+    return this.isPageOfNextNamed() && this.pageStops?.isAtHome === true
+  }
+
+  /** Whether the next operation waits for a page of its own: it names one, or opens an address. Called by {@link isNextPageDeclared} and {@link mayPassOtherSite}. */
+  private isPageOfNextNamed(): boolean {
     const next = declaredOperationsOf(this.operationsConfiguration!)[
       this.operationsDispatched
     ]
-    return (
-      (next?.page !== undefined || next?.kind === 'open') &&
-      this.pageStops?.isAtHome === true
-    )
+    return next?.page !== undefined || next?.kind === 'open'
   }
 
   /**
@@ -15067,6 +15285,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       return
     }
     const body: DebugProtocol.StoppedEvent['body'] = event.body
+    if (name === 'browser' && this.awaitedDocument.isOnOtherSite) {
+      this.track(this.judgeStopElsewhere(session, event))
+      return
+    }
     if (this.settlesPageStop(session, event, name)) return
     if (this.resumesBrowserPreparationHit(session, name, body)) return
     // A page pause can name a server stop's breakpoint before the browser's adapter has answered its registration there: it is judged once that answer arrives (F2).
@@ -17406,8 +17628,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       await this.waitForDom('after')
       current()
     } while (!this.adapterPausesRetired())
-    // The result is read: from here the run waits for its last image and the reads after it, not for the conditions.
-    this.progressDeadline(ACTIVE_TIMEOUT_MS, () =>
+    // The result is read: from here the run waits for its last image and the reads after it, not for the conditions. A page that leaves meanwhile is waited for, and that wait has to end first.
+    const lastWaitsMs =
+      this.operationRecords.length > 0
+        ? 2 * ACTIVE_TIMEOUT_MS
+        : ACTIVE_TIMEOUT_MS
+    this.progressDeadline(lastWaitsMs, () =>
       this.operationsConfiguration
         ? this.operationDeadlineText(this.operationRecords.length, 'run-after')
         : this.afterDeadlineReason(),
@@ -17424,7 +17650,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         this.abort.signal,
       )
       current()
-      afterCapture = await this.readDom('after')
+      afterCapture = await this.readResultAgain()
       current()
     } while (!this.adapterPausesRetired())
     if (afterCapture.ready) return true
@@ -17436,6 +17662,30 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     else this.fail(changed)
     return false
   }
+  /**
+   * Reads the conditions of the result once more after its picture; a page that its own code led over another site meanwhile is waited for.
+   * Called by {@link observeAfter}.
+   * @throws {@link ResultNotSeenError} when the page does not come back.
+   * @example (await this.readResultAgain()).ready // => true for a result that still stands
+   */
+  private async readResultAgain(): Promise<z.infer<typeof domResultSchema>> {
+    let result: z.infer<typeof domResultSchema> | undefined
+    try {
+      await this.untilShown(async () => {
+        result = await this.readDom('after')
+        return true
+      }, this.conditionsWaitDescription('after'))
+    } catch (error) {
+      if (!(error instanceof WaitTimeoutError) || !this.isPassingOtherSite)
+        throw error
+    }
+    if (!result || this.isPassingOtherSite)
+      throw new ResultNotSeenError(
+        `The result showed, and then the page left while its picture was taken: ${this.otherSiteWords()}`,
+      )
+    return result
+  }
+
   /**
    * Completes a run whose end was observed, with the save of its final events and run record; called by {@link observeAfter} and {@link endWithoutResult}.
    * @param type - The journal's last event of the run.
@@ -17597,7 +17847,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     let boundMs = ACTIVE_TIMEOUT_MS
     for (;;) {
       try {
-        await waitUntil(read, description, boundMs, this.abort.signal)
+        await waitUntil(
+          () => this.readAtHome(read),
+          description,
+          boundMs,
+          this.abort.signal,
+        )
         return
       } catch (error) {
         boundMs = this.pageWay?.answerRestMs(ACTIVE_TIMEOUT_MS) ?? 0
@@ -17609,6 +17864,45 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       }
     }
   }
+  /** Looks at the page, unless it shows another site: that one is asked nothing, and what is waited for is not there yet. Called by {@link untilShown}. */
+  private async readAtHome(read: () => Promise<boolean>): Promise<boolean> {
+    if (this.isPassingOtherSite) return false
+    try {
+      const holds = await read()
+      // Chrome lets the next document answer a question that was asked just before the page left.
+      return holds && !this.isPassingOtherSite
+    } catch (error) {
+      if (this.isPassingOtherSite) return false
+      throw error
+    }
+  }
+
+  /** Says where the page stands and what can be done when it did not come back from another site. Called by each wait that ends there. */
+  private otherSiteWords(): string {
+    const { isOtherSiteUnreachable } = this.awaitedDocument
+    if (this.session === 'saved')
+      return otherSiteWords(isOtherSiteUnreachable, 'saved')
+    const withoutSession =
+      this.operationsConfiguration?.session === 'fresh'
+        ? 'declared-fresh'
+        : SAVED_SESSION_ADAPTER_NAMES.some(
+              (name) => name === this.adapter?.name,
+            )
+          ? 'none-saved'
+          : 'none-kept'
+    return otherSiteWords(
+      isOtherSiteUnreachable,
+      this.savedSessionSkipped ?? withoutSession,
+    )
+  }
+
+  /** Whether the page shows another site, or is on its way there, after an operation of the run. Before the first one it is the entry load's to judge. */
+  private get isPassingOtherSite(): boolean {
+    return (
+      this.operationsDispatched > 0 && this.awaitedDocument.mayShowOtherSite
+    )
+  }
+
   /**
    * Waits until an operation's own `after` conditions hold, bounded as the run-level wait.
    * @param conditions - The operation's conditions.
@@ -17847,6 +18141,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       }, this.conditionsWaitDescription(phase))
     } catch (error) {
       if (!(error instanceof WaitTimeoutError)) throw error
+      if (phase === 'after' && this.isPassingOtherSite)
+        throw new ResultNotSeenError(
+          `${waitTimeoutText(this.conditionsWaitDescription(phase))}: ${this.otherSiteWords()}`,
+        )
       // A page parked on a sign-in path is the sign-in refusal, not a missing before condition.
       if (phase === 'before') await this.refuseSignInPageNow()
       // A Pages page that left its entry path while its before conditions were awaited is refused as the redirect it is, not as a missing condition.
@@ -17915,7 +18213,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const before = this.pageStops?.shownPath()
     await this.capture('after', current)
     const after = this.pageStops?.shownPath()
-    this.resultPage = before === after ? after : undefined
+    this.resultPage =
+      before === after && !this.awaitedDocument.isOnOtherSite
+        ? after
+        : undefined
   }
   /** Retains exact pixels only after the source generation and native renderer both acknowledge the phase; a server stop's `documentAtPause` ({@link documentAtPauseOf}) is the only document its paint read may answer for. @example await this.capture('paused-browser', current) */
   private async capture(
@@ -17942,6 +18243,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         // The journal keeps this code's bytes under any learner secret ({@link maskJournalDetail} reads the same closed set).
         reason: CAPTURE_UNAVAILABLE_REASON.applicationNotYetAvailable,
       })
+      return
+    }
+    // Another site is asked for no picture either: the page can still stand there while the application's own callback pauses.
+    if (this.awaitedDocument.mayShowOtherSite) {
+      this.noteWithheldImage(phase, pause, 'another-site')
       return
     }
     try {
@@ -17986,14 +18292,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       // A gate failure already failed the run through onFailure, so current() throws before a withheld image is read.
       current()
       if (verdict !== 'pass') {
-        // A withheld image keeps the stop (source, values, continuation) and leaves the recording a gap; the run goes on and ends partial.
-        const reason = WITHHOLD_REASON_OF_VERDICT[verdict]
-        this.captures[phase] = {
-          status: 'withheld',
-          withheldReason: reason,
-          error: describeWithheldImage(reason),
-        }
-        this.evidence.record('capture.withheld', { phase, pause, reason })
+        this.noteWithheldImage(
+          phase,
+          pause,
+          WITHHOLD_REASON_OF_VERDICT[verdict],
+        )
         return
       }
       // Receipt-time pixels went to the recording before disk/renderer waits; only the later exact-pause receipt confirms correspondence.
@@ -18027,6 +18330,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       })
       throw error
     }
+  }
+  /** Notes an image that is not kept, called by {@link capture}: the stop keeps its source, values and continuation, the recording has a gap, and the run goes on and ends partial. @example this.noteWithheldImage('after', undefined, 'another-site') */
+  private noteWithheldImage(
+    phase: (typeof CONFIGURED_CAPTURE_PHASES)[number] | 'paused-server',
+    pause: PauseIdentity | undefined,
+    reason: SecretFrameWithholdReason,
+  ): void {
+    this.captures[phase] = {
+      status: 'withheld',
+      withheldReason: reason,
+      error: describeWithheldImage(reason),
+    }
+    this.evidence.record('capture.withheld', { phase, pause, reason })
   }
   /**
    * Notes an image the run goes on without, called by {@link capture}: the page did not deliver it in time, or the Application pane did not show it. The capture says so, the journal keeps when, and for the first and the last image, which belong to no stop, the run's own account names it.

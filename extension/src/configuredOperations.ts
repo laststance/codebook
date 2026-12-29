@@ -106,6 +106,10 @@ export interface OperationPort {
   pageCdp(): Promise<Cdp>
   /** The loopback origins the page may be at. */
   origins(): readonly string[]
+  /** Whether the page shows another site or is on its way there: nothing is asked of it and nothing sent to it then. Only a run that follows a path over another site has it. */
+  mayShowOtherSite?(): boolean
+  /** Says that the page did not come back from another site, and what can be done about it; no address of that site. */
+  otherSiteWords?(): string
   /** Throws when the run is no longer alive. */
   assertCurrent(): void
   /** Milliseconds since the page's last main-frame navigation; `Infinity` when none was seen. */
@@ -591,13 +595,23 @@ export async function waitForSettledPage(
   for (;;) {
     const isSettled = await isPageSettledNow(port, expected, boundMs)
     const isExpected = !expected || expected.isShown()
-    if (isSettled && isExpected && (await holdsControl(expected, boundMs)))
+    if (
+      isSettled &&
+      isExpected &&
+      (await holdsControl(port, expected, boundMs))
+    )
       return
     const waitedMs = performance.now() - startedAt
     if (waitedMs >= boundMs && !isPageOwed(expected, boundMs)) {
       // The control never came to the right page: the preparation says which one is missing.
-      if (isSettled && isPageEnough(expected, isExpected)) return
-      throw refusalOfUnsettledPage(
+      if (
+        isSettled &&
+        isPageEnough(expected, isExpected) &&
+        port.mayShowOtherSite?.() !== true
+      )
+        return
+      throw refusalOfLatePage(
+        port,
         operationIndex,
         waitedMs,
         isSettled ? expected : undefined,
@@ -605,6 +619,18 @@ export async function waitForSettledPage(
     }
     await port.sleep(OPERATION_SETTLE_POLL_MS)
   }
+}
+
+/** Says why an operation was not sent once its wait is over: another site stands there, or the page never came or never stood still. Called by {@link waitForSettledPage}. */
+function refusalOfLatePage(
+  port: OperationPort,
+  operationIndex: OperationNumber,
+  waitedMs: number,
+  expected: ExpectedPage | undefined,
+): OperationRefusal {
+  return port.mayShowOtherSite?.()
+    ? refusalAtOtherSite(port, operationIndex, waitedMs)
+    : refusalOfUnsettledPage(operationIndex, waitedMs, expected)
 }
 
 /** Whether an operation may act on what stands once its wait is over: its page is there, or it names none and only waited for what the page before still asked for. Called by {@link waitForSettledPage}. @example isPageEnough({ …, page: '/orders' }, false) // => false */
@@ -618,6 +644,8 @@ function isPageEnough(
 /** Whether the page is `complete` and had no navigation for the quiet window. Called by {@link waitForSettledPage}. */
 async function isPageSettled(port: OperationPort): Promise<boolean> {
   port.assertCurrent()
+  // Another site is asked nothing: it may lead back by itself.
+  if (port.mayShowOtherSite?.()) return false
   if (port.millisecondsSinceNavigation() < OPERATION_SETTLE_QUIET_MS)
     return false
   const cdp = await port.pageCdp()
@@ -642,6 +670,8 @@ async function isPageSettledNow(
   try {
     return await isPageSettled(port)
   } catch (error) {
+    // The page can have left for another site while it was asked.
+    if (port.mayShowOtherSite?.()) return false
     if (!(error instanceof CdpRequestTimeoutError)) throw error
     if (!isPageOwed(expected, boundMs)) throw error
     return false
@@ -658,21 +688,43 @@ function isPageOwed(
 
 /** Whether the control of an operation that names its page stands there; every other operation asks for its own later. Called by {@link waitForSettledPage}. */
 async function holdsControl(
+  port: OperationPort,
   expected: ExpectedPage | undefined,
   boundMs: number,
 ): Promise<boolean> {
   if (!expected) return true
-  try {
-    return await expected.isControlThere()
-  } catch (error) {
-    // A new document can come between the page's rest and this question, which Chrome then keeps as it keeps every other one.
-    if (
-      error instanceof CdpRequestTimeoutError &&
-      isPageOwed(expected, boundMs)
-    )
-      return false
+  const isThere = await expected.isControlThere().catch((error: unknown) => {
+    if (isUnderWay(port, expected, boundMs, error)) return false
     throw error
-  }
+  })
+  // The page before can still have answered while another site was asked for.
+  return isThere && port.mayShowOtherSite?.() !== true
+}
+
+/** Whether a question to the page failed because its next document is under way: another site, or a page of the application that is late, whose question Chrome keeps longer than a request may take. Called by {@link holdsControl}. */
+function isUnderWay(
+  port: OperationPort,
+  expected: ExpectedPage,
+  boundMs: number,
+  error: unknown,
+): boolean {
+  if (port.mayShowOtherSite?.()) return true
+  return (
+    error instanceof CdpRequestTimeoutError && isPageOwed(expected, boundMs)
+  )
+}
+
+/** Words the refusal of an operation whose page did not come back from another site; that site is named by no address. Called by {@link waitForSettledPage}. @example refusalAtOtherSite(port, 3, 10_000).message // => 'Operation 3 was not sent: after 10 s the page is still on another site, …' */
+function refusalAtOtherSite(
+  port: OperationPort,
+  operationIndex: OperationNumber,
+  waitedMs: number,
+): OperationRefusal {
+  return new OperationRefusal(
+    'OPERATION_PAGE_NOT_SHOWN',
+    `Operation ${operationIndex} was not sent: after ${Math.floor(waitedMs / MILLISECONDS_PER_SECOND)} s ${port.otherSiteWords?.() ?? 'the page is still on another site.'}`,
+    { operationIndex, path: `operations[${operationIndex - 1}].page` },
+  )
 }
 
 /** Words why an operation was not sent into the page that stands: another page than the declared one, or one that never came to rest. Called by {@link waitForSettledPage}. */
@@ -1668,6 +1720,8 @@ async function releaseWhenPageRuns(
       throw new Error('The page stayed paused before the key was released.')
     await port.sleep(OPERATION_SETTLE_POLL_MS)
   }
+  // The page that had the key down is gone: another site gets nothing.
+  if (port.mayShowOtherSite?.()) return
   // No await between the last pause read and the request.
   await sendKeyUp()
 }
@@ -1803,7 +1857,9 @@ async function sendFocusedPress(
     // A cancelled run does not release: its browser is being closed.
     port.assertCurrent()
     if (!isKeyUpIssued && !port.isPagePaused())
-      await sendEvent('keyUp', PRESS_RELEASE_TIMEOUT_MS).catch(() => {})
+      await releaseWhenPageRuns(port, () =>
+        sendEvent('keyUp', PRESS_RELEASE_TIMEOUT_MS),
+      ).catch(() => {})
     throw error
   }
   hooks.acknowledged()

@@ -8,6 +8,7 @@ import {
   REMOVE_SAVED_SESSION_COMMAND,
   REVIEW_SAVED_SESSION_OPERATIONS_COMMAND,
   SAVED_SESSION_ACTIONS_COMMAND,
+  SAVED_SESSION_ADAPTER_NAMES,
   SAVED_SESSION_STATUS_PRIORITY,
   SET_UP_SAVED_SESSION_COMMAND,
   SIGN_IN_PATH_SCAN_TIMEOUT_MS,
@@ -126,12 +127,6 @@ const CLOSE_SETUP_BUTTON = 'Close setup'
 /** The status item's first menu entry while a run waits for its operations to be confirmed; the notification's button is {@link REVIEW_AGAIN_LABEL}, a different label. */
 const REVIEW_OPERATIONS_AGAIN_LABEL = 'Review operations again'
 const ANOTHER_PATH_LABEL = 'Another path…'
-/** The development servers a saved session can start; react-scripts is not among them in this version, so setup never offers or starts it. */
-const SAVED_SESSION_ADAPTER_NAMES = [
-  'next-dev-webpack',
-  'vite-dev',
-  LARAVEL_ADAPTER,
-] as const
 type SavedSessionAdapterName = (typeof SAVED_SESSION_ADAPTER_NAMES)[number]
 const ADAPTER_LABELS: Record<SavedSessionAdapterName, string> = {
   'next-dev-webpack': 'Next.js (webpack dev server)',

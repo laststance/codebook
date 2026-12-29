@@ -225,6 +225,10 @@ const configuration = {
   ...(scenario.extra ?? {}),
 }
 if (process.env.PRINT) console.log(JSON.stringify(configuration, null, 1))
+// The site that the path leads over stands for this run alone.
+const endOtherSite = scenario.otherSite
+  ? await (await import('./scenarios/shared/other-site.mjs')).serveOtherSite()
+  : undefined
 const started = Date.now(),
   at = () => `${((Date.now() - started) / 1000).toFixed(1)}s`
 const receipt = await tool('codebook_start', {
@@ -311,6 +315,11 @@ try {
       console.log('   continue answered after', Date.now() - t0, 'ms')
       quiet = 0
       continue
+    }
+    // Refused unsent: a chat would correct the selector, and the same one is refused again.
+    if (run.operationRefused) {
+      console.log(at(), 'REFUSED', JSON.stringify(run.operationRefused))
+      break
     }
     if (/repository-operation/.test(actions) && run.state === 'ready') {
       sent++
@@ -425,6 +434,7 @@ console.log(
     1,
   ),
 )
+endOtherSite?.()
 mkdirSync(join(homedir(), 'qa/drive'), { recursive: true })
 writeFileSync(
   join(homedir(), `qa/drive/${bookId}.json`),
@@ -432,16 +442,31 @@ writeFileSync(
 )
 // What the run says in the end, beside its values and source: why it stopped, and which stops it did not reach.
 const reasons = JSON.stringify([
+  final.terminalReason,
   final.failure,
   final.failures,
   final.stopsNotReached?.map(({ reason }) => reason),
 ])
+// `outcome` names another end than a demonstrated one, for a path on which pictures are missing on purpose.
 // A scenario names in `pauses` how often it pauses when not every stop is reached, and in `endsWith` what the run then says.
+// `sees` names what the first value of each pause has to read, and `traces` what may stand nowhere in what the run tells.
+const isSeenAsWritten =
+  scenario.sees === undefined ||
+  scenario.sees.every(
+    (value, index) =>
+      Object.values(out.pauses[index]?.values ?? {})[0] === value,
+  )
+const traces = (scenario.traces ?? []).filter((trace) =>
+  JSON.stringify([out, final]).includes(trace),
+)
+if (traces.length > 0) console.log('TOLD', traces)
 const isAsWritten =
+  isSeenAsWritten &&
+  traces.length === 0 &&
   out.pauses.length === (scenario.pauses ?? stops.length) &&
   (scenario.endsWith
     ? reasons.includes(scenario.endsWith)
-    : final.finalOutcome === 'demonstrated') &&
+    : final.finalOutcome === (scenario.outcome ?? 'demonstrated')) &&
   !hasExplanationFailed
 console.log(isAsWritten ? 'AS WRITTEN' : 'NOT AS WRITTEN')
 process.exitCode = isAsWritten ? 0 : 1

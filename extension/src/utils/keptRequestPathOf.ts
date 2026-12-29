@@ -23,6 +23,8 @@ interface RequestPathMasking {
   maskers: readonly TextMasker[]
   /** The secrets the learner typed so far in any run of the service. */
   learnerSecrets: Iterable<string>
+  /** The values another site sent the page back with, the code of a sign-in service for example: such a value in the query hides no path. */
+  sentBack?: readonly string[]
 }
 
 /** One text of a request a mask is shown, with the stretch that follows the origin in it: the path, the query and the fragment, as sent. */
@@ -125,6 +127,28 @@ function masksAfterOrigin(mask: TextMasker, url: URL): boolean {
 }
 
 /**
+ * Takes the values out of a query that another site sent the page back with; the rest of the address stays as it was sent.
+ *
+ * Why it exists: such a value is hidden everywhere from then on, and would hide the path of the very request that the learner asks about, the application's callback. It is known to be the whole value of one parameter, so nothing of it lies in the path.
+ * Called by {@link keptRequestPathOf} before the masks are asked.
+ * @example withoutSentBack(new URL('http://app.test/callback?code=made-up&tab=1'), ['made-up']).search // => '?code=&tab=1'
+ */
+function withoutSentBack(url: URL, sentBack: readonly string[]): URL {
+  if (sentBack.length === 0) return url
+  const bare = new URL(url)
+  bare.search = url.search
+    .slice(1)
+    .split('&')
+    .map((pair) =>
+      sentBack.includes(new URLSearchParams(pair).values().next().value ?? '')
+        ? pair.slice(0, pair.indexOf('=') + 1)
+        : pair,
+    )
+    .join('&')
+  return bare
+}
+
+/**
  * Gives the path a request fact keeps for a request URL: the path exactly as it was sent, or `/[masked]`; never a partly masked path.
  *
  * Why it exists: both request facts that are saved with a study build their path here, the page request log's ({@link PageRequestLog.start}) and the API request attribution's ({@link ApiRequestTracker.attribute}), so neither keeps a path the saved schema refuses, a one-line sentence cannot name, or a reader can turn back into a hidden value. Masking a part of a path failed review after review: a path in a spelling of the page's own (a form `+`, an escape, an HTML entity), masks composed one after another so that one replacement ate text another hidden value needed, and a value no view of the path alone showed (the whole request URL). So a path is kept whole or not at all, and only in plain characters ({@link PLAIN_REQUEST_PATH_PATTERN}), its one spelling; nothing is decoded.
@@ -136,9 +160,10 @@ function masksAfterOrigin(mask: TextMasker, url: URL): boolean {
  * Boundary, not recognized: a value the application itself rewrites before it sends it (re-cased, hashed, cut into pieces).
  *
  * Cost, accepted: a path that starts with or holds an env-file value (`/api/v1/orders` with `/api/v1` hidden), a request whose query or fragment holds a hidden value, and a path that holds a learner secret read `/[masked]` whole, so two such requests are told apart only by their methods. A mask that changes the origin is called once more for each character of the origin.
- * @param url - The parsed request URL.
+ * @param sent - The parsed request URL.
  * @param masking.maskers - The run's masks, each a text in and a text out.
  * @param masking.learnerSecrets - The secrets the learner typed so far in any run of the service.
+ * @param masking.sentBack - The values another site sent the page back with, taken out of the query first ({@link withoutSentBack}).
  * @returns
  * - the path as sent, when it is plain, within both bounds, holds no learner secret, and no mask changes anything after the origin
  * - `/[masked]` otherwise: `/api/v1/orders` with `/api/v1` hidden, `/shop/orders?page=2` with `page=2` hidden, `/files/caf%C3%A9`, `/a+b`, or a path over a bound
@@ -149,9 +174,10 @@ function masksAfterOrigin(mask: TextMasker, url: URL): boolean {
  * keptRequestPathOf(new URL('http://app.test/users/hunter2/edit'), { maskers: [], learnerSecrets: ['hunter2'] }) // => '/[masked]'
  */
 export function keptRequestPathOf(
-  url: URL,
+  sent: URL,
   masking: RequestPathMasking,
 ): string {
+  const url = withoutSentBack(sent, masking.sentBack ?? [])
   const { pathname } = url
   // Bounds first, then one spelling: such a request is never shown to a mask, and nothing of its path is kept.
   if (

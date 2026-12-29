@@ -1,8 +1,8 @@
 #!/bin/bash
 # make-app.sh <name>: runs in the QA machine; puts one made-up application into ~/trials/drive/<name> and installs its packages.
 #
-# Called by run.sh, which has copied apps/ beside this file. An application that is there is left as it is; delete its folder to
-# make it anew. Besides the folders of apps/ there are variants of them:
+# Called by run.sh, which has copied apps/ beside this file. An application that is there gets the present files of apps/ alone; delete
+# its folder to make it anew, with other packages for example. Besides the folders of apps/ there are variants of them:
 #   wrapped                              several-pages whose files @sentry/nextjs wraps
 #   guarded-edge14, -edge15, -node15     guarded with middleware.ts under Next 14 and 15, on the edge and the Node.js runtime
 #   guarded-proxy16                      guarded with proxy.ts under Next 16
@@ -10,7 +10,13 @@ set -euo pipefail
 name=$1; [[ $name =~ ^[a-z0-9-]+$ ]] || { echo "no application $name"; exit 1; }
 apps="$(cd "$(dirname "$0")" && pwd)/apps"; ready=~/trials/drive/$name
 export PATH=~/tools/node/bin:$PATH NEXT_TELEMETRY_DISABLED=1
-[ -d "$ready" ] && exit 0
+if [ -d "$ready" ]; then
+  if [ -d "$apps/$name" ]; then
+    cp -R "$apps/$name/" "$ready/"; git -C "$ready" add -A
+    git -C "$ready" diff --cached --quiet || git -C "$ready" -c user.name=qa -c user.email=qa@example.invalid commit -qm "changed in tools/drive"
+  fi
+  exit 0
+fi
 # Made beside its place: one that was cut off is made anew the next time.
 target=$ready.making
 rm -rf "$target"; mkdir -p "$target"

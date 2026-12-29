@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { isPageAddress } from '../utils/isPageAddress'
 import { maskLearnerSecretText } from '../utils/maskLearnerSecretText'
-import { secretsOfCookies } from '../utils/secretsOfCookies'
+import { secretsWithin } from '../utils/secretsWithin'
 
 const isOwnPage = (text: string): boolean =>
   isPageAddress(text, (origin) => origin === 'http://localhost:3000')
@@ -115,7 +115,7 @@ for (const { says, cookies, secrets } of [
   // Value: protects=the learner's session never stands in a recording under the names the proxy gives its parts, while the pages of the application stay readable; fails_when=only the whole cookie is hidden, or the address of a page is
   test(`what a run hides of ${says}`, () => {
     // Act
-    const hidden = secretsOfCookies(cookies, isOwnPage)
+    const hidden = secretsWithin(cookies, isOwnPage)
 
     // Assert
     assert.deepEqual(hidden, secrets)
@@ -128,7 +128,7 @@ test('an address that holds another one many times over is taken apart at once',
   const startedAt = performance.now()
 
   // Act
-  const hidden = secretsOfCookies([cookie], isOwnPage)
+  const hidden = secretsWithin([cookie], isOwnPage)
 
   // Assert
   assert.equal(hidden.length, 41)
