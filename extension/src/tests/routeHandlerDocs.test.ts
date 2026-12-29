@@ -161,7 +161,7 @@ test('the help and README state the route-handler identity limits, except route 
   )
   assert.ok(
     limit.includes(
-      'other routes than the entry route (except an App Router route handler with afterOperation 1 or more from API 1.28, routeHandlerStops, and a Pages API route with afterOperation 1 or more from API 1.29, apiRouteStops)',
+      'a route handler one from API 1.28 (routeHandlerStops) and a Pages API route one from API 1.29 (apiRouteStops), both with afterOperation 1 or more',
     ),
   )
   assert.ok(
@@ -181,7 +181,7 @@ test('the help and README state the route-handler identity limits, except route 
   )
   assert.ok(
     readme.includes(
-      'in the server code of any route other than the entry route (an App Router route handler is the exception from MCP API 1.28, see **Route handlers** below, and a Pages API route from MCP API 1.29, see **API routes** below)',
+      'in the server code of any route other than the entry route (exceptions: an App Router route handler from MCP API 1.28, see **Route handlers** below, a Pages API route from MCP API 1.29, see **API routes** below, and a page that the stop names, from MCP API 1.76,',
     ),
   )
 })

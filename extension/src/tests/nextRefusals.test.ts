@@ -15,6 +15,7 @@ import {
   nextSetupDeadlineRecovery,
   nextSetupDeadlineSentence,
   nextSetupDeadlineVariantOf,
+  nextPageNotFoundRefusal,
 } from '../nextRefusals'
 
 /** The four recovery classes a Next recovery names, word for word. */
@@ -55,6 +56,7 @@ test('the Next refusal code list matches the NEXT_ recoveries of errors.ts exact
     'NEXT_ROUTE_NOT_COMPILED',
     'NEXT_ROUTE_CONFLICT',
     'NEXT_ROUTE_NOT_FOUND',
+    'NEXT_PAGE_NOT_FOUND',
     'NEXT_SERVER_ONLY_STOP',
     'NEXT_STOP_NOT_SEALED',
     'NEXT_SETUP_DEADLINE',
@@ -90,6 +92,11 @@ test('every Next refusal recovery names its recovery class and side effects and 
       recoveryClass: 'Recovery: fix the configuration, then one new start.',
       sideEffect:
         'The development server was started; no browser was opened and no declared input or click was sent; Codebook stops the server it started (read resourcesReleased in the run resource).',
+    },
+    NEXT_PAGE_NOT_FOUND: {
+      recoveryClass: 'Recovery: fix the configuration, then one new start.',
+      sideEffect:
+        'Nothing was started: no server, no browser and no input (details.sideEffects is none).',
     },
     NEXT_SERVER_ONLY_STOP: {
       recoveryClass: 'Recovery: fix the configuration, then one new start.',
@@ -162,6 +169,8 @@ test('each Next refusal recovery keeps the rule the learner relies on for that c
       'the learner removes the stale build folder the message names themselves, with no next dev running, then one new start. Codebook never deletes routes, files or the build.',
     NEXT_ROUTE_NOT_FOUND:
       'When the message says the manifest lists the route but no source file was found, the listing is left over from an earlier build: choose a page whose source is there.',
+    NEXT_PAGE_NOT_FOUND:
+      'Never pick another page than the one the learner asks about.',
     NEXT_SERVER_ONLY_STOP:
       'Never pick an unrelated stop to make a run succeed.',
     NEXT_STOP_NOT_SEALED: 'Never pick an unrelated stop to make a run succeed.',
@@ -466,4 +475,28 @@ test('the library-build-unmapped recovery points to details.cause and promises n
   assert.ok(recovery.includes('details.cause'))
   assert.equal(recovery.includes('source maps'), false)
   assert.equal(recovery.includes('sourcesContent'), false)
+})
+
+// Value: protects=a chat that names a page wrongly reads the page it meant, also in an application with many pages; fails_when=the list holds the first ten of the alphabet
+test('the refusal of a page the application has no file for lists its nearest pages first', () => {
+  // Arrange
+  const pages = [
+    '/',
+    ...Array.from({ length: 12 }, (_, index) => `/about/${index}`),
+    '/orders',
+    '/orders/[id]',
+  ]
+
+  // Act
+  const refusal = nextPageNotFoundRefusal(
+    '/orders/[orderId]',
+    'configuration.page',
+    pages,
+  )
+
+  // Assert
+  assert.match(
+    refusal.message,
+    /Its pages are \/orders, \/orders\/\[id\], \/, .* and 5 more\.$/,
+  )
 })

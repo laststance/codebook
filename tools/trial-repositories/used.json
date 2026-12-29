@@ -413,6 +413,62 @@
       "drawnAt": "2026-12-28",
       "cycle": "0209",
       "use": "Wiki written by the release candidate 0.2.206.0, VS Code, Copilot Chat"
+    },
+    {
+      "repository": "aurorascharff/next16-commerce",
+      "revision": "cb8a061b935b5acaab47be299e59b363f011e71a",
+      "drawnAt": "2026-12-28",
+      "cycle": "0204",
+      "use": "one path over several pages, sign-in included, VS Code, Copilot Chat; ended at its second operation, which led to two repairs"
+    },
+    {
+      "repository": "Priyanshu-byte-coder/devtrack",
+      "revision": "461a86bd83dc1b1d9c63adca7f0e8d07bc0966b2",
+      "drawnAt": "2026-12-28",
+      "cycle": "0204",
+      "use": "server code of two pages that a package wraps, Cursor, Agent"
+    },
+    {
+      "repository": "giscafer/blog",
+      "revision": "541df4c109edd03089951e4269319a67342b5be9",
+      "drawnAt": "2026-12-28",
+      "cycle": "0204",
+      "use": "refused before its start: Next 12.1, and Codebook runs Next 13.5 or later; seen in codebook_status of Devin Desktop"
+    },
+    {
+      "repository": "wri/gfw",
+      "revision": "6f18accf9b101714fc5e3b8418e3051681e9d439",
+      "drawnAt": "2026-12-28",
+      "cycle": "0204",
+      "use": "not tried: Next 11, and Codebook supports Next 13.5 and later"
+    },
+    {
+      "repository": "MA-Ahmad/myPortfolio",
+      "revision": "10158ef1aff308e526188abadf59e1d6353fc558",
+      "drawnAt": "2026-12-28",
+      "cycle": "0204",
+      "use": "from one page of the Pages Router to the next, Devin Desktop, Devin Local"
+    },
+    {
+      "repository": "redpangilinan/iotawise",
+      "revision": "563115d47923ec768210026b7000cb0c94c626cb",
+      "drawnAt": "2026-12-28",
+      "cycle": "0204",
+      "use": "not tried: its sign-in needs an application registered at Google or GitHub"
+    },
+    {
+      "repository": "OmniRise/LinkBreeze",
+      "revision": "38194d64f883e2e9a9da028045d96f1492a3846c",
+      "drawnAt": "2026-12-28",
+      "cycle": "0204",
+      "use": "VS Code, Copilot Chat: only Turbopack builds it, so the run ended at its start and the chat answered from the source; led to a sentence that says the application is not at fault"
+    },
+    {
+      "repository": "builderz-labs/marketing-dashboard",
+      "revision": "de34585ca9fed6c8ee42f2bc347972094de4fdd0",
+      "drawnAt": "2026-12-29",
+      "cycle": "0204",
+      "use": "one path over several pages, sign-in included, VS Code, Copilot Chat: sign-in, list and record in one run and one replay"
     }
   ]
 }

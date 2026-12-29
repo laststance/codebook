@@ -45,13 +45,16 @@ export function cellViewOf(cell: FigureCell, most: number): FigureCellView {
         : scope,
   }
 }
-/** Words the moment of a row or a step, and names its event when the timeline has it. @example momentViewOf(row, positions) // => { sequence: 4, when: '0.42 s · a.ts:9', wholePlace: 'poll · src/a.ts:9' } */
+/** Words the moment of a row or a step, and names its event when the timeline has it. @param newPage - The words of the application's page, given where a figure comes to another one ({@link viewOfTraceTable}). @example momentViewOf(row, positions) // => { sequence: 4, when: '0.42 s · a.ts:9', wholePlace: 'poll · src/a.ts:9' } */
 export const momentViewOf = (
   { moment, time, place, wholePlace }: FigureMoment,
   positions: FigurePositions,
+  newPage?: string,
 ): FigureMomentView => ({
   ...(positions.has(moment) ? { sequence: moment } : {}),
-  when: `${time} · ${stripTerminalControls(place)}`,
+  when: [time, stripTerminalControls(place), newPage]
+    .filter((part) => part !== undefined)
+    .join(' · '),
   wholePlace: stripTerminalControls(wholePlace),
 })
 /** Masks what the learner typed as a secret ({@link StudyService.maskLearnerSecretsInText}). It runs on each whole value before the value is cut: the mask of the finished answer would not find a secret that lies across the cut. */

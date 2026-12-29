@@ -46,14 +46,14 @@ export function nextRoutePrecedenceOf(
 }
 
 /**
- * Names the kind of one route segment by its brackets; called by {@link nextRoutePrecedenceOf}.
+ * Names the kind of one route segment by its brackets; called by {@link nextRoutePrecedenceOf} and by {@link isPagePattern}.
  * @param segment - One segment of a route.
  * @returns The segment's precedence.
  * @example
  * segmentPrecedenceOf('[[...slug]]') // => 3
  * segmentPrecedenceOf('posts')       // => 0
  */
-function segmentPrecedenceOf(segment: string): SegmentPrecedence {
+export function segmentPrecedenceOf(segment: string): SegmentPrecedence {
   if (segment.startsWith('[[...') && segment.endsWith(']]'))
     return SEGMENT_PRECEDENCE.optionalCatchAll
   if (segment.startsWith('[...') && segment.endsWith(']'))

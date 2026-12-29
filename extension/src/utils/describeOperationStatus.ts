@@ -10,6 +10,8 @@ const SHORT_REASONS: Readonly<Record<string, string>> = {
   SECRET_BECAME_VISIBLE: 'secret became visible',
   NAVIGATION_BEFORE_LAST_OPERATION: 'page navigated early',
   NAVIGATION_NOT_SETTLED: 'page did not settle',
+  OPERATION_PAGE_NOT_SHOWN: 'page not shown',
+  OPERATION_DOCUMENT_CHANGED: 'page changed',
   OPERATION_AFTER_NOT_MET: 'result not confirmed',
   RUN_FAILED_UNEXPECTEDLY: 'failed unexpectedly',
 }

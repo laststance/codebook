@@ -96,12 +96,13 @@ export function selectEvaluatedModule(
 
 /**
  * Reads one evaluated webpack module's text (its code, `sourceURL` and inline source map) as a sealed bundle of a cited original, for {@link extractDevelopmentModule} (each eval literal of a built chunk) and {@link ConfiguredBrowserRun}'s sealing of a runtime instance (the text a runtime reports for a script it parsed).
+ * A loader that wraps the file (`@sentry/nextjs`) leaves the map of its own step in the text; webpack writes the map of the evaluated text after it, so the last map is read ({@link lastInlineSourceMapOf}).
  * An instance of another webpack layer of a declared stop's module is accepted only as the same original: its inline map must name the exact source path, and the caller's verifier ({@link createBundleVerifier}) refuses a map whose retained original differs from the frozen text. Its generated code may differ from the sealed instance's, which is why it carries its own map; pass the stop's sealed bundle as `identity` and the announced address as `scriptUrl`.
  * @param javascript - The evaluated module text.
  * @param identity - The cited original and the chunk it was acquired from, kept as the bundle's identity: `sourcePath` is the original's absolute path, `source` its frozen text, `chunkPath` the built chunk and `chunkHash` that chunk's SHA-256. One object typed from {@link BundleSource}, so a caller cannot swap the four strings.
  * @param scriptUrl - The script address the module must carry as its effective `sourceURL`.
  * @returns The bundle, or `undefined` when the module carries another script address.
- * @throws When the module's script identity or inline map is ambiguous, malformed or over its byte limit, or its map does not name the exact original.
+ * @throws When the module's script identity is ambiguous, its last inline map is missing, malformed or over its byte limit, or that map does not name the exact original.
  * @example
  * ```ts
  * bundleOfEvaluatedModule(text, { sourcePath: '/repo/auth.ts', source, chunkPath, chunkHash }, 'webpack-internal:///(middleware)/./auth.ts')
@@ -130,7 +131,7 @@ export function bundleOfEvaluatedModule(
     sourcePath,
     source,
     sourceMap: mapNamingOriginal(
-      inlineSourceMapOf(javascript),
+      lastInlineSourceMapOf(javascript),
       sourcePath,
       scriptUrl,
     ),
@@ -180,27 +181,55 @@ function mapNamingOriginal(
   })
 }
 
+/** An inline source map as webpack, Vite and tsx write it, on a line of its own; group 1 is the encoded map. */
+const INLINE_MAP_PATTERN =
+  /^\/\/# sourceMappingURL=data:application\/json(?:;charset=utf-8)?;base64,([A-Za-z\d+/=]+)$/gm
+
+/** The name every source map comment holds, whatever map it names. */
+const MAP_COMMENT_NAME = 'sourceMappingURL='
+
 /**
- * Decodes the one inline source map of an evaluated webpack module.
+ * Decodes the one inline source map of an evaluated module.
  *
- * Why it exists: {@link bundleOfEvaluatedModule} and the App Router library seal ({@link sealAppLibraryStop}) both read a module's own map and differ only in what they expect it to name.
+ * Why it exists: the App Router library seal ({@link sealAppLibraryStop}) and the seals of Node's and Vite's modules ({@link bundleOfExecutedNodeModule}, {@link bundleOfViteServerModule}) read a module's own map, and there a second map says that something else rewrote the text.
  * @param javascript - The evaluated module text.
  * @returns The map's JSON text.
  * @throws When the module has no inline map or several, the map exceeds its byte limit or its encoding is malformed.
  * @example inlineSourceMapOf(moduleText) // => '{"version":3,…}'
  */
 export function inlineSourceMapOf(javascript: string): string {
-  const encodedMaps = [
-    ...javascript.matchAll(
-      /^\/\/# sourceMappingURL=data:application\/json(?:;charset=utf-8)?;base64,([A-Za-z\d+/=]+)$/gm,
-    ),
-  ]
+  const encodedMaps = [...javascript.matchAll(INLINE_MAP_PATTERN)]
   if (encodedMaps.length !== 1)
     throw new Error('Module has missing or ambiguous inline maps')
-  const mapBytes = Buffer.from(encodedMaps[0]![1]!, 'base64')
+  return decodeInlineMap(encodedMaps[0]![1]!)
+}
+
+/**
+ * Decodes the last inline source map of an evaluated webpack module: the one that belongs to the evaluated text.
+ *
+ * Why it exists: `@sentry/nextjs` wraps a page's module and leaves the map of that step as a comment in the text; webpack then writes its own map after it, and a runtime reads the last one too. Called by {@link bundleOfEvaluatedModule}, whose verifier refuses a map that keeps another text of the file.
+ * @param javascript - The evaluated module text.
+ * @returns The map's JSON text.
+ * @throws When the text holds no inline map, when another source map comment follows the last one that can be read (an earlier map never stands in for it), when the map exceeds its byte limit or when its encoding is malformed.
+ * @example lastInlineSourceMapOf(`${wrappedText}\n//# sourceMappingURL=data:…A\n//# sourceURL=[module]\n//# sourceMappingURL=data:…B\n`) // => the text of map B
+ */
+function lastInlineSourceMapOf(javascript: string): string {
+  const lastMap = [...javascript.matchAll(INLINE_MAP_PATTERN)].at(-1)
+  if (
+    !lastMap ||
+    javascript.lastIndexOf(MAP_COMMENT_NAME) >=
+      lastMap.index + lastMap[0].length
+  )
+    throw new Error('Module has a missing or malformed last inline map')
+  return decodeInlineMap(lastMap[1]!)
+}
+
+/** Decodes the base64 text of an inline map within its byte limit, for {@link inlineSourceMapOf} and {@link lastInlineSourceMapOf}. @example decodeInlineMap('e30=') // => '{}' */
+function decodeInlineMap(encodedMap: string): string {
+  const mapBytes = Buffer.from(encodedMap, 'base64')
   if (mapBytes.byteLength > REPOSITORY_MAP_LIMIT_BYTES)
     throw new Error('Inline map exceeds byte limit')
-  if (mapBytes.toString('base64') !== encodedMaps[0]![1])
+  if (mapBytes.toString('base64') !== encodedMap)
     throw new Error('Inline map encoding is malformed')
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
     mapBytes,

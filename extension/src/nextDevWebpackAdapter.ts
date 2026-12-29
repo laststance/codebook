@@ -6,6 +6,7 @@ import {
   NEXT_DEBUG_IMPORT_URL,
   NEXT_MODULE_SOURCE_PATTERN,
   REVERSE_PROXY_PORT_SOURCE,
+  NAME_THE_PAGE_RULE,
 } from './constants'
 import type {
   DevelopmentBundle,
@@ -59,7 +60,7 @@ async function readNextPagesStopBundle(
     return { bundle: sealed.bundle, discovery: sealed.discovery }
   throw nextRefusal(
     'NEXT_STOP_NOT_SEALED',
-    `${request.source.path} is not in the code the page ${redactNextEntryPath(sealed.route)} loads at start; a module loaded later (for example through next/dynamic) cannot be sealed before input.`,
+    `${request.source.path} is not in the code the page ${redactNextEntryPath(sealed.route)} loads at start; a module loaded later (for example through next/dynamic) cannot be sealed before input. ${NAME_THE_PAGE_RULE}`,
     { details: PAGES_STOP_REFUSAL_DETAILS },
   )
 }

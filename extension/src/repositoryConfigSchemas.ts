@@ -66,6 +66,7 @@ import { declaresStopHold } from './utils/declaresStopHold'
 import { isRepositoryPathInFolder } from './utils/isRepositoryPathInFolder'
 import { missingValueInspectionMessage } from './utils/missingValueInspectionMessage'
 import { normalizedSignInPathname } from './utils/normalizedSignInPathname'
+import { pageIssuesOf } from './utils/pageIssuesOf'
 import { parseReverseProxyOrigin } from './utils/parseReverseProxyOrigin'
 import { parsePressKey } from './utils/pressKey'
 import { proxyPathIssueOf } from './utils/proxyPathIssueOf'
@@ -329,8 +330,36 @@ const crossRuntimeConfigurationShape = repositoryConfigurationShape.extend({
     .optional(),
 })
 
-/** The optional conditions that prove one operation took effect; the run-level `after` takes this place for the last operation that declares none. */
-const operationAfterSchema = { after: conditionsSchema.optional() }
+/**
+ * A page of the application, as a stop or an operation of a version 3 run names it (API 1.76): the path of one page (`/orders/17`), or a route pattern for every page of a route (`/orders/[id]`).
+ * Read by {@link repositoryOperationSchema} and by the stops; {@link validatePages} says where it may stand and {@link isPageOf} compares it with an address.
+ * @example declaredPageSchema.parse('/orders/[id]/edit') // => '/orders/[id]/edit'
+ */
+const declaredPageSchema = repositoryEntryPathSchema
+  .refine(
+    (value) => !value.includes('?'),
+    'Name the page by its path, without a query.',
+  )
+  .refine(
+    // The spelling of other routers would be taken for a path and refused only once the operations before it were sent.
+    (value) =>
+      value
+        .split('/')
+        .every(
+          (segment) =>
+            !/^[:*]/.test(segment) &&
+            /^(?:[^[\]]*|\[\[?[^[\]]+\]?\])$/.test(segment),
+        ),
+    'Write a changing part of the path in square brackets, as in /orders/[id].',
+  )
+  .describe(
+    'The page of the application: its path, for example "/orders/17", or a route pattern for every page of a route, for example "/orders/[id]". Without origin, query and fragment.',
+  )
+/** What every operation may declare besides its own fields: the conditions that prove it took effect (the run-level `after` takes this place for the last operation that declares none), and the page it acts on. */
+const operationSharedSchema = {
+  after: conditionsSchema.optional(),
+  page: declaredPageSchema.optional(),
+}
 /**
  * One declared operation of a version 3 run: `text` into a text-like or number input (its `text`, or `secret: "ask-learner"` for a secret control, never both), `choose` an option of a native single `<select>`, `click` a unique visible enabled target, or `press` one key (its `key` spelling is checked by {@link validatePressOperations}; `selector` optionally names the element to focus first).
  * Read by {@link operationsConfigurationShape}; {@link ConfiguredBrowserRun} sends each one through its own `repository-operation` action.
@@ -353,7 +382,7 @@ const repositoryOperationSchema = z.discriminatedUnion('kind', [
             .max(TYPING_PACE_MAX_MS),
         })
         .optional(),
-      ...operationAfterSchema,
+      ...operationSharedSchema,
     })
     .refine(
       (operation) =>
@@ -365,20 +394,20 @@ const repositoryOperationSchema = z.discriminatedUnion('kind', [
     title: operationTitleSchema,
     selector: selectorSchema,
     value: literalSchema,
-    ...operationAfterSchema,
+    ...operationSharedSchema,
   }),
   z.strictObject({
     kind: z.literal('click'),
     title: operationTitleSchema,
     selector: selectorSchema,
-    ...operationAfterSchema,
+    ...operationSharedSchema,
   }),
   z.strictObject({
     kind: z.literal('press'),
     title: operationTitleSchema,
     key: z.string().min(1).max(PRESS_KEY_LIMIT_CHARS),
     selector: selectorSchema.optional(),
-    ...operationAfterSchema,
+    ...operationSharedSchema,
   }),
 ])
 /** The stop-to-operation link every stop of a version 3 run declares: the 1-based operation after whose input the stop is armed, or 0 for the entry render (server stops only; {@link validateOperations} refuses 0 on a browser stop). */
@@ -398,10 +427,11 @@ const operationsAdditionalStopSchema = z.strictObject({
   inspections: stopInspectionsSchema,
   afterOperation: afterOperationSchema,
   hold: stopHoldSchema.optional(),
+  page: declaredPageSchema.optional(),
 })
 
 /**
- * The version 3 configuration: version 2's fields without `initialInputs` and `action`, the run-level `before` and `after`, 1 to 8 ordered `operations`, and an `afterOperation` on every stop. Only version 3 may name the third adapter, `react-scripts-dev` (browser stops only).
+ * The version 3 configuration: version 2's fields without `initialInputs` and `action`, the run-level `before` and `after`, 1 to 16 ordered `operations`, and an `afterOperation` on every stop. Only version 3 may name the third adapter, `react-scripts-dev` (browser stops only).
  * Called through {@link operationsRepositoryConfigSchema}, which adds the cross-field rules.
  */
 const operationsConfigurationShape = z.strictObject({
@@ -412,6 +442,7 @@ const operationsConfigurationShape = z.strictObject({
   participant: z.enum(['browser', 'server']),
   afterOperation: afterOperationSchema,
   hold: stopHoldSchema.optional(),
+  page: declaredPageSchema.optional(),
   before: conditionsSchema,
   after: conditionsSchema.describe(RESULT_CONDITION_RULE),
   // Omitted only when every stop is an entry-render stop (`afterOperation: 0`); an empty list is refused so the two spellings never mean the same.
@@ -1057,6 +1088,7 @@ function validateOperations(
   validateTypedTexts(configuration, context)
   validateSignInPaths(configuration, context)
   validateStopAfterOperations(configuration, context)
+  validatePages(configuration, context)
 }
 
 /**
@@ -1187,6 +1219,21 @@ function validateStopAfterOperations(
       })
     previous = Math.max(previous, value)
   }
+}
+
+/**
+ * Refuses a declared `page` where a run cannot follow it, and a `laravel-dev` run's ninth operation; {@link pageIssuesOf} words each refusal.
+ * Called by {@link validateOperations}.
+ * @param configuration - A parsed version 3 configuration.
+ * @param context - The refinement context that receives one issue per violation, each naming its field.
+ * @example validatePages({ adapter: 'vite-dev', page: '/orders', … }, context) // adds an issue at ['page']
+ */
+function validatePages(
+  configuration: VersionThreeConfiguration,
+  context: z.RefinementCtx,
+): void {
+  for (const { path, message } of pageIssuesOf(configuration))
+    context.addIssue({ code: 'custom', path, message })
 }
 
 /** The adapters that seal and debug browser modules only, so a server participant is refused under them. */

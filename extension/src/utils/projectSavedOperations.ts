@@ -7,7 +7,7 @@ import type { RecordedEvent } from '../runtimeSupport/evidence'
  * Called by {@link captureStudy} at every checkpoint of a version 3 run; the time is the journal's own `input.dispatched` receipt, so it is the moment the replay seeks to.
  * @param operations - The run resource's operation records, in declared order.
  * @param events - The run's journal.
- * @returns One record per operation; `atMs` is absent for an operation whose input was never sent.
+ * @returns One record per operation; `atMs` and `page` are absent for an operation whose input was never sent.
  * @example
  * projectSavedOperations([{ index: 1, kind: 'click', title: 'Go', state: 'done', ack: 'yes', valueCheck: 'n/a', effect: 'after-verified' }], events)[0]?.atMs // => 1250.5
  */
@@ -43,6 +43,10 @@ export function projectSavedOperations(
       ...(operation.typedCharacters === undefined
         ? {}
         : { typedCharacters: operation.typedCharacters }),
+      // The page an input was sent to is known only once it was sent.
+      ...(dispatched && operation.page !== undefined
+        ? { page: operation.page }
+        : {}),
     }
   })
 }

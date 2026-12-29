@@ -72,21 +72,6 @@
           "count": 1
         }
       },
-      "src/studyWorkspace/replayOpening.ts\u0000loadPlayback": {
-        "complexity_moderate": {
-          "count": 1
-        }
-      },
-      "src/studyWorkspace/replayOpening.ts\u0000openNodeHistoryFromHost": {
-        "complexity_moderate": {
-          "count": 1
-        }
-      },
-      "src/utils/assertDevelopmentWorkspace.ts\u0000assertDevelopmentWorkspace": {
-        "complexity_moderate": {
-          "count": 1
-        }
-      },
       "src/utils/captureReplayDebugSnapshot.ts\u0000captureReplayDebugSnapshot": {
         "complexity_moderate": {
           "count": 1
@@ -128,32 +113,32 @@
         }
       },
       "src/utils/readDevelopmentBundle.ts\u0000readDevelopmentBundle": {
-        "complexity_high": {
+        "complexity_moderate": {
           "count": 1
         }
       }
     },
     "anchors": {
       "src/deepWikiReader.ts\u0000readDeepWikiManifest": {
-        "cyclomatic": 24,
-        "cognitive": 11,
-        "lines": 101,
-        "crap": 24.0,
+        "cyclomatic": 22,
+        "cognitive": 9,
+        "lines": 100,
+        "crap": 22.0,
         "coverage": 100.0
       },
       "src/extension.ts\u0000handleUri": {
-        "cyclomatic": 17,
-        "cognitive": 20,
+        "cyclomatic": 14,
+        "cognitive": 16,
         "lines": 69,
-        "crap": 17.0,
+        "crap": 14.0,
         "coverage": 100.0
       },
       "src/extension.ts\u0000start": {
         "cyclomatic": 18,
         "cognitive": 18,
-        "lines": 146,
+        "lines": 147,
         "crap": 18.0,
-        "coverage": 98.6013986013986
+        "coverage": 98.61111111111111
       },
       "src/ownedRepositoryBreakpoint.ts\u0000onRequest": {
         "cyclomatic": 21,
@@ -179,9 +164,9 @@
       "src/studyWorkspace.ts\u0000replacePresentationPanels": {
         "cyclomatic": 23,
         "cognitive": 23,
-        "lines": 215,
+        "lines": 216,
         "crap": 23.0,
-        "coverage": 95.67901234567901
+        "coverage": 95.70552147239265
       },
       "src/studyWorkspace.ts\u0000understand": {
         "cyclomatic": 15,
@@ -191,10 +176,10 @@
         "coverage": 91.04477611940298
       },
       "src/studyWorkspace/learningSummaryPlace.ts\u0000showNativeVariables": {
-        "cyclomatic": 17,
-        "cognitive": 21,
-        "lines": 50,
-        "crap": 17.0,
+        "cyclomatic": 13,
+        "cognitive": 18,
+        "lines": 46,
+        "crap": 13.0,
         "coverage": 100.0
       },
       "src/studyWorkspace/presentationState.ts\u0000retained": {
@@ -203,27 +188,6 @@
         "lines": 17,
         "crap": 22.0,
         "coverage": 100.0
-      },
-      "src/studyWorkspace/replayOpening.ts\u0000loadPlayback": {
-        "cyclomatic": 17,
-        "cognitive": 17,
-        "lines": 109,
-        "crap": 17.5,
-        "coverage": 87.96296296296296
-      },
-      "src/studyWorkspace/replayOpening.ts\u0000openNodeHistoryFromHost": {
-        "cyclomatic": 20,
-        "cognitive": 23,
-        "lines": 95,
-        "crap": 20.0,
-        "coverage": 100.0
-      },
-      "src/utils/assertDevelopmentWorkspace.ts\u0000assertDevelopmentWorkspace": {
-        "cyclomatic": 15,
-        "cognitive": 17,
-        "lines": 46,
-        "crap": 15.1,
-        "coverage": 93.33333333333333
       },
       "src/utils/captureReplayDebugSnapshot.ts\u0000captureReplayDebugSnapshot": {
         "cyclomatic": 20,
@@ -282,35 +246,40 @@
         "coverage": 91.48936170212765
       },
       "src/utils/readDevelopmentBundle.ts\u0000readDevelopmentBundle": {
-        "cyclomatic": 20,
-        "cognitive": 25,
-        "lines": 149,
-        "crap": 20.0,
+        "cyclomatic": 16,
+        "cognitive": 21,
+        "lines": 142,
+        "crap": 16.0,
         "coverage": 100.0
       }
     },
     "runtime_coverage_findings": [],
     "target_keys": [
       "src/studyModel.ts:dead code",
+      "src/utils/testOutputHtml.ts:high impact",
+      "skills/codebook/explainer-kit.mjs:high impact",
+      "src/utils/functionBodiesOf.ts:high impact",
       "src/utils/hasNewlyKnownSecretInObservation.ts:high impact",
       "src/ui/studyHtml.ts:hidden coupling",
       "skills/codebook/render-wiki.mjs:high impact",
-      "src/replayFigures/createVariableCheck.ts:high impact",
-      "src/learningLibrary.ts:hidden coupling",
-      "src/utils/answerDeepWikiQuestion.ts:hidden coupling",
-      "src/playbackController.ts:hidden coupling",
-      "src/replayFigures/compareValues.ts:high impact",
-      "src/utils/validateRecordingContext.ts:high impact",
-      "src/recordingSchemas.ts:dead code",
-      "src/utils/projectLearningSummary.ts:high impact",
-      "src/utils/retainEditorReadingPosition.ts:high impact",
-      "src/utils/functionBodiesOf.ts:high impact",
       "skills/codebook/publish-wiki.mjs:high impact",
-      "src/utils/projectRecording.ts:high impact",
-      "src/utils/snapshotPaths.ts:high impact",
+      "src/replayFigures/createVariableCheck.ts:high impact",
+      "src/utils/projectLearningSummary.ts:high impact",
+      "src/playbackController.ts:hidden coupling",
+      "src/utils/answerDeepWikiQuestion.ts:hidden coupling",
+      "src/learningLibrary.ts:hidden coupling",
+      "src/utils/validateRecordingContext.ts:high impact",
+      "src/replayFigures/compareValues.ts:high impact",
+      "src/recordingSchemas.ts:dead code",
+      "src/utils/retainEditorReadingPosition.ts:high impact",
       "skills/codebook/render-wiki-diagrams.mjs:high impact",
+      "src/utils/snapshotPaths.ts:high impact",
+      "src/utils/projectRecording.ts:high impact",
+      "src/utils/sourceFlowOf.ts:high impact",
       "src/utils/scanBashLines.ts:high impact",
       "src/runtimeSupport/utils/installWebviewFocus.ts:high impact",
+      "src/utils/installShortcutKey.ts:high impact",
+      "src/ui/repositoryHtml.ts:high impact",
       "src/replayDebugger.ts:hidden coupling"
     ]
   }

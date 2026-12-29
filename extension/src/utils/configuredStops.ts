@@ -23,6 +23,10 @@ export function configuredStops(
         afterOperation: configuration.afterOperation,
         // Omitted when undeclared so a stop without `hold` keeps its old shape and configuration hash.
         ...(configuration.hold ? { hold: configuration.hold } : {}),
+        // The same holds for the page a stop belongs to.
+        ...(configuration.page === undefined
+          ? {}
+          : { page: configuration.page }),
       },
       ...(configuration.additionalStops ?? []),
     ]

@@ -37,6 +37,7 @@ import { escapeHtml } from '../utils/escapeHtml'
 import { installPaneFocusMemory } from '../utils/installPaneFocusMemory'
 import { installShortcutKey } from '../utils/installShortcutKey'
 import type { ReplayStepDirection } from '../utils/nodeHistoryStepTarget'
+import type { PageWords } from '../utils/pageWordsOf'
 import { presentedInHistoryGap } from '../utils/presentedInHistoryGap'
 import type { projectLearningSummary } from '../utils/projectLearningSummary'
 import type { NodeLearningSummaryProjection } from '../utils/projectNodeLearningSummary'
@@ -154,6 +155,10 @@ export interface StudyViewMessage {
     unmetSentence?: string
     /** How much of a text typed key by key the page had received at this moment ({@link typedSoFarOf}). */
     typedSoFar?: string
+    /** The page of the application this moment belongs to and how Codebook knows it ({@link pageWordsOf}); absent in a study that names no pages. */
+    page?: PageWords
+    /** The words of that page where the list comes to another one than at the moment before ({@link pagesWhereChanged}): `on /orders`. */
+    newPage?: string
     at: string
     elapsedMs?: number
   }[]
@@ -337,7 +342,7 @@ export function studyHtml(
 <p id="explanation-status" class="visually-hidden" role="status" aria-live="polite"></p><p id="errors" class="error" role="status" aria-live="polite"></p><button data-action="retry" hidden>Retry storage / refresh</button>
 <div id="replay-notices"></div>
 <div ${markupOnlyIn(kind, 'moments', 'hidden')}>
-<section id="learning-material" hidden>${clampedText('learning-question', 'muted clamp')}<div id="learning-bets"></div>${heldExplanationHtml}<div id="learning-explanation">${clampedText('learning-summary', 'clamp')}<div id="learning-figures"></div><div id="learning-sequence"></div><div id="learning-step-place" class="step-place"><div><div id="learning-step" hidden><h3 id="learning-step-heading" class="step-heading"></h3><small id="learning-step-evidence" class="step-evidence"></small><p id="learning-step-explanation" class="step-text"></p><div class="step-links"><button id="learning-step-link" type="button" class="link" hidden></button><button id="learning-step-operation" type="button" class="link" hidden></button></div><label><input id="learning-step-understood" type="checkbox" aria-describedby="learning-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="learning-step-state" class="muted" role="status" aria-live="polite"></p><p id="learning-step-progress" class="muted"></p></div><p id="learning-step-none" class="muted" tabindex="-1" data-focus-fallback>${STUDY_UI_OPTIONS.learningSteps.none}</p></div></div>${allSteps('learning')}</div></section><p id="learning-unavailable" class="muted" hidden>No processing summary or sequence was saved with this recording.</p>
+<section id="learning-material" hidden>${clampedText('learning-question', 'muted clamp')}<div id="learning-bets"></div>${heldExplanationHtml}<div id="learning-explanation">${clampedText('learning-summary', 'clamp')}<div id="learning-figures"></div><div id="learning-sequence"></div><div id="learning-step-place" class="step-place"><div><div id="learning-step" hidden><h3 id="learning-step-heading" class="step-heading"></h3><small id="learning-step-evidence" class="step-evidence"></small><p id="learning-step-explanation" class="step-text"></p><div class="step-links"><button id="learning-step-link" type="button" class="link" hidden></button><span id="learning-step-page" class="muted" hidden></span><button id="learning-step-operation" type="button" class="link" hidden></button></div><label><input id="learning-step-understood" type="checkbox" aria-describedby="learning-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="learning-step-state" class="muted" role="status" aria-live="polite"></p><p id="learning-step-progress" class="muted"></p></div><p id="learning-step-none" class="muted" tabindex="-1" data-focus-fallback>${STUDY_UI_OPTIONS.learningSteps.none}</p></div></div>${allSteps('learning')}</div></section><p id="learning-unavailable" class="muted" hidden>No processing summary or sequence was saved with this recording.</p>
 <div id="content-tabs" role="tablist" aria-label="Study content"><button id="overview-tab" role="tab" data-tab="overview" aria-controls="overview" aria-selected="true">Overview</button><button id="live-tab" role="tab" data-tab="live" aria-controls="live-content" aria-selected="false" tabindex="-1">Live</button><button id="recording-tab" role="tab" data-tab="recording" aria-controls="live-content" aria-selected="false" tabindex="-1">Recording</button></div>
 <div id="moment-room"><div><div id="loading" class="status" hidden>Loading the selected observation…</div><div id="selected"><div class="status" id="observation"></div><div id="overview" role="tabpanel" aria-labelledby="overview-tab"><h2>Source-derived overview</h2><p id="overview-text"></p><button class="link" data-action="source">Read the linked source</button></div><div id="live-content" role="tabpanel" aria-labelledby="live-tab"><section id="interpretation-section"><h2>Agent interpretation</h2><div id="interpretations" role="region" aria-label="Agent interpretation" tabindex="0"></div></section></div>
 <details id="later-annotations" hidden><summary>Later annotations — not available at this recorded time</summary><p class="muted">These explanations were added later. They do not change what was observed in the recording.</p><div id="later-interpretations"></div></details>
@@ -1413,6 +1418,17 @@ function studyClient(
     return sentence ? `\nTyped so far: ${oneLine(sentence)}` : ''
   }
   /**
+   * The line of the page the selected moment belongs to, right under the line that names the moment.
+   * @param message - The Study message.
+   * @returns `\\n` and the page after `Page: `, with how Codebook knows it where the browser did not show its path; an empty string in a study that names no pages.
+   * @example selectedPageLine(message) // => "\\nPage: /orders/[id] · Next rendered this route on the server."
+   */
+  const selectedPageLine = (message: StudyViewMessage): string => {
+    const page = selectedMoment(message)?.page
+    if (!page) return ''
+    return `\nPage: ${oneLine(page.name)}${page.note ? ` · ${page.note}` : ''}`
+  }
+  /**
    * The line of what the run declared and did not get at the selected moment, under the page request line of the selected-observation text.
    * @param message - The Study message.
    * @returns `\\n` and the sentences after `Limits: ` for a moment with any, else an empty string.
@@ -1423,17 +1439,17 @@ function studyClient(
     return sentence ? `\nLimits: ${oneLine(sentence)}` : ''
   }
   /**
-   * The selected-observation text: the line that names the selected moment, kept on one line, and under it the page request line and the line of the run's limits there; the element keeps line breaks for that second line, so a line break saved in a quoted word must not start a row.
+   * The selected-observation text: the line that names the selected moment, kept on one line, and under it the line of its page, the page request line and the line of the run's limits there; the element keeps line breaks for these lines, so a line break saved in a quoted word must not start a row.
    * @param message - The Study message.
    * @param momentLine - The line that names the moment, with the saved words it quotes (the pause name, the API request note).
-   * @returns The moment's line with each line break as one space ({@link oneLineText}), then the page request line and the limits line when the moment has them.
+   * @returns The moment's line with each line break as one space ({@link oneLineText}), then the lines of its page, its typed text, its page requests and its limits when the moment has them.
    * @example selectedObservationText(message, '… sent after operation 4 "Add\norder" …') // => '… sent after operation 4 "Add order" …\nPage requests: …'
    */
   const selectedObservationText = (
     message: StudyViewMessage,
     momentLine: string,
   ): string =>
-    `${oneLine(momentLine)}${selectedTypedLine(message)}${selectedPageRequestsLine(message)}${selectedUnmetLine(message)}`
+    `${oneLine(momentLine)}${selectedPageLine(message)}${selectedTypedLine(message)}${selectedPageRequestsLine(message)}${selectedUnmetLine(message)}`
   /**
    * Builds the pieces of a pause name as spans the stylesheet shrinks by priority when the pane is narrow: the state and the attribution never shrink, the name shrinks late, the path first, cut in the middle so the file and line stay.
    * @param name - The pause's name pieces.
@@ -1469,7 +1485,7 @@ function studyClient(
   // The pause last announced, so a state change is announced once and a repeated message says nothing.
   let announcedPauseKey: string | undefined
   /**
-   * Announces the selected pause once per change: the status region says its name and time, nothing again for the same stop.
+   * Announces the selected pause once per change: the status region says its name and the page it belongs to, nothing again for the same stop.
    * @param message - The Study message.
    * @param isTransportShown - Whether this pane shows the transport; a pane without it announces nothing and clears its region, so two open panes never announce the same stop.
    * @example announceSelectedPause(message, true)
@@ -1483,7 +1499,13 @@ function studyClient(
     const key = name ? `${message.model.observation?.id}` : undefined
     if (key === announcedPauseKey) return
     announcedPauseKey = key
-    text('pause-announcement', name ? `Selected stop: ${name.text}` : '')
+    const page = name && selectedMoment(message)?.page
+    text(
+      'pause-announcement',
+      name
+        ? `Selected stop: ${name.text}${page ? ` · on ${page.name}` : ''}`
+        : '',
+    )
   }
   /** Clears the stop announcement as the learner leaves the replay, so a screen reader reads no stale stop and reopening the same replay announces it again; called by {@link renderTransport}. @example forgetAnnouncedPause() */
   const forgetAnnouncedPause = (): void => {
@@ -3862,6 +3884,8 @@ function studyClient(
     label: string
     explanation: string
     evidence: string
+    /** The words of the application's page, at a step that comes to another one: `on /orders`. */
+    newPage?: string
   }
   /** Gives the width a participant's name asks for: its longest word whole, and half of the name, so that a Japanese name, whose words are single characters, stands on two lines; read by {@link placeParticipants}. @example sequenceNameNeedPx('Invoice form') // => 49, the width of `Invoice` and the gap to the next name */
   const sequenceNameNeedPx = (label: string): number => {
@@ -3906,7 +3930,7 @@ function studyClient(
   /** The participants of a drawing in their places. */
   type PlacedParticipants = ReturnType<typeof placeParticipants>
   /**
-   * Places the steps of a sequence diagram under each other: each label over its own arrow (over the lifeline for a step that loops on one participant), as wide as the arrow or as a short sentence, and inside the drawing; called by {@link sequenceDrawing}.
+   * Places the steps of a sequence diagram under each other: each label, with the page the step comes to under it, over its own arrow (over the lifeline for a step that loops on one participant), as wide as the arrow or as a short sentence, and inside the drawing; called by {@link sequenceDrawing}.
    * @param steps - The explanation's steps, in order.
    * @param participants - The participants in their places.
    * @param topPx - Where the lifelines begin.
@@ -3936,14 +3960,20 @@ function studyClient(
         `${index + 1}. ${step.label}`,
         room - layout.columnGapPx,
       )
-      const halfLabelPx = Math.max(...lines.map(sequenceTextWidthPx)) / 2 + 1
+      const pageLines =
+        step.newPage === undefined
+          ? []
+          : wrapSequenceText(step.newPage, room - layout.columnGapPx)
+      const allLines = [...lines, ...pageLines]
+      const halfLabelPx = Math.max(...allLines.map(sequenceTextWidthPx)) / 2 + 1
       const arrowYpx =
-        bottomPx + lines.length * layout.lineHeightPx + layout.rowGapPx
+        bottomPx + allLines.length * layout.lineHeightPx + layout.rowGapPx
       bottomPx = arrowYpx + (from === to ? layout.loopHeightPx : 0)
       return {
         id: step.id,
         evidence: step.evidence,
         lines,
+        pageLines,
         x1: from.xPx,
         x2: to.xPx,
         loopPx: Math.min(layout.loopWidthPx, from.halfPx - 2),
@@ -4041,10 +4071,11 @@ function studyClient(
       )
     }
     for (const row of rows) {
-      const labelYpx =
+      /** The place of the first of the lines that stand right over the arrow. */
+      const lineYpx = (lineCount: number): number =>
         row.arrowYpx -
         layout.numberGapPx -
-        (row.lines.length - 1) * layout.lineHeightPx
+        (lineCount - 1) * layout.lineHeightPx
       const arrow = drawingPart('path', {
           d: sequenceArrow(row),
           class: `sequence-arrow ${row.evidence}`,
@@ -4052,12 +4083,22 @@ function studyClient(
         }),
         label = drawingPart('text', {
           x: row.labelXpx,
-          y: labelYpx,
+          y: lineYpx(row.lines.length + row.pageLines.length),
           'text-anchor': 'middle',
           'data-step': row.id,
         })
       writeSequenceLines(label, row.labelXpx, row.lines, false)
       drawing.append(arrow, label)
+      if (row.pageLines.length === 0) continue
+      // Named by no step, so the mark of the selected step stays on the label.
+      const page = drawingPart('text', {
+        x: row.labelXpx,
+        y: lineYpx(row.pageLines.length),
+        'text-anchor': 'middle',
+        class: 'sequence-page',
+      })
+      writeSequenceLines(page, row.labelXpx, row.pageLines, false)
+      drawing.append(page)
     }
     drawing.append(names)
     return drawing
@@ -4150,7 +4191,7 @@ function studyClient(
     return word
   }
   /**
-   * Builds the row of a step in the list of all steps: its number, label and evidence word as one control, which selects the step's moment. A step without a recorded moment has none to select: its title opens the step's text in place instead, so no text is out of reach. Called for each step by {@link learningStepRow} and {@link testReplayStepRow}.
+   * Builds the row of a step in the list of all steps: its number, label, evidence word and the page it comes to as one control, which selects the step's moment. A step without a recorded moment has none to select: its title opens the step's text in place instead, so no text is out of reach. Called for each step by {@link learningStepRow} and {@link testReplayStepRow}.
    * @param step - The step.
    * @param index - Its place in the explanation.
    * @param control - The button that selects the step's moment, or nothing for a step without one.
@@ -4169,6 +4210,12 @@ function studyClient(
     const name = document.createElement('span')
     name.textContent = `${index + 1}. ${step.label}`
     title.append(name, ' ', evidenceWord(step.evidence))
+    if (step.newPage !== undefined) {
+      const page = document.createElement('small')
+      page.className = 'step-page'
+      page.textContent = step.newPage
+      title.append(' ', page)
+    }
     if (control) {
       row.append(control, ...after)
       return row
@@ -5708,7 +5755,7 @@ function studyClient(
     link.title = options.learningSteps.showSource
   }
   /**
-   * Points the links of the selected step at the source of its moment and at the operation it names; called by {@link renderLearningStep}.
+   * Points the links of the selected step at the source of its moment and at the operation it names, and says beside the source which page of the application the moment belongs to; called by {@link renderLearningStep}.
    * @param step - The selected step, if any.
    * @param learning - The browser replay's learning summary, if any.
    * @param message - The current Study message, whose recording the operation's link can move only while it is ready.
@@ -5719,10 +5766,11 @@ function studyClient(
     learning: ReplayLearningSummary | undefined,
     message: StudyViewMessage,
   ): void => {
-    linkToSource(
-      'learning-step-link',
-      step && selectedMoment(message)?.sourcePath,
-    )
+    const moment = step && selectedMoment(message),
+      page = moment?.page
+    linkToSource('learning-step-link', moment?.sourcePath)
+    element('learning-step-page').hidden = !page
+    text('learning-step-page', page ? `on ${page.name}` : '')
     const operationLink = element('learning-step-operation')
     const operation =
       step && learning && operationOfStep(step.id, learning, message.recording)
@@ -6914,6 +6962,17 @@ function studyClient(
       later.map((value) => laterInterpretation(value, recording?.range?.endMs)),
     )
   }
+  /** Gives the steps of a browser replay's summary with the pages they come to, for the diagram and the list; the same steps for a study that names no pages. Called by {@link drawBrowserLearning}. @example stepsWithPages(learning)[1]?.newPage // => 'on /orders' */
+  const stepsWithPages = ({
+    content,
+    pages,
+  }: ReplayLearningSummary): (ReplayLearningStep & SequenceStep)[] =>
+    pages
+      ? content.steps.map((step) => {
+          const newPage = pages.find(({ stepId }) => stepId === step.id)?.words
+          return newPage === undefined ? step : { ...step, newPage }
+        })
+      : content.steps
   /**
    * Writes a browser replay's learning material: question, summary, the sequence and the titles of its steps; called by {@link renderBrowserLearning}.
    * @param learning - The replay's learning summary.
@@ -6924,12 +6983,13 @@ function studyClient(
     learning: ReplayLearningSummary,
     recording: StudyViewMessage['recording'],
   ): void => {
-    const { content } = learning
+    const { content } = learning,
+      steps = stepsWithPages(learning)
     writeLearningWords('learning', content)
-    showSequence('learning-sequence', content)
+    showSequence('learning-sequence', { ...content, steps })
     replace('learning-steps', learningStepsInput(learning, recording), () => [
       stepList(
-        content.steps.map((step, index) =>
+        steps.map((step, index) =>
           learningStepRow(step, index, learning, recording),
         ),
       ),
@@ -6944,7 +7004,7 @@ function studyClient(
    * @example learningStepRow(step, 0, learning, recording)
    */
   const learningStepRow = (
-    step: ReplayLearningStep,
+    step: ReplayLearningStep & SequenceStep,
     index: number,
     learning: ReplayLearningSummary,
     recording: StudyViewMessage['recording'],
@@ -7031,7 +7091,7 @@ function studyClient(
     return link
   }
   /**
-   * Builds the control that selects an observed moment, named by its pause where it has one; called by {@link renderArticleLists}.
+   * Builds the control that selects an observed moment, named by its pause where it has one, with the page of the application where the list comes to another one; called by {@link renderArticleLists}.
    * @param moment - The moment.
    * @param isRecorded - Whether a browser replay is shown, whose moments are named by recorded time.
    * @param isShown - Whether the moment is the shown observation.
@@ -7046,9 +7106,10 @@ function studyClient(
     control.dataset.item = moment.itemId
     control.dataset.observation = moment.id
     const momentTime =
-      isRecorded && moment.elapsedMs !== undefined
-        ? seconds(moment.elapsedMs)
-        : new Date(moment.at).toLocaleTimeString()
+        isRecorded && moment.elapsedMs !== undefined
+          ? seconds(moment.elapsedMs)
+          : new Date(moment.at).toLocaleTimeString(),
+      newPage = moment.newPage === undefined ? [] : [oneLine(moment.newPage)]
     if (moment.pauseName) {
       const time = document.createElement('span')
       time.className = 'pause-time'
@@ -7058,9 +7119,15 @@ function studyClient(
       // Kind and attribution are in the accessible name as words, never colour alone.
       control.setAttribute(
         'aria-label',
-        `${moment.pauseName.text} · ${momentTime}`,
+        [moment.pauseName.text, momentTime, ...newPage].join(' · '),
       )
     } else control.textContent = `${moment.title} · ${momentTime}`
+    for (const words of newPage) {
+      const page = document.createElement('span')
+      page.className = 'moment-page'
+      page.textContent = ` · ${words}`
+      control.append(page)
+    }
     control.setAttribute('aria-current', String(isShown))
     return control
   }

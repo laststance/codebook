@@ -2,7 +2,7 @@
 name: codebook
 description: Explain live code paths, save or replay learning, or write and update a Wiki (DeepWiki) of the codebase open in this editor.
 metadata:
-  version: "1.1.21"
+  version: "1.1.22"
 ---
 
 # Codebook
@@ -34,7 +34,7 @@ The learner does not know this code; after your answer, saved explanation or Wik
 **Leave the project as it is.** A live explanation never edits, adds or deletes a project file, tests included: run what the repository already has. Explain a part that nothing there reaches from source, as not observed, and offer a new test; write it only after the learner agrees. Invent no stop locations, values or repository-specific steps.
 
 **Run kinds.** For a new run, choose the profile from the question and `codebook_status`, then read its start page, the `helpUri` there (for `repository-browser` that of the ready adapter): a complete configuration, the rules and the calls to the first stop. Before `codebook_start`, tell the learner what its `tellTheLearnerFirst` holds; read only sections it lists for points left open. A section's address: `codebook://help/repository-browser/nextReverseProxy`;
-an error's recovery: `codebook://help/errors/<code>`. Read the reference of the run's kind once the run has started, before you inspect, continue, save or replay it, or answer without a run. For a run in progress, take the `profile` from its run resource; for a saved study, from the run it saved. When a question spans two kinds, read both. Stopping needs no reference: call `codebook_stop` when the learner asks, or when you give up a run whose reference cannot be read.
+an error's recovery: `codebook://help/errors/<code>`. Read the reference of the run's kind once it has started, before you inspect, continue, save or replay it, or answer without a run. For a run in progress, take the `profile` from its run resource; for a saved study, from the run it saved. A question of two kinds: read both. Several pages of a Next app are one run. Stopping needs no reference: call `codebook_stop` when the learner asks, or when a reference cannot be read.
 
 | The question is about | Profile | Reference |
 | --- | --- | --- |

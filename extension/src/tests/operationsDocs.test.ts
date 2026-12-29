@@ -8,6 +8,7 @@ import { ERROR_RECOVERY } from '../errors'
 import {
   OPERATIONS_ERROR_CODES,
   OPERATIONS_QUICK_START_CONFIGURATION,
+  SEVERAL_PAGES_CONFIGURATION,
 } from '../operationsHelp'
 import {
   liveRepositoryConfigSchema,
@@ -105,7 +106,7 @@ test('the version 3 quick start gives the decision table, the call order, the ac
   const quickStart = help.operationsQuickStart
   const order = quickStart.callOrder.join('\n')
   // Assert
-  assert.equal(quickStart.decision.length, 4)
+  assert.equal(quickStart.decision.length, 5)
   assert.ok(quickStart.decision[0]?.use.includes('version 1'))
   assert.ok(quickStart.decision[1]?.use.includes('version 3'))
   for (const tool of [
@@ -122,14 +123,24 @@ test('the version 3 quick start gives the decision table, the call order, the ac
   assert.ok(quickStart.firstSuccess.includes('operations[0].state done'))
 })
 
-// protects=the help names every operation rule an agent otherwise learns by failing: the 8 limit, afterOperation, native select only, the 500 ms and 10 s settle wait with the warm-in-before workaround, and navigation; fails_when=a rule leaves its section; no_claim=the wording
+// protects=a chat that copies the example of a path over several pages is not refused for its shape; fails_when=the schema changes a field, or a page of the example breaks a rule of its own
+test('the configuration of a path over several pages parses with the public schema', () => {
+  // Arrange
+  const configuration = JSON.parse(JSON.stringify(SEVERAL_PAGES_CONFIGURATION))
+  // Act
+  const parsed = operationsRepositoryConfigSchema.safeParse(configuration)
+  // Assert
+  assert.equal(parsed.success, true)
+})
+
+// protects=the help names every operation rule an agent otherwise learns by failing: the 16 limit, afterOperation, native select only, the 500 ms and 10 s settle wait with the warm-in-before workaround, and navigation; fails_when=a rule leaves its section; no_claim=the wording
 test('the Declare operations section names the limit, afterOperation, native selects, the settle bound and the navigation rule', async (context) => {
   // Arrange
   const help = await readHelp(context)
   // Act
   const text = JSON.stringify(help.operationsDeclare)
   // Assert
-  assert.ok(text.includes('Up to 8 operations'))
+  assert.ok(text.includes('Up to 16 operations'))
   assert.ok(text.includes('afterOperation'))
   assert.ok(text.includes('native single <select>'))
   assert.ok(text.includes('custom select'))

@@ -254,7 +254,7 @@ test('a source from another route reports the root-page mismatch before browser 
     }),
     {
       message:
-        'Selected source src/reception/Header.tsx is not in the client code that the launched page (entryPath "/") loads, and a browser stop can only be armed in that code before input; start the run at the page whose component holds the stop (set entryPath to it) or choose a stop in the launched page\'s own components',
+        'Selected source src/reception/Header.tsx is not in the client code that the launched page (entryPath "/") loads, where a stop without page has to stand. When an operation leads to the page that runs this code, keep the path in one run and name that page: page on the stop, with afterOperation 1 or more, in configuration version 3 (API 1.76; codebook://help/repository-browser/operationsSeveralPages). Otherwise start the run at the page whose component holds the stop (set entryPath to it), or choose a stop in the launched page\'s own components',
     },
   )
 })

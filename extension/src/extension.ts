@@ -181,6 +181,7 @@ import {
   showKeyboardShortcuts,
 } from './keyboardShortcutsCommand'
 import { repositorySelectionSchema } from './learnerSchemas'
+import { ownedBreakpointLedger } from './ownedBreakpointLedger'
 import { RepositoryReader } from './repositoryReader'
 import { repositoryActionSchema } from './repositoryView'
 import type { SavedSessionManagerPort } from './runtimeSupport/savedSessionSetupTypes'
@@ -644,12 +645,17 @@ export function activate(
     },
   }
   // A node-server run's server outlives a window that closed or crashed before its stop: its recorded group is closed once here, only while its leader still has the recorded start (TD-7); a host without workspace storage has none to read.
-  if (context.workspaceState)
+  if (context.workspaceState) {
     void reapNodeServerOrphans({
       store: context.workspaceState,
       graceMs: NODE_SERVER_SHUTDOWN_GRACE_MS,
       log: (text) => diagnostics.line({ level: 'info', text }),
     }).catch(() => undefined)
+    // The breakpoints of a run whose window ended before it, which the editor restores with the workspace.
+    context.subscriptions.push(
+      ownedBreakpointLedger.open(context.workspaceState, vscode.debug),
+    )
+  }
   /** The one answer to which editor this window runs in; every host flag below reads it. */
   const editorKind = editorHost(vscode.env)
   const isCursorHost = editorKind === 'cursor'

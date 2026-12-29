@@ -2,6 +2,7 @@ import {
   pageRequestsFactSchema,
   type ConfiguredFactValue,
   type ConfiguredObservation,
+  type ObservedPage,
 } from '../configuredStudySchemas'
 import {
   MAX_UI_TEXT_CHARS,
@@ -148,10 +149,29 @@ function projectMethod(method: string, secrets: ReadonlySet<string>): string {
     : method
 }
 
-/** Projects a request pathname to `/[masked]` when any substring collides with an active secret. */
-function projectPath(path: string, secrets: ReadonlySet<string>): string {
+/**
+ * Projects the path of a request or of a page to `/[masked]` when any substring collides with an active secret.
+ * Called for each path of an observation, and by {@link projectCapturedStudy} for the page of an operation.
+ * @param path - The path as the run kept it.
+ * @param secrets - Every secret known at this checkpoint.
+ * @returns The path itself, or `/[masked]`.
+ * @example projectPath('/reset/hunter2', new Set(['hunter2'])) // => '/[masked]'
+ */
+export function projectPath(
+  path: string,
+  secrets: ReadonlySet<string>,
+): string {
   return maskLearnerSecretText(path, secrets) !== path ? '/[masked]' : path
 }
+
+/** Projects the path of the page a pause belongs to; its route pattern comes from the names of the application's files, as that of a route handler. @example projectPage({ path: '/reset/hunter2', basis: 'address' }, new Set(['hunter2'])) // => { path: '/[masked]', basis: 'address' } */
+const projectPage = (
+  page: ObservedPage,
+  secrets: ReadonlySet<string>,
+): ObservedPage =>
+  page.path === undefined
+    ? page
+    : { ...page, path: projectPath(page.path, secrets) }
 
 /** Tells which server a request was read in, for a sentence that is worded anew. */
 const serverOf = ({
@@ -316,6 +336,9 @@ export function projectUnpersistedObservation(
     ...(apiRoute !== undefined && { apiRoute }),
     ...(apiRequest !== undefined && { apiRequest }),
     ...(pageRequests !== undefined && { pageRequests }),
+    ...(observation.page !== undefined && {
+      page: projectPage(observation.page, secrets),
+    }),
     interpretations,
   }
 }

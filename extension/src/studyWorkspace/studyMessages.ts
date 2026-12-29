@@ -19,6 +19,7 @@ import { describeStudyLibraryLine } from '../utils/describeStudyLibraryLine'
 import { isDeclaredResultNotSeen } from '../utils/isDeclaredResultNotSeen'
 import { momentNotesOf } from '../utils/momentNotesOf'
 import { nodeStopSourceMatches } from '../utils/nodeStopSourceMatches'
+import { pagesWhereChanged } from '../utils/pagesWhereChanged'
 import { plannedStopLine } from '../utils/plannedStopLine'
 import { projectLearningSummary } from '../utils/projectLearningSummary'
 import {
@@ -720,12 +721,16 @@ export class StudyMessages {
     study: SelectedStudy,
     items: ReturnType<typeof describeStudy>['items'],
   ): StudyViewMessage['moments'] {
-    return projectPauseNames(
+    const pauses = projectPauseNames(
       study?.observations ?? [],
       study && 'configuration' in study
         ? configuredStops(study.configuration)
         : [],
-    ).map(({ observation, name, sourcePath }) => ({
+    )
+    const newPages = pagesWhereChanged(
+      pauses.map(({ observation }) => observation.page),
+    )
+    return pauses.map(({ observation, name, sourcePath }, index) => ({
       id: observation.id,
       itemId: observation.itemId,
       title:
@@ -735,6 +740,7 @@ export class StudyMessages {
       ...(name && { pauseName: name }),
       ...(sourcePath && { sourcePath: stripTerminalControls(sourcePath) }),
       ...pauseNotesOf(observation, study),
+      ...(newPages[index] !== undefined && { newPage: newPages[index] }),
       at: observation.capturedAt,
       elapsedMs: observation.elapsedMs,
     }))

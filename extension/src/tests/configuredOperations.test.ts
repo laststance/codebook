@@ -598,6 +598,47 @@ test('the settle wait passes a quiet complete page and refuses a page that keeps
   assert.equal(refusal.sent, 'not-sent')
 })
 
+// Value: protects=a page that loads anew and compiles for longer than a question to the page may take is waited for, since Chrome keeps the question until the new document stands; fails_when=the unanswered question ends the run as an unexpected failure
+test('a page that answers nothing while its next document is under way is waited for as long as the server owes it', async () => {
+  // Arrange
+  let questions = 0
+  const port: OperationPort = {
+    ...NEVER_HELD,
+    pageCdp: async () =>
+      ({
+        request: async (method: string) => {
+          questions += 1
+          if (questions === 1) throw new CdpRequestTimeoutError(method)
+          return { result: { type: 'string', value: 'complete' } }
+        },
+      }) as unknown as Cdp,
+    origins: () => [],
+    assertCurrent: () => undefined,
+    millisecondsSinceNavigation: () => 600,
+    isPagePaused: () => false,
+    sleep: async () => undefined,
+    readClickPoint: async () => ({ x: 0, y: 0 }),
+  }
+  const expected = (restMs: number) => ({
+    page: '/orders',
+    isShown: () => true,
+    shownPath: () => '/orders',
+    answerRestMs: () => restMs,
+    isControlThere: async () => true,
+  })
+
+  // Act
+  await waitForSettledPage(port, 2, 0, expected(1_000))
+  questions = 0
+  const unowed = await waitForSettledPage(port, 2, 0, expected(0)).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+
+  // Assert
+  assert.ok(unowed instanceof CdpRequestTimeoutError)
+})
+
 // protects=a read-only number input is refused as INPUT_NOT_ACCEPTED in preparation and right before the send, and keeps its value; fails_when=the native setter writes into a read-only control; no_claim=none beyond protects; real headless Chrome
 test('text into a read-only number input is refused before and after preparation and writes nothing', async (context) => {
   // Arrange

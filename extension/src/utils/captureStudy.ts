@@ -5,6 +5,7 @@ import {
   type ConfiguredCitedFact,
   type ConfiguredFactValue,
   type ConfiguredObservation,
+  type ConfiguredOperationRecord,
   type ConfiguredStudy,
 } from '../configuredStudySchemas'
 import {
@@ -35,6 +36,7 @@ import { withCanonicalPackageRoot } from './canonicalDefinition'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { declaredStopOfSnapshot } from './declaredStopOfSnapshot'
 import { declaresLaravelPage } from './declaresLaravelPage'
+import { namesPages } from './declaresSeveralPages'
 import { decodeRetainedStudy } from './decodeRetainedStudy'
 import { describeStudy } from './describeStudy'
 import {
@@ -49,7 +51,10 @@ import { maskLearnerSecretText } from './maskLearnerSecretText'
 import { maskLearningSummaryText } from './maskLearningSummaryText'
 import { observationOfFormat } from './observationOfFormat'
 import { projectSavedOperations } from './projectSavedOperations'
-import { projectUnpersistedObservation } from './projectUnpersistedObservation'
+import {
+  projectPath,
+  projectUnpersistedObservation,
+} from './projectUnpersistedObservation'
 import { redactPreparedConfiguration } from './redactPreparedConfiguration'
 import {
   isSaveDefaultImageSentence,
@@ -112,6 +117,7 @@ export interface CapturedStudyRaw {
   readonly operation: ConfiguredStudy['operation']
   readonly operations?: ConfiguredStudy['operations']
   readonly stopsNotReached?: ConfiguredStudy['stopsNotReached']
+  readonly resultPage?: string
   readonly observations: readonly RawCapturedObservation[]
   readonly captures: readonly RawCapturedImage[]
   readonly summaryExplanation?: Explanation
@@ -728,6 +734,7 @@ function optionalRuntimeFields(
         }
       : {}),
     stopsNotReached: savedStopsNotReached(runtime?.stopsNotReached),
+    resultPage: runtime?.resultPage,
   }
 }
 
@@ -928,6 +935,45 @@ function optionalStudyFields(
 }
 
 /**
+ * Gives the page an operation's input was sent to as this checkpoint saves it, for {@link projectCapturedStudy}.
+ * A page that an earlier checkpoint saved stays as it was, also when a secret known since then stands in it: a saved study is never rewritten.
+ * @param operation - The operation of the run.
+ * @param saved - The same operation in the kept checkpoint, if there is one.
+ * @param secrets - Every secret known at this checkpoint.
+ * @returns `{ page }`; an empty object while the input was not sent.
+ * @example savedPageOf({ ...operation, page: '/reset/hunter2' }, undefined, new Set(['hunter2'])) // => { page: '/[masked]' }
+ */
+function savedPageOf(
+  operation: Pick<ConfiguredOperationRecord, 'page'>,
+  saved: Pick<ConfiguredOperationRecord, 'page'> | undefined,
+  secrets: ReadonlySet<string>,
+): Pick<ConfiguredOperationRecord, 'page'> {
+  if (saved?.page !== undefined) return { page: saved.page }
+  return operation.page === undefined
+    ? {}
+    : { page: projectPath(operation.page, secrets) }
+}
+
+/**
+ * Gives the page of the result as this checkpoint saves it, for {@link projectCapturedStudy}: hidden and kept as {@link savedPageOf} does.
+ * @returns `{ resultPage }`; an empty object before the result, and for a run that names no pages.
+ * @example savedResultPageOf({ canonicalConfiguration, resultPage: '/orders' }, undefined, new Set()) // => { resultPage: '/orders' }
+ */
+function savedResultPageOf(
+  raw: Pick<CapturedStudyRaw, 'canonicalConfiguration' | 'resultPage'>,
+  priorArchive: RetainedStudy | undefined,
+  secrets: ReadonlySet<string>,
+): { resultPage?: string } {
+  if (!namesPages(raw.canonicalConfiguration)) return {}
+  const { page } = savedPageOf(
+    { page: raw.resultPage },
+    { page: priorArchive?.resultPage },
+    secrets,
+  )
+  return page === undefined ? {} : { resultPage: page }
+}
+
+/**
  * Deterministically projects a {@link CapturedStudyRaw} snapshot against authoritative disk `priorArchive` and frozen `secrets`.
  * Why it exists: keeps persisted observations, explanations, capture reasons, and same-`explanationId` summaries immutable while masking newly entering entries and upgrading to Format 28 when needed.
  * @param raw - Captured live checkpoint inputs.
@@ -986,17 +1032,29 @@ export function projectCapturedStudy(
   const unmet = {
     ...(raw.operations
       ? {
-          operations: raw.operations.map((operation) => ({
-            ...operation,
-            ...(operation.afterNotMet === undefined
-              ? {}
-              : { afterNotMet: maskedReason(operation.afterNotMet) }),
-            ...(operation.correctedSelector === undefined
-              ? {}
-              : {
-                  correctedSelector: maskedReason(operation.correctedSelector),
-                }),
-          })),
+          operations: raw.operations.map(
+            ({ page, ...operation }, position) => ({
+              ...operation,
+              // Only the study of a run that names pages has a place for them.
+              ...(namesPages(raw.canonicalConfiguration)
+                ? savedPageOf(
+                    { page },
+                    priorArchive?.operations?.[position],
+                    secrets,
+                  )
+                : {}),
+              ...(operation.afterNotMet === undefined
+                ? {}
+                : { afterNotMet: maskedReason(operation.afterNotMet) }),
+              ...(operation.correctedSelector === undefined
+                ? {}
+                : {
+                    correctedSelector: maskedReason(
+                      operation.correctedSelector,
+                    ),
+                  }),
+            }),
+          ),
         }
       : {}),
     ...(raw.stopsNotReached
@@ -1058,6 +1116,7 @@ export function projectCapturedStudy(
         secrets,
       ),
       ...unmet,
+      ...savedResultPageOf(raw, priorArchive, secrets),
       observations: observations.map((observation) =>
         observationOfFormat(observation, {
           version: studyVersion,

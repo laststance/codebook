@@ -27,6 +27,7 @@ import {
   SECRET_FRAME_OBSERVER_TIMEOUT_MS,
   SECRET_FRAME_VALUE_COPY_MIN_CHARS,
 } from '../constants'
+import { isKeptHidden } from '../utils/amongShownElements'
 
 import { coalesceOldestIntervals } from './utils/coalesceOldestIntervals'
 
@@ -125,6 +126,7 @@ type SecretFrameGateOptions = {
  * @param copyMinChars - The shortest value checked for a copy into visible text.
  * @param embeddedDocumentSelector - The elements that hold another document; one whose document the page cannot read counts as an unreadable frame, and while one is drawn the observer keeps a cross-origin interval.
  * @param secretValue - The value the learner will type, when the caller has it: its occurrences in the rendered text are counted now, before the value is sent, so the baseline never depends on whether a page handler registered earlier copies the typed value first. Kept only inside this observer.
+ * @param isHidden - {@link isKeptHidden}, as the page has it.
  * @param intervalsMax - How many intervals of each kind a report holds ({@link SECRET_FRAME_OBSERVER_INTERVALS_MAX}); the cross-origin record merges its oldest instead of dropping them.
  * @returns `{ ok: true }` once watching, or the reason the control is not a password control now.
  */
@@ -137,12 +139,15 @@ function installSecretFrameObserver(
   secretValue: string | undefined,
   embeddedDocumentSelector: string,
   intervalsMax: number,
+  isHidden: typeof isKeptHidden,
 ):
   | { ok: true; origin: number }
   | { ok: false; reason: SecretFrameFailureReason } {
-  // The one element a selector matches now, or `undefined` when it matches none or several.
+  // The one element a selector matches now, or `undefined` when it matches none or several. What React keeps hidden is not meant, as for the operation that types into the control; the checks below still read it.
   const onlyMatch = (query: string): Element | undefined => {
-    const matches = document.querySelectorAll(query)
+    const matches = Array.from(document.querySelectorAll(query)).filter(
+      (element) => !isHidden(element),
+    )
     return matches.length === 1 ? matches[0] : undefined
   }
   // The control to watch: `undefined` in a replacing document, which has none; `null` when the selector does not match exactly one password control now.
@@ -806,7 +811,7 @@ function observerInstallExpression(
   globalName: string,
   secretValue: string | undefined,
 ): string {
-  return `(${installSecretFrameObserver.toString()})(${JSON.stringify(selector)},${JSON.stringify(globalName)},${SECRET_FRAME_VALUE_COPY_MIN_CHARS},${JSON.stringify(secretValue)},${JSON.stringify(SECRET_FRAME_EMBEDDED_DOCUMENT_SELECTOR)},${SECRET_FRAME_OBSERVER_INTERVALS_MAX})`
+  return `(${installSecretFrameObserver.toString()})(${JSON.stringify(selector)},${JSON.stringify(globalName)},${SECRET_FRAME_VALUE_COPY_MIN_CHARS},${JSON.stringify(secretValue)},${JSON.stringify(SECRET_FRAME_EMBEDDED_DOCUMENT_SELECTOR)},${SECRET_FRAME_OBSERVER_INTERVALS_MAX},${isKeptHidden.toString()})`
 }
 
 /**

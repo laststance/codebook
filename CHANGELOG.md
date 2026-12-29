@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.2.207.0] - 2026-12-29 (development candidate)
+
+Cycle 0204 ([Issue #520](https://github.com/laststance/codebook/issues/520)), a feature cycle, first of three parts. **One question about a path is one run and one replay, over as many pages of a Next app as the path has:** from signing in, over the list, to the form two links further on and the action that writes. MCP API 1.76, skill 1.1.22.
+
+### Added
+
+- **A run follows the path over the pages of a Next app,** in the App Router, in the Pages Router and from one to the other. It pauses in a component of a later page, in the server code of the page a sign-in leads to, in the server action that writes, and in `getServerSideProps` and `getStaticProps`. The chat names the page of a stop or an operation with `page`: a path, or a route pattern such as `/orders/[id]`.
+- **Every pause names its page and how Codebook knows it.** Next runs the code of the next page while the address still shows the page before, so a pause says whether the browser showed the page, the page was on its way there, Next rendered the route on the server, or nobody can tell (`not confirmed`).
+- **The replay names the page of each moment** in the sequence, in **All steps**, in the observed moments, at the selected step and in the Trace Table, and the page the result was seen on.
+- **A page that loads anew in the middle of a path** (a plain link, a sent form) is part of it when the next operation names the page, in Next and in Vite apps.
+- **Up to 16 operations in a run** instead of 8.
+- **Pages that `@sentry/nextjs` wraps take server stops.**
+
+### Changed
+
+- **The chat goes on at once after a stop.** A continuation answered only after 22 seconds when the run waited for its next operation; it answers now as soon as the operation is done.
+- **A slow page is waited for.** A development server compiles a page when it is first opened, which can take longer than the 20 seconds a stop had. In a run that names pages the time counts from the end of the page's answer, for up to 2 minutes.
+- **No input goes into a page the chat did not mean.** Before every press and key Codebook looks once more whether the document is the one it found the control in, and refuses the operation otherwise. An operation that names its page also waits while the browser still asks for the next one: the page before can have the same button.
+- **A stop the debugger can only place below its cited lines** no longer ends a run over several pages. The run goes on and names the lines to cite.
+- **A Next application that only Turbopack can build is not blamed.** Codebook runs Next with webpack. When an App Router application then answers 500 or its server ends, the run says so, as it did for the Pages Router, and that this difference can be the cause.
+- A refusal of a stop in the code of another page tells the chat to name that page and keep the path in one run, instead of starting one run for each page.
+- A link or a form that loads a Vite page anew is no longer called a reload by Vite.
+- A saved study of a run that names pages, or has more than 8 operations, is format 34. Codebook 0.2.206.0 and older list it as saved by a newer Codebook and leave it alone.
+- Fallow 4.1.0; both health baselines are retaken on it.
+
+### Fixed
+
+- **What React keeps hidden is no control and no result.** Next 16 with Cache Components keeps the pages before in the document. A button that both pages have was refused as not unique, and a text of the hidden page could pass for the result.
+- **A window that is reloaded in the middle of a run leaves no breakpoint of Codebook's behind.** The editor saved it with the workspace: your own debugging paused there, and the next run could not place a stop at the same position.
+- A stop at a position that holds a breakpoint of yours ends the run with a sentence that names it, instead of the debugger's numbers alone.
+
 ## [0.2.206.0] - 2026-12-29 (development candidate)
 
 Cycle 0209 ([Issue #515](https://github.com/laststance/codebook/issues/515)), a feature cycle. **Your chat writes the pages of a Wiki, and Codebook makes the Wiki of them: no program of the chat's own, every link on the line it means, and a generation that stopped goes on from its finished pages. The reader shows one chapter at a time, finds a section by the names your project uses, an answer names the section that explains more, and agents that have not written the pages look at them before they are published. MCP API `1.75`, bundled skill `1.1.21`. Every earlier Wiki stays readable and can be updated.**

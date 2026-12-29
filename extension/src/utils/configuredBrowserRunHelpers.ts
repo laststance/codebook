@@ -4,7 +4,7 @@ import { z } from 'zod'
 
 import type { ApiSealCode } from '../apiSealRefusals'
 import type { apiServerDeclarationSchema } from '../apiServerDeclarationSchema'
-import type { ApiRequestFact } from '../configuredStudySchemas'
+import type { ApiRequestFact, ObservedPage } from '../configuredStudySchemas'
 import {
   REPOSITORY_CONDITION_LIMIT,
   REPOSITORY_PATH_LIMIT_CHARS,
@@ -31,6 +31,7 @@ import type { ConfiguredStop } from './configuredStops'
 import type { BundleVerifier } from './createBundleVerifier'
 import type { HoldAwareTimeout } from './createHoldAwareTimeout'
 import type { RenderRunMessageInput } from './describeRenderRunMessage'
+import type { NextRouterName } from './findNextRouteFolder'
 import type { GeneratedPosition } from './isGeneratedPositionBefore'
 import { isPhpObservedSource } from './isPhpObservedSource'
 import type { FrameDocument } from './isSameFrameDocument'
@@ -38,6 +39,7 @@ import type { launchDevelopmentServer } from './launchDevelopmentServer'
 import type { FrozenLibraryBuild } from './libraryBuildStop'
 import type { LoadedModuleName } from './moduleLoadedInOtherCase'
 import type { PagesDataFunctionHitVerdict } from './pagesDataFunctionHitVerdictOf'
+import type { PageStopResumeReason } from './pageStopHitVerdictOf'
 import type { DevelopmentServerLayer } from './readDevelopmentBundle'
 import type { RouteHandlerResumeReason } from './routeHandlerHitVerdictOf'
 import type { RouteHandlerKind } from './routeHandlerProfile'
@@ -127,6 +129,21 @@ export type RouteHandlerHitResumeVerdict = {
   declaredIndex: StopIndex
 }
 
+/** The verdict for a hit of a later page's stop that is not the learner's. */
+export type PageStopHitResumeVerdict = {
+  action: 'resume'
+  event: 'breakpoint.page-stop-resumed'
+  reason: PageStopResumeReason
+  declaredIndex: StopIndex
+}
+
+/** The verdict for the page's pause at the first line of a module in which stops wait: it goes on once they are placed. */
+export type ModuleStartResumeVerdict = {
+  action: 'resume'
+  event: 'breakpoint.module-start'
+  declaredIndexes: StopIndex[]
+}
+
 /** The verdict for a hit of an armed API stop that came before its operation's input was dispatched. */
 export type ApiBeforeInputVerdict = {
   action: 'resume'
@@ -154,7 +171,12 @@ export const EDGE_RUNTIME_DECLARATION =
 
 /** Which request led to the server pause a stop is sealed at: one of Codebook's own before the operations, or one of the learner's operation, in a route handler, the app's own API or the Vite dev server's process. */
 export type SealedPauseOrigin =
-  'readiness' | 'warm-load' | 'route-handler' | 'api-server' | 'vite-server'
+  | 'readiness'
+  | 'warm-load'
+  | 'route-handler'
+  | 'api-server'
+  | 'vite-server'
+  | 'page'
 
 /** Tells whether a server pause belongs to one of Codebook's own requests, not to the learner's operation. @example isPreparationOrigin('vite-server') // => false */
 export function isPreparationOrigin(
@@ -230,8 +252,36 @@ export type PhpRequestStop = WaitingRequestStop & {
   breakpoint: StopMark
 }
 
-/** A server stop that waits for a request of the page, whatever language it lies in. */
-export type HandlerStop = RouteHandlerStop | PhpRequestStop
+/** One stop in the code of a page the run comes to later: in the page itself, or in the server code Next runs for it. It is armed by file and line in its operation's turn, as a route handler is, and judged by the page it belongs to. */
+export type PageStop = WaitingRequestStop & {
+  kind: 'page'
+  /** The declared page: a path, or a route pattern. */
+  page: string
+  router: NextRouterName
+  /** The file's path as Next names the module: from the application's folder. */
+  modulePath: string
+  breakpoint?: OwnedRepositoryBreakpoint
+  /** Every id a debugger gave the breakpoint, by session: kept past its removal, since a hit can be on its way while the breakpoint goes. */
+  ownIds: Map<string, Set<number>>
+  /** Set once the run goes on without the stop: `leaving` while its breakpoint can still stop the program, which is let go on then, `gone` once the removal was confirmed. */
+  givenUp?: 'leaving' | 'gone'
+  resumed: Map<PageStopResumeReason, number>
+}
+
+/** What a hit of a {@link PageStop} was found to be, kept on the stop that was sealed from it. */
+export type PageStopPause = {
+  page: ObservedPage
+  router: NextRouterName
+  classified: Extract<ServerHitVerdict, { action: 'pause' }>
+}
+
+/** A pause the runtime reported and nobody decided on yet. */
+export type HeldPause = NonNullable<
+  DebugParticipant['copyPause' | 'unannouncedPause']
+>
+
+/** A stop that waits for what an operation leads to: a request of the page, whatever language answers it, or a page of its own. */
+export type HandlerStop = RouteHandlerStop | PhpRequestStop | PageStop
 
 /** The preparation window of a Next run with an entry-render server stop. */
 export type PreparationWindow = {
@@ -251,6 +301,8 @@ type DeclaredStop = ConfiguredStop & {
 /** A prepared stop in a module, of the page or of JavaScript on the server: the run sealed the module it lies in, and js-debug pauses it in the script the runtime parsed for that module. */
 export type ModuleStop = DeclaredStop & {
   preparationRequest?: 'readiness' | 'warm-load'
+  /** Set for a stop of a later page: which page its pause belongs to, judged before it was sealed. */
+  laterPage?: PageStopPause
   routeHandler?: { method: string; route: string; path: string }
   apiRoute?: { method: string; route: string; path: string }
   library?: LibraryStopState
@@ -483,17 +535,35 @@ export const pausedServerBindingSchema = verifiedLineSchema.extend({
   source: z.object({ path: z.string().optional() }).optional(),
 })
 
+/** A waiting stop whose breakpoint js-debug holds, in the page or in a server. */
+export type BreakpointStop = RouteHandlerStop | PageStop
+
 /**
- * Keeps the waiting stops that js-debug arms, for every step that asks a breakpoint of its own about them.
+ * Keeps the waiting stops that js-debug holds a breakpoint for, for the steps that treat all of them alike: the debugger's news and the clean-up.
  * @param stops - The waiting stops of a run.
- * @returns Those in JavaScript, in the same order; PHP's debugger answers for the others.
+ * @returns Those in JavaScript, in the same order.
+ * @example breakpointStopsOf(this.routeHandlerStops).flatMap(({ breakpoint }) => breakpoint ?? [])
+ */
+export function breakpointStopsOf(
+  stops: readonly HandlerStop[],
+): BreakpointStop[] {
+  return stops.filter(
+    (entry): entry is BreakpointStop => entry.kind !== 'php-request',
+  )
+}
+
+/**
+ * Keeps the waiting stops in a server's request handlers that js-debug arms, for every step that asks a breakpoint of its own about them.
+ * @param stops - The waiting stops of a run.
+ * @returns Those in JavaScript, in the same order; PHP's debugger answers for its own, and {@link PageStops} for those of a page.
  * @example handlersInModulesOf(this.routeHandlerStops).some((entry) => entry.breakpoint === undefined)
  */
 export function handlersInModulesOf(
   stops: readonly HandlerStop[],
 ): RouteHandlerStop[] {
   return stops.filter(
-    (entry): entry is RouteHandlerStop => entry.kind !== 'php-request',
+    (entry): entry is RouteHandlerStop =>
+      entry.kind !== 'php-request' && entry.kind !== 'page',
   )
 }
 

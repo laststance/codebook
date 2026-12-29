@@ -73,6 +73,7 @@ import {
   type GeneratedPlace,
   type ScriptPlace,
 } from './breakLocationsInRange'
+import { commandAsWritten } from './commandAsWritten'
 import { createConfiguredStudy } from './createConfiguredStudy'
 import { createManualClock } from './createManualClock'
 import { createSourceBoundWaitHold } from './createSourceBoundWaitHold'
@@ -540,6 +541,8 @@ export async function configuredRuntimeHarness(
       stopOperations: number[]
       /** The `hold` each stop declares, the first stop first; a missing or undefined entry declares nothing (API 1.43). */
       stopHolds?: Array<'explain' | 'record' | undefined>
+      /** The `page` each stop declares, the first stop first; a missing or undefined entry declares nothing (API 1.76). */
+      stopPages?: Array<string | undefined>
       /** The participant of each stop, the first stop first; by default the first is `options.participant ?? 'browser'` and every other stop is a browser stop. */
       stopParticipants?: Participant[]
       /** The controls the stand-in page reports, by selector. */
@@ -676,6 +679,9 @@ export async function configuredRuntimeHarness(
         ...(options.operations.stopHolds?.[0]
           ? { hold: options.operations.stopHolds[0] }
           : {}),
+        ...(options.operations.stopPages?.[0]
+          ? { page: options.operations.stopPages[0] }
+          : {}),
         before: reference.configuration.action.before,
         after: reference.configuration.action.after,
         ...(options.operations.operations.length
@@ -704,6 +710,9 @@ export async function configuredRuntimeHarness(
           afterOperation: options.operations!.stopOperations[index + 1]!,
           ...(options.operations!.stopHolds?.[index + 1]
             ? { hold: options.operations!.stopHolds[index + 1] }
+            : {}),
+          ...(options.operations!.stopPages?.[index + 1]
+            ? { page: options.operations!.stopPages[index + 1] }
             : {}),
         })),
         ...(reference.configuration.entryPath
@@ -1856,13 +1865,16 @@ export async function configuredRuntimeHarness(
     },
     async request(
       method: string,
-      parameters?: {
+      sent?: {
         expression?: string
         url?: string
         type?: string
         key?: string
         start?: ScriptPlace
         end?: ScriptPlace
+        urlRegex?: string
+        lineNumber?: number
+        columnNumber?: number
         text?: string
         objectId?: string
         functionDeclaration?: string
@@ -1876,6 +1888,7 @@ export async function configuredRuntimeHarness(
       },
       timeout?: number,
     ) {
+      const parameters = commandAsWritten(sent)
       if (method.startsWith('Input.')) inputRequests.push(method)
       if (method === 'Fetch.enable' || method === 'Fetch.disable') return {}
       if (method === 'Fetch.continueRequest') {
@@ -2427,6 +2440,12 @@ export async function configuredRuntimeHarness(
         newDocumentScripts.push(parameters?.source ?? '')
         return {}
       }
+      // The runtime names a breakpoint set by a pattern with that pattern.
+      if (method === 'Debugger.setBreakpointByUrl')
+        return {
+          breakpointId: `br:2:${parameters?.lineNumber}:${parameters?.columnNumber}:${parameters?.urlRegex}`,
+          locations: [],
+        }
       if (
         method === 'Debugger.getPossibleBreakpoints' &&
         possibleBreakLocations &&
@@ -4074,6 +4093,15 @@ export async function configuredRuntimeHarness(
     },
     hideViewportOnPause(): void {
       hideViewportAtPause = true
+    },
+    /** Sends another event of the browser session's adapter, such as its news that a breakpoint moved. @example harness.emitDap('breakpoint', { reason: 'changed', breakpoint: { id: 101, verified: true, line: 9 } }) */
+    emitDap(event: string, body: object): void {
+      run.onEvent(selected, {
+        type: 'event',
+        seq: ++requestSequence,
+        event,
+        body,
+      })
     },
     /** Reports a debugger `stopped` event of the browser session with no runtime pause, as a breakpoint of the learner's own does. @example harness.emitDapStopOnly() */
     emitDapStopOnly(threadId = 1): void {

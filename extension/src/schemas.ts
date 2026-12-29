@@ -233,7 +233,7 @@ export const continueSchema = z.strictObject({
     .literal('next')
     .optional()
     .describe(
-      'Optional; the run resource\'s continueArguments carry it. With "next" the call answers when the run committed its next pause, observed its result or ended, and returns the run\'s state beside accepted; next names which (result-not-seen: the run ended and its declared result was not seen, so never claim it). Without it the call answers as soon as the continuation is acknowledged.',
+      'Optional; the run resource\'s continueArguments carry it. With "next" the call answers when the run committed its next pause, is ready for its next operation, observed its result or ended, and returns the run\'s state beside accepted; next names which (result-not-seen: the run ended and its declared result was not seen, so never claim it). Without it the call answers as soon as the continuation is acknowledged.',
     ),
 })
 export const revealSchema = z.strictObject({

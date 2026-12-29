@@ -3821,7 +3821,7 @@ test('configured help and the continue tool tell an agent that a continuation se
     .parse(JSON.parse(help.text)).sequence
   assert.equal(
     (sequence[4] ?? '').startsWith(
-      "A continuation sent with the run resource's continueArguments answers with the next state: the next observation, the observed result or the failure; next result-not-seen means that the run completed and its declared result was not seen (operations[last].afterNotMet), so never claim it. If it answers accepted only, poll. After continuation, poll for observed.afterVerified or explicit failure.",
+      "A continuation sent with the run resource's continueArguments answers with the next state: the next observation, ready for the next operation, the observed result or the failure; next result-not-seen means that the run completed and its declared result was not seen (operations[last].afterNotMet), so never claim it. If it answers accepted only, poll. After continuation, poll for observed.afterVerified or explicit failure.",
     ),
     true,
   )
@@ -3841,7 +3841,7 @@ test('configured help and the continue tool tell an agent that a continuation se
         required: z.array(z.string()),
       })
       .parse(tool?.inputSchema).properties.answer.description,
-    'Optional; the run resource\'s continueArguments carry it. With "next" the call answers when the run committed its next pause, observed its result or ended, and returns the run\'s state beside accepted; next names which (result-not-seen: the run ended and its declared result was not seen, so never claim it). Without it the call answers as soon as the continuation is acknowledged.',
+    'Optional; the run resource\'s continueArguments carry it. With "next" the call answers when the run committed its next pause, is ready for its next operation, observed its result or ended, and returns the run\'s state beside accepted; next names which (result-not-seen: the run ended and its declared result was not seen, so never claim it). Without it the call answers as soon as the continuation is acknowledged.',
   )
 })
 

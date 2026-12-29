@@ -151,3 +151,33 @@ console.log(JSON.stringify(address.startsWith('search/')
     assert.equal(JSON.parse(stdout).repository, 'shop/door-2')
   },
 )
+
+// Value: protects=a draw is used up only on a repository of the kind that is tried; fails_when=an application on an older version of its framework passes, or one without the package does; no_claim=which version its lockfile installs
+test(
+  'a draw that asks for a package passes over a repository on an older version or without it',
+  onlyWithScripts,
+  async (context) => {
+    // Arrange: only the last of three repositories names a version late enough.
+    const picker = await pickerOf(
+      context,
+      `const place = /[?&]page=(\\d+)/.exec(address)?.[1]
+const manifests = { 1: { dependencies: { next: '^12.1.0' } }, 2: { dependencies: { react: '19' } }, 3: { dependencies: { next: '~13.5.2' } } }
+const own = /door-(\\d)\\/contents/.exec(address)?.[1]
+console.log(JSON.stringify(address.startsWith('search/')
+  ? { total_count: 3, items: [{ full_name: 'shop/door-' + place, license: { key: 'mit' }, default_branch: 'main', stargazers_count: 200 }] }
+  : own
+    ? { content: Buffer.from(JSON.stringify(manifests[own])).toString('base64') }
+    : { sha: 'a'.repeat(40) }))`,
+    )
+
+    // Act
+    const { code } = await picker.draw('one', '--package', 'next>=13.5')
+
+    // Assert
+    assert.equal(code, 0)
+    assert.deepEqual(
+      (await picker.ledger()).used.map(({ repository }) => repository),
+      ['shop/door-3'],
+    )
+  },
+)

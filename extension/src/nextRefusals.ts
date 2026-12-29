@@ -1,5 +1,7 @@
 import {
   MILLISECONDS_PER_SECOND,
+  NAMED_PAGE_LIMIT,
+  NEXT_PAGE_FILE_LIMIT,
   NEXT_LIBRARY_REDIRECT_CAUSE_MAX_CHARS,
   NEXT_SETUP_STEPS,
   type NextSetupStep,
@@ -22,6 +24,7 @@ export const NEXT_REFUSAL_CODES = [
   'NEXT_ROUTE_NOT_COMPILED',
   'NEXT_ROUTE_CONFLICT',
   'NEXT_ROUTE_NOT_FOUND',
+  'NEXT_PAGE_NOT_FOUND',
   'NEXT_SERVER_ONLY_STOP',
   'NEXT_STOP_NOT_SEALED',
   'NEXT_SETUP_DEADLINE',
@@ -232,6 +235,131 @@ export function routeHandlerStopRefusal(
     {
       details: { reason, stopIndex: index, file, sideEffects: 'none' },
       recovery: ROUTE_HANDLER_REFUSAL_RECOVERY[reason],
+    },
+  )
+}
+
+/**
+ * Builds the refusal of a declared `page` that no file of the application answers.
+ *
+ * Why it exists: Next compiles a page when it is first asked for, so a wrong page would only show after the operations before it were sent. Called by {@link PageStops} before anything starts.
+ * @param declared - The declared page.
+ * @param field - The configuration field that names it.
+ * @param pages - The application's own pages, by address.
+ * @returns The `NEXT_PAGE_NOT_FOUND` error with up to {@link NAMED_PAGE_LIMIT} of the pages in its text and `details.sideEffects` `none`.
+ * @example throw nextPageNotFoundRefusal('/order', 'configuration.operations[2].page', ['/', '/orders'])
+ */
+export function nextPageNotFoundRefusal(
+  declared: string,
+  field: string,
+  pages: readonly string[],
+): StudyError {
+  // The page that was meant is most often a neighbour: a wrong parameter name, a missing segment.
+  const segments = declared.split('/').filter(Boolean)
+  const sharedWith = (page: string): number => {
+    const own = page.split('/').filter(Boolean)
+    const parted = segments.findIndex((segment, at) => own[at] !== segment)
+    return parted === -1 ? segments.length : parted
+  }
+  const named = pages
+    .toSorted((one, other) => sharedWith(other) - sharedWith(one))
+    .slice(0, NAMED_PAGE_LIMIT)
+  const more = pages.length - named.length
+  return nextRefusal(
+    'NEXT_PAGE_NOT_FOUND',
+    `${field} is ${declared}, and no page file of the application answers it. ${
+      named.length
+        ? `Its pages are ${named.join(', ')}${more ? ` and ${more} more` : ''}.`
+        : 'The application has no page file.'
+    }`,
+    { details: { field, page: declared, pages: named, sideEffects: 'none' } },
+  )
+}
+
+/**
+ * Builds the refusal of a `page` on a stop in a request handler, which belongs to no page.
+ * Called by {@link PageStops} before anything starts.
+ * @param place - The stop's file and line.
+ * @param index - The stop's declared index.
+ * @param field - The configuration field.
+ * @returns The `NEXT_STOP_NOT_SEALED` error with `details.reason` `request-handler-page`.
+ * @example throw pageStopRefusal('app/api/items/route.ts:12', 1, 'configuration.additionalStops[0].page')
+ */
+export function pageStopRefusal(
+  place: string,
+  index: number,
+  field: string,
+): StudyError {
+  return nextRefusal(
+    'NEXT_STOP_NOT_SEALED',
+    `Declared stop ${place} stands in a request handler, which answers requests of any page, and ${field} names one; omit the field.`,
+    {
+      recovery: `Leave ${field} out and start once more; the stop pauses for the request that the page sends after its operation. Nothing was started (details.sideEffects is none). See codebook://help/repository-browser#NEXT_STOP_NOT_SEALED.`,
+      details: {
+        reason: 'request-handler-page',
+        stopIndex: index,
+        file: place.slice(0, place.lastIndexOf(':')),
+        sideEffects: 'none',
+      },
+    },
+  )
+}
+
+/**
+ * Builds the refusal of a server stop of a later page in an application with more pages than Codebook reads.
+ * Called by {@link PageStops} before anything starts.
+ * @param place - The stop's file and line.
+ * @param index - The stop's declared index.
+ * @param field - The configuration field that names the page.
+ * @returns The `NEXT_STOP_NOT_SEALED` error with `details.reason` `too-many-pages`.
+ * @example throw tooManyPagesRefusal('app/orders/page.tsx:8', 0, 'configuration.page')
+ */
+export function tooManyPagesRefusal(
+  place: string,
+  index: number,
+  field: string,
+): StudyError {
+  return nextRefusal(
+    'NEXT_STOP_NOT_SEALED',
+    `Declared stop ${place} is a server stop of a later page (${field}), and the application has more than ${NEXT_PAGE_FILE_LIMIT} page files, the most Codebook reads to tell the pages apart on the server.`,
+    {
+      recovery:
+        'Open that page as the entry page (entryPath) and leave the field out, or explain the code from source and say so. Nothing was started (details.sideEffects is none). See codebook://help/repository-browser#NEXT_STOP_NOT_SEALED.',
+      details: {
+        reason: 'too-many-pages',
+        stopIndex: index,
+        file: place.slice(0, place.lastIndexOf(':')),
+        sideEffects: 'none',
+      },
+    },
+  )
+}
+
+/**
+ * Builds the refusal of two stops that a run over several pages would arm at one place at once.
+ * Called by {@link PageStops} before anything starts: the editor holds one breakpoint at a place, so the second stop could be told from the first by nothing.
+ * @param place - The file and line both name.
+ * @param indexes - The declared indexes of the two.
+ * @param operation - The operation they both follow.
+ * @returns The `NEXT_STOP_NOT_SEALED` error with `details.reason` `same-place`.
+ * @example throw samePlaceRefusal('lib/price.ts:4', [0, 2], 3)
+ */
+export function samePlaceRefusal(
+  place: string,
+  indexes: readonly [number, number],
+  operation: number,
+): StudyError {
+  return nextRefusal(
+    'NEXT_STOP_NOT_SEALED',
+    `Declared stops ${indexes[0] + 1} and ${indexes[1] + 1} both stand at ${place} after operation ${operation}. One place takes one stop for each operation.`,
+    {
+      recovery:
+        'Keep one of the two stops, for the runtime the question is about, or put the other one on another line, then start once more. Nothing was started (details.sideEffects is none). See codebook://help/repository-browser#NEXT_STOP_NOT_SEALED.',
+      details: {
+        reason: 'same-place',
+        stopIndexes: [...indexes],
+        sideEffects: 'none',
+      },
     },
   )
 }

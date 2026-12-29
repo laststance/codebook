@@ -744,7 +744,7 @@ test('a Pages-capable run whose server exits before listening adds the preparati
   // The run lives in its own module realm, so its error is read by its message.
   assert.equal(
     Reflect.get(Object(failure), 'message'),
-    'Application exited: 1: boom. Codebook starts Next itself, with webpack, and could not read package.json scripts.dev; whether it runs preparation before `next dev`, or a server of its own, has not been checked. Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run. Codebook ran Next 16.4.3 as `next dev --webpack --hostname localhost --port 4321`.',
+    'Application exited: 1: boom. Codebook starts Next itself, with webpack, and could not read package.json scripts.dev; whether it runs preparation before `next dev`, or a server of its own, has not been checked. Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run. When the app works with its own `next dev`, this difference can be the cause: an app that only Turbopack can build does not run in Codebook yet, and is not at fault. Codebook ran Next 16.4.3 as `next dev --webpack --hostname localhost --port 4321`.',
   )
 })
 
@@ -782,7 +782,7 @@ test('a Pages stop in a module the page does not load at start is refused as not
   assert.equal(failure.code, 'NEXT_STOP_NOT_SEALED')
   assert.equal(
     failure.message,
-    'src/theme.ts is not in the code the page / loads at start; a module loaded later (for example through next/dynamic) cannot be sealed before input.',
+    'src/theme.ts is not in the code the page / loads at start; a module loaded later (for example through next/dynamic) cannot be sealed before input. When an operation leads to the page that runs this code, keep the path in one run and name that page: page on the stop, with afterOperation 1 or more, in configuration version 3 (API 1.76; codebook://help/repository-browser/operationsSeveralPages).',
   )
   assert.equal(harness.launchConfigurations.length, 0)
 })

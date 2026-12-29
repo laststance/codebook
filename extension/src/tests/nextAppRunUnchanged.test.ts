@@ -127,7 +127,7 @@ test('an App Router readiness answer that is not OK fails RUNTIME_FAILED with si
   assert.equal(described.code, 'RUNTIME_FAILED')
   assert.equal(
     described.message,
-    'Selected application page failed or redirected: 500. Select the actual entry path and prerequisites.',
+    'Selected application page failed or redirected: 500. Select the actual entry path and prerequisites. Codebook starts Next itself, with webpack, and could not read package.json scripts.dev; whether it runs preparation before `next dev`, or a server of its own, has not been checked. Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run. When the app works with its own `next dev`, this difference can be the cause: an app that only Turbopack can build does not run in Codebook yet, and is not at fault. Codebook ran Next (version unread) as `next dev --webpack --hostname localhost --port 4321`.',
   )
   assert.deepEqual(JSON.parse(JSON.stringify(described.details)), {
     sideEffects: 'unknown',
@@ -139,8 +139,8 @@ test('an App Router readiness answer that is not OK fails RUNTIME_FAILED with si
   )
 })
 
-// Value: protects=an App-only Next run whose server exits before it listens keeps the launcher's failure text word for word, with no preparation or webpack note; fails_when=the Pages-path launch notes reach a workspace without a Pages folder; why_new=Cycle 0065 (App launch-failure text unchanged without a Pages folder); seam=launchFailure makes the stand-in readiness reject; no_claim=the launcher's own text (configuredApplication tests)
-test('an App-only Next run whose server exits before listening fails with the launcher text alone', async (context) => {
+// Value: protects=a learner whose App Router application works with its own next dev is not told that the application is broken; fails_when=the failure holds the compiler's message alone; seam=launchFailure makes the stand-in readiness reject; no_claim=the launcher's own text (configuredApplication tests)
+test('an App-only Next run whose server ends early says that Codebook runs webpack and that a Turbopack-only app is not at fault', async (context) => {
   // Arrange
   const harness = await configuredRuntimeHarness(context, undefined, NO_STOPS, {
     launchFailure: 'Application exited: 1: boom',
@@ -153,7 +153,26 @@ test('an App-only Next run whose server exits before listening fails with the la
   // Assert
   assert.equal(
     Reflect.get(Object(failure), 'message'),
-    'Application exited: 1: boom',
+    'Application exited: 1: boom. Codebook starts Next itself, with webpack, and could not read package.json scripts.dev; whether it runs preparation before `next dev`, or a server of its own, has not been checked. Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run. When the app works with its own `next dev`, this difference can be the cause: an app that only Turbopack can build does not run in Codebook yet, and is not at fault. Codebook ran Next (version unread) as `next dev --webpack --hostname localhost --port 4321`.',
+  )
+})
+
+// Value: protects=a chat that named a page which redirects is told that alone; fails_when=the sentences on webpack follow a redirect and send the chat after the build
+test('an App Router entry page that redirects fails without a word on webpack', async (context) => {
+  // Arrange
+  const harness = await configuredRuntimeHarness(context, undefined, NO_STOPS, {
+    entryPath: '/reception',
+    readyAnswer: 307,
+  })
+  // Act
+  const failure = await harness.run.prepare().then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  // Assert
+  assert.equal(
+    Reflect.get(Object(failure), 'message'),
+    'Selected application page failed or redirected: 307. Select the actual entry path and prerequisites.',
   )
 })
 

@@ -105,7 +105,7 @@ test('the start schema and the retained configuration union accept version 3', (
 })
 
 // protects=the repository-browser profile entry of codebook_status lists version 3 beside 1 and 2 and offers the repository-operation action with the operation limit; fails_when=configurationVersions stays [1, 2]; no_claim=a client reads it from a live status
-test('the repository-browser profile lists configuration version 3, the operation action and eight operations', () => {
+test('the repository-browser profile lists configuration version 3, the operation action and sixteen operations', () => {
   // Arrange, Act
   const { configurationVersions, actions, limits } = CONFIGURED_PROFILE
   // Assert
@@ -114,25 +114,28 @@ test('the repository-browser profile lists configuration version 3, the operatio
     actions.map((action) => action.id),
     ['repository-click', 'repository-operation'],
   )
-  assert.equal(limits.operations, 8)
+  assert.equal(limits.operations, 16)
 })
 
-// protects=a run declares at least one and at most eight operations; fails_when=an empty list or a ninth operation is accepted; no_claim=none beyond protects
-test('a version 3 configuration needs 1 to 8 operations', () => {
+// protects=a path that signs in, opens two pages and sends a form (nine operations) fits one run, and a list without an end does not; fails_when=an empty list or a seventeenth operation is accepted, or the ninth is refused; no_claim=none beyond protects
+test('a version 3 configuration needs 1 to 16 operations', () => {
   // Arrange, Act
   const none = issuesOf((configuration) => {
     configuration.operations = []
   })
-  const nine = issuesOf((configuration) => {
-    configuration.operations = Array.from({ length: 9 }, (_, index) => ({
-      kind: 'click',
-      title: `Click ${index}`,
-      selector: `#b${index}`,
-    }))
-  })
+  const [nine, seventeen] = [9, 17].map((length) =>
+    issuesOf((configuration) => {
+      configuration.operations = Array.from({ length }, (_, index) => ({
+        kind: 'click',
+        title: `Click ${index}`,
+        selector: `#b${index}`,
+      }))
+    }),
+  )
   // Assert
   assert.equal(none.length > 0, true)
-  assert.equal(nine.length > 0, true)
+  assert.deepEqual(nine, [])
+  assert.equal(seventeen!.length > 0, true)
 })
 
 // protects=operation titles stay distinct so the run resource and the replay can tell them apart; fails_when=two operations with one title are accepted; no_claim=none beyond protects

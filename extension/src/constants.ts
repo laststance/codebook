@@ -11,6 +11,7 @@ import {
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
  * 1.71 changed two answers: `codebook_playback` `open` answers once the replay is on the screen (1.69 answered at once, with `readiness: "loading"`), and `codebook://<instance>/library` lists eight recordings a page. An `open` takes the `runId` of an ended run of this window in place of its `studyId` and needs no `expectedRevision`; the ended run holds that call as `openReplayArguments`. It waits for a recording that is still being written and then for the screen; one that is not there in time has a `nextStep` and goes on by itself. A run that has not ended is refused (`BUSY`), by either name, and a load that fails is an error (`PLAYBACK_UNAVAILABLE`) where 1.69 left both to the playback resource. The library's entries hold `title`, `savedAt`, `outcome`, `recordingStatus` and `reason` in place of `study` and `recording`, `workspaceKey` is gone, and `total` and `nextUri` are new. The rest is additive: `codebook_explain` accepts `explainers` beside `learningSummary`, so the summary of a browser run is saved with figures too. A record cites a pause by its number (1 for the first one the run made). Figures without a learning summary are refused (`INVALID_REFERENCE`) and nothing is saved then; a summary without the field keeps the figures of the run's last one, and `[]` takes them away. The answer's `explainers` say what each figure shows. Both save tools draw five more kinds: `state-machine-replay`, `place-your-bets`, `scenario-switch`, `operation-state-chain` and `flow-dots`; their records carry version 2, so 1.65 to 1.69 show “this figure needs a newer Codebook” in their place. The figures of a browser study stand beside its archive as `<studyId>.explainers.v1.json`; an older Codebook shows the study without them and leaves that file behind when it removes the study.
+ * 1.76 is additive: a `repository-browser` run follows several pages of an application (configuration version 3). An operation may declare `page` (`next-dev-webpack` and `vite-dev`), the page it acts on: Codebook waits until the browser shows that page and the operation's own control stands there, and a full page load before it is part of the path instead of the end of the run; it waits 10 seconds, and longer, up to 2 minutes, while the server has not answered the page, and `OPERATION_PAGE_NOT_SHOWN` answers when the page does not come. A stop may declare `page` (`next-dev-webpack`, `afterOperation` 1 or more), the page whose code holds it, for the page's client modules, its server render and data functions and its server actions; `NEXT_PAGE_NOT_FOUND` answers a page the application has no file for. Up to 16 operations instead of 8. `codebook_continue` with `answer: "next"` also answers `ready`, once the run waits for its next operation, instead of only at the end of its wait. In such a run `observations[].page` tells the page of each pause and how Codebook knows it (`basis`), and each operation record its `page`; the run is saved as format 34 ({@link SEVERAL_PAGES_STUDY_VERSION}). Before every press of a key or a mouse button Codebook asks once more whether the document is the one it found the control in (`OPERATION_DOCUMENT_CHANGED`).
  * 1.75 is additive: the adapter `laravel-dev` of the `repository-browser` profile (`codebook://help/laravel-dev`, a help of its own with its configuration schema; macOS and Linux) runs a page of a Laravel application in a version 3 configuration of its own: `entryPath`, `signInPaths`, `session`, `devServer` for Vite, `assets: "built"` for the scripts of the last build in place of a dev server, `phpServer.env` for PHP, operations, and up to 8 stops, of which one with `participant: "server"` lies in a `.php` file and follows an operation. The editor asks the learner once before the application starts (`laravel.state` `confirming`; `LARAVEL_NOT_CONFIRMED`), Codebook starts PHP's own web server and, where the application's pages use one, the project's Vite, and PHP pauses only for a request that the page sent after the stop's operation, named in `apiRequest`. The run resource has the block `laravel`; `codebook_status` lists `laravel-dev` in a repository that holds a Laravel application, and there `vite-dev` no longer offers that folder; its short answer holds the `notes` of a readiness too, such as that no stop in PHP can work without Xdebug. New errors: `LARAVEL_REFUSED`, `LARAVEL_NOT_CONFIRMED`, `LARAVEL_SERVER_FAILED`. The run is saved as study format 33, which 1.74 lists as saved by a newer Codebook. A snapshot of a pause in PHP serves its source as `text/x-php` and has no compiled script and no source map. `codebook_explain` takes the path of a PHP value without `value:` too.
  * 1.74 is additive. In `chrome-extension` the adapter `project-build` runs a script of the project's own package.json (`build: { folder, script?, arguments? }`), whatever its bundler, loads the folder it wrote and finds the original files through its source maps, `webpack://` names included; a stop of a built extension may stand in any source file of the repository; `wxt-build` builds every installed WXT line, and `wxtProjects[]` no longer holds `supported`. A run declares up to 8 actions and 8 stops, and an action may be `{ kind: "text", selector, text }`, `{ kind: "choose", selector, value }` or `{ kind: "press", key, selector? }`. `seed.calls` runs declared `chrome.*` calls in the extension's own page before the surface opens. A run of the new adapter, or with more than four stops, is saved in history header format 4. While a build runs the status bar names the script or the WXT version. `node-test` takes `adapter: "jest"` and `adapter: "mocha"`, which run a test on the project's own runner (`config`, `packageRoot` and `nodeOptions` for both, `project` for Jest), and `nodeOptions.flags` takes `--experimental-vm-modules`; its prerequisites list the folders of each runner found as `jest`, `mocha` and `otherRunners`, with `testRunnersNote` when folders are missing from them. Such a history has header version 8, which an older Codebook skips. In `repository-browser` and `node-script` a `library` is built and packed with pnpm, npm, Yarn or Bun, by whatever script builds it, may be reached through another package, and its build ends after 5 silent minutes or 20 in all; a study of a Yarn or Bun build does not open in an older Codebook. `supportedMajors` holds Vite 4 to 8, Expo SDK 51 to 59 and react-scripts 3 to 5 (an app on another major has the gap `react-scripts-version`, called `react-scripts-5` before); a server stop with a Vite older than 6 is refused as `server-stop-vite-version`. A `static-page` entry may hold `notChecked`, and its library may come from any known CDN (new causes `imports-by-name` and `integrity`). Every adapter reads scripts of up to 32 MiB and maps of up to 64 MiB, and a run has 300 s to get ready. While the editor window is behind another one, a page run waits for it within that time, and a Chrome extension run for a minute before it goes on without its view. `next-dev-webpack` runs Next 13.5 and later and refuses earlier ones before the start. `swift-test` takes `adapter: "swift-package"` with `packageRoot` and the name `swift test list` prints, for XCTest and Swift Testing; its new reasons are `package-root`, `test-not-found`, `xcode-needed`, `platform-unsupported` and `bundle-missing`, and such a history has header version 2, which an older Codebook skips. `php-test` takes `adapter: "pest"` for Pest 1, 2.2.1 and later, and `testName` may be a title of up to 1,000 characters. Every text file that Git tracks is citable source, up to 1 MiB in every language, except names that can hold a secret, installed packages, lockfiles and generated files; `codebook_status` therefore names no extensions, folders or sizes per language any more. Its searches for applications, pages, WXT projects and tests take every depth, nearest to the root first, and a list that was cut says why (`notes`, `wxtProjectsNote`). An explanation is complete when it is saved: `learningCoverage` is `none` or `saved`, a replay is no longer partial because a stop is not explained, and the numbers of steps and participants have no limit besides the 128 KiB of a summary. An explanation beyond the earlier limits (8 participants, 64 steps, fewer and shorter entries in a figure) is written under the same format versions, so an older Codebook calls the study, the explanation or the figure unreadable instead of newer; its files stay. The explain tools say of each text that the learner reads it in their own language. A Wiki's page data has version 4, which holds the reason and the condition of each part of a figure; pages of version 2 and 3 are read as before.
  * 1.73 is additive: the `php-test` profile (`adapter: "phpunit"`, `codebook://help/php-test`, macOS and Linux) runs one PHPUnit test of the repository once with the project's own PHPUnit and the learner's PHP and Xdebug: the learner confirms in the editor (`confirming` state; `PHP_TEST_NOT_CONFIRMED`), Codebook's own debugger (`codebook-php`) pauses it at up to 8 declared lines, and the run is saved in `php-tests.v1/` as a PHP test replay (`codebook_explain_node_history`; the `phpTest` block of the run resource). `.php` files are citable sources, up to 1,048,576 bytes. The playback resource names `waitingOpen` while an open of the chat waits for the learner's press and the replay before it still stands, and `withdrawnOpen` when the learner ended an open of the chat, by closing its notice or by choosing something newer while it waited, and the replay before it stands again. An older Codebook lists no PHP test replay and names one that is read by its address as a history of a newer Codebook.
@@ -82,7 +83,9 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.75'
+export const API_VERSION = '1.76'
+/** The MCP API that first accepts `page` on a stop and on an operation, and more than eight operations. */
+export const SEVERAL_PAGES_API = '1.76'
 /** The API from which a history's own page lists what a saved explanation cites ({@link listCitableEvents}). */
 export const CITABLE_EVENTS_MINIMUM_API = '1.64'
 /** How many stops that list holds; a history with more names the events list for the rest. */
@@ -603,7 +606,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When the app the question names is not listed (the list ends at a limit and a depth), declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.206'
+export const EXTENSION_VERSION = '0.2.207'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -3940,8 +3943,14 @@ export const NODE_TEST_ATTACH_TIMEOUT_MS = 45_000
 export const REPOSITORY_BROWSER_ACTION = 'repository-click'
 /** The action of a version 3 run: it sends the next declared operation. */
 export const REPOSITORY_OPERATION_ACTION = 'repository-operation'
-/** The most operations a version 3 run declares. */
-export const REPOSITORY_OPERATION_LIMIT = 8
+/** The most operations a version 3 run declares: a path that signs in, opens two pages and sends a form takes nine. */
+export const REPOSITORY_OPERATION_LIMIT = 16
+/** The most operations a study of a format below {@link SEVERAL_PAGES_STUDY_VERSION} holds, since an older Codebook refuses a longer list; also the most a `laravel-dev` run declares, whose one format is older. */
+export const OPERATION_LIMIT_BEFORE_SEVERAL_PAGES = 8
+/** The most pages of an application a refusal names, so that a chat can choose one without reading the whole folder. */
+export const NAMED_PAGE_LIMIT = 10
+/** The most page files Codebook reads the addresses of; an application with more is judged by its build while the run goes on. */
+export const NEXT_PAGE_FILE_LIMIT = 5_000
 /** The only value of a secret `text` operation: the learner types it in the editor, so it never passes through the chat. */
 export const ASK_LEARNER_SECRET = 'ask-learner'
 /** How long the page must be `complete` with no main-frame navigation before an operation is sent. */
@@ -4147,6 +4156,8 @@ export const VITE_SERVER_STUDY_VERSION = 30
 export const UNMET_DECLARATION_STUDY_VERSION = 31
 /** The format of a study whose run types a text key by key (API 1.69, {@link declaresTypedText}): it wins over every other format from the run's first checkpoint on, because an older strict reader refuses the declaration, and it keeps every field and rule of the format the same study takes without it (formats 7 to 31), plus `typedCharacters` on an observation and an operation, and `declaredIndex` on every observation as format 31. The suffix `.study.v32.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
 export const TYPED_TEXT_STUDY_VERSION = 32
+/** The format of a study whose run follows several pages of an application (API 1.76, {@link declaresSeveralPages}): it declares `page` on a stop or an operation, or more than {@link OPERATION_LIMIT_BEFORE_SEVERAL_PAGES} operations. It wins over every other format but a Laravel page's, from the run's first checkpoint on, because an older strict reader refuses the declaration, and it keeps every field and rule of the format the same study takes without it. Its observations may name their `page` and its operations theirs. */
+export const SEVERAL_PAGES_STUDY_VERSION = 34
 /** The sentence saved on a Format 28 capture or phase whose image pixels and hash were withheld because its SHA-256 hash matched a learner secret. */
 export const CAPTURE_HASH_WITHHELD_TEXT =
   'The captured image was withheld because its hash matched a learner secret.'
@@ -4177,7 +4188,7 @@ export const REQUEST_PATH_QUERY_AND_FRAGMENT_LIMIT_CHARS = 16_384
 /** The fewest candidate requests an `unattributed` `several` fact may count. */
 export const API_REQUEST_SEVERAL_MIN_COUNT = 2
 /** The highest study format this Codebook reads; a saved study above it is listed as saved by a newer Codebook. */
-export const READABLE_STUDY_VERSION = LARAVEL_STUDY_VERSION
+export const READABLE_STUDY_VERSION = SEVERAL_PAGES_STUDY_VERSION
 /** The replay's operation marks closer than this many pixels stack vertically instead of overlapping. */
 export const OPERATION_MARK_STACK_PX = 24
 /** Below this webview width in pixels the operation marks show their numbers only. */
@@ -4189,6 +4200,12 @@ export const CONFIGURED_STUDY_METADATA_SUFFIX = '.study.meta.v3.json'
 // Highest existing version owns a logical study, including when its bytes are corrupt.
 // A change of the saved study format that an older Codebook cannot read takes the next format number and its own `.study.v<n>.json` suffix in this table; an older Codebook then lists such a study as saved by a newer one and keeps it, instead of failing on its schema.
 export const STUDY_STORAGE_FORMATS = [
+  {
+    version: SEVERAL_PAGES_STUDY_VERSION,
+    format: 'v34',
+    archiveSuffix: '.study.v34.json',
+    metadataSuffix: '.study.meta.v34.json',
+  },
   {
     version: LARAVEL_STUDY_VERSION,
     format: 'v33',
@@ -4751,6 +4768,12 @@ export const SERVER_RENDER_CLASSIFICATION_MS = 1_000
 export const API_PROCESS_PROBE_MS = 5_000
 /** The longest route string a render hit's route read accepts; a real Next route pattern is far shorter, so a longer answer is unreadable and never journaled. */
 export const SERVER_RENDER_ROUTE_MAX_CHARS = 2_048
+/** The way out for a stop in the code of a page that an operation leads to, in every refusal that finds it outside the entry page; a chat that starts one run for each page loses the path the learner asked about. */
+export const NAME_THE_PAGE_RULE = `When an operation leads to the page that runs this code, keep the path in one run and name that page: page on the stop, with afterOperation 1 or more, in configuration version 3 (API ${SEVERAL_PAGES_API}; codebook://help/repository-browser/operationsSeveralPages).`
+/** The longest a run over several pages waits, from an operation on, for a page the application has not answered yet: a development server compiles a page when it is first asked for, which takes a large application far longer than {@link ACTIVE_TIMEOUT_MS} ({@link PageWay.answerRestMs}). */
+export const PAGE_ANSWER_LIMIT_MS = 120_000
+/** How often a wait looks again whether the application has answered the page ({@link PageWay.answerRestMs}). */
+export const PAGE_ANSWER_POLL_MS = 1_000
 /** The longest an expired deadline waits for a server hit the run is still judging, before it decides without it ({@link ConfiguredBrowserRun}): longer than the wait for the page's request ({@link ROUTE_HANDLER_REQUEST_WAIT_MS}) and the reads of the seal together, which take well under a second each. */
 export const SERVER_HIT_SETTLE_MS = 3_000
 /** How often the run looks for the pause behind a server `stopped` while the pause has not arrived yet; the two channels of one pause arrive within milliseconds of each other. */
@@ -5469,8 +5492,8 @@ export const CHROME_EXTENSION_PROFILE = 'chrome-extension'
 export const EXTENSION_CLICK_ACTION = 'extension-click'
 /** The oldest Chrome major version whose CDP `Extensions.loadUnpacked` installs an unpacked extension without a switch. */
 export const CHROME_EXTENSION_MIN_VERSION = 149
-/** At most this many declared actions (`clicks`) per chrome-extension run: as many as a page run's operations. */
-export const EXTENSION_CLICK_LIMIT = REPOSITORY_OPERATION_LIMIT
+/** At most this many declared actions (`clicks`) per chrome-extension run; every history format of such a run holds this many. */
+export const EXTENSION_CLICK_LIMIT = 8
 /** At most this many declared stops per chrome-extension run: as many as a page run's stops. */
 export const EXTENSION_STOP_LIMIT = CONFIGURED_OBSERVATION_LIMIT
 /** The most stops a chrome-extension history header of formats 1 to 3 holds, the limit of every Codebook that knows no later format; a history with more is written as {@link CHROME_EXTENSION_HISTORY_HEADER_FORMATS}`.general`, which such a Codebook names as newer than itself. */
@@ -6053,9 +6076,13 @@ export const NEXT_QUOTED_OUTPUT_LIMIT_BYTES = 2_048
 /** How often a Pages run reads `window.next.router` while it waits for the page router to become ready, within the remaining setup budget. */
 export const NEXT_ROUTER_POLL_INTERVAL_MS = 100
 
-/** The sentence a Next launch or compile failure on the Pages path adds when the project's own `dev` script does not ask for webpack (Next 16 runs Turbopack by default, and many scripts for earlier versions ask for it). */
+/** The sentence a Next launch or compile failure adds when the project's own `dev` script does not ask for webpack (Next 16 runs Turbopack by default, and many scripts for earlier versions ask for it). */
 export const NEXT_WEBPACK_COMPATIBILITY_SENTENCE =
   'Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.'
+
+/** The sentence that follows {@link NEXT_WEBPACK_COMPATIBILITY_SENTENCE} in a failure: without it the compiler's message reads as a fault of the learner's application. */
+export const NEXT_TURBOPACK_ONLY_SENTENCE =
+  'When the app works with its own `next dev`, this difference can be the cause: an app that only Turbopack can build does not run in Codebook yet, and is not at fault.'
 
 /** The most reloads before the inputs the run tolerates (a dependency optimizer reloads once or twice). */
 export const VITE_PAGE_GENERATION_LIMIT = 4
@@ -6263,3 +6290,9 @@ export const API_SERVER_PAGE_ROUTE_RULE =
 
 /** How often a recorded stop (`hold: "record"`) checks whether the stack refresh js-debug started on its pause was verified, before the run resumes that stop. */
 export const RECORDED_STOP_REFRESH_POLL_MS = 10
+
+/** Where the workspace's storage keeps the ids of the breakpoints that Codebook added and has not removed ({@link OwnedBreakpointLedger}). */
+export const OWNED_BREAKPOINTS_STATE_KEY = 'codebook.ownedBreakpoints'
+
+/** The most ids kept there, the newest: an id whose breakpoint never came back would stand for good. */
+export const REMEMBERED_BREAKPOINTS_LIMIT = 256

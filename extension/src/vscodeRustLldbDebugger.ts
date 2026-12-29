@@ -32,6 +32,7 @@ import type {
   OwnDebugger,
   RegisteredLldbLaunch,
 } from './lldbDebugAdapter'
+import { ownedBreakpointLedger } from './ownedBreakpointLedger'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
@@ -976,6 +977,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   private takeBack(binding: OwnedRustStopBinding): void {
     binding.removed = true
     this.editor.debug.removeBreakpoints([binding.breakpoint])
+    ownedBreakpointLedger.forget([binding.breakpoint])
     this.ownedBreakpointSet.delete(binding.breakpoint)
   }
 
@@ -1330,7 +1332,9 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         removed: false,
       }
     })
-    if (created.length > 0) this.editor.debug.addBreakpoints(created)
+    if (created.length === 0) return
+    ownedBreakpointLedger.remember(created)
+    this.editor.debug.addBreakpoints(created)
   }
 
   /** The adapter let `configurationDone` through with every declared stop bound: the test runs, and the launch is over. */
@@ -1395,6 +1399,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         return item.breakpoint
       })
     if (active.length > 0) this.editor.debug.removeBreakpoints(active)
+    ownedBreakpointLedger.forget(active)
     this.ownedBreakpointSet.clear()
   }
 

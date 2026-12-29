@@ -630,7 +630,7 @@ export function createProtocol(service: StudyService): McpServer {
     'codebook_continue',
     {
       description:
-        'Continue only the current inspected pause. At a stop of a Swift, Rust, Bash, PHP, script or server run first say in the chat what this place is for in the learner\'s question and which value decides what happens next. Copy all continueArguments from the run resource; with their answer "next" the call answers with the run\'s next state (the next observation, the observed result or the failure) in state, and next names which. An answer without next means the run has not shown its next state yet: read the run resource with waitSeconds. A stale/reserved/historical pause is rejected; read state before recovery.',
+        'Continue only the current inspected pause. At a stop of a Swift, Rust, Bash, PHP, script or server run first say in the chat what this place is for in the learner\'s question and which value decides what happens next. Copy all continueArguments from the run resource; with their answer "next" the call answers with the run\'s next state (the next observation, ready for the next operation, the observed result or the failure) in state, and next names which. An answer without next means the run has not shown its next state yet: read the run resource with waitSeconds. A stale/reserved/historical pause is rejected; read state before recovery.',
       inputSchema: continueSchema,
       annotations: execution,
     },

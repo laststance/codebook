@@ -12,6 +12,9 @@
  * --language, --topic   what GitHub's search filters by; one of them is required
  * --path                a regular expression that one file's path in the repository has to match; may be repeated
  * --files               how many files each --path has to match at least, 1 without it: a trial on a large repository
+ * --package             a package that the repository's own package.json names, with the oldest version the trial can use
+ *                       (`next>=13.5`): the kind that Codebook supports, so that no draw is used up on another one;
+ *                       may be repeated
  * --cycle, --use        written into the ledger beside the draw
  * --dry-run             draws without writing the ledger
  *
@@ -42,12 +45,16 @@ const TRIES = 60
 const UNKNOWN_LICENSE = 'NOASSERTION'
 const SEARCH_PAUSE_MS = 2_100
 
+/** A package and its oldest version, as `--package` takes them. */
+const PACKAGE_FILTER = /^((?:@[\w.-]+\/)?[\w.-]+)>=(\d+)(?:\.(\d+))?$/
+
 const { values: options } = parseArgs({
   options: {
     language: { type: 'string' },
     topic: { type: 'string' },
     path: { type: 'string', multiple: true, default: [] },
     files: { type: 'string', default: '1' },
+    package: { type: 'string', multiple: true, default: [] },
     cycle: { type: 'string' },
     use: { type: 'string' },
     'dry-run': { type: 'boolean', default: false },
@@ -56,10 +63,11 @@ const { values: options } = parseArgs({
 if (
   !(options.language || options.topic) ||
   !/^[1-9]\d{0,5}$/.test(options.files) ||
+  !options.package.every((filter) => PACKAGE_FILTER.test(filter)) ||
   !(options['dry-run'] || (options.cycle && options.use))
 ) {
   console.error(
-    'Usage: pick.mjs --language <language> [--topic <topic>] [--path <pattern> [--files <least number>]] --cycle <N> --use "<what is tried>" [--dry-run]',
+    'Usage: pick.mjs --language <language> [--topic <topic>] [--path <pattern> [--files <least number>]] [--package <name>>=<version>] --cycle <N> --use "<what is tried>" [--dry-run]',
   )
   process.exit(2)
 }
@@ -154,6 +162,35 @@ function holdsPaths(name, revision) {
   })
 }
 
+/** Whether the repository's own package.json names each package of `--package` in that version or a later one. */
+function holdsPackages(name, revision) {
+  if (options.package.length === 0) return true
+  const file = api(`repos/${name}/contents/package.json?ref=${revision}`)
+  if (!file?.content) return false
+  let manifest
+  try {
+    manifest = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'))
+  } catch {
+    return false
+  }
+  return options.package.every((filter) => holdsPackage(manifest, filter))
+}
+
+/** Whether a package.json names one package late enough. A range counts by its first version; a tag such as `latest` or `canary` counts as new. */
+function holdsPackage(manifest, filter) {
+  const [, wanted, major, minor = '0'] = PACKAGE_FILTER.exec(filter)
+  const declared =
+    manifest.dependencies?.[wanted] ?? manifest.devDependencies?.[wanted]
+  if (typeof declared !== 'string') return false
+  const version = /(\d+)(?:\.(\d+))?/.exec(declared)
+  if (!version) return true
+  const [, ownMajor, ownMinor = '0'] = version
+  return (
+    Number(ownMajor) > Number(major) ||
+    (Number(ownMajor) === Number(major) && Number(ownMinor) >= Number(minor))
+  )
+}
+
 /** Reads the ledger and the names it closes, in lower case. */
 function readLedger() {
   const ledger = JSON.parse(readFileSync(LEDGER, 'utf8'))
@@ -203,6 +240,7 @@ for (let attempt = 0; attempt < TRIES; attempt++) {
     `repos/${found.full_name}/commits/${encodeURIComponent(found.default_branch)}`,
   )?.sha
   if (!revision || !holdsPaths(found.full_name, revision)) continue
+  if (!holdsPackages(found.full_name, revision)) continue
   const entry = {
     repository: found.full_name,
     revision,

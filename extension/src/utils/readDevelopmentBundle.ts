@@ -10,6 +10,7 @@ import {
   REPOSITORY_DISCOVERY_TIMEOUT_MS,
   REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
   REPOSITORY_SOURCE_LIMIT_BYTES,
+  NAME_THE_PAGE_RULE,
 } from '../constants'
 import type { BundleSource } from '../repositoryBundle'
 import type { RepositoryConfiguration } from '../repositoryConfigSchemas'
@@ -133,7 +134,7 @@ export async function readDevelopmentBundle(
     }
     if (!bundle)
       throw new Error(
-        `The server code of the entry page does not hold ${selected.path}. A server stop stands in the entry page's own server code (its server components, its server actions and what they call) or in the file of a route handler itself. A file that only a route handler or another page calls takes none: move the stop, or explain that file from its source and say that it was not observed.`,
+        `The server code of the entry page does not hold ${selected.path}. A server stop stands in the entry page's own server code (its server components, its server actions and what they call) or in the file of a route handler itself. A file that only a route handler calls takes none. ${NAME_THE_PAGE_RULE} Otherwise move the stop, or explain that file from its source and say that it was not observed.`,
       )
     createBundleVerifier(bundle)
     if (performance.now() >= deadline) throw new DiscoveryBudgetError()
@@ -179,7 +180,7 @@ export async function readDevelopmentBundle(
   // An unchanged tracked file may still belong to a route outside the launched page: the stop is armed before input, in the code the launched page loads, so the refusal names that page and where a stop can go (Cycle 0052 task 7b).
   if (bundles.length !== 1)
     throw new Error(
-      `Selected source ${selected.path} is not in the client code that the launched page (entryPath "${entryPath}") loads, and a browser stop can only be armed in that code before input; start the run at the page whose component holds the stop (set entryPath to it) or choose a stop in the launched page's own components`,
+      `Selected source ${selected.path} is not in the client code that the launched page (entryPath "${entryPath}") loads, where a stop without page has to stand. ${NAME_THE_PAGE_RULE} Otherwise start the run at the page whose component holds the stop (set entryPath to it), or choose a stop in the launched page's own components`,
     )
   return {
     bundle: bundles[0]!,
