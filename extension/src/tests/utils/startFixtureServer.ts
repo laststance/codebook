@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process'
 import { copyFile, mkdtemp, realpath, writeFile } from 'node:fs/promises'
-import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -8,6 +7,7 @@ import type { TestContext } from 'node:test'
 import { waitUntil } from '../../runtimeSupport/utils/waitUntil'
 import { isProcessGroupGone } from '../../utils/isProcessGroupGone'
 
+import { accepts } from './accepts'
 import { removeTestFolder } from './removeTestFolder'
 
 /** The test-only HTTP server as compiled beside the tests; it never ships. */
@@ -21,24 +21,6 @@ export type StartedFixtureServer = {
   port: number
   /** The fixture's working folder (realpath). */
   workspace: string
-}
-
-/**
- * Says whether a loopback address accepts a connection on the port now.
- * @param host - The address.
- * @param port - The port.
- * @returns `true` when it accepts.
- * @example await accepts('127.0.0.1', 4100) // => true
- */
-function accepts(host: string, port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = createConnection({ host, port })
-    socket.once('connect', () => {
-      socket.destroy()
-      resolve(true)
-    })
-    socket.once('error', () => resolve(false))
-  })
 }
 
 /**

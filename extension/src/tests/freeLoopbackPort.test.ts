@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { randomInt } from 'node:crypto'
 import { once } from 'node:events'
-import { createServer, type Server } from 'node:net'
+import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
@@ -29,23 +30,11 @@ async function otherProcessWithAPort(context: TestContext) {
   }
 }
 
-/** A server that listens at a port the system picked. */
-async function listeningServer(
-  context: TestContext,
-  host: string,
-): Promise<{ server: Server; port: number }> {
-  const server = createServer()
-  server.listen(0, host)
-  await once(server, 'listening')
-  context.after(() => server.close())
-  const address = server.address()
-  assert.ok(address && typeof address === 'object')
-  return { server, port: address.port }
-}
-
-/** Gives these numbers first, then the last one again and again. @example const next = numbers(1, 2) // next() => 1, next() => 2, next() => 2 */
-function numbers(...given: number[]): () => number {
-  return () => (given.length > 1 ? given.shift()! : given[0]!)
+/** A number of the helper's range that nobody holds any more: another process picked it and has ended. */
+async function releasedPort(context: TestContext): Promise<number> {
+  const other = await otherProcessWithAPort(context)
+  await other.end()
+  return other.port
 }
 
 // protects=tests that start at the same time in one process each get a port of their own, where the system hands out none by itself; fails_when=the helper asks the system for a port again, or gives one number twice; no_claim=a system whose own range was changed to hold these ports
@@ -82,35 +71,39 @@ test('a server can listen at the port that was picked for it', async (context) =
 test('a port that another test process picked is passed over until that process ends', async (context) => {
   // Arrange
   const other = await otherProcessWithAPort(context)
-  const spare = await listeningServer(context, '127.0.0.1')
-  spare.server.close()
-  await once(spare.server, 'close')
+  const given = [other.port]
+  const itsPortFirst = (): number => given.shift() ?? randomInt(25_000, 29_500)
 
   // Act
-  const meanwhile = await freeLoopbackPort(numbers(other.port, spare.port))
+  const meanwhile = await freeLoopbackPort(itsPortFirst)
   await other.end()
-  const afterwards = await freeLoopbackPort(numbers(other.port))
+  const afterwards = await freeLoopbackPort(() => other.port)
 
   // Assert
-  assert.equal(meanwhile, spare.port)
+  assert.notEqual(meanwhile, other.port)
   assert.equal(afterwards, other.port)
 })
 
-// protects=a test whose port a program outside the tests already uses, on either loopback address; fails_when=only the hold is asked and not the port, or a number that was passed over stays held; no_claim=a program that listens on all addresses, which macOS lets a server on one address join
-for (const host of ['127.0.0.1', '::1'])
+// protects=a test whose port a program outside the tests already uses, on either loopback address or on all of them; fails_when=only the hold is asked and not the port, a server on all addresses is missed (macOS lets another one bind beside it), or a number that was passed over stays held; no_claim=a program that starts to listen after the port was picked
+for (const host of ['127.0.0.1', '::1', '0.0.0.0'])
   test(`a port where a program listens on ${host} is passed over, and is free once it stopped`, async (context) => {
     // Arrange
-    const taken = await listeningServer(context, host).catch(() => undefined)
-    if (!taken) return context.skip(`${host} is not available on this host`)
-    const spare = await freeLoopbackPort()
+    const port = await releasedPort(context)
+    const program = createServer()
+    program.listen(port, host)
+    const isListening = await once(program, 'listening').then(
+      () => true,
+      () => false,
+    )
+    if (!isListening) return context.skip(`${host} is not available here`)
 
     // Act
-    const failed = freeLoopbackPort(numbers(taken.port))
-    await assert.rejects(failed, { message: 'No free port in 100 tries.' })
-    taken.server.close()
-    await once(taken.server, 'close')
-    const afterwards = await freeLoopbackPort(numbers(spare, taken.port))
+    const refused = await freeLoopbackPort(() => port).catch(String)
+    program.close()
+    await once(program, 'close')
+    const afterwards = await freeLoopbackPort(() => port)
 
     // Assert
-    assert.equal(afterwards, taken.port)
+    assert.equal(refused, 'Error: No free port in 100 tries.')
+    assert.equal(afterwards, port)
   })
