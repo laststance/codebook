@@ -35,7 +35,7 @@ async function appWith(
   await mkdir(join(root, 'node_modules/next/dist/server'), { recursive: true })
   await mkdir(join(root, 'node_modules/next/dist/bin'))
   await writeFile(join(root, 'node_modules/next/dist/bin/next'), '')
-  await mkdir(join(root, routes))
+  await mkdir(join(root, routes), { recursive: true })
   await writeFile(
     join(root, 'node_modules/next/package.json'),
     JSON.stringify({ name: 'next', version }),
@@ -173,3 +173,28 @@ test('cancelling a run while its configuration loads ends the load with the abor
   // Assert
   await assert.rejects(settled, { message: 'Run cancelled' })
 })
+
+for (const { folders, sourceFolder } of [
+  { folders: ['app'], sourceFolder: '' },
+  { folders: ['src/app'], sourceFolder: 'src' },
+  { folders: ['pages', 'src/app'], sourceFolder: '' },
+  { folders: ['src/pages', 'app'], sourceFolder: 'src' },
+])
+  // Value: protects=a stop in the middleware that Next really runs is taken for one; fails_when=any router folder in src moves the place, where Next 15.4 and older look beside the Pages Router's; hosted finding of pull request 552
+  test(`the project's proxy stands beside ${folders.join(' and not beside ')}`, async (context) => {
+    // Arrange
+    const [first = 'app', ...others] = folders
+    const root = await appWith(context, 'module.exports = {}', {
+      routes: first,
+      version: '15.3.5',
+    })
+    await Promise.all(
+      others.map((folder) => mkdir(join(root, folder), { recursive: true })),
+    )
+
+    // Act
+    const { answer } = await settle(root)
+
+    // Assert
+    assert.equal(Reflect.get(Object(answer), 'sourceFolder'), sourceFolder)
+  })

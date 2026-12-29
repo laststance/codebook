@@ -7,6 +7,7 @@ import type * as vscode from 'vscode'
 import type { ObservedPage } from '../configuredStudySchemas'
 import {
   ACTIVE_TIMEOUT_MS,
+  GUARD_LAYER,
   MILLISECONDS_PER_SECOND,
   ROUTE_HANDLER_REQUEST_POLL_MS,
   ROUTE_HANDLER_REQUEST_WAIT_MS,
@@ -29,6 +30,8 @@ import type {
 } from '../utils/configuredBrowserRunHelpers'
 import { configuredStops, type ConfiguredStop } from '../utils/configuredStops'
 import { declaredOperationsOf } from '../utils/declaredOperationsOf'
+import { guardHitVerdictOf } from '../utils/guardHitVerdictOf'
+import { guardNameOf } from '../utils/guardNameOf'
 import { isPageOf, isPagePattern } from '../utils/isPageOf'
 import { keptRequestPathOf } from '../utils/keptRequestPathOf'
 import { mostSpecificNextRouteOf } from '../utils/mostSpecificNextRouteOf'
@@ -43,9 +46,10 @@ import {
 } from '../utils/pageStopHitVerdictOf'
 import { StopNotPlacedError } from '../utils/stopNotPlacedError'
 
+import { readGuardedRequest } from './guardRequest'
 import { ModuleStarts } from './moduleStarts'
 import type { PageStopsHost } from './pageStopsHost'
-import type { PageWay } from './pageWay'
+import type { PageRedirect, PageWay } from './pageWay'
 
 /** The layers in which a page's own code runs in the browser; the empty one is the Pages Router's before Next 15.2. */
 const PAGE_LAYERS: ReadonlySet<string> = new Set([
@@ -58,13 +62,75 @@ const RENDER_LAYERS: ReadonlySet<string> = new Set(['rsc', 'action-browser'])
 /** The layers of a Pages Router page in the server. */
 const DATA_LAYERS: ReadonlySet<string> = new Set(['pages-dir-node', ''])
 
-type ResumedHit = Extract<PageStopHitVerdict, { action: 'resume' }>
+type ResumedHit = Extract<PageStopHitVerdict, { action: 'resume' }> & {
+  /** The cookies of the request that a hit in the proxy serves; it can still be shown, at a breakpoint of the learner's own. */
+  cookies?: string
+}
 /** Whether a stop can still be the learner's next pause: neither shown nor given up. */
 const isWaiting = ({ prepared, givenUp }: PageStop): boolean =>
   prepared === undefined && givenUp === undefined
-/** A hit that is the learner's pause, with what Next's page renderer said of it in the Pages Router. */
+/** A hit that is the learner's pause, with what Next's page renderer said of it in the Pages Router, and with the cookies of the request that the project's proxy serves. */
 type PausedHit = Extract<PageStopHitVerdict, { action: 'pause' }> & {
   classified?: PageStopPause['classified']
+  cookies?: string
+}
+
+/** What a chat reads of a hit that was let go on for a reason of its own, in the order it is told. */
+const LET_GO_SENTENCES: readonly [ResumedHit['reason'], string][] = [
+  [
+    'no-visit',
+    'Its line ran for a request that is no visit of the page, such as a prefetch or an image.',
+  ],
+  [
+    'unnamed-request',
+    "Its line ran for a request whose address Next no longer tells there (before Next 15): declare the stop above the first await of the project's own code.",
+  ],
+  [
+    'unread-request',
+    'Its line ran where Next no longer tells which request it serves. Such a request can carry the sign-in of the learner, so Codebook did not pause there: declare the stop above the first await.',
+  ],
+  [
+    'outside-guard',
+    "Its line ran in a page's own code and not in the project's proxy or middleware: a stop there declares no runsIn.",
+  ],
+  [
+    'in-guard',
+    'Its line ran in the project\'s proxy or middleware: declare runsIn "proxy" to pause there.',
+  ],
+  [
+    'outside-data-function',
+    'The server ran the line outside getServerSideProps and getStaticProps: declare participant "browser" for a line the page runs too.',
+  ],
+]
+/** What it reads where only the server drew the component, by the participant the stop declares. */
+const SERVER_COPY_SENTENCES: Record<Participant, string> = {
+  server:
+    'The line stands in a client component, which Next only draws on the server: declare participant "browser" for it.',
+  browser: "Only Next's drawing on the server ran the line, not the page.",
+}
+
+/** Lists what a chat reads of the hits of a stop that were let go on, besides those for another page. Called by {@link PageStops.notReachedText}. @example letGoSentencesOf({ …entry, resumed: new Map([['no-visit', 1]]) }) // => ['Its line ran for a request that is no visit of the page, …'] */
+function letGoSentencesOf({ stop, isGuard, resumed }: PageStop): string[] {
+  // A guard that never ran was not asked, as far as anybody saw.
+  if (isGuard && resumed.size === 0)
+    return [
+      'Next runs a proxy or middleware only for the addresses that its matcher names.',
+    ]
+  const sentences = LET_GO_SENTENCES.filter(([reason]) =>
+    resumed.has(reason),
+  ).map(([, sentence]) => sentence)
+  return resumed.has('server-copy')
+    ? [...sentences, SERVER_COPY_SENTENCES[stop.participant]]
+    : sentences
+}
+
+/** Words how often a line ran for another page. Called by {@link PageStops.notReachedText}. @example otherPagesTextOf(2, false) // => 'Its line ran 2 times for another page, where Codebook let it go on.' */
+function otherPagesTextOf(count: number, mayComeFromCache: boolean): string {
+  const times = count === 1 ? 'time' : 'times'
+  const cache = mayComeFromCache
+    ? "; the page itself may have come from the router's cache, whose first drawing cannot be told from the page before"
+    : ''
+  return `Its line ran ${count} ${times} for another page, where Codebook let it go on${cache}.`
 }
 
 /** Why a hit is let go on before anybody asks whose page it belongs to. */
@@ -269,17 +335,24 @@ export class PageStops {
    * Names the page of a pause that is no waiting stop's: the one the browser showed, or the entry page it was on its way to.
    * Called for the snapshot of every other stop of the run.
    * @param event - The pause as the runtime reported it.
+   * @param server - Set for a pause of the server, with the path of the request that the paused code is known to serve. While an answer of the server is owed, its code runs for the page that was asked for and not for the one that stands.
    * @returns The page, with its route when the application's files name one.
    * @example pageStops.standingPage(event) // => { path: '/sign-in', route: '/sign-in', basis: 'address' }
    */
-  standingPage(event: Protocol.Debugger.PausedEvent): ObservedPage {
+  standingPage(
+    event: Protocol.Debugger.PausedEvent,
+    server?: { servedPath?: string },
+  ): ObservedPage {
+    const owed = server && this.owedPageOf(server)
+    if (owed !== undefined)
+      return this.observedPage(owed, this.basisOfOwed(server))
     const moment =
       this.moments.get(event) ?? this.way.moment(this.host.operationsDispatched)
+    if (!moment) return this.observedPage(this.entryAddress(), 'navigation')
     // While the next page is drawn, code that both pages use can belong to either.
-    const shown = moment?.ahead === undefined ? 'address' : 'unconfirmed'
     return this.observedPage(
-      moment?.address ?? this.entryAddress(),
-      moment ? shown : 'navigation',
+      moment.address,
+      moment.ahead === undefined ? 'address' : 'unconfirmed',
     )
   }
 
@@ -357,11 +430,17 @@ export class PageStops {
       if (hit.action === 'resume') {
         const { reason } = hit
         entry.resumed.set(reason, (entry.resumed.get(reason) ?? 0) + 1)
-        return this.resume(session, event, name, {
-          event: 'breakpoint.page-stop-resumed',
-          reason,
-          declaredIndex: entry.index,
-        })
+        return this.resume(
+          session,
+          event,
+          name,
+          {
+            event: 'breakpoint.page-stop-resumed',
+            reason,
+            declaredIndex: entry.index,
+          },
+          hit.cookies,
+        )
       }
       await this.publish(session, event, name, { entry, held, heldMs, hit })
       return true
@@ -430,22 +509,11 @@ export class PageStops {
     const sentences = [
       `Declared stop ${stop.source.path}:${stop.source.line} of the page ${page} was not reached in the ${Math.max(ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND, this.way.waitedSeconds(operationIndex))} s after operation ${operationIndex}.`,
     ]
-    const others = resumed.get('other-page') ?? 0
     const isShown = address !== undefined && this.isPage(page, address)
+    const others = resumed.get('other-page') ?? 0
     if (others > 0)
-      sentences.push(
-        `Its line ran ${others} ${others === 1 ? 'time' : 'times'} for another page, where Codebook let it go on${isShown ? "; the page itself may have come from the router's cache, whose first drawing cannot be told from the page before" : ''}.`,
-      )
-    if (resumed.has('server-copy'))
-      sentences.push(
-        stop.participant === 'server'
-          ? 'The line stands in a client component, which Next only draws on the server: declare participant "browser" for it.'
-          : "Only Next's drawing on the server ran the line, not the page.",
-      )
-    if (resumed.has('outside-data-function'))
-      sentences.push(
-        'The server ran the line outside getServerSideProps and getStaticProps: declare participant "browser" for a line the page runs too.',
-      )
+      sentences.push(otherPagesTextOf(others, isShown && !entry.isGuard))
+    sentences.push(...letGoSentencesOf(entry))
     if (address !== undefined && !isShown)
       sentences.push(`The browser shows ${this.pathOf(address)}.`)
     return sentences.join(' ')
@@ -488,18 +556,16 @@ export class PageStops {
       index === 0
         ? 'configuration.page'
         : `configuration.additionalStops[${index - 1}].page`
-    const { route, router } = this.pageOf(declared, field)
-    const place = `${stop.source.path}:${stop.source.line}`
-    if (this.host.isInRequestHandler(index))
-      throw pageStopRefusal(place, index, field)
-    // Without the application's routes nothing tells which page a render on the server belongs to.
-    if (!this.pages && stop.participant === 'server')
-      throw tooManyPagesRefusal(place, index, field)
     // The path from the application's folder, which leaves it for a file of another package of the repository.
     const modulePath = posix.relative(
       this.host.nextPackageOrRoot.packageRootRelative,
       stop.source.path,
     )
+    const isGuard = this.isInGuard(stop, modulePath)
+    const { route, router } = isGuard
+      ? this.guardedPageOf(declared)
+      : this.pageOf(declared, field)
+    this.refuseUnfitStop(stop, index, field, isGuard)
     const sourcePath = join(root, modulePath)
     const sourceText = await this.host.readStopSourceText(sourcePath)
     return {
@@ -507,6 +573,7 @@ export class PageStops {
       stop,
       index,
       page: declared,
+      isGuard,
       route,
       router,
       operationIndex: afterOperationOf(stop)!,
@@ -521,18 +588,40 @@ export class PageStops {
     }
   }
 
+  /** Whether a stop belongs to the project's proxy or middleware: in its own file, or where the declaration says so. Called by {@link waitingStopOf}. */
+  private isInGuard(stop: ConfiguredStop, modulePath: string): boolean {
+    if (stop.participant !== 'server') return false
+    return (
+      ('runsIn' in stop && stop.runsIn === 'proxy') ||
+      guardNameOf(modulePath, this.host.nextPackageOrRoot) !== undefined
+    )
+  }
+
+  /** Refuses a stop that cannot belong to the page it names, before anything starts. Called by {@link waitingStopOf}. */
+  private refuseUnfitStop(
+    { source: { path, line }, participant }: ConfiguredStop,
+    index: StopIndex,
+    field: string,
+    isGuard: boolean,
+  ): void {
+    const place = `${path}:${line}`
+    if (this.host.isInRequestHandler(index))
+      throw pageStopRefusal(place, index, field)
+    // Without the application's routes nothing tells which page a render on the server belongs to.
+    if (!this.pages && participant === 'server' && !isGuard)
+      throw tooManyPagesRefusal(place, index, field)
+  }
+
+  /** Gives the page that a stop in the proxy names. The proxy also answers for an address that no page file stands behind, and no router's own renderer judges it. */
+  private guardedPageOf(declared: string): NextPage {
+    return { route: this.fileOf(declared)?.route ?? declared, router: 'app' }
+  }
+
   /** Finds the page a declaration names, or refuses it with the pages the application has. Called for each `page` before anything starts. */
   private pageOf(declared: string, field: string): NextPage {
     // An application with more pages than Codebook reads is judged while it runs.
     if (!this.pages) return { route: declared, router: 'app' }
-    const found = isPagePattern(declared)
-      ? this.pages.find(
-          ({ route }) => route === declared.replace(/(.)\/$/, '$1'),
-        )
-      : mostSpecificNextRouteOf(
-          this.pages.map((page) => [page.route, page] as const),
-          declared,
-        )
+    const found = this.fileOf(declared)
     if (!found)
       throw nextPageNotFoundRefusal(
         declared,
@@ -542,13 +631,61 @@ export class PageStops {
     return found
   }
 
+  /** Finds the page of the application's files that answers a declared path or pattern. */
+  private fileOf(declared: string): NextPage | undefined {
+    return isPagePattern(declared)
+      ? this.pages?.find(
+          ({ route }) => route === declared.replace(/(.)\/$/, '$1'),
+        )
+      : mostSpecificNextRouteOf(
+          this.pages?.map((page) => [page.route, page] as const) ?? [],
+          declared,
+        )
+  }
+
   /** Whether an address shows a declared page. */
   private isPage(declared: string, address: string): boolean {
     return isPageOf(declared, address, this.routesOf())
   }
 
-  /** An address as the run may say and save it: its path, unless one of the run's masks changes it. */
-  private pathOf(address: string): string {
+  /**
+   * Gives a redirect as the run may say and save it: each address by its path.
+   * Called by {@link ConfiguredBrowserRun} for each one the browser reports.
+   * @example pageStops.redirectOf({ status: 307, from: 'http://localhost:3000/orders?tab=open', to: 'http://localhost:3000/sign-in' }) // => { status: 307, from: '/orders', to: '/sign-in' }
+   */
+  redirectOf({ status, from, to }: PageRedirect): PageRedirect {
+    return {
+      status,
+      ...(from !== undefined && { from: this.pathOf(from) }),
+      ...(to !== undefined && { to: this.pathOf(to) }),
+    }
+  }
+
+  /** Says how sure it is that a paused server draws the page it owes: a page that the browser fetches ahead runs the same code, and nothing tells the two apart where the request is not known. Called by {@link standingPage}. */
+  private basisOfOwed(
+    server: { servedPath?: string } | undefined,
+  ): ObservedPage['basis'] {
+    const isFetchingAhead = this.way
+      .besideSince(this.host.operationsDispatched)
+      .some(({ isPrefetch }) => isPrefetch)
+    return isFetchingAhead && server?.servedPath === undefined
+      ? 'unconfirmed'
+      : 'navigation'
+  }
+
+  /** Gives the page that a paused server can draw: the one that is asked for, unless the request it is known to serve is another one. Called by {@link standingPage}. @example this.owedPageOf({ servedPath: '/api/items' }) // => undefined while /orders is asked for */
+  private owedPageOf({
+    servedPath,
+  }: {
+    servedPath?: string
+  }): string | undefined {
+    const owed = this.way.owedPage()
+    if (owed === undefined || servedPath === undefined) return owed
+    return servedPath === this.pathOf(owed) ? owed : undefined
+  }
+
+  /** An address as the run may say and save it: its path, unless one of the run's masks changes it. @example pageStops.pathOf('http://localhost:3000/orders?tab=new') // => '/orders' */
+  pathOf(address: string): string {
     return keptRequestPathOf(new URL(address), this.host.pathMasking())
   }
 
@@ -645,14 +782,62 @@ export class PageStops {
             (this.fileWindows.get(entry.index) ?? 0) >= entry.operationIndex,
           )
         : resumed('other-page')
+    // One file can serve the proxy and the pages; each stop is declared for one of the two.
+    if (entry.isGuard && layer === GUARD_LAYER)
+      return this.judgeGuard(entry, held, isPage)
+    if (entry.isGuard) return resumed('outside-guard')
+    if (layer === GUARD_LAYER) return resumed('in-guard')
+    return this.judgeServer(entry, layer, event, held, moment)
+  }
+
+  /** Decides what a hit of a page's own code in the server is. Called by {@link judge}. */
+  private async judgeServer(
+    entry: PageStop,
+    layer: string,
+    event: DebugProtocol.Event,
+    held: HeldPause,
+    moment: PageMoment | undefined,
+  ): Promise<PausedHit | ResumedHit> {
+    const isPage = (address: string): boolean =>
+      this.isPage(entry.page, address)
     // The server draws a client component before the page runs it: the page's own stop comes later.
     if (entry.stop.participant === 'browser' || layer === 'ssr')
-      return resumed('server-copy')
+      return { action: 'resume', reason: 'server-copy' }
     if (RENDER_LAYERS.has(layer))
       return this.judgeRender(entry, event, layer, moment, isPage)
     return DATA_LAYERS.has(layer) && entry.router === 'pages'
       ? this.judgeData(entry, held, moment, isPage)
-      : resumed('other-page')
+      : { action: 'resume', reason: 'other-page' }
+  }
+
+  /** Judges a pause in the project's proxy by the request it serves, which only the server can name, and by what the page asked for. */
+  private async judgeGuard(
+    entry: PageStop,
+    held: HeldPause,
+    isPage: (address: string) => boolean,
+  ): Promise<PausedHit | ResumedHit> {
+    const { cdp, scriptUrls } = this.host.participants.server
+    const served = cdp
+      ? await readGuardedRequest(cdp, held.event, (scriptId) =>
+          scriptUrls.get(scriptId),
+        )
+      : {}
+    const isOwed = (): boolean =>
+      served.cookies !== undefined &&
+      (served.address === undefined || isPage(served.address)) &&
+      !this.way
+        .requestsSince(entry.operationIndex)
+        .some((request) => isPage(request.address))
+    await this.whileOwed(isOwed)
+    const verdict = guardHitVerdictOf(
+      {
+        served,
+        requests: this.way.requestsSince(entry.operationIndex),
+        beside: this.way.besideSince(entry.operationIndex),
+      },
+      isPage,
+    )
+    return { ...verdict, cookies: served.cookies }
   }
 
   /** Judges a pause in an App Router page's server code. The page's request and the server's pause arrive on two channels, so the request is waited for a moment. */
@@ -729,27 +914,36 @@ export class PageStops {
         this.way.requestsSince(entry.operationIndex).length === 0
       )
     }
-    if (isUncertain())
-      await waitUntil(
-        () => !isUncertain(),
-        "the browser's request behind a page's server pause",
-        ROUTE_HANDLER_REQUEST_WAIT_MS,
-        this.host.abort.signal,
-        ROUTE_HANDLER_REQUEST_POLL_MS,
-      ).catch((error: unknown) => {
-        if (!(error instanceof WaitTimeoutError)) throw error
-      })
+    await this.whileOwed(isUncertain)
     return verdict()
   }
 
-  /** Lets a hit go on; one that also stands at a breakpoint of the learner stays paused for them. */
+  /** Waits as long as the browser's own event may take to arrive: it and the server's pause come on two channels. */
+  private async whileOwed(isOwed: () => boolean): Promise<void> {
+    if (!isOwed()) return
+    await waitUntil(
+      () => !isOwed(),
+      "the browser's request behind a page's server pause",
+      ROUTE_HANDLER_REQUEST_WAIT_MS,
+      this.host.abort.signal,
+      ROUTE_HANDLER_REQUEST_POLL_MS,
+    ).catch((error: unknown) => {
+      if (!(error instanceof WaitTimeoutError)) throw error
+    })
+  }
+
+  /** Lets a hit go on; one that also stands at a breakpoint of the learner stays paused for them, with the cookies of its request hidden. */
   private async resume(
     session: vscode.DebugSession,
     event: DebugProtocol.Event,
     name: Participant,
     verdict: Parameters<PageStopsHost['resumeHit']>[3],
+    cookies?: string,
   ): Promise<boolean> {
-    if (this.host.namesForeignBreakpoint(session, event)) return false
+    if (this.host.namesForeignBreakpoint(session, event)) {
+      if (cookies !== undefined) await this.host.hideCookies(cookies)
+      return false
+    }
     await this.host.resumeHit(session, event, name, verdict)
     return true
   }
@@ -763,11 +957,14 @@ export class PageStops {
       entry,
       held,
       heldMs,
-      hit: { address, basis, classified },
+      hit: { address, basis, classified, cookies },
     }: { entry: PageStop; held: HeldPause; heldMs: number; hit: PausedHit },
   ): Promise<void> {
-    // Without the application's files the route is what the chat declared, which names a value of the learner's when it is a path.
-    const isRouteKnown = this.pages !== undefined || isPagePattern(entry.route)
+    // Without a file of the application the route is what the chat declared, which names a value of the learner's when it is a path.
+    const isRouteKnown =
+      isPagePattern(entry.route) || this.fileOf(entry.page) !== undefined
+    // The code of a proxy reads the session's cookie and hands it on under any name.
+    if (cookies !== undefined) await this.host.hideCookies(cookies)
     const page = this.observedPage(
       address,
       basis,
@@ -775,6 +972,7 @@ export class PageStops {
     )
     await this.host.settleSealedPage(session, event, name, held, entry, {
       page,
+      isGuard: entry.isGuard,
       router: entry.router,
       classified:
         classified ??

@@ -232,7 +232,7 @@ test('the page of a pause and of a press is in the run resource, in the inspecti
   assert.equal(press.page, '/orders')
   assert.ok('text' in inspection)
   assert.deepEqual(JSON.parse(JSON.parse(inspection.text).content).page, page)
-  assert.equal(reopened.version, 34)
+  assert.equal(reopened.version, 35)
   assert.deepEqual(pagesOf(reopened), [page, '/orders'])
 })
 

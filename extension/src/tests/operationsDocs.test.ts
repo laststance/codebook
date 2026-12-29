@@ -8,6 +8,7 @@ import { ERROR_RECOVERY } from '../errors'
 import {
   OPERATIONS_ERROR_CODES,
   OPERATIONS_QUICK_START_CONFIGURATION,
+  GUARDED_VISIT_CONFIGURATION,
   SEVERAL_PAGES_CONFIGURATION,
 } from '../operationsHelp'
 import {
@@ -106,7 +107,7 @@ test('the version 3 quick start gives the decision table, the call order, the ac
   const quickStart = help.operationsQuickStart
   const order = quickStart.callOrder.join('\n')
   // Assert
-  assert.equal(quickStart.decision.length, 5)
+  assert.equal(quickStart.decision.length, 6)
   assert.ok(quickStart.decision[0]?.use.includes('version 1'))
   assert.ok(quickStart.decision[1]?.use.includes('version 3'))
   for (const tool of [
@@ -123,15 +124,19 @@ test('the version 3 quick start gives the decision table, the call order, the ac
   assert.ok(quickStart.firstSuccess.includes('operations[0].state done'))
 })
 
-// protects=a chat that copies the example of a path over several pages is not refused for its shape; fails_when=the schema changes a field, or a page of the example breaks a rule of its own
-test('the configuration of a path over several pages parses with the public schema', () => {
-  // Arrange
-  const configuration = JSON.parse(JSON.stringify(SEVERAL_PAGES_CONFIGURATION))
-  // Act
-  const parsed = operationsRepositoryConfigSchema.safeParse(configuration)
-  // Assert
-  assert.equal(parsed.success, true)
-})
+for (const { says, example } of [
+  { says: 'a path over several pages', example: SEVERAL_PAGES_CONFIGURATION },
+  { says: 'a visit of a guarded page', example: GUARDED_VISIT_CONFIGURATION },
+])
+  // protects=a chat that copies the example is not refused for its shape; fails_when=the schema changes a field, or a page of the example breaks a rule of its own
+  test(`the configuration of ${says} parses with the public schema`, () => {
+    // Arrange
+    const configuration = JSON.parse(JSON.stringify(example))
+    // Act
+    const parsed = operationsRepositoryConfigSchema.safeParse(configuration)
+    // Assert
+    assert.equal(parsed.success, true)
+  })
 
 // protects=the help names every operation rule an agent otherwise learns by failing: the 16 limit, afterOperation, native select only, the 500 ms and 10 s settle wait with the warm-in-before workaround, and navigation; fails_when=a rule leaves its section; no_claim=the wording
 test('the Declare operations section names the limit, afterOperation, native selects, the settle bound and the navigation rule', async (context) => {
@@ -516,4 +521,52 @@ test('the skill and README state the press API gate, reading the handler, after 
     'API 1.38 is additive:',
   ])
     assert.ok(readme.includes(phrase), phrase)
+})
+
+// protects=a chat that asks for the quick start chooses its kind of run from the table; fails_when=the answer outgrows its 8 KB and folds the table away, as a row for opening an address did
+test('the decision table stands in the answer that a chat reads', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+
+  // Act
+  const resource = await readResource(
+    harness.service,
+    'codebook://help/repository-browser/operationsQuickStart',
+  )
+
+  // Assert
+  assert.ok('text' in resource)
+  assert.ok(Buffer.byteLength(resource.text) <= 8_192)
+  assert.match(
+    resource.text,
+    /a page without having signed in, or loaded again/,
+  )
+})
+
+// protects=the question who is let in is asked of a visitor without a sign-in; fails_when=the example starts with the learner's saved sign-in, which the proxy lets pass
+test('the example of a guarded page runs without the saved sign-in', () => {
+  // Act / Assert
+  assert.equal(GUARDED_VISIT_CONFIGURATION.session, 'fresh')
+})
+
+// protects=a chat that follows the skill's word on what guards a page reads it with one call; fails_when=the address the skill names answers NOT_FOUND, as it did in the native trial of Cycle 0204 part 2
+test('the section on what guards a page is read at the address that the skill names', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const skill = await readBundledSkillFile(
+    'references/browser-and-server-runs.md',
+  )
+
+  // Act
+  const address = /`(operationsSeveralPages\/\w+)`/.exec(skill)?.[1]
+  const resource = await readResource(
+    harness.service,
+    `codebook://help/repository-browser/${address}`,
+  )
+
+  // Assert
+  assert.ok('text' in resource)
+  assert.match(resource.text, /A stop in the proxy takes participant/)
 })

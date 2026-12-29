@@ -25,6 +25,7 @@ export function listSavedSessionOperations(
     if (operation.kind === 'click') return base
     // A press shows its canonical key; the declared selector is never read or shown.
     if (operation.kind === 'press') return { ...base, value: operation.key }
+    if (operation.kind === 'open') return { ...base, value: operation.path }
     const fact = facts?.find((entry) => entry.index === index)
     if (operation.kind === 'text') {
       return { ...base, value: describeTextValue(operation, fact) }

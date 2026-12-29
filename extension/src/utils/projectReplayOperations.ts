@@ -1,7 +1,9 @@
+import type { ConfiguredOperationRecord } from '../configuredStudySchemas'
 import type { OperationKind } from '../constants'
 import type { RecordingContext } from '../recordingSchemas'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 
+import { redirectWordsOf } from './redirectWordsOf'
 import { typedCharactersOf } from './typedKeys'
 
 /** How a replay draws one operation: filled number (done), number with a cross (failed), outlined question mark (not finished or not run, or sent without what its `after` declares). */
@@ -17,8 +19,12 @@ type ReplayOperationMark = {
   title: string
   /** The canonical key of a `press` operation (for example `Control+k`), read from the sealed configuration; absent for every other kind. */
   key?: string
+  /** The address an `open` operation asked for, read from the sealed configuration; absent for every other kind. */
+  path?: string
   /** How a text was typed key by key, with what the page received when that was not all of it; absent for every other operation. */
   typing?: string
+  /** Where the application's answers sent the visit that the operation led to; absent when it was answered where it went. */
+  redirected?: string
   /** The moment on the recording clock the operation's input was sent, kept inside the recording's range; absent for an operation that was never sent. */
   atMs: number | undefined
   state: ReplayOperationState
@@ -50,7 +56,9 @@ export function projectReplayOperations(
     total: records.length,
     kind: record.kind,
     title: record.title,
+    ...redirectedOf(record),
     ...pressKeyOf(record, declared),
+    ...openedPathOf(record, declared),
     ...typingOf(record, declared),
     atMs:
       record.atMs === undefined
@@ -92,6 +100,27 @@ function pressKeyOf(
   if (record.kind !== 'press') return {}
   const operation = declared?.[record.index - 1]
   return operation?.kind === 'press' ? { key: operation.key } : {}
+}
+
+/** Words the redirects of a record's visit. Called by {@link projectReplayOperations}. @example redirectedOf({ redirects: [{ status: 307, from: '/orders', to: '/sign-in' }] }) // => { redirected: '/orders answered with status 307 and sent the browser to /sign-in' } */
+function redirectedOf({
+  redirects,
+}: Pick<ConfiguredOperationRecord, 'redirects'>): { redirected?: string } {
+  const redirected = redirectWordsOf(redirects)
+  return redirected === undefined ? {} : { redirected }
+}
+
+/**
+ * Gives the address an `open` operation asked for.
+ * Called by {@link projectReplayOperations}.
+ * @example openedPathOf({ index: 1 }, [{ kind: 'open', path: '/orders', … }]) // => { path: '/orders' }
+ */
+function openedPathOf(
+  record: { index: number },
+  declared: readonly RepositoryOperation[] | undefined,
+): { path?: string } {
+  const operation = declared?.[record.index - 1]
+  return operation?.kind === 'open' ? { path: operation.path } : {}
 }
 
 /**

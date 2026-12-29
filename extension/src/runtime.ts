@@ -569,13 +569,14 @@ export type ConfiguredRuntimeSnapshot = Omit<
   ConfiguredObservation,
   'snapshotUri' | 'interpretations'
 > & {
-  /** What ran at this pause: the page, a server action, a server render (the paused script's layer decides between those two) or an App Router route handler, which is observed after an operation. */
+  /** What ran at this pause (`proxy`: the project's proxy or middleware, before the page of its request, API 1.77): the page, a server action, a server render (the paused script's layer decides between those two) or an App Router route handler, which is observed after an operation. */
   execution?:
     | 'browser'
     | 'server-action'
     | 'server-render'
     | 'route-handler'
     | 'api-route'
+    | 'proxy'
   /** Route-handler pauses only: the HTTP method of the matched browser request, the route pattern from the file path (`/api/boards/[id]`) and the request's pathname (`/api/boards/42`). */
   routeHandler?: { method: string; route: string; path: string }
   /** Set only when `execution` is `api-route`: the Pages API route handler's request method, its route pattern from the file path and the request's masked pathname. */
@@ -617,6 +618,8 @@ export type OperationRecord = {
   typedCharacters?: number
   /** Only in a run that names pages (API 1.76): the path the browser showed when the input was sent. */
   page?: string
+  /** Only in a run that names pages (API 1.77): each answer that sent the visit of this operation on to another address, as the browser reported it. An end that lies on another site is left out. */
+  redirects?: { status: number; from?: string; to?: string }[]
 }
 /** The operation a version 3 run refused before anything reached the page and can still take (API 1.68): the run stays `ready` for it, so a wrong selector costs no new run. */
 export type OperationRefused = {

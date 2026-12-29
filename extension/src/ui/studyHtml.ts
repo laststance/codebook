@@ -342,7 +342,7 @@ export function studyHtml(
 <p id="explanation-status" class="visually-hidden" role="status" aria-live="polite"></p><p id="errors" class="error" role="status" aria-live="polite"></p><button data-action="retry" hidden>Retry storage / refresh</button>
 <div id="replay-notices"></div>
 <div ${markupOnlyIn(kind, 'moments', 'hidden')}>
-<section id="learning-material" hidden>${clampedText('learning-question', 'muted clamp')}<div id="learning-bets"></div>${heldExplanationHtml}<div id="learning-explanation">${clampedText('learning-summary', 'clamp')}<div id="learning-figures"></div><div id="learning-sequence"></div><div id="learning-step-place" class="step-place"><div><div id="learning-step" hidden><h3 id="learning-step-heading" class="step-heading"></h3><small id="learning-step-evidence" class="step-evidence"></small><p id="learning-step-explanation" class="step-text"></p><div class="step-links"><button id="learning-step-link" type="button" class="link" hidden></button><span id="learning-step-page" class="muted" hidden></span><button id="learning-step-operation" type="button" class="link" hidden></button></div><label><input id="learning-step-understood" type="checkbox" aria-describedby="learning-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="learning-step-state" class="muted" role="status" aria-live="polite"></p><p id="learning-step-progress" class="muted"></p></div><p id="learning-step-none" class="muted" tabindex="-1" data-focus-fallback>${STUDY_UI_OPTIONS.learningSteps.none}</p></div></div>${allSteps('learning')}</div></section><p id="learning-unavailable" class="muted" hidden>No processing summary or sequence was saved with this recording.</p>
+<section id="learning-material" hidden>${clampedText('learning-question', 'muted clamp')}<div id="learning-bets"></div>${heldExplanationHtml}<div id="learning-explanation">${clampedText('learning-summary', 'clamp')}<div id="learning-figures"></div><div id="learning-sequence"></div><div id="learning-step-place" class="step-place"><div><div id="learning-step" hidden><h3 id="learning-step-heading" class="step-heading"></h3><small id="learning-step-evidence" class="step-evidence"></small><p id="learning-step-explanation" class="step-text"></p><div class="step-links"><button id="learning-step-link" type="button" class="link" hidden></button><span id="learning-step-page" class="muted" hidden></span><button id="learning-step-operation" type="button" class="link" hidden></button></div><p id="learning-step-request" class="step-text muted" hidden></p><label><input id="learning-step-understood" type="checkbox" aria-describedby="learning-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="learning-step-state" class="muted" role="status" aria-live="polite"></p><p id="learning-step-progress" class="muted"></p></div><p id="learning-step-none" class="muted" tabindex="-1" data-focus-fallback>${STUDY_UI_OPTIONS.learningSteps.none}</p></div></div>${allSteps('learning')}</div></section><p id="learning-unavailable" class="muted" hidden>No processing summary or sequence was saved with this recording.</p>
 <div id="content-tabs" role="tablist" aria-label="Study content"><button id="overview-tab" role="tab" data-tab="overview" aria-controls="overview" aria-selected="true">Overview</button><button id="live-tab" role="tab" data-tab="live" aria-controls="live-content" aria-selected="false" tabindex="-1">Live</button><button id="recording-tab" role="tab" data-tab="recording" aria-controls="live-content" aria-selected="false" tabindex="-1">Recording</button></div>
 <div id="moment-room"><div><div id="loading" class="status" hidden>Loading the selected observation…</div><div id="selected"><div class="status" id="observation"></div><div id="overview" role="tabpanel" aria-labelledby="overview-tab"><h2>Source-derived overview</h2><p id="overview-text"></p><button class="link" data-action="source">Read the linked source</button></div><div id="live-content" role="tabpanel" aria-labelledby="live-tab"><section id="interpretation-section"><h2>Agent interpretation</h2><div id="interpretations" role="region" aria-label="Agent interpretation" tabindex="0"></div></section></div>
 <details id="later-annotations" hidden><summary>Later annotations — not available at this recorded time</summary><p class="muted">These explanations were added later. They do not change what was observed in the recording.</p><div id="later-interpretations"></div></details>
@@ -974,7 +974,7 @@ function studyClient(
       element(id).hidden = showEvents
   }
   /**
-   * Names an operation's kind for its mark's tooltip and accessible name: a press names its key beside the kind ("press Control+k"), a text typed key by key its pace ("text, one key every 120 ms"); every other kind is its word alone.
+   * Names an operation's kind for its mark's tooltip and accessible name: a press names its key beside the kind ("press Control+k"), a text typed key by key its pace ("text, one key every 120 ms"), an opened address its path ("open /orders"); every other kind is its word alone.
    * Called by {@link createOperationMark}.
    * @param mark - The operation.
    * @returns The kind phrase.
@@ -983,11 +983,12 @@ function studyClient(
   const operationKindPhrase = (
     mark: Pick<
       NonNullable<StudyViewMessage['recording']>['operations'][number],
-      'kind' | 'key' | 'typing'
+      'kind' | 'key' | 'typing' | 'path'
     >,
   ): string => {
     if (mark.typing !== undefined) return `${mark.kind}, ${mark.typing}`
-    return mark.key === undefined ? mark.kind : `${mark.kind} ${mark.key}`
+    const detail = mark.key ?? mark.path
+    return detail === undefined ? mark.kind : `${mark.kind} ${detail}`
   }
   /** An operation of a browser replay, as its mark shows it. */
   type OperationMark = NonNullable<
@@ -1014,16 +1015,17 @@ function studyClient(
     name: string
   } => {
     const [mark] = marks,
-      titles = marks.map(
-        (each) =>
-          `${each.index} · ${operationKindPhrase(each)} · ${each.title}`,
+      titles = marks.map((each) =>
+        [each.index, operationKindPhrase(each), each.title, each.redirected]
+          .filter(Boolean)
+          .join(' · '),
       )
     if (marks.length === 1)
       return {
         state: mark!.state,
         text: `${mark!.index}${operationSigns[mark!.state]}`,
         title: titles[0]!,
-        name: `Operation ${mark!.index} of ${mark!.total}, ${operationKindPhrase(mark!)}, ${mark!.title}, ${momentPhraseOf(mark!)}, ${options.operations.stateWords[mark!.state]}`,
+        name: `Operation ${mark!.index} of ${mark!.total}, ${operationKindPhrase(mark!)}, ${mark!.title}, ${momentPhraseOf(mark!)}, ${options.operations.stateWords[mark!.state]}${mark!.redirected ? `, ${mark!.redirected}` : ''}`,
       }
     const state =
       ['failed' as const, 'pending' as const, 'unseen' as const].find((each) =>
@@ -1482,13 +1484,16 @@ function studyClient(
         : []),
     ]
   }
-  /** Words the announcement of a selected pause and of the page it belongs to; without a name it is empty, which clears the region. Called by {@link announceSelectedPause}. @example pauseAnnouncementOf(name, 'Orders') // => 'Selected stop: … · on Orders' */
+  /** Words where a moment stands in the application: on a page, or at the request for it. Called by {@link pauseAnnouncementOf} and {@link pagePlaceOfStep}. @example pagePlaceWords({ name: '/orders' }) // => 'on /orders' */
+  const pagePlaceWords = (page: PageWords): string =>
+    `${page.isAskedFor ? 'asked for' : 'on'} ${page.name}`
+  /** Words the announcement of a selected pause and of the page it belongs to; without a name it is empty, which clears the region. Called by {@link announceSelectedPause}. @example pauseAnnouncementOf(name, { name: '/orders' }) // => 'Selected stop: … · on /orders' */
   const pauseAnnouncementOf = (
     name: PauseNameParts | undefined,
-    pageName: string | undefined,
+    page: PageWords | undefined,
   ): string => {
     if (!name) return ''
-    return `Selected stop: ${name.text}${pageName === undefined ? '' : ` · on ${pageName}`}`
+    return `Selected stop: ${name.text}${page === undefined ? '' : ` · ${pagePlaceWords(page)}`}`
   }
   // The pause last announced, so a state change is announced once and a repeated message says nothing.
   let announcedPauseKey: string | undefined
@@ -1509,7 +1514,7 @@ function studyClient(
     announcedPauseKey = key
     text(
       'pause-announcement',
-      pauseAnnouncementOf(name, selectedMoment(message)?.page?.name),
+      pauseAnnouncementOf(name, selectedMoment(message)?.page),
     )
   }
   /** Clears the stop announcement as the learner leaves the replay, so a screen reader reads no stale stop and reopening the same replay announces it again; called by {@link renderTransport}. @example forgetAnnouncedPause() */
@@ -5765,10 +5770,10 @@ function studyClient(
    * @param step - The selected step, if any.
    * @param learning - The browser replay's learning summary, if any.
    * @param moment - The step's recorded moment, if any.
-   * @returns The page's name; `undefined` for a step whose page is not known, such as every step of a run over one page.
-   * @example pageNameOfStep(step, learning, moment) // => '/orders/new'
+   * @returns The words of its place, `on /orders/new`; `undefined` for a step whose page is not known, such as every step of a run over one page.
+   * @example pagePlaceOfStep(step, learning, moment) // => 'on /orders/new'
    */
-  const pageNameOfStep = (
+  const pagePlaceOfStep = (
     step: ReplayLearningStep | undefined,
     learning: ReplayLearningSummary | undefined,
     moment: ReturnType<typeof selectedMoment>,
@@ -5776,10 +5781,23 @@ function studyClient(
     const result = learning?.resultSteps?.find(
       ({ stepId }) => stepId === step?.id,
     )
-    return result ? result.page : moment?.page?.name
+    const page = result
+      ? result.page !== undefined && { name: result.page }
+      : moment?.page
+    return page ? pagePlaceWords(page) : undefined
   }
+  /** Shows a line of the selected step, or hides it without words. Called by {@link linkShownStep}. @example showLineOfStep('learning-step-page', 'on /orders') */
+  const showLineOfStep = (id: string, words: string | undefined): void => {
+    element(id).hidden = words === undefined
+    text(id, words ?? '')
+  }
+  /** Gives what became of the visit at a pause that only served the request for it: where the application sent the visitor is what such a step is about, and no other line of the summary says it. Called by {@link linkShownStep}. */
+  const requestOfStep = (
+    moment: ReturnType<typeof selectedMoment>,
+  ): string | undefined =>
+    moment?.page?.isAskedFor ? moment.page.note : undefined
   /**
-   * Points the links of the selected step at the source of its moment and at the operation it names, and says beside the source which page of the application the moment belongs to; called by {@link renderLearningStep}.
+   * Points the links of the selected step at the source of its moment and at the operation it names, and says beside the source which page of the application the moment belongs to and, for a pause that only served the request for it, what became of the visit; called by {@link renderLearningStep}.
    * @param step - The selected step, if any.
    * @param learning - The browser replay's learning summary, if any.
    * @param message - The current Study message, whose recording the operation's link can move only while it is ready.
@@ -5792,9 +5810,11 @@ function studyClient(
   ): void => {
     const moment = step && selectedMoment(message)
     linkToSource('learning-step-link', moment?.sourcePath)
-    const page = pageNameOfStep(step, learning, moment)
-    element('learning-step-page').hidden = page === undefined
-    text('learning-step-page', page === undefined ? '' : `on ${page}`)
+    showLineOfStep(
+      'learning-step-page',
+      pagePlaceOfStep(step, learning, moment),
+    )
+    showLineOfStep('learning-step-request', requestOfStep(moment))
     const operationLink = element('learning-step-operation')
     const operation =
       step && learning && operationOfStep(step.id, learning, message.recording)

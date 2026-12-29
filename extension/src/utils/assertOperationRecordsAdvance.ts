@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import type { ConfiguredOperationRecord } from '../configuredStudySchemas'
 
 const STATE_RANK = {
@@ -50,14 +52,17 @@ function isWaitingAgain(
   )
 }
 
-/** Says whether what was saved about the sending of an operation's input changed: its time, or the page that stood in the browser then. @example isSendingRewritten({ ...record, page: '/orders' }, { ...record, page: '/orders/new' }) // => true */
+/** Says whether what was saved about the sending of an operation's input changed: its time, the page that stood in the browser then, or a redirect of its visit; a later save only adds redirects. @example isSendingRewritten({ ...record, page: '/orders' }, { ...record, page: '/orders/new' }) // => true */
 function isSendingRewritten(
   before: ConfiguredOperationRecord,
   after: ConfiguredOperationRecord,
 ): boolean {
   return (
     (before.atMs !== undefined && after.atMs !== before.atMs) ||
-    (before.page !== undefined && after.page !== before.page)
+    (before.page !== undefined && after.page !== before.page) ||
+    !(before.redirects ?? []).every((redirect, index) =>
+      isDeepStrictEqual(redirect, after.redirects?.[index]),
+    )
   )
 }
 

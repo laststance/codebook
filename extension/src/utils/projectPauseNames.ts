@@ -52,6 +52,7 @@ const EXECUTIONS: readonly string[] = [
   'server-render',
   'route-handler',
   'api-route',
+  'proxy',
 ]
 const ATTRIBUTIONS: readonly string[] = [
   'entry-load',

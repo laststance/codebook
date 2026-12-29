@@ -469,6 +469,20 @@
       "drawnAt": "2026-12-29",
       "cycle": "0204",
       "use": "one path over several pages, sign-in included, VS Code, Copilot Chat: sign-in, list and record in one run and one replay"
+    },
+    {
+      "repository": "viperrcrypto/Siftly",
+      "revision": "b25daa45b858f4be096b5c368671c34db4407d8e",
+      "drawnAt": "2026-12-29",
+      "cycle": "0204",
+      "use": "not tried: it takes the sign-in of Claude Code out of the machine's keychain by itself, and the QA machine holds a real one"
+    },
+    {
+      "repository": "techblitzdev/TechBlitz",
+      "revision": "1bb7b97e6e52822ed8eb890f7a2fd6454c8d2552",
+      "drawnAt": "2026-12-29",
+      "cycle": "0204",
+      "use": "what a visitor gets at a guarded page, VS Code, Claude Code extension: one run opened two addresses, paused three times in the middleware and its imported file, and showed that one of them is not guarded; replay after a restart"
     }
   ]
 }

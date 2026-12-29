@@ -14,6 +14,7 @@ import type { NodeTestFact } from '../utils/inspectNodeTestVariables'
 import { maskInspections } from '../utils/maskInspections'
 import { maskedStateOf } from '../utils/maskSavedDebugSnapshot'
 import { maskSavedFacts } from '../utils/maskSavedFacts'
+import { pagePlaceOf } from '../utils/pagePlaceOf'
 import { shownFactValue } from '../utils/shownFactValue'
 import { stripTerminalControls } from '../utils/stripTerminalControls'
 
@@ -30,6 +31,7 @@ type BrowserStop = Pick<
   | 'declaredIndex'
   | 'apiRequest'
   | 'page'
+  | 'execution'
 > & {
   pause: { sessionId: DebugSessionId }
   /** `scriptId` is absent and `language` told at a pause in PHP, which runs the file itself. */
@@ -129,7 +131,7 @@ export function recordedStopsOfStudy(
         column: stop.source.column,
         sourceText: stop.source.text,
         context: contextOf(stop),
-        ...(stop.page === undefined ? {} : { page: stop.page }),
+        ...(stop.page === undefined ? {} : { page: pagePlaceOf(stop) }),
         functionName: stripTerminalControls(snapshot.frames[0]?.name ?? ''),
         facts: maskInspections(maskSavedFacts(inspectedFactsOf(stop)), state),
         snapshot,

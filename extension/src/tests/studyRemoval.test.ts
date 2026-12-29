@@ -495,8 +495,8 @@ test('a removal of a study that a newer Codebook saved again beside its older ar
   const storage = await removalStorage(context, 4)
   const study = await saveStudyWithRecording(storage)
   await writeFile(
-    join(storage.directory, `${study.id}.study.v35.json`),
-    JSON.stringify({ ...study, version: 35 }),
+    join(storage.directory, `${study.id}.study.v36.json`),
+    JSON.stringify({ ...study, version: 36 }),
   )
   const filesBefore = await filesBelow(storage.directory)
   // Act
@@ -509,11 +509,11 @@ test('a removal of a study that a newer Codebook saved again beside its older ar
   assert.deepEqual(removal, {
     outcome: 'nothing-moved',
     cause:
-      'This study was saved in format 35 by a newer Codebook; this Codebook reads formats up to 34. Update the extension to open it. The study is kept as it is.',
+      'This study was saved in format 36 by a newer Codebook; this Codebook reads formats up to 35. Update the extension to open it. The study is kept as it is.',
   })
   await assert.rejects(filesForRemovalByHand, {
     message:
-      'This study was saved in format 35 by a newer Codebook; this Codebook reads formats up to 34. Update the extension to open it. The study is kept as it is.',
+      'This study was saved in format 36 by a newer Codebook; this Codebook reads formats up to 35. Update the extension to open it. The study is kept as it is.',
   })
   assert.deepEqual(storage.moved, [])
   assert.deepEqual(await filesBelow(storage.directory), filesBefore)

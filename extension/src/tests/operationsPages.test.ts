@@ -6,6 +6,7 @@ import {
   operationsRepositoryConfigSchema,
 } from '../repositoryConfigSchemas'
 import { configuredStops } from '../utils/configuredStops'
+import { pageIssuesOf } from '../utils/pageIssuesOf'
 
 import { createOperationsStudy } from './utils/createOperationsStudy'
 import { laravelStudy } from './utils/laravelStudy'
@@ -26,6 +27,16 @@ function issuesOf(change: Record<string, unknown>): string[] {
 }
 
 const CLICK = { kind: 'click', title: 'Open', selector: '#open' }
+const OPEN = { kind: 'open', title: 'Open the bookings', path: '/bookings' }
+/** A stop in a file that the project's proxy imports, for the visit of an opened address. */
+const IN_PROXY = {
+  participant: 'server',
+  afterOperation: 1,
+  page: '/bookings',
+  runsIn: 'proxy',
+  operations: [OPEN],
+  additionalStops: [],
+}
 
 // Value: protects=a chat can say which page a stop and an operation belong to, by path and by route; fails_when=the field is refused, or the first stop loses it on its way to the run
 test('a Next run names the page of its stops and operations', () => {
@@ -98,6 +109,77 @@ for (const { says, change, issues } of [
       'operations.0.page: page is declared at configuration.operations[0].page under adapter "static-page", but only next-dev-webpack and vite-dev follow a page load between two operations; omit it: a change of the route inside the page is followed as it is. Only a page that loads anew in the middle needs two runs, the first ending with the operation that loads it.',
     ],
   },
+  {
+    says: 'an opened address in a plain page',
+    change: {
+      adapter: 'static-page',
+      afterOperation: 1,
+      operations: [OPEN],
+      additionalStops: [],
+    },
+    issues: [
+      'operations.0.kind: configuration.operations[0] opens an address under adapter "static-page", but only next-dev-webpack and vite-dev follow a page load between two operations. To show what the page does when it loads again, end the run with an operation of the application that loads it (a plain link, a sent form); a run that starts at the address (entryPath) begins in an empty browser.',
+    ],
+  },
+  {
+    says: 'an opened address that also names a page to stand on',
+    change: {
+      afterOperation: 1,
+      operations: [{ ...OPEN, page: '/bookings' }],
+      additionalStops: [],
+    },
+    issues: [
+      'operations.0.page: configuration.operations[0] opens an address and acts on no page; omit page there. The page that comes is named on the operation after it.',
+    ],
+  },
+  {
+    says: 'a route pattern in place of an address to open',
+    change: {
+      afterOperation: 1,
+      operations: [{ ...OPEN, path: '/bookings/[id]' }],
+      additionalStops: [],
+    },
+    issues: [
+      'operations.0.path: configuration.operations[0].path is a route pattern, but only an address can be opened: write the path of one page. A record whose number is not known before the run is opened by a link of the application.',
+    ],
+  },
+  {
+    says: 'an operation after an opened address without its page',
+    change: {
+      afterOperation: 1,
+      operations: [OPEN, CLICK],
+      additionalStops: [],
+    },
+    issues: [
+      'operations.1.page: configuration.operations[1] follows an operation that opens an address, so it has to name the page it acts on (page): the application can answer an address with another page, a sign-in page for example.',
+    ],
+  },
+  {
+    says: 'a stop in the proxy that names no page',
+    change: { ...IN_PROXY, page: undefined },
+    issues: [
+      'runsIn: configuration.runsIn is "proxy", so the stop has to name the page whose request it guards (page), with afterOperation 1 or more: the operation that leads there, for example one of kind "open".',
+    ],
+  },
+  {
+    says: 'a stop in the proxy in the code of the browser',
+    change: { ...IN_PROXY, participant: 'browser' },
+    issues: [
+      'runsIn: configuration.runsIn is "proxy", which runs on the server: declare participant "server" for the stop.',
+    ],
+  },
+  {
+    says: 'a stop in the proxy of a Vite application',
+    change: {
+      ...IN_PROXY,
+      adapter: 'vite-dev',
+      participant: 'browser',
+      page: undefined,
+    },
+    issues: [
+      'runsIn: configuration.runsIn is declared under adapter "vite-dev", but only a Next application has a proxy or middleware file; omit it.',
+    ],
+  },
 ])
   // Value: protects=a chat learns from the refusal which field to change, before anything started; fails_when=the field is taken and has no effect, or the refusal names no field
   test(`a run refuses ${says} and names the field`, () => {
@@ -120,6 +202,32 @@ test('a Vite run names the page of an operation', () => {
 
   // Assert
   assert.deepEqual(issues, [])
+})
+
+// Value: protects=a visitor's way through a guarded page is one run: opened, opened again, and on from the page that came; fails_when=an address is refused after another one, or the stop in the proxy loses its place on the way to the run
+test('a Next run opens addresses one after another and stops in the proxy', () => {
+  // Act
+  const configuration = operationsRepositoryConfigSchema.parse({
+    ...CONFIGURATION,
+    ...IN_PROXY,
+    operations: [
+      OPEN,
+      { ...OPEN, title: 'Open them again' },
+      { ...CLICK, page: '/sign-in' },
+    ],
+  })
+
+  // Assert
+  assert.deepEqual(
+    configuration.operations?.map(({ kind }) => kind),
+    ['open', 'open', 'click'],
+  )
+  assert.equal(
+    configuredStops(configuration).map((stop) =>
+      'runsIn' in stop ? stop.runsIn : undefined,
+    )[0],
+    'proxy',
+  )
 })
 
 // Value: protects=a study of a Laravel page stays one that every Codebook of its format opens; fails_when=a ninth operation is taken and saved in format 33
@@ -161,3 +269,17 @@ for (const [says, page] of [
       issues.join('\n'),
     )
   })
+
+// Value: protects=an address with brackets in its query is opened; fails_when=every bracket counts as a route pattern
+test('an address whose query holds brackets can be opened', () => {
+  // Act
+  const issues = pageIssuesOf({
+    adapter: 'next-dev-webpack',
+    participant: 'browser',
+    afterOperation: 1,
+    operations: [{ kind: 'open', path: '/orders?filter[status]=paid' }],
+  })
+
+  // Assert
+  assert.deepEqual(issues, [])
+})

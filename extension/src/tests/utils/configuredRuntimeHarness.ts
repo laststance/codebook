@@ -344,6 +344,22 @@ export async function configuredRuntimeHarness(
      * Keeps the answer of every `Page.navigate` back, and the main frame's commit with it, until a test calls {@link answerNavigation}, as a pause before the response headers does (spike s05-preshell: answer and commit came after the continue). Only for a run opened with `serverRuntime`.
      */
     holdNavigation?: boolean
+    /** Answers the `Page.navigate` of an operation that opens an address, once the test reported what the browser would. */
+    openedAddress?(url: string): Promise<{
+      frameId?: string
+      loaderId?: string
+      errorText?: string
+      isDownload?: boolean
+    }>
+    /** Whether the declared result stands on the page before any input, as an entry that was made earlier does. */
+    resultStands?: boolean
+    /** The cookies the page's browser holds; the application's, unless one names another domain. */
+    cookies?: {
+      name: string
+      value: string
+      httpOnly?: boolean
+      domain?: string
+    }[]
     /**
      * With {@link holdNavigation}: while a `Page.navigate` is held, the page's channel also holds each `Runtime` and `Debugger` command Chrome sends to the renderer's main thread (every one outside {@link CHROME_IO_CHANNEL_METHODS}), and the renderer's `Page.getFrameTree` and `Page.createIsolatedWorld`, until the navigation is answered, as Chrome 154 does while a document navigation waits for its response (Cycle 0158 Task 24).
      */
@@ -508,6 +524,8 @@ export async function configuredRuntimeHarness(
     browserCloseWaitsForDebuggerStop?: boolean
     /** The path the stand-in page lands on after each `Page.navigate` of a saved-session run (default: the path asked for). */
     navigationLandsOn?: string
+    /** How the application answers the saved session's browser: the status of the document, and its path when that is not the one the page then stands on. */
+    entryDocument?: { status: number; path?: string }
     /** Makes the stand-in server's App verdict (`confirmAppEntry`) record its answer and then never settle until the run is cancelled, as a redirected root whose second request does not answer. */
     appEntryConfirmationHangs?: boolean
     /** Makes the stand-in page never answer a screenshot until the run is cancelled, so the run stays at the end of its setup, after the inputs were written. */
@@ -543,6 +561,8 @@ export async function configuredRuntimeHarness(
       stopHolds?: Array<'explain' | 'record' | undefined>
       /** The `page` each stop declares, the first stop first; a missing or undefined entry declares nothing (API 1.76). */
       stopPages?: Array<string | undefined>
+      /** Whether the first stop declares the copy of its file that the project's proxy runs (API 1.77). */
+      firstStopRunsIn?: 'proxy'
       /** The participant of each stop, the first stop first; by default the first is `options.participant ?? 'browser'` and every other stop is a browser stop. */
       stopParticipants?: Participant[]
       /** The controls the stand-in page reports, by selector. */
@@ -681,6 +701,9 @@ export async function configuredRuntimeHarness(
           : {}),
         ...(options.operations.stopPages?.[0]
           ? { page: options.operations.stopPages[0] }
+          : {}),
+        ...(options.operations.firstStopRunsIn
+          ? { runsIn: options.operations.firstStopRunsIn }
           : {}),
         before: reference.configuration.action.before,
         after: reference.configuration.action.after,
@@ -1064,6 +1087,8 @@ export async function configuredRuntimeHarness(
   const inputRequests: string[] = []
   // The source of every script the run registered for each new document of the page (`initialStorage`'s writes), in order.
   const newDocumentScripts: string[] = []
+  const endedDocumentScripts: string[] = []
+  const dialogAnswers: boolean[] = []
   // The calls the run made to the stand-in saved-session store and its lease, in order, and the folders the stand-in browser was told to open.
   const savedSessionCalls: string[] = []
   const savedProfileFolders: string[] = []
@@ -1633,6 +1658,7 @@ export async function configuredRuntimeHarness(
   }
   /** Tells whether the result of the action is visible: the single input was sent, or the last operation of a version 3 run was acknowledged. */
   const isResultVisible = (): boolean => {
+    if (options.resultStands) return true
     // A run with no operation shows its result once the entry page loaded: there is no input to wait for.
     if (operationsOption && operationsOption.operations.length === 0)
       return true
@@ -1880,6 +1906,8 @@ export async function configuredRuntimeHarness(
         functionDeclaration?: string
         arguments?: { value?: Record<string, unknown> }[]
         source?: string
+        identifier?: string
+        accept?: boolean
         contextId?: number
         frameId?: string
         worldName?: string
@@ -2163,9 +2191,32 @@ export async function configuredRuntimeHarness(
         return { result: { value: typedEvents[counter] } }
       if (method === 'Runtime.evaluate')
         return { result: { value: pageEvaluation(parameters?.expression) } }
+      if (method === 'Storage.getCookies')
+        return {
+          cookies: (options.cookies ?? []).map((cookie) => ({
+            domain: 'localhost',
+            ...cookie,
+          })),
+        }
       if (method === 'Page.navigate') {
         navigations.push(String(parameters?.url))
         navigateTimeouts.push(timeout)
+        // The test sends what the browser reports of an address that an operation opens.
+        if (navigations.length > 1 && options.openedAddress) {
+          inputsSeen++
+          // A closed page answers what it was still asked for with a refusal, as the held navigations below.
+          const closed = new Promise<never>((_, reject) => {
+            heldNavigations.push({
+              url: String(parameters?.url),
+              reject,
+              answer: () => undefined,
+            })
+          })
+          return Promise.race([
+            options.openedAddress(String(parameters?.url)),
+            closed,
+          ])
+        }
         if (options.loadingFromNavigation === navigations.length)
           documentReadyState = 'loading'
         // What follows the entry document's commit: the page's breakpoints bind and its module is parsed.
@@ -2289,6 +2340,16 @@ export async function configuredRuntimeHarness(
             options.navigationLandsOn ??
             new URL(String(parameters?.url)).pathname
           pagePathname = landing.split('?')[0]!
+          if (options.entryDocument)
+            listeners.get('Network.responseReceived')?.({
+              requestId: 'entry-document',
+              frameId: 'main',
+              type: 'Document',
+              response: {
+                status: options.entryDocument.status,
+                url: `${localhostOrigin}${options.entryDocument.path ?? landing}`,
+              },
+            })
           listeners.get('Page.frameNavigated')?.({
             frame: {
               id: 'main',
@@ -2438,6 +2499,14 @@ export async function configuredRuntimeHarness(
       }
       if (method === 'Page.addScriptToEvaluateOnNewDocument') {
         newDocumentScripts.push(parameters?.source ?? '')
+        return { identifier: `document-script-${newDocumentScripts.length}` }
+      }
+      if (method === 'Page.removeScriptToEvaluateOnNewDocument') {
+        endedDocumentScripts.push(parameters?.identifier ?? '')
+        return {}
+      }
+      if (method === 'Page.handleJavaScriptDialog') {
+        dialogAnswers.push(parameters?.accept === true)
         return {}
       }
       // The runtime names a breakpoint set by a pattern with that pattern.
@@ -3700,6 +3769,10 @@ export async function configuredRuntimeHarness(
     inputRequests,
     /** The source of every script the run registered for each new document of the page (`Page.addScriptToEvaluateOnNewDocument`), in order; `initialStorage` is written by one. */
     newDocumentScripts,
+    /** The names of the scripts of {@link newDocumentScripts} that no later document runs any more, in order. */
+    endedDocumentScripts,
+    /** What the run answered the page's dialogs, in order: `true` for one it accepted. */
+    dialogAnswers,
     /** The calls the run made to the stand-in saved-session store and its lease, in order: `acquire:<runId>`, `remember`, `prepare`, `recordBrowser`, `release`. */
     savedSessionCalls,
     /** The folders the stand-in browser was told to open as the saved session. */
@@ -3716,15 +3789,21 @@ export async function configuredRuntimeHarness(
     pinnedHostRules,
     /** The stand-in lease's folder, which no journal record or error may name. */
     savedProfileFolder: savedLease.profile,
-    /** Reports that the page reached this path of the run's origin, or this absolute URL on its own origin (an external sign-in page, Chrome's error page), as a redirect does: a full document load, or a client-side navigation inside the document. @example harness.landOn('/login', 'document') */
-    landOn(path: string, kind: 'document' | 'within-document'): void {
+    /** Reports that the page reached this path of the run's origin, or this absolute URL on its own origin (an external sign-in page, Chrome's error page), as a redirect does: a full document load, with its loader where a test names one, or a client-side navigation inside the document. @example harness.landOn('/login', 'document') */
+    landOn(
+      path: string,
+      kind: 'document' | 'within-document',
+      loaderId?: string,
+    ): void {
       const onRunOrigin = path.startsWith('/')
       const url = onRunOrigin ? `${localhostOrigin}${path}` : path
       // The page's pathname has no query; the event's URL keeps it, as a redirect to sign-in carries a callback.
       pagePathname = new URL(url).pathname
       if (!onRunOrigin) pageOrigin = new URL(url).origin
       if (kind === 'document')
-        listeners.get('Page.frameNavigated')?.({ frame: { id: 'main', url } })
+        listeners.get('Page.frameNavigated')?.({
+          frame: { id: 'main', url, ...(loaderId && { loaderId }) },
+        })
       else
         listeners.get('Page.navigatedWithinDocument')?.({
           frameId: 'main',

@@ -23,6 +23,7 @@ export interface PageStopsHost {
   readonly definition: ConfiguredBrowserRun['definition']
   readonly evidence: ConfiguredBrowserRun['evidence']
   readonly giveUpPageStop: ConfiguredBrowserRun['giveUpPageStop']
+  readonly hideCookies: ConfiguredBrowserRun['hideCookies']
   readonly inHitTurn: ConfiguredBrowserRun['inHitTurn']
   readonly isOwned: ConfiguredBrowserRun['isOwned']
   readonly isPageEntryPause: ConfiguredBrowserRun['isPageEntryPause']
@@ -82,6 +83,7 @@ export function createPageStopsHost(run: ConfiguredBrowserRun): PageStopsHost {
       return run['evidence']
     },
     giveUpPageStop: (...args): Promise<void> => run['giveUpPageStop'](...args),
+    hideCookies: (...args): Promise<void> => run['hideCookies'](...args),
     inHitTurn: (...args) => run['inHitTurn'](...args),
     isOwned: (...args) => run['isOwned'](...args),
     isPageEntryPause: (...args) => run['isPageEntryPause'](...args),
@@ -106,8 +108,7 @@ export function createPageStopsHost(run: ConfiguredBrowserRun): PageStopsHost {
       run['settleSealedPage'](...args),
     windowRequestedLine: (...args) => run['windowRequestedLine'](...args),
     heldPauseOf: (name) =>
-      run['participants'][name].copyPause ??
-      run['participants'][name].unannouncedPause,
+      run['participants'][name].copyPause ?? run['announcedPause'](name),
     isInRequestHandler: (index) =>
       run['routeHandlerStops'].some((entry) => entry.index === index),
     pathMasking: () => ({

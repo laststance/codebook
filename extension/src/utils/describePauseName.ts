@@ -1,8 +1,15 @@
 import type { OneBasedLine, OperationNumber, Participant } from '../domainTypes'
 
-/** The kinds of code a recorded pause can be in; `server-render`, `server-action`, `route-handler` and `api-route` are server participants, `browser` keeps its own names. */
+/** The kinds of code a recorded pause can be in; `browser` keeps its own names, every other one is a server participant's. */
 export type PauseExecution =
-  'browser' | 'server-action' | 'server-render' | 'route-handler' | 'api-route'
+  | 'browser'
+  | 'server-action'
+  | 'server-render'
+  | 'route-handler'
+  | 'api-route'
+  | 'proxy'
+/** The kinds of server code. */
+type ServerPauseExecution = Exclude<PauseExecution, 'browser'>
 
 /** How a server-render pause is tied to the operations of its run (Design decision D13); `after-operation` means "observed after", never "caused by". */
 export type PauseAttribution =
@@ -53,9 +60,12 @@ export type PauseNameParts = {
     | `API handler ${string}`
     | 'Server code'
     | `Server code ${string}`
+    | 'Proxy'
+    | 'Middleware'
+    | 'Proxy or middleware'
   path: string
   line: OneBasedLine
-  /** `route not confirmed` for an `unconfirmed` attribution, `matched by time only` for server code of a Vite app that no request could be tied to; never colour alone. */
+  /** `route not confirmed` for an `unconfirmed` attribution (`request not confirmed` in the project's proxy), `matched by time only` for server code of a Vite app that no request could be tied to; never colour alone. */
   attribution?: string
   /** 1-based position in the set's declared order, present only when it differs from the order the run paused them. */
   declared?: number
@@ -64,6 +74,8 @@ export type PauseNameParts = {
 }
 
 const ROUTE_NOT_CONFIRMED = 'route not confirmed'
+/** The words of a pause in the project's proxy whose request nobody could tell from another one. */
+const REQUEST_NOT_CONFIRMED = 'request not confirmed'
 /** The words of a pause in the Vite dev server's process that no request of the page could be tied to. */
 const KNOWN_BY_TIME = 'matched by time only'
 
@@ -104,6 +116,23 @@ function kindOfRequestPause(
 }
 
 /**
+ * Names the file every request passes before its page as the project calls it; a file that it imports can serve either name.
+ * Called by {@link kindOfPause}.
+ * @example guardKindOf('apps/web/src/middleware.ts') // => 'Middleware'
+ */
+function guardKindOf(path: string): PauseNameParts['kind'] {
+  // A file such as `proxy.config.ts` is another one; a project's own page extension reads `middleware.page.ts`.
+  const name = /(?:^|\/)(proxy|middleware)(?:\.page)?\.[^./]+$/.exec(path)?.[1]
+  if (name === 'proxy') return 'Proxy'
+  return name === 'middleware' ? 'Middleware' : 'Proxy or middleware'
+}
+
+/** Names the request a handler answers by its method and route. Called by {@link kindOfPause}. @example requestNameOf({ method: 'POST', route: '/api/items' }) // => 'POST /api/items' */
+const requestNameOf = (
+  request: { method: string; route: string } | undefined,
+): string => (request ? `${request.method} ${request.route}` : '')
+
+/**
  * Picks the kind word of a server pause: a module-evaluation pause reads `Module evaluation` in place of `Server render`, because the code that ran is a module's top level, not the render.
  * Called by {@link describePauseName}.
  * @param execution - The pause's server execution.
@@ -115,7 +144,7 @@ function kindOfRequestPause(
  * kindOfPause('api-route', { apiRoute: { method: 'GET', route: '/api/items' }, path: 'a.ts', line: 1 }) // => 'API route GET /api/items'
  */
 function kindOfPause(
-  execution: 'server-render' | 'server-action' | 'route-handler' | 'api-route',
+  execution: ServerPauseExecution,
   input: PauseNameInput,
 ): PauseNameParts['kind'] {
   // A pause that carries a request is named by it, or plainly when none was tied to it: never `Server action`.
@@ -125,10 +154,11 @@ function kindOfPause(
       : 'Server action'
   // A route handler is named by its request, never as a render: `Route handler POST /api/items`.
   if (execution === 'route-handler')
-    return `Route handler ${[input.routeHandler?.method, input.routeHandler?.route].filter(Boolean).join(' ')}`
+    return `Route handler ${requestNameOf(input.routeHandler)}`
   // A Pages API route is named by its request too, never as a route handler or a render: `API route GET /api/items`.
   if (execution === 'api-route')
-    return `API route ${[input.apiRoute?.method, input.apiRoute?.route].filter(Boolean).join(' ')}`
+    return `API route ${requestNameOf(input.apiRoute)}`
+  if (execution === 'proxy') return guardKindOf(input.path)
   return input.scope === 'module' ? 'Module evaluation' : 'Server render'
 }
 
@@ -141,7 +171,7 @@ function kindOfPause(
  * @example stateOfPause('server-render', { attribution: 'preparation', path: 'a.ts', line: 1 }) // => 'Preparation'
  */
 function stateOfPause(
-  execution: 'server-render' | 'server-action' | 'route-handler' | 'api-route',
+  execution: ServerPauseExecution,
   input: PauseNameInput,
 ): string | undefined {
   // An attributed API handler pause reads the operation its request was sent after.
@@ -157,7 +187,10 @@ function stateOfPause(
 
 /** Words what a pause's name does not claim; `undefined` when its attribution is plain. @example attributionWordsOf({ attribution: 'unconfirmed', path: 'a.ts', line: 1 }) // => 'route not confirmed' */
 function attributionWordsOf(input: PauseNameInput): string | undefined {
-  if (input.attribution === 'unconfirmed') return ROUTE_NOT_CONFIRMED
+  if (input.attribution === 'unconfirmed')
+    return input.execution === 'proxy'
+      ? REQUEST_NOT_CONFIRMED
+      : ROUTE_NOT_CONFIRMED
   return input.apiRequest?.basis === 'timing' ? KNOWN_BY_TIME : undefined
 }
 
@@ -179,6 +212,8 @@ function attributionWordsOf(input: PauseNameInput): string | undefined {
  * // => 'After operation 1 · API route GET /api/items · src/pages/api/items.ts:12'
  * describePauseName({ execution: 'server-action', apiRequest: { method: 'POST', path: '/api/orders', operation: 6 }, path: 'apps/api/src/orders.ts', line: 31 })?.text
  * // => 'After operation 6 · API handler POST /api/orders · apps/api/src/orders.ts:31'
+ * describePauseName({ execution: 'proxy', attribution: 'after-operation', operationIndex: 1, path: 'proxy.ts', line: 9 })?.text
+ * // => 'After operation 1 · Proxy · proxy.ts:9'
  */
 export function describePauseName(
   input: PauseNameInput,

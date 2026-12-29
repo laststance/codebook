@@ -1,6 +1,7 @@
 import type { ObservedPage } from '../configuredStudySchemas'
 import { REDACTION_MASK } from '../constants'
 
+import type { PagePlace } from './pagePlaceOf'
 import { stripTerminalControls } from './stripTerminalControls'
 
 /** The page of a moment as a reader is told it. */
@@ -9,6 +10,8 @@ export type PageWords = {
   name: string
   /** How Codebook knows the page, in one sentence; absent where the browser showed its path. */
   note?: string
+  /** Set where the pause only served the request for the page: it stands `asked for` the page and not `on` it. */
+  isAskedFor?: true
 }
 
 /** How Codebook knows a page whose path the browser did not show at the pause. */
@@ -35,10 +38,11 @@ const PAGE_BASIS_NOTES: Record<
  * pageWordsOf({ route: '/orders/[id]', basis: 'route' }) // => { name: '/orders/[id]', note: 'Next rendered this route on the server.' }
  */
 export function pageWordsOf(
-  page: ObservedPage | undefined,
+  page: PagePlace | undefined,
 ): PageWords | undefined {
   if (!page) return undefined
   const { path, route, basis } = page
+  const asked = page.isAskedFor && { isAskedFor: page.isAskedFor }
   // A hidden path names nothing; the application's own route does, unless nobody knows that the code belongs to it.
   const isPathHidden =
     path === undefined ||
@@ -46,8 +50,9 @@ export function pageWordsOf(
   const name = stripTerminalControls(
     (isPathHidden ? (route ?? path) : path) ?? '',
   )
-  if (basis === 'address') return { name }
+  if (basis === 'address') return { name, ...asked }
   return {
+    ...asked,
     name: basis === 'unconfirmed' ? `${name} (not confirmed)` : name,
     note: PAGE_BASIS_NOTES[basis],
   }

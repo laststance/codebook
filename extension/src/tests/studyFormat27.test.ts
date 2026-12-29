@@ -95,10 +95,10 @@ test('a format 27 study is stored as .study.v27.json beside its sidecar, listed 
     archiveSuffix: '.study.v27.json',
     metadataSuffix: '.study.meta.v27.json',
   })
-  assert.equal(READABLE_STUDY_VERSION, 34)
+  assert.equal(READABLE_STUDY_VERSION, 35)
   assert.throws(
-    () => assertReadableStudyFormat({ version: 35 }),
-    /saved in format 35 by a newer Codebook; this Codebook reads formats up to 34/,
+    () => assertReadableStudyFormat({ version: 36 }),
+    /saved in format 36 by a newer Codebook; this Codebook reads formats up to 35/,
   )
 })
 

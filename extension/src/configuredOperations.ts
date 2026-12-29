@@ -51,6 +51,7 @@ type OperationRefusalCode =
   | 'NAVIGATION_NOT_SETTLED'
   | 'OPERATION_PAGE_NOT_SHOWN'
   | 'OPERATION_DOCUMENT_CHANGED'
+  | 'OPERATION_ADDRESS_NOT_OPENED'
   | 'OPERATION_AFTER_NOT_MET'
   | 'RUN_FAILED_UNEXPECTEDLY'
   | 'SECRET_BECAME_VISIBLE'
@@ -119,6 +120,8 @@ export interface OperationPort {
   lastResumeAtMs(): number
   /** How many pauses of the page the run has seen. */
   pagePauseCount(): number
+  /** Loads an address of the application in the page and waits until its document stands; returns why none came ({@link AddressOpening}). Only a run whose operations can open an address has it. */
+  openAddress?(url: string): Promise<string | undefined>
   /** Scrolls the click target into view and reads its centre, as every click of the run does; throws the run's own sentence when the target is missing, hidden, disabled or obscured. */
   readClickPoint(selector: string): Promise<{ x: number; y: number }>
 }
@@ -383,7 +386,9 @@ export async function readOperationConfirmationFacts(
   operations: readonly RepositoryOperation[],
 ): Promise<OperationConfirmationFact[]> {
   const controls = operations.map((operation) =>
-    operation.kind === 'click' || operation.kind === 'press'
+    operation.kind === 'click' ||
+    operation.kind === 'press' ||
+    operation.kind === 'open'
       ? null
       : {
           selector: operation.selector,
@@ -400,11 +405,11 @@ export async function readOperationConfirmationFacts(
     OPERATION_CONFIRMATION_READ_TIMEOUT_MS,
   )
   const described = confirmationControlsSchema.parse(evaluated.result.value)
-  return operations.map((operation, position): OperationConfirmationFact => {
+  return operations.map((_operation, position): OperationConfirmationFact => {
     const index = position + 1
     const entry = described[position]
-    // A press is read like a click (D36): no page read names its selector.
-    if (operation.kind === 'click' || operation.kind === 'press')
+    // A press is read like a click (D36): no page read names its selector. An opened address has no control.
+    if (controls[position] === null)
       return { index, found: true, secret: false }
     if (!entry?.found) return { index, found: false, secret: false }
     return { index, found: true, ...describeFoundControl(entry) }
@@ -553,8 +558,8 @@ function controlKindName(description: ControlDescription): string {
 
 /** The page an operation declares, as {@link waitForSettledPage} asks for it. */
 type ExpectedPage = {
-  /** The declared page. */
-  page: string
+  /** The declared page; absent for an operation that only waits until nothing is owed to the page any more. */
+  page?: string
   /** Whether the main frame shows it and is on its way to no other page. */
   isShown(): boolean
   /** The path the main frame shows, as the run may say it. */
@@ -591,7 +596,7 @@ export async function waitForSettledPage(
     const waitedMs = performance.now() - startedAt
     if (waitedMs >= boundMs && !isPageOwed(expected, boundMs)) {
       // The control never came to the right page: the preparation says which one is missing.
-      if (isSettled && isExpected) return
+      if (isSettled && isPageEnough(expected, isExpected)) return
       throw refusalOfUnsettledPage(
         operationIndex,
         waitedMs,
@@ -600,6 +605,14 @@ export async function waitForSettledPage(
     }
     await port.sleep(OPERATION_SETTLE_POLL_MS)
   }
+}
+
+/** Whether an operation may act on what stands once its wait is over: its page is there, or it names none and only waited for what the page before still asked for. Called by {@link waitForSettledPage}. @example isPageEnough({ …, page: '/orders' }, false) // => false */
+function isPageEnough(
+  expected: ExpectedPage | undefined,
+  isExpected: boolean,
+): boolean {
+  return isExpected || expected?.page === undefined
 }
 
 /** Whether the page is `complete` and had no navigation for the quiet window. Called by {@link waitForSettledPage}. */
@@ -689,6 +702,7 @@ function refusalOfUnsettledPage(
  * - `text` into a number input and `choose` into a native single select: the element's native value setter and the `input` and `change` events (React-controlled controls see them), then a value check; a number input also needs `validity.valid`.
  * - `click`: the unique, visible, enabled target's centre, pressed and released once.
  * - `press`: one key sent to the focused element (or to the focused `selector`) once the recipient is no secret control, text entry or frame ({@link preparePressOperation}).
+ * - `open`: an address of the application, loaded as if the learner typed it ({@link sendOpen}).
  * @param port - What the run lets the engine use.
  * @param input - The operation, its 1-based index among `total`, and the secret the learner typed for a `secret: "ask-learner"` operation.
  * @returns The prepared operation.
@@ -730,6 +744,12 @@ export async function prepareOperation(
   }
   if (operation.kind === 'press')
     return preparePressOperation(port, { index, operation })
+  if (operation.kind === 'open')
+    return {
+      isSecret: false,
+      send: (hooks): Promise<void> => sendOpen(port, index, operation, hooks),
+      discard: async (): Promise<void> => {},
+    }
   const cdp = await port.pageCdp()
   const selected = await cdp.request('Runtime.evaluate', {
     expression: `(${selectControl.toString()})(${JSON.stringify(operation.selector)},${JSON.stringify(port.origins())})`,
@@ -1387,6 +1407,52 @@ async function sendClick(
     )
     port.assertCurrent()
   }
+  hooks.acknowledged()
+}
+
+/**
+ * Opens an address in the page, as a learner does who types it or loads the page again.
+ *
+ * The operation counts as acknowledged only when the document that answered stands, after every redirect: a condition read afterwards is read in the new page.
+ * Called through {@link prepareOperation}.
+ * @param port - What the run lets the engine use.
+ * @param index - The operation (1-based).
+ * @param operation - Its declaration.
+ * @param hooks - The run's hooks.
+ * @throws {@link OperationRefusal} `OPERATION_ADDRESS_NOT_OPENED` when Chrome shows no new document: the server ended, the address is a download, or its answer has no page.
+ * @example await sendOpen(port, 1, { kind: 'open', title: 'Open the orders', path: '/orders' }, hooks)
+ */
+async function sendOpen(
+  port: OperationPort,
+  index: number,
+  operation: Extract<RepositoryOperation, { kind: 'open' }>,
+  hooks: OperationSendHooks,
+): Promise<void> {
+  const cdp = await port.pageCdp()
+  // The origin the learner is at: the server's own, or the one of their reverse proxy.
+  const standing = await cdp.request('Runtime.evaluate', {
+    expression: 'location.origin',
+    returnByValue: true,
+  })
+  port.assertCurrent()
+  const origin = port
+    .origins()
+    .find((candidate) => candidate === standing.result.value)
+  if (origin === undefined || !port.openAddress)
+    throw new OperationRefusal(
+      'INPUT_NOT_ACCEPTED',
+      `Operation ${index} (${operation.title}) was not sent: the browser does not show the application.`,
+      { operationIndex: index, path: `operations[${index - 1}]` },
+    )
+  hooks.beforeInput()
+  const failure = await port.openAddress(`${origin}${operation.path}`)
+  port.assertCurrent()
+  if (failure !== undefined)
+    throw new OperationRefusal(
+      'OPERATION_ADDRESS_NOT_OPENED',
+      `Operation ${index} (${operation.title}) opened ${operation.path}, and the browser showed no new page (${failure}). The address may be a download, answer without a page, or the server ended; Codebook does not open it again.`,
+      { operationIndex: index, sent: 'sent' },
+    )
   hooks.acknowledged()
 }
 

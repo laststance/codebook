@@ -3,7 +3,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { DebugSession } from 'vscode'
 
 import type { ConfiguredBrowserRun } from '../../configuredBrowserRun'
-import { SERVER_RENDER_ROUTE_EXPRESSION } from '../../constants'
+import {
+  GUARD_STORE_REQUEST_EXPRESSION,
+  SERVER_RENDER_ROUTE_EXPRESSION,
+} from '../../constants'
+import type { GuardedRequest } from '../../utils/guardHitVerdictOf'
 import { isNextPagesRendererUrl } from '../../utils/isNextPagesRendererUrl'
 import type { PagesPausedEvent } from '../../utils/parsePagesPausedEvent'
 
@@ -131,6 +135,8 @@ export interface ServerHit {
   handlerName?: string
   /** The reason both channels report for the pause (default `breakpoint` for the DAP `stopped`, `other` for the CDP pause), such as `exception`. */
   stopReason?: string
+  /** What Next's own store of the request answers on this frame, for a pause in the project's proxy; nothing by default. */
+  guarded?: GuardedRequest
   /** The editor breakpoints (by their id in the harness) the DAP `stopped` names in `hitBreakpointIds`, as the adapter does for a breakpoint hit; none are named by default. */
   hitBreakpoints?: readonly string[]
 }
@@ -190,6 +196,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
   const failingScriptReads = new Map<string, string | undefined>()
   const routes = new Map<number, ServerRouteAnswer>()
   const frames = new Map<number, NonNullable<ServerHit['source']>>()
+  const guardedRequests = new Map<number, GuardedRequest>()
   /** The hits that stand in the module's own top-level code (`stack: 'evaluation'`); their top frame answers the module-evaluation scope chain. */
   const evaluationHits = new Set<number>()
   /** The hits that stand in a route handler (`stack: 'route-handler'`), with the handler frame's name; their top frame answers E1's recorded scope chain. */
@@ -576,6 +583,8 @@ export function createServerParticipant(parts: ServerParticipantParts) {
             }
           : { result: { type: 'string', value: pathname } }
       }
+      if (parameters?.expression === GUARD_STORE_REQUEST_EXPRESSION)
+        return { result: { value: guardedRequests.get(currentHit) } }
       if (method === 'Debugger.evaluateOnCallFrame') {
         try {
           return {
@@ -683,6 +692,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       hit.route === undefined ? parts.defaultRoute : hit.route,
     )
     frames.set(currentHit, hit.source ?? { line: 1, column: 1 })
+    if (hit.guarded) guardedRequests.set(currentHit, hit.guarded)
     const own = debuggerPausedEvent({
       callFrameId: `server-frame-${currentHit}`,
       scriptId,

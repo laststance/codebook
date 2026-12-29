@@ -94,6 +94,10 @@ export type ResolvedNextPackage = ResolvedPackage &
     nextFolder: string
     /** `dist/bin/next` of {@link ResolvedNextPackage.nextFolder}, verified (nested: real path, regular file, inside the repository). */
     nextExecutable: string
+    /** The installed version, where it could be read; set by {@link withNextSettings}'s caller. */
+    nextVersion?: string
+    /** Where the folders of the routers stand, and the project's proxy beside them: the package root (empty) or `src`; set as the version is. */
+    sourceFolder?: '' | 'src'
     /** The folder the development server writes its build to, relative to the package root with `/` separators: `.next/dev` for Next 16, `.next` for earlier versions, or what the project's `distDir` makes of them. A current Next's default until {@link withNextSettings} sets it. */
     buildFolder: string
     /** The extensions Next reads a page's source with, in its order: the project's `pageExtensions`, or Next's default until {@link withNextSettings} sets them. */

@@ -5,6 +5,7 @@ import { setTimeout } from 'node:timers/promises'
 
 import type { RepositoryOperation } from '../../repositoryConfigSchemas'
 import { waitUntil } from '../../runtimeSupport/utils/waitUntil'
+import type { GuardedRequest } from '../../utils/guardHitVerdictOf'
 import { moduleStartPatternOf } from '../../utils/moduleStartPatternOf'
 
 import {
@@ -30,7 +31,12 @@ const PAGE_FILES = [
 
 /** Whose copy of a module the server runs: one of Next's layers, or React's own copy for the browser's tools. */
 type ServerLayer =
-  'rsc' | 'ssr' | 'action-browser' | 'react-copy' | 'pages-dir-node'
+  | 'rsc'
+  | 'ssr'
+  | 'action-browser'
+  | 'middleware'
+  | 'react-copy'
+  | 'pages-dir-node'
 
 /** The press that leads from one page to the next. */
 export const OPEN: RepositoryOperation = {
@@ -107,7 +113,18 @@ export async function pageStopsRun(
     {
       movedToLine,
       pages,
-    }: { movedToLine?: number; pages?: PagesHitScript } = {},
+      guarded,
+      adapterPauseMs,
+      learnersBreakpoint,
+    }: {
+      movedToLine?: number
+      pages?: PagesHitScript
+      guarded?: GuardedRequest
+      /** How long the inspector still tells of a pause in a script of the debugger's own after the debugger announced this one. */
+      adapterPauseMs?: number
+      /** The id of a breakpoint of the learner's own at the same place. */
+      learnersBreakpoint?: string
+    } = {},
   ): Promise<() => void> => {
     const server = harness.server!
     const scriptId = `${layer}:${file}`
@@ -139,14 +156,30 @@ export async function pageStopsRun(
           },
         },
       })
+    const hit = {
+      scriptId,
+      route,
+      generated: { line: 1, column: columnOf(file) - 1 },
+      source: { line: movedToLine ?? 1, column: columnOf(file), path },
+      hitBreakpoints: [
+        id,
+        ...(learnersBreakpoint === undefined ? [] : [learnersBreakpoint]),
+      ],
+      pages,
+      ...(guarded && { guarded }),
+    }
     return (): void => {
-      server.hit({
-        scriptId,
-        route,
-        generated: { line: 1, column: columnOf(file) - 1 },
-        source: { line: movedToLine ?? 1, column: columnOf(file), path },
-        hitBreakpoints: [id],
-        pages,
+      if (adapterPauseMs === undefined) return void server.hit(hit)
+      server.announceScript('wasm', 'eval-984dc26a.cdp')
+      server.pauseCdp({
+        scriptId: 'wasm',
+        generated: { line: 0, column: 402 },
+        hitBreakpoints: [],
+      })
+      server.hit(hit, 'dap-only')
+      void setTimeout(adapterPauseMs).then(() => {
+        server.emitResumed()
+        server.hit(hit, 'cdp-only')
       })
     }
   }
@@ -247,6 +280,30 @@ export async function pageStopsRun(
     ): Promise<void> {
       const hit = await readyInServer(file, layer, route)
       hit()
+    },
+    /** The server pauses in the project's proxy, or in a file it imports, while it serves a request. */
+    async pauseInProxy(file: string, guarded: GuardedRequest): Promise<void> {
+      const hit = await readyInServer(file, 'middleware', '', { guarded })
+      hit()
+    },
+    /** The browser asks for the document of an address; `redirect` tells that the answer sent it on. */
+    openDocument(
+      requestId: string,
+      path: string,
+    ): { redirect(to: string, status?: number): void } {
+      const ask = (url: string, status?: number): void =>
+        harness.emitPageEvent('Network.requestWillBeSent', {
+          requestId,
+          frameId: 'main',
+          type: 'Document',
+          request: { url, method: 'GET', headers: {} },
+          ...(status !== undefined && { redirectResponse: { status } }),
+        })
+      ask(`${ORIGIN}${path}`)
+      return {
+        redirect: (to, status = 307): void =>
+          ask(to.startsWith('/') ? `${ORIGIN}${to}` : to, status),
+      }
     },
     /** Readies such a pause, to be sent at the very moment a test is about; with `movedToLine` the debugger has placed the breakpoint there, and `pages` is the stack of Next's page renderer below it. */
     readyInServer,

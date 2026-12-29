@@ -11,6 +11,16 @@ export type PageStopResumeReason =
   | 'server-copy'
   /** In the Pages Router: the server drew the page, outside `getServerSideProps` and `getStaticProps`. */
   | 'outside-data-function'
+  /** In the project's proxy: a prefetch, an image, or another request that is no visit of the page. */
+  | 'no-visit'
+  /** In the project's proxy, behind an `await` in Next 14: the request has no address there, and the page asked for nothing that it can be. */
+  | 'unnamed-request'
+  /** In the project's proxy: Next named no request that the line serves, so its cookies are not known either. */
+  | 'unread-request'
+  /** The project's proxy ran a line that is declared for a page's own code. */
+  | 'in-guard'
+  /** A page's own code ran a line that is declared for the project's proxy. */
+  | 'outside-guard'
   /** The page drew itself after the stop was armed and before its operation was sent. */
   | 'before-operation'
   /** The debugger paused past the lines that the stop's citation holds; the run goes on without the stop. */

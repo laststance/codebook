@@ -1,6 +1,7 @@
 import {
   API_ROUTE_MINIMUM_API,
   REPOSITORY_OPERATION_ACTION,
+  GUARDED_VISIT_API,
   SEVERAL_PAGES_API,
 } from './constants'
 import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
@@ -416,7 +417,7 @@ export function serverRenderHelp() {
       wording:
         'after-operation is "observed after operation k". An operation is never said to cause a render; the unreached causes below are possibilities ("may"), never the established cause.',
       limits: [
-        `Server-side code of another page than the entry page takes a stop that names its page (page, afterOperation 1 or more, API ${SEVERAL_PAGES_API} or later: codebook://help/repository-browser/operationsSeveralPages), a route handler one from API 1.28 (routeHandlerStops) and a Pages API route one from API 1.29 (apiRouteStops), both with afterOperation 1 or more. Not supported in either router: middleware or proxy, and Turbopack (Codebook always starts next dev with webpack, whatever the dev script says).`,
+        `Server-side code of another page than the entry page takes a stop that names its page (page, afterOperation 1 or more, API ${SEVERAL_PAGES_API} or later: codebook://help/repository-browser/operationsSeveralPages), a route handler one from API 1.28 (routeHandlerStops) and a Pages API route one from API 1.29 (apiRouteStops), both with afterOperation 1 or more. The project's proxy or middleware takes one from API ${GUARDED_VISIT_API} (operationsSeveralPages, guardOfAPage). Not supported in either router: Turbopack (Codebook always starts next dev with webpack, whatever the dev script says).`,
         'App Router: a stop in a client component is refused with NEXT_STOP_NOT_SEALED (details.reason client-component); a render hit of another route is resumed and not counted.',
         PAGES_NOT_PAUSED,
         'There is no timeout override: each wait is bounded at 20 s, restarting at each continue, and the pause hold and run deadline stay as they are. There is no attribution override: Codebook reads the rendering route itself (a Pages run reads the data function from the paused stack).',

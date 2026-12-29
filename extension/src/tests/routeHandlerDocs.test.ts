@@ -80,9 +80,11 @@ test('the help limits and notStoppable no longer list route handlers as unsuppor
   const limit = limits[0] ?? ''
   // Assert
   assert.equal(limit.includes('route handlers (route.ts)'), false)
-  assert.ok(limit.includes('middleware or proxy'))
+  assert.ok(limit.includes('proxy or middleware takes one from API 1.77'))
   assert.equal(notStoppable.includes('route handlers (route.ts)'), false)
-  assert.ok(notStoppable.includes('middleware or proxy'))
+  assert.ok(
+    notStoppable.includes('proxy or middleware without it (API 1.77 or later)'),
+  )
 })
 
 // Value: protects=the error texts a chat reads cover the route-handler refusal reasons and the not-reached possibilities; fails_when=a reason or the details.routeHandler wording leaves ERROR_RECOVERY; no_claim=that the run raises them
@@ -116,7 +118,7 @@ test('the bundled skill gates route-handler stops by API 1.28 and afterOperation
   assert.ok(skill.includes('`afterOperation` of 1 or more'))
   assert.ok(
     skill.includes(
-      "`_document`, middleware or proxy, and before API 1.76 another page's server code are not supported",
+      "`_document`, before API 1.77 the project's proxy or middleware (`operationsSeveralPages/guardOfAPage`), and before API 1.76 another page's server code are not supported",
     ),
   )
 })
@@ -181,7 +183,7 @@ test('the help and README state the route-handler identity limits, except route 
   )
   assert.ok(
     readme.includes(
-      'in the server code of any route other than the entry route (exceptions: an App Router route handler from MCP API 1.28, see **Route handlers** below, a Pages API route from MCP API 1.29, see **API routes** below, and a page that the stop names, from MCP API 1.76,',
+      'in the server code of any route other than the entry route (exceptions: an App Router route handler from MCP API 1.28, see **Route handlers** below, a Pages API route from MCP API 1.29, see **API routes** below, a page that the stop names, from MCP API 1.76, and `proxy` or `middleware`, from MCP API 1.77,',
     ),
   )
 })

@@ -82,7 +82,8 @@ test('the saved-session help is one section holding setup and run rules, linking
   ] as const)
     assert.equal(typeof section[key], 'string', key)
   assert.match(section.signInPaths, /1 to \d+ absolute paths/)
-  assert.match(section.entryLoad, /Pages-router route behind sign-in/)
+  assert.match(section.entryLoad, /In both routers .* saved session decides/)
+  assert.match(section.fresh, /without having signed in needs it/)
   assert.match(section.confirmation, /#saved-session-confirmation/)
   assert.match(section.oneRun, /details\.heldBy reads run .* or removal/)
   assert.equal(

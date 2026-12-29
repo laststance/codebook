@@ -1,5 +1,4 @@
 import type { ExtensionHistoryEntryOf } from '../chromeExtensionHistorySchemas'
-import type { ObservedPage } from '../configuredStudySchemas'
 import { EXTENSION_WORKER_CONTEXT } from '../constants'
 import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 import type { HistoryEntryBase } from '../historyStorageDescriptor'
@@ -12,6 +11,7 @@ import type { NodeTestFact } from '../utils/inspectNodeTestVariables'
 import { maskSavedDebugSnapshot } from '../utils/maskSavedDebugSnapshot'
 import { maskSavedFacts } from '../utils/maskSavedFacts'
 import { nodeServerSourceKey } from '../utils/nodeServerJournalRules'
+import type { PagePlace } from '../utils/pagePlaceOf'
 import type { CitableEvent } from '../utils/recordingJournalScan'
 import { stripTerminalControls } from '../utils/stripTerminalControls'
 import { toTestShapedFacts } from '../utils/toTestShapedFacts'
@@ -39,7 +39,7 @@ export type RecordedStop = {
   /** The page, content script or worker an extension's stop ran in, told apart from the same one loaded or started again; absent for a run of one program. */
   context?: string
   /** The page of the application the stop belongs to; absent for a run that names no pages. */
-  page?: ObservedPage
+  page?: PagePlace
   /** The stopped function, as the debugger named it. */
   functionName: string
   facts: readonly NodeTestFact[]

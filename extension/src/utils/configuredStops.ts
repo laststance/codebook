@@ -27,6 +27,10 @@ export function configuredStops(
         ...(configuration.page === undefined
           ? {}
           : { page: configuration.page }),
+        // And for the copy of its file that the project's proxy runs.
+        ...(configuration.runsIn === undefined
+          ? {}
+          : { runsIn: configuration.runsIn }),
       },
       ...(configuration.additionalStops ?? []),
     ]
