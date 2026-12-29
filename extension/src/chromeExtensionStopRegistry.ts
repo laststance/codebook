@@ -81,8 +81,8 @@ export class ExtensionStopRegistry {
   private readonly placed = new Set<OwnedRepositoryBreakpoint>()
   /** How often each place was set anew. */
   private readonly replacements = new Map<string, number>()
-  /** The lines that a stop was moved to, also after it was set anew: a hit there can still be on its way. */
-  private readonly movedTo: SourceLine[] = []
+  /** The lines that a stop was moved to, also after it was set anew: a hit there can still be on its way. One on which the learner has or had a breakpoint of their own stays theirs. */
+  private readonly movedTo: (SourceLine & { isLearners: boolean })[] = []
 
   constructor(private readonly stops: readonly ResolvedExtensionStop[]) {}
 
@@ -195,6 +195,9 @@ export class ExtensionStopRegistry {
    * @example registry.replaceMoved(pageSession) // => [3]
    */
   replaceMoved(session: vscode.DebugSession): StopNumber[] {
+    // A breakpoint that the learner sets or removes brings an answer of the adapters as well.
+    for (const place of this.movedTo)
+      place.isLearners ||= hasLearnerBreakpointOn(place)
     return [...this.physicals].flatMap(([key, physical]) => {
       const live = this.logical.filter(
         (entry) => entry.physical === physical && !entry.retired,
@@ -215,7 +218,9 @@ export class ExtensionStopRegistry {
     const isKnown = this.movedTo.some(
       (known) => known.path === path && known.line === line,
     )
-    if (!isKnown) this.movedTo.push({ path, line })
+    if (isKnown) return
+    const isLearners = hasLearnerBreakpointOn({ path, line })
+    this.movedTo.push({ path, line, isLearners })
   }
 
   /** Puts a fresh breakpoint on the line of a moved one. Where a session's debugger still had that one on its line, its id goes on naming the stop. */
@@ -257,7 +262,9 @@ export class ExtensionStopRegistry {
    * @example registry.linesOfMovedStops() // => [{ path: '/repo/popup.js', line: 140 }]
    */
   linesOfMovedStops(): SourceLine[] {
-    return this.movedTo.filter((place) => !hasLearnerBreakpointOn(place))
+    return this.movedTo.filter(
+      (place) => !place.isLearners && !hasLearnerBreakpointOn(place),
+    )
   }
 
   /**
@@ -306,18 +313,19 @@ export class ExtensionStopRegistry {
     )
   }
 
-  /** Whether the ids name any breakpoint that is not an owned one of this session (a learner breakpoint on the same stop). */
-  hasForeignId(
+  /** Whether a hit of a stop is a breakpoint of the learner's too: another id than Codebook's comes with it, and they have one on that line. Without theirs it is a stop that was moved there. */
+  isLearnersToo(
     session: vscode.DebugSession,
     hitBreakpointIds: readonly number[],
+    { stop }: LogicalExtensionStop,
   ): boolean {
-    const owned = new Set(
-      this.logical.flatMap((entry) => {
-        const id = this.idOf(entry.physical, session)
-        return id === undefined ? [] : [id]
-      }),
+    const owned = this.logical.map(({ physical }) =>
+      this.idOf(physical, session),
     )
-    return hitBreakpointIds.some((id) => !owned.has(id))
+    return (
+      hitBreakpointIds.some((id) => !owned.includes(id)) &&
+      hasLearnerBreakpointOn({ path: stop.absolutePath, line: stop.line })
+    )
   }
 
   /** Retires a logical stop; its physical breakpoint is removed once every logical stop on it is retired. */

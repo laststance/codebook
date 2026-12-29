@@ -663,6 +663,7 @@ test('a learner breakpoint sharing the line of a live declared stop keeps the pa
   // Arrange
   const run = await readyRun([PAGE_STOP])
   const ownedId = run.editor.adapterIdAt(run.page, 'popup.js', 2)
+  run.editor.learnerSetsBreakpoint('popup.js', 2)
   // Act
   run.editor.adapter.stop(run.page, 'breakpoint', [ownedId, 9_999], {
     file: run.editor.path('popup.js'),
@@ -809,6 +810,80 @@ test('a hit on a line where a stop was moved to is the learner’s when they hav
   await until(() => run.debug.pauses().length === 1)
   // Assert
   assert.equal(run.debug.pauses()[0]?.kind, 'learner')
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
+// protects=a stop is reached also when another one was moved onto its line, so that the debugger names both; fails_when=the hit counts for nobody and the thread runs past the declared stop; no_claim=what makes a debugger move one
+test('a stop pauses when another stop was moved onto its line', async () => {
+  // Arrange
+  const run = await readyRun([PAGE_STOP, SECOND_PAGE_STOP])
+  const movedId = run.editor.adapterIdAt(run.page, 'popup.js', 2)
+  const secondId = run.editor.adapterIdAt(run.page, 'popup.js', 3)
+  run.editor.adapter.breakpointNews(run.page, movedId, true, 3)
+  // Act
+  run.editor.adapter.stop(run.page, 'breakpoint', [movedId, secondId], {
+    file: run.editor.path('popup.js'),
+    line: 3,
+  })
+  await until(() => run.debug.pauses()[0]?.status === 'captured')
+  // Assert
+  assert.equal(run.debug.pauses()[0]?.kind, 'declared')
+  assert.deepEqual(plain(run.debug.stopsNotReached()), [1])
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
+// protects=a line where the learner had a breakpoint of their own stays theirs, also when they take it away while its hit is on its way; fails_when=Codebook continues the pause because a stop was moved to that line earlier; no_claim=which breakpoint the debugger names
+test('a hit where the learner had a breakpoint is theirs although a stop was moved there before', async () => {
+  // Arrange
+  const run = await readyRun([PAGE_STOP])
+  run.editor.movesBreakpoint('popup.js', 2, 140)
+  await until(() =>
+    run.events.some(({ type }) => type === 'chrome-extension.stop-replaced'),
+  )
+  run.editor.learnerSetsBreakpoint('popup.js', 140)
+  run.editor.movesBreakpoint('popup.js', 140, 140)
+  await new Promise((resolve) => setImmediate(resolve))
+  run.editor.learnerRemovesBreakpoint('popup.js', 140)
+  // Act
+  run.editor.adapter.stop(run.page, 'breakpoint', [9_999], {
+    file: run.editor.path('popup.js'),
+    line: 140,
+  })
+  await until(() => run.debug.pauses().length === 1)
+  // Assert
+  assert.equal(run.debug.pauses()[0]?.kind, 'learner')
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
+// protects=a worker that ends while Codebook reads where it stands ends the run with that reason; fails_when=a pause of a session that is gone stays open and the run waits for it; no_claim=why a worker ends
+test('a worker that ends while its place is read is told as lost', async (context) => {
+  // Arrange
+  const run = await readyRun([PAGE_STOP, WORKER_STOP])
+  run.editor.movesBreakpoint('popup.js', 2, 140)
+  await until(() =>
+    run.events.some(({ type }) => type === 'chrome-extension.stop-replaced'),
+  )
+  const reading = defer<void>()
+  context.after(() => reading.resolve())
+  run.editor.holdStackTrace(reading.promise)
+  // Act
+  run.editor.adapter.stop(run.worker, 'breakpoint', [9_999], {
+    file: run.editor.path('service-worker.js'),
+    line: 9,
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  run.editor.adapter.end(run.worker)
+  reading.resolve()
+  await until(() => run.failures.length > 0)
+  // Assert
+  assert.deepEqual(
+    run.failures.map((error) => error.code),
+    ['SERVICE_WORKER_LOST'],
+  )
+  assert.deepEqual(run.debug.pauses(), [])
   await run.debug.release()
   await run.editor.dispose()
 })

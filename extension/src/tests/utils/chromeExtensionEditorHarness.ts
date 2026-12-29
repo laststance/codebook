@@ -614,6 +614,15 @@ export async function extensionEditorHarness(
         body: { breakpoints: [] },
       })
     },
+    /** The learner takes a breakpoint away, and no adapter has answered it yet. */
+    learnerRemovesBreakpoint(file: string, line: number): void {
+      const index = editorBreakpoints.findIndex(
+        (entry) =>
+          entry.location.uri.fsPath === join(folder, file) &&
+          entry.location.range.start.line === line - 1,
+      )
+      editorBreakpoints.splice(index, 1)
+    },
     /** The learner sets a breakpoint of their own. */
     learnerSetsBreakpoint(file: string, line: number, column = 1): void {
       editorBreakpoints.push(
