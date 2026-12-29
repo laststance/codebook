@@ -34,7 +34,7 @@ const PLAN_FILE = fileURLToPath(
 const TEST_SOURCES = fileURLToPath(new URL('../src/tests/', import.meta.url))
 /** The keys of a plan, in the order its refusals name them. */
 const PLAN_KEYS = ['files', 'jobs', 'runs', 'concurrency', 'coverage']
-/** The most parallel jobs of one stress run: the organization runs 20 jobs at once. */
+/** The most parallel jobs of one stress run: the organization runs 60 jobs at once, and a pull request's head takes 37 of them. */
 export const MAX_STRESS_JOBS = 20
 /** A compiled test file as `stress-tests.mjs` takes it from `extension/`; the group is the test's name. */
 const COMPILED_TEST_FILE = /^dist\/tests\/([\w.-]+)\.test\.js$/

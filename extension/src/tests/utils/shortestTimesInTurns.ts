@@ -21,7 +21,7 @@ export function threadCpuSnapshot(
 
 /**
  * Reads the processor time the calling thread has used, as a clock for {@link shortestTimesInTurns} that stands still while the thread waits for a processor.
- * Why: under the parallel suite the elapsed time of a run also counts the other processes' work, which no number of turns takes out for certain. Used in the worker of the select-pairs timing test in `withServedAddresses.test.ts`.
+ * Why: under the parallel suite the elapsed time of a run also counts the other processes' work, which no number of turns takes out for certain. Used in the worker of the select-pairs timing test in `withServedAddressesSelectPairs.test.ts`.
  * @returns The thread's user and system time in milliseconds.
  * @throws When the runtime cannot read a thread's processor time, so a comparison never mixes two clocks.
  * @example
@@ -35,7 +35,7 @@ export function threadCpuMs(): number {
 /**
  * Times a measured run and its baseline in turns (measured, baseline, measured, baseline, …) and answers each one's shortest time, so a ratio of the two compares runs taken in the same moments of the machine.
  * Why: timing-ratio tests that timed every run of one side first and the other side's runs after let one busy moment of the parallel suite fall on all runs of one side: the reader took 34.8 ms against the parser's 10.4 ms, a ratio of 3.3 against a bound of 2, while the test alone gave 1.46 to 1.67 (Discussion 354). A load that covers every run of one side still lengthens it alone.
- * Runs in the worker threads of the reader's timing-ratio tests in `withServedAddresses.test.ts` (`servingTimes` and the select-pairs parser test), which require its compiled file by path.
+ * Runs in the worker threads of the reader's timing-ratio tests, the `withServedAddresses*.test.ts` files (`servingTimes` and the select-pairs parser test), which require its compiled file by path.
  * @param measured - The run whose time the test bounds.
  * @param baseline - The run whose time the bound is a multiple of.
  * @param runs - How many times each run is timed, at least once.

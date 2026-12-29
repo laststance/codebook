@@ -55,7 +55,7 @@ async function pageHoldsTheToken(context: TestContext) {
         run.library,
         run.service.recordings!,
       ),
-    /** Lets the page send its request, which PHP serves up to its stop, and the run come to its result. */
+    /** Lets the page send its request, which PHP serves up to its stop, the run come to its result and its application end: until then the state still moves, and a study is not saved from a state that moves while it is read. */
     finish: async (): Promise<void> => {
       await run.harness.run.continue('browser', snapshot.pause)
       const request = run.harness.php.hit(
@@ -66,6 +66,10 @@ async function pageHoldsTheToken(context: TestContext) {
       await run.harness.run.continue('server', pause)
       await request
       await run.completed()
+      await waitUntil(() => {
+        const { resourcesReleased, state } = run.service.state(run.record)
+        return resourcesReleased && state !== 'stopping'
+      }, 'the end of the application')
     },
     /** Opens the study and its recording as a new window does. */
     reopened: async (studyId: string) => {

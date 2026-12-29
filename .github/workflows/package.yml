@@ -44,8 +44,10 @@ jobs:
       # This comparison proves those tests run the same bytes the compiler writes here.
       - name: Compare the Test workflow's unchecked emit with the compiler output
         run: node extension/scripts/build-fast.mjs --check
-      - name: Run actual package and failure regressions
-        run: pnpm --dir extension test:package
+      # The script tests (`test:package`) run in the exact-HEAD gate before every merge, not here. A later commit of documents
+      # alone merges on the gate of its ancestor, so CI itself still compares the five version places (CHANGELOG.md is one).
+      - name: Check that the five version places agree
+        run: node extension/scripts/bump-version.mjs --check
       - name: Produce and verify private VSIX
         run: |
           mkdir -p artifacts/packages

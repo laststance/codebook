@@ -259,7 +259,7 @@ function findFirstVersionHeading(headings) {
 /**
  * Checks that the five places agree, for `--check`.
  *
- * Why: a partial bump must fail CI (`test:package`) and the release commit; a feature branch's `## [Unreleased]` section must not.
+ * Why: a partial bump must fail CI (the package job runs `--check`), the gate (`test:package`) and the release commit; a feature branch's `## [Unreleased]` section must not.
  * Called by {@link runBump} for `--check`.
  *
  * @param {string} root - Repository root.

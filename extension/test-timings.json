@@ -13725,79 +13725,39 @@
       "totalMs": 33
     },
     "withServedAddresses.test.js": {
-      "totalMs": 17325,
+      "totalMs": 3218
+    },
+    "withServedAddressesClosedSvg.test.js": {
+      "totalMs": 50654,
       "tests": {
-        "HTML form, button, heading, table and formatting rules keep later foreign links visible": 1,
-        "a </p> or </br> leaves svg and a heading end closes an open heading of any other level, so what follows is judged where a browser reads it": 0,
-        "a </table> in a template closes the open caption, table section or row though no table is open, so a link in a later svg style loses its link": 0,
-        "a block or list item start inside an open select leaves the paragraph or list item opened before the select open, so a link in the svg after a formatting end loses its link": 0,
-        "a delayed CPU result for the previous Wiki worker turn cannot stop the next ordinary calibration": 0,
-        "a delayed Wiki worker update keeps only the time remaining on the latest call": 0,
-        "a feDropShadow start or end in svg content is written in svg case as Chrome writes it, so the link after a plaintext or in a CDATA start is judged where a browser reads it": 0,
-        "a formatting end removes the entry of a formatting element closed earlier, also after a caption or a cell closed, and a form end forgets a form left in a table, so a link in a later svg style loses its link": 0,
-        "a frame’s srcdoc loses its effect, whatever it holds and in any case of its name": 0,
-        "a heading-family end from a foreign child restores HTML style text": 0,
-        "a hidden input closes an open select in a table caption but not in the table itself, as Chromium reads them": 0,
-        "a hidden input in a table body or a row, or written HIDDEN, leaves an open select open, so Chrome reads the style after the select as text, and its link loses its link where the older select rules follow it": 0,
-        "a link after a noscript is judged as a browser with scripting reads it, and a link inside the noscript, which a browser without scripting follows, loses its link too": 0,
-        "a link inside svg’s style or script, inside MathML’s text after it, and after a script whose text holds <!--<script> … </script> is judged where a browser reads it": 0,
-        "a link right after a quoted value, after an end tag whose value holds >, and after the less usual ends of a comment is judged": 0,
-        "a link that a comment’s end lets out of what looks like a quoted value loses its link, and the text after it stays": 0,
-        "a meta element that sets the referrer policy loses its effect, in any case, while the shell’s other metas and a field named referrer stay": 0,
-        "a name inside a tag that looks like another tag’s start is renamed once, and a reference past the last code point is read as the replacement character": 0,
-        "a quote, an inline quote and an edit whose cite names another scheme or a network path lose that address, as the publisher refuses it, and a cite of the web stays": 0,
-        "a referrerpolicy attribute loses its effect on every element, in any case": 0,
-        "a refresh written with references with or without their semicolon, or in capitals, loses its effect, and the shell’s charset, viewport and Content-Security-Policy stay": 0,
-        "a refresh written with spaces around its keyword loses its effect": 0,
-        "a refused link past the first 64 KiB of a page with CRLF line ends loses its link at its own place": 35,
-        "a select inside svg markup with a column group or frameset keeps the mode it came in, open, closed or after a table in it, so Chrome reads a later style as text, and the link in it loses its link where the older select rules read it as a tag": 0,
-        "a slower Wiki timing turn finishes within its own ordinary-page budget and a stalled turn still stops": 1,
-        "a source link keeps unknown character references when it is bound to the serving editor": 0,
-        "a style inside a select is text in Chrome’s reading, and the link in it loses its link, as the older select rules read it as a link": 0,
-        "a tbody, tfoot or thead end in a row whose section is absent, or open only in an outer table, cannot close the row, so a link in a later svg style loses its link": 0,
-        "a template or a table that closes inside svg or MathML markup with a table cell’s name leaves the table’s mode as a browser reads it, so the page is read without a throw and the link after the table loses its link": 0,
-        "a two-turn elapsed overrun gets exactly three confirmation pairs and preserves the fastest original baseline": 0,
-        "after a select in a table part, a template, svg or MathML, nested or not, closes by its end, an input, a keygen, a textarea or a table token, the reading by the older select rules takes as a tag every link a browser of those rules keeps": 118,
-        "all original duplicate URL attributes lose their effects": 0,
-        "an absent table section cannot hide a foreign link while a matching section restores style text": 0,
-        "an address that a browser reads as a network path or another scheme once it reads its references loses its effect, and a path with an escaped ampersand stays": 0,
-        "an attribute after a slash right after the tag’s name is judged": 0,
-        "an attribute value with a C1 number or a reference to a character outside ASCII is read as Chrome reads it": 0,
-        "an editor link after a select that a table row, a new cell or an input closes loses its link where Chromium reads it": 1,
-        "an editor link that Chrome reads as text in a raw-text element opened in a select, in a CDATA section there or in a noscript loses its link, so no browser reading follows it": 2,
-        "an end inside an svg or MathML integration point in an open select that names an element opened outside the point is ignored, so the link after a plaintext loses its link": 0,
-        "an end tag closes an svg element whose name holds a letter outside ASCII only when the names match with A to Z lowered, so the link after it is judged where a browser reads it": 0,
-        "an end tag in MathML content leaves open an svg element whose name svg writes in mixed case, so a plaintext or xmp after it holds text as a browser reads it": 0,
-        "an end tag in svg content with a name svg writes in mixed case leaves an HTML element of the lower-case name open, so the link after a plaintext in the svg loses its link": 1,
-        "an end tag inside an open select that names an element opened before it is ignored, so a link after a plaintext or in an xmp of the svg or MathML in the select loses its link": 1,
-        "an end tag still closes an svg element after an inner one of the same name closed, so the link after it is judged where a browser reads it": 0,
-        "an end tag that names the MathML or svg integration point an HTML element is open in is ignored, so the link in a CDATA start after it loses its link": 0,
-        "an href after an attribute name that starts with = is judged, and an href inside the value of a name = is served as written": 0,
-        "an ignored outer SVG end does not hide a link after an HTML child closes": 0,
-        "an svg animation of href or xlink:href loses its attributeName, written plainly or with references, and an animation of anything else stays": 0,
-        "an unavailable Wiki worker CPU reading expires the current measured call": 0,
-        "an unknown constructor element stays readable and its refused link loses its effect": 0,
-        "browser addresses trim every C0 control and ASCII space only at their ends and keep other spaces": 0,
-        "current select rules keep foreign elements, end tags, table resets and templates": 2,
-        "markup a browser reads as a comment, as a style’s or a script’s text or inside a quoted value is served as written, and a link after each is still judged": 0,
-        "select pairs under deep nesting slow the reader down at most twice as much as they slow the HTML parser alone": 741,
-        "the Wiki timing worker reports a completed ordinary link through its real message channel": 207,
-        "the Wiki timing worker stops a stuck ordinary-page calibration and clears its timer on exit": 0,
-        "the Wiki worker can resume a descheduled turn but still stops a CPU overrun or a blocked call": 2,
-        "the reader filters a page of more than 1 MB built to make a reading from every < slow within four times the time of an ordinary page of that size": 2189,
-        "the reader filters a page of more than 1 MB of deep plain, table-held or foreign nesting with unmatched ends of any name within four times the time of an ordinary page": 4088,
-        "the reader filters a page of more than 1 MB of select pairs after deep nesting, which it also reads by the select rules before 2025, within four times the time of an ordinary page": 396,
-        "the reader filters a page of more than 1 MB with a select, a noscript and an svg closed before its body end, or before its end without a body end, with its script tag put in as the reader serves it, within six times the time of an ordinary page served the same way": 4561,
-        "the reader filters a page of more than 1 MB with a select, a noscript and an svg open before its body end, or before its end without a body end, with its script tag put in as the reader serves it, within four times the time of an ordinary page served the same way": 3559,
-        "the reader filters an ordinary page of more than 1 MB within three times the time of its first half": 624,
-        "the reader reads the same attributes and values as the shipped publisher in pages the publisher accepts, with comments, quoted brackets, bare values and escaped code": 5,
-        "the reader serves a page of more than 1 MB built to make a pattern of its tags or its ids slow, Codebook’s addresses and the rail’s entry included, within four times the time of an ordinary page of that size": 779,
-        "the reader takes the effect from an address of another scheme in exactly the attributes in which the shipped publisher refuses it": 1,
-        "the select end, an end of an element opened inside the select, a cell end and a paragraph end still close the svg in an open select, so Chrome reads a plaintext after them as text, and the link after the select loses its link where the older select rules follow it": 0,
-        "the timing-ratio tests time the measured run and its baseline in turns and compare the shortest time of each": 1,
-        "wall-clock comparisons work without thread CPU counters and wall-only callers never read them": 0,
-        "when renaming a link the older select rules read leaves an svg open in Chrome’s reading, the filter reads the page again, and the link Chrome then reads in an svg script loses its link too": 1,
-        "without parent-side worker CPU sampling, a measured Wiki turn stays open until its hard wall deadline": 0
+        "the reader filters a page of more than 1 MB with a select, a noscript and an svg closed before its body end, or before its end without a body end, with its script tag put in as the reader serves it, within six times the time of an ordinary page served the same way": 50654
+      }
+    },
+    "withServedAddressesCraftedTags.test.js": {
+      "totalMs": 47152,
+      "tests": {
+        "the reader filters a page of more than 1 MB built to make a reading from every < slow within four times the time of an ordinary page of that size": 32004,
+        "the reader filters an ordinary page of more than 1 MB within three times the time of its first half": 6586,
+        "the reader serves a page of more than 1 MB built to make a pattern of its tags or its ids slow, Codebook’s addresses and the rail’s entry included, within four times the time of an ordinary page of that size": 8562
+      }
+    },
+    "withServedAddressesDeepNesting.test.js": {
+      "totalMs": 50164,
+      "tests": {
+        "the reader filters a page of more than 1 MB of deep plain, table-held or foreign nesting with unmatched ends of any name within four times the time of an ordinary page": 50164
+      }
+    },
+    "withServedAddressesOpenSvg.test.js": {
+      "totalMs": 38703,
+      "tests": {
+        "the reader filters a page of more than 1 MB with a select, a noscript and an svg open before its body end, or before its end without a body end, with its script tag put in as the reader serves it, within four times the time of an ordinary page served the same way": 38703
+      }
+    },
+    "withServedAddressesSelectPairs.test.js": {
+      "totalMs": 12438,
+      "tests": {
+        "select pairs under deep nesting slow the reader down at most twice as much as they slow the HTML parser alone": 8470,
+        "the reader filters a page of more than 1 MB of select pairs after deep nesting, which it also reads by the select rules before 2025, within four times the time of an ordinary page": 3968
       }
     },
     "withStorageLock.test.js": {

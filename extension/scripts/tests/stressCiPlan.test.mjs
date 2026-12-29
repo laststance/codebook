@@ -158,7 +158,7 @@ test('a plan with a misspelt key or without coverage is refused by the key’s n
   )
 })
 
-// protects=the organization's 20 concurrent jobs and the stress command's own bounds: a plan out of range never starts a job; fails_when=21 jobs, 0 runs, a fractional or too large concurrency, or coverage written as text pass the check; no_claim=that GitHub runs twenty jobs at once (the organization's plan decides that)
+// protects=the runners other runs need (a stress run takes at most 20 of the organization's 60 concurrent jobs) and the stress command's own bounds: a plan out of range never starts a job; fails_when=21 jobs, 0 runs, a fractional or too large concurrency, or coverage written as text pass the check; no_claim=that GitHub runs twenty jobs at once (the organization's plan decides that)
 test('more than twenty jobs, zero runs, a fractional or too large concurrency and coverage written as text are each refused', () => {
   // Arrange
   const plan = {

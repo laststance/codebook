@@ -427,7 +427,7 @@ function testSourcesRunBy(workflow) {
   )
 }
 
-// protects=every script test runs in the gate and in CI, and package.test.mjs, which builds dist anew, runs after the others that read it; fails_when=a new script test matches no pattern of the command, one runs twice, or the command names its files in a way Fallow does not read (its health then takes covered code for untested, or its mutation job runs every test for each change); no_claim=what the tests hold
+// protects=every script test runs in the exact-HEAD gate, and package.test.mjs, which builds dist anew, runs after the others that read it; fails_when=a new script test matches no pattern of the command, one runs twice, or the command names its files in a way Fallow does not read (its health then takes covered code for untested, or its mutation job runs every test for each change); no_claim=what the tests hold
 test('the command of the package tests names each script test once by plain patterns, and the package test alone at the end', async () => {
   // Arrange
   const manifest = JSON.parse(await repositoryText('extension/package.json'))
@@ -1937,7 +1937,7 @@ test('the Format workflow checks formatting with a pinned Bun running bun fmt', 
   assert.equal(manifest.scripts.format, 'cd .. && bun fmt')
 })
 
-// Value: protects=the split of the Fallow workflow: each check (measured health, dupes, dead-code, architecture, mutation) runs in a job of its own, so the 10 to 12 minutes of the measured health run never delay the one-minute static checks and a failed check never hides another; fails_when=two checks share a job again, a check's job runs another script (the health job a separate build again, which checkHealth.mjs already runs itself), or a job lacks the shared prepare action; why_new=Cycle 0062 task 19; Cycle 0094 task 9 (Discussion 185) dropped the health job's redundant Build step; Cycle 0094 task 11 replaced the single measured run with the shard and merge jobs of the sharded run (decision D16); seam=the text of .github/workflows/fallow.yml; no_claim=that the jobs start without queueing behind the plan's 20 concurrent jobs (CI measures that)
+// Value: protects=the split of the Fallow workflow: each check (measured health, dupes, dead-code, architecture, mutation) runs in a job of its own, so the minutes of the measured health run never delay the one-minute static checks and a failed check never hides another; fails_when=two checks share a job again, a check's job runs another script (the health job a separate build again, which checkHealth.mjs already runs itself), or a job lacks the shared prepare action; why_new=Cycle 0062 task 19; Cycle 0094 task 9 (Discussion 185) dropped the health job's redundant Build step; Cycle 0094 task 11 replaced the single measured run with the shard and merge jobs of the sharded run (decision D16); seam=the text of .github/workflows/fallow.yml; no_claim=that the jobs start without queueing behind the plan's 60 concurrent jobs (CI measures that)
 test('the Fallow workflow runs measured health, dupes, dead-code, architecture and mutation each in a job of its own', async () => {
   // Arrange
   const workflow = await repositoryText('.github/workflows/fallow.yml')
@@ -1978,7 +1978,7 @@ test('the Fallow workflow runs measured health, dupes, dead-code, architecture a
       (match) => match[1],
     ),
     [
-      'pnpm --dir extension health --shard ${{ matrix.shard }}/3 --out "$RUNNER_TEMP/health-shard"',
+      'pnpm --dir extension health --shard ${{ matrix.shard }}/${{ strategy.job-total }} --out "$RUNNER_TEMP/health-shard"',
     ],
   )
   assert.deepEqual(
@@ -1995,8 +1995,8 @@ test('the Fallow workflow runs measured health, dupes, dead-code, architecture a
     assert.match(job, /uses: \.\/\.github\/actions\/prepare\n/)
 })
 
-// Value: protects=the sharded measured health run (Cycle 0094 task 11, decision D16): three shard jobs each run one share of the test files and upload their dumps, one merge job downloads every shard result and scores health, also after a failed shard; fails_when=the shard matrix and the shard total in the command differ, a shard job uploads under another name than the merge downloads, the merge is skipped after a failed shard (a skipped job reads as passing), or an artifact action is pinned by a tag instead of a full commit; why_new=Cycle 0094 task 11 (Discussion 185 step 2, eng review R7); seam=the text of .github/workflows/fallow.yml; no_claim=that GitHub runs the matrix or that the two coverage maps are equal (the merge job's own exit shows that)
-test('the Fallow workflow measures health in three shards and merges them into one score, with artifact actions pinned to commits', async () => {
+// Value: protects=the sharded measured health run (Cycle 0094 task 11, decision D16; twelve shards since Issue 550): twelve shard jobs each run one share of the test files and upload their dumps, one merge job downloads every shard result and scores health, also after a failed shard; fails_when=a shard leaves the matrix, the command names a total of its own instead of the size of the matrix (the two can then differ), a shard job uploads under another name than the merge downloads, the merge is skipped after a failed shard (a skipped job reads as passing), or an artifact action is pinned by a tag instead of a full commit; why_new=Cycle 0094 task 11 (Discussion 185 step 2, eng review R7); seam=the text of .github/workflows/fallow.yml; no_claim=that GitHub runs the matrix or that the two coverage maps are equal (the merge job's own exit shows that)
+test('the Fallow workflow measures health in twelve shards and merges them into one score, with artifact actions pinned to commits', async () => {
   // Arrange
   const workflow = await repositoryText('.github/workflows/fallow.yml')
 
@@ -2010,10 +2010,13 @@ test('the Fallow workflow measures health in three shards and merges them into o
   ].map((match) => match[1])
 
   // Assert
-  assert.match(withoutComments, /\n {8}shard: \[1, 2, 3\]\n/)
   assert.match(
     withoutComments,
-    /health --shard \$\{\{ matrix\.shard \}\}\/3 --out "\$RUNNER_TEMP\/health-shard"\n/,
+    /\n {8}shard: \[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12\]\n/,
+  )
+  assert.match(
+    withoutComments,
+    /health --shard \$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\} --out "\$RUNNER_TEMP\/health-shard"\n/,
   )
   assert.match(
     withoutComments,
@@ -2040,6 +2043,33 @@ test('the Fallow workflow measures health in three shards and merges them into o
       'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2',
     ],
   )
+})
+
+// protects=what the job that makes the VSIX checks before it uploads one: the compaction hook, the typed build, the emit comparison the Test jobs rely on, the version places and the package itself, and no suite of the script tests, which the exact-HEAD gate runs before every merge; fails_when=a command joins this job (the suite again, however it is written), leaves it, or changes its place; no_claim=that the commands pass or how long the job takes (its CI run shows both)
+test('the package job checks the emit, the version places and the VSIX, and runs no suite of script tests', async () => {
+  // Arrange
+  const workflow = await repositoryText('.github/workflows/package.yml')
+
+  // Act
+  // The inline script that reads both receipts is named by its start; its text is no part of this pin.
+  const commands = runCommandsOf(workflow).map((command) =>
+    command.startsWith("node -e '") ? 'node -e' : command,
+  )
+
+  // Assert
+  assert.deepEqual(commands, [
+    'node --test .claude/restore-product-context.test.mjs',
+    'pnpm --dir extension install --frozen-lockfile',
+    'pnpm --dir extension build',
+    'node extension/scripts/build-fast.mjs --check',
+    'node extension/scripts/bump-version.mjs --check',
+    'mkdir -p artifacts/packages',
+    'node extension/scripts/package.mjs --out artifacts/packages/codebook.vsix > artifacts/packages/build-receipt.json',
+    'node extension/scripts/check-package.mjs artifacts/packages/codebook.vsix > artifacts/packages/verification.json',
+    'node -e',
+    'cd artifacts/packages',
+    'sha256sum codebook.vsix > SHA256SUMS',
+  ])
 })
 
 // Value: protects=the owner's rule that every free local Fallow analysis runs in CI: audit gates the change against its base with the committed baselines, and flags, security, suppressions and audit decisions run beside it in one job's parallel steps and only report; fails_when=an analysis leaves the workflow, audit stops gating (a fallback after it, or a pipe to tee without the pipefail of an explicit bash shell) or loses its base or baselines, a reporting analysis can fail the job, or the analyses move into jobs of their own; why_new=Cycle 0073 dependency step (owner rule of 2026-11-02); Cycle 0177 added the decisions a change makes; the Fallow 4 update renamed the commands, kept what each step reports and dropped the similar-code step, which only ever reported its missing companion package; seam=the text of .github/workflows/fallow.yml; no_claim=that GitHub runs the parallel group, or what each analysis finds (CI shows those)
