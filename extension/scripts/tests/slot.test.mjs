@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -49,24 +49,38 @@ test(
   },
 )
 
-// Value: protects=an agent from waiting forever for a build that was killed; fails_when=the place of a process that has ended stays taken; no_claim=a process id that the system gave to another process since
+// Value: protects=the machine while a killed wrapper's build still runs, and an agent from waiting forever after it; fails_when=the place is free although the build goes on, or stays taken although it ended; no_claim=a build that starts a process of its own session
 test(
-  'the place of a command that was killed is free again',
+  'a place is taken as long as something of its command runs',
   onlyWithBash,
   async (context) => {
     // Arrange
     const folder = await mkdtemp(join(tmpdir(), 'codebook-slot-'))
     context.after(() => rm(folder, { recursive: true, force: true }))
-    const place = join(folder, 'codebook/slots/1')
-    await mkdir(place, { recursive: true })
-    // Above the largest process id of macOS and Linux.
-    await writeFile(join(place, 'pid'), '99999999')
+    const log = join(folder, 'log')
 
     // Act
-    const { code, stdout } = await inPlace(folder, 1, 'echo built')
+    await inPlace(
+      folder,
+      1,
+      `(sleep 1; echo child >> '${log}') >/dev/null 2>&1 & kill -9 $$`,
+    )
+    await inPlace(folder, 1, `echo next >> '${log}'`)
 
     // Assert
-    assert.equal(code, 0)
-    assert.equal(stdout, 'built\n')
+    assert.equal(await readFile(log, 'utf8'), 'child\nnext\n')
   },
 )
+
+// Value: protects=an agent from a wait without end; fails_when=a number of places that cannot be is taken; no_claim=a number the machine cannot bear
+test('no place at all is refused at once', onlyWithBash, async (context) => {
+  // Arrange
+  const folder = await mkdtemp(join(tmpdir(), 'codebook-slot-'))
+  context.after(() => rm(folder, { recursive: true, force: true }))
+
+  // Act
+  const { code } = await inPlace(folder, 0, 'echo built')
+
+  // Assert
+  assert.equal(code, 2)
+})

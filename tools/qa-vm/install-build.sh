@@ -12,4 +12,4 @@ cua sb exec "$vm" -- 'mkdir -p ~/qa/scripts ~/Downloads/codebook-builds'
 cua sb cp "$here/guest/install.sh" "$vm:/Users/lume/qa/scripts/install.sh" >/dev/null
 cua sb cp "$file" "$vm:/Users/lume/Downloads/codebook-builds/$name" >/dev/null
 shasum -a 256 "$file" | cut -c1-16
-cua sb exec --timeout 120 "$vm" -- "QA_PROFILE='${QA_PROFILE:-Codebook QA 0191}' bash ~/qa/scripts/install.sh ~/Downloads/codebook-builds/$name; rm ~/Downloads/codebook-builds/$name"
+cua sb exec --timeout 120 "$vm" -- "QA_PROFILE='${QA_PROFILE:-Codebook QA 0191}' bash ~/qa/scripts/install.sh ~/Downloads/codebook-builds/$name; status=\$?; rm ~/Downloads/codebook-builds/$name; exit \$status"

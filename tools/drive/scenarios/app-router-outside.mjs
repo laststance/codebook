@@ -2,6 +2,7 @@
 export default {
   application: 'several-pages',
   name: 'A stop past its citation',
+  pauses: 5,
   endsWith: 'the citation of the stop ends at line',
   entryPath: '/sign-in',
   before: [{ kind: 'visible', selector: '#name' }],

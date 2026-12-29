@@ -12,7 +12,8 @@ set -u
 [ $# -gt 0 ] || { sed -n '2,11p' "$0"; exit 2; }
 vm=${QA_VM:-local:codebook-qa}; state=${XDG_STATE_HOME:-$HOME/.local/state}/codebook/qa-vm; mkdir -p "$state/shots"
 export CUA_HOME; CUA_HOME="$("$(dirname "$0")/cua-home.sh")"
-cua do switch "$vm" >/dev/null 2>&1
+# Without it the keys would go to the machine that was the target before.
+cua do switch "$vm" >/dev/null 2>&1 || { echo "STOP: $vm cannot be reached (cua sb ls)"; exit 3; }
 act() { cua do --no-record "$@" 2>&1 | grep -iE 'error|refus|fail|denied' | head -3; }
 front=
 # Another app can come to the front between two steps: a palette command would then go there.
@@ -33,7 +34,8 @@ for step in "$@"; do
     type) act type "$value";;
     # Typing loses characters of a long or Japanese text; the machine's clipboard does not.
     paste) printf '%s' "$value" > "$state/paste.txt"; cua sb cp "$state/paste.txt" "$vm:/tmp/paste.txt" >/dev/null 2>&1; rm "$state/paste.txt"
-      cua sb exec "$vm" -- 'LANG=en_US.UTF-8 pbcopy < /tmp/paste.txt; rm /tmp/paste.txt' >/dev/null 2>&1; act hotkey cmd+v;;
+      cua sb exec "$vm" -- 'LANG=en_US.UTF-8 pbcopy < /tmp/paste.txt && rm /tmp/paste.txt' >/dev/null 2>&1 || { echo "STOP: the text did not reach the machine's clipboard"; exit 3; }
+      act hotkey cmd+v;;
     key) act key "$value";;
     hot) act hotkey "$value";;
     click) act click ${value/,/ };;

@@ -77,3 +77,22 @@ test(
     assert.equal(absent.code, 1)
   },
 )
+
+// Value: protects=a password with a number sign: it is looked for as a whole; fails_when=it is cut at the sign and passes as too short; no_claim=settings over several lines
+test(
+  'a quoted secret that holds a number sign is found',
+  onlyWithPython,
+  async (context) => {
+    // Arrange
+    const { repository, storage } = await trialOf(context)
+    await writeFile(join(repository, '.env.local'), 'WORD="tea#milk#sugar" # x')
+    await writeFile(join(storage, 'chat.txt'), 'it is tea#milk#sugar')
+
+    // Act
+    const found = await search(repository, storage)
+
+    // Assert
+    assert.equal(found.code, 1)
+    assert.match(found.stdout, /HELD \.env\.local:WORD/)
+  },
+)

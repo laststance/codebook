@@ -2,6 +2,7 @@
 export default {
   application: 'several-pages',
   name: 'The list that never comes',
+  pauses: 0,
   endsWith: 'The browser shows /sign-in.',
   entryPath: '/',
   before: [{ kind: 'visible', selector: '#to-orders' }],

@@ -12,7 +12,9 @@ app() { # name of the .app, Apple team id of its maker, address
   if hdiutil attach -quiet -nobrowse -readonly -mountpoint "$folder/disk" "$file" 2>/dev/null; then found=$(ls -d "$folder"/disk/*.app | head -1)
   else ditto -x -k "$file" "$folder/files" && found=$(ls -d "$folder"/files/*.app | head -1); fi
   codesign -dv "$found" 2>&1 | grep -q "TeamIdentifier=$team" && spctl -a "$found" 2>/dev/null || { echo "$name: the signature is not its maker's"; return 1; }
-  ditto "$found" "$applications/$name.app"; [ -d "$folder/disk" ] && hdiutil detach -quiet "$folder/disk"
+  # A copy that broke off would count as installed the next time.
+  ditto "$found" "$applications/$name.app" || { rm -rf "$applications/$name.app"; echo "$name: not copied"; return 1; }
+  [ -d "$folder/disk" ] && hdiutil detach -quiet "$folder/disk"
   rm -f "$file"; echo "$name: installed $(defaults read "$applications/$name.app/Contents/Info" CFBundleShortVersionString)"
 }
 part() { case "$parts" in *" $1 "*) shift; "$@" || failures=$((failures + 1));; esac; }
@@ -29,17 +31,21 @@ merge() { ~/tools/node/bin/node -e '
   const [file, wanted] = process.argv.slice(1); mkdirSync(dirname(file), { recursive: true })
   const now = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}
   writeFileSync(file, JSON.stringify({ ...JSON.parse(wanted), ...now }, null, 2)); console.log("settings:", file.replace(process.env.HOME, "~"))' "$1" "$2"; }
+# The folder of one VS Code profile: the others belong to somebody else.
+profile_folder() { ~/tools/node/bin/node -p '
+  const profiles = JSON.parse(require("node:fs").readFileSync(process.env.HOME + "/Library/Application Support/Code/User/globalStorage/storage.json", "utf8")).userDataProfiles ?? []
+  profiles.find(({ name }) => name === process.argv[1])?.location ?? ""' "$1" 2>/dev/null; }
 settings() {
   local support="$HOME/Library/Application Support" code="/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" profile="${QA_PROFILE:-Codebook QA 0191}"
   local common="\"codebook.nodeExecutable\":\"$HOME/tools/node/bin/node\",\"security.workspace.trust.startupPrompt\":\"never\",\"extensions.autoUpdate\":false,\"window.autoDetectColorScheme\":false"
   mkdir -p ~/bin ~/trials && ln -sf "$code" ~/bin/code; grep -qs 'HOME/bin' ~/.zshrc || echo 'export PATH="$HOME/bin:$PATH"' >> ~/.zshrc
   merge "$support/Cursor/User/settings.json" "{$common,\"workbench.colorTheme\":\"Cursor Dark\"}"
   merge "$support/Devin/User/settings.json" "{$common}"
-  # VS Code makes the folder of a profile when a window opens with it.
-  [ -d "$support/Code/User/profiles" ] || { "$code" --profile "$profile" ~/trials; sleep 12; }
-  for folder in "$support"/Code/User/profiles/*/; do
-    merge "$folder/settings.json" '{"chat.permissions.default":"autoApprove","chat.defaultToCopilotHarness":false,"chat.editor.preferCopilotHarness":false,"update.mode":"default","workbench.startupEditor":"none","extensions.ignoreRecommendations":true,"telemetry.telemetryLevel":"off","window.autoDetectColorScheme":false,"window.autoDetectHighContrast":false,"workbench.colorTheme":"Dark Modern"}'
-  done
+  # VS Code makes a profile and its folder when a window opens with it.
+  local folder; folder=$(profile_folder "$profile")
+  [ -n "$folder" ] || { "$code" --profile "$profile" ~/trials; sleep 12; folder=$(profile_folder "$profile"); }
+  [ -n "$folder" ] || { echo "VS Code made no profile $profile"; return 1; }
+  merge "$support/Code/User/profiles/$folder/settings.json" '{"chat.permissions.default":"autoApprove","chat.defaultToCopilotHarness":false,"chat.editor.preferCopilotHarness":false,"update.mode":"default","workbench.startupEditor":"none","extensions.ignoreRecommendations":true,"telemetry.telemetryLevel":"off","window.autoDetectColorScheme":false,"window.autoDetectHighContrast":false,"workbench.colorTheme":"Dark Modern"}'
 }
 part node node_and_pnpm
 part vscode app "Visual Studio Code" UBF8T346G9 https://update.code.visualstudio.com/latest/darwin-arm64/stable

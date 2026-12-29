@@ -23,15 +23,17 @@ const onlyWithScripts = { skip: process.platform === 'win32' }
 
 /** Keeps the assets of one release in a folder, as the private repository does. */
 const GITHUB = `#!/usr/bin/env node
-const { copyFileSync, existsSync, mkdirSync } = require('node:fs')
+const { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } = require('node:fs')
 const { basename, join } = require('node:path')
-const [group, command, ...rest] = process.argv.slice(2)
-const after = (name) => rest[rest.indexOf(name) + 1]
+const [group, command, , file] = process.argv.slice(2)
+const after = (name) => process.argv[process.argv.indexOf(name) + 1]
 const release = join(__dirname, 'release')
 if (group === 'repo') console.log(process.env.STAND_IN_PRIVATE ?? 'true')
 else if (command === 'list') console.log(existsSync(release) ? 'checkout-files' : '')
+else if (command === 'view') console.log(readdirSync(release).join('\\n'))
 else if (command === 'create') mkdirSync(release)
-else if (command === 'upload') copyFileSync(rest[1], join(release, basename(rest[1])))
+else if (command === 'upload') copyFileSync(file, join(release, basename(file)))
+else if (command === 'delete-asset') rmSync(join(release, file))
 else if (command === 'download') copyFileSync(join(release, after('--pattern')), join(after('--dir'), after('--pattern')))
 `
 
@@ -143,5 +145,85 @@ test(
     assert.notEqual(saved.code, 0)
     assert.match(saved.stderr, /is not private/)
     assert.deepEqual((await readdir(folder)).sort(), ['gh', 'new', 'old'])
+  },
+)
+
+// Value: protects=the only copy of notes and evidence: a clone that never restored them cannot replace it by its few files; fails_when=the poorer save goes through without a word; no_claim=a file whose content was emptied
+test(
+  'a clone that lacks saved files cannot replace the save, unless it is told to',
+  onlyWithScripts,
+  async (context) => {
+    // Arrange
+    const { folder, run } = await checkoutsOf(context)
+    await mkdir(join(folder, 'old/artifacts/cycle-0001'), { recursive: true })
+    await writeFile(join(folder, 'old/artifacts/cycle-0001/録画.mp4'), 'video')
+    await mkdir(join(folder, 'new/artifacts/cycle-0002'), { recursive: true })
+    await writeFile(join(folder, 'new/artifacts/cycle-0002/still.png'), 'still')
+    await run('old', ['save', 'evidence'])
+    const before = await readdir(join(folder, 'release'))
+
+    // Act
+    const refused = await run('new', ['save', 'evidence'])
+    const after = await readdir(join(folder, 'release'))
+    const replaced = await run('new', ['save', 'evidence', '--replace'])
+
+    // Assert
+    assert.equal(refused.code, 1)
+    assert.match(refused.stderr, /1 files of the last save are not in this/)
+    assert.deepEqual(after, before)
+    assert.equal(replaced.code, 0, replaced.stderr)
+  },
+)
+
+// Value: protects=the credentials that a tried application or a tool left among the notes; fails_when=a file made for credentials is packed; no_claim=a credential inside another file
+test(
+  'files made for credentials are not saved',
+  onlyWithScripts,
+  async (context) => {
+    // Arrange
+    const { folder, run } = await checkoutsOf(context)
+    const notes = join(folder, 'old/.gstack/tmp/c1')
+    await mkdir(notes, { recursive: true })
+    for (const name of [
+      '.env',
+      '.env.local',
+      '.npmrc',
+      'a.connection.json',
+      '.env.example',
+    ])
+      await writeFile(join(notes, name), 'x')
+
+    // Act
+    await run('old', ['save', 'notes'])
+    await run('new', ['restore', 'notes'])
+
+    // Assert
+    assert.deepEqual(await readdir(join(folder, 'new/.gstack/tmp/c1')), [
+      '.env.example',
+    ])
+  },
+)
+
+// Value: protects=commits that nobody pushed: whoever saves before a deletion is told of them; fails_when=the save ends as if everything were safe; no_claim=commits that a remote holds
+test(
+  'a save names the branch that no remote holds',
+  onlyWithScripts,
+  async (context) => {
+    // Arrange
+    const { folder, run } = await checkoutsOf(context)
+    const git = (...args) =>
+      execFileSync('git', ['-C', join(folder, 'old'), ...args])
+    git('checkout', '-q', '-b', 'the-door')
+    git(
+      ...['-c', 'user.name=qa', '-c', 'user.email=qa@example.invalid'],
+      ...['commit', '-q', '--allow-empty', '-m', 'a door'],
+    )
+
+    // Act
+    const saved = await run('old', ['save'])
+
+    // Assert
+    assert.equal(saved.code, 0, saved.stderr)
+    assert.match(saved.stdout, /only here: branch the-door, 1 commits/)
   },
 )

@@ -4,7 +4,8 @@
   search-secrets.py <repository> <folder>... [--word <typed word>]...
 
 Runs in the QA machine after a trial, over the editor's storage and Codebook's. The secrets are the values of the repository's .env
-and phpunit files with 8 characters or more. Prints names and files, never a value; exits 1 when one is found.
+and phpunit files with 8 characters or more. Prints names and files, never a value; exits 1 when one is found, when a file could not
+be read and when there was nothing to look for.
 Each value is looked for as it is, escaped for JSON, URL-encoded and as Base64, also in gzip files.
 """
 import argparse, base64, gzip, json, os, re, sys, urllib.parse
@@ -21,7 +22,9 @@ for name in os.listdir(options.repository):
     if not os.path.isfile(path):
         continue
     if name.startswith('.env'):
-        found = re.findall(r'^\s*(?:export\s+)?([A-Za-z0-9_]+)\s*=\s*["\']?([^"\'\n#]*)', open(path, errors='replace').read(), re.M)
+        # A value in quotes ends at its quote, any other one at a comment.
+        found = [(key, double or single or bare) for key, double, single, bare in re.findall(
+            r'^\s*(?:export\s+)?([A-Za-z0-9_]+)\s*=[ \t]*(?:"([^"]*)"|\'([^\']*)\'|([^\n]*?)(?:\s+#.*)?$)', open(path, errors='replace').read(), re.M)]
     elif name in ('phpunit.xml', 'phpunit.xml.dist'):
         found = re.findall(r'<(?:env|server)[^>]*name="([^"]+)"[^>]*value="([^"]*)"', open(path, errors='replace').read())
     else:
@@ -38,7 +41,7 @@ def forms_of(value):
 
 
 needles = {name: forms_of(value) for name, value in values.items()}
-read, held = 0, {}
+read, skipped, held = 0, 0, {}
 for folder in options.folders:
     if not os.path.isdir(folder):
         # A folder that is not there would look like a clean one.
@@ -50,6 +53,7 @@ for folder in options.folders:
                 content = open(path, 'rb').read()
             except OSError as error:
                 print('not read:', path, error.strerror)
+                skipped += 1
                 continue
             read += 1
             if content[:2] == b'\x1f\x8b':
@@ -57,10 +61,11 @@ for folder in options.folders:
                     content = gzip.decompress(content)
                 except (OSError, EOFError):
                     print('not unpacked:', path)
+                    skipped += 1
             for secret, forms in needles.items():
                 if any(form in content for form in forms):
                     held.setdefault(secret, []).append(path)
 print(f'{read} files read, looked for:', ', '.join(sorted(values)) or 'nothing')
 for secret, paths in held.items():
     print('HELD', secret, len(paths), 'files, for example', paths[0])
-sys.exit(1 if held or not values else 0)
+sys.exit(1 if held or skipped or not values else 0)

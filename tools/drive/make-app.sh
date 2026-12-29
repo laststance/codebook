@@ -6,10 +6,13 @@
 #   wrapped                              several-pages whose files @sentry/nextjs wraps
 #   guarded-edge14, -edge15, -node15     guarded with middleware.ts under Next 14 and 15, on the edge and the Node.js runtime
 #   guarded-proxy16                      guarded with proxy.ts under Next 16
-set -eu
-name=$1; apps="$(cd "$(dirname "$0")" && pwd)/apps"; target=~/trials/drive/$name
+set -euo pipefail
+name=$1; [[ $name =~ ^[a-z0-9-]+$ ]] || { echo "no application $name"; exit 1; }
+apps="$(cd "$(dirname "$0")" && pwd)/apps"; ready=~/trials/drive/$name
 export PATH=~/tools/node/bin:$PATH NEXT_TELEMETRY_DISABLED=1
-[ -d "$target/node_modules" ] && exit 0
+[ -d "$ready" ] && exit 0
+# Made beside its place: one that was cut off is made anew the next time.
+target=$ready.making
 rm -rf "$target"; mkdir -p "$target"
 guard() { # next version, react version, file, name of the function, addition to its configuration
   cp -R "$apps/guarded/" "$target/"
@@ -38,3 +41,4 @@ else
 fi
 printf 'node_modules\n.next\nnext-env.d.ts\n*.tsbuildinfo\n' > .gitignore
 git init -q .; git add -A; git -c user.name=qa -c user.email=qa@example.invalid commit -qm "made for tools/drive"
+mv "$target" "$ready"

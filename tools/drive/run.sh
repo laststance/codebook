@@ -21,7 +21,7 @@ fi
 [ -f "$here/scenarios/$scenario.mjs" ] || { echo "no scenario $scenario"; exit 2; }
 application=$(sed -n "s/^  application: '\(.*\)',$/\1/p" "$here/scenarios/$scenario.mjs")
 bundle=$(mktemp -t codebook-drive); trap 'rm -f "$bundle"' EXIT
-COPYFILE_DISABLE=1 tar -czf "$bundle" -C "$here" drive.mjs make-app.sh apps scenarios
+COPYFILE_DISABLE=1 tar --exclude '.env*' --exclude node_modules --exclude .next -czf "$bundle" -C "$here" drive.mjs make-app.sh apps scenarios
 cua sb cp "$bundle" "$vm:/tmp/codebook-drive.tgz" >/dev/null
 cua sb exec --timeout 280 "$vm" -- "mkdir -p ~/qa/drive && tar -xzf /tmp/codebook-drive.tgz -C ~/qa/drive && rm /tmp/codebook-drive.tgz && bash ~/qa/drive/make-app.sh $application"
 # A run waits until the learner's window stands in front. Starting the server again where it runs changes nothing.

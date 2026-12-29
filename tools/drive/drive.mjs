@@ -234,6 +234,7 @@ const receipt = await tool('codebook_start', {
 const { runId, runUri } = receipt
 console.log(at(), 'started', runId)
 const out = { scenario: scenario.name, pauses: [], states: [] }
+let hasExplanationFailed = false
 let sent = 0,
   last,
   quiet = 0
@@ -295,6 +296,7 @@ try {
             interpretation: `${stop.path} runs here on ${page?.path ?? page?.route}. The value ${Object.keys(values ?? {})[0]} decides what comes next.`,
           })
         } catch (e) {
+          hasExplanationFailed = true
           console.log('explain:', e.message.slice(0, 700))
         }
       }
@@ -382,10 +384,25 @@ if (process.env.EXPLAIN && out.cites?.length) {
     })
     console.log('summary saved')
   } catch (e) {
+    hasExplanationFailed = true
     console.log('summary:', e.message.slice(0, 1500))
   }
 }
-const final = out.final ?? (await read(runUri))
+try {
+  await tool('codebook_stop', { instanceId, runId })
+} catch (e) {
+  console.log('stop:', e.message.slice(0, 200))
+}
+// The outcome of a completed run stands only after its application has ended.
+let final = await read(runUri)
+for (
+  let i = 0;
+  i < 60 && /^pending/.test(final.finalOutcome ?? 'pending');
+  i++
+) {
+  await new Promise((r) => setTimeout(r, 500))
+  final = await read(runUri)
+}
 console.log(
   at(),
   'END',
@@ -406,14 +423,18 @@ writeFileSync(
   join(homedir(), `qa/drive/${bookId}.json`),
   JSON.stringify({ ...out, final }, null, 1),
 )
-try {
-  await tool('codebook_stop', { instanceId, runId })
-} catch (e) {
-  console.log('stop:', e.message.slice(0, 200))
-}
-// A scenario without `endsWith` pauses once for each of its stops and completes; one with it ends early and says that sentence.
-const isAsWritten = scenario.endsWith
-  ? JSON.stringify(final).includes(scenario.endsWith)
-  : final.state === 'completed' && out.pauses.length === stops.length
+// What the run says in the end, beside its values and source: why it stopped, and which stops it did not reach.
+const reasons = JSON.stringify([
+  final.failure,
+  final.failures,
+  final.stopsNotReached?.map(({ reason }) => reason),
+])
+// A scenario names in `pauses` how often it pauses when not every stop is reached, and in `endsWith` what the run then says.
+const isAsWritten =
+  out.pauses.length === (scenario.pauses ?? stops.length) &&
+  (scenario.endsWith
+    ? reasons.includes(scenario.endsWith)
+    : final.finalOutcome === 'demonstrated') &&
+  !hasExplanationFailed
 console.log(isAsWritten ? 'AS WRITTEN' : 'NOT AS WRITTEN')
 process.exitCode = isAsWritten ? 0 : 1

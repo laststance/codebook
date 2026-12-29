@@ -65,8 +65,9 @@ if (command === 'setup') {
   ).propertyItems
   const found = items.filter((i) => i.itemName.includes(arg))
   console.log('windows', JSON.stringify(found))
-  if (!found.length) {
-    console.log(JSON.stringify(items.slice(0, 20)))
+  if (found.length !== 1) {
+    // Of two windows the first would be recorded, whichever that is.
+    console.log(`${found.length} windows hold this title part; name more of it`)
     process.exit(1)
   }
   await call('SetInputSettings', {

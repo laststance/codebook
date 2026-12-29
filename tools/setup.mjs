@@ -114,7 +114,10 @@ const isWatcherStarted = () => {
     `launchctl print gui/$(id -u)/io.laststance.codebook.session-watch`,
   )
   const watcher = /^\s*(\/.*session-watch\.mjs)$/m.exec(loaded)?.[1]
-  return Boolean(watcher && existsSync(watcher))
+  const program = /^\s*program = (\/.*)$/m.exec(loaded)?.[1]
+  return Boolean(
+    watcher && existsSync(watcher) && program && existsSync(program),
+  )
 }
 
 const steps = [
@@ -150,7 +153,7 @@ const steps = [
     name: 'Packages of the extension, with the commit hook',
     isDone: () =>
       succeeds(
-        'cmp extension/pnpm-lock.yaml extension/node_modules/.pnpm/lock.yaml || test extension/node_modules/.modules.yaml -nt extension/pnpm-lock.yaml',
+        'test -x "$(git rev-parse --path-format=absolute --git-path hooks/pre-commit)" && { cmp extension/pnpm-lock.yaml extension/node_modules/.pnpm/lock.yaml || test extension/node_modules/.modules.yaml -nt extension/pnpm-lock.yaml; }',
       ),
     act: () => mustRun('pnpm --dir extension install --frozen-lockfile'),
   },
@@ -159,7 +162,7 @@ const steps = [
     // Installed after the lockfile last changed, and the browser tool's own video encoder is there.
     isDone: () =>
       succeeds(
-        'cd .github/reader-dom && test node_modules/.package-lock.json -nt package-lock.json && ls -d ~/Library/Caches/ms-playwright/ffmpeg-* ~/.cache/ms-playwright/ffmpeg-* | grep -q .',
+        'cd .github/reader-dom && test -x node_modules/.bin/playwright-cli && test node_modules/.package-lock.json -nt package-lock.json && ls -d ~/Library/Caches/ms-playwright/ffmpeg-* ~/.cache/ms-playwright/ffmpeg-* | grep -q .',
       ),
     act: () =>
       mustRun(
@@ -168,7 +171,11 @@ const steps = [
   },
   {
     name: 'Local settings and notes of unfinished work (private repository)',
-    isDone: () => existsSync(join(mainCheckout(), '.gstack/tmp')),
+    // The scan before a push makes .gstack/tmp too, so the settings tell whether a restore was here.
+    isDone: () =>
+      ['.claude/settings.local.json', '.gstack/tmp'].every((path) =>
+        existsSync(join(mainCheckout(), path)),
+      ),
     act: () => mustRun('node tools/private-files.mjs restore settings notes'),
     // Only the owner's account can read them, and the code can be worked on without them.
     isOptional: true,
@@ -273,13 +280,15 @@ for (const { name, isDone, act, isOptional } of steps) {
     if (!isOptional) missing++
   }
 }
-for (const [name, command, way] of programs)
+const absent = programs.filter(([, command]) => !succeeds(command))
+for (const [name, , way] of absent)
+  console.log(`– ${name} is not ready: ${way}`)
+if (missing > 0)
   console.log(
-    succeeds(command) ? `✓ ${name}` : `– ${name} is not ready: ${way}`,
+    `${missing} missing${isCheckOnly ? ': run node tools/setup.mjs' : ''}`,
   )
-console.log(
-  missing > 0
-    ? `${missing} missing${isCheckOnly ? ': run node tools/setup.mjs' : ''}`
-    : 'Ready. Next: source tools/env.sh',
-)
+else
+  console.log(
+    `Ready${absent.length > 0 ? ', but for what needs the programs above' : ''}. Next: source tools/env.sh`,
+  )
 process.exit(missing > 0 ? 1 : 0)
