@@ -16,6 +16,7 @@ type PauseLabel = Pick<
   | 'pageDrawn'
   | 'reportedByProxy'
   | 'typedCharacters'
+  | 'page'
 >
 
 /**
@@ -58,5 +59,7 @@ export function pauseLabelOf(snapshot: PauseLabel): PauseLabel {
   // How much of a text typed key by key the page had received (a format 32 study saves the same field).
   if (snapshot.typedCharacters !== undefined)
     label.typedCharacters = snapshot.typedCharacters
+  // Which page of the application the pause belongs to, in a run that names pages (a format 34 study saves the same field).
+  if (snapshot.page !== undefined) label.page = snapshot.page
   return label
 }

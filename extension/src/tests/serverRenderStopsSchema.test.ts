@@ -149,7 +149,7 @@ test('an empty operations list is refused and names the field', () => {
   })
   // Assert
   assert.deepEqual(issues, [
-    'operations: configuration.operations is empty: omit the field for a run with no operation, or declare 1 to 8 operations.',
+    'operations: configuration.operations is empty: omit the field for a run with no operation, or declare 1 to 16 operations.',
   ])
 })
 

@@ -601,7 +601,7 @@ export function viteHelp() {
         'Stops in <style> blocks, split SFC sub-modules (<script lang="tsx"|"jsx">, external <script src="...">, <template lang="pug">), other non-JS/TS/SFC files (such as .astro), in node_modules, or outside the package root.',
         'A stop in a file that a Vite plugin rewrites without a source map: the served map holds the rewritten text, so the executed code is not the file and the stop is refused at sealing with VITE_SEAL_FAILED. Stop in a module the plugin leaves alone.',
         `The server render of the entry page, and server code that runs outside the Vite process: in workerd (Cloudflare), in a worker thread (Nitro) or in another process (see viteServerStops).`,
-        "A page that Vite reloads after the declared inputs were written: its state is lost, so the run ends with VITE_PAGE_RELOADED and the click is not resent. A new document that the last operation opens (a followed link, a sent form) is that operation's result.",
+        "A page that Vite reloads after the declared inputs were written: its state is lost, so the run ends with VITE_PAGE_RELOADED and the click is not resent. A new document that the last operation opens (a followed link, a sent form) is that operation's result; one that an earlier operation opens is part of the path when the next operation names its page (page: a path such as /items/3, or /items/[id] for every one; API 1.76), and ends the run otherwise.",
         "An app that the learner opens through their own local proxy at a host name: Codebook opens it at the dev server's address. Only a Next app can declare that proxy in this version.",
       ],
     },

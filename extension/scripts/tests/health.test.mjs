@@ -285,8 +285,8 @@ async function runDirectoriesIn(temporary) {
   )
 }
 
-// Value: protects=the measured gate's budget: `pnpm health`, the gate's health check and the CI health shards score against the baseline retaken on revision 4ade367a5 (Fallow 4.0.1 and Node 24.24.0; it holds no CRAP finding since Cycle 0201) at cyclomatic 20, cognitive 15 and CRAP 25; fails_when=the reference names another revision or a baseline file whose bytes differ from the retake, or the limits are loosened, so a later baseline would absorb findings the retake did not have; seam=the real reference and the real measured baseline, hashed with CRLF read as LF; no_claim=that the retake itself was measured correctly (its suite and coverage hashes are recorded in the reference and the cycle Issue)
-test('the measured gate keeps the budget retaken on revision 4ade367a5 at the 20/15/25 limits', async () => {
+// Value: protects=the measured gate's budget: `pnpm health`, the gate's health check and the CI health shards score against the baseline retaken on revision 114e7bb43 (Fallow 4.1.0 and Node 24.24.0; it holds no CRAP finding since Cycle 0201) at cyclomatic 20, cognitive 15 and CRAP 25; fails_when=the reference names another revision or a baseline file whose bytes differ from the retake, or the limits are loosened, so a later baseline would absorb findings the retake did not have; seam=the real reference and the real measured baseline, hashed with CRLF read as LF; no_claim=that the retake itself was measured correctly (its suite and coverage hashes are recorded in the reference and the cycle Issue)
+test('the measured gate keeps the budget retaken on revision 114e7bb43 at the 20/15/25 limits', async () => {
   // Arrange
   const reference = JSON.parse(
     await readFile(join(extension, 'fallow-health-reference.json'), 'utf8'),
@@ -307,17 +307,17 @@ test('the measured gate keeps the budget retaken on revision 4ade367a5 at the 20
   // Assert: a baseline taken again from later source, or looser limits, fail here.
   assert.deepEqual(pinned, {
     mode: 'measured-istanbul',
-    sourceRevision: '4ade367a56254fd14987fa61d611eda08be982ed',
+    sourceRevision: '114e7bb43d058175576ca1d6c6a259614625fbde',
     baseline: {
       file: 'fallow-health-measured-baseline.json',
       sha256:
-        'b1c54be6190bb903f0d3de4b96f50daf8751458057fe82f4b0c64e8e9c26dea5',
+        '23342b969a8b3e35ebdbac7b7c60ce5b1abe91154b853a87dd5d150c923bd9d9',
     },
     limits: { maxCyclomatic: 20, maxCognitive: 15, maxCrap: 25 },
   })
   assert.equal(
     sha256(baseline.replaceAll('\r\n', '\n')),
-    'b1c54be6190bb903f0d3de4b96f50daf8751458057fe82f4b0c64e8e9c26dea5',
+    '23342b969a8b3e35ebdbac7b7c60ce5b1abe91154b853a87dd5d150c923bd9d9',
   )
 })
 

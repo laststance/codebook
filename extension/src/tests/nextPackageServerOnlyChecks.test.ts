@@ -84,11 +84,12 @@ test('a launch failure of a nested Next app is described from the app dev script
     port: 3000,
   })
   // Assert
-  assert.equal(notes.length, 3)
+  assert.equal(notes.length, 4)
   assert.match(notes[0]!, /prisma generate|preparation/i)
   assert.match(notes[1]!, /webpack/)
+  assert.match(notes[2]!, /not at fault/)
   assert.equal(
-    notes[2],
+    notes[3],
     'Codebook ran Next 16.4.3 as `next dev --webpack --hostname localhost --port 3000`.',
   )
 })

@@ -420,7 +420,13 @@ export const BROWSER_QUICK_START_RULES = [
 export const BROWSER_ADAPTER_PAGES = {
   'next-dev-webpack': {
     section: 'nextQuickStart',
-    sectionPrefixes: ['next', 'serverRender', 'routeHandler', 'apiRoute'],
+    sectionPrefixes: [
+      'next',
+      'serverRender',
+      'routeHandler',
+      'apiRoute',
+      'operationsSeveralPages',
+    ],
     when: 'a Next app, App Router or Pages Router',
     tellTheLearnerFirst: [
       ...BROWSER_DUTIES,
@@ -525,14 +531,13 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   otherRunners: 'tests of tape, uvu, tap, Jasmine, AVA or plain assert',
   nodeOptions:
     "Node options of the project's own command (--import, --conditions)",
-  operations:
-    'the four kinds of operation, a search field, and what may load a new page',
+  operations: 'the kinds of operation, a search field, what may load a page',
   operationsDeclare: 'the fields of an operation',
   operationsErrorCodes: 'errors of operations, each with its fix',
   operationsPress: 'a screen that only a keyboard shortcut opens',
-  operationsQuickStart:
-    'several steps, or a password the learner types in the editor',
+  operationsQuickStart: 'several steps, or a password the learner types',
   operationsSecrets: 'secrets the learner types',
+  operationsSeveralPages: 'a path over several pages of a Next app',
   package: 'a test of a package: its folder, its name and its build',
   pageRequests: 'the requests a page sent before a pause',
   phases: 'the phases of a run and the outcomes of a click',
@@ -554,7 +559,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   runResource: 'what the run says of the application it started',
   samples: 'more complete configurations',
   save: 'saving the explanation after the run',
-  savedSession: 'an app behind sign-in, with a saved session',
+  savedSession: 'an app behind sign-in (saved session)',
   scriptSelection: 'which script can run',
   startHere: 'how to choose the adapter, the app and the right section',
   seedRules: "the state the extension's browser starts with",
@@ -564,7 +569,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   serverRenderErrors: 'errors of a server render, each with its fix',
   serverRenderMigration: 'server renders with an older configuration',
   serverRenderQuickStart:
-    'code a Next server runs while it renders a page (a server component, getServerSideProps)',
+    'server code of a Next page (a server component, getServerSideProps)',
   signIn: 'a server path behind sign-in',
   since: 'what changed with the API versions',
   sourceBinding: 'how a stop binds to the running code',

@@ -10,11 +10,13 @@ import {
   REPOSITORY_RUN_TIMEOUT_MS,
   type PressRefusalReason,
   type SignInRequiredReason,
+  MILLISECONDS_PER_SECOND,
 } from './constants'
 import type { OperationNumber, OperationSideEffects } from './domainTypes'
 import type { OperationConfirmationFact } from './operationsConfirmationTypes'
 import type { RepositoryOperation } from './repositoryConfigSchemas'
 import type { Cdp as CdpChannel } from './runtimeSupport/cdp'
+import { CdpRequestTimeoutError } from './runtimeSupport/utils/cdpRequestTimeoutError'
 import {
   typeKeyByKey,
   TypingStoppedError,
@@ -47,6 +49,8 @@ type OperationRefusalCode =
   | 'SECRET_INPUT_VISIBLE'
   | 'NAVIGATION_BEFORE_LAST_OPERATION'
   | 'NAVIGATION_NOT_SETTLED'
+  | 'OPERATION_PAGE_NOT_SHOWN'
+  | 'OPERATION_DOCUMENT_CHANGED'
   | 'OPERATION_AFTER_NOT_MET'
   | 'RUN_FAILED_UNEXPECTEDLY'
   | 'SECRET_BECAME_VISIBLE'
@@ -547,46 +551,135 @@ function controlKindName(description: ControlDescription): string {
   return `<${description.tagName ?? 'element'}>`
 }
 
+/** The page an operation declares, as {@link waitForSettledPage} asks for it. */
+type ExpectedPage = {
+  /** The declared page. */
+  page: string
+  /** Whether the main frame shows it and is on its way to no other page. */
+  isShown(): boolean
+  /** The path the main frame shows, as the run may say it. */
+  shownPath(): string
+  /** How much longer to wait once the time is over: the application has not answered the page yet, or did just now. `0` for a page nobody asked for. */
+  answerRestMs(boundMs: number): number
+  /** Whether the operation's own control stands there, visible and enabled. */
+  isControlThere(): Promise<boolean>
+}
+
 /**
- * Waits until the page is `complete` and has had no main-frame navigation for a quiet window, before an operation is sent.
+ * Waits until the page is `complete` and has had no main-frame navigation for a quiet window, before an operation is sent. An operation that declares its page also waits until that page is shown and its control stands there, since the App Router shows an address before the page behind it has loaded.
  * Why: a delayed redirect after the previous operation must be seen before the next operation is sent. It watches the run's record of main-frame navigations and `document.readyState` only, so network polling and long-lived connections never delay it.
  * Called by {@link ConfiguredBrowserRun} before every operation.
  * @param port - The run's page channel and navigation clock.
  * @param operationIndex - The operation about to be sent (1-based), named in the failure.
- * @throws {@link OperationRefusal} `NAVIGATION_NOT_SETTLED` when the page is not settled within {@link OPERATION_SETTLE_BOUND_MS}; nothing was sent.
+ * @throws {@link OperationRefusal} `NAVIGATION_NOT_SETTLED` when the page is not settled within {@link OPERATION_SETTLE_BOUND_MS}, `OPERATION_PAGE_NOT_SHOWN` when another page than the declared one stands then; nothing was sent. A control that never came is left to the preparation, which names it.
  * @param boundMs - How long the wait may last; a test passes a short one.
+ * @param expected - The page the operation declares; none for one that acts on the page that stands.
  * @example await waitForSettledPage(port, 2)
  */
 export async function waitForSettledPage(
   port: OperationPort,
   operationIndex: OperationNumber,
   boundMs: number = OPERATION_SETTLE_BOUND_MS,
+  expected?: ExpectedPage,
 ): Promise<void> {
   const startedAt = performance.now()
   for (;;) {
-    port.assertCurrent()
-    if (port.millisecondsSinceNavigation() >= OPERATION_SETTLE_QUIET_MS) {
-      const cdp = await port.pageCdp()
-      const state = await cdp.request('Runtime.evaluate', {
-        expression: 'document.readyState',
-        returnByValue: true,
-      })
-      port.assertCurrent()
-      // The quiet window is judged again after the read, which can have taken a navigation's time.
-      if (
-        state.result.value === 'complete' &&
-        port.millisecondsSinceNavigation() >= OPERATION_SETTLE_QUIET_MS
+    const isSettled = await isPageSettledNow(port, expected, boundMs)
+    const isExpected = !expected || expected.isShown()
+    if (isSettled && isExpected && (await holdsControl(expected, boundMs)))
+      return
+    const waitedMs = performance.now() - startedAt
+    if (waitedMs >= boundMs && !isPageOwed(expected, boundMs)) {
+      // The control never came to the right page: the preparation says which one is missing.
+      if (isSettled && isExpected) return
+      throw refusalOfUnsettledPage(
+        operationIndex,
+        waitedMs,
+        isSettled ? expected : undefined,
       )
-        return
     }
-    if (performance.now() - startedAt >= boundMs)
-      throw new OperationRefusal(
-        'NAVIGATION_NOT_SETTLED',
-        `Operation ${operationIndex} was not sent: the page did not finish loading and stay still for ${OPERATION_SETTLE_QUIET_MS} ms within ${boundMs / 1000} s. Warm a slow route with the run's before conditions, or split the flow into two runs.`,
-        { operationIndex },
-      )
     await port.sleep(OPERATION_SETTLE_POLL_MS)
   }
+}
+
+/** Whether the page is `complete` and had no navigation for the quiet window. Called by {@link waitForSettledPage}. */
+async function isPageSettled(port: OperationPort): Promise<boolean> {
+  port.assertCurrent()
+  if (port.millisecondsSinceNavigation() < OPERATION_SETTLE_QUIET_MS)
+    return false
+  const cdp = await port.pageCdp()
+  const state = await cdp.request('Runtime.evaluate', {
+    expression: 'document.readyState',
+    returnByValue: true,
+  })
+  port.assertCurrent()
+  // The quiet window is judged again after the read, which can have taken a navigation's time.
+  return (
+    state.result.value === 'complete' &&
+    port.millisecondsSinceNavigation() >= OPERATION_SETTLE_QUIET_MS
+  )
+}
+
+/** Asks {@link isPageSettled}, and takes a page that answers nothing as not settled while its document is under way: Chrome keeps a question to the page until the new one stands, longer than a request may take. Called by {@link waitForSettledPage}. */
+async function isPageSettledNow(
+  port: OperationPort,
+  expected: ExpectedPage | undefined,
+  boundMs: number,
+): Promise<boolean> {
+  try {
+    return await isPageSettled(port)
+  } catch (error) {
+    if (!(error instanceof CdpRequestTimeoutError)) throw error
+    if (!isPageOwed(expected, boundMs)) throw error
+    return false
+  }
+}
+
+/** Whether the page an operation names is late and not missing: the application still compiles it, or answered it just now. Called by {@link waitForSettledPage}. */
+function isPageOwed(
+  expected: ExpectedPage | undefined,
+  boundMs: number,
+): boolean {
+  return expected !== undefined && expected.answerRestMs(boundMs) > 0
+}
+
+/** Whether the control of an operation that names its page stands there; every other operation asks for its own later. Called by {@link waitForSettledPage}. */
+async function holdsControl(
+  expected: ExpectedPage | undefined,
+  boundMs: number,
+): Promise<boolean> {
+  if (!expected) return true
+  try {
+    return await expected.isControlThere()
+  } catch (error) {
+    // A new document can come between the page's rest and this question, which Chrome then keeps as it keeps every other one.
+    if (
+      error instanceof CdpRequestTimeoutError &&
+      isPageOwed(expected, boundMs)
+    )
+      return false
+    throw error
+  }
+}
+
+/** Words why an operation was not sent into the page that stands: another page than the declared one, or one that never came to rest. Called by {@link waitForSettledPage}. */
+function refusalOfUnsettledPage(
+  operationIndex: OperationNumber,
+  waitedMs: number,
+  expected: ExpectedPage | undefined,
+): OperationRefusal {
+  const waited = `${Math.floor(waitedMs / MILLISECONDS_PER_SECOND)} s`
+  return expected
+    ? new OperationRefusal(
+        'OPERATION_PAGE_NOT_SHOWN',
+        `Operation ${operationIndex} was not sent: it declares the page ${expected.page}, and after ${waited} the browser still shows ${expected.shownPath()}.`,
+        { operationIndex, path: `operations[${operationIndex - 1}].page` },
+      )
+    : new OperationRefusal(
+        'NAVIGATION_NOT_SETTLED',
+        `Operation ${operationIndex} was not sent: the page did not finish loading and stay still for ${OPERATION_SETTLE_QUIET_MS} ms within ${waited}. Name the page on the operation (page), which waits while a Next or Vite server gets it ready, or warm a slow route with the run's before conditions.`,
+        { operationIndex },
+      )
 }
 
 /**

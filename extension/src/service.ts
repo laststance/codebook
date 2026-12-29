@@ -1747,6 +1747,16 @@ type AnyFieldOf<Shapes> = {
   ]?: Shapes extends Record<Field, infer Value> ? Value : never
 }
 
+/** Says whether a run stands ready with an operation that was not sent yet, so that nothing more comes before the chat sends it. A run without operations left reads ready for a moment on its way to the result. Called by {@link StudyService.nextRunState}. @example waitsForOperation(runtime.view()) // => true between two operations */
+function waitsForOperation({
+  status,
+  operations = [],
+}: Pick<RuntimeView, 'status' | 'operations'>): boolean {
+  return (
+    status === 'ready' && operations.some(({ state }) => state === 'not-run')
+  )
+}
+
 /**
  * Adds the save of an explanation through `codebook_explain_node_history` to a run's next actions while its sealed history has none; called by {@link StudyService.state} for the runs the service drives through their view.
  * @param nextActions - What the run itself offers.
@@ -3744,7 +3754,7 @@ export class StudyService {
    * @param signal - The request's cancellation; an abandoned request releases its wait.
    * @returns
    * - Without `answer` and for a Node test run: what {@link StudyService.continue} answers
-   * - With `answer: "next"`: `accepted`, `runUri`, the run's `state` (the run resource) and `next`, which names what ended the wait: `observation` (the next pause is committed and can be continued), `result` (the result was observed and the run's final save succeeded), `failure` (the run failed, also at its deadlines) or `stopped` (the run was stopped or the service is shutting down)
+   * - With `answer: "next"`: `accepted`, `runUri`, the run's `state` (the run resource) and `next`, which names what ended the wait: `observation` (the next pause is committed and can be continued), `ready` (the operation is done and the run waits for the next one), `result` (the result was observed and the run's final save succeeded), `failure` (the run failed, also at its deadlines) or `stopped` (the run was stopped or the service is shutting down)
    * - At the bound, and for an abandoned request: the same without `next`, with the latest state; the agent then polls
    * @throws What {@link StudyService.continue} throws; nothing is awaited after a refused continuation.
    * @example
@@ -3884,6 +3894,7 @@ export class StudyService {
    * - `'result'` once the runtime completed and its final save succeeded, also while the service already cleans the completed run up; `'result-not-seen'` when it completed without its declared result ({@link completedStateOf})
    * - `'stopped'` once a run that did not complete is being stopped or was cancelled, or the service is shutting down
    * - `'observation'` once a participant is paused at a snapshot committed after the continuation
+   * - `'ready'` once a version 3 run waits for its next operation (API 1.76)
    * - `undefined` while the run is still on its way; a snapshot that was committed and then failed its inspection is no observation to continue, and the failure that follows it is what ends the wait
    * @example this.nextRunState(record, new Set(['browser-session:1'])) // => 'observation' once browser-session:2 is committed and paused
    */
@@ -3896,13 +3907,16 @@ export class StudyService {
     | 'result'
     | 'result-not-seen'
     | 'observation'
+    | 'ready'
     | undefined {
     // The whole-run deadline is the run's own end: apply it now, so the answer carries it.
     this.expireAtDeadline(record)
     const runtime = record.runtime?.view()
     return (
       this.endedRunState(record, runtime, runtime?.status) ??
-      this.nextObservationState(runtime, committedBefore)
+      this.nextObservationState(runtime, committedBefore) ??
+      // The operation is done and the run waits for the next one: nothing more comes by itself.
+      (runtime && waitsForOperation(runtime) ? 'ready' : undefined)
     )
   }
 
@@ -6717,7 +6731,12 @@ export class StudyService {
       ...(operationStatus ? { operationStatus } : {}),
       ...this.recordedStopsOf(record, runtime),
       // What the run declared and did not get (API 1.68): the run went on, and its outcome is at most partial.
-      ...presentFieldsOf(runtime, 'stopsNotReached', 'unmetDeclarations'),
+      ...presentFieldsOf(
+        runtime,
+        'stopsNotReached',
+        'unmetDeclarations',
+        'resultPage',
+      ),
       // The next operation was refused before anything reached the page, and the run takes it again with another selector.
       ...(canControl ? presentFieldsOf(runtime, 'operationRefused') : {}),
     }

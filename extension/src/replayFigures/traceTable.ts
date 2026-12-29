@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { pagesWhereChanged } from '../utils/pagesWhereChanged'
+
 import { createVariableCheck } from './createVariableCheck'
 import {
   cellOf,
@@ -139,22 +141,25 @@ export function resolveTraceTable(
   }
 }
 
-/** Gives a Trace Table its form for the page. Called by {@link figureViewOf}. @example viewOfTraceTable(figure, positions).rows[0]?.when // => '0.42 s · casing.ts:31' */
-export const viewOfTraceTable = (
+/** Gives a Trace Table its form for the page; the head of a row names the application's page where it is another one than in the rows above. Called by {@link figureViewOf}. @example viewOfTraceTable(figure, positions).rows[0]?.when // => '0.42 s · casing.ts:31' */
+export function viewOfTraceTable(
   { kind, id, title, point, columns, rows }: TraceTableFigure,
   positions: FigurePositions,
-): TraceTableView => ({
-  ...{ kind, id },
-  ...shownWords({ title, point }),
-  columns: columns.map((column) => shownWords(column)),
-  rows: rows.map((row) => ({
-    ...momentViewOf(row, positions),
-    ...(row.label === undefined ? {} : shownWords({ label: row.label })),
-    cells: row.cells.map((cell) =>
-      cellViewOf(cell, SHOWN_VALUE_CHARS['trace-table']),
-    ),
-  })),
-})
+): TraceTableView {
+  const newPages = pagesWhereChanged(rows.map(({ page }) => page))
+  return {
+    ...{ kind, id },
+    ...shownWords({ title, point }),
+    columns: columns.map((column) => shownWords(column)),
+    rows: rows.map((row, index) => ({
+      ...momentViewOf(row, positions, newPages[index]),
+      ...(row.label === undefined ? {} : shownWords({ label: row.label })),
+      cells: row.cells.map((cell) =>
+        cellViewOf(cell, SHOWN_VALUE_CHARS['trace-table']),
+      ),
+    })),
+  }
+}
 /** Tells a Trace Table row by row. Called by {@link drawnFigureOf}. @example tellTraceTable(figure, maskText) // => ['stop 18 (called): text x = 820; card x = Not recorded at this moment'] */
 export const tellTraceTable = (
   { columns, rows }: TraceTableFigure,

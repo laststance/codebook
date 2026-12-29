@@ -564,7 +564,7 @@ export type ChromeExtensionRunInput = {
   onWindowAwaited?: (isAwaited: boolean) => void
 }
 
-/** A pause as the run's snapshot carries it: the saved observation's fields (`pageRequests` included, with its type from the study schema) plus the live-only `preparationRequest`. */
+/** A pause as the run's snapshot carries it: the saved observation's fields (`pageRequests` and `page` included, with their types from the study schema) plus the live-only `preparationRequest`. */
 export type ConfiguredRuntimeSnapshot = Omit<
   ConfiguredObservation,
   'snapshotUri' | 'interpretations'
@@ -615,6 +615,8 @@ export type OperationRecord = {
   correctedSelector?: string
   /** Only for a `text` operation with `typing` (API 1.69): how many characters of its text the page has received so far. */
   typedCharacters?: number
+  /** Only in a run that names pages (API 1.76): the path the browser showed when the input was sent. */
+  page?: string
 }
 /** The operation a version 3 run refused before anything reached the page and can still take (API 1.68): the run stays `ready` for it, so a wrong selector costs no new run. */
 export type OperationRefused = {
@@ -881,12 +883,12 @@ export type ConfiguredRuntimeView = {
     >
     itemId: ConfiguredObservation['itemId']
     sourceHash: string
-    /** Absent only when `sealedAtPause` is `route-handler`: the module is compiled by the request. */
+    /** Absent only when `sealedAtPause` is there: the module is compiled by the request that an operation leads to. */
     javascriptHash?: string
-    /** Absent only when `sealedAtPause` is `route-handler`. */
+    /** Absent only when `sealedAtPause` is there. */
     mapHash?: string
     /** Set for a run whose stops are all route handlers: the manifest names the source hash only, and each pause carries its own sealed hashes. */
-    sealedAtPause?: 'route-handler'
+    sealedAtPause?: 'route-handler' | 'page'
     viteVersion?: string
     expoVersion?: string
   }
@@ -901,6 +903,8 @@ export type ConfiguredRuntimeView = {
   stopsNotReached?: StopNotReached[]
   /** One sentence for each thing the run declared and did not get (a required value, an operation's `after`, a stop), in the order it was found; absent when none is missing. While it is present the outcome is at most `partial` (API 1.68). */
   unmetDeclarations?: string[]
+  /** The path the browser showed in the picture of the result, in a run that names pages ({@link PageStops.shownPath}). */
+  resultPage?: string
   /** The next operation while the run refused it unsent and waits for it to be sent again, corrected (API 1.68); absent otherwise. */
   operationRefused?: OperationRefused
   /** The first failure of an operation of a version 3 run; absent otherwise. */

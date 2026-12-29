@@ -29,6 +29,7 @@ type BrowserStop = Pick<
   | 'debugger'
   | 'declaredIndex'
   | 'apiRequest'
+  | 'page'
 > & {
   pause: { sessionId: DebugSessionId }
   /** `scriptId` is absent and `language` told at a pause in PHP, which runs the file itself. */
@@ -128,6 +129,7 @@ export function recordedStopsOfStudy(
         column: stop.source.column,
         sourceText: stop.source.text,
         context: contextOf(stop),
+        ...(stop.page === undefined ? {} : { page: stop.page }),
         functionName: stripTerminalControls(snapshot.frames[0]?.name ?? ''),
         facts: maskInspections(maskSavedFacts(inspectedFactsOf(stop)), state),
         snapshot,

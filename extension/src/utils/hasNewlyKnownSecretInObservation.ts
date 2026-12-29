@@ -70,6 +70,9 @@ function hasSecretCitedFact(
   )
 }
 
+/** The pages a study names besides those of its pauses. */
+type SavedPages = Pick<Partial<ConfiguredStudy>, 'operations' | 'resultPage'>
+
 /** Says whether an optional text field holds an unmasked learner secret. */
 function hasSecretOptionalText(
   text: string | undefined,
@@ -151,18 +154,25 @@ function hasSecretInDebugger(
   )
 }
 
-/** Says whether a `{ method, path }` request record holds an unmasked learner secret (treating the masked placeholder `'/[masked]'` as already masked). */
+/** Says whether the path of a request or of a page holds an unmasked learner secret; `/[masked]` stands for a hidden one. @example hasSecretPath('/[masked]', new Set(['mask'])) // => false */
+const hasSecretPath = (
+  path: string | undefined,
+  secrets: ReadonlySet<string>,
+): boolean => path !== '/[masked]' && hasSecretOptionalText(path, secrets)
+
+/** Says whether a `{ method, path }` request record holds an unmasked learner secret. */
 function hasSecretMethodPath(
   entry: { method: string; path: string } | undefined,
   secrets: ReadonlySet<string>,
 ): boolean {
   if (!entry) return false
-  const pathHasSecret =
-    entry.path !== '/[masked]' && hasUnmaskedLearnerSecret(entry.path, secrets)
-  return hasUnmaskedLearnerSecret(entry.method, secrets) || pathHasSecret
+  return (
+    hasUnmaskedLearnerSecret(entry.method, secrets) ||
+    hasSecretPath(entry.path, secrets)
+  )
 }
 
-/** Says whether runtime-observed request facts on an unpersisted observation hold an unmasked learner secret. */
+/** Says whether runtime-observed request facts on an unpersisted observation, or the path of its page, hold an unmasked learner secret. */
 function hasSecretInRequestFacts(
   observation: ConfiguredObservation,
   secrets: ReadonlySet<string>,
@@ -179,6 +189,7 @@ function hasSecretInRequestFacts(
       : undefined
   if (attributed && hasUnmaskedLearnerSecret(attributed.sentence, secrets))
     return true
+  if (hasSecretPath(observation.page?.path, secrets)) return true
   const pageRequests = observation.pageRequests?.available
     ? observation.pageRequests.requests
     : []
@@ -290,6 +301,30 @@ export function findFirstWriteStudySecretLeak(
   )
     return 'Newly entering learning summary holds an active learner secret.'
   return undefined
+}
+
+/**
+ * Says whether a page that this save names for the first time, of an operation or of the result, holds an unmasked learner secret; the page of a pause is judged with its observation.
+ * Called by {@link commitStudyCheckpoint} right before the first write.
+ * @param archive - The study about to be written.
+ * @param priorArchive - The study written before, whose pages stay as they are.
+ * @param secrets - Active learner secrets.
+ * @example hasNewlyKnownSecretInPages({ resultPage: '/reset/hunter2' }, undefined, new Set(['hunter2'])) // => true
+ */
+export function hasNewlyKnownSecretInPages(
+  { operations = [], resultPage }: SavedPages,
+  priorArchive: SavedPages | undefined,
+  secrets: ReadonlySet<string>,
+): boolean {
+  const pages = [resultPage, ...operations.map(({ page }) => page)]
+  const priorPages = [
+    priorArchive?.resultPage,
+    ...(priorArchive?.operations ?? []).map(({ page }) => page),
+  ]
+  return pages.some(
+    (page, index) =>
+      page !== priorPages[index] && hasSecretOptionalText(page, secrets),
+  )
 }
 
 /** Says whether a newly entering free-text image/phase reason (outside closed-set Codebook sentences) holds an unmasked active learner secret. */

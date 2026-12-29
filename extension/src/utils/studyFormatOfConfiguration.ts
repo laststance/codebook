@@ -23,6 +23,7 @@ import {
   STATIC_PAGE_STUDY_VERSION,
   ROUTE_HANDLER_STUDY_VERSION,
   SERVER_RENDER_STUDY_VERSION,
+  SEVERAL_PAGES_STUDY_VERSION,
   TYPED_TEXT_STUDY_VERSION,
   UNMET_DECLARATION_STUDY_VERSION,
   VITE_API_SERVER_STUDY_VERSION,
@@ -45,6 +46,7 @@ import { declaresEntryBrowserStop } from './declaresEntryBrowserStop'
 import { declaresLaravelPage } from './declaresLaravelPage'
 import { declaresPressOperation } from './declaresPressOperation'
 import { declaresReverseProxy } from './declaresReverseProxy'
+import { declaresSeveralPages } from './declaresSeveralPages'
 import { declaresStopHold } from './declaresStopHold'
 import { declaresTypedText } from './declaresTypedText'
 import { declaresViteServerStop } from './declaresViteServerStop'
@@ -351,7 +353,7 @@ function baseFormatOfEvidence(
 
 /**
  * Gives the format a save takes without its redaction fields and its `devServer` declaration: {@link PAGE_NOT_DRAWN_STUDY_VERSION} for a version 3 study with `pageDrawn: false`, else {@link PAGE_REQUESTS_STUDY_VERSION} for a version 3 study with `pageRequests`, else {@link SERVER_RENDER_STUDY_VERSION} for a `laravel-dev` run, whose rules those are, else {@link baseFormatOfEvidence}.
- * Why it exists: formats 28 to 33 layer over this format and keep its fields and rules. Called by {@link studyFormatOfEvidence} and {@link effectiveEvidenceFormatOf}.
+ * Why it exists: formats 28 to 34 layer over this format and keep its fields and rules. Called by {@link studyFormatOfEvidence} and {@link effectiveEvidenceFormatOf}.
  * @param configuration - The sealed configuration of the run.
  * @param observations - The observations saved so far.
  * @returns A format from 6 to 27.
@@ -400,8 +402,10 @@ export function studyFormatOfEvidence(
   hasFormat28 = false,
   isUnmet = false,
 ): ConfiguredStudy['version'] {
-  // Both are decided by the configuration alone, so the format is there from the first checkpoint on and never changes within the run.
+  // The first three are decided by the configuration alone, so the format is there from the first checkpoint on and never changes within the run.
   if (declaresLaravelPage(configuration)) return LARAVEL_STUDY_VERSION
+  // Several pages win over a typed text, whose fields format 34 holds too.
+  if (declaresSeveralPages(configuration)) return SEVERAL_PAGES_STUDY_VERSION
   if (declaresTypedText(configuration)) return TYPED_TEXT_STUDY_VERSION
   // It wins over the configuration's other formats: it holds what the run did not get, which no earlier reader accepts.
   if (isUnmet) return UNMET_DECLARATION_STUDY_VERSION
@@ -414,9 +418,9 @@ export function studyFormatOfEvidence(
 
 /**
  * Strips only format 28 ({@link REDACTED_CITATION_STUDY_VERSION}), 29 ({@link DEV_SERVER_STUDY_VERSION}) 30 ({@link VITE_SERVER_STUDY_VERSION}), 31 ({@link UNMET_DECLARATION_STUDY_VERSION}), 32 ({@link TYPED_TEXT_STUDY_VERSION}) or 33 ({@link LARAVEL_STUDY_VERSION}) down to the underlying format its observations and configuration select (formats 6 to 27, preserving formats 26 and 27).
- * Why it exists: formats 28 to 33 layer over any such study, so `pageRequests`, `pageDrawn` and `pageRequestsNoteOf` rules ask here instead of comparing `study.version` with 26 or 27, while `isReadableStudyFormatOfConfiguration` asks {@link baseStudyFormatOf}. Called by {@link assertObservationFormatFields}, {@link decodeConfiguredStudy}, {@link pageRequestsNoteOf} and {@link isCheckpointFormatKept}.
+ * Why it exists: formats 28 to 34 layer over any such study, so `pageRequests`, `pageDrawn` and `pageRequestsNoteOf` rules ask here instead of comparing `study.version` with 26 or 27, while `isReadableStudyFormatOfConfiguration` asks {@link baseStudyFormatOf}. Called by {@link assertObservationFormatFields}, {@link decodeConfiguredStudy}, {@link pageRequestsNoteOf} and {@link isCheckpointFormatKept}.
  * @param study - The saved study, or anything with its `version`, `configuration` and `observations`.
- * @returns `study.version`, or for formats 28 to 33 the underlying format from 6 to 27.
+ * @returns `study.version`, or for formats 28 to 34 the underlying format from 6 to 27.
  * @example
  * effectiveEvidenceFormatOf({ version: 28, configuration: rootServerStopConfiguration, observations: [{ pageDrawn: false }] }) // => 27
  * effectiveEvidenceFormatOf({ version: 28, configuration: v2Configuration, observations: [] }) // => 6

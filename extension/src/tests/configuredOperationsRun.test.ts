@@ -904,7 +904,7 @@ test('a page opened by the last operation that runs other code for the next stop
   // Assert
   assert.match(
     harness.run.view().failures.join('\n'),
-    /differs from its sealed bundle \(checked in the page the last operation loaded\)/,
+    /differs from its sealed bundle \(checked in the page an operation loaded\)/,
   )
 })
 

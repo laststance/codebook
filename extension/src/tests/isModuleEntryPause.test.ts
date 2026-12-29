@@ -55,6 +55,31 @@ test('a pause at a script’s first position whose one breakpoint is the debugge
   assert.deepEqual(answers, [true, true, true])
 })
 
+// Value: protects=the pause by which the debugger binds a stop of a later page has the debugger's 3 s, whether it hit the run's breakpoint at the module's start alone or the debugger's own, too; fails_when=it is taken for a pause nobody owns, and a run on a busy machine ends after 250 ms
+test('the pause at the first line of a module in which a stop waits is no pause of the learner, alone and together with the debugger’s own', () => {
+  // Arrange
+  const byPattern =
+    'br:2:0:0:^webpack-internal:///(?:\\([^)/]+\\)/)?(?:\\.{1,2}/)*components/order-form\\.tsx$'
+  const url =
+    'webpack-internal:///(app-pages-browser)/components/order-form.tsx'
+  const isEntry = (hitBreakpoints: string[], line = 0): boolean =>
+    isModuleEntryPause(pauseAt(line, 0, hitBreakpoints), url, [
+      'components/order-form.tsx',
+      'app/order.ts',
+    ])
+  // Act
+  const answers = [
+    isEntry([byPattern]),
+    isEntry(['br:2:0:0:order-form', byPattern]),
+    // The bare name of another stop's file is part of this one's.
+    isEntry(['br:2:0:0:order', byPattern]),
+    isEntry([byPattern, '4:0:0:207']),
+    isEntry([byPattern], 15),
+  ]
+  // Assert
+  assert.deepEqual(answers, [true, true, true, false, false])
+})
+
 // Cycle 0046 (row 288): the longer bound must not reach a pause the learner or another tool caused; red if a pause at another position, with another or a second breakpoint, with a breakpoint set by the script's address or by its script, by another name, with an id of another form, or in a script whose address does not hold the name were taken for the debugger's entry pause.
 test('a pause at another position, with a breakpoint set by the script’s address or its script, with a second breakpoint, with no breakpoint, by another name, with an id of another form or in a script without that name is not the debugger’s entry pause', () => {
   // Arrange: the stop is declared in app/desk/actions.ts.

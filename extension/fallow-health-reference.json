@@ -1,10 +1,10 @@
 {
   "mode": "measured-istanbul",
   "description": "Budget of the measured health gate (scripts/checkHealth.mjs): the Fallow health findings of the source at sourceRevision, scored with that source's own complete c8 coverage. The checker never writes it; retake it only as AGENTS.md describes.",
-  "sourceRevision": "4ade367a56254fd14987fa61d611eda08be982ed",
+  "sourceRevision": "114e7bb43d058175576ca1d6c6a259614625fbde",
   "baseline": {
     "file": "fallow-health-measured-baseline.json",
-    "sha256": "b1c54be6190bb903f0d3de4b96f50daf8751458057fe82f4b0c64e8e9c26dea5"
+    "sha256": "23342b969a8b3e35ebdbac7b7c60ce5b1abe91154b853a87dd5d150c923bd9d9"
   },
   "limits": {
     "maxCyclomatic": 20,
@@ -15,7 +15,7 @@
     "node": "24.24.0",
     "c8": "12.0.0",
     "v8ToIstanbul": "9.3.0",
-    "fallow": "4.0.1"
+    "fallow": "4.1.0"
   },
   "settings": {
     ".node-version": "c4ade2e66069e99fbaf073fd79df2ce24302e5f5965423bcf5ed04e1022f91d4",
@@ -23,17 +23,17 @@
     "extension/.fallowrc.json": "cf8b7fc2a2389c7719f9c32b9d0fc09583085bac51bfa655ceeff0285c820716"
   },
   "referenceRun": {
-    "recordedOn": "2026-12-27",
-    "tests": 21372,
-    "passed": 21341,
+    "recordedOn": "2026-12-29",
+    "tests": 23330,
+    "passed": 23297,
     "failed": 0,
     "cancelled": 0,
-    "skipped": 17,
+    "skipped": 19,
     "todo": 14,
-    "coverageFiles": 2250,
-    "coverageSha256": "9ad6346569750892e5d2c0ce1b5e457cf1a3c106d0aec537282921f1b8b8ed1e",
-    "suiteLogSha256": "57771e98f22d978191b4c4a635786d7bd2103b14efbfbfbfddf21cb027217617",
-    "baselineEntries": 22
+    "coverageFiles": 2685,
+    "coverageSha256": "6d5f772d566add8db8b1b37b5e259b4cf0b564be1778af05a899c93bded6882e",
+    "suiteLogSha256": "f69aa69371f62a8ef777405da37ea5c39c84c8be00a99a461997131d57ff86a1",
+    "baselineEntries": 19
   },
   "droppedFixedFindings": [
     {
@@ -563,6 +563,18 @@
         "functions with a CRAP finding": 0
       },
       "reason": "The owner counts every function at CRAP 25 or above as a violation, old code too. The retake on 4ade367a5 finds none left: the functions are split by step and by case (Cycle 0201). What stays are 22 findings of cyclomatic or cognitive complexity in 18 files, each of them in the baseline before; no function is new in it. Scoring against the prior baseline exited 0."
+    },
+    {
+      "on": "2026-12-29",
+      "cycle": "0204",
+      "file": "3 files",
+      "before": {
+        "entries": 22
+      },
+      "after": {
+        "entries": 19
+      },
+      "reason": "The retake for Fallow 4.1.0 on 114e7bb43 finds loadPlayback, openNodeHistoryFromHost and assertDevelopmentWorkspace below the limits; no function is new and no figure is higher than in the prior baseline of Fallow 4.0.1. Scoring against the prior baseline exited 0."
     }
   ]
 }

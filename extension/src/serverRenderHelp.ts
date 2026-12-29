@@ -1,4 +1,8 @@
-import { API_ROUTE_MINIMUM_API, REPOSITORY_OPERATION_ACTION } from './constants'
+import {
+  API_ROUTE_MINIMUM_API,
+  REPOSITORY_OPERATION_ACTION,
+  SEVERAL_PAGES_API,
+} from './constants'
 import { PAGE_REQUESTS_FORMAT_CLAUSE } from './pageRequestsHelp'
 import {
   API_ROUTE_NOT_REACHED_POSSIBILITIES,
@@ -336,11 +340,10 @@ export function serverRenderHelp() {
     serverRenderQuickStart: {
       anchor: 'codebook://help/repository-browser#server-render-quick-start',
       routerChoice: SERVER_RENDER_ROUTER_CHOICE,
-      summary: `For a Next question about code that runs on the server, configure adapter "next-dev-webpack" with configuration version 3 and a stop with participant "server": for an App Router page, a server component of the entry route or a function it calls (Codebook ${SERVER_RENDER_MINIMUM_EXTENSION} or later, API ${SERVER_RENDER_MINIMUM_API} or later); for a Pages Router page, the entry page's getServerSideProps or getStaticProps or a module they call (Codebook ${SERVER_RENDER_PAGES_MINIMUM_EXTENSION} or later, API ${SERVER_RENDER_PAGES_MINIMUM_API} or later). Choose the router first (routerChoice), then check codebook_status against that router's minimum: compare the number after the dot as a whole number (1.17 is later than 1.9, and 1.10 is later than 1.9), use none of these fields on an older API, tell the learner to update Codebook to that router's extension minimum or later, and never fall back to configuration version 2 for a server stop.`,
+      summary: `For a Next question about code that runs on the server, configure adapter "next-dev-webpack" with configuration version 3 and a stop with participant "server": for an App Router page, a server component of the entry route or a function it calls (Codebook ${SERVER_RENDER_MINIMUM_EXTENSION} or later, API ${SERVER_RENDER_MINIMUM_API} or later); for a Pages Router page, the entry page's getServerSideProps or getStaticProps or a module they call (Codebook ${SERVER_RENDER_PAGES_MINIMUM_EXTENSION} or later, API ${SERVER_RENDER_PAGES_MINIMUM_API} or later). A path that leads to further pages is one run: name the page of each later stop (operationsSeveralPages, API ${SEVERAL_PAGES_API} or later). Choose the router first (routerChoice), then check codebook_status against that router's minimum: compare the number after the dot as a whole number (1.17 is later than 1.9, and 1.10 is later than 1.9), use none of these fields on an older API, tell the learner to update Codebook to that router's extension minimum or later, and never fall back to configuration version 2 for a server stop.`,
       supportedCode: {
-        app: 'The App Router server components of the entry route (the page, its layouts and the server components and functions they call), when the stop is in code that runs on every render. A page run observes only what the entry route renders.',
-        pages:
-          "The entry page's getServerSideProps and getStaticProps (under next dev, getStaticProps runs on each request) and the code they call: a function in the page, the function a wrapper such as withSession returns, a re-export, and a helper, an API client or a formatter in any tracked workspace module the page's server build holds. A page run observes only the entry page's data function.",
+        app: `The App Router server components of the entry route (the page, its layouts and the server components and functions they call), when the stop is in code that runs on every render. A stop in the server code of another page names that page (page, API ${SEVERAL_PAGES_API} or later: operationsSeveralPages).`,
+        pages: `The entry page's getServerSideProps and getStaticProps (under next dev, getStaticProps runs on each request) and the code they call: a function in the page, the function a wrapper such as withSession returns, a re-export, and a helper, an API client or a formatter in any tracked workspace module the page's server build holds. A stop in the data function of another page names that page (page, API ${SEVERAL_PAGES_API} or later: operationsSeveralPages).`,
       },
       whereToDeclareTheStop: `App Router: declare the stop inside the component or function that runs on every render, and never in a function whose result Next serves from a cache (use cache, unstable_cache). A line at module scope pauses at the module's first evaluation only on API ${SERVER_RENDER_MODULE_MINIMUM_API} or later (moduleScope); on an older API keep the stop inside a function. Pages Router: see pagesLineChoice; module evaluation is not observed in a Pages run.`,
       moduleScope: {
@@ -413,7 +416,7 @@ export function serverRenderHelp() {
       wording:
         'after-operation is "observed after operation k". An operation is never said to cause a render; the unreached causes below are possibilities ("may"), never the established cause.',
       limits: [
-        'Not supported in either router: server-side code of other routes than the entry route (except an App Router route handler with afterOperation 1 or more from API 1.28, routeHandlerStops, and a Pages API route with afterOperation 1 or more from API 1.29, apiRouteStops), middleware or proxy, and Turbopack (Codebook always starts next dev with webpack, whatever the dev script says).',
+        `Server-side code of another page than the entry page takes a stop that names its page (page, afterOperation 1 or more, API ${SEVERAL_PAGES_API} or later: codebook://help/repository-browser/operationsSeveralPages), a route handler one from API 1.28 (routeHandlerStops) and a Pages API route one from API 1.29 (apiRouteStops), both with afterOperation 1 or more. Not supported in either router: middleware or proxy, and Turbopack (Codebook always starts next dev with webpack, whatever the dev script says).`,
         'App Router: a stop in a client component is refused with NEXT_STOP_NOT_SEALED (details.reason client-component); a render hit of another route is resumed and not counted.',
         PAGES_NOT_PAUSED,
         'There is no timeout override: each wait is bounded at 20 s, restarting at each continue, and the pause hold and run deadline stay as they are. There is no attribution override: Codebook reads the rendering route itself (a Pages run reads the data function from the paused stack).',

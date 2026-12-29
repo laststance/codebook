@@ -1,4 +1,5 @@
 import type { ExtensionHistoryEntryOf } from '../chromeExtensionHistorySchemas'
+import type { ObservedPage } from '../configuredStudySchemas'
 import { EXTENSION_WORKER_CONTEXT } from '../constants'
 import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
 import type { HistoryEntryBase } from '../historyStorageDescriptor'
@@ -37,6 +38,8 @@ export type RecordedStop = {
   sourceText?: string
   /** The page, content script or worker an extension's stop ran in, told apart from the same one loaded or started again; absent for a run of one program. */
   context?: string
+  /** The page of the application the stop belongs to; absent for a run that names no pages. */
+  page?: ObservedPage
   /** The stopped function, as the debugger named it. */
   functionName: string
   facts: readonly NodeTestFact[]

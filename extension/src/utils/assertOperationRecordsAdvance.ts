@@ -50,12 +50,23 @@ function isWaitingAgain(
   )
 }
 
+/** Says whether what was saved about the sending of an operation's input changed: its time, or the page that stood in the browser then. @example isSendingRewritten({ ...record, page: '/orders' }, { ...record, page: '/orders/new' }) // => true */
+function isSendingRewritten(
+  before: ConfiguredOperationRecord,
+  after: ConfiguredOperationRecord,
+): boolean {
+  return (
+    (before.atMs !== undefined && after.atMs !== before.atMs) ||
+    (before.page !== undefined && after.page !== before.page)
+  )
+}
+
 /**
- * Checks that a later checkpoint of a saved study only moves its operation records forward (`not-run`, `sending`, `paused`, then `done` or `failed`), never rewrites a sent time, and never takes back an acknowledgement, a check or a typed character.
+ * Checks that a later checkpoint of a saved study only moves its operation records forward (`not-run`, `sending`, `paused`, then `done` or `failed`), never rewrites a sent time or the page an input was sent to, and never takes back an acknowledgement, a check or a typed character.
  * Called by {@link assertStudyCheckpoint} for every checkpoint of a study that keeps operations.
  * @param prior - The records of the accepted checkpoint, if it had any.
  * @param next - The records of the new checkpoint.
- * @throws When a record went back, changed its final state or its time, or the list lost or gained a record.
+ * @throws When a record went back, changed its final state, its time or its page, or the list lost or gained a record.
  * @example assertOperationRecordsAdvance(prior.operations, study.operations)
  */
 export function assertOperationRecordsAdvance(
@@ -74,7 +85,7 @@ export function assertOperationRecordsAdvance(
       isStateTakenBack(before, after) ||
       EFFECT_RANK[after.effect] < EFFECT_RANK[before.effect] ||
       isUnmetAfterChanged(before, after) ||
-      (before.atMs !== undefined && after.atMs !== before.atMs) ||
+      isSendingRewritten(before, after) ||
       (after.typedCharacters ?? 0) < (before.typedCharacters ?? 0) ||
       (before.ack === 'yes' && after.ack !== 'yes') ||
       (before.valueCheck !== 'pending' &&

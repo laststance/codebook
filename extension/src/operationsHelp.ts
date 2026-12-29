@@ -4,6 +4,7 @@ import {
   OPERATION_PRESS_REASONS,
   OPERATION_SETTLE_BOUND_MS,
   OPERATION_SETTLE_QUIET_MS,
+  PAGE_ANSWER_LIMIT_MS,
   REPLAY_DEBUG_ENGINE_INTERNAL_NAMES,
   REPLAY_DEBUG_INTERNALS_NOT_RECORDED,
   REPOSITORY_OPERATION_ACTION,
@@ -15,6 +16,7 @@ import {
   PAGE_NOT_DRAWN_STUDY_VERSION,
   RESULT_CONDITION_RULE,
   SERVER_STOP_IMAGE_UNAVAILABLE_TEXT,
+  SEVERAL_PAGES_API,
   SERVER_STOP_PAGE_NOT_DRAWN_TEXT,
   STOP_IMAGE_UNAVAILABLE_TEXT,
   type PressRefusalReason,
@@ -42,6 +44,8 @@ export const OPERATIONS_ERROR_CODES = [
   'SECRET_INPUT_VISIBLE',
   'NAVIGATION_BEFORE_LAST_OPERATION',
   'NAVIGATION_NOT_SETTLED',
+  'OPERATION_PAGE_NOT_SHOWN',
+  'OPERATION_DOCUMENT_CHANGED',
   'OPERATION_AFTER_NOT_MET',
   'RUN_FAILED_UNEXPECTEDLY',
   'SECRET_BECAME_VISIBLE',
@@ -114,6 +118,73 @@ export const OPERATIONS_QUICK_START_CONFIGURATION = {
     },
   ],
   inspections: [{ path: 'value', mode: 'value', required: true }],
+} as const
+
+/**
+ * A complete configuration of a path over three pages of a Next application: signing in, the list it leads to, and the form behind a link of the list, with a stop on each later page.
+ * Served as `operationsSeveralPages.configuration`: a chat that starts here needs no second section. Every path, selector and line is a placeholder; a test parses it with the live schema.
+ */
+export const SEVERAL_PAGES_CONFIGURATION = {
+  ...OPERATIONS_QUICK_START_CONFIGURATION,
+  source: {
+    path: 'src/app/items/page.tsx',
+    hash: '0000000000000000000000000000000000000000000000000000000000000000',
+    line: 12,
+    column: 3,
+  },
+  participant: 'server',
+  afterOperation: 3,
+  page: '/items',
+  inspections: [{ path: 'items.length', mode: 'value', required: true }],
+  entryPath: '/sign-in',
+  before: [{ kind: 'visible', selector: '#email' }],
+  after: [
+    { kind: 'text', selector: '[data-testid="newest"]', equals: 'First' },
+  ],
+  operations: [
+    {
+      kind: 'text',
+      title: 'Type the email',
+      selector: '#email',
+      text: 'learner@example.test',
+    },
+    {
+      kind: 'text',
+      title: 'Type the password',
+      selector: '#password',
+      secret: ASK_LEARNER_SECRET,
+    },
+    { kind: 'click', title: 'Sign in', selector: 'button[type="submit"]' },
+    {
+      kind: 'click',
+      title: 'Open the form',
+      selector: 'a[href="/items/new"]',
+      page: '/items',
+    },
+    {
+      kind: 'text',
+      title: 'Type the title',
+      selector: '#title',
+      text: 'First',
+      page: '/items/new',
+    },
+    { kind: 'click', title: 'Create', selector: '#create' },
+  ],
+  additionalStops: [
+    {
+      participant: 'browser',
+      afterOperation: 4,
+      page: '/items/new',
+      source: {
+        path: 'src/components/item-form.tsx',
+        hash: '0000000000000000000000000000000000000000000000000000000000000000',
+        line: 18,
+        column: 3,
+      },
+      anchorIndex: 1,
+      inspections: [{ path: 'count', mode: 'value', required: true }],
+    },
+  ],
 } as const
 
 /** Where each placeholder of {@link OPERATIONS_QUICK_START_CONFIGURATION} is copied from. */
@@ -212,7 +283,7 @@ function operationsAudienceOf(code: OperationsErrorCode): string {
  *
  * Why it exists: an agent that must drive several steps of a web flow (type, choose an option, click) needs the whole route, the limits and the secret rules before it reads the long single-click sections. Called by the resource reader for the repository-browser help, which spreads these keys after {@link nextHelp}.
  *
- * @returns Keys to spread into the help object: `operationsQuickStart`, `operationsDeclare`, `operationsPress`, `operationsSecrets` and `operationsErrorCodes`, the last derived from {@link OPERATIONS_ERROR_CODES} with each code's audience and recovery taken from {@link ERROR_RECOVERY}.
+ * @returns Keys to spread into the help object: `operationsQuickStart`, `operationsDeclare`, `operationsSeveralPages`, `operationsPress`, `operationsSecrets` and `operationsErrorCodes`, the last derived from {@link OPERATIONS_ERROR_CODES} with each code's audience and recovery taken from {@link ERROR_RECOVERY}.
  * @example
  * const help = { ...viteHelp(), ...nextHelp(), ...operationsHelp() }
  * help.operationsErrorCodes.codes.OPTION_NOT_AVAILABLE.anchor // => 'codebook://help/repository-browser#OPTION_NOT_AVAILABLE'
@@ -230,6 +301,10 @@ export function operationsHelp() {
         {
           need: 'several operations in order (text, choose, click), or stops after different operations',
           use: `version 3: operations, sent with ${REPOSITORY_OPERATION_ACTION}, one call per operation`,
+        },
+        {
+          need: 'a path that leads to further pages of a Next application (signing in, then a list, then a form)',
+          use: `one version 3 run with page on the stops and operations of those pages (API ${SEVERAL_PAGES_API} or later): codebook://help/repository-browser/operationsSeveralPages. Never one run for each page`,
         },
         {
           need: 'a screen or menu that only a keyboard shortcut opens',
@@ -344,9 +419,9 @@ export function operationsHelp() {
         "Each stop (the first and every additionalStops entry) declares afterOperation, from 1 to the number of operations, never lower than the stop before it; under next-dev-webpack, afterOperation 0 on a browser stop pauses client code that runs while the entry page loads (declare it after every server stop of the entry load). Stops of different operations are armed one operation at a time, so a stop's line cannot pause the run before its turn.",
       navigation: [
         "Client-side navigation within the app's origin between operations is followed.",
-        'A full document load before the last operation (a plain link or form, location.assign) ends the run (NAVIGATION_BEFORE_LAST_OPERATION; VITE_PAGE_RELOADED in a vite-dev run): the next operation would act on another page. A load after the last operation is its result (a redirect, a sent form, the same page opened again) and is accepted: a page stop declared for that operation pauses in the new document too, so end the run with it to show what a page does when it is opened again. Split a flow that navigates in the middle into two runs, the first ending with the operation that navigates.',
+        `A full document load before the last operation (a plain link or form, location.assign) is part of the path when the next operation names the page it leads to (page, next-dev-webpack and vite-dev, API ${SEVERAL_PAGES_API}; operationsSeveralPages). Otherwise it ends the run (NAVIGATION_BEFORE_LAST_OPERATION; VITE_PAGE_RELOADED in a vite-dev run): the next operation would act on another page. A load after the last operation is its result (a redirect, a sent form, the same page opened again) and is accepted: a page stop declared for that operation pauses in the new document too, so end the run with it to show what a page does when it is opened again. Under every other adapter a flow that loads a page in the middle needs two runs, the first ending with the operation that loads it.`,
       ],
-      settleWait: `Before each operation Codebook waits for the page to be complete with no main-frame navigation for ${OPERATION_SETTLE_QUIET_MS} ms. It watches navigation events and document.readyState only; network traffic and long-lived connections do not delay it. The wait is bounded at ${SETTLE_BOUND_SECONDS} s with no override: past it the run fails with NAVIGATION_NOT_SETTLED and sends nothing more. A route that compiles slowly on first use (a Next development server compiles on demand) is the usual cause: warm it in the run-level before conditions, or split the flow into two runs.`,
+      settleWait: `Before each operation Codebook waits for the page to be complete with no main-frame navigation for ${OPERATION_SETTLE_QUIET_MS} ms. It watches navigation events and document.readyState only; network traffic and long-lived connections do not delay it. The wait is bounded at ${SETTLE_BOUND_SECONDS} s with no override: past it the run fails with NAVIGATION_NOT_SETTLED and sends nothing more. A route that compiles slowly on first use (a Next development server compiles on demand) is the usual cause: name the page on the operation (page), which waits for it while the server compiles, or warm it in the run-level before conditions.`,
       cannotDrive:
         'A send cannot drive a multiple select, a date, range, checkbox or radio input given text, or a contenteditable element: it answers CONTROL_KIND_NOT_SUPPORTED. Use a click operation where the control takes a click (a checkbox, a radio, a custom select).',
       failedFlow:
@@ -367,6 +442,28 @@ export function operationsHelp() {
         noEditor:
           'An editor that cannot show the dialog answers PREREQUISITE_MISSING and sends nothing.',
       },
+    },
+    operationsSeveralPages: {
+      anchor: 'codebook://help/repository-browser#several-pages',
+      minimumApi: SEVERAL_PAGES_API,
+      whenToUse:
+        'A question about a path that leads over several pages of a Next application (from signing in until the new entry stands in the list) is one run and one replay. Every moment names its page. Plan the path from the first screen to the result, then put stops where the answer is decided, on whichever page that is.',
+      field:
+        'page names a page of the application: its path (/orders/17) for that very page, or the route pattern (/orders/[id]) for every page of the route, for example when the path holds the number of a new record. No origin, query or fragment. An address that only a rewrite serves is no page.',
+      operations: `page on an operation is the page it acts on. Codebook sends it once that page and the operation's own control stand there; it waits ${SETTLE_BOUND_SECONDS} s, and longer while the server has not answered the page (up to ${PAGE_ANSWER_LIMIT_MS / MILLISECONDS_PER_SECOND} s). Name it on the first operation of each further page. It also waits while the page before asks for the next one, so a button that both pages have is pressed on the later one. A page before that React keeps in the document, hidden (Next with Cache Components), matches no selector. When the page does not come, the run ends with OPERATION_PAGE_NOT_SHOWN and the path that stands there: a form that was refused stays on its page.`,
+      stops: [
+        'page on a stop (the first one and additionalStops, afterOperation 1 or more, next-dev-webpack only) is the page whose code holds it. A stop of the entry page needs none.',
+        'participant "browser" for a client component, a hook and an event handler; participant "server" for a server component, a server action, getServerSideProps and getStaticProps. A server action belongs to the page whose form sends it. The page that the action leads to is a page of its own.',
+        'Next compiles a page when it is first opened, so Codebook finds the line then: cite the whole function around a stop, since the debugger may pause on a later line than the one you name (return ( pauses on the first element).',
+        'A line that runs for another page first (a component that two pages share) is let go on. A stop in a route handler or an API route needs no page.',
+        'Declare the stops in the order of the operations. Several stops of one operation are shown as they happen. One line takes one stop for each operation, in the browser or on the server.',
+      ],
+      configuration: SEVERAL_PAGES_CONFIGURATION,
+      copyFrom:
+        'Every value is a placeholder: take them as operationsQuickStart.copyFrom says. The article of the book cites the code of every stop; anchorIndex names the citation of each.',
+      pauses:
+        'page of a pause: { path, route, basis }. address: the browser showed the page. navigation: the page was on its way there, and the browser did not show it yet. route: Next rendered this route on the server. unconfirmed: Codebook could not tell which page the code ran for; say so and never name the page as certain. page of operations[i] is the path that stood in the browser when the input was sent; resultPage is the path in the picture of the result.',
+      limits: `Up to ${REPOSITORY_OPERATION_LIMIT} operations. Another site on the way (a sign-in service, a payment page) ends the run before the next operation: end the run with the operation that leads there. Code in proxy.ts and middleware.ts takes no stop yet.`,
     },
     operationsPress: {
       anchor: 'codebook://help/repository-browser#press',

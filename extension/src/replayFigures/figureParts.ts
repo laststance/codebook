@@ -1,3 +1,4 @@
+import type { ObservedPage } from '../configuredStudySchemas'
 import { REDACTION_MASK } from '../constants'
 import { formatEventSeconds } from '../utils/formatEventSeconds'
 
@@ -32,6 +33,8 @@ export type FigureMoment = {
   place: string
   /** The stopped function with the whole path and line, `getColumnCasing · src/casing.ts:31`. */
   wholePlace: string
+  /** The page of the application the stop belongs to; absent for a run that names no pages. */
+  page?: ObservedPage
 }
 
 /** How many stops a refusal names. */
@@ -62,6 +65,7 @@ export const momentOf = (stop: RecordedStop): FigureMoment => {
     time: `${formatEventSeconds(stop.elapsedMs)} s`,
     place: place.slice(place.lastIndexOf('/') + 1),
     wholePlace: stop.functionName ? `${stop.functionName} · ${place}` : place,
+    ...(stop.page === undefined ? {} : { page: stop.page }),
   }
 }
 

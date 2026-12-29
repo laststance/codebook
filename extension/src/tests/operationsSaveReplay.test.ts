@@ -376,8 +376,8 @@ test('a study saved in a format one above the readable one is listed, refused wi
   context.after(() => removeTestFolder(directory))
   const study = createOperationsStudy()
   const library = new LearningLibrary(directory, study.workspaceKey)
-  const futurePath = join(directory, `${study.id}.study.v34.json`)
-  const futureBytes = JSON.stringify({ ...study, version: 34 })
+  const futurePath = join(directory, `${study.id}.study.v35.json`)
+  const futureBytes = JSON.stringify({ ...study, version: 35 })
   await writeFile(futurePath, futureBytes)
   // Act
   const listed = await library.list()
@@ -387,11 +387,11 @@ test('a study saved in a format one above the readable one is listed, refused wi
   assert.equal(listed[0]?.format, 'newer')
   assert.equal(
     listed[0]?.reason,
-    'This study was saved in format 34 by a newer Codebook; this Codebook reads formats up to 33. Update the extension to open it. The study is kept as it is.',
+    'This study was saved in format 35 by a newer Codebook; this Codebook reads formats up to 34. Update the extension to open it. The study is kept as it is.',
   )
   await assert.rejects(read, {
     message:
-      'This study was saved in format 34 by a newer Codebook; this Codebook reads formats up to 33. Update the extension to open it. The study is kept as it is.',
+      'This study was saved in format 35 by a newer Codebook; this Codebook reads formats up to 34. Update the extension to open it. The study is kept as it is.',
   })
   assert.equal(await readFile(futurePath, 'utf8'), futureBytes)
 })

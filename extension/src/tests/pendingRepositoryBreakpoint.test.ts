@@ -138,8 +138,44 @@ async function breakpointHarness(
       ),
     OwnedBreakpointRemovedError: module.OwnedBreakpointRemovedError,
     OwnedBreakpointMovedError: module.OwnedBreakpointMovedError,
+    /** The learner sets a breakpoint of their own in the file, by zero-based position. */
+    setLearnerBreakpoint: (line: number, character: number): void => {
+      breakpoints.push(
+        new SourceBreakpoint(
+          new Location({ fsPath: ownedPath }, new Position(line, character)),
+        ),
+      )
+    },
+    /** Another stop of the run in the same file, by one-based position. */
+    addStop: (line: number, column: number) =>
+      new module.OwnedRepositoryBreakpoint(ownedPath, line, column),
   }
 }
+
+// Value: protects=a learner whose own breakpoint stands where a stop belongs is told what to do; fails_when=the run ends with the adapter's numbers alone; seam=an editor that keeps one breakpoint for each position answers with one breakpoint less
+test('a stop whose position holds a breakpoint of the learner fails with the sentence that names the position and the remedy', async () => {
+  // Arrange
+  const { session, response, signal, setLearnerBreakpoint, addStop } =
+    await breakpointHarness()
+  setLearnerBreakpoint(29, 2)
+  const stop = addStop(30, 3)
+  stop.onRequest(session, {
+    seq: 1,
+    type: 'request',
+    command: 'setBreakpoints',
+    arguments: {
+      source: { path: '/repo/actions.ts' },
+      breakpoints: [{ line: 30, column: 3 }],
+    },
+  })
+  // Act
+  stop.onResponse(session, { ...response(1), body: { breakpoints: [] } })
+  // Assert
+  await assert.rejects(
+    stop.registered(session, signal),
+    /^Error: Another breakpoint already stands at actions\.ts:30:3, and the editor keeps one breakpoint for each position\. Ask the learner to remove it in the Breakpoints view, then start again\. Selected adapter did not acknowledge/,
+  )
+})
 
 test('an acknowledged lazy server breakpoint remains pending rather than claiming a loaded binding', async () => {
   // Arrange

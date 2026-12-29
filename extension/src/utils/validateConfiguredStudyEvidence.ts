@@ -7,6 +7,7 @@ import {
   ENTRY_LOAD_OPERATION_KEY,
   DEV_SERVER_STUDY_VERSION,
   LARAVEL_STUDY_VERSION,
+  SEVERAL_PAGES_STUDY_VERSION,
   OPERATIONS_CONFIG_VERSION,
   RECORDED_LOCATION_STUDY_VERSION,
   REDACTION_MASK,
@@ -19,11 +20,13 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { afterOperationOf } from './afterOperationOf'
 import { assertConfiguredDescriptor } from './assertConfiguredDescriptor'
 import { assertObservationFormatFields } from './assertObservationFormatFields'
+import { assertObservedPages } from './assertObservedPages'
 import { assertTypedCharacters } from './assertTypedCharacters'
 import { type ConfiguredStop, configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { declaresDevServer } from './declaresDevServer'
 import { declaresLaravelPage } from './declaresLaravelPage'
+import { declaresSeveralPages } from './declaresSeveralPages'
 import { declaresViteServerStop } from './declaresViteServerStop'
 import {
   assertNoFormat28FieldsBelow28,
@@ -201,6 +204,13 @@ function assertFormatOfDeclaration(
   const isLaravelStudy = study.version === LARAVEL_STUDY_VERSION
   if (isLaravelStudy !== declaresLaravelPage(study.configuration))
     throw new Error('Only a study of format 33 keeps a laravel-dev run.')
+  if (
+    (study.version === SEVERAL_PAGES_STUDY_VERSION) !==
+    declaresSeveralPages(study.configuration)
+  )
+    throw new Error(
+      'Only a study of format 34 keeps a run over several pages or with more than eight operations.',
+    )
   // Format 32 (a typed text) and format 31 (what a run went on without) win over both, whatever else the configuration declares.
   if (mayHoldUnmetDeclarations(study.version)) return
   const hasViteServerStop = declaresViteServerStop(study.configuration)
@@ -218,7 +228,7 @@ function assertFormatOfDeclaration(
 /**
  * Refuses a study whose configuration version does not belong to its format; called by {@link validateConfiguredStudyEvidence}.
  * A new save is the current format of its kind: format 7 or 8 for a version 3 configuration (studyFormatOfConfiguration), the recorded-location format for versions 1 and 2; an older archive keeps the format its configuration implied when it was saved.
- * Formats 28 to 33 are judged by their base format; formats 28 and 31 hold any configuration version, formats 7 to 27, 29, 30, 32 and 33 hold version 3 only.
+ * Formats 28 to 34 are judged by their base format; formats 28 and 31 hold any configuration version, formats 7 to 27, 29, 30 and 32 to 34 hold version 3 only.
  * @param study - The saved study.
  * @throws When no Codebook wrote this format for this configuration.
  * @example assertFormatOfConfiguration({ ...study, version: 7 }) // throws for a version 1 configuration
@@ -607,6 +617,7 @@ export function validateConfiguredStudyEvidence(
   const { configuration, descriptor } = study
   assertFormatOfDeclaration(study)
   assertTypedCharacters(study)
+  assertObservedPages(study)
   assertFormatOfConfiguration(study)
   assertNoFormat28FieldsBelow28(study)
   assertLibraryFacts(study)

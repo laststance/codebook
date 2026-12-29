@@ -125,6 +125,8 @@ function savedObservationResource(
   return {
     id: observation.id,
     elapsedMs: observation.elapsedMs,
+    // The page of the application, in a run that names pages.
+    page: 'page' in observation ? observation.page : undefined,
     // Only for a stop the debugger bound on another line than declared: the sentence that names the paused line.
     place: boundPlace?.place,
     // The position the debugger bound and paused at, as the live inspection resource reports it; cite this one.

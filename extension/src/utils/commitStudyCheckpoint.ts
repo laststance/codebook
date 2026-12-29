@@ -33,6 +33,7 @@ import { buildRecordingContext } from './buildRecordingContext'
 import { projectCapturedStudy, type CapturedStudyRaw } from './captureStudy'
 import {
   findFirstWriteStudySecretLeak,
+  hasNewlyKnownSecretInPages,
   hasNewlyKnownSecretInCapture,
   hasNewlyKnownSecretInStudyReason,
 } from './hasNewlyKnownSecretInObservation'
@@ -130,6 +131,8 @@ function assertFirstWriteArchivePrivacy(
     secrets,
   )
   if (studyLeak) throw new Error(studyLeak)
+  if (hasNewlyKnownSecretInPages(archive, priorArchive, secrets))
+    throw new Error('A newly named page holds an active learner secret.')
   if (
     hasNewlyKnownSecretInStudyReason(
       archive.reason,

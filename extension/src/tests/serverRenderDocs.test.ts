@@ -54,7 +54,7 @@ test('the packaged help states afterOperation 0, omitted operations, not-needed 
     'operations array [] is refused with INVALID_CONFIGURATION',
     'confirmation: \\"not-needed\\"',
     'client-component',
-    'server-side code of other routes than the entry route',
+    'Server-side code of another page than the entry page takes a stop that names its page',
     'A Pages server stop does not pause, in this version',
     'routeHandlerStops',
     'Turbopack',

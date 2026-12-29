@@ -1,5 +1,5 @@
 import { SourceMap, type SourceMapping } from 'node:module'
-import { resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { Protocol } from 'devtools-protocol'
@@ -57,7 +57,7 @@ export function createBundleVerifier(input: BundleSource) {
     payload = mapSchema.parse(JSON.parse(bundle.sourceMap))
   const originalPath = canonicalSource(bundle.mapSource)
   const matches = payload.sources.flatMap((source, index) =>
-    canonicalSource(source) === originalPath ? [index] : [],
+    isCitedOriginal(source, originalPath) ? [index] : [],
   )
   // Aliases to the same original are ambiguous even when their literal map strings differ.
   if (
@@ -349,10 +349,34 @@ function isSameOriginal(source: string, originalPath: string): boolean {
   }
 }
 
+/** An address with a scheme, which {@link canonicalSource} reads as it stands. */
+const ADDRESS_WITH_SCHEME = /^[a-z][a-z\d+.-]*:/i
+
+/**
+ * Tells whether one source of a map is the cited original, for {@link createBundleVerifier}'s search of the one it seals.
+ *
+ * Why it exists: a loader that wraps a file names its own template beside it by a bare name (`@sentry/nextjs`: `sentry-wrapper-module`), and nothing says which folder such a name starts from. With another file name it is another file; with the original's own it may be a second name of it, and the map is refused.
+ * @param source - The source as the map names it.
+ * @param originalPath - The canonical path of the cited original.
+ * @returns `true` for the original, `false` for any other file.
+ * @throws When a relative name ends with the original's file name.
+ * @example
+ * isCitedOriginal('/shop/app/page.tsx', '/shop/app/page.tsx') // => true
+ * isCitedOriginal('wrapper-module', '/shop/app/page.tsx')     // => false
+ */
+function isCitedOriginal(source: string, originalPath: string): boolean {
+  const isRelative =
+    !source.startsWith('/') && !ADDRESS_WITH_SCHEME.test(source)
+  // webpack may add a query to a name.
+  const fileName = basename(source.replace(/[?#].*$/, ''))
+  if (isRelative && fileName !== basename(originalPath)) return false
+  return canonicalSource(source) === originalPath
+}
+
 /** Canonicalizes only declared local/file originals for {@link createBundleVerifier}; foreign URLs remain distinct. @example canonicalSource('/src/./theme.tsx') // '/src/theme.tsx' */
 function canonicalSource(source: string): string {
   if (source.startsWith('file://')) return resolve(fileURLToPath(source))
-  if (/^[a-z][a-z\d+.-]*:/i.test(source)) return new URL(source).href
+  if (ADDRESS_WITH_SCHEME.test(source)) return new URL(source).href
   if (!source.startsWith('/'))
     throw new Error('Unsupported relative map original')
   return resolve(source)

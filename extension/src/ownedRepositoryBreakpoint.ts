@@ -1,4 +1,4 @@
-import { resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 import * as vscode from 'vscode'
@@ -10,6 +10,7 @@ import type {
   OneBasedColumn,
   OneBasedLine,
 } from './domainTypes'
+import { ownedBreakpointLedger } from './ownedBreakpointLedger'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
 import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
@@ -20,6 +21,7 @@ import {
   verifiedLineSchema,
   verifiedPlaceSchema,
 } from './utils/configuredBrowserRunHelpers'
+import { isBreakpointPlaceTaken } from './utils/isBreakpointPlaceTaken'
 import { isSameFileInAnyCase } from './utils/isSameFileInAnyCase'
 import { StopNotPlacedError } from './utils/stopNotPlacedError'
 
@@ -261,6 +263,8 @@ export class OwnedRepositoryBreakpoint {
   /** `ownedBreakpointId` is the adapter id acknowledged for this breakpoint; with it, a learner breakpoint left on the same line is told apart from the owned one. */
   private retirement?: Retirement
   retired = false
+  /** Whether a breakpoint of the learner stood at this position before: the editor keeps one of the two, so the adapter may never answer for this one. */
+  private readonly isPlaceTaken: boolean
   /**
    * Adds the owned breakpoint to the editor at the requested position: the place its owner asks the debugger for. A Node test run requests the position its stop was declared at; a configured run requests the declared position, or the first mapped position after a declared line without one ({@link resolveArmedPlace}).
    * @param path - Absolute path of the source file the stop belongs to.
@@ -287,6 +291,13 @@ export class OwnedRepositoryBreakpoint {
         new vscode.Position(line - 1, column - 1),
       ),
     )
+    this.isPlaceTaken = isBreakpointPlaceTaken(
+      this.breakpoint,
+      vscode.debug.breakpoints.filter(
+        (standing) => !ownedBreakpointLedger.holds(standing),
+      ),
+    )
+    ownedBreakpointLedger.remember([this.breakpoint])
     vscode.debug.addBreakpoints([this.breakpoint])
   }
 
@@ -514,7 +525,10 @@ export class OwnedRepositoryBreakpoint {
   ): string {
     const breakpoints = reply.success ? reply.data.breakpoints : undefined
     const binding = breakpoints?.[registration.index]
-    return `Selected adapter did not acknowledge the breakpoint registration (requested ${this.line}:${this.column}, ${answeredPositionText(binding)}): ${JSON.stringify(
+    const taken = this.isPlaceTaken
+      ? `Another breakpoint already stands at ${basename(this.path)}:${this.line}:${this.column}, and the editor keeps one breakpoint for each position. Ask the learner to remove it in the Breakpoints view, then start again. `
+      : ''
+    return `${taken}Selected adapter did not acknowledge the breakpoint registration (requested ${this.line}:${this.column}, ${answeredPositionText(binding)}): ${JSON.stringify(
       {
         responseSuccess: response.success,
         responseCount: breakpoints?.length ?? null,
@@ -1300,6 +1314,7 @@ export class OwnedRepositoryBreakpoint {
       this.registrations.clear()
       this.answeredIdsBySession.clear()
       this.requestedPositions.clear()
+      ownedBreakpointLedger.forget([this.breakpoint])
       this.retired = true
       return
     }
@@ -1352,5 +1367,6 @@ export class OwnedRepositoryBreakpoint {
     this.answeredIdsBySession.clear()
     this.requestedPositions.clear()
     vscode.debug.removeBreakpoints([this.breakpoint])
+    ownedBreakpointLedger.forget([this.breakpoint])
   }
 }

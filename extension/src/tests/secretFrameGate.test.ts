@@ -183,6 +183,28 @@ test('frames of a control that stays a password control pass', async (context) =
   assert.deepEqual(failures, [])
 })
 
+// protects=a password is typed on a later page of a Next 16 application, which keeps the sign-in page before in the document, hidden; fails_when=the hidden field counts, the watcher finds two controls and the run ends before the learner's password is typed; no_claim=what Next itself keeps
+test('a password field that React keeps hidden does not stop the watcher of the one that is shown', async (context) => {
+  // Arrange
+  const page = await launchRealHeadlessPage(context)
+  if (!page) return
+  await page.load(
+    '<main style="display: none !important"><input type="password"></main><main><input type="password"></main>',
+  )
+  const failures: SecretFrameFailureReason[] = []
+  const gate = new SecretFrameGate({
+    evaluate: (expression) => page.evaluate(expression),
+    onFailure: (reason) => void failures.push(reason),
+  })
+  // Act
+  await gate.arm('input[type=password]')
+  await settle(page)
+  const verdict = await gate.admitFrame(Date.now() - 20)
+  // Assert
+  assert.equal(verdict, 'pass')
+  assert.deepEqual(failures, [])
+})
+
 // protects=a toggle to text and back drops the frames of the unsafe interval and every frame after it, fails the run, and still passes a frame captured before the toggle; fails_when=a frame from the interval is stored, or the quick return to password lets later frames through; no_claim=the toggle is a script here; Chrome's paint of the dots is not checked
 test('a quick toggle to text and back drops the unsafe interval and later frames', async (context) => {
   // Arrange

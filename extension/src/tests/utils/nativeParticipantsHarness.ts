@@ -25,6 +25,7 @@ import {
   type GeneratedPlace,
   type ScriptPlace,
 } from './breakLocationsInRange'
+import { commandAsWritten } from './commandAsWritten'
 import { createCrossRuntimeStudy } from './createCrossRuntimeStudy'
 import { createManualClock } from './createManualClock'
 import { createSourceBoundWaitHold } from './createSourceBoundWaitHold'
@@ -640,7 +641,7 @@ export async function nativeParticipantsHarness(
     },
     async request(
       method: string,
-      parameters?: {
+      sent?: {
         expression?: string
         type?: string
         scriptId?: string
@@ -648,6 +649,7 @@ export async function nativeParticipantsHarness(
         end?: ScriptPlace
       },
     ) {
+      const parameters = commandAsWritten(sent)
       commands.push({ participant: name, method })
       if (
         name === 'server' &&

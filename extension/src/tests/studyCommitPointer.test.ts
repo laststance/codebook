@@ -881,21 +881,21 @@ test('same-hash re-commit, canonical recheck, reconcile isolation, newer-format 
     'cccccccc-cccc-4ccc-8ccc-cccccccccccc_dddddddd-dddd-4ddd-8ddd-dddddddddddd'
   const newerStagedArchive = `${newerId}.staged.1.archive.json`
   const newerStagedMeta = `${newerId}.staged.1.meta.json`
-  await writeFile(join(directory, newerStagedArchive), '{"version":34}')
-  await writeFile(join(directory, newerStagedMeta), '{"version":34}')
+  await writeFile(join(directory, newerStagedArchive), '{"version":35}')
+  await writeFile(join(directory, newerStagedMeta), '{"version":35}')
   await writeCommitPointer(directory, {
     version: 1,
     studyId: newerId,
     workspaceKey: studyA.workspaceKey,
     revision: 1,
-    studyVersion: 34,
-    archiveFile: `${newerId}.study.v34.json`,
+    studyVersion: 35,
+    archiveFile: `${newerId}.study.v35.json`,
     stagedArchiveFile: newerStagedArchive,
-    archiveHash: sha256('{"version":34}'),
+    archiveHash: sha256('{"version":35}'),
     archiveByteLength: 14,
-    metadataFile: `${newerId}.study.meta.v34.json`,
+    metadataFile: `${newerId}.study.meta.v35.json`,
     stagedMetadataFile: newerStagedMeta,
-    metadataHash: sha256('{"version":34}'),
+    metadataHash: sha256('{"version":35}'),
   })
   await withStorageLock(directory, () =>
     recoverCommittedPointersUnderLock(directory, studyA.workspaceKey),
@@ -1200,14 +1200,14 @@ test('pointer recovery and reads reject same-format rollbacks, forged metadata, 
     studyId: validFutureV1Id,
     workspaceKey: fullStudy.workspaceKey,
     revision: 1,
-    studyVersion: 34,
-    archiveFile: `${validFutureV1Id}.study.v34.json`,
+    studyVersion: 35,
+    archiveFile: `${validFutureV1Id}.study.v35.json`,
     stagedArchiveFile: `${validFutureV1Id}.staged.1.archive.json`,
-    archiveHash: sha256('{"version":34}'),
+    archiveHash: sha256('{"version":35}'),
     archiveByteLength: 14,
-    metadataFile: `${validFutureV1Id}.study.meta.v34.json`,
+    metadataFile: `${validFutureV1Id}.study.meta.v35.json`,
     stagedMetadataFile: `${validFutureV1Id}.staged.1.meta.json`,
-    metadataHash: sha256('{"version":34}'),
+    metadataHash: sha256('{"version":35}'),
     recordingDirectory: `recordings.v3/${validFutureV1Id}`,
     contextFile: RECORDING_CONTEXT_FILE,
     stagedContextFile: 'context.staged.1.json',
@@ -1216,11 +1216,11 @@ test('pointer recovery and reads reject same-format rollbacks, forged metadata, 
   await assert.rejects(
     () => recordings.readContext(validFutureV1Id),
     (error: unknown) =>
-      error instanceof NewerStudyFormatError && error.savedFormat === 34,
+      error instanceof NewerStudyFormatError && error.savedFormat === 35,
   )
   await unlink(commitPointerPath(directory, validFutureV1Id))
 
-  // Act & Assert 4: future version: 2 pointer AND extended version: 1 studyVersion: 34 pointer (with new field + recordings.v4) classify as NewerStudyFormatError / format:'newer' everywhere and never delete.
+  // Act & Assert 4: future version: 2 pointer AND extended version: 1 studyVersion: 35 pointer (with new field + recordings.v4) classify as NewerStudyFormatError / format:'newer' everywhere and never delete.
   const futureV2Id =
     'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
   const extendedV1Id =
@@ -1231,7 +1231,7 @@ test('pointer recovery and reads reject same-format rollbacks, forged metadata, 
       version: 2,
       studyId: futureV2Id,
       workspaceKey: fullStudy.workspaceKey,
-      studyVersion: 34,
+      studyVersion: 35,
       extraField: true,
     }),
   )
@@ -1242,14 +1242,14 @@ test('pointer recovery and reads reject same-format rollbacks, forged metadata, 
       studyId: extendedV1Id,
       workspaceKey: fullStudy.workspaceKey,
       revision: 1,
-      studyVersion: 34,
+      studyVersion: 35,
       recordingDirectory: `recordings.v4/${extendedV1Id}`,
       extraFutureField: 'v31-only',
     }),
   )
   for (const [id, expectedVersion] of [
-    [futureV2Id, 34],
-    [extendedV1Id, 34],
+    [futureV2Id, 35],
+    [extendedV1Id, 35],
   ] as const) {
     await assert.rejects(
       () =>
