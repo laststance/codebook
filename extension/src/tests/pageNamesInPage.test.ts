@@ -32,10 +32,10 @@ async function openSummary(
   return page
 }
 
-/** Reads the text of each element, as a screen reader gets it: its label where it has one. */
+/** Reads the text of each element, as a screen reader gets it: its label where it has one. Where a label of the drawing breaks into lines depends on the machine's font, so its lines are read as one. */
 const wordsOf = (page: HelpPage, selector: string): Promise<unknown> =>
   page.read(
-    `Array.from(document.querySelectorAll(${JSON.stringify(selector)}), (element) => element.getAttribute('aria-label') ?? element.textContent)`,
+    `Array.from(document.querySelectorAll(${JSON.stringify(selector)}), (element) => element.getAttribute('aria-label') ?? (element.querySelector('tspan') ? Array.from(element.querySelectorAll('tspan'), (line) => line.textContent.trim()).join(' ') : element.textContent))`,
   )
 
 // Value: protects=a learner who follows a path over several pages reads at the selected stop on which page they are, also where the stop before lay on the same one, and how Codebook knows it; fails_when=the selected step or the line of the moment leaves the page out, or shows one that was only asked for as if the browser had shown it
@@ -199,7 +199,8 @@ test('the replay of a study that names no pages is drawn without a trace of a pa
       `document.querySelector('#learning-step .step-links').innerText.split('\\n').filter(Boolean)`,
     ),
     label: await page.read(
-      `document.querySelector('#learning-sequence svg > text').outerHTML`,
+      // Where it stands depends on the width of the machine's font.
+      `document.querySelector('#learning-sequence svg > text').outerHTML.replace(/ [xy]="[^"]*"/g, '')`,
     ),
     step: await page.read(
       `document.querySelector('#learning-steps .step-title').innerHTML`,
@@ -217,7 +218,7 @@ test('the replay of a study that names no pages is drawn without a trace of a pa
     line: 'Server action · src/mode.ts:1 · Recorded observation · 4.00 s',
     beside: ['src/mode.ts'],
     label:
-      '<text x="198" y="45" text-anchor="middle" data-step="send">1. Send the booking</text>',
+      '<text text-anchor="middle" data-step="send">1. Send the booking</text>',
     step: '<span>1. Send the booking</span> <small class="step-evidence" data-evidence="observed">observed</small>',
     moment: 'Theme · 2.00 s',
     marks: 0,
