@@ -38,6 +38,23 @@ for (const { says, cookies, secrets } of [
   },
   { says: 'a short cookie', cookies: ['dark', 'en-US'], secrets: [] },
   {
+    says: 'a cookie that holds JSON as Base64, as Supabase keeps a session',
+    cookies: [
+      'base64-eyJyZWZyZXNoIjoibWFkZS11cC1zZXNzaW9uLTAwMDEiLCJ1c2VyIjp7Im5hbWUiOiJBZGEifX0',
+    ],
+    secrets: [
+      'base64-eyJyZWZyZXNoIjoibWFkZS11cC1zZXNzaW9uLTAwMDEiLCJ1c2VyIjp7Im5hbWUiOiJBZGEifX0',
+      'eyJyZWZyZXNoIjoibWFkZS11cC1zZXNzaW9uLTAwMDEiLCJ1c2VyIjp7Im5hbWUiOiJBZGEifX0',
+      '{"refresh":"made-up-session-0001","user":{"name":"Ada"}}',
+      'made-up-session-0001',
+    ],
+  },
+  {
+    says: 'a cookie that only looks like Base64 of a text',
+    cookies: ['base64-__________8'],
+    secrets: ['base64-__________8'],
+  },
+  {
     says: 'the address the visitor came for',
     cookies: [
       'http%3A%2F%2Flocalhost%3A3000%2Forders%2Fnew',
@@ -103,6 +120,21 @@ for (const { says, cookies, secrets } of [
     // Assert
     assert.deepEqual(hidden, secrets)
   })
+
+// Value: protects=the editor stays alive when a cookie holds an address in an address in an address; fails_when=each layer is looked into twice, which doubles the work with every one
+test('an address that holds another one many times over is taken apart at once', () => {
+  // Arrange
+  const cookie = `${'http://localhost:3000/in?next='.repeat(40)}made-up-session-0001`
+  const startedAt = performance.now()
+
+  // Act
+  const hidden = secretsOfCookies([cookie], isOwnPage)
+
+  // Assert
+  assert.equal(hidden.length, 41)
+  assert.equal(hidden.at(-1), 'made-up-session-0001')
+  assert.ok(performance.now() - startedAt < 1_000)
+})
 
 const LONG = `head-of-the-session-${'x'.repeat(1_200)}-tail-of-the-session`
 

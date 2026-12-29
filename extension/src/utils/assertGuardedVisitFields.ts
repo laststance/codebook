@@ -12,7 +12,7 @@ import { stopOfObservation } from './stopOfObservation'
  * Why it exists: a Codebook that knows formats up to 34 refuses these fields, so a study of an older format that holds one was changed; and a redirect told of a visit that was never sent, or a pause in the proxy at a stop that names no page, would be shown as observed.
  * Called by {@link validateConfiguredStudyEvidence}, after the format and the declaration were found to go together.
  * @param study - The saved study, without its images.
- * @throws When a run that names no page is saved in this format, an older format holds one of them, an operation that was never sent has redirects, a page known by its route names none, or a pause in the proxy belongs to a stop without a page.
+ * @throws When a run that names no page is saved in this format, an older format holds one of them, an operation that was never sent has redirects, a page known by its route names none, a pause in the proxy belongs to a stop without a page, or a stop in the proxy has a pause elsewhere.
  * @example assertGuardedVisitFields({ version: 34, configuration, observations: [], operations: [{ …, redirects: [{ status: 307 }] }] }) // throws
  */
 export function assertGuardedVisitFields(
@@ -36,6 +36,20 @@ export function assertGuardedVisitFields(
   )
     throw new Error('A page that Next rendered is known by its route.')
   const stops = configuredStops(configuration)
+  if (
+    observations.some(({ execution }, position) => {
+      const stop = stopOfObservation(observations, stops, position)
+      return (
+        stop !== undefined &&
+        'runsIn' in stop &&
+        stop.runsIn === 'proxy' &&
+        execution !== 'proxy'
+      )
+    })
+  )
+    throw new Error(
+      "A stop that runs in the project's proxy pauses in no other code.",
+    )
   const guardStops = observations.flatMap(({ execution }, position) =>
     execution === 'proxy'
       ? [stopOfObservation(observations, stops, position)]

@@ -72,13 +72,12 @@ export async function settleNextPackage(
   return settled
 }
 
-/** Says where Next looks for the project's proxy: beside the folder of a router, which stands in the package root or in `src`. Called by {@link settleNextPackage}. @example await sourceFolderOf('/repo') // => 'src' for a project with src/app */
+/** Says where Next looks for the project's proxy: beside the folder of a router, which stands in the package root or in `src`; the Pages Router's decides where each has its own place, which Next 15.4 and older allow. Called by {@link settleNextPackage}. @example await sourceFolderOf('/repo') // => 'src' for a project with src/app */
 async function sourceFolderOf(packageRoot: string): Promise<'' | 'src'> {
-  const folders = await Promise.all([
-    findNextRouteFolder(packageRoot, 'app'),
-    findNextRouteFolder(packageRoot, 'pages'),
-  ])
-  return folders.some((folder) => folder?.startsWith('src/')) ? 'src' : ''
+  const folder =
+    (await findNextRouteFolder(packageRoot, 'pages')) ??
+    (await findNextRouteFolder(packageRoot, 'app'))
+  return folder?.startsWith('src/') ? 'src' : ''
 }
 
 /**

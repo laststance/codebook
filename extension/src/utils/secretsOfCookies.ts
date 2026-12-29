@@ -19,12 +19,16 @@ export function secretsOfCookies(
   cookies: readonly string[],
   isPageAddress: (text: string) => boolean,
 ): string[] {
-  // Ends by itself: whatever is taken out of a text is shorter than the text.
-  const textsIn = (text: string): string[] =>
-    text.length < PHP_MASKED_COOKIE_MIN_CHARS || isPageAddress(text)
-      ? []
-      : [text, ...partsOf(text).flatMap(textsIn)]
-  return [...new Set(cookies.flatMap(textsIn))]
+  const found = new Set<string>()
+  // Ends by itself: whatever is taken out of a text is shorter than the text. One that was looked at has nothing new: an address that holds an address gives the inner one twice.
+  const lookInto = (text: string): void => {
+    if (text.length < PHP_MASKED_COOKIE_MIN_CHARS || found.has(text)) return
+    if (isPageAddress(text)) return
+    found.add(text)
+    partsOf(text).forEach(lookInto)
+  }
+  cookies.forEach(lookInto)
+  return [...found]
 }
 
 /**
@@ -37,9 +41,23 @@ function partsOf(text: string): string[] {
   const parts = valuesOfAddress(text) ?? textsOfJson(text)
   return [
     decoded,
+    ...partsOfBase64Cookie(text),
     // Cut like a cookie, an address or JSON would give half an address.
     ...(parts ?? text.split(PART_SEPARATORS)),
   ].filter((part) => part.length < text.length)
+}
+
+/** Gives what follows the mark of a cookie that says it is Base64, as Supabase's session is written (`base64-eyJhY2Nlc3N…`), as it stands and decoded; nothing for every other text. Called by {@link partsOf}. @example partsOfBase64Cookie('base64-eyJhIjoxfQ') // => ['eyJhIjoxfQ', '{"a":1}'] */
+function partsOfBase64Cookie(text: string): string[] {
+  const [, encoded] = /^base64-([\w+/-]+=*)$/.exec(text) ?? []
+  if (encoded === undefined) return []
+  try {
+    const bytes = Buffer.from(encoded, 'base64')
+    return [encoded, new TextDecoder('utf-8', { fatal: true }).decode(bytes)]
+  } catch {
+    // Bytes that are no text.
+    return [encoded]
+  }
 }
 
 /** Lists what an address holds beside its place, as it is written and decoded: a name, a password, the values of its query and its fragment; its path is no secret. `undefined` for every other text. Called by {@link partsOf}. @example valuesOfAddress('http://localhost:3000/in?code=made%26up') // => ['', '', '', 'made%26up', 'made&up'] */

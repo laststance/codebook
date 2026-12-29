@@ -62,7 +62,10 @@ const RENDER_LAYERS: ReadonlySet<string> = new Set(['rsc', 'action-browser'])
 /** The layers of a Pages Router page in the server. */
 const DATA_LAYERS: ReadonlySet<string> = new Set(['pages-dir-node', ''])
 
-type ResumedHit = Extract<PageStopHitVerdict, { action: 'resume' }>
+type ResumedHit = Extract<PageStopHitVerdict, { action: 'resume' }> & {
+  /** The cookies of the request that a hit in the proxy serves; it can still be shown, at a breakpoint of the learner's own. */
+  cookies?: string
+}
 /** Whether a stop can still be the learner's next pause: neither shown nor given up. */
 const isWaiting = ({ prepared, givenUp }: PageStop): boolean =>
   prepared === undefined && givenUp === undefined
@@ -341,7 +344,8 @@ export class PageStops {
     server?: { servedPath?: string },
   ): ObservedPage {
     const owed = server && this.owedPageOf(server)
-    if (owed !== undefined) return this.observedPage(owed, 'navigation')
+    if (owed !== undefined)
+      return this.observedPage(owed, this.basisOfOwed(server))
     const moment =
       this.moments.get(event) ?? this.way.moment(this.host.operationsDispatched)
     if (!moment) return this.observedPage(this.entryAddress(), 'navigation')
@@ -426,11 +430,17 @@ export class PageStops {
       if (hit.action === 'resume') {
         const { reason } = hit
         entry.resumed.set(reason, (entry.resumed.get(reason) ?? 0) + 1)
-        return this.resume(session, event, name, {
-          event: 'breakpoint.page-stop-resumed',
-          reason,
-          declaredIndex: entry.index,
-        })
+        return this.resume(
+          session,
+          event,
+          name,
+          {
+            event: 'breakpoint.page-stop-resumed',
+            reason,
+            declaredIndex: entry.index,
+          },
+          hit.cookies,
+        )
       }
       await this.publish(session, event, name, { entry, held, heldMs, hit })
       return true
@@ -651,6 +661,18 @@ export class PageStops {
     }
   }
 
+  /** Says how sure it is that a paused server draws the page it owes: a page that the browser fetches ahead runs the same code, and nothing tells the two apart where the request is not known. Called by {@link standingPage}. */
+  private basisOfOwed(
+    server: { servedPath?: string } | undefined,
+  ): ObservedPage['basis'] {
+    const isFetchingAhead = this.way
+      .besideSince(this.host.operationsDispatched)
+      .some(({ isPrefetch }) => isPrefetch)
+    return isFetchingAhead && server?.servedPath === undefined
+      ? 'unconfirmed'
+      : 'navigation'
+  }
+
   /** Gives the page that a paused server can draw: the one that is asked for, unless the request it is known to serve is another one. Called by {@link standingPage}. @example this.owedPageOf({ servedPath: '/api/items' }) // => undefined while /orders is asked for */
   private owedPageOf({
     servedPath,
@@ -815,9 +837,7 @@ export class PageStops {
       },
       isPage,
     )
-    return verdict.action === 'resume'
-      ? verdict
-      : { ...verdict, cookies: served.cookies }
+    return { ...verdict, cookies: served.cookies }
   }
 
   /** Judges a pause in an App Router page's server code. The page's request and the server's pause arrive on two channels, so the request is waited for a moment. */
@@ -912,14 +932,18 @@ export class PageStops {
     })
   }
 
-  /** Lets a hit go on; one that also stands at a breakpoint of the learner stays paused for them. */
+  /** Lets a hit go on; one that also stands at a breakpoint of the learner stays paused for them, with the cookies of its request hidden. */
   private async resume(
     session: vscode.DebugSession,
     event: DebugProtocol.Event,
     name: Participant,
     verdict: Parameters<PageStopsHost['resumeHit']>[3],
+    cookies?: string,
   ): Promise<boolean> {
-    if (this.host.namesForeignBreakpoint(session, event)) return false
+    if (this.host.namesForeignBreakpoint(session, event)) {
+      if (cookies !== undefined) await this.host.hideCookies(cookies)
+      return false
+    }
     await this.host.resumeHit(session, event, name, verdict)
     return true
   }

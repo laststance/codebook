@@ -83,7 +83,7 @@ test('the help limits and notStoppable no longer list route handlers as unsuppor
   assert.ok(limit.includes('proxy or middleware takes one from API 1.77'))
   assert.equal(notStoppable.includes('route handlers (route.ts)'), false)
   assert.ok(
-    notStoppable.includes('proxy or middleware, without the page named'),
+    notStoppable.includes('proxy or middleware without it (API 1.77 or later)'),
   )
 })
 

@@ -115,12 +115,15 @@ export async function pageStopsRun(
       pages,
       guarded,
       adapterPauseMs,
+      learnersBreakpoint,
     }: {
       movedToLine?: number
       pages?: PagesHitScript
       guarded?: GuardedRequest
       /** How long the inspector still tells of a pause in a script of the debugger's own after the debugger announced this one. */
       adapterPauseMs?: number
+      /** The id of a breakpoint of the learner's own at the same place. */
+      learnersBreakpoint?: string
     } = {},
   ): Promise<() => void> => {
     const server = harness.server!
@@ -158,7 +161,10 @@ export async function pageStopsRun(
       route,
       generated: { line: 1, column: columnOf(file) - 1 },
       source: { line: movedToLine ?? 1, column: columnOf(file), path },
-      hitBreakpoints: [id],
+      hitBreakpoints: [
+        id,
+        ...(learnersBreakpoint === undefined ? [] : [learnersBreakpoint]),
+      ],
       pages,
       ...(guarded && { guarded }),
     }

@@ -13,7 +13,7 @@ Cycle 0204 ([Issue #520](https://github.com/laststance/codebook/issues/520)), a 
 
 ### Changed
 
-- **The visitor's session stays hidden under every name.** At a stop on the server of a version 3 run the cookies that the browser holds for the application and no script of the page can read are hidden from then on, with their parts, and also where the debugger shows only the beginning and the end of a long one. In the guard every cookie of 16 characters or more is hidden, but for one that only holds the address of a page. A session that the paused code is just making is in no cookie yet and can be read at that stop.
+- **The visitor's session stays hidden under every name.** At a stop on the server of a version 3 run the cookies that the browser holds for the application are hidden from then on when no script of the page can read them or their name says a session or a token, with their parts, and also where the debugger shows only the beginning and the end of a long one. In the guard every cookie of 16 characters or more is hidden, but for one that only holds the address of a page. A session that the paused code is just making is in no cookie yet and can be read at that stop.
 - `initialStorage` is written for the first page of a run only. A page that loads anew finds what the application left there.
 - A sign-in page that the path goes on from no longer ends the run, also for several operations on it.
 - A saved study of a run that names a page or opens an address is format 35. Codebook 0.2.207.0 and older list it as saved by a newer Codebook and leave it alone.

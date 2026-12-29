@@ -244,6 +244,45 @@ test('a server stop of the entry page is named by the page that was opened, not 
   )
 })
 
+// Value: protects=a page that the browser fetches ahead is not told as the one the visitor went to; fails_when=the last visit vouches for every page the server draws meanwhile; hosted finding of pull request 552
+test('a server stop is told as unconfirmed while the browser also fetches a page ahead', async (context) => {
+  // Arrange
+  const run = await pageStopsRun(
+    context,
+    {
+      operations: [OPEN_ORDERS],
+      stopOperations: [1],
+      stopParticipants: ['server'],
+    },
+    {
+      entryPath: '/orders',
+      sourcePath: LIST_FILE,
+      participant: 'server',
+      serverRuntime: {},
+      openedAddress: () => new Promise(() => undefined),
+    },
+  )
+  await run.operate()
+  run.openDocument('7', '/orders/new')
+  run.emitPageEvent('Network.requestWillBeSent', {
+    requestId: '8',
+    frameId: 'main',
+    type: 'Fetch',
+    request: {
+      url: 'http://localhost:4321/orders?_rsc=1',
+      method: 'GET',
+      headers: { rsc: '1', 'next-router-segment-prefetch': '/_tree' },
+    },
+  })
+
+  // Act
+  await run.pauseInServer(LIST_FILE, 'rsc', '/orders')
+  const { page } = await run.pauseOf('server')
+
+  // Assert
+  assert.equal(page?.basis, 'unconfirmed')
+})
+
 /** A run that presses a button on /orders and pauses in the server's code of that press, before it opens another page. */
 async function pressedRun(
   context: TestContext,
@@ -279,6 +318,12 @@ test('a stop of the server hides the session and leaves what else the browser ke
     cookies: [
       { name: 'sid', value: 'made-up-session-0001', httpOnly: true },
       { name: 'cart', value: 'blue-bicycle-and-a-bell', httpOnly: false },
+      // Supabase keeps the session where the page's script can read it, a long one in numbered pieces.
+      {
+        name: 'sb-made-up-auth-token.0',
+        value: 'made-up-piece-of-a-session',
+        httpOnly: false,
+      },
       // Codebook's own Chrome holds the sign-in provider's, too.
       {
         name: 'provider',
@@ -295,7 +340,10 @@ test('a stop of the server hides the session and leaves what else the browser ke
   await run.pauseOf('server')
 
   // Assert
-  assert.deepEqual([...run.run.learnerSecrets], ['made-up-session-0001'])
+  assert.deepEqual(
+    [...run.run.learnerSecrets],
+    ['made-up-session-0001', 'made-up-piece-of-a-session'],
+  )
 })
 
 /** The control of a run whose limits no test here reaches. */

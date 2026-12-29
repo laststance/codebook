@@ -430,3 +430,48 @@ for (const { says, names, request } of [
     // Assert
     assert.deepEqual(answer, request)
   })
+
+for (const { says, asked, verdict } of [
+  {
+    says: 'is the visit of the record that the browser asked for',
+    asked: { kind: 'flight', address: `${ORIGIN}/orders/18?_rsc=1` },
+    verdict: {
+      action: 'pause',
+      address: 'https://app.example.test/orders/18/',
+      basis: 'navigation',
+    },
+  },
+  {
+    says: 'is no visit when the browser asked for another record',
+    asked: { kind: 'flight', address: `${ORIGIN}/orders/17` },
+    verdict: { action: 'resume', reason: 'no-visit' },
+  },
+  {
+    says: "is Next's own request after an action",
+    asked: { kind: 'action', address: `${ORIGIN}/orders/17` },
+    verdict: {
+      action: 'pause',
+      address: 'https://app.example.test/orders/18/',
+      basis: 'route',
+    },
+  },
+] as const)
+  // Value: protects=a stop of /orders/[id] tells only the record that was asked for as observed; fails_when=any request of the pattern vouches for every record of it; hosted finding of pull request 552
+  test(`a pause for one record of a pattern ${says}`, () => {
+    // Act
+    const answer = guardHitVerdictOf(
+      {
+        served: {
+          address: 'https://app.example.test/orders/18/',
+          isPrefetch: false,
+          cookies: '',
+        },
+        requests: [asked],
+        beside: [],
+      },
+      (address) => new URL(address).pathname.startsWith('/orders/'),
+    )
+
+    // Assert
+    assert.deepEqual(answer, verdict)
+  })

@@ -2,7 +2,12 @@ import type { Protocol } from 'devtools-protocol'
 
 import type { Cdp } from '../runtimeSupport/cdp'
 import { isDomainOfHost } from '../runtimeSupport/utils/isDomainOfHost'
+import { isSecretName } from '../utils/isSecretName'
 import { secretsOfCookies } from '../utils/secretsOfCookies'
+
+/** Whether a cookie's name says that it holds a secret; a long one is sent in numbered pieces. Called by {@link SessionCookies.hideHeld}. @example isSecretCookieName('sb-made-up-auth-token.0') // => true */
+const isSecretCookieName = (name: string): boolean =>
+  isSecretName(name.replace(/\.\d+$/, ''))
 
 /** What {@link SessionCookies} needs from the run. */
 type SessionCookiesOptions = {
@@ -27,13 +32,15 @@ export class SessionCookies {
   constructor(private readonly options: SessionCookiesOptions) {}
 
   /**
-   * Hides the cookies that a page's script cannot read, before a pause of the server is read. The others are the application's own notes, a cart for example, which the learner may ask about.
+   * Hides the visitor's session before a pause of the server is read: the cookies that a page's script cannot read, and those whose name says a secret, since some sign-in libraries keep the session where a script can read it. The others are the application's own notes, a cart for example, which the learner may ask about.
    * @throws When the browser does not answer; the pause is not shown then.
    */
   async hideHeld(cdp: Pick<Cdp, 'requestQuietly'>): Promise<void> {
     const cookies = await this.cookiesOf(cdp)
     await this.hide(
-      cookies.filter(({ httpOnly }) => httpOnly).map(({ value }) => value),
+      cookies
+        .filter(({ httpOnly, name }) => httpOnly || isSecretCookieName(name))
+        .map(({ value }) => value),
     )
   }
 

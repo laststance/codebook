@@ -203,6 +203,33 @@ for (const { says, adapterPauseMs } of [
     assert.deepEqual(run.journaled('breakpoint.react-copy'), [])
   })
 
+// Value: protects=the visitor's session where the learner's own breakpoint keeps the proxy paused for a request that is not the stop's; fails_when=only a published pause hides the cookies; hosted finding of pull request 552
+test('the cookies of a hit that is let go on are hidden, too, where it stays paused for the learner', async (context) => {
+  // Arrange
+  const { run, visit } = await visitRun(context, [VISIT])
+  await visit()
+  run.openDocument('7', '/orders?tab=open')
+  const hit = await run.readyInServer(PROXY, 'middleware', '', {
+    guarded: {
+      address: `${ORIGIN}/help`,
+      isPrefetch: false,
+      cookies: 'sid=made-up-session-0009',
+    },
+    learnersBreakpoint: 'the-learners-own',
+  })
+
+  // Act
+  hit()
+  await waitUntil(
+    () => run.run.learnerSecrets.size > 0,
+    'the cookies of the request are hidden',
+  )
+
+  // Assert
+  assert.deepEqual([...run.run.learnerSecrets], ['made-up-session-0009'])
+  assert.deepEqual(run.journaled('breakpoint.page-stop-resumed'), [])
+})
+
 // Value: protects=a helper that pages use too is shown where the proxy runs it, and only there; fails_when=runsIn is not read, or the copy of the page counts
 test('a stop in a file the proxy imports waits for the copy that the proxy runs', async (context) => {
   // Arrange
@@ -360,7 +387,14 @@ for (const { says, page, ends } of [
     )
 
     // Assert
-    assert.equal(/^SIGN_IN_REQUIRED/.test(viewOf(run).failures[0] ?? ''), ends)
+    assert.deepEqual(
+      [
+        // Copied into an array of this realm, which the comparison asks for.
+        [...viewOf(run).failures].map((failure) => failure.split(':')[0]),
+        viewOf(run).operations![0]!.ack === 'yes',
+      ],
+      ends ? [['SIGN_IN_REQUIRED(no-saved-session)'], false] : [[], true],
+    )
   })
 
 // Value: protects=the same question in a Vite application: the page that was opened is the result, and not a reload Vite made by itself; fails_when=the load ends the run

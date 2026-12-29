@@ -118,6 +118,21 @@ for (const { says, study, refusal } of [
     refusal: 'Only an operation that was sent has redirects.',
   },
   {
+    says: 'a stop in the proxy that paused in the code of a page',
+    study: (): ConfiguredStudy => {
+      const visit = guardedVisitStudy()
+      return {
+        ...visit,
+        observations: visit.observations.map((observation) =>
+          observation.execution === 'proxy'
+            ? { ...observation, execution: 'server-render' as const }
+            : observation,
+        ),
+      }
+    },
+    refusal: "A stop that runs in the project's proxy pauses in no other code.",
+  },
+  {
     says: 'format 35 for a run that names no page',
     study: (): ConfiguredStudy => ({ ...typedTextStudy(), version: 35 }),
     refusal:

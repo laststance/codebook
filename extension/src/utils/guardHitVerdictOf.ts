@@ -1,4 +1,5 @@
 import type { PageRequest, PageStopHitVerdict } from './pageStopHitVerdictOf'
+import { percentDecodedText } from './percentDecodedText'
 
 /** What the paused proxy or middleware tells of the request it serves; every field is absent where Next does not keep it. */
 export type GuardedRequest = {
@@ -55,16 +56,28 @@ export function guardHitVerdictOf(
       : { action: 'resume', reason: 'unnamed-request' }
   }
   if (!isPage(address)) return { action: 'resume', reason: 'other-page' }
+  // A pattern (`/orders/[id]`) names many pages: only a request for this very one is its visit.
+  const isAskedByPage = asked.some((request) =>
+    isSamePath(request.address, address),
+  )
   const isAskedByServer = requests.some(({ kind }) => kind === 'action')
-  if (asked.length === 0 && !isAskedByServer)
+  if (!isAskedByPage && !isAskedByServer)
     return { action: 'resume', reason: 'no-visit' }
   if (isLikeOneBeside(served, hit.beside, isPage))
     return { action: 'pause', address, basis: 'unconfirmed' }
   return {
     action: 'pause',
     address,
-    basis: asked.length > 0 ? 'navigation' : 'route',
+    basis: isAskedByPage ? 'navigation' : 'route',
   }
+}
+
+/** Whether two addresses name one page: the origin is left out, since a team's own proxy asks the server under another one. Called by {@link guardHitVerdictOf}. @example isSamePath('https://app.example.test/orders/17/', 'http://localhost:3000/orders/17?tab=new') // => true */
+function isSamePath(one: string, other: string): boolean {
+  const [left, right] = [one, other].map((address) =>
+    percentDecodedText(new URL(address).pathname).replace(/\/$/, ''),
+  )
+  return left === right
 }
 
 /** Whether a request can lead to a page: no prefetch, no image, no script. Called by {@link guardHitVerdictOf}. @example canBeVisit({ destination: 'image' }) // => false */
