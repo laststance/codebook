@@ -2,6 +2,7 @@ import { apiServerHelp } from './apiServerHelp'
 import {
   DEV_SERVER_LOOK_UP,
   EXPLAIN_A_STOP,
+  GUARDED_VISIT_API,
   LIBRARY_BUILD_FAILED_REASONS,
   LIBRARY_PACK_ERROR_STEPS,
   MILLISECONDS_PER_SECOND,
@@ -570,7 +571,7 @@ export function viteHelp() {
   const supportedMajorsText = majorRange(VITE_SUPPORTED_MAJORS)
   return {
     viteQuickStart: {
-      summary: `For a Vite (${supportedMajorsText}) or vite-plus web app: configure adapter "vite-dev" (instead of "next-dev-webpack") and use the same tools in this order. Use the adapter that codebook_status reports ready under profiles[].prerequisites.adapters. ${DEV_SERVER_LOOK_UP} Server code (a server function, a form action, a load function, an API route) that Vite's dev server runs itself takes a stop with participant "server" (API ${VITE_SERVER_STOP_MINIMUM_API}): read viteServerStops. When the pages call a Node API of its own process in this repository, read viteApiServer.`,
+      summary: `For a Vite (${supportedMajorsText}) or vite-plus web app: configure adapter "vite-dev" (instead of "next-dev-webpack") and use the same tools in this order. Use the adapter that codebook_status reports ready under profiles[].prerequisites.adapters. ${DEV_SERVER_LOOK_UP} Server code (a server function, a form action, a load function, an API route) that Vite's dev server runs itself takes a stop with participant "server" (API ${VITE_SERVER_STOP_MINIMUM_API}): read viteServerStops. When the pages call a Node API of its own process in this repository, read viteApiServer. What a page shows when it is loaded again, and a path that loads another page: operationsSeveralPages (openingAnAddress, API ${GUARDED_VISIT_API}).`,
       configuration: VITE_QUICK_START_CONFIGURATION,
       copyFrom: VITE_QUICK_START_COPY_FROM,
       callOrder: [

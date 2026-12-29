@@ -87,14 +87,24 @@ function assertFormat8Observation(
   if ((execution === 'browser') !== (stop.participant === 'browser'))
     throw new Error('Configured observation execution differs from its stop.')
   const group = afterOperationOf(stop) ?? 1
-  if (execution === 'route-handler')
-    assertRouteHandlerObservation(observation, group)
-  else if (execution === 'api-route')
-    assertApiRouteObservation(observation, group)
+  const assertOfRequest = REQUEST_OBSERVATION_RULES[execution]
+  if (assertOfRequest) assertOfRequest(observation, group)
   // A browser stop at the entry load (format 25) is the one browser pause with an attribution: the page load, with no operation and no scope.
   else if (isEntryBrowserObservation(observation, group))
     assertEntryBrowserObservation(observation)
   else assertAttributionFitsGroup(observation, group)
+}
+
+/** The rules of the observations whose code answers a request, by what ran. */
+const REQUEST_OBSERVATION_RULES: Partial<
+  Record<
+    NonNullable<Observation['execution']>,
+    (observation: Observation, group: number) => void
+  >
+> = {
+  proxy: assertGuardObservation,
+  'route-handler': assertRouteHandlerObservation,
+  'api-route': assertApiRouteObservation,
 }
 
 /**
@@ -120,6 +130,27 @@ function assertRouteHandlerObservation(
   if (routeHandler === undefined || scope !== undefined)
     throw new Error(
       'A route-handler observation needs a routeHandler and has no scope.',
+    )
+}
+
+/**
+ * Checks an observation in the project's proxy or middleware (format 35) against the group of its stop: it serves a visit that operation k >= 1 led to, so it is attributed after that operation, or unconfirmed, and has no module scope.
+ * That only a run that names pages has one, {@link assertGuardedVisitFields} checks.
+ * @param observation - The observation, whose `execution` is `proxy`.
+ * @param group - The stop's `afterOperation`.
+ * @throws When the attribution, the operation index or `scope` contradicts that.
+ * @example assertGuardObservation({ execution: 'proxy', attribution: 'after-operation', operationIndex: 1 }, 1)
+ */
+function assertGuardObservation(observation: Observation, group: number): void {
+  const { attribution, operationIndex, scope } = observation
+  if (
+    group === 0 ||
+    operationIndex !== group ||
+    (attribution !== 'after-operation' && attribution !== 'unconfirmed') ||
+    scope !== undefined
+  )
+    throw new Error(
+      'A proxy observation is attributed after the operation of its stop, or unconfirmed, and has no scope.',
     )
 }
 

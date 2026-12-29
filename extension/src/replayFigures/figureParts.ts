@@ -1,6 +1,6 @@
-import type { ObservedPage } from '../configuredStudySchemas'
 import { REDACTION_MASK } from '../constants'
 import { formatEventSeconds } from '../utils/formatEventSeconds'
+import type { PagePlace } from '../utils/pagePlaceOf'
 
 import { compareReadings, type FactReadings } from './compareValues'
 import { namesHeldBy, recordedFactAt, type RecordedFact } from './recordedFact'
@@ -34,7 +34,7 @@ export type FigureMoment = {
   /** The stopped function with the whole path and line, `getColumnCasing · src/casing.ts:31`. */
   wholePlace: string
   /** The page of the application the stop belongs to; absent for a run that names no pages. */
-  page?: ObservedPage
+  page?: PagePlace
 }
 
 /** How many stops a refusal names. */

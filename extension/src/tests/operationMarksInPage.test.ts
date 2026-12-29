@@ -216,3 +216,30 @@ test('a press of a common mark takes the keyboard along to the operation it goes
   // Assert
   assert.equal(wide, '3')
 })
+
+// protects=a learner who hears the page and one who points at it: the operation says where the application sent its visit; fails_when=the tooltip or the accessible name leaves it out
+test('the mark of a visit that was sent on says where, to the pointer and to a screen reader', async (context) => {
+  // Arrange
+  const [visit] = sentAt(1_000)
+  const page = await openStrip(context, 900, [
+    {
+      ...visit!,
+      kind: 'open',
+      title: 'Open the orders',
+      redirected:
+        '/orders answered with status 307 and sent the browser to /sign-in',
+    },
+  ])
+  if (!page) return
+
+  // Act
+  const mark = await page.read(
+    `(() => { const mark = document.querySelector('[data-operation-mark]'); return [mark.title, mark.getAttribute('aria-label')] })()`,
+  )
+
+  // Assert
+  assert.deepEqual(mark, [
+    '1 · open · Open the orders · /orders answered with status 307 and sent the browser to /sign-in',
+    'Operation 1 of 1, open, Open the orders, at 1.00 s, done, /orders answered with status 307 and sent the browser to /sign-in',
+  ])
+})

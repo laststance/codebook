@@ -361,7 +361,7 @@ const operationSharedSchema = {
   page: declaredPageSchema.optional(),
 }
 /**
- * One declared operation of a version 3 run: `text` into a text-like or number input (its `text`, or `secret: "ask-learner"` for a secret control, never both), `choose` an option of a native single `<select>`, `click` a unique visible enabled target, or `press` one key (its `key` spelling is checked by {@link validatePressOperations}; `selector` optionally names the element to focus first).
+ * One declared operation of a version 3 run: `text` into a text-like or number input (its `text`, or `secret: "ask-learner"` for a secret control, never both), `choose` an option of a native single `<select>`, `click` a unique visible enabled target, `press` one key (its `key` spelling is checked by {@link validatePressOperations}; `selector` optionally names the element to focus first), or `open` an address of the application.
  * Read by {@link operationsConfigurationShape}; {@link ConfiguredBrowserRun} sends each one through its own `repository-operation` action.
  */
 const repositoryOperationSchema = z.discriminatedUnion('kind', [
@@ -409,6 +409,13 @@ const repositoryOperationSchema = z.discriminatedUnion('kind', [
     selector: selectorSchema.optional(),
     ...operationSharedSchema,
   }),
+  z.strictObject({
+    kind: z.literal('open'),
+    title: operationTitleSchema,
+    /** The address to open, as the learner types it or loads the page again (API 1.77); {@link openIssuesOf} says where it may stand. */
+    path: repositoryEntryPathSchema,
+    ...operationSharedSchema,
+  }),
 ])
 /** The stop-to-operation link every stop of a version 3 run declares: the 1-based operation after whose input the stop is armed, or 0 for the entry render (server stops only; {@link validateOperations} refuses 0 on a browser stop). */
 const afterOperationSchema = z
@@ -419,6 +426,9 @@ const afterOperationSchema = z
 /** How a version 3 stop treats the program once its observation is committed: `explain` (the default) holds it until `codebook_continue`; `record` resumes at once, for a request the app bounds with its own deadline (API 1.43; on a stop of the repository's own server API 1.72). */
 export const stopHoldSchema = z.enum(['explain', 'record'])
 
+/** Which of the copies that Next compiles of one file a server stop means: the one that the project's proxy or middleware runs, for a file that pages use as well (API 1.77). The proxy's own file needs no word of it. */
+const stopRunsInSchema = z.literal('proxy')
+
 /** One further stop of a version 3 configuration, after the first one, which stands at the configuration's root. */
 const operationsAdditionalStopSchema = z.strictObject({
   participant: z.enum(['browser', 'server']),
@@ -428,6 +438,7 @@ const operationsAdditionalStopSchema = z.strictObject({
   afterOperation: afterOperationSchema,
   hold: stopHoldSchema.optional(),
   page: declaredPageSchema.optional(),
+  runsIn: stopRunsInSchema.optional(),
 })
 
 /**
@@ -443,6 +454,7 @@ const operationsConfigurationShape = z.strictObject({
   afterOperation: afterOperationSchema,
   hold: stopHoldSchema.optional(),
   page: declaredPageSchema.optional(),
+  runsIn: stopRunsInSchema.optional(),
   before: conditionsSchema,
   after: conditionsSchema.describe(RESULT_CONDITION_RULE),
   // Omitted only when every stop is an entry-render stop (`afterOperation: 0`); an empty list is refused so the two spellings never mean the same.

@@ -9,6 +9,7 @@ import {
   wearTheme,
   type EditorThemeName,
 } from './utils/editorThemes'
+import { guardedVisitStudy } from './utils/guardedVisitStudy'
 import { openHelpPage, type HelpPage } from './utils/helpPage'
 import { readPageContrast, type PageContrast } from './utils/readPageContrast'
 import { closeRealChrome } from './utils/realChromePage'
@@ -57,6 +58,30 @@ test('the selected moment names its page beside its file, and its line says how 
   assert.equal(
     line,
     'Recorded observation · 6.00 s\nPage: /reception/bookings · The page was on its way there; the browser did not show it yet.',
+  )
+})
+
+// Value: protects=a learner who asked what happens at a page they may not see reads the answer at the selected stop; fails_when=where the application sent the visitor stands in a tooltip alone, or the stop reads as if the visitor had stood on the page
+test('a stop in the proxy says where the visit was sent', async (context) => {
+  // Arrange: the second stop stands in the proxy.
+  const page = await openSummary(context, guardedVisitStudy(), 1)
+  if (!page) return
+
+  // Act
+  const words = {
+    place: await page.read(
+      `document.querySelector('#learning-step-page').innerText`,
+    ),
+    request: await page.read(
+      `document.querySelector('#learning-step-request').innerText`,
+    ),
+  }
+
+  // Assert
+  assert.equal(words.place, 'asked for /reception/bookings')
+  assert.equal(
+    words.request,
+    "This request went to the page's address; nothing was answered yet at this moment. The visit of operation 4 as a whole: /reception/bookings answered with status 307 and sent the browser to /sign-in.",
   )
 })
 

@@ -128,7 +128,7 @@ test('a run of nine operations on one page is saved in format 34 and in no older
   assert.equal(refusalOf(long), 'accepted')
   assert.equal(
     refusal,
-    'Only a study of format 34 keeps a run over several pages or with more than eight operations.',
+    'Only a study of format 34 or 35 keeps a run over several pages or with more than eight operations.',
   )
 })
 
@@ -202,7 +202,7 @@ for (const { says, study, refusal } of [
     says: 'format 34 for a run on one page',
     study: (): ConfiguredStudy => ({ ...typedTextStudy(), version: 34 }),
     refusal:
-      'Only a study of format 34 keeps a run over several pages or with more than eight operations.',
+      'Only a study of format 34 or 35 keeps a run over several pages or with more than eight operations.',
   },
 ])
   // Value: protects=a replay never shows a page nobody observed, and never leaves out one it should name; fails_when=the reader takes the study as it is

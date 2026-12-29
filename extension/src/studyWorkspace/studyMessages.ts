@@ -19,6 +19,7 @@ import { describeStudyLibraryLine } from '../utils/describeStudyLibraryLine'
 import { isDeclaredResultNotSeen } from '../utils/isDeclaredResultNotSeen'
 import { momentNotesOf } from '../utils/momentNotesOf'
 import { nodeStopSourceMatches } from '../utils/nodeStopSourceMatches'
+import { pagePlaceOf } from '../utils/pagePlaceOf'
 import { pagesWhereChanged } from '../utils/pagesWhereChanged'
 import { plannedStopLine } from '../utils/plannedStopLine'
 import { projectLearningSummary } from '../utils/projectLearningSummary'
@@ -728,7 +729,7 @@ export class StudyMessages {
         : [],
     )
     const newPages = pagesWhereChanged(
-      pauses.map(({ observation }) => observation.page),
+      pauses.map(({ observation }) => pagePlaceOf(observation)),
     )
     return pauses.map(({ observation, name, sourcePath }, index) => ({
       id: observation.id,

@@ -333,7 +333,7 @@ test('the server-render limits name the Pages code a server stop does not pause 
   )
   assert.ok(pagesLimit.includes('never as a confirmed data-function pause'))
   assert.equal(limits[0]?.includes('route handlers (route.ts)'), false)
-  assert.ok(limits[0]?.includes('middleware or proxy'))
+  assert.ok(limits[0]?.includes('proxy or middleware takes one from API 1.77'))
   assert.ok(limits[0]?.includes('Turbopack'))
 })
 

@@ -9,20 +9,23 @@ import { declaredOperationsOf } from './declaredOperationsOf'
 import { declaresLaravelPage } from './declaresLaravelPage'
 
 /**
- * Says whether a stop or an operation of a run names the page it belongs to, so that the run follows the learner's path over several pages.
+ * Says whether a stop or an operation of a run names the page it belongs to, or an operation opens an address, so that the run follows the learner's path over several pages.
  * Called by {@link declaresSeveralPages}, and by {@link ConfiguredBrowserRun} to decide whether it watches where the page goes.
  * @param configuration - The run's configuration, of any version.
- * @returns `true` when a stop or an operation of a version 3 configuration declares `page`.
+ * @returns `true` when a stop or an operation of a version 3 configuration declares `page`, or an operation is an `open`.
  * @example namesPages({ version: 3, operations: [{ kind: 'click', …, page: '/orders' }], … }) // => true
  */
 export function namesPages(
   configuration: RetainedRepositoryConfiguration,
 ): boolean {
   if (configuration.version !== OPERATIONS_CONFIG_VERSION) return false
-  return [
-    ...configuredStops(configuration),
-    ...declaredOperationsOf(configuration),
-  ].some((declared) => 'page' in declared && declared.page !== undefined)
+  const operations = declaredOperationsOf(configuration)
+  return (
+    operations.some(({ kind }) => kind === 'open') ||
+    [...configuredStops(configuration), ...operations].some(
+      (declared) => 'page' in declared && declared.page !== undefined,
+    )
+  )
 }
 
 /**

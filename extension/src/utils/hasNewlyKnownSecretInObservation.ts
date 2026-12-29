@@ -304,7 +304,7 @@ export function findFirstWriteStudySecretLeak(
 }
 
 /**
- * Says whether a page that this save names for the first time, of an operation or of the result, holds an unmasked learner secret; the page of a pause is judged with its observation.
+ * Says whether a page that this save names for the first time, of an operation, of a redirect or of the result, holds an unmasked learner secret; the page of a pause is judged with its observation.
  * Called by {@link commitStudyCheckpoint} right before the first write.
  * @param archive - The study about to be written.
  * @param priorArchive - The study written before, whose pages stay as they are.
@@ -321,9 +321,18 @@ export function hasNewlyKnownSecretInPages(
     priorArchive?.resultPage,
     ...(priorArchive?.operations ?? []).map(({ page }) => page),
   ]
-  return pages.some(
-    (page, index) =>
-      page !== priorPages[index] && hasSecretOptionalText(page, secrets),
+  // The redirects that an earlier save holds stay as they are, too.
+  const addedRedirects = operations.flatMap(({ redirects = [] }, index) =>
+    redirects.slice(priorArchive?.operations?.[index]?.redirects?.length ?? 0),
+  )
+  return (
+    pages.some(
+      (page, index) =>
+        page !== priorPages[index] && hasSecretOptionalText(page, secrets),
+    ) ||
+    addedRedirects
+      .flatMap(({ from, to }) => [from, to])
+      .some((path) => hasSecretOptionalText(path, secrets))
   )
 }
 

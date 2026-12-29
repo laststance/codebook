@@ -281,3 +281,22 @@ test('an App non-root entry found through the structured check that answered 404
     'Selected application page failed or redirected: 404. Select the actual entry path and prerequisites.',
   )
 })
+
+// Value: protects=a chat whose first try starts at the guarded page learns how to show the redirect; fails_when=the refusal only asks for another entry page
+test('an entry page that sends the browser away names the run that shows it', async () => {
+  // Arrange
+  const { server } = await launcherWithFetch(() => ({ status: 307 }))
+  const { entry } = await server.readyEntry(
+    new AbortController().signal,
+    '/reception',
+  )
+  // Act
+  const failure = await server
+    .confirmAppEntry(new AbortController().signal, '/reception', entry)
+    .catch((error: unknown) => error)
+  // Assert
+  assert.equal(
+    messageOf(failure),
+    'Selected application page failed or redirected: 307. Select the actual entry path and prerequisites. When the question is what a visitor gets who is sent away from this page, start at the page they land on and open this address as the first operation (kind "open", API 1.77; codebook://help/repository-browser/operationsSeveralPages).',
+  )
+})

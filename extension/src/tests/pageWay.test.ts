@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { PageWay } from '../configuredBrowserRun/pageWay'
+import { PageWay, type PageRedirect } from '../configuredBrowserRun/pageWay'
 
 const ORIGIN = 'http://localhost:3000'
 /** What Next 16.5 sends with a request for a page's content, as recorded in the experiment of Cycle 0204. */
@@ -9,6 +9,7 @@ const FLIGHT = { rsc: '1', 'next-url': '/orders' }
 
 /** A page at an address, whose requests, answers and address a test changes in the order in which Chrome reported them. */
 function pageAt(path: string) {
+  const redirects: [operation: number, redirect: PageRedirect][] = []
   const listeners = new Map<string, (event: unknown) => void>()
   let address = `${ORIGIN}${path}`
   let operationsSent = 0
@@ -17,6 +18,7 @@ function pageAt(path: string) {
     isMainFrame: (frameId) => frameId === 'main',
     address: () => address,
     operationsSent: () => operationsSent,
+    onRedirect: (operation, redirect) => redirects.push([operation, redirect]),
   })
   way.watch({
     on: (name: string, listener: (event: never) => void) => {
@@ -25,6 +27,7 @@ function pageAt(path: string) {
   })
   return {
     way,
+    redirects,
     /** Sends the next operation's input. */
     operate(): void {
       operationsSent += 1
@@ -123,6 +126,16 @@ for (const [version, header] of [
       hasMoved: false,
     })
     assert.equal(page.way.moment(1)?.ahead, `${ORIGIN}/orders`)
+    assert.deepEqual(page.redirects, [
+      [
+        1,
+        {
+          status: 200,
+          from: `${ORIGIN}/sign-in?from=%2Forders`,
+          to: `${ORIGIN}/orders`,
+        },
+      ],
+    ])
     assert.deepEqual(page.way.requestsSince(1), [
       { kind: 'action', address: `${ORIGIN}/sign-in?from=%2Forders` },
     ])
@@ -154,7 +167,17 @@ for (const { says, request } of [
   },
   {
     says: 'a prefetch',
-    request: { headers: { ...FLIGHT, 'Next-Router-Prefetch': '1' } },
+    request: {
+      headers: {
+        ...FLIGHT,
+        'Next-Router-Prefetch': '1',
+        'Next-Router-Segment-Prefetch': '/_tree',
+      },
+    },
+  },
+  {
+    says: 'a document fetched ahead',
+    request: { type: 'Document', headers: { 'Sec-Purpose': 'prefetch' } },
   },
   { says: 'a request of a frame in the page', request: { frameId: 'child' } },
   { says: 'an API request', request: {} },
@@ -238,6 +261,10 @@ test('a failed navigation and an action that leaves the application lead to no p
     address: `${ORIGIN}/pay`,
     hasMoved: false,
   })
+  // The other site is not named.
+  assert.deepEqual(leaving.redirects, [
+    [1, { status: 200, from: `${ORIGIN}/pay` }],
+  ])
 })
 
 // Value: protects=a request that the page sent before the press never proves a pause after it; fails_when=the request is placed by when its event arrived
@@ -639,4 +666,187 @@ test('a hit that was let go on does not stop the time of a page that is waited f
   // Assert
   assert.equal(page.way.answerRestMs(20_000), 0)
   assert.equal(page.way.waitedSeconds(1), 150)
+})
+
+// Value: protects=the learner reads where the application sent the visitor, each step as the browser reported it, and no address of another site; fails_when=a redirect overwrites the one before, is joined over the other site, or names it
+test('each redirect of a visit is told with its status, and another site by no address', () => {
+  // Arrange
+  const page = pageAt('/')
+  page.operate()
+
+  // Act
+  page.ask('7', '/orders', { type: 'Document' })
+  page.ask('7', '/sign-in?from=%2Forders', {
+    type: 'Document',
+    redirected: true,
+  })
+  page.ask('7', 'https://accounts.example/authorize?state=1', {
+    type: 'Document',
+    redirected: true,
+  })
+  page.ask('7', '/callback', { type: 'Document', redirected: true })
+
+  // Assert
+  assert.deepEqual(page.redirects, [
+    [
+      1,
+      {
+        status: 307,
+        from: `${ORIGIN}/orders`,
+        to: `${ORIGIN}/sign-in?from=%2Forders`,
+      },
+    ],
+    [1, { status: 307, from: `${ORIGIN}/sign-in?from=%2Forders` }],
+    [1, { status: 307, to: `${ORIGIN}/callback` }],
+  ])
+})
+
+// Value: protects=a guarded page of the Pages Router leads to the sign-in page by an answer that is no redirect of the browser; fails_when=the header is not read, or the page that was asked for is still waited for
+test('a redirect that the proxy answers the Pages Router with leads to its address', () => {
+  // Arrange
+  const page = pageAt('/')
+  page.operate()
+  page.ask('7', '/_next/data/development/legacy.json')
+
+  // Act
+  page.answer('7', { 'x-nextjs-redirect': '/sign-in' })
+
+  // Assert
+  assert.equal(page.way.moment(1)?.ahead, `${ORIGIN}/sign-in`)
+  assert.deepEqual(page.redirects, [
+    [1, { status: 200, from: `${ORIGIN}/legacy`, to: `${ORIGIN}/sign-in` }],
+  ])
+})
+
+// Value: protects=a page fetched ahead, and what the page's code fetches, are told apart from the visit of the same address; fails_when=one of them counts as a visit, or is forgotten, or a script is listed with them
+test('what a page asks for beside a visit is listed apart', () => {
+  // Arrange
+  const page = pageAt('/')
+  page.operate()
+
+  // Act
+  page.ask('6', '/orders?_rsc=1', {
+    headers: { ...FLIGHT, 'next-router-segment-prefetch': '/_tree' },
+  })
+  page.ask('7', '/_next/data/development/legacy.json', {
+    headers: { purpose: 'prefetch', 'x-middleware-prefetch': '1' },
+  })
+
+  page.ask('8', '/orders?tab=new', { type: 'Fetch', headers: {} })
+  page.ask('9', '/orders.js', { type: 'Script', headers: {} })
+  page.ask('10', '/help', {
+    type: 'Other',
+    headers: { 'Sec-Purpose': 'prefetch' },
+  })
+  page.ask('11', '/orders', { frameId: 'child', type: 'Fetch', headers: {} })
+
+  // Assert
+  assert.deepEqual(page.way.requestsSince(1), [])
+  assert.deepEqual(page.way.besideSince(1), [
+    { address: `${ORIGIN}/orders?_rsc=1`, isPrefetch: true },
+    { address: `${ORIGIN}/legacy`, isPrefetch: true },
+    { address: `${ORIGIN}/orders?tab=new`, isPrefetch: false },
+    { address: `${ORIGIN}/help`, isPrefetch: true },
+    { address: `${ORIGIN}/orders`, isPrefetch: false },
+  ])
+})
+
+// Value: protects=a learner on Next 13 or 14 sees the guard and the redirect of a link they follow; fails_when=the mark those versions put on the visit itself is read as a page fetched ahead; found by driving Next 14.2.35
+test('a followed link of Next 13 and 14, which marks it as a prefetch, is a visit', () => {
+  // Arrange
+  const page = pageAt('/')
+  page.operate()
+
+  // Act
+  page.ask('7', '/orders?_rsc=19zvn', {
+    headers: { ...FLIGHT, 'Next-Router-Prefetch': '1' },
+  })
+  page.ask('7', '/sign-in', { headers: FLIGHT, redirected: true })
+
+  // Assert
+  assert.deepEqual(page.way.requestsSince(1), [
+    { kind: 'flight', address: `${ORIGIN}/sign-in` },
+  ])
+  assert.deepEqual(page.redirects, [
+    [
+      1,
+      {
+        status: 307,
+        from: `${ORIGIN}/orders?_rsc=19zvn`,
+        to: `${ORIGIN}/sign-in`,
+      },
+    ],
+  ])
+})
+
+// Value: protects=the replay tells only where the application sent the visitor; fails_when=the redirect with which Next 16 adds its own mark reads as "/sign-in sent the browser to /sign-in"
+test('a redirect to the same address with a mark of Next is not told', () => {
+  // Arrange
+  const page = pageAt('/')
+  page.operate()
+
+  // Act
+  page.ask('7', '/orders?_rsc=1', { headers: FLIGHT })
+  page.ask('7', '/sign-in', { headers: FLIGHT, redirected: true })
+  page.ask('7', '/sign-in?_rsc=2', { headers: FLIGHT, redirected: true })
+
+  // Assert
+  assert.equal(page.redirects.length, 1)
+})
+
+// Value: protects=a stop of the server that names no page is told by the page it draws; fails_when=an answered visit, an action or a refresh of the page that stands counts as owed
+test('the page that the server still owes is the one asked for last', () => {
+  // Arrange
+  const page = pageAt('/orders')
+  page.operate()
+
+  // Act
+  const before = page.way.owedPage()
+  page.ask('1', '/orders', {
+    method: 'POST',
+    headers: { 'next-action': '4092' },
+  })
+  page.ask('2', '/orders?_rsc=1', { headers: FLIGHT })
+  const standing = page.way.owedPage()
+  page.ask('3', '/orders/new?_rsc=1', { headers: FLIGHT })
+  page.ask('4', '/orders?_rsc=2', { headers: FLIGHT })
+  const owed = page.way.owedPage()
+  page.answer('3')
+
+  // Assert
+  assert.deepEqual([before, standing], [undefined, undefined])
+  assert.equal(owed, `${ORIGIN}/orders/new?_rsc=1`)
+  assert.equal(page.way.owedPage(), undefined)
+})
+
+// Value: protects=a sign-in page that sends the visitor to itself with a new cookie is told as it was; fails_when=every redirect to the same address counts as Next's own mark
+test('a document that is sent to its own address is told', () => {
+  // Arrange
+  const page = pageAt('/')
+  page.operate()
+
+  // Act
+  page.ask('7', '/login', { type: 'Document' })
+  page.ask('7', '/login', { type: 'Document', redirected: true })
+
+  // Assert
+  assert.deepEqual(page.redirects, [
+    [1, { status: 307, from: `${ORIGIN}/login`, to: `${ORIGIN}/login` }],
+  ])
+})
+
+// Value: protects=a pause of the server is never told by the page that the visitor left; fails_when=a refresh sent there counts as owed once another page stands
+test('a refresh of the page before is not owed any more after the next page stands', () => {
+  // Arrange
+  const page = pageAt('/orders')
+  page.operate()
+  page.ask('1', '/inbox?_rsc=1', { headers: FLIGHT })
+  page.ask('2', '/orders?_rsc=2', { headers: FLIGHT })
+  page.answer('1')
+
+  // Act
+  page.show('/inbox', 'within-document')
+
+  // Assert
+  assert.equal(page.way.owedPage(), undefined)
 })

@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.2.208.0] - 2026-12-29 (development candidate)
+
+Cycle 0204 ([Issue #520](https://github.com/laststance/codebook/issues/520)), a feature cycle, second of three parts. **Ask what a visitor gets at a page they may not see, or whether an entry is still there after a reload.** The run opens the address, pauses in the code that guards the page and tells where the application sent the visitor. MCP API 1.77, skill 1.1.23.
+
+### Added
+
+- **A run can open an address of the application,** as you do when you type it or load the page again (`open`, in Next and Vite apps). It waits until the page or the server action that the operation before asked Next for has answered, so a sign-in or a saved entry is not cut off. A request that the application's own code sends is not waited for. An address that shows no page ends the run and is not opened a second time.
+- **A stop can stand in what guards a page:** `proxy.ts`, or `middleware.ts` before Next 16, and the files it imports. It pauses for the visit of the page it names and goes on for other addresses, prefetches and images. The pause says how Codebook knows the request, also for the page that Next's own server asks for after a sign-in.
+- **The replay tells where the application sent the visitor,** with the status and both paths as the browser reported them, also after a server action that leads to another page. A pause in the guard reads `asked for /orders`, not `on /orders`: the visitor may never have seen that page.
+- **A Pages Router page behind sign-in is an entry for a run with your saved session.**
+
+### Changed
+
+- **The visitor's session stays hidden under every name.** At a stop on the server of a version 3 run the cookies that the browser holds for the application and no script of the page can read are hidden from then on, with their parts, and also where the debugger shows only the beginning and the end of a long one. In the guard every cookie of 16 characters or more is hidden, but for one that only holds the address of a page. A session that the paused code is just making is in no cookie yet and can be read at that stop.
+- `initialStorage` is written for the first page of a run only. A page that loads anew finds what the application left there.
+- A sign-in page that the path goes on from no longer ends the run, also for several operations on it.
+- A saved study of a run that names a page or opens an address is format 35. Codebook 0.2.207.0 and older list it as saved by a newer Codebook and leave it alone.
+
+### Fixed
+
+- **A stop of the server is named by the page it draws.** While the browser still showed the page before, a stop that names no page was told as standing there.
+- **A followed link of Next 13 and 14 is a visit.** Those versions mark it as a prefetch in development, so the run did not count it as one and did not wait for its page.
+- **A stop on the server is not lost while the program compiles WebAssembly,** as Next's Edge runtime does before the project's middleware runs. The debugger pauses there for itself for a moment, and Codebook took that pause for the stop.
+
 ## [0.2.207.0] - 2026-12-29 (development candidate)
 
 Cycle 0204 ([Issue #520](https://github.com/laststance/codebook/issues/520)), a feature cycle, first of three parts. **One question about a path is one run and one replay, over as many pages of a Next app as the path has:** from signing in, over the list, to the form two links further on and the action that writes. MCP API 1.76, skill 1.1.22.

@@ -1000,8 +1000,12 @@ const OTHER_PAGE_MODULE_HIT: PagesHitScript = {
 }
 
 /** Opens the run of a helper stop beside an `/other` page, armed, for the tests of which browser requests back a page-module frame. @example const { harness, prepared } = await openOtherPageHelperRun(context) */
-async function openOtherPageHelperRun(context: TestContext) {
+async function openOtherPageHelperRun(
+  context: TestContext,
+  extra: Parameters<typeof pagesServerRun>[1] = {},
+) {
   const harness = await pagesServerRun(context, {
+    ...extra,
     sourcePath: 'src/lib/helper.ts',
     nextPages: {
       mappedLines: 3,
@@ -1024,6 +1028,38 @@ test("the application's own main-frame request backs a page-module frame of anot
     hitOnLine(PAGES_SERVER_RETURN_LINE, OTHER_PAGE_MODULE_HIT),
   )
   await resumesReceived(harness, 1)
+  // Assert
+  assert.deepEqual(journaled(harness, 'breakpoint.other-route'), [
+    { route: '/other' },
+  ])
+  assert.deepEqual(journaled(harness, 'breakpoint.unconfirmed'), [])
+})
+
+// Value: protects=an entry behind sign-in is judged with the same evidence as an open one, although its router is known only after the browser was opened; fails_when=the browser's requests are followed only for a route that was known before; no_claim=a real saved session
+test("in a run with a saved session the application's own request backs a page-module frame of another page, too", async (context) => {
+  // Arrange
+  const { harness } = await openOtherPageHelperRun(context, {
+    savedSession: { admission: 'saved' },
+    entryAnswer: { status: 307, location: '/login' },
+    entryDocument: { status: 200 },
+    // The load that comes first is whole; the run's own one is held at the stop.
+    documentReadyState: 'complete',
+    loadingFromNavigation: 2,
+    operations: {
+      operations: [],
+      stopOperations: [0],
+      stopParticipants: ['server'],
+      signInPaths: ['/login'],
+    },
+  })
+  harness.pageRequest.start('document-1', 'http://localhost:4321/other')
+
+  // Act
+  harness.server!.hit(
+    hitOnLine(PAGES_SERVER_RETURN_LINE, OTHER_PAGE_MODULE_HIT),
+  )
+  await resumesReceived(harness, 1)
+
   // Assert
   assert.deepEqual(journaled(harness, 'breakpoint.other-route'), [
     { route: '/other' },

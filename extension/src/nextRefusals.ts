@@ -1,4 +1,5 @@
 import {
+  GUARDED_VISIT_API,
   MILLISECONDS_PER_SECOND,
   NAMED_PAGE_LIMIT,
   NEXT_PAGE_FILE_LIMIT,
@@ -9,6 +10,7 @@ import {
 import type { OneBasedLine, OperationSideEffects } from './domainTypes'
 import { StudyError, type ErrorCode } from './errors'
 import type { NextRouterName } from './utils/findNextRouteFolder'
+import type { GuardName } from './utils/guardNameOf'
 import {
   ROUTE_HANDLER_REFUSAL_RECOVERY,
   type RouteHandlerRefusalReason,
@@ -297,6 +299,35 @@ export function pageStopRefusal(
       recovery: `Leave ${field} out and start once more; the stop pauses for the request that the page sends after its operation. Nothing was started (details.sideEffects is none). See codebook://help/repository-browser#NEXT_STOP_NOT_SEALED.`,
       details: {
         reason: 'request-handler-page',
+        stopIndex: index,
+        file: place.slice(0, place.lastIndexOf(':')),
+        sideEffects: 'none',
+      },
+    },
+  )
+}
+
+/**
+ * Builds the refusal of a stop in the project's proxy or middleware that does not say which visit it is for.
+ * Called by {@link assertGuardStopsNamePages} before anything starts.
+ * @param place - The stop's file and line.
+ * @param index - The stop's declared index.
+ * @param guard - What Next calls the file.
+ * @returns The `NEXT_STOP_NOT_SEALED` error with `details.reason` `guard-without-page`.
+ * @example throw guardWithoutPageRefusal('proxy.ts:12', 0, 'proxy')
+ */
+export function guardWithoutPageRefusal(
+  place: string,
+  index: number,
+  guard: GuardName,
+): StudyError {
+  return nextRefusal(
+    'NEXT_STOP_NOT_SEALED',
+    `Declared stop ${place} stands in the project's ${guard}, which runs on the server for every address it matches, so the stop has to say which visit it is for: participant "server", page (the address the visitor asks for) and afterOperation 1 or more, the operation that leads there.`,
+    {
+      recovery: `Declare the visit as an operation, often one of kind "open", name its page on the stop, and start once more, in configuration version 3 (API ${GUARDED_VISIT_API}; codebook://help/repository-browser/operationsSeveralPages, guardOfAPage). Nothing was started (details.sideEffects is none). See codebook://help/repository-browser#NEXT_STOP_NOT_SEALED.`,
+      details: {
+        reason: 'guard-without-page',
         stopIndex: index,
         file: place.slice(0, place.lastIndexOf(':')),
         sideEffects: 'none',

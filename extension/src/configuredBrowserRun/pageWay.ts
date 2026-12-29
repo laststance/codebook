@@ -6,13 +6,15 @@ import {
   PAGE_ANSWER_POLL_MS,
 } from '../constants'
 import type { Cdp } from '../runtimeSupport/cdp'
+import type { RequestBeside } from '../utils/guardHitVerdictOf'
 import { operationWindowOf } from '../utils/operationWindowOf'
+import { pageAddressOfData } from '../utils/pageAddressOfData'
 import { pagesRequestPathOf } from '../utils/pagesRequestPathOf'
 import type { PageMoment, PageRequest } from '../utils/pageStopHitVerdictOf'
 
 /** How long an answer that is there whole may take until the address shows its page: React first loads the code of the page. A page that never shows is not waited for beyond this. */
 const SHOWN_LIMIT_MS = 10_000
-/** The most navigations kept; a page that asks without end pushes the oldest one out. */
+/** The most navigations, and the most requests beside them, that are kept; a page that asks without end pushes the oldest one out. */
 const KEPT_NAVIGATION_LIMIT = 64
 
 /** What {@link PageWay} asks the run. */
@@ -24,7 +26,12 @@ type PageWayOptions = {
   address(): string | undefined
   /** How many operations were sent. */
   operationsSent(): number
+  /** Told of each redirect of a visit, with the operation after which the page asked. */
+  onRedirect?(operation: number, redirect: PageRedirect): void
 }
+
+/** One answer that sent a visit on to another address, as the browser reported it. An address of another site is left out. */
+export type PageRedirect = { status: number; from?: string; to?: string }
 
 /** One request that leads to a page, or a server action, from its start to its end. */
 type Navigation = PageRequest & {
@@ -42,8 +49,10 @@ type Navigation = PageRequest & {
    * A request is over when it failed without an answer, when the page asked for another page instead, and when a new document replaced the one that asked; Chrome reports no end of these.
    */
   state: 'asked' | 'shown' | 'over'
-  /** Where the answer of a server action leads; the page goes there without a request of its own. */
+  /** Where the answer of a server action leads, or of the Pages Router's data where the proxy redirects; the page goes there by itself. */
   destination?: string
+  /** Whether a redirect led to another site, whose address is kept nowhere. */
+  isAway?: boolean
 }
 
 /** Whether a navigation can lead to another page: a refresh leads nowhere, and an action does not before its answer says so. */
@@ -76,6 +85,39 @@ function isArrival(
   )
 }
 
+/** Whether the application has not begun to answer a request for a page. An action asks for none, and a refresh only for the page that stood when it was sent. Called by {@link PageWay.owedPage}. */
+const isOwed = ({
+  kind,
+  state,
+  isRefresh,
+  isAnswered,
+  endedAtMs,
+}: Navigation): boolean =>
+  kind !== 'action' &&
+  !isRefresh &&
+  state === 'asked' &&
+  !isAnswered &&
+  endedAtMs === undefined
+
+/** The header in which the answer to a request of the router names the page to go to. Read by {@link destinationIn}. */
+const REDIRECT_HEADERS: Partial<Record<Navigation['kind'], string>> = {
+  action: 'x-action-redirect',
+  data: 'x-nextjs-redirect',
+}
+
+/** Reads the address of the page that the answer to a request of the router names; `undefined` for an answer that names none. Called by {@link PageWay} for each answer. @example destinationIn({ 'x-action-redirect': '/orders;push' }, action) // => 'http://localhost:3000/orders' */
+function destinationIn(
+  headers: Protocol.Network.Headers,
+  { kind, address }: Navigation,
+): string | undefined {
+  const name = REDIRECT_HEADERS[kind]
+  const target = name && headerOf(headers, name)
+  // Next writes `/orders;push` after an action since version 15 and the address alone before.
+  return target
+    ? URL.parse(target.replace(/;(?:push|replace)$/, ''), address)?.href
+    : undefined
+}
+
 /** Reads a header whatever its letter case, since Next writes it in lower case and Chrome gives an answer's as it was sent. @example headerOf({ RSC: '1' }, 'rsc') // => '1' */
 function headerOf(
   headers: Protocol.Network.Headers,
@@ -85,6 +127,20 @@ function headerOf(
     ([key]) => key.toLowerCase() === name,
   )?.[1]
 }
+
+/**
+ * Whether the page fetches another one ahead of a visit; the Pages Router marks it in its own way.
+ * In development the App Router fetches nothing ahead, but Next 13 and 14 send the visit itself with the mark of a prefetch (`next-router-prefetch`). A real one names the segment it fetches.
+ */
+const isPrefetch = (headers: Protocol.Network.Headers): boolean =>
+  headerOf(headers, 'next-router-segment-prefetch') !== undefined ||
+  headerOf(headers, 'x-middleware-prefetch') !== undefined ||
+  headerOf(headers, 'purpose') === 'prefetch' ||
+  headerOf(headers, 'sec-purpose')?.startsWith('prefetch') === true
+
+/** What a page loads for itself, which never looks like a visit. */
+const PARTS_OF_A_PAGE: ReadonlySet<Protocol.Network.ResourceType | undefined> =
+  new Set(['Script', 'Stylesheet', 'Image', 'Font', 'Media'])
 
 /** Whether a request asks for the very address that stands, its query included; `_rsc` is Next's own mark. */
 function isSameAddress(one: string, other: string): boolean {
@@ -105,6 +161,7 @@ function isSamePage(one: string, other: string): boolean {
  * Follows where the main frame of a Next page is going: which page it asks for, when the answer comes and when the address shows it.
  *
  * Why it exists: Next evaluates and draws the next page's code while the address still reads the page before, and after a redirecting server action the browser asks for no page at all. A pause in that code can only be named with what the page had asked for by then.
+ * It also tells each redirect of a visit, so a run can say where the application sent the visitor.
  * What counts: a request for a document, for the App Router's content of a page (header `rsc`) and for the Pages Router's data of one (`/_next/data/…`), and a server action (header `next-action`) whose answer names a redirect. A prefetch and a refresh after a file changed lead nowhere.
  * Created by {@link ConfiguredBrowserRun} for a run that names pages; fed by the page's own `Network` events and by the changes of its address. Addresses stay inside the run; whatever is shown or saved goes through the run's masks first.
  * @example
@@ -114,6 +171,8 @@ function isSamePage(one: string, other: string): boolean {
  */
 export class PageWay {
   private navigations: Navigation[] = []
+  /** What the page asked the application for beside its visits, with the number of operations sent by then. */
+  private readonly beside: (RequestBeside & { window: number })[] = []
   /** The wall time at which each operation's input was sent, by operation order. */
   private readonly dispatchedAtMs: number[] = []
   /** The time read at stops by then, by operation order. */
@@ -249,6 +308,21 @@ export class PageWay {
   }
 
   /**
+   * Names the page that was asked for and is not answered yet: a server that stands at a stop holds that answer back.
+   * Called by {@link PageStops} for a pause of the server whose stop names no page.
+   * @returns Its address; `undefined` while no answer of a page is owed, or only one of the page that stands.
+   * @example way.owedPage() // => 'http://localhost:3000/orders' while the server renders it
+   */
+  owedPage(): string | undefined {
+    const standing = this.options.address()
+    return this.navigations.findLast(
+      (navigation) =>
+        isOwed(navigation) &&
+        (standing === undefined || !isSamePage(navigation.address, standing)),
+    )?.address
+  }
+
+  /**
    * Tells where the page stands and where it goes, now.
    * Called at the very moment a pause arrives: an instant later the address may have changed.
    * @param operation - The operation the stop follows.
@@ -289,6 +363,19 @@ export class PageWay {
   }
 
   /**
+   * Lists what the page asked the application for beside its visits since an operation: pages fetched ahead, and what its code fetched by itself.
+   * Called by {@link PageStops} for a pause in the project's proxy, which such a request passes as a visit does.
+   * @param operation - The operation the stop follows.
+   * @returns Their addresses, and whether each only fetched a page ahead.
+   * @example way.besideSince(1) // => [{ address: 'http://localhost:3000/orders?_rsc=1a2b', isPrefetch: true }]
+   */
+  besideSince(operation: number): RequestBeside[] {
+    return this.beside
+      .filter(({ window }) => window >= operation)
+      .map(({ address, isPrefetch }) => ({ address, isPrefetch }))
+  }
+
+  /**
    * Tells how much longer to wait for something that the operation under way shall bring, once its time is over: a page that the server still compiles is late, not missing.
    * Called when a wait of the run or its deadline has run out.
    * @param boundMs - The time that the page has once its answer is there.
@@ -315,35 +402,86 @@ export class PageWay {
 
   /** Takes a request that leads to a page; a redirect of a known one changes its address. */
   private noteRequest(event: Protocol.Network.RequestWillBeSentEvent): void {
-    if (!this.options.isMainFrame(event.frameId)) return
     const url = event.request.url
-    if (!this.isOwnAddress(url)) return
     const known = this.navigations.find(
       ({ requestId }) => requestId === event.requestId,
     )
     if (known && event.redirectResponse) {
-      known.address = this.pageAddressOf(url, known.kind)
-      // A page that asks for itself can be sent on to another one.
-      known.isRefresh = this.isRefresh(known.kind, known.address)
+      this.followRedirect(known, event.redirectResponse.status, url)
       return
     }
-    const kind = this.kindOf(event)
-    if (known || !kind) return
+    if (known || !this.isOwnAddress(url)) return
+    const window = operationWindowOf(
+      this.dispatchedAtMs,
+      this.options.operationsSent(),
+      event.wallTime === undefined
+        ? undefined
+        : event.wallTime * MILLISECONDS_PER_SECOND,
+    )
+    // A frame in the page goes nowhere with it, but the application answers it alike.
+    const kind = this.options.isMainFrame(event.frameId)
+      ? this.kindOf(event)
+      : undefined
+    if (!kind) {
+      this.keepBeside(event, window)
+      return
+    }
+    const address = this.pageAddressOf(url, kind)
     this.keep({
       requestId: event.requestId,
       kind,
-      address: this.pageAddressOf(url, kind),
-      isRefresh: this.isRefresh(kind, this.pageAddressOf(url, kind)),
-      window: operationWindowOf(
-        this.dispatchedAtMs,
-        this.options.operationsSent(),
-        event.wallTime === undefined
-          ? undefined
-          : event.wallTime * MILLISECONDS_PER_SECOND,
-      ),
+      address,
+      isRefresh: this.isRefresh(kind, address),
+      window,
       isAnswered: false,
       state: 'asked',
     })
+  }
+
+  /** Follows a visit to where its answer sent it, and tells it. Another site's address is kept nowhere: the way back from there names it as none. */
+  private followRedirect(
+    known: Navigation,
+    status: number,
+    target: string,
+  ): void {
+    const from = known.isAway ? undefined : known.address
+    known.isAway = !this.isOwnAddress(target)
+    if (!known.isAway) {
+      known.address = this.pageAddressOf(target, known.kind)
+      // A page that asks for itself can be sent on to another one.
+      known.isRefresh = this.isRefresh(known.kind, known.address)
+    }
+    this.tellRedirect(known, status, from)
+  }
+
+  /** Tells where an answer sent a visit; `from` is absent on the way back from another site. Called by {@link followRedirect}. */
+  private tellRedirect(
+    { isAway, address, window }: Navigation,
+    status: number,
+    from: string | undefined,
+  ): void {
+    const known = from === undefined ? { status } : { status, from }
+    if (isAway) return this.options.onRedirect?.(window, known)
+    // Next sends its router on to the same address with another mark of its own (`_rsc`), which leads nowhere. An application that sends a visitor to the very same address, with a new cookie for example, is told.
+    const isMarkAlone =
+      from !== undefined && from !== address && isSameAddress(from, address)
+    if (!isMarkAlone)
+      this.options.onRedirect?.(window, { ...known, to: address })
+  }
+
+  /** Keeps a request that is no visit and can look like one: a page fetched ahead, or a `fetch` of the page's own code or of a frame in it. Scripts, pictures and styles do not. */
+  private keepBeside(
+    {
+      request: { url, headers },
+      type,
+    }: Protocol.Network.RequestWillBeSentEvent,
+    window: number,
+  ): void {
+    if (PARTS_OF_A_PAGE.has(type)) return
+    // The Pages Router fetches the data of the page.
+    const address = this.pageAddressOf(url, 'data')
+    this.beside.push({ address, isPrefetch: isPrefetch(headers), window })
+    if (this.beside.length > KEPT_NAVIGATION_LIMIT) this.beside.shift()
   }
 
   /** Whether a request asks for the very page that stands, as a page that polls does. A document is always a new one, and an action no page at all. */
@@ -385,7 +523,7 @@ export class PageWay {
     return navigation
   }
 
-  /** Notes that an answer began to arrive, and where the answer of a server action leads. */
+  /** Notes that an answer began to arrive, and where it leads when it names another page. */
   private noteAnswer({
     requestId,
     response,
@@ -395,19 +533,24 @@ export class PageWay {
     )
     if (!navigation) return
     navigation.isAnswered = true
-    if (navigation.kind !== 'action') return
-    // Next writes `/orders;push` since version 15 and the address alone before.
-    const target = headerOf(response.headers, 'x-action-redirect')?.replace(
-      /;(?:push|replace)$/,
-      '',
-    )
-    const destination =
-      target === undefined
-        ? undefined
-        : URL.parse(target, navigation.address)?.href
-    // An action without a redirect, or one that leads to another site, leads to no page of the application.
-    if (destination !== undefined && this.isOwnAddress(destination))
-      navigation.destination = destination
+    this.noteNamedRedirect(navigation, response)
+  }
+
+  /** Notes the page that an answer names in a header, where the router goes by itself: Next's after a server action that redirects, and the Pages Router's when the project's proxy sends its request for a page's data on. */
+  private noteNamedRedirect(
+    navigation: Navigation,
+    { status, headers }: Protocol.Network.Response,
+  ): void {
+    const destination = destinationIn(headers, navigation)
+    if (destination === undefined) return
+    // One that leads to another site leads to no page of the application.
+    const isOwn = this.isOwnAddress(destination)
+    if (isOwn) navigation.destination = destination
+    this.options.onRedirect?.(navigation.window, {
+      status,
+      from: navigation.address,
+      ...(isOwn && { to: destination }),
+    })
   }
 
   /** Names what a request is for, or nothing for every other one. */
@@ -415,13 +558,11 @@ export class PageWay {
     type,
     request: { url, headers },
   }: Protocol.Network.RequestWillBeSentEvent): PageRequest['kind'] | undefined {
+    // A page can be fetched ahead as a document, too.
+    if (isPrefetch(headers)) return undefined
     if (type === 'Document') return 'document'
     if (headerOf(headers, 'next-action') !== undefined) return 'action'
-    const isLeadingNowhere =
-      headerOf(headers, 'next-router-prefetch') !== undefined ||
-      headerOf(headers, 'next-hmr-refresh') !== undefined ||
-      headerOf(headers, 'purpose') === 'prefetch'
-    if (isLeadingNowhere) return undefined
+    if (headerOf(headers, 'next-hmr-refresh') !== undefined) return undefined
     if (headerOf(headers, 'rsc') !== undefined) return 'flight'
     return pagesRequestPathOf({ url, resourceType: type ?? 'Other' }) ===
       undefined
@@ -431,9 +572,7 @@ export class PageWay {
 
   /** The address of the page a request asks for; the Pages Router asks for a page's data at an address of its own. */
   private pageAddressOf(url: string, kind: PageRequest['kind']): string {
-    if (kind !== 'data') return url
-    const path = pagesRequestPathOf({ url, resourceType: 'Fetch' })
-    return path === undefined ? url : new URL(path, url).href
+    return kind === 'data' ? pageAddressOfData(url) : url
   }
 
   private isOwnAddress(url: string): boolean {

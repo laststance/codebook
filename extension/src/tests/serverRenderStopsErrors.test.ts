@@ -26,7 +26,7 @@ test('SERVER_STOP_NOT_REACHED and ENTRY_LOAD_TIMEOUT recoveries carry audience, 
   )
   assert.match(timeout, /^Audience: chat\. /)
   assert.match(timeout, /Side effects: none/)
-  assert.match(timeout, /outputUri/)
+  assert.match(timeout, /what the app prints when they start it themselves/)
   assert.match(
     timeout,
     /codebook:\/\/help\/repository-browser#ENTRY_LOAD_TIMEOUT\.$/,

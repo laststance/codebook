@@ -2,6 +2,18 @@ import type { ConfiguredOperationRecord } from '../configuredStudySchemas'
 import type { OperationRecord } from '../runtime'
 import type { RecordedEvent } from '../runtimeSupport/evidence'
 
+/** Gives where an operation was sent, and where the application's answers sent its visit. Called by {@link projectSavedOperations} for one that was sent. @example visitOf({ page: '/orders' }) // => { page: '/orders' } */
+const visitOf = ({
+  page,
+  redirects,
+}: Pick<OperationRecord, 'page' | 'redirects'>): Pick<
+  ConfiguredOperationRecord,
+  'page' | 'redirects'
+> => ({
+  ...(page !== undefined && { page }),
+  ...(redirects !== undefined && { redirects }),
+})
+
 /**
  * Turns the run's operation progress into the records a saved study keeps: each operation's final state plus the recording-clock time its input was sent.
  * Called by {@link captureStudy} at every checkpoint of a version 3 run; the time is the journal's own `input.dispatched` receipt, so it is the moment the replay seeks to.
@@ -44,9 +56,7 @@ export function projectSavedOperations(
         ? {}
         : { typedCharacters: operation.typedCharacters }),
       // The page an input was sent to is known only once it was sent.
-      ...(dispatched && operation.page !== undefined
-        ? { page: operation.page }
-        : {}),
+      ...(dispatched && visitOf(operation)),
     }
   })
 }

@@ -435,57 +435,113 @@ test('in a Next project with a Pages folder, a setup deadline after the warm loa
   assert.equal(failure.includes('the browser was not opened'), false)
 })
 
-// Value: protects=OCR 12 limit: a saved run whose entry behind sign-in the manifests resolve as a Pages route is refused with NEXT_ENTRY_REDIRECTED naming the unsupported case, after the warm load and before any operation; fails_when=the run reaches ready on a Pages route behind sign-in, or the refusal claims no browser was opened; no_claim=a real Pages project
-test('in a Next project with a Pages folder, a saved run whose entry behind sign-in is a Pages route is refused as not supported', async (context) => {
+/** The home page of a Pages Router project, which its server sends to the sign-in page without a session. */
+const PAGES_HOME_BEHIND_SIGN_IN = {
+  entryPath: '/',
+  savedSession: { admission: 'saved' },
+  entryAnswer: REDIRECT_TO_LOGIN,
+  nextPages: {},
+} as const
+
+// Value: protects=a learner who is signed in can ask about a page of the Pages Router that the server guards; fails_when=the redirect of Codebook's own request, which carries no session, decides; no_claim=a real Pages project
+test('a Pages Router page behind sign-in is an entry for a run with a saved session', async (context) => {
   // Arrange
   const harness = await signInHarness(context, {
-    savedSession: { admission: 'saved' },
-    entryAnswer: REDIRECT_TO_LOGIN,
-    nextPages: {
-      manifests: {
-        kind: 'pages',
-        route: '/reception/bookings',
-        compiledPath: 'pages/reception/bookings.js',
-      },
-    },
+    ...PAGES_HOME_BEHIND_SIGN_IN,
+    entryDocument: { status: 200 },
   })
+
   // Act
-  const error = await harness.run.prepare().catch((failure: unknown) => failure)
+  await harness.run.prepare()
+
   // Assert
-  assert.ok(error instanceof StudyError)
-  assert.equal(error.code, 'NEXT_ENTRY_REDIRECTED')
-  assert.equal(
-    error.message,
-    "Codebook's own request for the entry path /reception/bookings, which carries no saved session, was redirected to the sign-in path /login, and the route manifests do not resolve the entry path as an App Router page; a Pages Router page behind sign-in is not supported in this version, so the run stopped before it sent anything.",
-  )
-  assert.deepEqual(harness.inputRequests, [])
+  const view = harness.run.view()
+  assert.equal(view.status, 'ready')
+  assert.deepEqual(plain(view.nextRoute), {
+    router: 'pages',
+    route: '/',
+    source: 'src/pages/index.tsx',
+  })
 })
 
-// Value: protects=a saved run whose Pages entry redirected to the sign-in path carries details router pages and sideEffects unknown, since Codebook's own entry request already ran the page's data function; fails_when=the refusal carries no details, so the agent starts again without asking the learner; no_claim=the message wording (the test above)
-test('a saved run whose Pages entry behind sign-in is refused carries router pages and sideEffects unknown', async (context) => {
-  // Arrange
-  const harness = await signInHarness(context, {
-    savedSession: { admission: 'saved' },
-    entryAnswer: REDIRECT_TO_LOGIN,
-    nextPages: {
-      manifests: {
-        kind: 'pages',
-        route: '/reception/bookings',
-        compiledPath: 'pages/reception/bookings.js',
-      },
+for (const { says, options, code, message } of [
+  {
+    says: 'the application answers with another page',
+    options: { entryDocument: { status: 200, path: '/welcome' } },
+    code: 'NEXT_ENTRY_REDIRECTED',
+    message:
+      'The page left the entry path / for /welcome once the page loaded (a redirect in the page), so Codebook sent no input or click; the browser Codebook opened is closed with the run.',
+  },
+  {
+    says: 'the page goes on to another one by itself',
+    options: {
+      entryDocument: { status: 200, path: '/' },
+      navigationLandsOn: '/welcome',
     },
+    code: 'NEXT_ENTRY_REDIRECTED',
+    message:
+      'The page left the entry path / for /welcome once the page loaded (a redirect in the page), so Codebook sent no input or click; the browser Codebook opened is closed with the run.',
+  },
+  {
+    says: 'the browser reports no answer of it',
+    options: {},
+    code: 'NEXT_ENTRY_REDIRECTED',
+    message:
+      "Codebook's own request for the entry path /, which carries no saved session, was redirected to the sign-in path /login, and the browser with the saved session reported no answer of the page, so the run stopped before it sent anything.",
+  },
+] satisfies {
+  says: string
+  options: Parameters<typeof configuredRuntimeHarness>[3]
+  code: string
+  message: string
+}[])
+  // Value: protects=the learner is never shown another page as the one they asked about, and a chat knows that the page's server code ran already; fails_when=the address that stands, or the document that came, is not looked at; no_claim=a real Pages project
+  test(`a Pages Router page behind sign-in is refused when ${says}`, async (context) => {
+    // Arrange
+    const harness = await signInHarness(context, {
+      ...PAGES_HOME_BEHIND_SIGN_IN,
+      ...options,
+    })
+
+    // Act
+    const error = await harness.run
+      .prepare()
+      .catch((failure: unknown) => failure)
+
+    // Assert
+    assert.ok(error instanceof StudyError)
+    assert.equal(error.code, code)
+    assert.equal(error.message, message)
+    assert.deepEqual(
+      { ...error.details },
+      { router: 'pages', sideEffects: 'unknown' },
+    )
+    assert.deepEqual(harness.inputRequests, [])
   })
-  // Act
-  const error = await harness.run.prepare().catch((failure: unknown) => failure)
-  // Assert
-  assert.ok(error instanceof StudyError)
-  assert.equal(error.code, 'NEXT_ENTRY_REDIRECTED')
-  // Copied into this realm's object, as plain() does elsewhere; a refusal without details copies to {}.
-  assert.deepEqual(
-    { ...error.details },
-    { router: 'pages', sideEffects: 'unknown' },
-  )
-})
+
+for (const { status, untrue } of [
+  { status: 500, untrue: /before opening the browser/ },
+  { status: 404, untrue: /a sign-in Codebook's request does not carry/ },
+])
+  // Value: protects=an error page is told as the error it is, not as a missing control, and in words that hold for the signed-in browser which got it; fails_when=the status of the saved session's own load is not read, or the sentence speaks of Codebook's own request; no_claim=a real Pages project
+  test(`a Pages Router page behind sign-in that answers with HTTP ${status} is refused with its status`, async (context) => {
+    // Arrange
+    const harness = await signInHarness(context, {
+      ...PAGES_HOME_BEHIND_SIGN_IN,
+      entryDocument: { status },
+    })
+
+    // Act
+    const error = await harness.run
+      .prepare()
+      .catch((failure: unknown) => failure)
+
+    // Assert
+    assert.ok(error instanceof StudyError)
+    assert.ok(error.message.includes(`HTTP ${status}`))
+    assert.doesNotMatch(error.message, untrue)
+    assert.deepEqual(harness.inputRequests, [])
+  })
 
 // Value: protects=OCR 17: a run that declared session fresh and lands on the sign-in page is told to drop the declaration, reads no-saved-session (as the help defines it, also when the store found an unfinished setup), and raises no Set Up notice, so the learner is not sent through a setup the next run would not use; fails_when=the message says the repository has no saved session or names an unfinished setup, or the editor notice is raised; no_claim=the store's own admission (signInProfile tests)
 test('a run that declared session fresh and lands on the sign-in page is told to remove session fresh and raises no setup notice', async (context) => {
@@ -712,7 +768,7 @@ test('a run with the saved session that declares initialStorage is refused befor
   )
 })
 
-// Value: protects=the same fix's boundary: a run with a fresh profile, declared with session fresh or found because no saved session exists, still writes initialStorage into each new document of its page before the entry loads; fails_when=the refusal also catches a fresh run, or the storage script is no longer registered; no_claim=the real page's localStorage (the stand-in page records the registered script only)
+// Value: protects=the same fix's boundary: a run with a fresh profile, declared with session fresh or found because no saved session exists, still writes initialStorage into each new document of its page before the entry loads; and no document that loads later gets it back after the application changed it; fails_when=the refusal also catches a fresh run, the storage script is no longer registered, or it stays registered once the run is ready; no_claim=the real page's localStorage (the stand-in page records the registered script only)
 test('a run with a fresh profile, declared or because no saved session exists, still writes initialStorage into its page', async (context) => {
   // Arrange
   const initialStorage = [{ key: 'draft', value: '' }]
@@ -750,6 +806,7 @@ test('a run with a fresh profile, declared or because no saved session exists, s
     assert.equal(harness.run.view().status, 'ready')
     assert.equal(harness.run.view().session, 'fresh')
     assert.equal(harness.newDocumentScripts.length, 1)
+    assert.deepEqual(harness.endedDocumentScripts, ['document-script-1'])
     assert.match(
       harness.newDocumentScripts[0]!,
       /for\(const entry of \[\{"key":"draft","value":""\}\]\)localStorage\.setItem\(entry\.key,entry\.value\);$/,

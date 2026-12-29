@@ -6,6 +6,7 @@ import type { LearningStepId } from '../domainTypes'
 import type { LearningSummary } from '../learningSummarySchemas'
 import type { RecordingContext } from '../recordingSchemas'
 
+import { pagePlaceOf } from './pagePlaceOf'
 import { pagesWhereChanged } from './pagesWhereChanged'
 
 /** Finds the pause a step of the summary cites, by its snapshot and the source it ran. Called by {@link projectLearningSummary}. @example citedPauseOf(step, study.observations)?.elapsedMs // => 1250.5 */
@@ -39,11 +40,12 @@ function stepPagesOf(
   resultSteps?: { stepId: LearningStepId; page?: string }[]
 } {
   const newPages = pagesWhereChanged(
-    steps.map((step) =>
-      citesResult(step) && resultPage !== undefined
-        ? { path: resultPage, basis: 'address' as const }
-        : citedPauseOf(step, observations)?.page,
-    ),
+    steps.map((step) => {
+      if (citesResult(step) && resultPage !== undefined)
+        return { path: resultPage, basis: 'address' as const }
+      const pause = citedPauseOf(step, observations)
+      return pause && pagePlaceOf(pause)
+    }),
   )
   const pages = steps.flatMap(({ id }, index) => {
     const words = newPages[index]

@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { NEXT_DEFAULT_PAGE_EXTENSIONS } from '../constants'
 import { nextRefusal } from '../nextRefusals'
 
+import { findNextRouteFolder } from './findNextRouteFolder'
 import { isInsideFolder } from './isInsideFolder'
 import {
   defaultNextBuildFolder,
@@ -51,13 +52,17 @@ export async function settleNextPackage(
       : undefined
   if (settings)
     await refuseUnsupportedSettings(settings, version, nextPackage.packageRoot)
-  const settled = withNextSettings(
-    nextPackage,
-    settings ?? {
-      buildFolder: defaultNextBuildFolder(version),
-      pageExtensions: NEXT_DEFAULT_PAGE_EXTENSIONS,
-    },
-  )
+  const settled = {
+    ...withNextSettings(
+      nextPackage,
+      settings ?? {
+        buildFolder: defaultNextBuildFolder(version),
+        pageExtensions: NEXT_DEFAULT_PAGE_EXTENSIONS,
+      },
+    ),
+    ...(version !== undefined && { nextVersion: version }),
+    sourceFolder: await sourceFolderOf(nextPackage.packageRoot),
+  }
   record('next.settings', {
     ...(version === undefined ? {} : { version }),
     source: settings ? 'next.config' : 'defaults',
@@ -65,6 +70,15 @@ export async function settleNextPackage(
     pageExtensions: settled.pageExtensions,
   })
   return settled
+}
+
+/** Says where Next looks for the project's proxy: beside the folder of a router, which stands in the package root or in `src`. Called by {@link settleNextPackage}. @example await sourceFolderOf('/repo') // => 'src' for a project with src/app */
+async function sourceFolderOf(packageRoot: string): Promise<'' | 'src'> {
+  const folders = await Promise.all([
+    findNextRouteFolder(packageRoot, 'app'),
+    findNextRouteFolder(packageRoot, 'pages'),
+  ])
+  return folders.some((folder) => folder?.startsWith('src/')) ? 'src' : ''
 }
 
 /**

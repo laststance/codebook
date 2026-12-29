@@ -257,6 +257,8 @@ export type PageStop = WaitingRequestStop & {
   kind: 'page'
   /** The declared page: a path, or a route pattern. */
   page: string
+  /** Whether the stop stands in the project's proxy or middleware, which runs for the request of the page and before any code of it. */
+  isGuard: boolean
   router: NextRouterName
   /** The file's path as Next names the module: from the application's folder. */
   modulePath: string
@@ -271,6 +273,7 @@ export type PageStop = WaitingRequestStop & {
 /** What a hit of a {@link PageStop} was found to be, kept on the stop that was sealed from it. */
 export type PageStopPause = {
   page: ObservedPage
+  isGuard: boolean
   router: NextRouterName
   classified: Extract<ServerHitVerdict, { action: 'pause' }>
 }
@@ -585,6 +588,36 @@ export function requestPauseFieldsOf(
   if (stop.routeHandler)
     return { ...observed, routeHandler: { ...stop.routeHandler } }
   return stop.apiRoute ? { ...observed, apiRoute: { ...stop.apiRoute } } : {}
+}
+
+/**
+ * Gives what is known of the request that a paused server serves, for the page that the pause belongs to.
+ * Called by {@link ConfiguredBrowserRun} for the snapshot of a stop that names no page.
+ * @param stop - The stop that paused.
+ * @param execution - What ran at the pause.
+ * @returns
+ * - The path of the request, for a request handler and for server code that a request could be tied to
+ * - No path for the server's other code, which draws a page
+ * - `undefined` for a stop in the page, for an action, which runs for the page whose form sent it, and where nobody could tell the request
+ * @example serverRequestOf({ participant: 'server', routeHandler: { method: 'GET', route: '/api/items', path: '/api/items' } }, 'route-handler') // => { servedPath: '/api/items' }
+ */
+export function serverRequestOf(
+  stop: Pick<
+    ModuleStop,
+    'participant' | 'routeHandler' | 'apiRoute' | 'apiRequest'
+  >,
+  execution: ConfiguredRuntimeSnapshot['execution'],
+): { servedPath?: string } | undefined {
+  if (stop.participant === 'browser') return undefined
+  const { routeHandler, apiRoute, apiRequest } = stop
+  if (apiRequest)
+    return apiRequest.state === 'attributed'
+      ? { servedPath: apiRequest.path }
+      : undefined
+  // Asked last: server code of a Vite app reads as an action, too, and its request is known.
+  if (execution === 'server-action') return undefined
+  const servedPath = routeHandler?.path ?? apiRoute?.path
+  return servedPath === undefined ? {} : { servedPath }
 }
 
 /** Gives the label of a browser pause at the entry load. */

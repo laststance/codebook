@@ -1,5 +1,7 @@
 import type { AppCookieKind } from '../savedSessionTypes'
 
+import { isDomainOfHost } from './isDomainOfHost'
+
 /**
  * Reduces a `Storage.getCookies` answer to the kind of the app's cookies, keeping no name, value or domain.
  * Why it exists: the setup must know whether the app keeps its sign-in across a browser restart (`session-cookie-only` otherwise) without any cookie value leaving the CDP response handler.
@@ -30,13 +32,4 @@ export function appCookieKindOf(
     if (Reflect.get(cookie, 'session') === false) return 'persistent'
   }
   return hasCookie ? 'session-only' : 'none'
-}
-
-/** Says whether the browser sends a cookie of this CDP domain to the host. */
-function isDomainOfHost(domain: string, host: string): boolean {
-  // A leading dot marks a domain cookie, sent to that domain and every subdomain.
-  if (domain.startsWith('.'))
-    return host === domain.slice(1) || host.endsWith(domain)
-  // Without the dot the cookie is host-only: sent to exactly that host, never to its subdomains.
-  return host === domain
 }

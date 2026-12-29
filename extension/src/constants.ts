@@ -83,9 +83,11 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.76'
+export const API_VERSION = '1.77'
 /** The MCP API that first accepts `page` on a stop and on an operation, and more than eight operations. */
 export const SEVERAL_PAGES_API = '1.76'
+/** The API version from which an operation can open an address (`open`) and a stop can stand in the project's `proxy` or `middleware` file. */
+export const GUARDED_VISIT_API = '1.77'
 /** The API from which a history's own page lists what a saved explanation cites ({@link listCitableEvents}). */
 export const CITABLE_EVENTS_MINIMUM_API = '1.64'
 /** How many stops that list holds; a history with more names the events list for the rest. */
@@ -126,7 +128,7 @@ export const DEV_SERVER_READY_EXCEPTION = `One exception (API ${START_OPTIONS_AP
 
 /** What the run-level `after` of a browser run must show: a native run was lost to a link that its page held from the start. Stands where `after` is declared: on the start page of each browser adapter, in the sections on operations, and at the field of the published schema. */
 export const RESULT_CONDITION_RULE =
-  'after must not hold already before the last operation, or the run ends without sending it. Name what only the result shows, never a link or a list that the page may hold before.'
+  'after must not hold already before the last operation (unless it opens an address), or the run ends without sending it. Name what only the result shows, no link or list the page may hold before.'
 
 /** Makes a chat that reads the first page of a browser run, or of the Vite or react-scripts adapter, look for `devServer`; what it holds stands in the section named. */
 export const DEV_SERVER_LOOK_UP = `When the app's own dev or start script wraps its server (concurrently, a file that spawns it), or its command sets a variable that the app's config reads (NAME=value), read codebook://help/repository-browser/devServer: devServer names the command and the variables, and starts an app that reads startableWith ${DEV_SERVER_STARTABLE_WITH} although it is not ready (API ${START_OPTIONS_API}).`
@@ -314,7 +316,13 @@ export const REVERSE_PROXY_SYSTEM_CERTIFICATES_MAX_BUFFER_BYTES =
   16 * 1024 * 1024
 
 /** The kinds of operation a version 3 configuration may declare, the one list every union of operation kinds derives from. @example const kind: OperationKind = 'press' */
-export const OPERATION_KINDS = ['text', 'choose', 'click', 'press'] as const
+export const OPERATION_KINDS = [
+  'text',
+  'choose',
+  'click',
+  'press',
+  'open',
+] as const
 /** One kind of operation, as {@link OPERATION_KINDS} lists it. */
 export type OperationKind = (typeof OPERATION_KINDS)[number]
 
@@ -606,7 +614,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When the app the question names is not listed (the list ends at a limit and a depth), declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.207'
+export const EXTENSION_VERSION = '0.2.208'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -4158,6 +4166,8 @@ export const UNMET_DECLARATION_STUDY_VERSION = 31
 export const TYPED_TEXT_STUDY_VERSION = 32
 /** The format of a study whose run follows several pages of an application (API 1.76, {@link declaresSeveralPages}): it declares `page` on a stop or an operation, or more than {@link OPERATION_LIMIT_BEFORE_SEVERAL_PAGES} operations. It wins over every other format but a Laravel page's, from the run's first checkpoint on, because an older strict reader refuses the declaration, and it keeps every field and rule of the format the same study takes without it. Its observations may name their `page` and its operations theirs. */
 export const SEVERAL_PAGES_STUDY_VERSION = 34
+/** The format of a study whose run follows several pages, from API 1.77 on: every rule and field of {@link SEVERAL_PAGES_STUDY_VERSION}, plus the operation `open`, the redirects an operation met (`redirects`), a stop's `runsIn` and the `execution` `proxy`. Every run that names a page or opens an address is saved in it, since any of them can meet a redirect; a run that is there for its number of operations alone stays format 34. The suffix `.study.v35.json` makes Codebook 0.2.207.0 and older list such a study as saved by a newer Codebook. */
+export const GUARDED_VISIT_STUDY_VERSION = 35
 /** The sentence saved on a Format 28 capture or phase whose image pixels and hash were withheld because its SHA-256 hash matched a learner secret. */
 export const CAPTURE_HASH_WITHHELD_TEXT =
   'The captured image was withheld because its hash matched a learner secret.'
@@ -4188,7 +4198,7 @@ export const REQUEST_PATH_QUERY_AND_FRAGMENT_LIMIT_CHARS = 16_384
 /** The fewest candidate requests an `unattributed` `several` fact may count. */
 export const API_REQUEST_SEVERAL_MIN_COUNT = 2
 /** The highest study format this Codebook reads; a saved study above it is listed as saved by a newer Codebook. */
-export const READABLE_STUDY_VERSION = SEVERAL_PAGES_STUDY_VERSION
+export const READABLE_STUDY_VERSION = GUARDED_VISIT_STUDY_VERSION
 /** The replay's operation marks closer than this many pixels stack vertically instead of overlapping. */
 export const OPERATION_MARK_STACK_PX = 24
 /** Below this webview width in pixels the operation marks show their numbers only. */
@@ -4200,6 +4210,12 @@ export const CONFIGURED_STUDY_METADATA_SUFFIX = '.study.meta.v3.json'
 // Highest existing version owns a logical study, including when its bytes are corrupt.
 // A change of the saved study format that an older Codebook cannot read takes the next format number and its own `.study.v<n>.json` suffix in this table; an older Codebook then lists such a study as saved by a newer one and keeps it, instead of failing on its schema.
 export const STUDY_STORAGE_FORMATS = [
+  {
+    version: GUARDED_VISIT_STUDY_VERSION,
+    format: 'v35',
+    archiveSuffix: '.study.v35.json',
+    metadataSuffix: '.study.meta.v35.json',
+  },
   {
     version: SEVERAL_PAGES_STUDY_VERSION,
     format: 'v34',
@@ -4795,6 +4811,40 @@ export const SERVER_RENDER_ROUTE_EXPRESSION = [
   'if (current) return current.getStore()?.route;',
   "const pagePath = require('next/dist/client/components/static-generation-async-storage.external.js').staticGenerationAsyncStorage.getStore()?.pagePath;",
   "return pagePath && '/' + pagePath.split('/').slice(1, -1).filter((segment) => !/^(?:\\(.*\\)|@.*)$/.test(segment)).join('/')",
+  '})()',
+].join(' ')
+/** The most redirects an operation keeps of its visit; the browser itself gives up after 20 in a row. */
+export const OPERATION_REDIRECT_LIMIT = 40
+/** The layer in which Next's development server runs the project's proxy or middleware and what it imports. */
+export const GUARD_LAYER = 'middleware'
+/** How many frames of a pause in the proxy are looked at for the function of Next that called it; it stands one to three above in Next 14 to 16. */
+export const GUARD_REQUEST_FRAME_LIMIT = 8
+/**
+ * The constant expression that reads the request of a proxy or middleware from the function of Next that called it (`params.request`, Next 13 to 16): its address, what its headers say of its kind, and its cookies, whose values the run hides before the pause is shown. Next 14 adds a mark of its own to the address, which is no part of it.
+ */
+export const GUARD_FRAME_REQUEST_EXPRESSION = [
+  '(() => {',
+  "const request = typeof params === 'object' && params ? params.request : undefined;",
+  "if (typeof request?.url !== 'string') return undefined;",
+  'const headers = request.headers ?? {};',
+  "return { address: request.url, isPrefetch: headers['next-router-segment-prefetch'] !== undefined || headers.purpose === 'prefetch' || headers['sec-purpose']?.startsWith('prefetch') === true || headers['x-middleware-prefetch'] !== undefined, destination: headers['sec-fetch-dest'], cookies: typeof headers.cookie === 'string' ? headers.cookie : '' }",
+  '})()',
+].join(' ')
+/**
+ * The constant expression that asks Next's own store for the request a proxy or middleware serves, where the function that called it is gone (after an `await`, and in a file it imports): the address, which Next 14 does not keep there, what the browser wants the answer for, and the cookies.
+ * The store is taken from the modules that the server or, on the Edge runtime, the bundle has loaded already; none is loaded for the question.
+ */
+export const GUARD_STORE_REQUEST_EXPRESSION = [
+  '(() => {',
+  'const stores = [];',
+  "try { stores.push(require.cache[require.resolve('next/dist/server/app-render/work-unit-async-storage.external.js')]?.exports.workUnitAsyncStorage) } catch {}",
+  'try { for (const [name, module] of Object.entries(__webpack_require__.c ?? {})) if (/(?:work-unit|request)-async-storage\\.external\\.js$/.test(name)) stores.push(module.exports?.workUnitAsyncStorage ?? module.exports?.requestAsyncStorage) } catch {}',
+  'for (const storage of stores) {',
+  'const store = storage?.getStore?.();',
+  "if (typeof store?.headers?.get !== 'function') continue;",
+  "return { ...(store.url && { address: 'http://localhost' + store.url.pathname + (store.url.search ?? '') }), destination: store.headers.get('sec-fetch-dest') ?? undefined, cookies: store.headers.get('cookie') ?? '' }",
+  '}',
+  'return undefined',
   '})()',
 ].join(' ')
 /** The address prefix of the fabricated copies React's development server parses of server modules; a hit in one at an armed stop's position is never a stop's pause. */

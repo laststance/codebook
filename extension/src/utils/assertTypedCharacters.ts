@@ -2,7 +2,6 @@ import type { ConfiguredStudy } from '../configuredStudySchemas'
 import {
   LARAVEL_STUDY_VERSION,
   OPERATIONS_CONFIG_VERSION,
-  SEVERAL_PAGES_STUDY_VERSION,
   TYPED_TEXT_STUDY_VERSION,
 } from '../constants'
 
@@ -10,6 +9,7 @@ import { afterOperationOf } from './afterOperationOf'
 import { configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { declaresTypedText } from './declaresTypedText'
+import { isSeveralPagesFormat } from './isSeveralPagesFormat'
 import { typedCharactersOf } from './typedKeys'
 
 /**
@@ -28,7 +28,7 @@ export function assertTypedCharacters(
   const { configuration } = study
   if (
     study.version !== LARAVEL_STUDY_VERSION &&
-    study.version !== SEVERAL_PAGES_STUDY_VERSION &&
+    !isSeveralPagesFormat(study.version) &&
     (study.version === TYPED_TEXT_STUDY_VERSION) !==
       declaresTypedText(configuration)
   )

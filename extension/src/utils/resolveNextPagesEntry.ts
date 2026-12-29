@@ -55,6 +55,8 @@ export type NextPagesEntryFacts = {
   entryPath: string
   /** The structured answer to `GET entryPath` ({@link describeNextEntryResponse}). */
   entry: NextEntryResponse
+  /** Whether that answer is the one the browser got with the learner's saved session, and not the one to Codebook's own request. */
+  isBrowserAnswer?: boolean
   manifests: NextPagesManifests
   /** The `next` package version, when readable. */
   nextVersion?: string
@@ -349,12 +351,12 @@ async function errorAnswerRefusal(
   if (status < HTTP_SERVER_ERROR_STATUS_MIN)
     return nextRefusal(
       'NEXT_ROUTE_NOT_FOUND',
-      `The Pages route manifest lists ${listed} for the entry path ${entryPath}, but the server answered HTTP ${status}: the page or a middleware does not serve this path (notFound from getServerSideProps or getStaticProps, a path getStaticPaths does not return, or a page that needs a sign-in Codebook's request does not carry). Set entryPath to a path the page renders.`,
+      `The Pages route manifest lists ${listed} for the entry path ${entryPath}, but the server answered HTTP ${status}: the page or a middleware does not serve this path (notFound from getServerSideProps or getStaticProps, a path getStaticPaths does not return${facts.isBrowserAnswer ? '' : ", or a page that needs a sign-in Codebook's request does not carry"}). Set entryPath to a path the page renders.`,
     )
   return nextRefusal(
     'NEXT_ROUTE_NOT_COMPILED',
     [
-      `The entry path ${entryPath} answered HTTP ${status} although the Pages route manifest lists it as ${listed}: the page failed on the server, to build or to render, so Codebook stopped before opening the browser.`,
+      `The entry path ${entryPath} answered HTTP ${status} although the Pages route manifest lists it as ${listed}: the page failed on the server, to build or to render, so Codebook ${facts.isBrowserAnswer ? 'sent no input or click' : 'stopped before opening the browser'}.`,
       ...(await serverOutputSentences(facts)),
     ].join(' '),
   )

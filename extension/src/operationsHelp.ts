@@ -16,6 +16,7 @@ import {
   PAGE_NOT_DRAWN_STUDY_VERSION,
   RESULT_CONDITION_RULE,
   SERVER_STOP_IMAGE_UNAVAILABLE_TEXT,
+  GUARDED_VISIT_API,
   SEVERAL_PAGES_API,
   SERVER_STOP_PAGE_NOT_DRAWN_TEXT,
   STOP_IMAGE_UNAVAILABLE_TEXT,
@@ -46,6 +47,7 @@ export const OPERATIONS_ERROR_CODES = [
   'NAVIGATION_NOT_SETTLED',
   'OPERATION_PAGE_NOT_SHOWN',
   'OPERATION_DOCUMENT_CHANGED',
+  'OPERATION_ADDRESS_NOT_OPENED',
   'OPERATION_AFTER_NOT_MET',
   'RUN_FAILED_UNEXPECTEDLY',
   'SECRET_BECAME_VISIBLE',
@@ -187,6 +189,33 @@ export const SEVERAL_PAGES_CONFIGURATION = {
   ],
 } as const
 
+/** A valid configuration that opens a guarded page without a sign-in: the run starts where such a visitor lands, opens the address, pauses in the project's proxy and ends on the page the application sends the visitor to. Generic on purpose, as {@link SEVERAL_PAGES_CONFIGURATION}. */
+export const GUARDED_VISIT_CONFIGURATION = {
+  ...OPERATIONS_QUICK_START_CONFIGURATION,
+  source: {
+    path: 'src/proxy.ts',
+    hash: '0000000000000000000000000000000000000000000000000000000000000000',
+    line: 9,
+    column: 3,
+  },
+  participant: 'server',
+  afterOperation: 1,
+  page: '/items',
+  inspections: [{ path: 'hasSession', mode: 'value', required: true }],
+  // Without it the run starts with the learner's saved sign-in, where there is one, and the proxy lets the visit pass.
+  session: 'fresh',
+  entryPath: '/sign-in',
+  before: [{ kind: 'visible', selector: '#email' }],
+  after: [{ kind: 'visible', selector: '#email' }],
+  operations: [
+    {
+      kind: 'open',
+      title: 'Open the list without signing in',
+      path: '/items',
+    },
+  ],
+} as const
+
 /** Where each placeholder of {@link OPERATIONS_QUICK_START_CONFIGURATION} is copied from. */
 const OPERATIONS_QUICK_START_COPY_FROM = {
   'book.bookId, book.revision, book.nodeId':
@@ -200,7 +229,7 @@ const OPERATIONS_QUICK_START_COPY_FROM = {
   entryPath:
     'the path of the page the flow starts on, as the browser address bar shows it',
   'before, after':
-    'conditions read from the source or the rendered page: before holds on the fresh page, after holds once the last operation took effect (the last operation without its own after uses this one) and must not hold before it; never guess a library default',
+    'conditions read from the source or the rendered page: before holds on the fresh page, after holds once the last operation took effect (the last operation without its own after uses this one) and must not hold before it, unless that operation opens an address; never guess a library default',
   'operations[].selector':
     'a CSS selector accepted by querySelectorAll that matches exactly one visible enabled control; read from the source or the rendered page',
   'operations[].value of a choose':
@@ -305,6 +334,10 @@ export function operationsHelp() {
         {
           need: 'a path that leads to further pages of a Next application (signing in, then a list, then a form)',
           use: `one version 3 run with page on the stops and operations of those pages (API ${SEVERAL_PAGES_API} or later): codebook://help/repository-browser/operationsSeveralPages. Never one run for each page`,
+        },
+        {
+          need: 'a page without having signed in, or loaded again',
+          use: `kind "open" (API ${GUARDED_VISIT_API}): operationsSeveralPages`,
         },
         {
           need: 'a screen or menu that only a keyboard shortcut opens',
@@ -419,7 +452,7 @@ export function operationsHelp() {
         "Each stop (the first and every additionalStops entry) declares afterOperation, from 1 to the number of operations, never lower than the stop before it; under next-dev-webpack, afterOperation 0 on a browser stop pauses client code that runs while the entry page loads (declare it after every server stop of the entry load). Stops of different operations are armed one operation at a time, so a stop's line cannot pause the run before its turn.",
       navigation: [
         "Client-side navigation within the app's origin between operations is followed.",
-        `A full document load before the last operation (a plain link or form, location.assign) is part of the path when the next operation names the page it leads to (page, next-dev-webpack and vite-dev, API ${SEVERAL_PAGES_API}; operationsSeveralPages). Otherwise it ends the run (NAVIGATION_BEFORE_LAST_OPERATION; VITE_PAGE_RELOADED in a vite-dev run): the next operation would act on another page. A load after the last operation is its result (a redirect, a sent form, the same page opened again) and is accepted: a page stop declared for that operation pauses in the new document too, so end the run with it to show what a page does when it is opened again. Under every other adapter a flow that loads a page in the middle needs two runs, the first ending with the operation that loads it.`,
+        `A full document load before the last operation (a plain link or form, location.assign) is part of the path when the next operation names the page it leads to (page, next-dev-webpack and vite-dev, API ${SEVERAL_PAGES_API}; operationsSeveralPages). Otherwise it ends the run (NAVIGATION_BEFORE_LAST_OPERATION; VITE_PAGE_RELOADED in a vite-dev run): the next operation would act on another page. A load after the last operation is its result (a redirect, a sent form, the same page opened again) and is accepted: a page stop declared for that operation pauses in the new document too, so end the run with it to show what a page does when it is opened again (an operation of kind "open" does that from API ${GUARDED_VISIT_API} on). Under every other adapter a flow that loads a page in the middle needs two runs, the first ending with the operation that loads it.`,
       ],
       settleWait: `Before each operation Codebook waits for the page to be complete with no main-frame navigation for ${OPERATION_SETTLE_QUIET_MS} ms. It watches navigation events and document.readyState only; network traffic and long-lived connections do not delay it. The wait is bounded at ${SETTLE_BOUND_SECONDS} s with no override: past it the run fails with NAVIGATION_NOT_SETTLED and sends nothing more. A route that compiles slowly on first use (a Next development server compiles on demand) is the usual cause: name the page on the operation (page), which waits for it while the server compiles, or warm it in the run-level before conditions.`,
       cannotDrive:
@@ -451,6 +484,25 @@ export function operationsHelp() {
       field:
         'page names a page of the application: its path (/orders/17) for that very page, or the route pattern (/orders/[id]) for every page of the route, for example when the path holds the number of a new record. No origin, query or fragment. An address that only a rewrite serves is no page.',
       operations: `page on an operation is the page it acts on. Codebook sends it once that page and the operation's own control stand there; it waits ${SETTLE_BOUND_SECONDS} s, and longer while the server has not answered the page (up to ${PAGE_ANSWER_LIMIT_MS / MILLISECONDS_PER_SECOND} s). Name it on the first operation of each further page. It also waits while the page before asks for the next one, so a button that both pages have is pressed on the later one. A page before that React keeps in the document, hidden (Next with Cache Components), matches no selector. When the page does not come, the run ends with OPERATION_PAGE_NOT_SHOWN and the path that stands there: a form that was refused stays on its page.`,
+      openingAnAddress: {
+        minimumApi: GUARDED_VISIT_API,
+        use: 'An operation { kind: "open", title, path } opens an address of the application, as typing it or loading the page again does (next-dev-webpack and vite-dev): it shows what a visitor gets without having signed in, or whether an entry is still there. The server runs the page once more.',
+        rules:
+          "path has the rules of entryPath: a path of the application, with a query if need be; never write a token or a personal link into it. The next operation names its page, since the application can answer with another one (another open needs none). As the last operation its result may stand on the page before: the conditions are read in the new page alone. An address is opened once what the page asked Next for has been answered; give the operation before it an after that shows the entry stands, since a request that the application's own code sends is not waited for. An address that shows no page (a download, an answer without a page) ends the run with OPERATION_ADDRESS_NOT_OPENED.",
+      },
+      guardOfAPage: {
+        minimumApi: GUARDED_VISIT_API,
+        stop: 'Code that decides who sees a page often stands in proxy.ts (middleware.ts before Next 16); one in a layout, a page or getServerSideProps takes an ordinary server stop with page. A stop in the proxy takes participant "server", page: the address the visitor asks for, and afterOperation: the operation that leads there, often one of kind "open". In a file that the proxy imports, add runsIn: "proxy"; without it a stop in that file belongs to the code of a page. An address that no page file answers may be named too.',
+        place:
+          "Put the stop on the line that reads what was looked up. Above the first await of the project's code the request is known. Below one, Next 13 and 14 no longer name the address: the pause then reads unconfirmed, except on a full page load. Where Next names no request at all, the line goes on, since nobody can tell whose sign-in the code holds.",
+        entry:
+          'An entry page that the proxy sends away starts no run. Start at the page where such a visitor lands (the sign-in page, without signInPaths) and open the guarded address as the first operation, with session "fresh": otherwise the run uses the learner\'s saved sign-in, where there is one, and the proxy lets it pass.',
+        pause:
+          'The pause reads execution "proxy". Codebook lets the line go on for other addresses, for prefetches and for images, and hides the cookies the code can read and their parts (from 16 characters on). page.basis route: Next\'s own server asked for the page after an action, and the browser had not; unconfirmed: another request of the page to the same address cannot be told from the visit.',
+        redirects:
+          "operations[i].redirects says where the application's answers sent the visit, as the browser reported it: { status, from, to }; without to it led to another site. Tell a redirect as observed only from there, and never from the source alone.",
+        configuration: GUARDED_VISIT_CONFIGURATION,
+      },
       stops: [
         'page on a stop (the first one and additionalStops, afterOperation 1 or more, next-dev-webpack only) is the page whose code holds it. A stop of the entry page needs none.',
         'participant "browser" for a client component, a hook and an event handler; participant "server" for a server component, a server action, getServerSideProps and getStaticProps. A server action belongs to the page whose form sends it. The page that the action leads to is a page of its own.',
@@ -463,7 +515,7 @@ export function operationsHelp() {
         'Every value is a placeholder: take them as operationsQuickStart.copyFrom says. The article of the book cites the code of every stop; anchorIndex names the citation of each.',
       pauses:
         'page of a pause: { path, route, basis }. address: the browser showed the page. navigation: the page was on its way there, and the browser did not show it yet. route: Next rendered this route on the server. unconfirmed: Codebook could not tell which page the code ran for; say so and never name the page as certain. page of operations[i] is the path that stood in the browser when the input was sent; resultPage is the path in the picture of the result.',
-      limits: `Up to ${REPOSITORY_OPERATION_LIMIT} operations. Another site on the way (a sign-in service, a payment page) ends the run before the next operation: end the run with the operation that leads there. Code in proxy.ts and middleware.ts takes no stop yet.`,
+      limits: `Up to ${REPOSITORY_OPERATION_LIMIT} operations. Another site on the way (a sign-in service, a payment page) ends the run before the next operation: end the run with the operation that leads there.`,
     },
     operationsPress: {
       anchor: 'codebook://help/repository-browser#press',

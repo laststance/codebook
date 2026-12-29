@@ -4,6 +4,7 @@ import { StringDecoder } from 'node:string_decoder'
 
 import {
   EXTENSION_BUILD_TREE_POLL_MS,
+  GUARDED_VISIT_API,
   HTTP_REDIRECT_STATUS_END,
   HTTP_REDIRECT_STATUS_MIN,
   HTTP_SUCCESS_STATUS_MIN,
@@ -76,6 +77,16 @@ export type DevelopmentLaunchSpec = {
   afterClose?: () => Promise<void>
   /** When true (standalone Vite `appType: "custom"`), readiness requires HTTP 200 non-empty `text/html` without redirects at `entryPath`. */
   requireHtmlEntry?: () => boolean
+}
+
+/** Words an entry page that the application did not answer with a page; a redirect also names the run that can show it. Called by {@link launchDevelopmentServer}. @example entryNotServedText(404) // => 'Selected application page failed or redirected: 404. Select the actual entry path and prerequisites.' */
+function entryNotServedText(status: number): string {
+  const text = `Selected application page failed or redirected: ${status}. Select the actual entry path and prerequisites.`
+  const isRedirect =
+    status >= HTTP_REDIRECT_STATUS_MIN && status < HTTP_REDIRECT_STATUS_END
+  return isRedirect
+    ? `${text} When the question is what a visitor gets who is sent away from this page, start at the page they land on and open this address as the first operation (kind "open", API ${GUARDED_VISIT_API}; codebook://help/repository-browser/operationsSeveralPages).`
+    : text
 }
 
 /** Tells whether an HTTP status is a success (2xx), as `Response.ok` does. @example isSuccessStatus(204) // true */
@@ -614,10 +625,7 @@ export function launchDevelopmentServer(
           }),
         )
         await entry.body?.cancel()
-        if (!entry.ok)
-          throw new Error(
-            `Selected application page failed or redirected: ${entry.status}. Select the actual entry path and prerequisites.`,
-          )
+        if (!entry.ok) throw new Error(entryNotServedText(entry.status))
       }
       record('application.ready', { pid: child.pid, origin: listening })
       return listening
@@ -702,9 +710,7 @@ export function launchDevelopmentServer(
             `Application root failed: ${status}: ${publishedTail()}`,
           )
       } else if (!isSuccessStatus(entry.status))
-        throw new Error(
-          `Selected application page failed or redirected: ${entry.status}. Select the actual entry path and prerequisites.`,
-        )
+        throw new Error(entryNotServedText(entry.status))
       record('application.ready', { pid: child.pid, origin })
     },
     /** Stops only the acquired process group and verifies its listener; cleanup calls this even after failed readiness. After a failure it can be called again and then repeats only the steps that failed: a group seen gone is never signalled again. @example await app.close() */

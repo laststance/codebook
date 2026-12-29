@@ -955,6 +955,31 @@ function savedPageOf(
 }
 
 /**
+ * Gives the redirects of an operation's visit as this checkpoint saves them, for {@link projectCapturedStudy}: hidden as {@link savedPageOf} does, and those of an earlier checkpoint as they were saved.
+ * @param operation - The operation of the run.
+ * @param saved - The same operation in the kept checkpoint, if there is one.
+ * @param secrets - Every secret known at this checkpoint.
+ * @returns `{ redirects }`; an empty object for a visit that was answered where it went.
+ * @example savedRedirectsOf({ redirects: [{ status: 307, to: '/reset/hunter2' }] }, undefined, new Set(['hunter2'])) // => { redirects: [{ status: 307, to: '/[masked]' }] }
+ */
+function savedRedirectsOf(
+  operation: Pick<ConfiguredOperationRecord, 'redirects'>,
+  saved: Pick<ConfiguredOperationRecord, 'redirects'> | undefined,
+  secrets: ReadonlySet<string>,
+): Pick<ConfiguredOperationRecord, 'redirects'> {
+  const kept = saved?.redirects ?? []
+  const added = (operation.redirects ?? [])
+    .slice(kept.length)
+    .map(({ status, from, to }) => ({
+      status,
+      ...(from !== undefined && { from: projectPath(from, secrets) }),
+      ...(to !== undefined && { to: projectPath(to, secrets) }),
+    }))
+  const redirects = [...kept, ...added]
+  return redirects.length === 0 ? {} : { redirects }
+}
+
+/**
  * Gives the page of the result as this checkpoint saves it, for {@link projectCapturedStudy}: hidden and kept as {@link savedPageOf} does.
  * @returns `{ resultPage }`; an empty object before the result, and for a run that names no pages.
  * @example savedResultPageOf({ canonicalConfiguration, resultPage: '/orders' }, undefined, new Set()) // => { resultPage: '/orders' }
@@ -1033,15 +1058,22 @@ export function projectCapturedStudy(
     ...(raw.operations
       ? {
           operations: raw.operations.map(
-            ({ page, ...operation }, position) => ({
+            ({ page, redirects, ...operation }, position) => ({
               ...operation,
               // Only the study of a run that names pages has a place for them.
               ...(namesPages(raw.canonicalConfiguration)
-                ? savedPageOf(
-                    { page },
-                    priorArchive?.operations?.[position],
-                    secrets,
-                  )
+                ? {
+                    ...savedPageOf(
+                      { page },
+                      priorArchive?.operations?.[position],
+                      secrets,
+                    ),
+                    ...savedRedirectsOf(
+                      { redirects },
+                      priorArchive?.operations?.[position],
+                      secrets,
+                    ),
+                  }
                 : {}),
               ...(operation.afterNotMet === undefined
                 ? {}

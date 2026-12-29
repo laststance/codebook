@@ -274,10 +274,14 @@ export function maskFoundRanges(
 function maskRunSecretsWithActive(
   text: string,
   active: readonly string[],
+  furtherRangesIn: (text: string) => readonly SecretSpan[] = () => [],
 ): string {
   if (active.length === 0 || text.length === 0) return text
   return maskFoundRanges(text, (shown) =>
-    collectMergedSecretSpans(shown, active),
+    mergeDisjointSpanLists(
+      collectMergedSecretSpans(shown, active),
+      furtherRangesIn(shown),
+    ),
   )
 }
 
@@ -287,6 +291,7 @@ function maskRunSecretsWithActive(
  * Why it exists: a value the learner typed through ask-learner has no recognizable shape, so a copy of it in a preview, an error message or a log can only be hidden by its value (ENG-4). Called by every serialization of a run (inspection values, debugger previews, errors, MCP results, saved studies) through {@link maskRunSecretsDeep}.
  * @param text - Any text that may hold a copy of a secret.
  * @param secrets - The run-scoped secret values; empty strings are ignored.
+ * @param furtherRangesIn - Finds more to hide in the same text, in order and none overlapping another: what is left of a secret that was cut ({@link cutSecretRangesIn}).
  * @returns The text with overlapping secret spans merged into one `[masked]` token in a single order-independent pass.
  * @example
  * maskRunSecrets('failed for hunter2', new Set(['hunter2'])) // => 'failed for [masked]'
@@ -294,8 +299,13 @@ function maskRunSecretsWithActive(
 export function maskRunSecrets(
   text: string,
   secrets: ReadonlySet<string>,
+  furtherRangesIn?: (text: string) => readonly SecretSpan[],
 ): string {
-  return maskRunSecretsWithActive(text, nonEmptySecrets(secrets))
+  return maskRunSecretsWithActive(
+    text,
+    nonEmptySecrets(secrets),
+    furtherRangesIn,
+  )
 }
 
 /**

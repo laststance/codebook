@@ -64,7 +64,9 @@ import {
   REPOSITORY_LITERAL_LIMIT_CHARS,
   API_PROXY_PATHS_MAX_ENTRIES,
   API_PROXY_PATH_MAX_CHARS,
+  GUARDED_VISIT_STUDY_VERSION,
   OPERATION_KINDS,
+  OPERATION_REDIRECT_LIMIT,
 } from './constants'
 import { repositoryItemSchema } from './identitySchemas'
 import { savedLearningSummarySchema } from './learningSummarySchemas'
@@ -317,7 +319,7 @@ export const pageRequestsFactSchema = z.discriminatedUnion('available', [
  * Written by {@link PageStops} and {@link PageWay}; read by {@link configuredObservationSchema} and by whatever names a moment's page ({@link pageWordsOf}).
  * - `address`: the browser showed this path at the pause.
  * - `navigation`: the page had asked for this path, and the address still read the page before.
- * - `route`: Next rendered this route on the server; `path` is there when a request named it.
+ * - `route`: Next rendered this route on the server; `path` is there when a request named it, and alone for an address that only the project's proxy answers ({@link assertGuardedVisitFields}).
  * - `unconfirmed`: nothing observed tells the page; `path` is the address at the pause.
  * @example observedPageSchema.parse({ path: '/orders/17', route: '/orders/[id]', basis: 'navigation' })
  */
@@ -330,8 +332,8 @@ const observedPageSchema = z
   })
   .refine(
     ({ path, route, basis }) =>
-      basis === 'route' ? route !== undefined : path !== undefined,
-    'A page known by its route names the route, every other one its path.',
+      path !== undefined || (basis === 'route' && route !== undefined),
+    'A page known by its route names the route or its path, every other one its path.',
   )
 /** The source a pause of the page or of JavaScript on the server stands in: the declared file with the module the runtime ran for it. */
 export const moduleObservedSourceSchema = sourceSchema.extend({
@@ -388,6 +390,8 @@ export const configuredObservationSchema = z.strictObject({
       'server-render',
       'route-handler',
       'api-route',
+      // Format 35 only: the project's proxy or middleware, which a visit passes before its page.
+      'proxy',
     ])
     .optional(),
   routeHandler: z
@@ -441,15 +445,15 @@ export const configuredObservationSchema = z.strictObject({
       }),
     )
     .max(REPOSITORY_INSPECTION_LIMIT),
-  // Format 34 only (checked by assertObservedPages): the page of the application this pause belongs to, on every pause of a run that names pages.
+  // Formats 34 and 35 only (checked by assertObservedPages): the page of the application this pause belongs to, on every pause of a run that names pages.
   page: observedPageSchema.optional(),
-  // Formats 31 to 34 only (checked by assertUnmetDeclarations): the declared inspections, by index, whose value is the property a proxy reported, because reading it would have run the proxy's own code.
+  // Formats 31 to 35 only (checked by assertUnmetDeclarations): the declared inspections, by index, whose value is the property a proxy reported, because reading it would have run the proxy's own code.
   reportedByProxy: z
     .array(z.number().int().nonnegative())
     .min(1)
     .max(REPOSITORY_INSPECTION_LIMIT)
     .optional(),
-  // Formats 32 to 34 only: how many characters of its operation's typed text the page had received at this pause; the declared text, never a secret, gives the words ({@link typedSoFarOf}).
+  // Formats 32 to 35 only: how many characters of its operation's typed text the page had received at this pause; the declared text, never a secret, gives the words ({@link typedSoFarOf}).
   typedCharacters: z
     .number()
     .int()
@@ -485,19 +489,31 @@ const configuredOperationRecordSchema = z.strictObject({
   ack: z.enum(['pending', 'yes']),
   valueCheck: z.enum(['pending', 'passed', 'failed', 'n/a']),
   effect: z.enum(['pending', 'dispatched', 'after-verified']),
-  /** Formats 31 to 34 only: why the operation's own `after` did not hold in time, for an operation the run went on from. */
+  /** Formats 31 to 35 only: why the operation's own `after` did not hold in time, for an operation the run went on from. */
   afterNotMet: z.string().min(1).max(MAX_UI_TEXT_CHARS).optional(),
-  /** Formats 31 to 34 only: the selector the operation was sent to in place of its declared one, which the run had refused unsent. */
+  /** Formats 31 to 35 only: the selector the operation was sent to in place of its declared one, which the run had refused unsent. */
   correctedSelector: z.string().min(1).max(MAX_UI_TEXT_CHARS).optional(),
-  /** Formats 32 to 34 only: how many characters of a text typed key by key the page had received. */
+  /** Formats 32 to 35 only: how many characters of a text typed key by key the page had received. */
   typedCharacters: z
     .number()
     .int()
     .min(0)
     .max(TYPING_CHARACTER_LIMIT)
     .optional(),
-  /** Format 34 only: the path of the page that stood in the browser when the input was sent. */
+  /** Formats 34 and 35 only: the path of the page that stood in the browser when the input was sent. */
   page: requestPathSchema.optional(),
+  /** Format 35 only: each answer that sent the operation's visit on to another address; an address of another site is left out. */
+  redirects: z
+    .array(
+      z.strictObject({
+        status: z.number().int().min(100).max(599),
+        from: requestPathSchema.optional(),
+        to: requestPathSchema.optional(),
+      }),
+    )
+    .min(1)
+    .max(OPERATION_REDIRECT_LIMIT)
+    .optional(),
 })
 const configuredPhaseSchema = z.enum(CROSS_RUNTIME_CAPTURE_PHASES)
 export const configuredImageSchema = z.discriminatedUnion('status', [
@@ -544,6 +560,7 @@ export const configuredStudySchema = z.strictObject({
     z.literal(TYPED_TEXT_STUDY_VERSION),
     z.literal(LARAVEL_STUDY_VERSION),
     z.literal(SEVERAL_PAGES_STUDY_VERSION),
+    z.literal(GUARDED_VISIT_STUDY_VERSION),
   ]),
   workspaceKey: repositoryHashSchema,
   id: studyIdSchema,
@@ -588,7 +605,7 @@ export const configuredStudySchema = z.strictObject({
     .min(1)
     .max(REPOSITORY_OPERATION_LIMIT)
     .optional(),
-  // Formats 31 to 34 only (checked by assertUnmetDeclarations): the declared stops, by index, their operation did not reach in time, each with what Codebook knows about why.
+  // Formats 31 to 35 only (checked by assertUnmetDeclarations): the declared stops, by index, their operation did not reach in time, each with what Codebook knows about why.
   stopsNotReached: z
     .array(
       z.strictObject({
@@ -599,7 +616,7 @@ export const configuredStudySchema = z.strictObject({
     .min(1)
     .max(CONFIGURED_OBSERVATION_LIMIT)
     .optional(),
-  // Format 34 only (checked by assertObservedPages): the path the browser showed in the picture of the result, in a run that names pages.
+  // Formats 34 and 35 only (checked by assertObservedPages): the path the browser showed in the picture of the result, in a run that names pages.
   resultPage: requestPathSchema.optional(),
   learningSummary: savedLearningSummarySchema.optional(),
   // Format 8 only: present (and false) when the configuration has a server stop, so the replay can say the first execution of the page was not observed.
