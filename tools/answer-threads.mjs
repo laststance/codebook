@@ -62,8 +62,14 @@ const unanswered = openThreads.filter(
 )
 for (const { comments } of unanswered) {
   const [{ databaseId, path, body }] = comments.nodes
-  const title = body.split('\n').find((line) => line.startsWith('**')) ?? body
-  console.log(databaseId, path, title.slice(0, 160))
+  // The first two bold lines: how grave it is, and what it says.
+  const title = body
+    .replace(/<[^>]+>/g, '')
+    .split('\n')
+    .filter((line) => line.startsWith('**'))
+    .slice(0, 2)
+    .join(' ')
+  console.log(databaseId, path, (title || body).slice(0, 200))
 }
 if (!answersPath) process.exit(0)
 if (unanswered.length > 0) {
