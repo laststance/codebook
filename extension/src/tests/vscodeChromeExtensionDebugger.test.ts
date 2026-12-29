@@ -643,7 +643,6 @@ test('a learner breakpoint on a retired line is kept as the learner’s pause', 
   await until(() => run.debug.pauses()[0]?.status === 'captured')
   run.editor.adapter.learnerContinues(run.page)
   await until(() => run.debug.pauses().length === 0)
-  run.editor.learnerSetsBreakpoint('popup.js', 2)
   // Act
   run.editor.adapter.stop(run.page, 'breakpoint', [9_999], {
     file: run.editor.path('popup.js'),
@@ -664,7 +663,6 @@ test('a learner breakpoint sharing the line of a live declared stop keeps the pa
   // Arrange
   const run = await readyRun([PAGE_STOP])
   const ownedId = run.editor.adapterIdAt(run.page, 'popup.js', 2)
-  run.editor.learnerSetsBreakpoint('popup.js', 2)
   // Act
   run.editor.adapter.stop(run.page, 'breakpoint', [ownedId, 9_999], {
     file: run.editor.path('popup.js'),
@@ -730,8 +728,70 @@ test('a stop that is moved again and again is set anew three times at most', asy
   await run.editor.dispose()
 })
 
-// protects=a run never waits for a learner at a breakpoint that the learner did not set; fails_when=a hit of a moved stop is kept as the learner's pause although the editor holds none of theirs; no_claim=a debugger statement or the learner's Pause, which name no breakpoint
-test('a hit of a breakpoint that nobody set runs on when the learner has none', async () => {
+// protects=a place that a stop was moved to is neither the declared stop nor the learner's: the run goes on there, also after the stop was set anew three times; fails_when=the hit counts as the stop, which then reads as reached at a line where it never was; no_claim=how such a stop is told (stopsMissed)
+test('a hit where the debugger moved a stop to is not taken as the stop', async () => {
+  // Arrange
+  const run = await readyRun([PAGE_STOP])
+  for (let round = 0; round < 4; round += 1) {
+    run.editor.adapter.breakpointNews(
+      run.page,
+      run.editor.adapterIdAt(run.page, 'popup.js', 2),
+      true,
+      140,
+    )
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  // Act
+  run.editor.adapter.stop(
+    run.page,
+    'breakpoint',
+    [run.editor.adapterIdAt(run.page, 'popup.js', 2)],
+    { file: run.editor.path('popup.js'), line: 140 },
+  )
+  await until(() =>
+    run.editor.requests.some(({ command }) => command === 'continue'),
+  )
+  // Assert
+  assert.deepEqual(run.debug.pauses(), [])
+  assert.deepEqual(plain(run.debug.stopsNotReached()), [1])
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
+// protects=a run goes on where the editor moved a stop to, and pauses at the stop afterwards: in Devin Desktop such a pause was taken for the learner's; fails_when=the pause is kept as the learner's, or the stop is not set anew; no_claim=what makes an editor move one
+test('a hit where the editor moved a stop to runs on, and the stop still pauses at its line', async () => {
+  // Arrange
+  const run = await readyRun([PAGE_STOP])
+  run.editor.movesBreakpoint('popup.js', 2, 140)
+  const movedId = run.editor.adapterIdAt(run.page, 'popup.js', 140)
+  await until(() =>
+    run.events.some(({ type }) => type === 'chrome-extension.stop-replaced'),
+  )
+  // Act
+  run.editor.adapter.stop(run.page, 'breakpoint', [movedId], {
+    file: run.editor.path('popup.js'),
+    line: 140,
+  })
+  await until(() =>
+    run.editor.requests.some(({ command }) => command === 'continue'),
+  )
+  const pausesWhereMoved = run.debug.pauses().length
+  run.editor.adapter.stop(
+    run.page,
+    'breakpoint',
+    [run.editor.adapterIdAt(run.page, 'popup.js', 2)],
+    { file: run.editor.path('popup.js'), line: 2 },
+  )
+  await until(() => run.debug.pauses()[0]?.status === 'captured')
+  // Assert
+  assert.equal(pausesWhereMoved, 0)
+  assert.equal(run.debug.pauses()[0]?.kind, 'declared')
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
+// protects=a pause at a breakpoint that nothing ties to Codebook stays the learner's, also when they take it away while the pause is on its way; fails_when=Codebook continues it because the editor holds no breakpoint of theirs any more; no_claim=a debugger statement or the learner's Pause, which name no breakpoint
+test('a hit of a breakpoint that the learner has just removed is kept as the learner’s pause', async () => {
   // Arrange
   const run = await readyRun([PAGE_STOP])
   // Act
@@ -739,12 +799,29 @@ test('a hit of a breakpoint that nobody set runs on when the learner has none', 
     file: run.editor.path('popup.js'),
     line: 140,
   })
-  await until(() =>
-    run.editor.requests.some(({ command }) => command === 'continue'),
-  )
+  await until(() => run.debug.pauses().length === 1)
   // Assert
-  assert.deepEqual(run.debug.pauses(), [])
-  assert.deepEqual(plain(run.debug.stopsNotReached()), [1])
+  assert.equal(run.debug.pauses()[0]?.kind, 'learner')
+  assert.equal(
+    run.editor.requests.some(({ command }) => command === 'continue'),
+    false,
+  )
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
+// protects=what the learner does with a stop of the run stays as they left it; fails_when=a stop that the learner disabled is set anew as if it had been moved; no_claim=how the editor tells a condition or a log message
+test('a stop that the learner disabled is not set anew', async () => {
+  // Arrange
+  const run = await readyRun([PAGE_STOP])
+  // Act
+  run.editor.learnerDisablesBreakpoint(run.page, 'popup.js', 2)
+  await new Promise((resolve) => setImmediate(resolve))
+  // Assert
+  assert.equal(
+    run.events.some(({ type }) => type === 'chrome-extension.stop-replaced'),
+    false,
+  )
   await run.debug.release()
   await run.editor.dispose()
 })

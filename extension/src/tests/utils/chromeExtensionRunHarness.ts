@@ -160,6 +160,8 @@ export type HarnessBehaviour = {
   /** What the text observation reads, called per read; a promise holds the read until the test lets it answer. */
   readText?: () => TextRead | Promise<TextRead>
   timings?: ChromeExtensionRunTimings
+  /** Runs while the pages behind the popup are let go. */
+  onPagesReleased?: () => Promise<void> | void
   /** Answers of the surface connection beyond the text read. */
   surfaceAnswers?: SurfaceAnswers
   /** Replaces the harness configuration, for a run that declares the `wxt-build` adapter. */
@@ -269,6 +271,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
           waitingSurfaceUrl: WAITING_URL,
           releasePages: async (): Promise<void> => {
             log.push('browser.releasePages')
+            await behaviour.onPagesReleased?.()
           },
         }),
     ...(behaviour.stoppedWorkersCount === undefined

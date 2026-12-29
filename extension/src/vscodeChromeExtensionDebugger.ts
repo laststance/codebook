@@ -47,7 +47,6 @@ import {
 } from './constants'
 import type { DebugSessionId, DebugThreadId, StopNumber } from './domainTypes'
 import { StudyError } from './errors'
-import { ownedBreakpointLedger } from './ownedBreakpointLedger'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import { FlatCdpCommandError } from './runtimeSupport/flatCdpConnection'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
@@ -116,14 +115,6 @@ function isStoppableKind(kind: SessionKind): kind is StoppableSessionKind {
 function kindOfContext(context: ExtensionStopContext): StoppableSessionKind {
   if (context === 'service-worker') return 'worker'
   return context === 'content-script' ? 'content-script' : 'page'
-}
-
-/** Whether the learner has a breakpoint of their own in the editor. @example hasLearnerBreakpoint() // => false while only Codebook's stops are set */
-function hasLearnerBreakpoint(): boolean {
-  return vscode.debug.breakpoints.some(
-    (breakpoint) =>
-      breakpoint.enabled !== false && !ownedBreakpointLedger.holds(breakpoint),
-  )
 }
 
 /**
@@ -626,8 +617,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   ): ExtensionHitVerdict | undefined {
     if (body.reason !== 'breakpoint') return undefined
     const ids = body.hitBreakpointIds ?? []
-    if (hasLearnerBreakpoint() && this.registry.hasForeignId(session, ids))
-      return undefined
+    if (this.registry.hasForeignId(session, ids)) return undefined
     return this.registry.verdictOf(session, context, ids)
   }
 
@@ -664,13 +654,11 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       CONTEXT_OF_KIND[entry.kind],
       body,
     )
-    if (!verdict) {
-      // A breakpoint that is neither Codebook's nor the learner's is one of Codebook's that was moved: nobody waits there.
-      if (body.hitBreakpointIds?.length && !hasLearnerBreakpoint()) {
-        this.recordIntervention('resume-moved-stop')
-        return this.autoResume(entry, threadId)
-      }
-      return this.keepLearnerPause(entry, threadId, body.reason)
+    if (!verdict) return this.keepLearnerPause(entry, threadId, body.reason)
+    if (verdict.kind === 'moved') {
+      // Nobody asked for a pause there, so nobody would continue it.
+      this.recordIntervention('resume-moved-stop')
+      return this.autoResume(entry, threadId)
     }
     await this.actOnVerdict(entry, threadId, body.reason, verdict, epochAtStop)
   }
@@ -769,7 +757,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     entry: SessionEntry,
     threadId: DebugThreadId,
     reason: string,
-    verdict: ExtensionHitVerdict,
+    verdict: Exclude<ExtensionHitVerdict, { kind: 'moved' }>,
     epochAtStop: number,
   ): Promise<void> {
     const { stop } = verdict.logical

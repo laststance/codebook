@@ -9,6 +9,7 @@ import {
   createRunHarness,
   manualClock,
   type TextRead,
+  resolvedHarnessRun,
 } from './utils/chromeExtensionRunHarness'
 import { defer } from './utils/defer'
 
@@ -532,6 +533,35 @@ test('opens the popup after the debugger knows the stops and the worker runs', a
     ],
   )
   await harness.run.stop()
+})
+
+// Value: protects=Stop holds at every step of the opening: the extension's own code does not begin after it; fails_when=the popup still goes to its own page when Stop comes while the pages behind it are let go; seam=the harness's browser; no_claim=how Chrome ends
+test('a Stop while the pages behind the popup are let go keeps the popup from opening', async () => {
+  // Arrange
+  let stopped: Promise<unknown> | undefined
+  const opened: string[] = []
+  const popupOnly = resolvedHarnessRun()
+  const harness = createRunHarness({
+    // Without a stop in the worker nothing else is awaited before the popup's own page.
+    resolved: {
+      ...popupOnly,
+      stops: popupOnly.stops.filter(({ context }) => context === 'page'),
+    },
+    onPagesReleased: () => {
+      stopped = harness.run.stop()
+    },
+    surfaceAnswers: {
+      'Page.navigate': (params) => {
+        opened.push(String(params.url))
+        return {}
+      },
+    },
+  })
+  // Act
+  await harness.run.prepare().catch(() => undefined)
+  await stopped
+  // Assert
+  assert.deepEqual(opened, [])
 })
 
 // Value: protects=N62-2: a launch that closed nothing lists no close; fails_when=the close intervention is listed without a closed page; no_claim=the launch's close itself

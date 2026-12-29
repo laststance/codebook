@@ -651,6 +651,69 @@ test('the action is pressed on the tab in front when no page was declared', asyn
   )
 })
 
+// Value: protects=the tab in front stays there when another tab shows the same address: Chrome names no page of a tab, so Codebook brings none forward; fails_when=the first page of that address comes to the front, and the extension reads another tab than the prepared one; seam=the stand-in Chrome's tabs; no_claim=which of them a real Chrome lists first
+test('no tab is brought forward when two of them show one address', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(healthy({ tabInFront: 'about:blank' }))
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root),
+    chrome.dependencies,
+  )
+  await browser.close()
+  // Assert
+  assert.equal(
+    chrome.commands.some(({ method }) => method === 'Target.activateTarget'),
+    false,
+  )
+  assert.equal(browser.surfaceTargetId, 'popup-1')
+})
+
+// Value: protects=a page behind the popup runs on although its hold failed halfway: Chrome can have taken the command and answered too late; fails_when=the session that holds the page is forgotten, so the page stands still for the whole run; seam=the stand-in Chrome's answers; no_claim=a hold that works (chromeExtensionOpeningRealChrome.test.ts)
+test('a page whose hold fails is let go at once', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const tabUrl = 'http://127.0.0.1:51234/article.html'
+  const chrome = fakeOwnedChrome(
+    healthy({
+      rejectMethod: {
+        method: 'Debugger.pause',
+        error: new FlatCdpCommandError(
+          'Debugger.pause',
+          undefined,
+          'timed out',
+        ),
+      },
+    }),
+  )
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root, {
+      seed: [],
+      tab: {
+        hostPage: {
+          kind: 'built-in',
+          hostname: '127.0.0.1',
+          pathname: '/article.html',
+        },
+        url: tabUrl,
+      },
+    }),
+    chrome.dependencies,
+  )
+  // Assert
+  const pausedAt = chrome.commands.findIndex(
+    ({ method }) => method === 'Debugger.pause',
+  )
+  const { method, params } = chrome.commands[pausedAt + 1]!
+  assert.deepEqual(
+    [method, params.sessionId],
+    ['Target.detachFromTarget', chrome.commands[pausedAt]!.sessionId],
+  )
+  await browser.close()
+})
+
 // Value: protects=a popup opens in whichever window the action is pressed, and the extension finds its popups as it had set them: also with a second window from the seed, and with a popup for one tab; fails_when=the waiting page is set for the tab of one window alone and the real popup opens in the other one, or a tab's own popup is lost or replaced by the common one; seam=the stand-in Chrome's action; no_claim=which window a real Chrome picks
 test('launch opens the popup that the extension set for the tab it is pressed on, among the tabs of several windows', async (context) => {
   // Arrange
@@ -706,7 +769,14 @@ test('launch asks a page of the extension about its popup when the extension has
   await browser.close()
 })
 
-for (const { popupAddress, label, message } of [
+for (const { popupAddress, tabPopups, label, message } of [
+  {
+    popupAddress: '',
+    tabPopups: { 11: `chrome-extension://${EXTENSION_ID}/reader.html` },
+    label: 'another popup for the tab in front alone',
+    message:
+      'The extension opens reader.html here, and this run is about popup.html.',
+  },
   {
     popupAddress: '',
     label: 'no popup',
@@ -723,7 +793,7 @@ for (const { popupAddress, label, message } of [
   test(`launch fails with POPUP_NOT_OPENED when the extension set ${label} for its action`, async (context) => {
     // Arrange
     const root = await profileRoot(context)
-    const chrome = fakeOwnedChrome(healthy({ popupAddress }))
+    const chrome = fakeOwnedChrome(healthy({ popupAddress, tabPopups }))
     // Act
     const error = await failureOf(launchOptions(root), chrome)
     // Assert

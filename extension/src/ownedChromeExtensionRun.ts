@@ -1072,6 +1072,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.operationBegun = 0
     this.enterPhase('opened')
     await browser.releasePages?.()
+    this.assertAccepting()
     const { pauseState } = debug
     const { signal } = this.abort
     const openingStops = resolved.stops.filter(isOpeningStop)

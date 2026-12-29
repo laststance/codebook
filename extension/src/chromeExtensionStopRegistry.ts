@@ -1,5 +1,5 @@
 import type { DebugProtocol } from '@vscode/debugprotocol'
-import type * as vscode from 'vscode'
+import * as vscode from 'vscode'
 
 import type {
   ExtensionStopContext,
@@ -9,11 +9,12 @@ import {
   EXTENSION_STOP_COLUMN,
   EXTENSION_STOP_REPLACE_LIMIT,
 } from './constants'
-import type { StopNumber } from './domainTypes'
-import {
-  OwnedBreakpointRemovedError,
-  OwnedRepositoryBreakpoint,
-} from './ownedRepositoryBreakpoint'
+import type { DebugSessionId, StopNumber } from './domainTypes'
+import { ownedBreakpointLedger } from './ownedBreakpointLedger'
+import { OwnedRepositoryBreakpoint } from './ownedRepositoryBreakpoint'
+import { isBreakpointPlaceTaken } from './utils/isBreakpointPlaceTaken'
+import { isPlainBreakpoint } from './utils/isPlainBreakpoint'
+import { RequestedBreakpointLines } from './utils/requestedBreakpointLines'
 
 /** One declared stop and whether its single hit was already taken. */
 export type LogicalExtensionStop = {
@@ -30,6 +31,33 @@ export type ExtensionHitVerdict =
   | { kind: 'declared'; logical: LogicalExtensionStop }
   | { kind: 'repeat'; logical: LogicalExtensionStop }
   | { kind: 'mismatch'; logical: LogicalExtensionStop }
+  /** A place that a stop was moved to: nobody asked for a pause there. */
+  | { kind: 'moved' }
+
+/** Finds what the editor holds of an owned breakpoint, while it pauses as Codebook set it. @returns `undefined` once the learner removed, disabled or edited it. */
+function standingBreakpointOf(
+  physical: OwnedRepositoryBreakpoint,
+): vscode.SourceBreakpoint | undefined {
+  return vscode.debug.breakpoints.find(
+    (breakpoint): breakpoint is vscode.SourceBreakpoint =>
+      breakpoint.id === physical.breakpoint.id &&
+      breakpoint.enabled !== false &&
+      isPlainBreakpoint(breakpoint),
+  )
+}
+
+/** The one-based line a breakpoint stands on in the editor. @example lineOf(breakpoint) // => 264 */
+const lineOf = ({ location }: vscode.SourceBreakpoint): number =>
+  location.range.start.line + 1
+
+/** Whether the learner has a breakpoint of their own at the place of another one. */
+const isLearnersPlace = (breakpoint: vscode.SourceBreakpoint): boolean =>
+  isBreakpointPlaceTaken(
+    breakpoint,
+    vscode.debug.breakpoints.filter(
+      (standing) => !ownedBreakpointLedger.holds(standing),
+    ),
+  )
 
 /**
  * Holds the declared stops of a run as logical stops over physical editor breakpoints: one {@link OwnedRepositoryBreakpoint} per (path, line, column) carries one logical stop per context (ER21).
@@ -48,10 +76,13 @@ export class ExtensionStopRegistry {
     OwnedRepositoryBreakpoint,
     Map<string, number>
   >()
-  /** The breakpoints that a debugger once placed on their line; one that stands elsewhere later was moved. */
+  /** The breakpoints that a debugger once placed on their line; one that it reports elsewhere later was moved. */
   private readonly placed = new Set<OwnedRepositoryBreakpoint>()
   /** How often each place was set anew. */
   private readonly replacements = new Map<string, number>()
+  private readonly requestedLines = new RequestedBreakpointLines()
+  /** The ids, by session, of places that a stop was moved to and has left again; a hit there can still be on its way. */
+  private readonly movedIds = new Map<DebugSessionId, Set<number>>()
 
   constructor(private readonly stops: readonly ResolvedExtensionStop[]) {}
 
@@ -85,6 +116,7 @@ export class ExtensionStopRegistry {
     session: vscode.DebugSession,
     request: DebugProtocol.Request,
   ): void {
+    this.requestedLines.onRequest(session.id, request)
     for (const physical of this.physicals.values())
       physical.onRequest(session, request)
   }
@@ -94,6 +126,7 @@ export class ExtensionStopRegistry {
     session: vscode.DebugSession,
     response: DebugProtocol.Response,
   ): void {
+    this.requestedLines.onResponse(session.id, response)
     for (const physical of this.physicals.values())
       physical.onResponse(session, response)
     this.rememberIds(session)
@@ -109,7 +142,7 @@ export class ExtensionStopRegistry {
   /** Keeps the ids the session's adapter has acknowledged right now, called after each reply and event. */
   private rememberIds(session: vscode.DebugSession): void {
     for (const physical of this.physicals.values()) {
-      if (this.standingOf(physical, session) === 'bound')
+      if (this.bindingOf({ physical }, [session]) === 'bound')
         this.placed.add(physical)
       const id = physical.acknowledgedId(session)
       if (id === undefined) continue
@@ -137,34 +170,23 @@ export class ExtensionStopRegistry {
    * @returns `bound` when any is verified, `refused` when the adapter refused or moved it everywhere it answered, else `pending`.
    */
   bindingOf(
-    logical: LogicalExtensionStop,
+    logical: Pick<LogicalExtensionStop, 'physical'>,
     sessions: readonly vscode.DebugSession[],
   ): ExtensionBindingState {
-    const standings = sessions.map((session) =>
-      this.standingOf(logical.physical, session),
-    )
-    if (standings.includes('bound')) return 'bound'
-    return standings.some((standing) => standing !== 'pending')
-      ? 'refused'
-      : 'pending'
-  }
-
-  /** Tells how a breakpoint stands in one session; `removed` when the learner took it out of the editor. */
-  private standingOf(
-    physical: OwnedRepositoryBreakpoint,
-    session: vscode.DebugSession,
-  ): ExtensionBindingState | 'removed' {
-    try {
-      return physical.registration(session)?.status ?? 'pending'
-    } catch (error) {
-      return error instanceof OwnedBreakpointRemovedError
-        ? 'removed'
-        : 'refused'
+    let refused = false
+    for (const session of sessions) {
+      try {
+        const status = logical.physical.registration(session)?.status
+        if (status === 'bound') return 'bound'
+      } catch {
+        refused = true
+      }
     }
+    return refused ? 'refused' : 'pending'
   }
 
   /**
-   * Sets each live stop anew that stood on its line and stands elsewhere now, at most {@link EXTENSION_STOP_REPLACE_LIMIT} times.
+   * Sets each live stop anew that was moved off its line, at most {@link EXTENSION_STOP_REPLACE_LIMIT} times.
    *
    * Why it exists: an editor or its debugger can move a breakpoint while the file is opened or its other breakpoints change. The run would then pause at a line that nobody declared, and nobody could continue it.
    * Called by {@link VscodeChromeExtensionDebugger} after each answer and each news of an adapter.
@@ -174,42 +196,109 @@ export class ExtensionStopRegistry {
    */
   replaceMoved(session: vscode.DebugSession): StopNumber[] {
     return [...this.physicals].flatMap(([key, physical]) => {
-      const sharing = this.logical.filter(
-        (entry) => entry.physical === physical,
+      const live = this.logical.filter(
+        (entry) => entry.physical === physical && !entry.retired,
       )
       const replaced = this.replacements.get(key) ?? 0
       if (
-        sharing.every(({ retired }) => retired) ||
+        live.length === 0 ||
         replaced >= EXTENSION_STOP_REPLACE_LIMIT ||
         !this.isMoved(physical, session)
       )
         return []
       this.replacements.set(key, replaced + 1)
-      physical.remove()
-      this.lastIds.delete(physical)
-      const fresh = new OwnedRepositoryBreakpoint(
-        physical.path,
-        physical.line,
-        physical.column,
-      )
-      this.physicals.set(key, fresh)
-      for (const entry of sharing) entry.physical = fresh
-      return sharing
-        .filter(({ retired }) => !retired)
-        .map(({ stop }) => stop.index)
+      this.replace(key, physical, session)
+      return live.map(({ stop }) => stop.index)
     })
   }
 
-  /** Whether a breakpoint that once stood on its line stands elsewhere: in the editor's own list, or by the word of a session's debugger. */
-  private isMoved(
+  /** Puts a fresh breakpoint on the line of a moved one, and keeps what the ids of the moved one mean for hits on their way. */
+  private replace(
+    key: string,
     physical: OwnedRepositoryBreakpoint,
     session: vscode.DebugSession,
+  ): void {
+    this.rememberWhereMoved(physical, session.id)
+    // Where a session's debugger still had it on its line, its id names the stop.
+    const rightIds = [...(this.lastIds.get(physical) ?? [])].filter(
+      ([sessionId, id]) => !this.movedIds.get(sessionId)?.has(id),
+    )
+    physical.remove()
+    this.lastIds.delete(physical)
+    const fresh = new OwnedRepositoryBreakpoint(
+      physical.path,
+      physical.line,
+      physical.column,
+    )
+    this.physicals.set(key, fresh)
+    this.lastIds.set(fresh, new Map(rightIds))
+    for (const entry of this.logical)
+      if (entry.physical === physical) entry.physical = fresh
+  }
+
+  /** Keeps the ids of the place that a breakpoint was moved to, in every session, before it is taken away. */
+  private rememberWhereMoved(
+    physical: OwnedRepositoryBreakpoint,
+    spokenBy: DebugSessionId,
+  ): void {
+    const sessionIds = new Set([spokenBy, ...this.requestedLines.sessionIds()])
+    for (const id of sessionIds)
+      this.movedIds.set(
+        id,
+        new Set([
+          ...(this.movedIds.get(id) ?? []),
+          ...this.idsWhereMoved(physical, { id }),
+        ]),
+      )
+  }
+
+  /** Whether a breakpoint stands on another line than its stop: in the editor's own list, or, after it once stood right, by the word of a session's debugger. One that the learner disabled, edited or removed was not moved. */
+  private isMoved(
+    physical: OwnedRepositoryBreakpoint,
+    session: Pick<vscode.DebugSession, 'id'>,
   ): boolean {
-    const editorLine = physical.breakpoint.location.range.start.line + 1
+    const standing = standingBreakpointOf(physical)
     return (
-      this.placed.has(physical) &&
-      (editorLine !== physical.line ||
-        this.standingOf(physical, session) === 'refused')
+      standing !== undefined &&
+      (lineOf(standing) !== physical.line ||
+        (this.placed.has(physical) &&
+          physical.refusedPlace(session) !== undefined))
+    )
+  }
+
+  /** The ids by which a session names the place that a breakpoint of Codebook's was moved to; none where the learner has a breakpoint of their own on that line. */
+  private idsWhereMoved(
+    physical: OwnedRepositoryBreakpoint,
+    session: Pick<vscode.DebugSession, 'id'>,
+  ): number[] {
+    if (!this.isMoved(physical, session)) return []
+    const ownId = this.lastIds.get(physical)?.get(session.id)
+    // The debugger put it elsewhere under the id it had.
+    const byDebugger =
+      physical.refusedPlace(session) && ownId !== undefined ? [ownId] : []
+    const standing = standingBreakpointOf(physical)
+    if (!standing || lineOf(standing) === physical.line) return byDebugger
+    // The editor asked for it elsewhere, under an id of its own.
+    return isLearnersPlace(standing)
+      ? byDebugger
+      : [
+          ...byDebugger,
+          ...this.requestedLines.idsAt(
+            session.id,
+            physical.path,
+            lineOf(standing),
+          ),
+        ]
+  }
+
+  /** Whether an id names a place that a stop was moved to, now or before it was set anew. */
+  private isWhereMoved(session: vscode.DebugSession, id: number): boolean {
+    return (
+      this.movedIds.get(session.id)?.has(id) === true ||
+      this.logical.some(
+        ({ physical, retired }) =>
+          !retired && this.idsWhereMoved(physical, session).includes(id),
+      )
     )
   }
 
@@ -218,18 +307,24 @@ export class ExtensionStopRegistry {
    * @param session - The session that stopped.
    * @param context - The context of that session.
    * @param hitBreakpointIds - The adapter's ids named by the `stopped` event.
-   * @returns `undefined` when no owned breakpoint of this session was hit; else whether the hit is the declared stop of this context, a repeat of a retired one or a hit in the other context.
+   * @returns `undefined` when no owned breakpoint of this session was hit; else whether the hit is the declared stop of this context, a repeat of a retired one, a hit in the other context or one where a stop was moved to.
    */
   verdictOf(
     session: vscode.DebugSession,
     context: ExtensionStopContext,
     hitBreakpointIds: readonly number[],
   ): ExtensionHitVerdict | undefined {
+    const rightIds = hitBreakpointIds.filter(
+      (id) => !this.isWhereMoved(session, id),
+    )
     const hit = this.logical.find((entry) => {
       const id = this.idOf(entry.physical, session)
-      return id !== undefined && hitBreakpointIds.includes(id)
+      return id !== undefined && rightIds.includes(id)
     })
-    if (!hit) return undefined
+    if (!hit)
+      return rightIds.length < hitBreakpointIds.length
+        ? { kind: 'moved' }
+        : undefined
     // Every logical stop on the hit place; the one of this context decides.
     const sharing = this.logical.filter(
       (entry) => entry.physical === hit.physical,
@@ -270,7 +365,9 @@ export class ExtensionStopRegistry {
         return id === undefined ? [] : [id]
       }),
     )
-    return hitBreakpointIds.some((id) => !owned.has(id))
+    return hitBreakpointIds.some(
+      (id) => !owned.has(id) && !this.isWhereMoved(session, id),
+    )
   }
 
   /** Retires a logical stop; its physical breakpoint is removed once every logical stop on it is retired. */

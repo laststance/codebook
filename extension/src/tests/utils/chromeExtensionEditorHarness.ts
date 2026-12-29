@@ -130,7 +130,8 @@ export async function extensionEditorHarness(
   }
   class SourceBreakpoint {
     readonly id = String(++nextEditorBreakpointId)
-    constructor(readonly location: Location) {}
+    enabled = true
+    constructor(public location: Location) {}
   }
   const editorBreakpoints: SourceBreakpoint[] = []
 
@@ -138,7 +139,8 @@ export async function extensionEditorHarness(
 
   /** The adapter id one session gives one editor breakpoint; stable for the session. */
   const adapterIdOf = (sessionId: string, breakpoint: SourceBreakpoint) => {
-    const key = `${sessionId}:${breakpoint.id}`
+    // An adapter gives a breakpoint that is asked for at another line another id.
+    const key = `${sessionId}:${breakpoint.id}:${breakpoint.location.range.start.line}`
     if (!adapterIds.has(key)) {
       const id = nextAdapterId++
       adapterIds.set(key, id)
@@ -570,6 +572,48 @@ export async function extensionEditorHarness(
     started,
     stopped,
     editorBreakpoints,
+    /** The editor moves a breakpoint to another line and asks the adapters for it there. */
+    movesBreakpoint(file: string, from: number, to: number): void {
+      const breakpoint = editorBreakpoints.find(
+        (entry) =>
+          entry.location.uri.fsPath === join(folder, file) &&
+          entry.location.range.start.line === from - 1,
+      )!
+      breakpoint.location = new Location(
+        breakpoint.location.uri,
+        new Position(to - 1, 0),
+      )
+      sendBreakpointsToAll()
+    },
+    /** The learner disables the breakpoint on a line, so the adapters no longer hold it. */
+    learnerDisablesBreakpoint(
+      session: FakeSession,
+      file: string,
+      line: number,
+    ): void {
+      const breakpoint = editorBreakpoints.find(
+        (entry) =>
+          entry.location.uri.fsPath === join(folder, file) &&
+          entry.location.range.start.line === line - 1,
+      )!
+      breakpoint.enabled = false
+      const sequence = ++requestSequence
+      const tracker = trackers.get(session.id)
+      tracker?.onWillReceiveMessage?.({
+        type: 'request',
+        seq: sequence,
+        command: 'setBreakpoints',
+        arguments: { source: { path: join(folder, file) }, breakpoints: [] },
+      })
+      tracker?.onDidSendMessage?.({
+        type: 'response',
+        seq: sequence + 1_000,
+        request_seq: sequence,
+        command: 'setBreakpoints',
+        success: true,
+        body: { breakpoints: [] },
+      })
+    },
     /** The learner sets a breakpoint of their own. */
     learnerSetsBreakpoint(file: string, line: number): void {
       editorBreakpoints.push(

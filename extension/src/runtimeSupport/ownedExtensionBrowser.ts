@@ -1053,9 +1053,15 @@ async function triggerAction(
     )
     for (const { targetId, url } of tabsToPress(targets, tabTargetId)) {
       // The learner who presses has the page before them, and Chrome 154 loses fewer popups then. The command takes the page, not its tab.
-      const page = targets.find(
-        (target) => target.type === 'page' && target.url === url,
+      const pages = targets.filter(
+        (target) =>
+          target.type === 'page' &&
+          (tabTargetId === undefined
+            ? target.url === url
+            : target.targetId === tabTargetId),
       )
+      // Two pages of one address cannot be told apart, and the tab to press is in front already.
+      const page = pages.length === 1 ? pages[0] : undefined
       if (page)
         await session.cdp
           .request('Target.activateTarget', { targetId: page.targetId })
@@ -1253,7 +1259,7 @@ async function openWaitingPopup(
   const popups = await replaceActionPopups(session)
   const addresses = [popups.common, ...popups.tabs.map((tab) => tab.address)]
   if (!addresses.some((address) => isSamePage(address, surfaceUrl)))
-    throw anotherPopup(session, popups.common, surfaceUrl)
+    throw anotherPopup(session, addresses, surfaceUrl)
   return pressUntilOpen(session, { surfaceUrl, tabTargetId, popups })
 }
 
@@ -1283,7 +1289,7 @@ async function pressUntilOpen(
     const popup = await takeOpenedPopup(session, popups)
     if (popup === undefined) continue
     if (!isSamePage(popup.address, surfaceUrl))
-      throw anotherPopup(session, popup.address, surfaceUrl)
+      throw anotherPopup(session, [popup.address], surfaceUrl)
     const releasePages = await holdOtherPages(session, popup.targetId)
     await stopWokenWorkers(session)
     // It can still close while the workers end; nobody would tell the run.
@@ -1294,19 +1300,20 @@ async function pressUntilOpen(
   throw new StudyError('POPUP_NOT_OPENED', popupNotOpenedSentence())
 }
 
-/** Words the refusal when the action opens another popup than the run is about, as an extension sets one by the page in front. @example anotherPopup(session, 'chrome-extension://…/on.html', 'chrome-extension://…/off.html').message // => 'The extension opens on.html here, and this run is about off.html.' */
+/** Words the refusal when the action opens other popups than the one the run is about, as an extension sets one by the page in front. @example anotherPopup(session, ['chrome-extension://…/on.html'], 'chrome-extension://…/off.html').message // => 'The extension opens on.html here, and this run is about off.html.' */
 function anotherPopup(
   { extensionId }: Session,
-  opened: string,
+  opened: readonly string[],
   declared: string,
 ): StudyError {
   const nameOf = (address: string): string =>
     address.replace(`chrome-extension://${extensionId}/`, '')
+  const names = [...new Set(opened.filter(Boolean).map(nameOf))]
   return new StudyError(
     'POPUP_NOT_OPENED',
-    opened === ''
+    names.length === 0
       ? 'The extension has set no popup for its action here.'
-      : `The extension opens ${nameOf(opened)} here, and this run is about ${nameOf(declared)}.`,
+      : `The extension opens ${names.join(' or ')} here, and this run is about ${nameOf(declared)}.`,
   )
 }
 
@@ -1361,9 +1368,17 @@ async function holdPage(
     await cdp.request('Target.attachToTarget', { targetId, flatten: true }),
     'sessionId',
   )
-  await cdp.request('Debugger.enable', {}, sessionId)
-  await cdp.request('Debugger.pause', {}, sessionId)
-  return sessionId
+  try {
+    await cdp.request('Debugger.enable', {}, sessionId)
+    await cdp.request('Debugger.pause', {}, sessionId)
+    return sessionId
+  } catch (error) {
+    // Chrome may have taken the command all the same: only the end of the session lets the page run on.
+    await cdp
+      .request('Target.detachFromTarget', { sessionId })
+      .catch(() => undefined)
+    throw error
+  }
 }
 
 /** Whether Chrome still lists a page. */

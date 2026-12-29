@@ -652,7 +652,9 @@ export class OwnedRepositoryBreakpoint {
    * @example
    * owned.refusedPlace(session) // => { line: 26, column: 5 }
    */
-  refusedPlace(session: vscode.DebugSession): VerifiedPlace | undefined {
+  refusedPlace(
+    session: Pick<vscode.DebugSession, 'id'>,
+  ): VerifiedPlace | undefined {
     return this.registrations.get(session.id)?.refusedAt
   }
 
