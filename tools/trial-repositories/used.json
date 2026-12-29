@@ -483,6 +483,20 @@
       "drawnAt": "2026-12-29",
       "cycle": "0204",
       "use": "what a visitor gets at a guarded page, VS Code, Claude Code extension: one run opened two addresses, paused three times in the middleware and its imported file, and showed that one of them is not guarded; replay after a restart"
+    },
+    {
+      "repository": "jammaru/sakutto",
+      "revision": "19baabb86d8ae6e43952eb5e242f78125728a516",
+      "drawnAt": "2026-12-29",
+      "cycle": "0214",
+      "use": "what an extension does as it opens and what it sends, VS Code, Copilot Chat"
+    },
+    {
+      "repository": "garywill/BigSearch",
+      "revision": "e449ff47e233981890b0d085ee98fb88c577a647",
+      "drawnAt": "2026-12-29",
+      "cycle": "0214",
+      "use": "what an extension decides as it opens, Devin Desktop, Devin Local"
     }
   ]
 }

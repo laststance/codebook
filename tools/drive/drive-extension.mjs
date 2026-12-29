@@ -1,0 +1,170 @@
+/**
+ * Drives a run of the `chrome-extension` profile through the public MCP endpoint, as drive.mjs does for a page.
+ *
+ *   node drive-extension.mjs <scenario.mjs> [Code|Cursor|Devin]      in the folder of the application, which the editor has open
+ *
+ * tools/drive/run.sh starts it for a scenario that says `profile: 'chrome-extension'`. It performs each declared operation, continues
+ * each pause and prints what stood there. PRINT=1 prints the configuration, HOLD_MS=<ms> waits at each pause.
+ */
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+import { connect, keyOf, lineOf, publishArticle } from './client.mjs'
+
+const [, , scenarioPath, editor = 'Code'] = process.argv
+const scenario = (await import(resolve(scenarioPath))).default
+const endServer = await scenario.serve?.()
+const { tool, read, instanceId } = await connect(editor)
+/** A stop names its file below the folder of the extension, the article below the workspace. */
+const stops = scenario.stops.map((stop) => {
+  const path = join(scenario.extensionRoot, stop.path)
+  return { ...stop, file: stop.path, path, ...lineOf(path, stop.at) }
+})
+const { bookId, revision } = await publishArticle(
+  { tool, instanceId },
+  scenario.name,
+  stops,
+)
+const configuration = {
+  version: 1,
+  adapter: scenario.adapter ?? 'chrome-mv3-unpacked',
+  book: { bookId, revision, nodeId: 'path', anchorIndex: 0 },
+  extensionRoot: scenario.extensionRoot,
+  surface: scenario.surface,
+  clicks: scenario.clicks,
+  stops: stops.map(({ file, line, context, afterClick }) => ({
+    path: file,
+    line,
+    context,
+    ...(afterClick === undefined ? {} : { afterClick }),
+  })),
+  observe: scenario.observe,
+  ...(scenario.extra ?? {}),
+}
+if (process.env.PRINT) console.log(JSON.stringify(configuration, null, 1))
+const started = Date.now()
+const at = () => `${((Date.now() - started) / 1000).toFixed(1)}s`
+const pauses = []
+const receipt = await tool('codebook_start', {
+  instanceId,
+  profile: 'chrome-extension',
+  key: keyOf('run'),
+  configuration,
+})
+const { runId, runUri } = receipt
+console.log(
+  at(),
+  'started',
+  runId,
+  receipt.phase,
+  JSON.stringify(receipt.failure ?? receipt.extension ?? {}).slice(0, 600),
+)
+let run
+let performed = 0
+/** One request in short: who sent it where, and how far it had come. */
+const inShort = ({ sentBy, method, host, path = '', state }) =>
+  `${sentBy} ${method} ${host}${path} ${state}`
+const LIMIT_MS = 200_000
+try {
+  while (Date.now() - started < LIMIT_MS) {
+    run = await read(runUri, 5)
+    const { phase, pauses: open = [] } = run.chromeExtension ?? {}
+    const pause = open.find(({ continueArguments }) => continueArguments)
+    if (pause?.status === 'capturing') continue
+    if (pause) {
+      const { stopIndex, context } = pause
+      const captured = run.chromeExtension.stops.captured.find(
+        (stop) => stop.stopIndex === stopIndex,
+      )
+      const requests = captured?.requests ?? pause.requests
+      console.log(
+        at(),
+        'PAUSE',
+        stopIndex,
+        context,
+        `after ${performed}`,
+        pause.status,
+        requests?.sentence,
+      )
+      pauses.push({
+        stop: stopIndex,
+        after: performed,
+        sent: requests?.requests.map(inShort),
+      })
+      if (process.env.HOLD_MS)
+        await new Promise((go) => setTimeout(go, Number(process.env.HOLD_MS)))
+      await tool('codebook_continue', {
+        ...pause.continueArguments,
+        instanceId,
+        runId,
+        answer: 'next',
+      })
+      continue
+    }
+    if (phase === 'ready' && performed < scenario.clicks.length) {
+      performed++
+      await tool('codebook_action', {
+        instanceId,
+        runId,
+        key: keyOf('operation'),
+        action: 'extension-click',
+      })
+      console.log(at(), 'operation', scenario.clicks[performed - 1].title)
+      continue
+    }
+    if (phase === 'completed' || phase === 'failed') break
+  }
+} catch (error) {
+  console.log(at(), 'CLIENT ERROR', error.message)
+}
+try {
+  await tool('codebook_stop', { instanceId, runId })
+} catch (error) {
+  console.log('stop:', error.message.slice(0, 200))
+}
+endServer?.()
+const { chromeExtension: end = {} } = run ?? {}
+const { observed, stopsNotReached, stopsMissed, interventions, failure } = end
+const sent = end.requests?.map(({ operation, requests }) => [
+  operation,
+  ...requests.map(inShort),
+])
+console.log(
+  at(),
+  'END',
+  JSON.stringify({
+    phase: end.phase,
+    observed,
+    stopsNotReached,
+    stopsMissed,
+    sent,
+    interventions,
+    failure,
+  }).slice(0, 1500),
+)
+const events = run?.eventsUri
+  ? await read(run.eventsUri).catch((error) => error.message)
+  : undefined
+if (process.env.PRINT)
+  for (const { elapsedMs, type, detail } of events?.events ?? [])
+    console.log(
+      '  ',
+      Math.round(elapsedMs),
+      type,
+      JSON.stringify(detail).slice(0, 220),
+    )
+mkdirSync(join(homedir(), 'qa/drive'), { recursive: true })
+writeFileSync(
+  join(homedir(), `qa/drive/${bookId}.json`),
+  JSON.stringify({ receipt, pauses, run, events }, null, 1),
+)
+// `pauses` of a scenario names each pause it expects: the stop, how many operations had been performed, and what the extension had sent in that operation. `sent` names what each operation sent, 0 for the opening.
+const isAsWritten =
+  end.phase === 'completed' &&
+  JSON.stringify(pauses) === JSON.stringify(scenario.pauses) &&
+  JSON.stringify(sent) === JSON.stringify(scenario.sent) &&
+  (scenario.after === undefined ||
+    JSON.stringify(observed).includes(scenario.after))
+console.log(isAsWritten ? 'AS WRITTEN' : 'NOT AS WRITTEN')
+process.exitCode = isAsWritten ? 0 : 1

@@ -1,0 +1,13 @@
+{
+  "name": "link-saver-built",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild popup=src/popup.ts worker=src/worker.ts --bundle --format=esm --sourcemap --outdir=dist && cp public/* dist/"
+  },
+  "devDependencies": {
+    "@types/chrome": "0.1.33",
+    "esbuild": "0.27.2",
+    "typescript": "5.9.3"
+  }
+}
