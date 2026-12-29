@@ -19,7 +19,8 @@ const inPlace = (folder, places, command) =>
         env: { ...process.env, XDG_STATE_HOME: folder, SLOTS: String(places) },
         timeout: 50_000,
       },
-      (error, stdout) => resolve({ code: error?.code ?? 0, stdout }),
+      (error, stdout) =>
+        resolve({ code: error ? (error.code ?? 1) : 0, stdout }),
     )
   })
 

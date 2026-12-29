@@ -19,7 +19,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -62,7 +62,9 @@ const mustRun = (command) => {
  * @param address - Folder of the release; the archive and the list stand in it.
  */
 const install = async ({ address, archive, target, binary }) => {
-  const work = mkdtempSync(join(tmpdir(), 'codebook-setup-'))
+  // Beside its place: a folder cannot be moved from another disk, as /tmp is in Linux.
+  mkdirSync(dirname(target), { recursive: true })
+  const work = mkdtempSync(join(dirname(target), '.setup-'))
   try {
     const download = async (name) => {
       const response = await fetch(`${address}/${name}`)

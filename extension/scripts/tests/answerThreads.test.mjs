@@ -50,7 +50,7 @@ async function answer(context, answers) {
         },
         timeout: 50_000,
       },
-      (error) => resolve(error?.code ?? 0),
+      (error) => resolve(error ? (error.code ?? 1) : 0),
     )
   })
   return { code, changes: await readFile(join(folder, 'changes'), 'utf8') }

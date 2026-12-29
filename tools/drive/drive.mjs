@@ -8,7 +8,7 @@
  * application made for it: neither a trial of a real project nor of what a chat does.
  * PRINT=1 prints the configuration, HOLD_MS=<ms> waits at each pause, EXPLAIN=1 explains each pause and saves a summary.
  */
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -419,6 +419,7 @@ console.log(
     1,
   ),
 )
+mkdirSync(join(homedir(), 'qa/drive'), { recursive: true })
 writeFileSync(
   join(homedir(), `qa/drive/${bookId}.json`),
   JSON.stringify({ ...out, final }, null, 1),

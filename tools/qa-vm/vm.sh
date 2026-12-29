@@ -14,7 +14,8 @@ vm=${QA_VM:-local:codebook-qa}; state=${XDG_STATE_HOME:-$HOME/.local/state}/code
 export CUA_HOME; CUA_HOME="$("$(dirname "$0")/cua-home.sh")"
 # Without it the keys would go to the machine that was the target before.
 cua do switch "$vm" >/dev/null 2>&1 || { echo "STOP: $vm cannot be reached (cua sb ls)"; exit 3; }
-act() { cua do --no-record "$@" 2>&1 | grep -iE 'error|refus|fail|denied' | head -3; }
+# After an input that failed, the next one would go somewhere nobody meant.
+act() { local answer; answer=$(cua do --no-record "$@" 2>&1) || { echo "STOP: $1 failed: $(tail -3 <<< "$answer")"; exit 3; }; }
 front=
 # Another app can come to the front between two steps: a palette command would then go there.
 hold() {

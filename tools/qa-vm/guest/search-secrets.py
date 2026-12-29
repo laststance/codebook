@@ -9,6 +9,7 @@ be read and when there was nothing to look for.
 Each value is looked for as it is, escaped for JSON, URL-encoded and as Base64, also in gzip files.
 """
 import argparse, base64, gzip, json, os, re, sys, urllib.parse
+from xml.etree import ElementTree
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument('repository')
@@ -26,15 +27,15 @@ for name in os.listdir(options.repository):
         found = [(key, double or single or bare) for key, double, single, bare in re.findall(
             r'^\s*(?:export\s+)?([A-Za-z0-9_]+)\s*=[ \t]*(?:"([^"]*)"|\'([^\']*)\'|([^\n]*?)(?:\s+#.*)?$)', open(path, errors='replace').read(), re.M)]
     elif name in ('phpunit.xml', 'phpunit.xml.dist'):
-        found = re.findall(r'<(?:env|server)[^>]*name="([^"]+)"[^>]*value="([^"]*)"', open(path, errors='replace').read())
+        found = [(entry.get('name'), entry.get('value') or '') for entry in ElementTree.parse(path).iter() if entry.tag in ('env', 'server')]
     else:
         continue
     values.update({f'{name}:{key}': value.strip() for key, value in found if len(value.strip()) >= 8})
 
 
 def forms_of(value):
-    escaped = json.dumps(value)[1:-1]
-    forms = {value, escaped, escaped.replace('/', '\\/'), urllib.parse.quote(value, safe=''), base64.b64encode(value.encode()).decode().rstrip('=')}
+    escaped = [json.dumps(value, ensure_ascii=ascii)[1:-1] for ascii in (True, False)]
+    forms = {value, *escaped, *(text.replace('/', '\\/') for text in escaped), urllib.parse.quote(value, safe=''), urllib.parse.quote_plus(value), base64.b64encode(value.encode()).decode().rstrip('=')}
     if value.startswith('base64:'):
         forms.add(value[7:])
     return [form.encode() for form in forms]

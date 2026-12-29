@@ -68,7 +68,7 @@ async function checkoutsOf(context) {
             timeout: 50_000,
           },
           (error, stdout, stderr) =>
-            resolve({ code: error?.code ?? 0, stdout, stderr }),
+            resolve({ code: error ? (error.code ?? 1) : 0, stdout, stderr }),
         )
       }),
   }

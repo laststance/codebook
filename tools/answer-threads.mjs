@@ -34,7 +34,8 @@ const askGitHub = (query, variables) =>
           `${name}=${value}`,
         ]),
       ],
-      { encoding: 'utf8' },
+      // A hundred threads with long findings are more than the 1 MiB that Node takes by itself.
+      { encoding: 'utf8', maxBuffer: 64 * 1024 ** 2 },
     ),
   ).data
 

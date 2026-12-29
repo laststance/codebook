@@ -19,7 +19,7 @@ const search = (...args) =>
       ['-I', SEARCH, ...args],
       { timeout: 50_000 },
       (error, stdout, stderr) =>
-        resolve({ code: error?.code ?? 0, stdout, stderr }),
+        resolve({ code: error ? (error.code ?? 1) : 0, stdout, stderr }),
     )
   })
 
@@ -45,7 +45,7 @@ test(
     const { repository, storage } = await trialOf(context)
     await writeFile(
       join(storage, 'request.gz'),
-      gzipSync('name=Aiko&word=tea%20%26%20milk'),
+      gzipSync('name=Aiko&word=tea+%26+milk'),
     )
 
     // Act
@@ -94,5 +94,30 @@ test(
     // Assert
     assert.equal(found.code, 1)
     assert.match(found.stdout, /HELD \.env\.local:WORD/)
+  },
+)
+
+// Value: protects=a PHP project's test secrets, in whichever order its file writes them; fails_when=an entry with the value first is not looked for; no_claim=a file that is no XML
+test(
+  'a secret of phpunit.xml is found when its value stands before its name',
+  onlyWithPython,
+  async (context) => {
+    // Arrange
+    const { repository, storage } = await trialOf(context)
+    await writeFile(
+      join(repository, 'phpunit.xml'),
+      '<phpunit><php><env value="お茶とミルク &amp; 砂糖" name="WORD"/></php></phpunit>',
+    )
+    await writeFile(
+      join(storage, 'chat.json'),
+      JSON.stringify({ text: 'お茶とミルク & 砂糖' }),
+    )
+
+    // Act
+    const found = await search(repository, storage)
+
+    // Assert
+    assert.equal(found.code, 1)
+    assert.match(found.stdout, /HELD phpunit\.xml:WORD/)
   },
 )

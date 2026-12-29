@@ -43,7 +43,8 @@ settings() {
   merge "$support/Devin/User/settings.json" "{$common}"
   # VS Code makes a profile and its folder when a window opens with it.
   local folder; folder=$(profile_folder "$profile")
-  [ -n "$folder" ] || { "$code" --profile "$profile" ~/trials; sleep 12; folder=$(profile_folder "$profile"); }
+  [ -n "$folder" ] || { "$code" --profile "$profile" ~/trials
+    for _ in $(seq 30); do sleep 2; folder=$(profile_folder "$profile"); [ -n "$folder" ] && break; done; }
   [ -n "$folder" ] || { echo "VS Code made no profile $profile"; return 1; }
   merge "$support/Code/User/profiles/$folder/settings.json" '{"chat.permissions.default":"autoApprove","chat.defaultToCopilotHarness":false,"chat.editor.preferCopilotHarness":false,"update.mode":"default","workbench.startupEditor":"none","extensions.ignoreRecommendations":true,"telemetry.telemetryLevel":"off","window.autoDetectColorScheme":false,"window.autoDetectHighContrast":false,"workbench.colorTheme":"Dark Modern"}'
 }

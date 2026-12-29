@@ -6,7 +6,7 @@
 Runs in the QA machine, for the notes after a trial: the question as it was asked, each tool call, each failure, each text.
 The word picks the newest session whose record holds it. --last keeps the last <n> entries (60), --chars cuts each one (600).
 """
-import argparse, glob, json, os, shutil, sqlite3, tempfile
+import argparse, glob, json, os, sqlite3
 
 HOME = os.path.expanduser('~')
 
@@ -67,25 +67,18 @@ def cursor(word):
 
 
 def devin(word):
-    folder = tempfile.mkdtemp()
-    try:
-        # A copy with its write-ahead log: the editor holds the database open, and the newest messages stand in the log.
-        for suffix in ('', '-wal', '-shm'):
-            source = HOME + '/.local/share/devin/cli/sessions.db' + suffix
-            if os.path.exists(source):
-                shutil.copy(source, folder + '/sessions.db' + suffix)
-        database = sqlite3.connect(folder + '/sessions.db')
-        session = next((row[0] for row in database.execute('select session_id, chat_message from message_nodes order by rowid desc') if not word or word in row[1]), None)
-        if not session:
-            raise SystemExit('no such session')
-        for (saved,) in database.execute('select chat_message from message_nodes where session_id = ? order by rowid', (session,)):
-            message = json.loads(saved)
-            if text_of(message.get('content')).strip() and message.get('role') != 'tool':
-                yield '', (message.get('role') or '').upper(), text_of(message['content'])
-            for call in message.get('tool_calls') or []:
-                yield '', 'CALL', json.dumps(call, ensure_ascii=False)
-    finally:
-        shutil.rmtree(folder)
+    # Read where it stands, in one transaction: a copy taken while the editor writes can lack the newest messages.
+    database = sqlite3.connect(f'file:{HOME}/.local/share/devin/cli/sessions.db?mode=ro', uri=True)
+    database.execute('begin')
+    session = next((row[0] for row in database.execute('select session_id, chat_message from message_nodes order by rowid desc') if not word or word in row[1]), None)
+    if not session:
+        raise SystemExit('no such session')
+    for (saved,) in database.execute('select chat_message from message_nodes where session_id = ? order by rowid', (session,)):
+        message = json.loads(saved)
+        if text_of(message.get('content')).strip() and message.get('role') != 'tool':
+            yield '', (message.get('role') or '').upper(), text_of(message['content'])
+        for call in message.get('tool_calls') or []:
+            yield '', 'CALL', json.dumps(call, ensure_ascii=False)
 
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

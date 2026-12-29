@@ -41,6 +41,8 @@ Read [AGENTS.md](AGENTS.md) when starting or resuming work. Its text lives in [C
 
 ## Set up a clone
 
+You need Git, Node 22 or later to start the setup, and bash or zsh for the commands after it. On Windows, work in WSL2.
+
 ```sh
 git clone https://github.com/laststance/codebook.git && cd codebook
 node tools/setup.mjs

@@ -46,8 +46,6 @@ if (command === 'setup') {
   if (!scenes.includes('QA')) await call('CreateScene', { sceneName: 'QA' })
   await call('SetCurrentProgramScene', { sceneName: 'QA' })
   const inputs = (await call('GetInputList')).inputs
-  for (const i of inputs.filter((i) => /audio/i.test(i.inputKind)))
-    await call('SetInputMute', { inputName: i.inputName, inputMuted: true })
   if (!inputs.some((i) => i.inputName === 'window'))
     await call('CreateInput', {
       sceneName: 'QA',
@@ -70,6 +68,9 @@ if (command === 'setup') {
     console.log(`${found.length} windows hold this title part; name more of it`)
     process.exit(1)
   }
+  // The devices of the whole program go into every recording, whichever scene it shows.
+  for (const i of inputs.filter((i) => /audio/i.test(i.inputKind)))
+    await call('SetInputMute', { inputName: i.inputName, inputMuted: true })
   await call('SetInputSettings', {
     inputName: 'window',
     inputSettings: {
