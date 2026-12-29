@@ -116,7 +116,7 @@ test('the bundled skill gates route-handler stops by API 1.28 and afterOperation
   assert.ok(skill.includes('`afterOperation` of 1 or more'))
   assert.ok(
     skill.includes(
-      '`_document`, other routes, and middleware or proxy are not supported',
+      "`_document`, middleware or proxy, and before API 1.76 another page's server code are not supported",
     ),
   )
 })
