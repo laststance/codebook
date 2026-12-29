@@ -225,6 +225,84 @@ test(
   },
 )
 
+// Value: protects=an extension that shows one popup on some pages and another on the rest can be followed on both: the popup that its worker sets for the page in front opens, and stays set for that tab alone; fails_when=the manifest's popup opens there, or the start refuses the extension; seam=none; no_claim=by what an extension tells its pages apart
+test(
+  'real Chrome: the popup that the extension sets for the page in front opens',
+  { timeout: TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const folder = await writeExtension(context, {
+      'worker.js': `chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (change.title === 'Recipe') chrome.action.setPopup({ tabId, popup: 'recipe.html' })
+})
+`,
+      'recipe.html': '<h1>Recipe</h1><script src="popup.js"></script>\n',
+      'bread.html': '<title>Recipe</title><p>Bread</p>\n',
+    })
+    // Act
+    const browser = await openPopup(context, chrome, folder, {
+      surface: { kind: 'popup', path: 'recipe.html' },
+      tab: { pagePath: 'bread.html' },
+    })
+    const popups = await askPopup(
+      browser,
+      `chrome.tabs.query({}).then((tabs) => Promise.all(
+        [{}, ...tabs.map(({ id }) => ({ tabId: id }))].map((details) =>
+          chrome.action.getPopup(details)))).then((all) =>
+            all.map((address) => address.split('/').at(-1)))`,
+    )
+    // Assert
+    assert.equal(browser.surfaceAddress.split('/').at(-1), 'recipe.html')
+    assert.deepEqual(popups, ['popup.html', 'popup.html', 'recipe.html'])
+  },
+)
+
+// Value: protects=an extension whose script in the page keeps a line to its service worker can be followed: many connect again as soon as the line breaks, and each time wake the worker that Codebook has just ended; fails_when=the start waits in vain for the worker to stay ended, or the page's script stays held once the opening begins; seam=none; no_claim=the debugger's own attachment (tools/drive)
+test(
+  'real Chrome: a popup opens over a page whose script connects to the worker again and again',
+  { timeout: TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const folder = await writeExtension(context, {
+      'manifest.json': JSON.stringify({
+        manifest_version: 3,
+        name: 'Keeps a line',
+        version: '1.0',
+        permissions: ['tabs'],
+        host_permissions: ['http://127.0.0.1/*'],
+        background: { service_worker: 'worker.js' },
+        action: { default_popup: 'popup.html' },
+        content_scripts: [
+          { matches: ['http://127.0.0.1/*'], js: ['content.js'] },
+        ],
+      }),
+      'worker.js': 'chrome.runtime.onConnect.addListener(() => {})\n',
+      'content.js': `const connect = () => {
+  document.title = 'Connected ' + (Number(document.title.split(' ')[1] ?? 0) + 1)
+  chrome.runtime.connect().onDisconnect.addListener(connect)
+}
+connect()
+`,
+      'article.html': '<title>Article</title><p>Bread</p>\n',
+    })
+    // Act
+    const browser = await openPopup(context, chrome, folder, {
+      tab: { pagePath: 'article.html' },
+    })
+    await browser.releasePages?.()
+    const titleAfterwards = await askPopup(
+      browser,
+      `new Promise((resolve) => setTimeout(resolve, 500)).then(() => chrome.tabs.query({ active: true, currentWindow: true })).then(([tab]) => tab.title)`,
+    )
+    // Assert
+    assert.equal(titleAfterwards, 'Connected 2')
+  },
+)
+
 // Value: protects=what an extension keeps of the learner's tabs holds none of Codebook's: a list of closed tabs is empty when nobody closed one; fails_when=a page of Codebook's own opens and closes while the extension's worker runs; seam=none; no_claim=a run with a seed, whose calls need such a page before the opening
 test(
   'real Chrome: an extension that keeps closed tabs finds none when its popup opens',

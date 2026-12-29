@@ -77,6 +77,7 @@ function assertManifestDeclaresSurfaces(
 ): void {
   if (
     configuration.surface.kind === 'popup' &&
+    configuration.surface.path === undefined &&
     manifest.popupPath === undefined
   )
     throw new StudyError(
@@ -120,7 +121,7 @@ function assertPermissionsAcknowledged(
   )
 }
 
-/** Resolves the surface page's real path from the configuration or the manifest's popup; `suffix` is the query and fragment the page is opened with. */
+/** Resolves the surface page's real path from the configuration, or from the manifest for a popup without one; `suffix` is the query and fragment the page is opened with. */
 async function resolveSurfacePage(
   configuration: ChromeExtensionConfiguration,
   manifest: ExtensionManifest,
@@ -133,16 +134,17 @@ async function resolveSurfacePage(
 }> {
   const { surface } = configuration
   const isPage = surface.kind === 'page'
+  const declared = surface.kind === 'content-script' ? undefined : surface.path
   const { path, suffix } = splitExtensionPageAddress(
-    isPage ? surface.path : (manifest.popupPath ?? ''),
+    declared ?? manifest.popupPath ?? '',
   )
   const absolutePath = await resolveExtensionFile({
     extensionRoot,
     relativePath: path,
-    field: isPage
+    field: declared
       ? 'configuration.surface.path'
       : "The manifest's action.default_popup",
-    code: isPage ? 'INVALID_CONFIGURATION' : 'MANIFEST_SURFACE_MISSING',
+    code: declared ? 'INVALID_CONFIGURATION' : 'MANIFEST_SURFACE_MISSING',
   })
   return {
     kind: isPage ? 'page' : 'popup',

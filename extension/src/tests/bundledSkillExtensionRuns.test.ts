@@ -58,7 +58,7 @@ test('the bundled skill checks the question against the supported subset before 
   // Assert
   for (const rule of [
     '`codebook://help/chrome-extension`',
-    'the toolbar popup, one extension page',
+    'the toolbar popup (from API 1.79 on with `path` also one that the extension sets itself), one extension page',
     '`surface: { kind: "content-script", pagePath? }`',
     'up to eight actions',
     'none when the question is only about what happens on opening',

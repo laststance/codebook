@@ -706,11 +706,17 @@ test('launch asks a page of the extension about its popup when the extension has
   await browser.close()
 })
 
-for (const { popupAddress, label } of [
-  { popupAddress: '', label: 'no popup' },
+for (const { popupAddress, label, message } of [
+  {
+    popupAddress: '',
+    label: 'no popup',
+    message: 'The extension has set no popup for its action here.',
+  },
   {
     popupAddress: `chrome-extension://${EXTENSION_ID}/other.html`,
     label: 'another page than the declared one',
+    message:
+      'The extension opens other.html here, and this run is about popup.html.',
   },
 ]) {
   // Value: protects=a run never shows another popup than the one it was declared for; fails_when=the declared page is opened although the extension set its action otherwise, which no press of a learner would show; seam=the stand-in Chrome's action; no_claim=when an extension sets its popup
@@ -722,6 +728,7 @@ for (const { popupAddress, label } of [
     const error = await failureOf(launchOptions(root), chrome)
     // Assert
     assert.equal(error.code, 'POPUP_NOT_OPENED')
+    assert.equal(error.message, message)
     assert.equal(
       chrome.commands.some(
         ({ method }) => method === 'Extensions.triggerAction',

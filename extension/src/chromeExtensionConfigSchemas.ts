@@ -155,15 +155,19 @@ const servedPagePathSchema = extensionPathSchema.refine(
   'expected an .html file inside the repository',
 )
 
+/** A page of the extension, with its query and fragment. */
+const extensionPageSchema = extensionPathSchema.refine(
+  (address) => splitExtensionPageAddress(address).path.endsWith('.html'),
+  'expected an .html file under the extension root',
+)
+
 const surfaceSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('popup') }),
   z.strictObject({
-    kind: z.literal('page'),
-    path: extensionPathSchema.refine(
-      (address) => splitExtensionPageAddress(address).path.endsWith('.html'),
-      'expected an .html file under the extension root',
-    ),
+    kind: z.literal('popup'),
+    /** The popup that the extension sets itself, by the page in front for example; the manifest's when left out. */
+    path: extensionPageSchema.optional(),
   }),
+  z.strictObject({ kind: z.literal('page'), path: extensionPageSchema }),
   z.strictObject({
     kind: z.literal('content-script'),
     pagePath: servedPagePathSchema.optional(),

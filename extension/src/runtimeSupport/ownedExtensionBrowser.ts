@@ -1222,6 +1222,9 @@ async function withTargetSession<Result>(
 /** A surface that waits for the debugger: its page target, and the address it goes to once the stops are set. */
 type WaitingSurface = { targetId: string; address: string }
 
+/** A {@link WaitingSurface} beside pages that are held until the opening begins. */
+type HeldSurface = WaitingSurface & { releasePages: () => Promise<void> }
+
 /**
  * Opens the extension's popup through its action, on a page that runs none of its code.
  *
@@ -1236,7 +1239,7 @@ async function openWaitingPopup(
   session: Session,
   surfaceUrl: string,
   tabUrl: string | undefined,
-): Promise<WaitingSurface> {
+): Promise<HeldSurface> {
   // The learner is on a page first: the extension hears of its tab, and may set the popup by it.
   const tabTargetId = tabUrl && (await openTab(session, tabUrl))
   // The worker applies the extension's own state first: the popup may read it, or be set by it. A popup-only extension has none to wait for.
@@ -1250,7 +1253,7 @@ async function openWaitingPopup(
   const popups = await replaceActionPopups(session)
   const addresses = [popups.common, ...popups.tabs.map((tab) => tab.address)]
   if (!addresses.some((address) => isSamePage(address, surfaceUrl)))
-    throw new StudyError('POPUP_NOT_OPENED', popupNotOpenedSentence())
+    throw anotherPopup(session, popups.common, surfaceUrl)
   return pressUntilOpen(session, { surfaceUrl, tabTargetId, popups })
 }
 
@@ -1271,7 +1274,7 @@ async function pressUntilOpen(
     tabTargetId: string | undefined
     popups: z.infer<typeof actionPopupsSchema>
   },
-): Promise<WaitingSurface> {
+): Promise<HeldSurface> {
   // Press until the popup stays, the last time at the limit.
   for (let press = 1; press <= EXTENSION_POPUP_PRESS_LIMIT; press += 1) {
     // A popup that closed may have set its own page back already.
@@ -1279,17 +1282,88 @@ async function pressUntilOpen(
     await triggerAction(session, tabTargetId)
     const popup = await takeOpenedPopup(session, popups)
     if (popup === undefined) continue
-    if (!isSamePage(popup.address, surfaceUrl)) break
+    if (!isSamePage(popup.address, surfaceUrl))
+      throw anotherPopup(session, popup.address, surfaceUrl)
+    const releasePages = await holdOtherPages(session, popup.targetId)
     await stopWokenWorkers(session)
     // It can still close while the workers end; nobody would tell the run.
-    if (await isOpenPage(session, popup.targetId)) return popup
+    if (await isOpenPage(session, popup.targetId))
+      return { ...popup, releasePages }
+    await releasePages()
   }
   throw new StudyError('POPUP_NOT_OPENED', popupNotOpenedSentence())
+}
+
+/** Words the refusal when the action opens another popup than the run is about, as an extension sets one by the page in front. @example anotherPopup(session, 'chrome-extension://…/on.html', 'chrome-extension://…/off.html').message // => 'The extension opens on.html here, and this run is about off.html.' */
+function anotherPopup(
+  { extensionId }: Session,
+  opened: string,
+  declared: string,
+): StudyError {
+  const nameOf = (address: string): string =>
+    address.replace(`chrome-extension://${extensionId}/`, '')
+  return new StudyError(
+    'POPUP_NOT_OPENED',
+    opened === ''
+      ? 'The extension has set no popup for its action here.'
+      : `The extension opens ${nameOf(opened)} here, and this run is about ${nameOf(declared)}.`,
+  )
 }
 
 /** Ends the workers that the opening of a tab or a popup woke: the debugger stops only in one that starts after it attached. The waiting page wakes none. */
 async function stopWokenWorkers(session: Session): Promise<void> {
   await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)
+}
+
+/**
+ * Holds the scripts of every open page but the surface and Codebook's own, until they are let go.
+ *
+ * Why it exists: a script that an extension put into a page often keeps a line to the service worker and connects again as soon as it breaks. It would wake the worker each time Codebook ends it, and the debugger stops only in a worker that starts after it attached.
+ * Called by {@link pressUntilOpen} and {@link openWaitingPage} right before the workers end; the run lets the pages go as the opening begins.
+ * @returns What lets the pages go; a page that has closed meanwhile is passed over.
+ * @example const releasePages = await holdOtherPages(session, popup.targetId)
+ */
+async function holdOtherPages(
+  { cdp, controlTargetId }: Session,
+  surfaceTargetId: string,
+): Promise<() => Promise<void>> {
+  const pages = readCdpTargets(
+    await cdp.request('Target.getTargets', {}),
+  ).filter(
+    ({ targetId, type, url }) =>
+      (type === 'page' || type === 'iframe') &&
+      ![surfaceTargetId, controlTargetId, '', 'about:blank'].some(
+        (own) => own === targetId || own === url,
+      ),
+  )
+  const held = await Promise.all(
+    pages.map(({ targetId }) => holdPage(cdp, targetId).catch(() => undefined)),
+  )
+  return async (): Promise<void> => {
+    // The end of the last session that debugs a page lets it run on.
+    await Promise.all(
+      held.map(async (sessionId) => {
+        if (sessionId === undefined) return
+        await cdp
+          .request('Target.detachFromTarget', { sessionId })
+          .catch(() => undefined)
+      }),
+    )
+  }
+}
+
+/** Has a page stop before its next statement. @returns The session that holds it. */
+async function holdPage(
+  cdp: FlatCdpConnection,
+  targetId: string,
+): Promise<CdpSessionId> {
+  const sessionId = readCdpString(
+    await cdp.request('Target.attachToTarget', { targetId, flatten: true }),
+    'sessionId',
+  )
+  await cdp.request('Debugger.enable', {}, sessionId)
+  await cdp.request('Debugger.pause', {}, sessionId)
+  return sessionId
 }
 
 /** Whether Chrome still lists a page. */
@@ -1346,7 +1420,7 @@ async function takeOpenedPopup(
 async function openWaitingPage(
   session: Session,
   surfaceUrl: string,
-): Promise<WaitingSurface> {
+): Promise<HeldSurface> {
   const targetId = readCdpString(
     await session.cdp.request('Target.createTarget', {
       url: waitingUrlOf(session),
@@ -1360,8 +1434,9 @@ async function openWaitingPage(
     })
     await emptyWaitingPage(session, pageSessionId)
   })
+  const releasePages = await holdOtherPages(session, targetId)
   await stopWokenWorkers(session)
-  return { targetId, address: surfaceUrl }
+  return { targetId, address: surfaceUrl, releasePages }
 }
 
 /**
@@ -1921,6 +1996,7 @@ async function openRunSurfaceTargets(
   closedDuplicateSurfacePages: number
   waitingSurfaceUrl?: string
   surfaceAddress?: string
+  releasePages?: () => Promise<void>
 }> {
   const { cdp, extensionId } = session
   if (run.surface.kind === 'content-script') {
@@ -1973,6 +2049,7 @@ async function openRunSurfaceTargets(
     closedDuplicateSurfacePages,
     waitingSurfaceUrl: waitingUrlOf(session),
     surfaceAddress: surface.address,
+    releasePages: surface.releasePages,
   }
 }
 
@@ -2096,6 +2173,9 @@ export async function launchOwnedExtensionBrowser(
         ? {}
         : { waitingSurfaceUrl: opened.waitingSurfaceUrl }),
       surfaceAddress: opened.surfaceAddress ?? options.run.surfaceUrl,
+      ...(opened.releasePages === undefined
+        ? {}
+        : { releasePages: opened.releasePages }),
       closedDuplicateSurfacePages,
       stoppedWorkersCount: session.stoppedWorkersCount,
       controlSessionId: control.sessionId,

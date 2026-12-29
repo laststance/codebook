@@ -302,6 +302,27 @@ test('a stop line past the end of its file is refused naming the field', async (
   )
 })
 
+test('a popup that the extension sets itself resolves by its declared path, also when the manifest names none', async (context) => {
+  // protects=an extension that sets its popup in code can be run; fails_when=the manifest's popup is taken in its place, or its absence refuses the run; no_claim=that the extension sets it (chromeExtensionOpeningRealChrome.test.ts)
+  // Arrange
+  const repositoryRoot = await repositoryWith(context, {
+    'ext/manifest.json': manifestWith({ action: {} }),
+  })
+  // Act
+  const run = await resolveChromeExtensionRun({
+    repositoryRoot,
+    configuration: parsedBaseline({
+      surface: { kind: 'popup', path: 'popup/popup.html?on=1' },
+    }),
+  })
+  // Assert
+  assert.deepEqual(run.surface, { kind: 'popup', path: 'popup/popup.html' })
+  assert.equal(
+    run.surfaceUrl,
+    `chrome-extension://${chromeExtensionIdFromPath(join(repositoryRoot, 'ext'))}/popup/popup.html?on=1`,
+  )
+})
+
 test('a popup surface without action.default_popup is refused as MANIFEST_SURFACE_MISSING', async (context) => {
   // protects=MANIFEST_SURFACE_MISSING popup; fails_when=the run resolves without a popup; no_claim=nothing
   // Arrange

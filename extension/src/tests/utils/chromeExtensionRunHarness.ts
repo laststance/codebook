@@ -265,7 +265,12 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     // A content script's host page is open already; a popup and an extension page wait for the debugger.
     ...(resolved.surface.kind === 'content-script'
       ? {}
-      : { waitingSurfaceUrl: WAITING_URL }),
+      : {
+          waitingSurfaceUrl: WAITING_URL,
+          releasePages: async (): Promise<void> => {
+            log.push('browser.releasePages')
+          },
+        }),
     ...(behaviour.stoppedWorkersCount === undefined
       ? {}
       : { stoppedWorkersCount: behaviour.stoppedWorkersCount }),

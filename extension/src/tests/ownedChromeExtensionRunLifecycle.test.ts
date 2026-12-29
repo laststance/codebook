@@ -499,7 +499,7 @@ test("lists the close of the extension's own copy of the surface page as an inte
   await harness.run.stop()
 })
 
-// Value: protects=the extension's own code runs once, after the debugger knows the stops, and its worker starts before the surface asks it anything; fails_when=the popup goes to its own page before the stops are registered, or while the worker still starts, or the other stops are awaited before the page is there; seam=the harness's debugger and connection; no_claim=that a real debugger pauses at a first statement (tools/drive, extension-opening)
+// Value: protects=the extension's own code runs once, after the debugger knows the stops, its worker starts before the surface asks it anything, and the scripts of the pages behind the popup run on only once the worker they wake can be paused; fails_when=the popup goes to its own page, or those pages run on, before the stops are registered, or while the worker still starts, or the other stops are awaited before the page is there; seam=the harness's debugger and connection; no_claim=that a real debugger pauses at a first statement (tools/drive, extension-opening)
 test('opens the popup after the debugger knows the stops and the worker runs', async () => {
   // Arrange
   const harness = createRunHarness({
@@ -518,10 +518,13 @@ test('opens the popup after the debugger knows the stops and the worker runs', a
     'chrome-extension://abcdefghijklmnopabcdefghijklmnop/manifest.json',
   )
   assert.deepEqual(
-    harness.log.filter((entry) => /^(?:debugger|surface)\./.test(entry)),
+    harness.log.filter((entry) =>
+      /^(?:debugger|surface|browser\.release)/.test(entry),
+    ),
     [
       'debugger.attach',
       'debugger.registerStops',
+      'browser.releasePages',
       'debugger.waitForWorker',
       'surface.open chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html',
       'debugger.armStops',

@@ -1071,6 +1071,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.executor = this.createExecutor(resolved, browser, debug, sessionId)
     this.operationBegun = 0
     this.enterPhase('opened')
+    await browser.releasePages?.()
     const { pauseState } = debug
     const { signal } = this.abort
     const openingStops = resolved.stops.filter(isOpeningStop)

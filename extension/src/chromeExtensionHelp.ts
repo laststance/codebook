@@ -243,8 +243,9 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
       'The extension surface closed or left the extension. / The content script host page closed or navigated away.',
   },
   POPUP_NOT_OPENED: {
-    when: 'start: the extension action opened no popup within five seconds',
-    sentence: "The extension's action opened no popup with the seeded state.",
+    when: 'start: the extension action opened no popup within five seconds, or another one than the declared, as an extension that sets its popup by the page in front does',
+    sentence:
+      "The extension's action opened no popup with the seeded state. / The extension opens <popup> here, and this run is about <popup>. / The extension has set no popup for its action here.",
   },
   SURFACE_NOT_ATTACHED: {
     when: 'start: the debugger found no surface to attach to within five seconds, or the surface closed before attachment completed',
@@ -708,8 +709,7 @@ export function chromeExtensionHelp() {
       },
       {
         term: 'surface',
-        meaning:
-          "popup (the manifest's action.default_popup), page (an .html file of the extension), or content-script (a local loopback host page, built-in or optional repository-relative pagePath, API 1.57)",
+        meaning: `popup (the manifest's action.default_popup, or with path the one the extension sets itself, API ${EXTENSION_OPENING_API}), page (an .html file of the extension), or content-script (a local loopback host page, built-in or optional repository-relative pagePath, API 1.57)`,
       },
       {
         term: 'index base',

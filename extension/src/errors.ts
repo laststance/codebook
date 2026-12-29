@@ -385,7 +385,7 @@ export const ERROR_RECOVERY = {
   SURFACE_LOST:
     "Stop this run: the extension surface or content-script host page closed or navigated away before the result; start one new run only if the learner asks. Recovery: new run, at most one. The run's browser was closed. See codebook://help/chrome-extension#SURFACE_LOST.",
   POPUP_NOT_OPENED:
-    "Seed the storage the extension reads to enable its popup, or choose the popup as a page surface, then start again. Recovery: fix, then one new start. The run's browser was closed and its profile removed. See codebook://help/chrome-extension#POPUP_NOT_OPENED.",
+    "Name the popup that the extension sets itself in surface.path, seed the state in which it opens the declared one, or choose the popup as a page surface, then start again. Recovery: fix, then one new start. The run's browser was closed and its profile removed. See codebook://help/chrome-extension#POPUP_NOT_OPENED.",
   SURFACE_NOT_ATTACHED:
     "Start one new run: the debugger could not attach to the extension surface. Recovery: new run, at most one. The run's browser was closed and its profile removed. See codebook://help/chrome-extension#SURFACE_NOT_ATTACHED.",
   DIALOG_UNDECLARED:
