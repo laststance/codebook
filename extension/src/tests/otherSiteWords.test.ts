@@ -38,6 +38,12 @@ for (const { says, isUnreachable, startedWith, words } of [
     words: `${WAITS}this run cannot pass it: Codebook keeps no saved session for an application of this kind. Explain that part from the source, and say so.`,
   },
   {
+    says: 'leads behind a proxy to the setup at its address, which the command does not open',
+    isUnreachable: false,
+    startedWith: 'behind-proxy',
+    words: `${WAITS}sign in there once at the address of your proxy: start a run without session: "fresh" that opens a page behind the sign-in and names the sign-in page in signInPaths, and press Set Up Saved Session… in its notice. Then start this run again.`,
+  },
+  {
     says: 'asks for no sign-in where the site could not be reached',
     isUnreachable: true,
     startedWith: 'saved',

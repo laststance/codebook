@@ -2138,7 +2138,7 @@ export async function configuredRuntimeHarness(
           ? String(parameters?.functionDeclaration)
           : undefined
       if (askedInDocument?.includes('location.href'))
-        return { result: { value: `${pageOrigin}/` } }
+        return { result: { value: [`${pageOrigin}/`, pageOrigin] } }
       const gateExpression =
         askedInDocument ??
         (method === 'Runtime.evaluate' ? parameters?.expression : undefined)

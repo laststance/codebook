@@ -85,15 +85,19 @@ async function typedPassword(
   const failures: SecretFrameFailureReason[] = []
   const isOwned = (origin: string): boolean =>
     [app, ...alsoOwned].includes(origin)
+  const inOwnDocument = (
+    expression: string,
+    timeoutMs = 2_000,
+  ): Promise<unknown> =>
+    evaluateInOwnDocument(watched, {
+      expression,
+      timeoutMs,
+      sourceUrl: 'codebook-test.js',
+      isOwned,
+    })
   const gate = new SecretFrameGate({
     evaluate,
-    evaluateInOwnDocument: (expression, timeoutMs) =>
-      evaluateInOwnDocument(watched, {
-        expression,
-        timeoutMs,
-        sourceUrl: 'codebook-test.js',
-        isOwned,
-      }),
+    evaluateInOwnDocument: inOwnDocument,
     onFailure: (reason) => failures.push(reason),
   })
   const awaited = new AwaitedDocument({
@@ -131,6 +135,7 @@ async function typedPassword(
     app,
     other,
     evaluate,
+    evaluateInOwnDocument: inOwnDocument,
     failures,
     goTo,
     picture,
@@ -189,6 +194,27 @@ test('in Chrome a page that leaves while the password is about to be watched get
   assert.equal(await page.evaluate('location.origin'), page.other)
   assert.equal(left, 0)
   assert.deepEqual(page.failures, [])
+})
+
+// Value: protects=the password from an empty page that a sign-in service opened, which acts with that service's origin; fails_when=every empty page counts as nobody's
+test('in Chrome an empty page that another site opened is given no expression', async (context) => {
+  // Arrange
+  const page = await typedPassword(context)
+  if (!page) return
+  await page.goTo(`${page.other}/sign-in`)
+
+  // Act
+  await page.evaluate("void (location.href = 'about:blank')")
+  await waitUntil(
+    async () => (await page.evaluate('location.href')) === 'about:blank',
+    'the empty page',
+  )
+  const answer = await page.evaluateInOwnDocument('1 + 1')
+
+  // Assert
+  assert.equal(await page.evaluate('self.origin'), page.other)
+  assert.equal(answer, undefined)
+  assert.equal(await page.picture(), 'drop-another-site')
 })
 
 for (const { says, address } of [

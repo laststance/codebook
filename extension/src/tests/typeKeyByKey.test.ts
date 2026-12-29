@@ -230,17 +230,19 @@ test('typing ends once the page asks for another site, though its field still an
   // Arrange
   const field = await openField(context, LOGGING_PAGE)
   if (!field) return
+  // The page stands still at the release of the second key until the way out is told.
+  await field.read(
+    `q.addEventListener('keyup', (event) => { if (event.key === 'b') debugger }); 0`,
+  )
 
   // Act
-  const typed = field.type('abcd', 400).then(
+  const typed = field.type('abcd', 30).then(
     () => undefined,
     (error: unknown) => (error instanceof Error ? error.message : error),
   )
-  await waitUntil(
-    async () => (await field.read('window.seen.at(-1)')) === 'keyup:b:ab',
-    'the second key was up',
-  )
+  await waitUntil(() => field.pauses.isPaused, 'the second key was up')
   field.way.isToOtherSite = true
+  await resume(field.cdp)
   const outcome = await typed
 
   // Assert

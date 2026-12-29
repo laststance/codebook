@@ -122,11 +122,20 @@ export class AwaitedDocument {
   }: Pick<Protocol.Page.Frame, 'url' | 'unreachableUrl'> & {
     loaderId?: string
   }): void {
-    const foreign =
-      unreachableUrl === undefined ? 'other-site' : 'unreachable-site'
-    this.standing = this.isOtherSite(unreachableUrl ?? url) ? foreign : 'home'
+    this.standing = this.standingAt(url, unreachableUrl)
     if (loaderId === undefined || this.isAwaited(loaderId)) this.end()
     else this.tellGate()
+  }
+
+  /** Whose page a committed document is; an empty one belongs to the site that opened it, which is the one that stood before. Called by {@link noteDocument}. */
+  private standingAt(
+    url: string,
+    unreachableUrl: string | undefined,
+  ): AwaitedDocument['standing'] {
+    const address = unreachableUrl ?? url
+    if (PAGE_OF_NO_SITE_PATTERN.test(address)) return this.standing
+    if (!this.isOtherSite(address)) return 'home'
+    return unreachableUrl === undefined ? 'other-site' : 'unreachable-site'
   }
 
   /** Whether a commit is that of the document which was asked for, or Chrome's own page after its request failed. Called by {@link noteDocument}. */
@@ -172,7 +181,7 @@ export class AwaitedDocument {
   }
 
   /**
-   * Whether an address is one of another site. An empty page and Chrome's own page about an error are of none; a `blob:` page is of the site that made it.
+   * Whether an address is one of another site. An empty page and Chrome's own page about an error name none; a `blob:` page is of the site that made it.
    * Asked for each document here, and by {@link ConfiguredBrowserRun} before it names where a page went.
    * @example awaitedDocument.isOtherSite('https://sign-in.example.test/authorize') // => true
    */

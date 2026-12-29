@@ -146,6 +146,7 @@ function expoWebApiServerHelp() {
       extraDerivation: {},
       extraAttribution: [],
       extraLimits: [],
+      withoutOwnForm: 'say so and explain from the source.',
     }),
     expoRefusals:
       "The Expo reasons that belong to apiServer: EXPO_WEB_UNSUPPORTED api-port-conflict (the API port equals the web script's port; nothing started), EXPO_WEB_SEAL_FAILED source-drift and source-unverifiable (the API ran source the stop does not match; the API and the app were stopped). Their anchors are in refusals.EXPO_WEB_UNSUPPORTED and refusals.EXPO_WEB_SEAL_FAILED.",

@@ -1675,6 +1675,11 @@ test('a non-terminal gap that does not fit the journal budget ends frame admissi
   // Assert
   assert.equal(accepted, false)
   assert.equal(seal.status, 'partial')
+  // Not 'withheld …': the replay tells such a reason as pictures left out on purpose, in a recording that is whole.
+  assert.equal(
+    seal.reason,
+    'Recording frame capacity reached; verified prefix retained.',
+  )
   assert.equal(recording.entries.at(-1)?.type, 'end')
   assert.ok((recording.seal?.journalBytes ?? Infinity) <= 16_634)
 })

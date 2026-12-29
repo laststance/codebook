@@ -12,7 +12,7 @@ apps="$(cd "$(dirname "$0")" && pwd)/apps"; ready=~/trials/drive/$name
 export PATH=~/tools/node/bin:$PATH NEXT_TELEMETRY_DISABLED=1
 if [ -d "$ready" ]; then
   if [ -d "$apps/$name" ]; then
-    cp -R "$apps/$name/" "$ready/"; git -C "$ready" add -A
+    cp -R "$apps/$name/." "$ready/"; git -C "$ready" add -A
     git -C "$ready" diff --cached --quiet || git -C "$ready" -c user.name=qa -c user.email=qa@example.invalid commit -qm "changed in tools/drive"
   fi
   exit 0

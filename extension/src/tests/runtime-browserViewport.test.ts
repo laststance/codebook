@@ -3092,6 +3092,34 @@ test('a stream frame withheld for a frame from another origin becomes a recordin
   ])
 })
 
+// Value: protects=the pictures of the application after a way over another site: a recorder that gets a picture older than what it has takes no further one; fails_when=the time without pictures is declared before the picture that still waits for its verdict
+test('a time without pictures is declared after the picture that arrived before it', async () => {
+  // Arrange
+  const told: [string, number][] = []
+  let clock = 0
+  const gate = gateOverPage(30, { value: false })
+  await gate.arm('#password', 'typed-secret')
+  const { harness, sendFrame } = await attachedStreamViewport({
+    elapsedMs: () => (clock += 10),
+    frame: (frame) => told.push(['picture', frame.elapsedMs]),
+    gap: (gap) => told.push(['gap', gap.elapsedMs]),
+    closed() {},
+  })
+  harness.viewport.setSecretFrameGate(gate)
+
+  // Act
+  sendFrame(Date.now() / 1000)
+  harness.viewport.declareGap('another-site')
+  await waitUntil(() => told.length === 2, 'both')
+
+  // Assert
+  const [picture, gap] = told
+  assert.deepEqual([picture?.[0], gap?.[0]], ['picture', 'gap'])
+  // The gap has the time at which it was declared, after the picture came.
+  assert.ok(picture![1] < gap![1])
+  harness.viewport.close()
+})
+
 // protects=a stop capture and the stream frames reach the recorder in the order they arrived, so the receipt clock never moves backwards; fails_when=a capture skips the frames waiting on the gate; no_claim=real screencast timing
 test('with a gate, a capture that arrives after a stream frame is recorded after it', async () => {
   // Arrange

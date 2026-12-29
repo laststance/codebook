@@ -1,5 +1,25 @@
+import { z } from 'zod'
+
 import { PAGE_OF_NO_SITE_PATTERN } from '../constants'
 import type { Cdp } from '../runtimeSupport/cdp'
+
+/** The address of a document, and the origin it acts with. */
+const placeSchema = z.tuple([z.string(), z.string()])
+
+/**
+ * Whether a document is the application's, or an empty page or Chrome's own page about an error that no other site opened: a page takes its origin over to an empty one.
+ * Called by {@link evaluateInOwnDocument}.
+ * @example isHome(['about:blank', 'https://sign-in.example.test'], isOwned) // => false
+ */
+function isHome(
+  [address, origin]: z.infer<typeof placeSchema>,
+  isOwned: (origin: string) => boolean,
+): boolean {
+  if (PAGE_OF_NO_SITE_PATTERN.test(address))
+    return origin === 'null' || isOwned(origin)
+  // The address decides, since a page can give itself another "origin".
+  return isOwned(URL.parse(address)?.origin ?? '')
+}
 
 /**
  * Evaluates an expression in the page's document that stands now, once it was seen to be the application's.
@@ -47,13 +67,10 @@ export async function evaluateInOwnDocument(
     return answer.result.value
   }
   try {
-    const address = await askDocument('location.href')
-    // An empty page and Chrome's own page about an error belong to no site.
-    const isHome =
-      typeof address === 'string' &&
-      (PAGE_OF_NO_SITE_PATTERN.test(address) ||
-        isOwned(URL.parse(address)?.origin ?? ''))
-    if (!isHome) return undefined
+    const place = placeSchema.parse(
+      await askDocument('[location.href, self.origin]'),
+    )
+    if (!isHome(place, isOwned)) return undefined
     return await askDocument(expression)
   } finally {
     // The handle keeps nothing of the page alive; one that died with its document needs no release.

@@ -520,7 +520,7 @@ import { OperationAfterTimeoutError } from './utils/operationAfterTimeoutError'
 import { operationRefusalText } from './utils/operationRefusalText'
 import { operationRefusedOf } from './utils/operationRefusedOf'
 import { otherPageCopyNote, otherServerCopyNote } from './utils/otherCopyNote'
-import { otherSiteWords } from './utils/otherSiteWords'
+import { otherSiteWords, type SessionOfRun } from './utils/otherSiteWords'
 import { OutstandingPageRequests } from './utils/outstandingPageRequests'
 import {
   browserOriginOf,
@@ -17676,14 +17676,17 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         return true
       }, this.conditionsWaitDescription('after'))
     } catch (error) {
-      if (!(error instanceof WaitTimeoutError) || !this.isPassingOtherSite)
-        throw error
+      if (!(error instanceof WaitTimeoutError)) throw error
+      // A page that comes back in the last moment was not read any more.
+      result = undefined
     }
-    if (!result || this.isPassingOtherSite)
-      throw new ResultNotSeenError(
-        `The result showed, and then the page left while its picture was taken: ${this.otherSiteWords()}`,
-      )
-    return result
+    if (result && !this.isPassingOtherSite) return result
+    const place = this.isPassingOtherSite
+      ? this.otherSiteWords()
+      : 'it came back too late to be read once more.'
+    throw new ResultNotSeenError(
+      `The result showed, and then the page left while its picture was taken: ${place}`,
+    )
   }
 
   /**
@@ -17879,21 +17882,24 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /** Says where the page stands and what can be done when it did not come back from another site. Called by each wait that ends there. */
   private otherSiteWords(): string {
-    const { isOtherSiteUnreachable } = this.awaitedDocument
-    if (this.session === 'saved')
-      return otherSiteWords(isOtherSiteUnreachable, 'saved')
-    const withoutSession =
-      this.operationsConfiguration?.session === 'fresh'
-        ? 'declared-fresh'
-        : SAVED_SESSION_ADAPTER_NAMES.some(
-              (name) => name === this.adapter?.name,
-            )
-          ? 'none-saved'
-          : 'none-kept'
     return otherSiteWords(
-      isOtherSiteUnreachable,
-      this.savedSessionSkipped ?? withoutSession,
+      this.awaitedDocument.isOtherSiteUnreachable,
+      this.savedSessionSkipped ?? this.startedWith(),
     )
+  }
+
+  /** Tells how the run came to its session, as far as it decides what the learner can do. Called by {@link otherSiteWords}. */
+  private startedWith(): SessionOfRun {
+    // The command sets a session up at localhost, which does not count at a declared address.
+    if (this.operationsConfiguration?.reverseProxy) return 'behind-proxy'
+    if (this.session === 'saved') return 'saved'
+    if (this.operationsConfiguration?.session === 'fresh')
+      return 'declared-fresh'
+    return SAVED_SESSION_ADAPTER_NAMES.some(
+      (name) => name === this.adapter?.name,
+    )
+      ? 'none-saved'
+      : 'none-kept'
   }
 
   /** Whether the page shows another site, or is on its way there, after an operation of the run. Before the first one it is the entry load's to judge. */

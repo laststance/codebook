@@ -1,5 +1,5 @@
 /** How a run came to its session, as far as it decides what the learner can do about another site. */
-type SessionOfRun =
+export type SessionOfRun =
   /** The learner's saved session. */
   | 'saved'
   /** A new profile, because none was saved. */
@@ -10,6 +10,8 @@ type SessionOfRun =
   | 'package-root'
   /** A new profile, because no session is saved for an application of this kind. */
   | 'none-kept'
+  /** The learner opens the application through a proxy of their own, whose session the command does not set up. */
+  | 'behind-proxy'
 
 /** What the learner can do when another site waits for somebody, by the session of the run. */
 const WAY_ON: Record<SessionOfRun, string> = {
@@ -23,6 +25,8 @@ const WAY_ON: Record<SessionOfRun, string> = {
     'this run cannot pass it: a run with a packageRoot uses no saved session. Explain that part from the source, and say so.',
   'none-kept':
     'this run cannot pass it: Codebook keeps no saved session for an application of this kind. Explain that part from the source, and say so.',
+  'behind-proxy':
+    'sign in there once at the address of your proxy: start a run without session: "fresh" that opens a page behind the sign-in and names the sign-in page in signInPaths, and press Set Up Saved Session… in its notice. Then start this run again.',
 }
 
 /**

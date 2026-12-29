@@ -251,6 +251,22 @@ for (const { says, url, unreachableUrl, state } of [
     assert.deepEqual(page.state(), state)
   })
 
+// Value: protects=no picture of a page that a sign-in service opened empty and wrote itself; fails_when=an empty address is taken for the application's
+test('an empty page that another site opened is still that site', () => {
+  // Arrange
+  const page = pageOf()
+  page.awaited.noteDocument({ url: `${OTHER}/sign-in`, loaderId: '1' })
+
+  // Act
+  page.awaited.noteDocument({ url: 'about:blank', loaderId: '2' })
+  const empty = page.state()
+  page.awaited.noteDocument({ url: `${APP}/`, loaderId: '3' })
+
+  // Assert
+  assert.deepEqual(empty, THERE)
+  assert.deepEqual(page.state(), HOME)
+})
+
 // Value: protects=the code in a form that Chrome leaves out of its news because it is long; fails_when=the run takes such a form for an empty one
 test('the run hears of a long form on the way back', () => {
   // Arrange

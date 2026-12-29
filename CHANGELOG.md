@@ -6,7 +6,7 @@ Cycle 0204 ([Issue #520](https://github.com/laststance/codebook/issues/520)), a 
 
 ### Added
 
-- **A path may lead over another site that leads back by itself,** such as a sign-in service that already knows you, in Next and Vite apps. Until now another site ended the run. The next operation names its page or opens an address; Codebook waits up to 10 s for your application (20 s for the result) and sends nothing meanwhile.
+- **A path may lead over another site that leads back by itself,** such as a sign-in service that already knows you, in Next and Vite apps. Until now another site ended the run. The next operation names its page or opens an address; Codebook waits up to 10 s for your application (20 s for the result) and meanwhile sends nothing but the release of a mouse button that it had pressed in your application.
 - **A stop in the code that the service leads back to** (a callback's route handler, a page's own code, the API server) can pause while the other site still stands. That pause has no picture, and the run then ends as partial.
 - When the page does not come back, the run says what you can do, by how it got its session: set up a saved session, sign in there once more, or leave out `session: "fresh"`. When Chrome cannot reach the service, it says that.
 
@@ -14,7 +14,6 @@ Cycle 0204 ([Issue #520](https://github.com/laststance/codebook/issues/520)), a 
 
 - A link whose text runs over several lines can be clicked. It was refused as covered, because the middle of its whole box lies beside the text.
 - A click on a page that still loads its scripts no longer lets the debugger step on through the bundle until the run ends: Codebook sets the breakpoints of the stops that follow an operation only once the page has finished loading and stands still.
-
 - A replay that lacks pictures on purpose, on another site or while a typed secret could show, says `Recording saved.` with the reason. It read `Recording incomplete` and offered **Retry storage / refresh**, which changed nothing.
 
 ### Security

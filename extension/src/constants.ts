@@ -5362,6 +5362,10 @@ export const PAGE_OF_NO_SITE_PATTERN = /^(?:about|chrome-error):/
 /** How much earlier than Codebook hears of an error answer the page may have drawn it: an image from that time that asks for its verdict only after the next document came is withheld too (ms). */
 export const ERROR_PAGE_NOTICE_MARGIN_MS = 1_000
 
+/** Why a recording ends before its run: what it may hold is used up. Read by {@link RecordingWriter}. */
+export const CAPACITY_REACHED_TEXT =
+  'Recording frame capacity reached; verified prefix retained.'
+
 /** How a run names a place on another site, whose address is kept nowhere. */
 export const ANOTHER_SITE_PLACE = 'another site'
 

@@ -597,17 +597,22 @@ export class BrowserViewport {
 
   /**
    * Declares a time without pictures in the recording, whether or not one was withheld: a page that is only passed can go without having been drawn.
+   * It stands behind the pictures that arrived before it and still wait for their verdict: the recorder takes nothing that is older than what it has, and would end there.
    * Called by {@link HostBrowser.declareGap} when the page comes to another site.
    * @param reason - Why none is kept; the replay shows its sentence there.
    * @example viewport.declareGap('another-site')
    */
   declareGap(reason: SecretFrameWithholdReason): void {
-    this.observe(() =>
-      this.observer!.gap?.({
-        elapsedMs: this.observer!.elapsedMs(),
-        reason: describeWithheldImage(reason),
-      }),
-    )
+    const elapsedMs = this.observer?.elapsedMs() ?? 0
+    const declare = (): void =>
+      this.observe(() =>
+        this.observer!.gap?.({
+          elapsedMs,
+          reason: describeWithheldImage(reason),
+        }),
+      )
+    if (this.imageQueue) this.imageQueue = this.imageQueue.then(declare)
+    else declare()
   }
 
   /**
