@@ -2,8 +2,6 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { createServer } from 'node:net'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -14,6 +12,7 @@ import { launchDevelopmentServer } from '../utils/launchDevelopmentServer'
 import type * as ServerModule from '../utils/launchDevelopmentServer'
 import { ownedDevelopmentPortState } from '../utils/ownedDevelopmentPorts'
 
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 /** A stand-in for the spawned server that runs until `exit` is called; the group's end is only looked for after its leader ended. */
@@ -773,15 +772,6 @@ test('an application whose root page fails is not ready when the root is its ent
 })
 
 // Value: protects=a second real development run after Stop; fails_when=Next's 100ms parent grace kills its still-cleaning worker and leaves .next/dev/lock, although Codebook reports resources released; why_new=Cycle0046 row376, native Cursor407/411; seam=real parent/worker processes and the product launch/close/prerequisite APIs.
-/** Asks the system for a free loopback port and releases it, for a launcher whose readiness must match the port it was given. */
-async function freePort(): Promise<number> {
-  const probe = createServer()
-  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
-  const { port } = probe.address() as AddressInfo
-  await new Promise((resolve) => probe.close(resolve))
-  return port
-}
-
 test('a stopped development server lets its worker release the build lock before another run checks the workspace', async (context) => {
   // Arrange: the Next-shaped parent has its actual default100ms child cutoff; the worker needs250ms to release its native lock after TERM.
   const directory = await mkdtemp(join(tmpdir(), 'codebook-next-shutdown-'))
@@ -832,7 +822,7 @@ process.on('SIGTERM', () => {
     process.execPath,
     () => {},
     false,
-    await freePort(),
+    await freeLoopbackPort(),
   )
   context.after(() => server.close())
   await server.ready(new AbortController().signal, '/login')

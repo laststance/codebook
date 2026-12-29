@@ -11,9 +11,9 @@ import { rootVitePackage } from '../utils/resolveVitePackage'
 
 import {
   createViteRepository,
-  freePort,
   type StubViteBehavior,
 } from './utils/createViteRepository'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import {
   learnersServer,
   refusalOf,
@@ -59,7 +59,7 @@ async function startWithFonts(
   context: TestContext,
   behavior: Partial<StubViteBehavior> = {},
 ) {
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port, laravelPlugin: { fonts: true }, ...behavior },
   })
@@ -133,7 +133,7 @@ test('a plugin that keeps its files elsewhere without saying so writes and delet
     'storage/fonts-manifest.dev.json': LEARNERS.fonts,
   }
   const listening = await startVite(context, {
-    behavior: { port: await freePort(), laravelPlugin },
+    behavior: { port: await freeLoopbackPort(), laravelPlugin },
     files,
   })
   const refused = await startVite(context, {
@@ -165,7 +165,7 @@ test('a plugin that keeps its files elsewhere without saying so writes and delet
 // Value: protects=another plugin of the project that writes the server's address into a file of its own does so in a run too; fails_when=the look at where laravel-vite-plugin writes swallows it, or ends the run; no_claim=none
 test('a file of another plugin that names the address is written', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port, writesAddressTo: 'address.txt' },
   })
@@ -181,9 +181,9 @@ test('a file of another plugin that names the address is written', async (contex
 // Value: protects=the learner's own dev server when they change the project's Vite config or an `.env` file during a run: for that Vite puts a new server in place of the first, whose plugin writes over the file; fails_when=the run's Vite restarts, so the learner's file is lost, or the address of a port nobody has stays; no_claim=what the changed config says, which the next run reads
 test('a change of the project’s config during the run restarts no Vite', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
-    behavior: { port, restartPort: await freePort() },
+    behavior: { port, restartPort: await freeLoopbackPort() },
   })
   await run.started
   writeFileSync(run.hotPath, LEARNERS.hot)
@@ -267,7 +267,7 @@ test('a dev server that the learner starts while the config is read ends the sta
   // Arrange
   const learners = await learnersServer(context)
   const run = await startVite(context, {
-    behavior: { port: await freePort() },
+    behavior: { port: await freeLoopbackPort() },
     beforePortCheck: (hotPath) => writeFileSync(hotPath, learners),
   })
 
@@ -293,13 +293,13 @@ test('a dev server that the learner starts while the config is read ends the sta
 // Value: protects=the file of a dev server that writes it between that look and Vite's start to listen, also when it writes the very address that a dead one had left there; fails_when=what stands there when the launcher hears of the listening counts as nobody's, so it is written over and deleted; no_claim=none
 test('a dev server that writes its file right after the last look keeps it', async (context) => {
   // Arrange
-  const stale = `http://127.0.0.1:${await freePort()}`
+  const stale = `http://127.0.0.1:${await freeLoopbackPort()}`
   const anew = await startVite(context, {
-    behavior: { port: await freePort() },
+    behavior: { port: await freeLoopbackPort() },
     beforeListenCommand: (hotPath) => writeFileSync(hotPath, LEARNERS.hot),
   })
   const again = await startVite(context, {
-    behavior: { port: await freePort() },
+    behavior: { port: await freeLoopbackPort() },
     files: { [HOT]: stale },
     beforeListenCommand: (hotPath) => writeFileSync(hotPath, stale),
   })
@@ -325,8 +325,8 @@ test('what the run overwrote in the moment Vite listens stands there again at th
     appearsBeforeListen: { [HOT]: LEARNERS.hot, [FONTS]: LEARNERS.fonts },
   })
   const left = await startVite(context, {
-    behavior: { port: await freePort() },
-    files: { [HOT]: `http://127.0.0.1:${await freePort()}` },
+    behavior: { port: await freeLoopbackPort() },
+    files: { [HOT]: `http://127.0.0.1:${await freeLoopbackPort()}` },
   })
   await left.started
   const during = theirs.textIn(HOT)

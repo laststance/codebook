@@ -446,6 +446,8 @@ test(
     // Act
     await run.sendRequest('first', { secret: 'learner-password' })
     const first = await throughStops(run)
+    // Its own reason: the next request would only say that the sign-in failed (seen once in CI, Issue 553).
+    assert.equal(first.requestFailure, undefined)
     await run.sendRequest('second')
     const second = await throughStops(run)
     await sealAndRead()

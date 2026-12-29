@@ -20,9 +20,9 @@ import { launchViteDevelopmentServer } from '../utils/launchViteDevelopmentServe
 
 import {
   createViteRepository,
-  freePort,
   type StubViteBehavior,
 } from './utils/createViteRepository'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 
 /** The compiled launcher beside the compiled tests' parent folder. */
 const LAUNCHER = join(__dirname, '..', 'viteLauncher.js')
@@ -54,7 +54,7 @@ async function startVite(
   },
 ) {
   const repository = await createViteRepository(context, { dev: options.dev })
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   await repository.behave({
     port,
     serverModule: { file: SERVER_MODULE, ...options.serverModule },

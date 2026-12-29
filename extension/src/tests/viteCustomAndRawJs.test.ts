@@ -56,9 +56,9 @@ import { viteRefusal } from '../viteRefusals'
 
 import {
   createViteRepository,
-  freePort,
   type StubViteBehavior,
 } from './utils/createViteRepository'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import {
   leadsOtherLettersToOneFile,
   TELLS_LETTER_CASES_APART,
@@ -438,7 +438,7 @@ test('verifyCustomHtmlEntry refuses redirects, non-200 status, non-HTML media ty
 
 test('launchViteDevelopmentServer accepts standalone appType custom on non-root entryPath, refuses non-HTML without changing spa readiness, and masks secret headers', async (context) => {
   // Arrange
-  const okPort = await freePort()
+  const okPort = await freeLoopbackPort()
   const okLaunch = await launchStubVite(
     context,
     {
@@ -452,7 +452,7 @@ test('launchViteDevelopmentServer accepts standalone appType custom on non-root 
     },
     '/app',
   )
-  const badPort = await freePort()
+  const badPort = await freeLoopbackPort()
   const badLaunch = await launchStubVite(
     context,
     {
@@ -467,7 +467,7 @@ test('launchViteDevelopmentServer accepts standalone appType custom on non-root 
     '/app',
     'DEMO_HEADER_MARKER=maskedenvheadervalue123\n',
   )
-  const spaPort = await freePort()
+  const spaPort = await freeLoopbackPort()
   const spaLaunch = await launchStubVite(context, {
     port: spaPort,
     config: { appType: 'spa' },
@@ -1428,7 +1428,7 @@ test('requestViteModuleTransformEvidence serializes alongside requestViteLibrary
 
 test('forked viteLauncher answers vite-module-transform-evidence through launchViteDevelopmentServer and fails closed without crashing when moduleGraph throws', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const launch = await launchStubVite(context, {
     port,
     moduleGraphThrows: true,
@@ -1469,7 +1469,7 @@ test('forked viteLauncher answers vite-module-transform-evidence through launchV
 test('viteLauncher closes server once on mid-createServer shutdown without emitting facts or listening (POSIX SIGTERM + disconnect, Windows IPC disconnect)', async (context) => {
   // Arrange
   const repository = await createViteRepository(context)
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const closeLogPath = join(repository.root, 'close-count.log')
   await repository.behave({
     port,
@@ -2305,7 +2305,7 @@ test('createViteTransformObserver accepts Svelte-filtered order:post hooks on pl
 
 test('forked viteLauncher answers positive verified:true transform evidence over real IPC', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const root = await realpath(await mkdtemp(join(tmpdir(), 'vite-ipc-pos-')))
   context.after(() => removeTestFolder(root))
   const sourceFile = join(root, 'a.js')

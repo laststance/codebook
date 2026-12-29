@@ -9,8 +9,9 @@ import { isProcessGone } from '../utils/isProcessGone'
 import { isProcessGroupGone } from '../utils/isProcessGroupGone'
 import { readProcessStart } from '../utils/readProcessStart'
 
-import { createViteRepository, freePort } from './utils/createViteRepository'
+import { createViteRepository } from './utils/createViteRepository'
 import { endProcessesAfter } from './utils/endProcessesAfter'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 
 const LAUNCHER = join(__dirname, '..', 'viteLauncher.js')
 
@@ -43,7 +44,7 @@ async function startServer(context: TestContext, ignoresSigterm = false) {
 /** The launcher of a project's Vite, once it listens. */
 async function listeningLauncher(context: TestContext): Promise<ChildProcess> {
   const repository = await createViteRepository(context)
-  await repository.behave({ port: await freePort() })
+  await repository.behave({ port: await freeLoopbackPort() })
   const launcher = fork(
     LAUNCHER,
     [

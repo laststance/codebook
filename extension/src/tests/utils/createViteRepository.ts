@@ -1,5 +1,4 @@
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -354,21 +353,6 @@ export async function createServer(inline) {
   return server
 }
 `
-
-/**
- * Finds a TCP port nothing listens on, for a stub Vite server.
- * @returns The free port.
- * @example
- * const port = await freePort() // => 51789
- */
-export async function freePort(): Promise<number> {
-  const server = createServer()
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const address = server.address()
-  const port = typeof address === 'object' && address ? address.port : 0
-  await new Promise((resolve) => server.close(resolve))
-  return port
-}
 
 /**
  * Creates a temporary package root with a stub `vite` package the test controls, for tests of the Vite launcher and workspace checks.

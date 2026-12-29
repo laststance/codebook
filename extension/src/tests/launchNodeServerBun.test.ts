@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { get } from 'node:http'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -15,6 +14,7 @@ import { launchNodeServer } from '../utils/launchNodeServer'
 import { resolveNodeServerLaunch } from '../utils/resolveNodeServerLaunch'
 import { verifyNodeTestInspectorOwnership } from '../utils/verifyNodeTestInspectorOwnership'
 
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 /** The facts of a Bun launch's start journal this test pins; the other fields (pid, inherited variables) are left out. */
@@ -24,16 +24,6 @@ const bunStartFactsSchema = z.object({
   loader: z.string(),
   bunVersion: z.string(),
 })
-
-/** Finds a free loopback port for the fixture server. */
-async function freePort(): Promise<number> {
-  const probe = createServer()
-  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
-  const address = probe.address()
-  await new Promise<void>((resolve) => probe.close(() => resolve()))
-  if (!address || typeof address === 'string') throw new Error('no port')
-  return address.port
-}
 
 /** How long the forked helper's reply may take before the test fails; a helper that waits for a debugger never answers. */
 const FORKED_HELPER_REPLY_BUDGET_MS = 10_000
@@ -69,7 +59,7 @@ test('a Bun server launch announces its inspector, passes the ownership probe, l
     await mkdtemp(join(tmpdir(), 'codebook-bun-launch-')),
   )
   t.after(() => removeTestFolder(workspace))
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   await writeFile(
     join(workspace, 'server.ts'),
     [
@@ -160,7 +150,7 @@ test('a Bun server that forks a helper answers with the helper reply and announc
     await mkdtemp(join(tmpdir(), 'codebook-bun-fork-')),
   )
   t.after(() => removeTestFolder(workspace))
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   await writeFile(
     join(workspace, 'helper.ts'),
     [

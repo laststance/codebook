@@ -30,6 +30,7 @@ import {
 } from '../utils/probeBrowserAddress'
 import { resolveChromeExecutable } from '../utils/resolveChromeExecutable'
 
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import { removeTestFolder } from './utils/removeTestFolder'
 import { createSelfSignedCertificate } from './utils/selfSignedCertificate'
 
@@ -451,12 +452,11 @@ test('probe reports proof-unreachable with requestWritten false when the connect
   // Arrange
   const chrome = await chromeOf(context)
   if (chrome === undefined) return
-  const closed = await listen(context, ok)
-  closed.server.close()
+  const closedPort = await freeLoopbackPort()
 
   // Act
   const result = await probeBrowserAddress(
-    inputOf(chrome, closed.port),
+    inputOf(chrome, closedPort),
     new AbortController().signal,
   )
 
@@ -477,9 +477,7 @@ test('probe reports browser-address-mismatch when the system proxy refuses conne
   const chrome = await chromeOf(context)
   if (chrome === undefined) return
   const target = await listen(context, ok)
-  const deadProxy = await listen(context, ok)
-  deadProxy.server.close()
-  const wrapper = await proxiedChrome(context, chrome, deadProxy.port)
+  const wrapper = await proxiedChrome(context, chrome, await freeLoopbackPort())
 
   // Act
   const result = await probeBrowserAddress(

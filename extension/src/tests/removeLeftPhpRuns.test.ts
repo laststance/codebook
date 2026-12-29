@@ -19,9 +19,9 @@ import { isProcessGone } from '../utils/isProcessGone'
 import { readProcessStart } from '../utils/readProcessStart'
 import { removeLeftPhpRuns } from '../utils/removeLeftPhpRuns'
 
-import { freePort } from './utils/createViteRepository'
 import { endProcessesAfter } from './utils/endProcessesAfter'
 import { folderWith } from './utils/folderWith'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 
 /** Starts a process that leads its own group, as a test does, and waits until it runs. */
 async function startLeader(
@@ -342,7 +342,7 @@ test('a program without a noted start keeps its folder as long as it may run', a
       ...(serverPort === undefined ? {} : { port: serverPort }),
     })
   const answering = await left(alive, port)
-  const silent = await left(alive, await freePort())
+  const silent = await left(alive, await freeLoopbackPort())
   const running = await left(alive)
   const ended = await left(over)
   const portOfAnother = await left(over, port)

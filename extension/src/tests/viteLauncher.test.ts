@@ -33,10 +33,10 @@ import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
 import { configuredServiceHarness } from './utils/configuredServiceHarness'
 import {
   createViteRepository,
-  freePort,
   type StubViteBehavior,
   type ViteRepository,
 } from './utils/createViteRepository'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import { pausedViteRun } from './utils/pausedViteRun'
 
 /** The compiled launcher beside the compiled tests' parent folder. */
@@ -126,7 +126,7 @@ async function refusalOf(promise: Promise<unknown>): Promise<StudyError> {
 
 test("starts the app's own Vite on the port its config resolves and reports it as ready", async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port, logLines: ['config says hello'] },
   })
@@ -147,7 +147,7 @@ test("starts the app's own Vite on the port its config resolves and reports it a
 
 test('a config that logs to stdout before the facts does not break the launcher handshake', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port, logLines: ['{"type":"vite-facts"}', 'noise'] },
   })
@@ -159,7 +159,7 @@ test('a config that logs to stdout before the facts does not break the launcher 
 
 test('the dev script --port overrides the config port and the start uses exactly that port', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     dev: `vite --port ${port}`,
     behavior: { port: 5173 },
@@ -177,7 +177,7 @@ test('starts Vite with BROWSER=none, the script assignments and none of the host
   context.after(() => {
     delete process.env.CODEBOOK_TEST_AMBIENT
   })
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     dev: 'CUSTOM=hello vite dev',
     behavior: {
@@ -197,7 +197,7 @@ test('starts Vite with BROWSER=none, the script assignments and none of the host
 
 test('refuses every unsupported setting at once before Vite listens', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: {
       port,
@@ -220,7 +220,7 @@ test('refuses every unsupported setting at once before Vite listens', async (con
 
 test('a busy port refuses with its own code and nothing listens', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const request = await startVite(context, {
     behavior: { port },
     portCheck: async () => {
@@ -240,7 +240,7 @@ test('a busy port refuses with its own code and nothing listens', async (context
 
 test('a failure of the listen phase is refused with the error name and a masked first line', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     dev: 'API_KEY=assignedsecret1 vite',
     files: { '.env': 'DB_PASSWORD=envsecretvalue\n' },
@@ -262,7 +262,7 @@ test('a failure of the listen phase is refused with the error name and a masked 
 // Value: protects=a secret that crosses the cut of a config error's first line leaves no unmasked fragment in the refusal (Codex P1, Cycle 0063 ship review); fails_when=the launcher cuts the line before it masks, so the parent's exact-value mask misses the cut tail of the secret; why_new=the masked-first-line test keeps the secret inside the cut; seam=none; no_claim=secret shapes the shape redaction knows
 test('a secret that crosses the cut of a config error line is masked, not left as a fragment', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     files: { '.env': 'DB_PASSWORD=envsecretvalue\n' },
     behavior: {
@@ -279,7 +279,7 @@ test('a secret that crosses the cut of a config error line is masked, not left a
 
 test('a launcher that exits before reporting its settings is refused with its masked output', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     dev: 'TOKEN=assignedsecret2 vite',
     behavior: { port, logLines: ['starting with assignedsecret2'], exits: 3 },
@@ -296,7 +296,7 @@ test('a launcher that exits before reporting its settings is refused with its ma
 test('Stop before the facts ends the launcher process', async (context) => {
   // Arrange
   const run = await startVite(context, {
-    behavior: { port: await freePort(), hangs: true },
+    behavior: { port: await freeLoopbackPort(), hangs: true },
   })
   const pending = run.started.then(
     () => undefined,
@@ -315,7 +315,7 @@ test('Stop before the facts ends the launcher process', async (context) => {
 
 test('Stop after the facts but before listening ends the launcher and nothing listens', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port },
     portCheck: (signal) =>
@@ -340,7 +340,7 @@ test('Stop after the facts but before listening ends the launcher and nothing li
 
 test('removes only the transient config files the launch left behind', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port, leaveTimestampFile: true },
     files: {
@@ -364,7 +364,7 @@ test('removes only the transient config files the launch left behind', async (co
 
 test("removes the transient file of a dev script's own --config, beside that config", async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     dev: 'vite --config config/custom.config.ts',
     behavior: { port, leaveTimestampFile: true },
@@ -386,7 +386,7 @@ test("removes the transient file of a dev script's own --config, beside that con
 
 test('a launcher that exited after its facts still gives the coded busy-port refusal', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   let appOfRun: (() => DevelopmentApp) | undefined
   const run = await startVite(context, {
     behavior: { port },
@@ -414,7 +414,7 @@ test('a launcher that exited after its facts still gives the coded busy-port ref
 // Value: protects=a port another process takes between the extension's free-port check and Vite's listen is refused as a busy port (VITE_PORT_UNAVAILABLE, Cycle 0064 task 17), not as VITE_LAUNCHER_FAILED and not a hang until the setup deadline; fails_when=a listen-phase EADDRINUSE maps to the launcher failure; why_new=the busy-port tests refuse in the extension's check, before the launcher is told to listen; seam=none; no_claim=the real Vite error text
 test('a port taken after the free-port check refuses as VITE_PORT_UNAVAILABLE while listening', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const occupier = createServer()
   await new Promise<void>((resolve) =>
     occupier.listen(port, '127.0.0.1', resolve),
@@ -431,7 +431,7 @@ test('a port taken after the free-port check refuses as VITE_PORT_UNAVAILABLE wh
 // Value: protects=a .env secret never leaks when the launcher dies in project code before its facts; fails_when=the parent masks only the dev-script assignments; why_new=the launcher now sends its env values before createServer runs; seam=none; no_claim=values of a custom envDir before the config resolved
 test('a launcher that exits in the config masks .env values in the refusal', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port, logLines: ['leaked plainsecretvalue1 here'], exits: 3 },
     files: { '.env': 'API_TOKEN=plainsecretvalue1\n' },
@@ -447,7 +447,7 @@ test('a launcher that exits in the config masks .env values in the refusal', asy
 // Value: protects=a .env value that is a URL is masked in the URL parser's spelling too, in every text the Vite run's mask serves, request paths among them (Cycle 0167 final-range check, D21): the values the launcher loads pass through the helper as they arrive; fails_when=the Vite launch masks the value only as written in the env file, so `http://app.test/hooks/plain-words`, the spelling the page's request carries, stays in a refusal and in the path of a request to it; why_new=the refusal read `posting to http://app.test/hooks/plain-words now` at 5118f9a84; seam=none; no_claim=the React scripts and Expo launches and the API's env values (each passes its values through the same helper), a value the application rewrites before it sends it
 test('a .env value that is a URL is masked in the URL parser’s spelling in the refusal', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: {
       port,
@@ -469,7 +469,7 @@ test('a config error keeps a process.env value readable while masking the .env v
   // Arrange
   const home = process.env.HOME ?? ''
   assert.ok(home.length >= 6, 'the test needs a HOME of at least 6 characters')
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     files: { '.env': 'DB_PASSWORD=plainsecret1\n' },
     behavior: { port, listenThrows: `home ${home} secret plainsecret1` },
@@ -485,7 +485,7 @@ test('a config error keeps a process.env value readable while masking the .env v
 // Value: protects=a .env value written in dotenv's colon form (which Vite loads and inlines) is masked in a refusal; fails_when=the names come from Node's parseEnv, which drops the colon form; why_new=Cycle 0064 ship pass 1; seam=none; no_claim=other dotenv forms
 test('a .env value written as "NAME: value" is masked in a refusal', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     files: { '.env': 'VITE_COLON_KEY: coloncsecret1\n' },
     behavior: { port, listenThrows: 'cannot connect with coloncsecret1 now' },
@@ -504,7 +504,7 @@ test('a .env value written as "NAME: value" is masked in a refusal', async (cont
 // Value: protects=a mode name the dev script assigns (NODE_ENV=development) stays readable in a refusal while a secret it assigns is masked; fails_when=every script assignment is masked, so "development" reads [masked] in refusals, captured values and kept modules; why_new=Cycle 0064 local CodeRabbit CLI r3 (minor); seam=none; no_claim=the launcher's own mode-name list, which its fork tests pin
 test('a mode name the dev script assigns stays readable in a refusal while its secret assignment is masked', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     dev: 'NODE_ENV=development API_KEY=assignedsecret3 vite',
     behavior: {
@@ -525,7 +525,7 @@ test('a mode name the dev script assigns stays readable in a refusal while its s
 // Value: protects=a .env file with a comment line and an export line still has its values masked, as dotenv reads such a file; fails_when=the stub's loadEnv drops every value of a file that holds a line it does not parse, so a masking test passes or fails on the fixture instead of the product; why_new=Cycle 0064 local CodeRabbit CLI r2 (fixture fidelity); seam=the stub Vite package's loadEnv; no_claim=other dotenv syntax such as quoted multi-line values
 test('a .env file with a comment and an export line keeps its values masked in a refusal', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     files: {
       '.env': '# local settings\nexport API_TOKEN=exportedsecret1\n',
@@ -546,7 +546,7 @@ test('a .env file with a comment and an export line keeps its values masked in a
 // Value: protects=a secret the project's config puts into the environment while it loads (by loading an env file itself, for example from its custom envDir) is masked in a refusal, though its name is then in process.env; fails_when=the env-file test compares names with process.env at the time of the report instead of at launcher start; why_new=Cycle 0064 ship pass 2 (native adversarial and Codex adversarial, P1); seam=none; no_claim=a variable the launcher's own environment already held
 test('a secret the config loads into the environment while it runs is masked in a refusal', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: {
       port,
@@ -568,7 +568,7 @@ test('a secret the config loads into the environment while it runs is masked in 
 // Value: protects=a secret the config writes over a variable the launcher already held (here one the dev script assigns) is masked in a refusal; fails_when=the launch snapshot compares names only, so an overwritten value of a known name stays readable; why_new=Cycle 0064 ship round 3 (Codex adversarial, P1); seam=none; no_claim=a variable the config leaves unchanged
 test('a secret the config writes over a variable the dev script assigns is masked in a refusal', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     dev: 'DB_PASSWORD=scriptvalue1 vite',
     behavior: {
@@ -644,7 +644,7 @@ async function reportedEnvValues(
 // Value: protects=the launcher reports a VITE_-prefixed value that only its environment defines (Vite inlines it into client code) for masking, and no other environment value; fails_when=masking keeps only the names an env file defines, or every process.env entry; why_new=Cycle 0064 ship pass 1; seam=a direct fork of the compiled launcher with its own environment (the extension's allowlist never forwards such a variable, so only the launcher can show it); no_claim=a custom envPrefix
 test('the launcher reports a VITE_ prefixed environment-only value for masking but not an unprefixed one', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const repository = await createViteRepository(context)
   await repository.behave({ port })
   // Act
@@ -660,7 +660,7 @@ test('the launcher reports a VITE_ prefixed environment-only value for masking b
 // Value: protects=a config's envPrefix string replaces VITE_ in deciding which environment-only values are masked, as Vite inlines only that prefix; fails_when=envPrefixesOf ignores config.envPrefix and keeps VITE_; why_new=Cycle 0064 ship pass 2 coverage audit (only the default prefix was exercised); seam=a direct fork of the compiled launcher with its own environment; no_claim=Vite's own envPrefix validation
 test('a config envPrefix string decides which environment-only values the launcher reports for masking', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const repository = await createViteRepository(context)
   await repository.behave({ port, config: { envPrefix: 'APP_' } })
   // Act
@@ -676,7 +676,7 @@ test('a config envPrefix string decides which environment-only values the launch
 // Value: protects=every prefix of a config's envPrefix list counts for masking environment-only values; fails_when=envPrefixesOf reads only the first prefix of the list or treats the list as one string; why_new=Cycle 0064 ship pass 2 coverage audit (the list branch was untested); seam=a direct fork of the compiled launcher with its own environment; no_claim=Vite's own envPrefix validation
 test('every prefix of a config envPrefix list decides which environment-only values the launcher reports for masking', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const repository = await createViteRepository(context)
   await repository.behave({
     port,
@@ -697,7 +697,7 @@ test('every prefix of a config envPrefix list decides which environment-only val
 // Value: protects=the mode names NODE_ENV and VITE_USER_NODE_ENV are never masked, so a refusal still reads "development" or "production"; fails_when=the VITE_MODE_ENV_NAMES filter is dropped (an env file's NODE_ENV and the VITE_-prefixed VITE_USER_NODE_ENV would then be reported); why_new=Cycle 0064 ship pass 2 coverage audit; seam=a direct fork of the compiled launcher with its own environment; no_claim=other variables Vite's loadEnv sets
 test('the launcher never reports the mode names NODE_ENV and VITE_USER_NODE_ENV for masking', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const repository = await createViteRepository(context)
   await repository.behave({ port })
   await writeFile(
@@ -756,7 +756,7 @@ test('the Vite of a Laravel application leaves the names of its folders readable
 // Value: protects=a config that fails before it resolves never prints a value from its custom envDir, whatever file sets it; fails_when=the launcher quotes the error line of a failed config; why_new=Codebook cannot learn envDir without evaluating the failed config, so the line is never quoted (owner decision D7); seam=none; no_claim=a failure after the config resolved
 test('a config that fails before resolving never quotes its error line, so a value of an envDir set in an imported base config never prints', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     files: {
       'vite.config.ts':
@@ -781,7 +781,7 @@ test('a config that fails before resolving never quotes its error line, so a val
 // Value: protects=a refusal that withholds the error line still names the config file the learner must open; fails_when=the file name is dropped for a config that never resolved; why_new=Cycle 0064 round 1 B1; seam=none; no_claim=the file of a config chosen by the project's own lookup order beyond the default names
 test('a failed config named by the dev script is named in the refusal without its error line', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     dev: 'vite --config configs/app.config.ts',
     files: { 'configs/app.config.ts': 'export default {}\n' },
@@ -800,7 +800,7 @@ test('a failed config named by the dev script is named in the refusal without it
 // Value: protects=the masked value equals the value Vite inlines when an env file expands a variable; fails_when=loadEnv reads an emptied environment so ${VAR} expands to nothing; why_new=Cycle 0064 round 1 B4; seam=the dev script assignment stands in for a variable of the real environment; no_claim=other dotenv-expand forms
 test('a .env value that expands a variable of the real environment is masked as the expanded text', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     dev: 'HOSTNAME_FOR_TEST=expandedhost99 vite',
     files: { '.env': 'VITE_URL=https://${HOSTNAME_FOR_TEST}/x\n' },
@@ -819,7 +819,7 @@ test('a .env value that expands a variable of the real environment is masked as 
 // Value: protects=a listen-phase failure masks values of the config's envDir; fails_when=the failure path reads only the package root's env files; why_new=failure uses the resolved config envDir; seam=none; no_claim=a failure before the config resolved
 test('a listen failure cut across a secret that only the resolved envDir holds leaves no fragment', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: {
       port,
@@ -839,7 +839,7 @@ test('a listen failure cut across a secret that only the resolved envDir holds l
 // Value: protects=a settings refusal never quotes an env value; fails_when=the VITE_UNSUPPORTED sentence is published unmasked; why_new=the sentence is masked after the launcher's values joined; seam=none; no_claim=secret shapes without an env file
 test('an unsupported base that equals a .env value is masked in the refusal', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port, config: { base: '/plainsecretvalue1/' } },
     files: { '.env': 'BASE_SECRET=/plainsecretvalue1/\n' },
@@ -855,7 +855,7 @@ test('an unsupported base that equals a .env value is masked in the refusal', as
 // Value: protects=project code calling process.send cannot break the launcher handshake; fails_when=the first IPC message is parsed as the handshake; why_new=non-protocol messages are dropped; seam=none; no_claim=a message that imitates a protocol type
 test('a config that calls process.send does not break the launcher handshake', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port, sendsMessages: ['hello', { type: 'app-ready' }, null] },
   })
@@ -889,7 +889,7 @@ test('removes only the transient config files that appeared in node_modules/.vit
 // Value: protects=a plugin config hook widening server.host is refused before Vite listens; fails_when=the resolved host is not reported or not judged, so source modules are exposed on the LAN; why_new=final-round review C1; seam=stub Vite reporting server.host true; no_claim=a real plugin
 test('a resolved server.host of true is refused naming server.host and nothing listens', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port, server: { host: true } },
   })
@@ -904,7 +904,7 @@ test('a resolved server.host of true is refused naming server.host and nothing l
 // Value: protects=a server.ws listener of its own is refused even with hmr false; fails_when=only server.hmr is judged; why_new=final-round review C2; seam=stub Vite reporting server.ws.port; no_claim=Vite opening the socket
 test('a server.ws with its own port is refused even when hmr is false', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port, server: { hmr: false, ws: { port: 24679 } } },
   })
@@ -919,7 +919,7 @@ test('a server.ws with its own port is refused even when hmr is false', async (c
 // Value: protects=a project config root other than the workspace root reaches the root refusal; fails_when=the launcher passes root inline so the config root is overridden and the wrong directory is served; why_new=final-round review C3; seam=stub Vite where an inline root wins; no_claim=the real Vite root resolution
 test('a project config root of client is refused as not the package root', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port, projectRoot: 'client' },
   })
@@ -933,7 +933,7 @@ test('a project config root of client is refused as not the package root', async
 // Value: protects=readiness does not need Vite's printed URLs; fails_when=a silent logLevel hides the URL and a healthy server fails at the setup deadline; why_new=final-round review C4; seam=stub Vite whose printUrls prints nothing; no_claim=real logLevel handling
 test('a silent logLevel does not stop a healthy server from being ready', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, { behavior: { port, silent: true } })
   // Act
   await run.started
@@ -962,7 +962,7 @@ test('script assignments cannot enable color or a browser in the launcher enviro
 
 test('a launcher that never reports its facts is refused as a launcher failure naming the facts timeout', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port, hangs: true },
     factsTimeoutMs: 300,
@@ -979,7 +979,7 @@ test('a launcher that never reports its facts is refused as a launcher failure n
 
 test('the launcher answers the optimizer wait only after every discovered dependency finished processing', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port, optimizerBusyMs: 1200 },
   })
@@ -996,7 +996,7 @@ test('the launcher answers the optimizer wait only after every discovered depend
 
 test('the launcher answers the optimizer wait at once when Vite has no dependency optimizer', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, { behavior: { port } })
   await run.started
   // Act
@@ -1034,7 +1034,7 @@ function libraryGraphBehavior(root: string, port: number): StubViteBehavior {
 // protects=the launcher answers a library-modules command after listening with the library's modules in walk order and the optimizer flag; fails_when=the launcher ignores the command, answers another request's id, or walks the wrong environment; no_claim=real Vite (the stub Vite serves a scripted graph); the browser
 test('the launcher answers a library-modules command with the library modules in walk order and the optimized flag', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: (root) => libraryGraphBehavior(root, port),
   })
@@ -1057,7 +1057,7 @@ test('the launcher answers a library-modules command with the library modules in
 // protects=an optimized dependency whose source is the library is reported through the launcher; fails_when=the launcher drops the optimizer's metadata; no_claim=real Vite
 test('the launcher reports optimizedLibrary true when an optimized dependency has its source inside the library folder', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: (root) => libraryGraphBehavior(root, port),
   })
@@ -1077,7 +1077,7 @@ test('the launcher reports optimizedLibrary true when an optimized dependency ha
 // protects=a malformed library-modules command gets no answer and does not stop the launcher; fails_when=the launcher crashes, answers the bad command, or stops answering valid ones; no_claim=real Vite
 test('the launcher ignores a malformed library-modules command and still answers the next valid one', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: (root) => libraryGraphBehavior(root, port),
   })
@@ -1103,7 +1103,7 @@ test('the launcher ignores a malformed library-modules command and still answers
 // protects=two library-modules requests in a row are each answered with their own id; fails_when=the second answer is lost, duplicated or taken for the first; no_claim=concurrent requests (they are sequential)
 test('the launcher answers two library-modules requests in a row, each for its own library', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: (root) => libraryGraphBehavior(root, port),
   })
@@ -1139,7 +1139,7 @@ test('a .env secret is masked in the refusal, the evidence journal, the kept stu
   const { service, configuration, runtimes } =
     await configuredServiceHarness(context)
   const paused = await pausedViteRun(context, secret)
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const launch = await startVite(context, {
     behavior: {
       port,
@@ -1226,7 +1226,7 @@ test('a .env secret is masked in the refusal, the evidence journal, the kept stu
 // Value: protects=a launcher whose first command after the facts is vite-await-optimizer (sent too early) never listens; fails_when=the launcher treats any command but a refusal as permission to listen; why_new=Cycle 0064 ship pass 1; seam=a direct fork of the compiled launcher; no_claim=the optimizer wait after listening
 test('a vite-await-optimizer command sent before vite-listen makes the launcher exit without listening', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const repository = await createViteRepository(context)
   await repository.behave({ port })
   const reports: { type?: string }[] = []

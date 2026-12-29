@@ -16,6 +16,7 @@ import {
 import { resolveLaravelPackage } from '../utils/resolveLaravelPackage'
 
 import { folderWith } from './utils/folderWith'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import {
   APP_KEY_LINE,
   CONTROLLER_STOP,
@@ -572,9 +573,7 @@ test('what changed while the learner was asked refuses the start', async (contex
 // Value: protects=the learner knows why the address of a dead dev server is gone after the run; fails_when=a file that a killed server left refuses the run, or disappears without a word; no_claim=none
 test('an address that a killed dev server left does not keep the run from starting, and the run says so', async (context) => {
   // Arrange
-  const server = createServer()
-  const port = await listenOnLoopback(server)
-  await new Promise((resolve) => server.close(resolve))
+  const port = await freeLoopbackPort()
 
   // Act
   const { answer } = await plan(context, {

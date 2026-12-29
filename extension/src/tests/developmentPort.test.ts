@@ -23,6 +23,7 @@ import {
 } from '../utils/ownedDevelopmentPorts'
 import { readDeclaredDevelopmentPort } from '../utils/readDeclaredDevelopmentPort'
 
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 /** Makes a project folder with the given files, runs the check and removes the folder. */
@@ -2466,14 +2467,7 @@ for (const host of ['127.0.0.1', '::1', '::']) {
 
 test('a free project port passes the start check', async () => {
   // Arrange
-  const probe = createServer()
-  await new Promise<void>((resolve) =>
-    probe.listen({ host: '127.0.0.1', port: 0 }, resolve),
-  )
-  const address = probe.address()
-  assert.ok(address && typeof address === 'object')
-  const { port } = address
-  await new Promise((resolve) => probe.close(resolve))
+  const port = await freeLoopbackPort()
 
   // Act
   const outcome = await assertDevelopmentPortFree({ port, source: 'test' })
@@ -2495,22 +2489,10 @@ const silentConnect: ConnectLoopback = () => {
   return socket
 }
 
-/** Returns a port nothing listens on right now. */
-async function freePort(): Promise<number> {
-  const probe = createServer()
-  await new Promise<void>((resolve) =>
-    probe.listen({ host: '127.0.0.1', port: 0 }, resolve),
-  )
-  const address = probe.address()
-  assert.ok(address && typeof address === 'object')
-  await new Promise((resolve) => probe.close(resolve))
-  return address.port
-}
-
 // Value: protects=a free port is not refused as in use when the loopback connect only times out (F414: Windows reports a refused loopback connect after 1 to 2 s); fails_when=a timed-out connect counts as a listener; why_new=OCR M1; seam=an injected connect that never answers plus the real bind probe on a free OS-chosen port; no_claim=a Windows run
 test('a free port passes the start check when the loopback connect only times out', async () => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
 
   // Act
   const outcome = await assertDevelopmentPortFree(
@@ -2548,7 +2530,7 @@ test('a port held on 127.0.0.1 is still refused when the loopback connect only t
 // Value: protects=a port the system does not let Codebook listen on is refused as not permitted, not as in use (F422); fails_when=EACCES is worded as another process's listener or passes; why_new=OCR L3; seam=an injected bind that fails with EACCES; no_claim=a real privileged port (platform-dependent)
 test('a port the system refuses to let Codebook listen on is refused as not permitted', async () => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const bind = async () =>
     Object.assign(new Error('listen EACCES'), { code: 'EACCES' })
 
@@ -2573,7 +2555,7 @@ test('a port the system refuses to let Codebook listen on is refused as not perm
 // Value: protects=a bind failure other than EADDRINUSE or EACCES is a typed refusal that names the port and the error code only, never the raw error with its address text (F559); fails_when=the raw error escapes or its message text reaches the learner; why_new=F559 (Step 11, third round); seam=an injected bind that fails with EADDRNOTAVAIL; no_claim=which codes a real host raises
 test('an unexpected bind failure is refused as a typed error naming only the port and the code', async () => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const bind = async () =>
     Object.assign(
       new Error('listen EADDRNOTAVAIL: address not available 10.1.2.3'),
@@ -2676,7 +2658,7 @@ function failingConnect(code: string): ConnectLoopback {
 for (const code of ['EPERM', 'ETIMEDOUT', 'ECONNRESET']) {
   test(`a free port passes the start check when the loopback connect fails with ${code}`, async () => {
     // Arrange
-    const port = await freePort()
+    const port = await freeLoopbackPort()
 
     // Act
     const outcome = await assertDevelopmentPortFree(
@@ -2714,7 +2696,7 @@ test('a port held on 127.0.0.1 is still refused when the loopback connect fails 
 // Value: protects=a start waits for another run's release even when the port already looks free, so its listener never meets the old run's endpoint check (F429); fails_when=the free-port early return skips the wait; why_new=OCR M1 of the review of e638c1b..7139a69e; seam=two claims of the registry and a free OS-chosen port; no_claim=the real process-group exit
 test('a free port is not passed while another run is still releasing it', async () => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const earlierRun = claimOwnedDevelopmentPort(port)
   beginReleaseOfOwnedDevelopmentPort(earlierRun)
   let released = false
@@ -2736,7 +2718,7 @@ test('a free port is not passed while another run is still releasing it', async 
 // Value: protects=a claim that never releases does not block a free port for ever (F429 bound); fails_when=the wait throws or exceeds its bound when the port is free; why_new=a failed close leaves its claim stopping; seam=a stuck claim and a free port; no_claim=the claim's later retry
 test('a free port passes after the wait when the earlier run never reports its release', async () => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const stuck = claimOwnedDevelopmentPort(port)
   beginReleaseOfOwnedDevelopmentPort(stuck)
 
@@ -2791,7 +2773,7 @@ test("a newer run's claim reads running while the older run's release stays visi
 // Value: protects=a cancelled run does not wait out the release bound (F432); fails_when=the abort is ignored or swallowed and the cancel takes the full wait; why_new=OCR L5; seam=a stuck claim and an abort after 50 ms; no_claim=the run's own cancellation path
 test('cancelling during the wait for a stopping run ends the start check at once', async () => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const stuck = claimOwnedDevelopmentPort(port)
   beginReleaseOfOwnedDevelopmentPort(stuck)
   const controller = new AbortController()
@@ -2820,7 +2802,7 @@ test('cancelling during the wait for a stopping run ends the start check at once
 // Value: protects=a start is refused while another run has claimed the port but its server has not bound yet, even when this start's probe reads the port free (F449); fails_when=two parallel starts both pass and launch on one port; why_new=OCR medium of the review of 944a4d25..6bc9eab2; seam=two parallel checks on one free OS-chosen port, run B's bind probe held until run A has claimed; no_claim=the real launch
 test('a parallel start is refused once the other run claimed the port, although the probe reads it free', async () => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   let runAClaim: ReturnType<typeof claimOwnedDevelopmentPort> | undefined
   let openGate: () => void = () => undefined
   const gate = new Promise<void>((resolve) => {
@@ -2862,7 +2844,7 @@ test('a parallel start is refused once the other run claimed the port, although 
 // Value: protects=a cancel during the probe's own connect ends the start check at once instead of after the pending connect (F456); fails_when=the abort is honored only after the connect times out and the check goes on; why_new=OCR low of the review of 944a4d25..6bc9eab2; seam=an injected connect that answers only after 400 ms and an abort after 30 ms; no_claim=a real network connect
 test('cancelling while the probe waits for a connect ends the start check at once', async () => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const controller = new AbortController()
   let connects = 0
   let destroyed = false

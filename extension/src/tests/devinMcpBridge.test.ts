@@ -4,7 +4,6 @@ import { mkdir, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import {
   createServer as createNetServer,
-  type AddressInfo,
   type Server as NetServer,
 } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
@@ -34,6 +33,7 @@ import {
   makeLiveAgentFolder,
   forward,
 } from './utils/devinMcpBridgeHarness'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 import { startOfKilledWindow } from './utils/startOfKilledWindow'
@@ -733,7 +733,8 @@ test(
           server.close(() => resolve())
         }),
     )
-    // The port is held by a listener that resets every connection; the first observed reset swaps the forwarding server in.
+    // The port is held by a listener that resets every connection; the first observed reset swaps the forwarding server in. No other test gets the port between the two.
+    const port = await freeLoopbackPort()
     let resets = 0,
       listening: Promise<void> = Promise.resolve()
     const resetter: NetServer = createNetServer((socket) => {
@@ -748,12 +749,11 @@ test(
       })
     })
     await new Promise<void>((resolve) =>
-      resetter.listen(0, '127.0.0.1', resolve),
+      resetter.listen(port, '127.0.0.1', resolve),
     )
     context.after(
       () => new Promise<void>((resolve) => resetter.close(() => resolve())),
     )
-    const port = (resetter.address() as AddressInfo).port
     await writeDescriptor(root, 0, harness.directory, process.pid, {
       ...endpoint.descriptor,
       url: `http://127.0.0.1:${port}/mcp`,
