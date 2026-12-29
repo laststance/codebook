@@ -288,9 +288,23 @@ Owner, 2026-12-28: development works on code it has never seen ([goal](PRODUCT_G
 
 ## Commands and checks
 
-- Node per `.node-version` (mirrored in `extension/.node-version`: version manager's shim reads nearest package's `engines` there), pnpm per extension's `packageManager`, Bun per `.bun-version`.
-  - `pnpm install` doesn't provide Bun: install that version, e.g. `curl -fsSL https://bun.com/install | bash -s "bun-v$(cat .bun-version)"`, else commit hook and format check fail.
-  - Put that Node's own `bin` first in `PATH`; run from repo root.
+- **New clone or worktree:** `node tools/setup.mjs` once, before anything else (any Node from 22 on starts it; safe to repeat; `--check` only tells what is missing). It brings pinned Node, Bun and pnpm, packages with commit hook, Reader DOM tools, session watch, and local settings and notes of unfinished work from private repository. Lockfile or pin changed → run it again.
+- Then in each shell: `source tools/env.sh` (pinned Node and Bun first in `PATH`, locale the tests expect); run from repo root.
+- Node per `.node-version` (mirrored in `extension/.node-version`: version manager's shim reads nearest package's `engines` there), pnpm per extension's `packageManager`, Bun per `.bun-version`; without pinned Bun commit hook and format check fail.
+- **What stands in no commit is saved, never left in one checkout:** script used in second cycle moves from `.gstack/tmp` into `tools/`; unfinished branch is pushed; `node tools/private-files.mjs save` (settings, `.gstack/tmp`, evidence in `artifacts/` that rotation has not archived) at every pause and handoff and before checkout is deleted. `restore evidence` brings evidence back; archived cycles come back with `rotate-artifacts.mjs --restore`.
+
+Helpers in `tools/` (each file's first lines: use, options):
+
+| Helper | For |
+| --- | --- |
+| `tools/slot.sh <command …>` | build or suite while other worktrees or agents build: waits for free place (`SLOTS`, 2 by default) |
+| `tools/ask-codex.sh <question.txt>` | outside check of plan or range; answer lands beside question |
+| `tools/answer-threads.mjs <PR> [<answers.json>]` | lists open hosted review threads; answers and resolves all at once |
+| `tools/qa-vm/setup-guest.sh` | prepares or completes macOS QA machine: editors, Chrome, OBS, Node, QA settings |
+| `tools/qa-vm/install-build.sh <revision>` | puts build of `qa-build.mjs` into machine's editors |
+| `tools/qa-vm/vm.sh <step> …` | clicks, keys, palette commands and reduced pictures in machine, with `cua do` target of its own |
+| `tools/qa-vm/guest/` (in machine: `~/qa/scripts/`) | `read-chat.py`: what chat said and called; `read-run.py`: journal of run; `search-secrets.py`: secret or typed word in saved files; `obsws.mjs`: OBS |
+| `tools/drive/run.sh <scenario> [<editor>]` | drives installed build along written path through made-up application, before chat trial costs credits: checks mechanism, no trial, no evidence about chat |
 
 Delivery commands (`--help` prints usage, exit codes, `E_…` codes; refusal's first line = code, last line `Fix:`):
 
@@ -348,7 +362,7 @@ Formatting: `pnpm --dir extension format` / `format:check` and lint-staged hook 
 **Reader DOM** (`reader-dom.yml`).
 
 - Five checks: `study-bootstrap-qa.mjs`, `wiki-reader-dom-qa.mjs` (Wiki reader rail with end sentences, 640–1200 px; at 960 × 600 they fit rail ≤ 45vh), `study-reading-pose-qa.mjs`, `understanding-focus-qa.mjs`, `repository-return-qa.mjs`. Each `extension/scripts/*-qa.mjs` runs in workflow or listed retired in `workflowPins.test.mjs`.
-- Setup once per checkout or worktree, before gate (its five Reader DOM checks) or Reader DOM check runs there (`npm ci` again after lockfile changes): `(cd .github/reader-dom && npm ci --ignore-scripts)` (pins `playwright-cli` 0.1.24); `export PATH="$PWD/.github/reader-dom/node_modules/.bin:$PATH"`; `playwright-cli install-browser ffmpeg`; installed Chrome (or `PLAYWRIGHT_MCP_EXECUTABLE_PATH`).
+- Needs `tools/setup.mjs` in same checkout or worktree (`npm ci` there again after lockfile changes; pins `playwright-cli` 0.1.24), `tools/env.sh` sourced, and installed Chrome (or `PLAYWRIGHT_MCP_EXECUTABLE_PATH`).
 - Run `node extension/scripts/<check>-qa.mjs verify <folder>` after build, one folder per concurrent run. Check passes flow to browser CLI as file (arguments > 131,072 bytes fail with `spawn E2BIG`).
 - New case: uses only `page`, `options` and own definitions (no import; `page.evaluate` takes values as arguments); writes revisions as `revisionAt(n)` (Saved studies: `savedRevision`); fails first under `red <folder>` (all five checks take it).
 
