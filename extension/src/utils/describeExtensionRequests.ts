@@ -32,7 +32,7 @@ function describeRequest(
   const start = operation === 0 ? 'the start of the opening' : 'the input'
   const act =
     request.type === 'websocket'
-      ? `opened a WebSocket to ${request.host}${request.path ?? ''}`
+      ? `asked ${request.host}${request.path ?? ''} for a WebSocket`
       : `sent ${request.method} ${place}`
   return `${sender} ${act} (${request.sentAfterMs} ms after ${start}, ${describeRequestState(request)})`
 }

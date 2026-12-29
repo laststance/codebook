@@ -35,6 +35,8 @@ export type FakeOwnedChromeBehaviour = {
   workerHeap?: number[]
   /** The first this many `Extensions.triggerAction` commands are refused because their tab shows in no window. */
   windowlessTabs?: number
+  /** The first this many popups close as soon as somebody attaches to them, as Chrome 154 does while another browser starts. */
+  vanishingPopups?: number
   /** Whether `Extensions.triggerAction` opens the popup. */
   popupOpens: boolean
   /** What stands behind the address of the popup that the manifest names, such as `#/home`. */
@@ -47,6 +49,8 @@ export type FakeOwnedChromeBehaviour = {
   popupAddress?: string
   /** The popups that the extension set for one tab alone, by the tab's id. */
   tabPopups?: Record<number, string>
+  /** The address of a tab that the seed left in front of the empty first one. */
+  tabInFront?: string
   /** The tabs of all windows; the popup stands over the last one. One tab, 11, when left out. */
   tabIds?: number[]
   /** Runs when a command arrives, before it is answered. */
@@ -231,6 +235,7 @@ export function fakeOwnedChrome(
   }
   const heapFigures = [...(behaviour.workerHeap ?? [])]
   let windowlessTabsLeft = behaviour.windowlessTabs ?? 0
+  let vanishingPopupsLeft = behaviour.vanishingPopups ?? 0
   let emptyDocumentLooksLeft = behaviour.emptyDocumentLooks ?? 0
   const sessions = new Map<string, string>()
   let targetCount = 0
@@ -309,8 +314,29 @@ export function fakeOwnedChrome(
         return { product: behaviour.browserProduct ?? 'Chrome/156.0.0.1' }
       case 'Target.getTargets':
         return { targetInfos: listTargets(params) }
+      case 'Target.getTargetInfo': {
+        const targetId = String(params.targetId)
+        const page = createdPages.get(targetId)
+        if (page) page.url = behaviour.siteMovesTo ?? page.url
+        return {
+          targetInfo: {
+            targetId,
+            type: 'page',
+            url: behaviour.siteState === '' ? 'about:blank' : page?.url,
+          },
+        }
+      }
       case 'Target.attachToTarget': {
         const targetId = String(params.targetId)
+        if (targetId === 'popup-1' && vanishingPopupsLeft > 0) {
+          vanishingPopupsLeft -= 1
+          popupPage = undefined
+          throw new FlatCdpCommandError(
+            method,
+            -32602,
+            'No target with given id found',
+          )
+        }
         const session = `session-${targetId}`
         sessions.set(session, targetId)
         return { sessionId: session }
@@ -364,11 +390,8 @@ export function fakeOwnedChrome(
         return {}
       case 'Runtime.evaluate': {
         // A page of a site answers for its document alone.
-        const site = sitePageOf(sessionId)
-        if (site) {
-          site.url = behaviour.siteMovesTo ?? site.url
+        if (sitePageOf(sessionId))
           return { result: { value: behaviour.siteState ?? 'complete' } }
-        }
         assertExtensionPage(sessionId)
         const isEmptyDocument = emptyDocumentLooksLeft > 0
         if (isEmptyDocument) emptyDocumentLooksLeft -= 1
@@ -441,6 +464,22 @@ export function fakeOwnedChrome(
     if (Array.isArray(params.filter))
       return [
         { targetId: 'tab-1', type: 'tab', url: 'about:blank' },
+        ...(behaviour.tabInFront === undefined
+          ? []
+          : [
+              {
+                targetId: 'tab-in-front',
+                type: 'tab',
+                url: behaviour.tabInFront,
+                embedderData: { tabActive: true },
+              },
+              {
+                targetId: 'page-in-front',
+                type: 'page',
+                url: behaviour.tabInFront,
+              },
+            ]),
+        { targetId: 'page-1', type: 'page', url: 'about:blank' },
         ...[...createdPages.entries()].map(([targetId, { url }]) => ({
           targetId: `tab-of-${targetId}`,
           type: 'tab',

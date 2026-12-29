@@ -109,6 +109,31 @@ test('startContentScriptHostServer serves built-in HTML, enforces Host header, a
   assert.equal(server.isRunning(), false)
 })
 
+// protects=a page reaches the browser as what its declared name says: a PDF opens in the viewer, and a page that is a link to a file without an ending opens as a page; fails_when=either is sent as a stream of bytes, which Chrome loads down; no_claim=Chrome's viewer (chromeExtensionOpeningRealChrome.test.ts)
+test('the host page is served as what its declared name says', async (context) => {
+  // Arrange
+  const serve = async (pathname: string, absolutePath: string) => {
+    const server = await startContentScriptHostServer({
+      kind: 'file',
+      hostname: '127.0.0.1',
+      pathname,
+      pageRoot: tmpdir(),
+      absolutePath,
+      bytes: Buffer.from('bytes'),
+    })
+    context.after(() => server.close())
+    return (await rawGet(server.port, pathname, `127.0.0.1:${server.port}`))
+      .contentType
+  }
+  // Act
+  const types = [
+    await serve('/paper.pdf', '/repo/paper.pdf'),
+    await serve('/host.html', '/repo/generated/host-without-ending'),
+  ]
+  // Assert
+  assert.deepEqual(types, ['application/pdf', 'text/html; charset=utf-8'])
+})
+
 // protects=custom pagePath serves exact pinned bytes even if the disk file changes later, serves confined sibling assets under the page directory, and blocks dotfiles and parent/symlink escapes; fails_when=unpinned disk bytes leak, sibling assets 404, or dotfiles/escaped files are served; no_claim=Chrome CSS loading
 test('startContentScriptHostServer serves pinned custom HTML bytes and confines sibling assets', async (context) => {
   // Arrange

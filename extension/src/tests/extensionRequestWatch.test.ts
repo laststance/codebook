@@ -9,7 +9,10 @@ import { fakeExtensionSurface } from './utils/fakeExtensionSurface'
 const EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop'
 
 /** Starts a watch over a browser connection on which the named session never confirms anything. */
-async function startWatch(silentSession?: string) {
+async function startWatch(
+  silentSession?: string,
+  answers: Parameters<typeof fakeExtensionSurface>[0] = {},
+) {
   const surface = fakeExtensionSurface({
     'Network.enable': (_params, sent) => {
       if (silentSession && sent.at(-1)?.sessionId === silentSession)
@@ -17,6 +20,7 @@ async function startWatch(silentSession?: string) {
       return {}
     },
     'Target.attachToBrowserTarget': () => ({ sessionId: 'documents' }),
+    ...answers,
   })
   const log = new ExtensionRequestLog({ surface: 'popup', maskers: [] })
   const watch = new ExtensionRequestWatch({
@@ -237,7 +241,7 @@ test('the opening of a WebSocket is a request, with its answer or its failure', 
   // Assert
   assert.equal(
     fact?.sentence,
-    'Before operation 1, Codebook observed 2 requests of the extension: the popup opened a WebSocket to localhost:4230/open (10 ms after the start of the opening, status 101 received); the popup opened a WebSocket to localhost:4230/refused (10 ms after the start of the opening, failed or cancelled).',
+    'Before operation 1, Codebook observed 2 requests of the extension: the popup asked localhost:4230/open for a WebSocket (10 ms after the start of the opening, status 101 received); the popup asked localhost:4230/refused for a WebSocket (10 ms after the start of the opening, failed or cancelled).',
   )
 })
 
@@ -255,6 +259,23 @@ test('a worker that does not answer makes the list unsettled until it has ended'
 
   // Assert
   assert.deepEqual([before, during, after], [true, false, true])
+})
+
+// protects=a list says so when a part of the extension could not be listened to at all; fails_when=the popup's own workers are out of reach and the list still reads as whole; no_claim=when Chrome refuses it
+test('a popup whose own workers cannot be heard leaves the list unsettled', async () => {
+  // Arrange
+  const { watch } = await startWatch(undefined, {
+    'Target.setAutoAttach': (_params, sent) => {
+      if (sent.at(-1)?.sessionId === 'popup') throw new Error('Not allowed')
+      return {}
+    },
+  })
+
+  // Act
+  const isSettled = await watch.settle()
+
+  // Assert
+  assert.equal(isSettled, false)
 })
 
 // protects=nothing keeps listening in the browser once the run is cleaned up; fails_when=a request after the release is still kept, the browser still attaches to new workers, or a second release asks again; no_claim=the order of the run's cleanup

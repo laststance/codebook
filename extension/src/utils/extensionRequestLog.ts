@@ -96,6 +96,8 @@ export class ExtensionRequestLog {
   private readonly operations = new Map<number, OperationRequests>()
   /** The kept request behind each request of a session, so its answer reaches it. */
   private readonly keptByKey = new Map<string, KeptRequest>()
+  /** The operation of each request without an answer that its code could wait for, also of one that is only counted. */
+  private readonly awaited = new Map<string, number>()
 
   constructor(
     private readonly options: {
@@ -125,6 +127,7 @@ export class ExtensionRequestLog {
         response: event.redirectResponse,
       })
     this.keptByKey.delete(key)
+    this.awaited.delete(key)
     const listable = listableRequestOf(event)
     // Before the opening began nothing is the extension's own doing.
     if (listable === undefined || this.beganAtMs.length === 0) return
@@ -133,6 +136,8 @@ export class ExtensionRequestLog {
     const operation = this.operationAt(sentAtMs)
     const requests = this.requestsOf(operation)
     if (type === undefined) return void requests.resourcesAtMs.push(sentAtMs)
+    // A beacon's answer reaches no code.
+    if (type !== 'ping') this.awaited.set(key, operation)
     // The first requests of an operation are the ones listed; later ones are only counted.
     if (requests.kept.length >= PAGE_REQUEST_FACT_LIMIT)
       return void requests.countedAtMs.push(sentAtMs)
@@ -154,11 +159,9 @@ export class ExtensionRequestLog {
     this.keptByKey.set(key, kept)
   }
 
-  /** Whether a listed request of an operation has no answer yet that its code could wait for; a beacon's answer reaches no code. @example log.hasUnanswered(0) // => true */
+  /** Whether a request of an operation, listed or only counted, has no answer yet that its code could wait for. @example log.hasUnanswered(0) // => true */
   hasUnanswered(operation: number): boolean {
-    return (this.operations.get(operation)?.kept ?? []).some(
-      ({ state, type }) => state === 'unanswered' && type !== 'ping',
-    )
+    return [...this.awaited.values()].includes(operation)
   }
 
   /** Notes that a request's status line arrived. */
@@ -169,6 +172,7 @@ export class ExtensionRequestLog {
       'requestId' | 'timestamp'
     > & { response: AnswerFacts },
   ): void {
+    this.awaited.delete(keyOf(sessionId, event.requestId))
     const request = this.openRequestOf(sessionId, event.requestId)
     if (request === undefined) return
     const { response } = event
@@ -191,6 +195,7 @@ export class ExtensionRequestLog {
     sessionId: CdpSessionId,
     event: Pick<Protocol.Network.LoadingFailedEvent, 'requestId' | 'timestamp'>,
   ): void {
+    this.awaited.delete(keyOf(sessionId, event.requestId))
     const request = this.openRequestOf(sessionId, event.requestId)
     if (request === undefined) return
     request.state = 'failed'

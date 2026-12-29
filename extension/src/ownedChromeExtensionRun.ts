@@ -1065,6 +1065,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       // What the opening alone changes is told against the state before it.
       this.reader = this.createReader(resolved, browser)
       this.beforeRead = await this.reader.read()
+      this.assertAccepting()
     }
     // A dialog that the extension opens as it starts blocks it: heard from the first statement on.
     this.executor = this.createExecutor(resolved, browser, debug, sessionId)
@@ -1126,18 +1127,19 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     pauseState: ExtensionPauseState,
   ): Promise<void> {
     const clock = startUnpausedClock(pauseState)
+    const isWaiting = (): boolean => this.requests?.hasUnanswered(0) === true
     try {
       let wasWaiting: boolean
       do {
         // An answer that comes during the quiet time gives what it sets off a quiet time of its own.
-        wasWaiting = this.requests?.hasUnanswered(0) === true
+        wasWaiting = isWaiting()
         await waitUntilExtensionSettled(
           pauseState,
           this.isOpeningStopLeft(openingStops) ? EXTENSION_OPENING_QUIET_MS : 0,
           this.abort.signal,
         )
       } while (
-        wasWaiting &&
+        (wasWaiting || isWaiting()) &&
         this.isOpeningStopLeft(openingStops) &&
         clock.elapsedMs() < EXTENSION_OPENING_BOUND_MS
       )
@@ -1441,6 +1443,14 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     // Target events only arrive once discovery is on; a failure here only means the loss goes unnoticed until a read fails.
     void cdp
       .request('Target.setDiscoverTargets', { discover: true })
+      .then(() => cdp.request('Target.getTargets', {}))
+      .then((answer) => {
+        // One that closed before nobody will tell any more, and the debugger would wait for it to the end of the setup time.
+        const targetIds = readCdpTargets(answer).map(({ targetId }) => targetId)
+        // A browser always has a page of its own to name.
+        if (targetIds[0] && !targetIds.includes(browser.surfaceTargetId))
+          void this.onSurfaceLost(resolved)
+      })
       .catch(() => undefined)
   }
 

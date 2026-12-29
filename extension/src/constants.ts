@@ -5626,6 +5626,8 @@ export const EXTENSION_REQUEST_HOST_LIMIT_CHARS = 260
 export const EXTENSION_BRIDGE_PAYLOAD_LIMIT_BYTES = 256 * 1024 * 1024
 /** How long nothing has to be paused at the opening before the run takes it for ended, while a stop of the opening was not reached yet: a page's first effects come right after it loaded (ms). */
 export const EXTENSION_OPENING_QUIET_MS = 500
+/** How often the extension's action is pressed at most until its popup stays open: while another browser starts beside it, Chrome closes a popup now and then right after it opened. The page it waits on runs none of the extension's code, so another press changes nothing. */
+export const EXTENSION_POPUP_PRESS_LIMIT = 3
 /** The files of a repository that a browser shows in a tab instead of loading them down; a popup can be opened over any of them. */
 export const BROWSER_PAGE_EXTENSIONS: readonly string[] = [
   '.html',

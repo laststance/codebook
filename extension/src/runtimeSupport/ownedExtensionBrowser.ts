@@ -22,6 +22,7 @@ import {
   EXTENSION_CDP_COMMAND_TIMEOUT_MS,
   EXTENSION_HOST_PAGE_CLOSE_BOUND_MS,
   EXTENSION_OPEN_BOUND_MS,
+  EXTENSION_POPUP_PRESS_LIMIT,
   EXTENSION_POLL_COMMAND_MIN_TIMEOUT_MS,
   EXTENSION_SEED_BOUND_MS,
   EXTENSION_SEED_REFUSAL_LIMIT_CHARS,
@@ -1010,8 +1011,32 @@ function isWindowlessTab(error: unknown): boolean {
 }
 
 /**
+ * Chooses the tabs on which the action can be pressed, the best one first.
+ *
+ * Why it exists: pressing brings a tab forward, and the one that the seed left in front has to stay there. Called by {@link triggerAction} at each look.
+ * @param tabTargetId - The page that Codebook opened for the popup, if any.
+ * @returns The tab of that page; without one the tabs in front of their windows, and then the empty ones, for a Chrome that does not say which is in front.
+ * @example tabsToPress([{ targetId: 'a', type: 'tab', url: 'about:blank' }], undefined) // => that tab
+ */
+function tabsToPress(
+  targets: readonly CdpTargetInfo[],
+  tabTargetId: string | undefined,
+): CdpTargetInfo[] {
+  const tabs = targets.filter(({ type }) => type === 'tab')
+  if (tabTargetId !== undefined) {
+    // A page can have changed its own address since it loaded, so its present one is read.
+    const page = targets.find(({ targetId }) => targetId === tabTargetId)
+    return tabs.filter(({ url }) => url === page?.url)
+  }
+  const inFront = tabs.filter(({ isInFront }) => isInFront)
+  return inFront.length > 0
+    ? inFront
+    : tabs.filter(({ url }) => url === BLANK_PAGE_URL)
+}
+
+/**
  * Triggers the extension's toolbar action on a tab, which opens the popup set for it. Called by {@link openWaitingPopup}.
- * @param tabTargetId - The page that Codebook opened for the popup; the empty first tab when left out. Chrome opens the popup over the tab in front of that tab's window, and lets the extension read that one.
+ * @param tabTargetId - The page that Codebook opened for the popup; when left out, the tab in front, as a learner would press it.
  * @throws {@link StudyError} `POPUP_NOT_OPENED` when no such tab takes the action within the open bound.
  */
 async function triggerAction(
@@ -1026,14 +1051,15 @@ async function triggerAction(
         filter: [{ type: 'tab' }, { type: 'page' }],
       }),
     )
-    // A page can have changed its own address since it loaded, so its present one is read.
-    const tabUrl =
-      tabTargetId === undefined
-        ? BLANK_PAGE_URL
-        : targets.find(({ targetId }) => targetId === tabTargetId)?.url
-    for (const { targetId } of targets.filter(
-      ({ type, url }) => type === 'tab' && url === tabUrl,
-    )) {
+    for (const { targetId, url } of tabsToPress(targets, tabTargetId)) {
+      // The learner who presses has the page before them, and Chrome 154 loses fewer popups then. The command takes the page, not its tab.
+      const page = targets.find(
+        (target) => target.type === 'page' && target.url === url,
+      )
+      if (page)
+        await session.cdp
+          .request('Target.activateTarget', { targetId: page.targetId })
+          .catch(() => undefined)
       const isTriggered = await extensionCommand(
         session.cdp,
         session.chromeVersion,
@@ -1055,7 +1081,7 @@ async function triggerAction(
 }
 
 /**
- * Opens the page that a popup opens over in a tab, brings it to the front as a learner who presses the action on it, and waits until it has loaded. Called by {@link openWaitingPopup}.
+ * Opens the page that a popup opens over in a tab, and waits until it has loaded. Called by {@link openWaitingPopup}.
  * @returns The page's target.
  * @throws `RUNTIME_FAILED` when no page opens there within the open bound; one that keeps loading is taken as it stands then.
  */
@@ -1066,26 +1092,30 @@ async function openTab(session: Session, url: string): Promise<string> {
     'targetId',
   )
   const budget = new PollBudget(EXTENSION_OPEN_BOUND_MS)
-  await withTargetSession(session, targetId, async (pageSessionId) => {
-    // Look whether the page is there, pause; the last look comes after the last pause.
-    for (;;) {
-      assertNotStopped(session.signal)
-      const state = await askTarget(
-        session,
-        pageSessionId,
-        "location.protocol.startsWith('http') ? document.readyState : ''",
+  /** What the page is at now: nothing while Chrome has not opened it, then how far it has loaded. */
+  const readState = async (): Promise<unknown> => {
+    const { targetInfo } = await cdp.request('Target.getTargetInfo', {
+      targetId,
+    })
+    const [page] = readCdpTargets({ targetInfos: [targetInfo] })
+    // Attached to before it has opened, a page never opens in Chrome 154.
+    if (!page?.url.startsWith('http')) return undefined
+    return withTargetSession(session, targetId, (pageSessionId) =>
+      askTarget(session, pageSessionId, 'document.readyState'),
+    )
+  }
+  // Look whether the page is there, pause; the last look comes after the last pause.
+  for (;;) {
+    assertNotStopped(session.signal)
+    const state = await readState()
+    if (state === 'complete' || (state && budget.isSpent())) return targetId
+    if (budget.isSpent())
+      throw new StudyError(
+        'RUNTIME_FAILED',
+        'The page that the popup opens over did not load.',
       )
-      if (state === 'complete' || (state && budget.isSpent())) return
-      if (budget.isSpent())
-        throw new StudyError(
-          'RUNTIME_FAILED',
-          'The page that the popup opens over did not load.',
-        )
-      await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
-    }
-  })
-  await cdp.request('Target.activateTarget', { targetId })
-  return targetId
+    await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
+  }
 }
 
 /**
@@ -1121,12 +1151,10 @@ async function inExtension<Result>(
  *
  * Why it exists: Chrome opens a popup only through the action, and the popup's code would run before the debugger can attach.
  * Called by {@link openWaitingPopup}, which sets the popups back once one is open.
- * @param surfaceUrl - The popup that the run is about.
- * @throws `POPUP_NOT_OPENED` when the action opens the run's popup over no tab.
+ * @throws `POPUP_NOT_OPENED` when the extension does not answer.
  */
 async function replaceActionPopups(
   session: Session,
-  surfaceUrl: string,
 ): Promise<z.infer<typeof actionPopupsSchema>> {
   const popups = actionPopupsSchema.safeParse(
     await inExtension(session, (sessionId) =>
@@ -1137,12 +1165,7 @@ async function replaceActionPopups(
       ),
     ),
   ).data
-  if (
-    popups === undefined ||
-    ![popups.common, ...popups.tabs.map(({ address }) => address)].some(
-      (address) => isSamePage(address, surfaceUrl),
-    )
-  )
+  if (popups === undefined)
     throw new StudyError('POPUP_NOT_OPENED', popupNotOpenedSentence())
   return popups
 }
@@ -1164,16 +1187,15 @@ async function emptyWaitingPage(
   )
 }
 
-/** Waits for the page target that stands at the waiting address, which the action or `Target.createTarget` opened. */
-async function waitingPageOf(session: Session): Promise<string> {
+/** Waits for the page target that stands at the waiting address, which the action opened. @returns `undefined` when none comes within the open bound */
+async function waitingPageOf(session: Session): Promise<string | undefined> {
   const budget = new PollBudget(EXTENSION_OPEN_BOUND_MS)
   // Look for the page, pause; the last look comes after the last pause.
   for (;;) {
     assertNotStopped(session.signal)
     const [page] = await pagesAtUrl(session.cdp, waitingUrlOf(session))
     if (page) return page.targetId
-    if (budget.isSpent())
-      throw new StudyError('POPUP_NOT_OPENED', popupNotOpenedSentence())
+    if (budget.isSpent()) return undefined
     await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
   }
 }
@@ -1225,28 +1247,99 @@ async function openWaitingPopup(
     session.signal,
   )
   await waitForIdleWorker(session)
-  const popups = await replaceActionPopups(session, surfaceUrl)
-  await triggerAction(session, tabTargetId)
-  const targetId = await waitingPageOf(session)
-  const address = await withTargetSession(
-    session,
-    targetId,
-    async (popupSessionId) => {
-      // Chrome lists the popup at its address a moment before the page is there.
-      await waitForHostPage(session, popupSessionId, WAITING_PAGE_MISSING)
-      // The popup's own window tells over which tab it stands.
-      const shown = await askTarget(
-        session,
-        popupSessionId,
-        `(${restoreActionPopupsInExtension.toString()})(${JSON.stringify(popups)})`,
-      )
-      await emptyWaitingPage(session, popupSessionId)
-      return String(shown)
-    },
-  )
-  if (!isSamePage(address, surfaceUrl))
+  const popups = await replaceActionPopups(session)
+  const addresses = [popups.common, ...popups.tabs.map((tab) => tab.address)]
+  if (!addresses.some((address) => isSamePage(address, surfaceUrl)))
     throw new StudyError('POPUP_NOT_OPENED', popupNotOpenedSentence())
-  return { targetId, address }
+  return pressUntilOpen(session, { surfaceUrl, tabTargetId, popups })
+}
+
+/**
+ * Presses the extension's action until the run's popup stands open and stays, with every worker ended.
+ * Called by {@link openWaitingPopup} once the waiting page is set.
+ * @param pressed - The popup of the run, the page it opens over, and what the action opened before the waiting page.
+ * @throws `POPUP_NOT_OPENED` when it is another popup, or none stays after {@link EXTENSION_POPUP_PRESS_LIMIT} presses.
+ */
+async function pressUntilOpen(
+  session: Session,
+  {
+    surfaceUrl,
+    tabTargetId,
+    popups,
+  }: {
+    surfaceUrl: string
+    tabTargetId: string | undefined
+    popups: z.infer<typeof actionPopupsSchema>
+  },
+): Promise<WaitingSurface> {
+  // Press until the popup stays, the last time at the limit.
+  for (let press = 1; press <= EXTENSION_POPUP_PRESS_LIMIT; press += 1) {
+    // A popup that closed may have set its own page back already.
+    if (press > 1) await replaceActionPopups(session)
+    await triggerAction(session, tabTargetId)
+    const popup = await takeOpenedPopup(session, popups)
+    if (popup === undefined) continue
+    if (!isSamePage(popup.address, surfaceUrl)) break
+    await stopWokenWorkers(session)
+    // It can still close while the workers end; nobody would tell the run.
+    if (await isOpenPage(session, popup.targetId)) return popup
+  }
+  throw new StudyError('POPUP_NOT_OPENED', popupNotOpenedSentence())
+}
+
+/** Ends the workers that the opening of a tab or a popup woke: the debugger stops only in one that starts after it attached. The waiting page wakes none. */
+async function stopWokenWorkers(session: Session): Promise<void> {
+  await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)
+}
+
+/** Whether Chrome still lists a page. */
+async function isOpenPage(
+  { cdp }: Session,
+  targetId: string,
+): Promise<boolean> {
+  return readCdpTargets(await cdp.request('Target.getTargets', {})).some(
+    (target) => target.targetId === targetId,
+  )
+}
+
+/**
+ * Takes the popup that a press opened: empties its waiting page and sets the extension's own popups back.
+ * Called by {@link openWaitingPopup} after each press.
+ * @param popups - What the action opened before Codebook put the waiting page there.
+ * @returns The popup with the address it goes to; `undefined` when none came or it closed again.
+ * @throws What ends the launch: a lost connection or an accepted stop.
+ */
+async function takeOpenedPopup(
+  session: Session,
+  popups: z.infer<typeof actionPopupsSchema>,
+): Promise<WaitingSurface | undefined> {
+  const targetId = await waitingPageOf(session)
+  if (targetId === undefined) return undefined
+  try {
+    const address = await withTargetSession(
+      session,
+      targetId,
+      async (popupSessionId) => {
+        // Chrome lists the popup at its address a moment before the page is there.
+        await waitForHostPage(session, popupSessionId, WAITING_PAGE_MISSING)
+        await emptyWaitingPage(session, popupSessionId)
+        // The popup's own window tells over which tab it stands.
+        return askTarget(
+          session,
+          popupSessionId,
+          `(${restoreActionPopupsInExtension.toString()})(${JSON.stringify(popups)})`,
+        )
+      },
+    )
+    return { targetId, address: String(address) }
+  } catch (error) {
+    assertNotStopped(session.signal)
+    if (isConnectionLost(error)) throw error
+    await session.cdp
+      .request('Target.closeTarget', { targetId })
+      .catch(() => undefined)
+    return undefined
+  }
 }
 
 /** Opens a tab for a page of the extension, on a page that runs none of its code. Called by {@link openRunSurfaceTargets}; see {@link openWaitingPopup}. */
@@ -1267,6 +1360,7 @@ async function openWaitingPage(
     })
     await emptyWaitingPage(session, pageSessionId)
   })
+  await stopWokenWorkers(session)
   return { targetId, address: surfaceUrl }
 }
 
@@ -1873,8 +1967,6 @@ async function openRunSurfaceTargets(
     run.surface.kind === 'popup'
       ? await openWaitingPopup(session, run.surfaceUrl, run.tab?.url)
       : await openWaitingPage(session, run.surfaceUrl)
-  // Opening the tab or the popup can have woken the worker, and the debugger stops only in one that starts after it attached. The waiting page wakes none.
-  await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)
   return {
     surfaceTargetId: surface.targetId,
     workerHostTargetId: undefined,

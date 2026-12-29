@@ -337,6 +337,32 @@ test('an operation waits for its open request until it is answered, and never fo
   )
 })
 
+// protects=an extension that starts with many requests is followed to the answer of the last one; fails_when=a request behind the listed ones is forgotten, so the opening ends before its answer; no_claim=how many a popup sends
+test('an operation waits for a request that is only counted too', () => {
+  // Arrange
+  const log = openedLog()
+  for (let index = 1; index <= 9; index += 1)
+    log.start(
+      'surface',
+      'popup',
+      sent(String(index), `http://localhost:4230/${index}`, index),
+    )
+  const answer = (requestId: string): void =>
+    log.answered('popup', {
+      requestId,
+      timestamp: 500.03,
+      response: { status: 200 },
+    })
+  for (let index = 1; index <= 8; index += 1) answer(String(index))
+
+  // Act
+  const beforeLast = log.hasUnanswered(0)
+  answer('9')
+
+  // Assert
+  assert.deepEqual([beforeLast, log.hasUnanswered(0)], [true, false])
+})
+
 // protects=an address that a learner typed as a secret stands in no request, in whichever spelling the browser writes it; fails_when=the host is kept because its letters differ from the typed ones; no_claim=a secret that the extension takes apart itself
 test('a host that belongs to a typed address is masked, whatever its spelling', () => {
   // Arrange

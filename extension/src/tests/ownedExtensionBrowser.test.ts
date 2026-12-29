@@ -144,6 +144,7 @@ test('launch lets the installed worker end its work, stops it, seeds, opens the 
     'Target.attachToTarget',
     'Runtime.evaluate',
     'Target.detachFromTarget',
+    'Target.activateTarget',
     'Extensions.triggerAction',
     // In the open popup, once its page is there: its own page set back for the next press, and the waiting page emptied.
     'Target.attachToTarget',
@@ -585,6 +586,69 @@ test('the popup opens over a page that is still loading when the wait for it end
   })
   // Assert
   assert.equal(targetId, 'tab-of-created-1-http://127.0.0.1:51234/app.html')
+})
+
+// Value: protects=a run starts although Chrome closes the popup again right after it opened, as it does now and then while another browser starts beside it; fails_when=the first lost popup ends the start, or the next press opens the extension's own page before the debugger is there; seam=the stand-in Chrome; no_claim=how often a real Chrome does it (4 of 36 openings of Chrome 154 beside two others)
+test('the action is pressed again when the popup closes by itself', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(healthy({ vanishingPopups: 2 }))
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root),
+    chrome.dependencies,
+  )
+  await browser.close()
+  // Assert
+  assert.equal(browser.surfaceTargetId, 'popup-1')
+  assert.equal(
+    chrome.commands.filter(
+      ({ method }) => method === 'Extensions.triggerAction',
+    ).length,
+    3,
+  )
+  assert.equal(
+    chrome.popupsSet.at(-1),
+    `chrome-extension://${EXTENSION_ID}/popup.html`,
+  )
+})
+
+// Value: protects=a popup that Chrome closes each time ends the start with that reason; fails_when=the start presses without end; seam=the stand-in Chrome; no_claim=why it closes
+test('launch gives up when the popup closes after every press', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(healthy({ vanishingPopups: 9 }))
+  // Act
+  const error = await failureOf(launchOptions(root), chrome)
+  // Assert
+  assert.equal(error.code, 'POPUP_NOT_OPENED')
+})
+
+// Value: protects=the tab that the chat's seed left in front stays there and has the popup over it, as when a learner presses the icon there; fails_when=the empty first tab is brought forward for the press, so the extension names another page than the prepared one; seam=the stand-in Chrome's tabs; no_claim=what a real Chrome lets the extension read then (chromeExtensionOpeningRealChrome.test.ts)
+test('the action is pressed on the tab in front when no page was declared', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(
+    healthy({ tabInFront: 'https://site.example/' }),
+  )
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root),
+    chrome.dependencies,
+  )
+  await browser.close()
+  // Assert
+  assert.deepEqual(
+    chrome.commands
+      .filter(({ method }) =>
+        ['Target.activateTarget', 'Extensions.triggerAction'].includes(method),
+      )
+      .map(({ method, params }) => [method, params.targetId]),
+    [
+      ['Target.activateTarget', 'page-in-front'],
+      ['Extensions.triggerAction', 'tab-in-front'],
+    ],
+  )
 })
 
 // Value: protects=a popup opens in whichever window the action is pressed, and the extension finds its popups as it had set them: also with a second window from the seed, and with a popup for one tab; fails_when=the waiting page is set for the tab of one window alone and the real popup opens in the other one, or a tab's own popup is lost or replaced by the common one; seam=the stand-in Chrome's action; no_claim=which window a real Chrome picks

@@ -263,7 +263,11 @@ trailer<</Root 1 0 R>>
 `
 
 for (const { name, pagePath, shown } of [
-  { name: 'a PDF', pagePath: 'paper.pdf', shown: 'paper.pdf' },
+  {
+    name: 'a page of a PDF',
+    pagePath: 'paper.pdf#page=1',
+    shown: 'paper.pdf#page=1',
+  },
   {
     name: 'a page with a query',
     pagePath: 'plain.html?type=pdf',

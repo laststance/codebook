@@ -70,12 +70,11 @@ function sendHostPage(
   response: ServerResponse,
   hostPage: ResolvedExtensionHostPage,
 ): void {
-  const isFile = hostPage.kind === 'file'
-  const bytes = isFile ? hostPage.bytes : builtInHostHtml(hostPage.title)
+  const bytes =
+    hostPage.kind === 'file' ? hostPage.bytes : builtInHostHtml(hostPage.title)
   response.writeHead(200, {
-    'Content-Type': contentTypeOfPath(
-      isFile ? hostPage.absolutePath : hostPage.pathname,
-    ),
+    // The declared name says what the page is, also for a link to a file of another name.
+    'Content-Type': contentTypeOfPath(hostPage.pathname),
     'Content-Length': bytes.byteLength,
     'Cache-Control': STATIC_PAGE_CACHE_CONTROL,
   })

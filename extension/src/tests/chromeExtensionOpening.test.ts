@@ -363,6 +363,104 @@ test('the opening goes on until its request is answered, and pauses at the stop 
   await harness.run.stop()
 })
 
+// Value: protects=a popup that closes just before the run listens ends the start at once with its reason; fails_when=nobody tells the run, and the debugger waits for the popup until the setup time is over; seam=the harness's target list; no_claim=how often Chrome closes one then
+test('a popup that is gone before the debugger attaches ends the start at once', async () => {
+  // Arrange
+  let letAttach: () => void = () => undefined
+  const harness = createRunHarness({
+    surfaceAnswers: {
+      'Target.getTargets': () => ({
+        targetInfos: [{ targetId: 'first', type: 'page', url: 'about:blank' }],
+      }),
+    },
+    attachGate: new Promise((resolve) => (letAttach = resolve)),
+  })
+  // Act
+  const preparing = harness.run.prepare().then(
+    () => undefined,
+    (error: { code: string }) => error.code,
+  )
+  await waitUntil(
+    () => harness.run.view().runFailure !== undefined,
+    'the run to hear of it',
+  )
+  letAttach()
+  const failure = await preparing
+  // Assert
+  assert.equal(failure, 'SURFACE_NOT_ATTACHED')
+})
+
+// Value: protects=a stop behind a request is reached also when the request leaves a moment after the page has loaded; fails_when=only requests that were open as the wait began hold the opening, so the run counts as ready with one unanswered; seam=the harness's connection and debugger; no_claim=when a real popup sends
+test('a request that leaves while the opening is about to end holds it until it is answered', async () => {
+  // Arrange
+  const harness = createRunHarness({
+    resolved: resolvedHarnessRun({ stops: [OPENING_STOP] }),
+  })
+  harness.debuggerState.notReached = [1]
+  let isPrepared = false
+  const preparing = harness.run.prepare().then(() => (isPrepared = true))
+  await waitUntil(
+    () => harness.surface.methods().includes('Page.navigate'),
+    'the page to be asked for',
+  )
+  // gstack-timing-ok: within the quiet time that ends an opening; a slow runner sends the request later, and the opening has then ended by itself, which the next check tells
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  harness.surface.emit(
+    'Network.requestWillBeSent',
+    {
+      requestId: '1',
+      type: 'Fetch',
+      request: { url: 'http://localhost:4230/links', method: 'GET' },
+      wallTime: Date.now() / 1_000,
+      timestamp: 5,
+    },
+    'surface-session',
+  )
+  // Act
+  // gstack-timing-ok: longer than the quiet time; a slow runner only waits longer
+  await new Promise((resolve) => setTimeout(resolve, 900))
+  const isPreparedWhileWaiting = isPrepared
+  harness.surface.emit(
+    'Network.responseReceived',
+    { requestId: '1', timestamp: 6, response: { status: 200 } },
+    'surface-session',
+  )
+  await preparing
+  // Assert
+  assert.equal(isPreparedWhileWaiting, false)
+  assert.equal(harness.run.view().phase, 'ready')
+  await harness.run.stop()
+})
+
+// Value: protects=a run that a learner stopped starts nothing any more, also while it reads the state before the opening; fails_when=the read ends after the stop and the extension opens all the same; seam=the harness's document, whose read is held; no_claim=how long such a read takes
+test('a run stopped before its opening never opens the extension', async () => {
+  // Arrange
+  let answerRead: () => void = () => undefined
+  let isReading = false
+  const harness = createRunHarness({
+    resolved: resolvedHarnessRun({
+      stops: [OPENING_STOP],
+      clicks: [],
+      observe: { kind: 'text', selector: '#list' },
+    }),
+    readText: () => {
+      isReading = true
+      return new Promise((resolve) => {
+        answerRead = (): void => resolve({ missing: true })
+      })
+    },
+  })
+  const preparing = harness.run.prepare().catch(() => undefined)
+  await waitUntil(() => isReading, 'the read before the opening')
+  // Act
+  const stopping = harness.run.stop()
+  answerRead()
+  await stopping
+  await preparing
+  // Assert
+  assert.equal(harness.surface.methods().includes('Page.navigate'), false)
+})
+
 // Value: protects=Stop answers at once while the extension's page is held back, as by a stop in a worker that serves the extension's own files; fails_when=the run waits for Chrome's answer first and leaves the browser unconfirmed; seam=the harness's connection, which never answers the navigation; no_claim=how such a worker behaves in Chrome
 test('a stop of the run while its page is held back ends it without waiting for the page', async () => {
   // Arrange

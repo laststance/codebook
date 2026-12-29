@@ -176,7 +176,11 @@ const popupTabSchema = z.strictObject({
     .refine(
       (address) =>
         BROWSER_PAGE_EXTENSIONS.includes(
-          posix.extname(splitExtensionPageAddress(address).path).toLowerCase(),
+          posix
+            .extname(
+              splitExtensionPageAddress(address, BROWSER_PAGE_EXTENSIONS).path,
+            )
+            .toLowerCase(),
         ),
       `expected a file inside the repository that a browser shows: ${BROWSER_PAGE_EXTENSIONS.join(', ')}`,
     )

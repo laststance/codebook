@@ -12,6 +12,7 @@ import type {
   ResolvedPopupTab,
 } from './chromeExtensionContracts'
 import {
+  BROWSER_PAGE_EXTENSIONS,
   CONTENT_SCRIPT_BUILTIN_HOST_PATH,
   EXTENSION_TAB_DEFAULT_TITLE,
   LOOPBACK_ADDRESS,
@@ -339,7 +340,10 @@ async function resolvePopupTab(
       },
       title,
     }
-  const { path, suffix } = splitExtensionPageAddress(pagePath)
+  const { path, suffix } = splitExtensionPageAddress(
+    pagePath,
+    BROWSER_PAGE_EXTENSIONS,
+  )
   const { surfacePath, ...page } = await resolveCustomHostPage(
     repositoryRoot,
     path,

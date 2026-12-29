@@ -303,7 +303,7 @@ test('a popup opens over any file that a browser shows, and over no other', () =
     baselineConfiguration({ surface: { kind: 'popup' }, tab: { pagePath } })
   // Act
   const accepted = [
-    'docs/paper.PDF',
+    'docs/paper.PDF#page=2',
     'site/index.html?view=list#top',
     'images/logo.svg',
   ].map((path) => chromeExtensionConfigSchema.safeParse(withPage(path)).success)

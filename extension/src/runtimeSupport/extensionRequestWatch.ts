@@ -21,6 +21,8 @@ export class ExtensionRequestWatch {
   private readonly senders = new Map<CdpSessionId, ExtensionRequest['sentBy']>()
   /** The browser's own session in which documents without a window are held until they are heard. */
   private documentsSession: CdpSessionId | undefined
+  /** The documents whose own workers cannot be heard, so a request of theirs can be missing. */
+  private readonly unheard = new Set<CdpSessionId>()
   /** Documents without a window that have not said yet whose they are. */
   private readonly unnamed = new Set<CdpSessionId>()
   private readonly listeners: (() => void)[] = []
@@ -75,6 +77,7 @@ export class ExtensionRequestWatch {
       cdp.on('Target.detachedFromTarget', ({ sessionId }) => {
         if (typeof sessionId !== 'string') return
         this.senders.delete(sessionId)
+        this.unheard.delete(sessionId)
         this.unnamed.delete(sessionId)
       }),
     )
@@ -86,13 +89,13 @@ export class ExtensionRequestWatch {
 
   /**
    * Waits until every part of the extension has told what it sent so far.
-   * @returns `false` when one did not answer in time or went away meanwhile, so a request can be missing.
+   * @returns `false` when one did not answer in time or went away meanwhile, or when a part cannot be heard, so a request can be missing.
    */
   async settle(): Promise<boolean> {
     const answers = await Promise.all(
       [...this.senders.keys()].map((sessionId) => this.listenTo(sessionId)),
     )
-    return answers.every(Boolean)
+    return answers.every(Boolean) && this.unheard.size === 0
   }
 
   /** Stops listening. A second call changes nothing. */
@@ -103,9 +106,12 @@ export class ExtensionRequestWatch {
     await this.attachToWorkers(false).catch(() => undefined)
     if (this.documentsSession)
       await this.options.cdp
-        .request('Target.detachFromTarget', {
-          sessionId: this.documentsSession,
-        })
+        .request(
+          'Target.detachFromTarget',
+          { sessionId: this.documentsSession },
+          undefined,
+          PAGE_REQUEST_FLUSH_TIMEOUT_MS,
+        )
         .catch(() => undefined)
   }
 
@@ -138,7 +144,10 @@ export class ExtensionRequestWatch {
         sessionId,
         PAGE_REQUEST_FLUSH_TIMEOUT_MS,
       )
-      .catch(() => undefined)
+      .catch(() => {
+        // A document that is gone already has no workers.
+        if (this.senders.has(sessionId)) this.unheard.add(sessionId)
+      })
   }
 
   /** Lets a target run that was held until it was heard. */
@@ -172,13 +181,19 @@ export class ExtensionRequestWatch {
   }
 
   private async attachToWorkers(isAttaching: boolean): Promise<void> {
-    await this.options.cdp.request('Target.setAutoAttach', {
-      autoAttach: isAttaching,
-      // js-debug alone decides when a worker runs.
-      waitForDebuggerOnStart: false,
-      flatten: true,
-      ...(isAttaching ? { filter: [{ type: 'service_worker' }] } : {}),
-    })
+    await this.options.cdp.request(
+      'Target.setAutoAttach',
+      {
+        autoAttach: isAttaching,
+        // js-debug alone decides when a worker runs.
+        waitForDebuggerOnStart: false,
+        flatten: true,
+        ...(isAttaching ? { filter: [{ type: 'service_worker' }] } : {}),
+      },
+      undefined,
+      // The end of a run waits for no browser that does not answer.
+      isAttaching ? undefined : PAGE_REQUEST_FLUSH_TIMEOUT_MS,
+    )
   }
 
   /** Hears the opening of each WebSocket, which Chrome tells by events of their own; what goes through it is not heard. */
