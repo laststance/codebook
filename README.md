@@ -39,6 +39,18 @@ Until final acceptance begins, development tries Codebook on open-source reposit
 
 Read [AGENTS.md](AGENTS.md) when starting or resuming work. Its text lives in [CLAUDE.md](CLAUDE.md), and `AGENTS.md` is a symbolic link to that file, so Codex (which loads `AGENTS.md`) and Claude Code (which loads `CLAUDE.md`) read the same project instructions; a `.claude/CLAUDE.md` or `CLAUDE.local.md` would make Claude Code read that file instead. PRODUCT_GOAL.md owns the outcomes, AGENTS.md the way of working, and the active cycle Issue the state.
 
+## Set up a clone
+
+You need Git, Node 22 or later to start the setup, and bash or zsh for the commands after it. On Windows, work in WSL2.
+
+```sh
+git clone https://github.com/laststance/codebook.git && cd codebook
+node tools/setup.mjs
+source tools/env.sh
+```
+
+`tools/setup.mjs` installs the pinned Node, Bun and pnpm, the packages with the commit hook and the browser tools of the Reader DOM checks, and names the programs that are still missing. It can run again at any time; `--check` changes nothing. On the owner's account it also brings back local settings and the notes of unfinished work. The commands of daily work stand in [AGENTS.md](AGENTS.md#commands-and-checks). To try the extension itself, read [Development setup](extension/README.md#development-setup).
+
 ## Tracking and continuation
 
 - [Goal Issue #1](https://github.com/laststance/codebook/issues/1) remains open until all acceptance conditions and owner acceptance hold.
