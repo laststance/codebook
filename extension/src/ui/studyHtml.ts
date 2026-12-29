@@ -1482,6 +1482,14 @@ function studyClient(
         : []),
     ]
   }
+  /** Words the announcement of a selected pause and of the page it belongs to; without a name it is empty, which clears the region. Called by {@link announceSelectedPause}. @example pauseAnnouncementOf(name, 'Orders') // => 'Selected stop: … · on Orders' */
+  const pauseAnnouncementOf = (
+    name: PauseNameParts | undefined,
+    pageName: string | undefined,
+  ): string => {
+    if (!name) return ''
+    return `Selected stop: ${name.text}${pageName === undefined ? '' : ` · on ${pageName}`}`
+  }
   // The pause last announced, so a state change is announced once and a repeated message says nothing.
   let announcedPauseKey: string | undefined
   /**
@@ -1499,12 +1507,9 @@ function studyClient(
     const key = name ? `${message.model.observation?.id}` : undefined
     if (key === announcedPauseKey) return
     announcedPauseKey = key
-    const page = name && selectedMoment(message)?.page
     text(
       'pause-announcement',
-      name
-        ? `Selected stop: ${name.text}${page ? ` · on ${page.name}` : ''}`
-        : '',
+      pauseAnnouncementOf(name, selectedMoment(message)?.page?.name),
     )
   }
   /** Clears the stop announcement as the learner leaves the replay, so a screen reader reads no stale stop and reopening the same replay announces it again; called by {@link renderTransport}. @example forgetAnnouncedPause() */
@@ -5755,6 +5760,25 @@ function studyClient(
     link.title = options.learningSteps.showSource
   }
   /**
+   * Finds the page of the application a selected step belongs to. The result has a page of its own, which can be another one than that of the last pause.
+   * Called by {@link linkShownStep}.
+   * @param step - The selected step, if any.
+   * @param learning - The browser replay's learning summary, if any.
+   * @param moment - The step's recorded moment, if any.
+   * @returns The page's name; `undefined` for a step whose page is not known, such as every step of a run over one page.
+   * @example pageNameOfStep(step, learning, moment) // => '/orders/new'
+   */
+  const pageNameOfStep = (
+    step: ReplayLearningStep | undefined,
+    learning: ReplayLearningSummary | undefined,
+    moment: ReturnType<typeof selectedMoment>,
+  ): string | undefined => {
+    const result = learning?.resultSteps?.find(
+      ({ stepId }) => stepId === step?.id,
+    )
+    return result ? result.page : moment?.page?.name
+  }
+  /**
    * Points the links of the selected step at the source of its moment and at the operation it names, and says beside the source which page of the application the moment belongs to; called by {@link renderLearningStep}.
    * @param step - The selected step, if any.
    * @param learning - The browser replay's learning summary, if any.
@@ -5768,11 +5792,7 @@ function studyClient(
   ): void => {
     const moment = step && selectedMoment(message)
     linkToSource('learning-step-link', moment?.sourcePath)
-    // The result has a page of its own, which can be another one than that of the last pause.
-    const result = learning?.resultSteps?.find(
-      ({ stepId }) => stepId === step?.id,
-    )
-    const page = result ? result.page : moment?.page?.name
+    const page = pageNameOfStep(step, learning, moment)
     element('learning-step-page').hidden = page === undefined
     text('learning-step-page', page === undefined ? '' : `on ${page}`)
     const operationLink = element('learning-step-operation')

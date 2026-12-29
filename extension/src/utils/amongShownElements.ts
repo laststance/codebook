@@ -7,23 +7,18 @@
  * @example isKeptHidden(document.querySelector('h1')) // => true for the heading of the page before
  */
 export function isKeptHidden(element: Element): boolean {
+  const hasReactsStyle = (box: Element): boolean =>
+    'style' in box &&
+    box.style instanceof CSSStyleDeclaration &&
+    box.style.getPropertyValue('display') === 'none' &&
+    box.style.getPropertyPriority('display') === 'important'
   // A form answers `form.parentElement` with its own field of that name, so the document's own reading is used.
-  const parentOf = Object.getOwnPropertyDescriptor(
-    Node.prototype,
-    'parentElement',
-  )?.get
   for (
     let box: Element | null = element;
     box;
-    box = parentOf?.call(box) ?? null
+    box = Reflect.get(Node.prototype, 'parentElement', box)
   )
-    if (
-      'style' in box &&
-      box.style instanceof CSSStyleDeclaration &&
-      box.style.getPropertyValue('display') === 'none' &&
-      box.style.getPropertyPriority('display') === 'important'
-    )
-      return true
+    if (hasReactsStyle(box)) return true
   return false
 }
 

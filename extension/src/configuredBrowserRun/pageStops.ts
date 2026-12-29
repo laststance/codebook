@@ -67,6 +67,9 @@ type PausedHit = Extract<PageStopHitVerdict, { action: 'pause' }> & {
   classified?: PageStopPause['classified']
 }
 
+/** Why a hit is let go on before anybody asks whose page it belongs to. */
+type UnjudgedReason = 'repeat-hit' | 'before-operation' | 'outside-citation'
+
 /**
  * Holds the stops of the pages a run comes to: each waits for its page, is armed by file and line just before its operation, judged at the hit and sealed from the script that paused. It also names the page of every other pause.
  *
@@ -347,30 +350,9 @@ export class PageStops {
     return this.host.inHitTurn(name, entry, async (heldMs) => {
       // The debugger resumed the pause by itself meanwhile: there is nothing to judge.
       if (this.host.heldPauseOf(name)?.event !== held.event) return true
-      if (!isWaiting(entry))
-        return this.resume(session, event, name, {
-          event: 'breakpoint.repeat-hit',
-        })
-      // The page drew itself between the arming and the input: that is not what the operation led to.
-      if (this.host.operationsDispatched < entry.operationIndex)
-        return this.resume(session, event, name, {
-          event: 'breakpoint.page-stop-resumed',
-          reason: 'before-operation',
-          declaredIndex: entry.index,
-        })
-      // The page was compiled just now, and the debugger placed the breakpoint past the cited lines: no pause there is this stop's.
-      if (
-        name === entry.stop.participant &&
-        entry.breakpoint?.refusedPlace(session)
-      ) {
-        const isResumed = await this.resume(session, event, name, {
-          event: 'breakpoint.page-stop-resumed',
-          reason: 'outside-citation',
-          declaredIndex: entry.index,
-        })
-        if (isResumed) await this.goOnWithout(entry, session)
-        return isResumed
-      }
+      const unjudged = this.unjudgedReasonOf(session, name, entry)
+      if (unjudged)
+        return this.goOnUnjudged(session, event, name, entry, unjudged)
       const hit = await this.judge(entry, name, layer, event, held, moment)
       if (hit.action === 'resume') {
         const { reason } = hit
@@ -384,6 +366,56 @@ export class PageStops {
       await this.publish(session, event, name, { entry, held, heldMs, hit })
       return true
     })
+  }
+
+  /**
+   * Says why a hit whose turn has come cannot be the stop's pause, whatever page it belongs to.
+   * Called by {@link settle} before the page is judged.
+   * @param session - The session that stopped.
+   * @param name - The runtime that paused.
+   * @param entry - The stop whose breakpoint was hit.
+   * @returns The reason; `undefined` when the page decides.
+   * @example this.unjudgedReasonOf(session, 'browser', entry) // => 'before-operation'
+   */
+  private unjudgedReasonOf(
+    session: vscode.DebugSession,
+    name: Participant,
+    entry: PageStop,
+  ): UnjudgedReason | undefined {
+    if (!isWaiting(entry)) return 'repeat-hit'
+    // The page drew itself between the arming and the input: that is not what the operation led to.
+    if (this.host.operationsDispatched < entry.operationIndex)
+      return 'before-operation'
+    // The page was compiled just now, and the debugger placed the breakpoint past the cited lines: no pause there is this stop's.
+    return name === entry.stop.participant &&
+      entry.breakpoint?.refusedPlace(session)
+      ? 'outside-citation'
+      : undefined
+  }
+
+  /** Lets a hit go on for a reason of {@link unjudgedReasonOf}; a stop that was placed past its cited lines is given up with it. Called by {@link settle}. */
+  private async goOnUnjudged(
+    session: vscode.DebugSession,
+    event: DebugProtocol.Event,
+    name: Participant,
+    entry: PageStop,
+    reason: UnjudgedReason,
+  ): Promise<boolean> {
+    const isResumed = await this.resume(
+      session,
+      event,
+      name,
+      reason === 'repeat-hit'
+        ? { event: 'breakpoint.repeat-hit' }
+        : {
+            event: 'breakpoint.page-stop-resumed',
+            reason,
+            declaredIndex: entry.index,
+          },
+    )
+    if (isResumed && reason === 'outside-citation')
+      await this.goOnWithout(entry, session)
+    return isResumed
   }
 
   /**
@@ -655,10 +687,10 @@ export class PageStops {
     moment: PageMoment | undefined,
     isPage: (address: string) => boolean,
   ): Promise<PausedHit | ResumedHit> {
-    const address = moment?.address ?? ''
+    const { address, hasMoved } = moment ?? { address: '', hasMoved: false }
     const classified = await this.host.pagesVerdictOf(held.event, {
       route: entry.route,
-      isBrowserThere: isPage(address) || moment?.hasMoved === true,
+      isBrowserThere: hasMoved || isPage(address),
       group: entry.operationIndex,
     })
     if (classified.action === 'resume')

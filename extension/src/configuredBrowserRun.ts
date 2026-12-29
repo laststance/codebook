@@ -24,6 +24,7 @@ import {
   apiStopFileMissingRefusal,
 } from './apiServerRefusals'
 import { AwaitedDocument } from './configuredBrowserRun/awaitedDocument'
+import { checkedDefinitionOf } from './configuredBrowserRun/checkedDefinitionOf'
 import { LaravelRun } from './configuredBrowserRun/laravelRun'
 import { createLaravelRunHost } from './configuredBrowserRun/laravelRunHost'
 import type { LaravelRunParts } from './configuredBrowserRun/laravelRunParts'
@@ -44,10 +45,9 @@ import {
   type OperationPort,
   type PreparedOperation,
 } from './configuredOperations'
-import {
-  configuredDefinitionSchema,
-  type ApiRequestFact,
-  type ConfiguredDefinition,
+import type {
+  ApiRequestFact,
+  ConfiguredDefinition,
 } from './configuredStudySchemas'
 import type {
   CONFIGURED_CAPTURE_PHASES,
@@ -290,7 +290,6 @@ import {
   type ApiServerStep,
 } from './utils/apiServerRefusalOf'
 import { appResolvedPathsOf } from './utils/appResolvedPathsOf'
-import { assertConfiguredDescriptor } from './utils/assertConfiguredDescriptor'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
 import type { PortRefusal } from './utils/assertDevelopmentPortFree'
 import { assertDevelopmentPortFree } from './utils/assertDevelopmentPortFree'
@@ -1423,16 +1422,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   constructor(readonly options: ConfiguredBrowserOptions) {
     options.control?.signal.throwIfAborted()
-    this.definition = configuredDefinitionSchema.parse(options.definition)
-    assertConfiguredDescriptor(
-      this.definition.configuration,
-      this.definition.descriptor,
-    )
-    if (
-      sha256(JSON.stringify(this.definition.configuration)) !==
-      this.definition.configurationHash
-    )
-      throw new Error('Configured intent hash changed')
+    this.definition = checkedDefinitionOf(options.definition)
     const configuration = this.definition.configuration
     if (configuration.version === OPERATIONS_CONFIG_VERSION) {
       this.operationsConfiguration = configuration
@@ -1444,10 +1434,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         maskers: this.requestPathMaskers,
         learnerSecrets: () => this.requestPathLearnerSecrets(),
       })
-      for (const [index, operation] of declaredOperationsOf(
-        configuration,
-      ).entries())
-        this.operationRecords.push(freshOperationRecord(index + 1, operation))
+      this.operationRecords.push(
+        ...declaredOperationsOf(configuration).map((operation, index) =>
+          freshOperationRecord(index + 1, operation),
+        ),
+      )
       if (namesPages(configuration)) {
         this.pageWay = new PageWay({
           isOwned: (origin) => this.isOwned(origin),

@@ -12,6 +12,7 @@ import {
   type ConfiguredRuntimeHarness,
 } from './configuredRuntimeHarness'
 import { entryControl } from './entryRenderHarness'
+import type { PagesHitScript } from './serverRenderParticipant'
 
 /** The component of the form's page. */
 export const FORM_FILE = 'components/order-form.tsx'
@@ -28,7 +29,8 @@ const PAGE_FILES = [
 ]
 
 /** Whose copy of a module the server runs: one of Next's layers, or React's own copy for the browser's tools. */
-type ServerLayer = 'rsc' | 'ssr' | 'action-browser' | 'react-copy'
+type ServerLayer =
+  'rsc' | 'ssr' | 'action-browser' | 'react-copy' | 'pages-dir-node'
 
 /** The press that leads from one page to the next. */
 export const OPEN: RepositoryOperation = {
@@ -102,7 +104,10 @@ export async function pageStopsRun(
     file: string,
     layer: ServerLayer,
     route: string,
-    { movedToLine }: { movedToLine?: number } = {},
+    {
+      movedToLine,
+      pages,
+    }: { movedToLine?: number; pages?: PagesHitScript } = {},
   ): Promise<() => void> => {
     const server = harness.server!
     const scriptId = `${layer}:${file}`
@@ -141,6 +146,7 @@ export async function pageStopsRun(
         generated: { line: 1, column: columnOf(file) - 1 },
         source: { line: movedToLine ?? 1, column: columnOf(file), path },
         hitBreakpoints: [id],
+        pages,
       })
     }
   }
@@ -192,6 +198,19 @@ export async function pageStopsRun(
           harness.emitPageEvent('Network.loadingFinished', { requestId }),
       }
     },
+    /** The page asks for the data of a page as the Pages Router does. */
+    askForData(requestId: string, path: string): void {
+      harness.emitPageEvent('Network.requestWillBeSent', {
+        requestId,
+        frameId: 'main',
+        type: 'Fetch',
+        request: {
+          url: `${ORIGIN}/_next/data/development${path}.json`,
+          method: 'GET',
+          headers: { 'x-nextjs-data': '1' },
+        },
+      })
+    },
     /** The page sends a server action from its own address, as Next does for a form; `answer` lets the answer arrive, with the page it leads to. */
     sendAction(
       requestId: string,
@@ -229,7 +248,7 @@ export async function pageStopsRun(
       const hit = await readyInServer(file, layer, route)
       hit()
     },
-    /** Readies such a pause, to be sent at the very moment a test is about; with `movedToLine` the debugger has placed the breakpoint there. */
+    /** Readies such a pause, to be sent at the very moment a test is about; with `movedToLine` the debugger has placed the breakpoint there, and `pages` is the stack of Next's page renderer below it. */
     readyInServer,
     /** The page comes to the first line of the form's module, where the run holds it; `placeStops` is the debugger's news that it placed the stops there. With `behindLoader` the debugger's word comes first, while the runtime's reports still speak of Next's loader. */
     async pauseAtStartOfForm(
