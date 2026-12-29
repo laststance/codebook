@@ -2045,16 +2045,19 @@ test('the Fallow workflow measures health in twelve shards and merges them into 
   )
 })
 
-// protects=what the job that makes the VSIX checks before it uploads one: the compaction hook, the typed build, the emit comparison the Test jobs rely on, the version places and the package itself, and no suite of the script tests, which the exact-HEAD gate runs before every merge; fails_when=the suite comes back into this job in any spelling, or one of the other checks leaves it or moves behind the VSIX; no_claim=that the commands pass or how long the job takes (its CI run shows both)
+// protects=what the job that makes the VSIX checks before it uploads one: the compaction hook, the typed build, the emit comparison the Test jobs rely on, the version places and the package itself, and no suite of the script tests, which the exact-HEAD gate runs before every merge; fails_when=a command joins this job (the suite again, however it is written), leaves it, or changes its place; no_claim=that the commands pass or how long the job takes (its CI run shows both)
 test('the package job checks the emit, the version places and the VSIX, and runs no suite of script tests', async () => {
   // Arrange
   const workflow = await repositoryText('.github/workflows/package.yml')
 
   // Act
-  const commands = runCommandsOf(workflow)
+  // The inline script that reads both receipts is named by its start; its text is no part of this pin.
+  const commands = runCommandsOf(workflow).map((command) =>
+    command.startsWith("node -e '") ? 'node -e' : command,
+  )
 
   // Assert
-  assert.deepEqual(commands.slice(0, 8), [
+  assert.deepEqual(commands, [
     'node --test .claude/restore-product-context.test.mjs',
     'pnpm --dir extension install --frozen-lockfile',
     'pnpm --dir extension build',
@@ -2063,11 +2066,10 @@ test('the package job checks the emit, the version places and the VSIX, and runs
     'mkdir -p artifacts/packages',
     'node extension/scripts/package.mjs --out artifacts/packages/codebook.vsix > artifacts/packages/build-receipt.json',
     'node extension/scripts/check-package.mjs artifacts/packages/codebook.vsix > artifacts/packages/verification.json',
+    'node -e',
+    'cd artifacts/packages',
+    'sha256sum codebook.vsix > SHA256SUMS',
   ])
-  assert.deepEqual(
-    commands.filter((command) => /test:package|scripts\/tests/.test(command)),
-    [],
-  )
 })
 
 // Value: protects=the owner's rule that every free local Fallow analysis runs in CI: audit gates the change against its base with the committed baselines, and flags, security, suppressions and audit decisions run beside it in one job's parallel steps and only report; fails_when=an analysis leaves the workflow, audit stops gating (a fallback after it, or a pipe to tee without the pipefail of an explicit bash shell) or loses its base or baselines, a reporting analysis can fail the job, or the analyses move into jobs of their own; why_new=Cycle 0073 dependency step (owner rule of 2026-11-02); Cycle 0177 added the decisions a change makes; the Fallow 4 update renamed the commands, kept what each step reports and dropped the similar-code step, which only ever reported its missing companion package; seam=the text of .github/workflows/fallow.yml; no_claim=that GitHub runs the parallel group, or what each analysis finds (CI shows those)
