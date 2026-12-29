@@ -22,9 +22,9 @@ import { VITE_NESTED_CONFIGURATION } from '../viteHelp'
 
 import {
   createViteRepository,
-  freePort,
   type StubViteBehavior,
 } from './utils/createViteRepository'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import {
   createReactScriptsRepository,
   reactScriptsStartRequest,
@@ -306,7 +306,7 @@ test('a declared PORT that react-scripts cannot use is refused, and only a usabl
 // Protects from: a start that leaves out the project's preparation without a word to the learner, in the run and in codebook_status.
 test('a run of a script with preparation starts the server and says what it skipped', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const skipped =
     'Codebook starts Vite itself and skips 1 statement(s) before the last && of package.json scripts.dev. Whether that preparation is done has not been checked.'
   const repository = await createViteRepository(context, {
@@ -339,7 +339,7 @@ test('a run of a script with preparation starts the server and says what it skip
 // Protects from: an app whose config turns HTTPS on unless HTTPS=0, which no declaration could say.
 test('a config that a variable switches to plain HTTP starts with the variable declared, and its refusal names the way', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const behavior = { port, httpsUnless: 'HTTPS', logEnv: ['HTTPS'] }
 
   // Act
@@ -366,7 +366,7 @@ test('a config that a variable switches to plain HTTP starts with the variable d
 // Protects from: an app whose dev script is a file that spawns vite, staying out of reach.
 test('a wrapping dev script starts with the command its declaration names, and only then', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const dev = 'node ./scripts/dev.mjs'
   const behavior = { port, logEnv: ['VITE_API_PORT'] }
 

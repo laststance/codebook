@@ -5,6 +5,8 @@ import { test, type TestContext } from 'node:test'
 import { StudyError } from '../errors'
 import { startIpv6LoopbackForwarder } from '../utils/startIpv6LoopbackForwarder'
 
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
+
 /** Starts a stand-in for the owned `next dev` on 127.0.0.1 that answers `echo:` plus what it receives; the port is the OS's choice. */
 async function startEchoServer(context: TestContext) {
   const sockets = new Set<Socket>()
@@ -90,22 +92,10 @@ test('a process already holding [::1] at the port refuses the start naming [::1]
   assert.match(refusal.message, /in use on this machine at \[::1\]/)
 })
 
-/** Returns a port nothing listens on right now (the OS's choice, released at once). */
-async function freePort(): Promise<number> {
-  const probe = createServer()
-  await new Promise<void>((resolve) =>
-    probe.listen({ host: '127.0.0.1', port: 0 }, resolve),
-  )
-  const address = probe.address()
-  assert.ok(address && typeof address === 'object')
-  await new Promise((resolve) => probe.close(resolve))
-  return address.port
-}
-
 // Value: protects=a host without IPv6 loopback skips the forwarder instead of failing the run (D66); fails_when=EADDRNOTAVAIL aborts the start; why_new=F427, F455 (a free port, and a forwarder a host with non-local binds starts is closed); seam=an IPv6 address no host owns on an OS-chosen free port; no_claim=a host that really lacks IPv6
 test('a host without the IPv6 address starts no forwarder', async () => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   let forwarder: Awaited<ReturnType<typeof startIpv6LoopbackForwarder>>
 
   try {
@@ -261,7 +251,7 @@ test('closing the forwarder while a connection is open ends that connection', as
 // Value: protects=a refused upstream connection closes the client's connection instead of leaving it open for ever (F455); fails_when=the client stays connected after the upstream refuses; why_new=the refusal path was untested; seam=a real forwarder to a free port nothing listens on; no_claim=a real browser
 test('a refused upstream connection closes the client connection', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const forwarder = await startIpv6LoopbackForwarder(port)
   if (!forwarder) return context.skip('[::1] is not available on this host')
   context.after(() => forwarder.close())

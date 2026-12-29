@@ -25,7 +25,8 @@ import { isProcessGroupGone } from '../utils/isProcessGroupGone'
 import { readHotFile } from '../utils/laravelHotFile'
 import { removeLeftPhpRuns } from '../utils/removeLeftPhpRuns'
 
-import { createViteRepository, freePort } from './utils/createViteRepository'
+import { createViteRepository } from './utils/createViteRepository'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import {
   startBothServers,
   startLaravelVite,
@@ -44,7 +45,7 @@ async function application(context: TestContext, usesVite = true) {
   const repository = await createViteRepository(context)
   await writeLaravelApplication(repository.root)
   if (!usesVite) rmSync(join(repository.root, 'resources/views/app.blade.php'))
-  await repository.behave({ port: await freePort(), laravelPlugin: {} })
+  await repository.behave({ port: await freeLoopbackPort(), laravelPlugin: {} })
   const files = (): string[] =>
     readdirSync(join(repository.root, 'public')).toSorted()
   return { root: repository.root, before: files(), files }

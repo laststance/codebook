@@ -16,9 +16,9 @@ import { resolveVitePackage } from '../utils/resolveVitePackage'
 
 import {
   createViteRepository,
-  freePort,
   type StubViteBehavior,
 } from './utils/createViteRepository'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 /** The compiled launcher beside the compiled tests' parent folder. */
@@ -141,7 +141,7 @@ async function startLibraryRun(
 // protects=an alias of the package in the resolved config refuses LIBRARY_BUILD_UNSUPPORTED library-aliased with sideEffects none, names the config entries, and never builds nor listens; fails_when=the build starts, the server listens, or the reason/side effect differs; no_claim=real Vite alias resolution (a stub Vite echoes the config the blockers are read from)
 test('refuses an aliased library before anything is built or listening', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const run = await startLibraryRun(context, {
     behavior: {
@@ -167,7 +167,7 @@ test('refuses an aliased library before anything is built or listening', async (
 // protects=an optimizeDeps.include of the package refuses with library-optimize-include before the build; fails_when=the include is not read from the resolved config or the build starts; no_claim=real optimizer behavior
 test('refuses a pre-bundled library before anything is built', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const run = await startLibraryRun(context, {
     behavior: {
@@ -188,7 +188,7 @@ test('refuses a pre-bundled library before anything is built', async (context) =
 // protects=a resolve.dedupe of the package refuses with library-dedupe before the build, and a dedupe of another package does not; fails_when=the dedupe is not read from the resolved config, the build starts, or react in dedupe refuses; no_claim=real Vite resolution
 test('refuses a deduped library before anything is built', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const run = await startLibraryRun(context, {
     behavior: { port, config: { resolve: { dedupe: ['@acme/widgets'] } } },
@@ -208,7 +208,7 @@ test('refuses a deduped library before anything is built', async (context) => {
 // protects=a dedupe of another package leaves the library run going (it is built); fails_when=any resolve.dedupe refuses a library run; no_claim=real Vite resolution
 test('builds the library when resolve.dedupe lists only other packages', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const run = await startLibraryRun(context, {
     behavior: { port, config: { resolve: { dedupe: ['react'] } } },
@@ -221,7 +221,7 @@ test('builds the library when resolve.dedupe lists only other packages', async (
 // protects=the library is built after the facts and before the listen: while the build runs nothing listens, and the server listens once it finished; fails_when=the server listens during the build or the build is skipped; no_claim=the build itself (a stub callback)
 test('builds the library while the server does not listen, then listens', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   let listeningDuringBuild: boolean | undefined
   // Act
   const run = await startLibraryRun(context, {
@@ -240,7 +240,7 @@ test('builds the library while the server does not listen, then listens', async 
 // protects=a build slower than the launcher facts bound still starts the server (the facts bound does not run during the build); fails_when=the build time counts against the facts or listen wait; no_claim=the run's own setup deadline (covered in the run test)
 test('a build slower than the facts bound still starts the server', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const run = await startLibraryRun(context, {
     behavior: { port },
@@ -258,7 +258,7 @@ test('a build slower than the facts bound still starts the server', async (conte
 // protects=a build failure ends the start with the build's own LIBRARY_BUILD_FAILED and the server never listens; fails_when=the error is replaced or the server listens after a failed build; no_claim=the run's closing of the process (its cleanup test)
 test('a failed build ends with its own error and the server never listens', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const failure = new StudyError(
     'LIBRARY_BUILD_FAILED',
     'build failed',
@@ -292,7 +292,7 @@ async function killLauncher(app: DevelopmentApp | undefined): Promise<void> {
 // protects=a launcher that exits during a long library build ends the start with VITE_LAUNCHER_FAILED and cancels the build; fails_when=nothing watches the launcher, so the build runs on and the start ends only at the listen; no_claim=the build itself (a stub callback)
 test('a launcher that exits during the build ends the start and cancels the build', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   let buildWasCancelled = false
   // Act
   const run = await startLibraryRun(context, {
@@ -341,7 +341,7 @@ async function killLauncherAndAwaitAbort(
 // protects=the start rejects only after the cancelled build has settled, so the run's cleanup never races a build that is still running; fails_when=the start rejects at the abort while the build is unsettled; no_claim=the build itself (a stub callback that settles after the abort; a real launcher process is killed)
 test('a launcher that exits during the build waits for the build to settle before the start rejects', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   let wasStartSettledAtAbort: boolean | undefined
   // Act
   const run = await startLibraryRun(context, {
@@ -364,7 +364,7 @@ test('a launcher that exits during the build waits for the build to settle befor
 // protects=a tracked-file failure the build raises after the launcher died reaches the learner instead of VITE_LAUNCHER_FAILED; fails_when=the launcher failure replaces the build's own typed error; no_claim=the real tracked-file check (the stub build raises the error it would)
 test('a tracked-file build failure after a launcher exit is the start error', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const run = await startLibraryRun(context, {
     behavior: { port },
@@ -391,7 +391,7 @@ test('a tracked-file build failure after a launcher exit is the start error', as
 // protects=a build that ends with the cancellation the launcher exit caused reads as VITE_LAUNCHER_FAILED; fails_when=the cancellation error escapes as the start error; no_claim=the build itself (a stub that raises the cancellation)
 test('a build cancelled by a launcher exit ends the start with the launcher failure', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const run = await startLibraryRun(context, {
     behavior: { port },
@@ -411,7 +411,7 @@ test('a build cancelled by a launcher exit ends the start with the launcher fail
 // protects=a launcher that is gone when the listen is sent reads as VITE_LAUNCHER_FAILED, not a raw send error; fails_when=the send's own Error escapes; no_claim=none beyond protects
 test('a launcher gone before the listen ends with a typed launcher failure', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const run = await startLibraryRun(context, {
     behavior: { port },
@@ -429,7 +429,7 @@ test('a launcher gone before the listen ends with a typed launcher failure', asy
 // Value: protects=a run stopped while its library builds ends with the stop, even when the launcher dies with it; fails_when=the watcher reports VITE_LAUNCHER_FAILED for a launcher the stop itself closed; why_new=the launcher-exit tests never stop the run, so the abort guard was untested; seam=none; no_claim=the build cancellation (the test above)
 test('a stop during the build is not reported as a launcher failure', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const run = await startLibraryRun(context, {
     behavior: { port },

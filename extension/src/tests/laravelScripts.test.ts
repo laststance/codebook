@@ -14,6 +14,7 @@ import { resolveLaravelPackage } from '../utils/resolveLaravelPackage'
 import { usesLaravelVite } from '../utils/usesLaravelVite'
 
 import { folderWith } from './utils/folderWith'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import {
   BUILT_FILES,
   CART_SOURCE,
@@ -85,11 +86,9 @@ async function choiceFor(
 /** A dev server of the learner's own that answers, and an address where none does. */
 async function devServers(context: TestContext) {
   const server = createServer((_request, response) => response.end())
-  const gone = createServer()
   context.after(() => server.close())
   const running = `http://127.0.0.1:${await listenOnLoopback(server)}`
-  const left = `http://127.0.0.1:${await listenOnLoopback(gone)}`
-  await new Promise((resolve) => gone.close(resolve))
+  const left = `http://127.0.0.1:${await freeLoopbackPort()}`
   return { running, left }
 }
 

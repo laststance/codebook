@@ -11,7 +11,8 @@ import { isMissingModuleError } from '../utils/isMissingModuleError'
 import { launchViteDevelopmentServer } from '../utils/launchViteDevelopmentServer'
 import { missingDependencySentenceOf } from '../utils/missingDependencySentenceOf'
 
-import { createViteRepository, freePort } from './utils/createViteRepository'
+import { createViteRepository } from './utils/createViteRepository'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 /** The compiled launcher beside the compiled tests' parent folder. */
@@ -73,7 +74,10 @@ async function refusalOfConfigThatImports(
     join(repository.root, 'vite.config.ts'),
     `import plugin from '${module}'\nexport default { plugins: [plugin()] }\n`,
   )
-  await repository.behave({ port: await freePort(), importsModule: module })
+  await repository.behave({
+    port: await freeLoopbackPort(),
+    importsModule: module,
+  })
   const { signal } = new AbortController()
   let app: DevelopmentApp | undefined
   context.after(() => app?.close())

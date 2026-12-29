@@ -23,8 +23,9 @@ import { readPhpCodeLines } from '../utils/readPhpCodeLines'
 import { readPhpStop } from '../utils/readPhpStop'
 import type { RustLldbEditorApi } from '../vscodeRustLldbDebugger'
 
-import { createViteRepository, freePort } from './utils/createViteRepository'
+import { createViteRepository } from './utils/createViteRepository'
 import { fakeLldbEditor } from './utils/fakeLldbDap'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import { APP_KEY_LINE, laravelDeclaration } from './utils/laravelProject'
 import { writeLaravelApplication } from './utils/laravelRealRun'
 import {
@@ -72,7 +73,7 @@ async function pageRun(
     join(root, '.env'),
     `APP_NAME=Order\nDB_PASSWORD=${PASSWORD}\n${APP_KEY_LINE}`,
   )
-  await behave({ port: await freePort(), laravelPlugin: {} })
+  await behave({ port: await freeLoopbackPort(), laravelPlugin: {} })
   const editor = await fakeLldbEditor()
   editor.keepOneBreakpointPerLine()
   if (options.hasLearnersBreakpoint)
@@ -302,7 +303,7 @@ async function wholeRun(context: TestContext, usesVite = true) {
     join(root, '.env'),
     `APP_NAME=Order\nDB_PASSWORD=${PASSWORD}\n${APP_KEY_LINE}`,
   )
-  await behave({ port: await freePort(), laravelPlugin: {} })
+  await behave({ port: await freeLoopbackPort(), laravelPlugin: {} })
   if (!usesVite) rmSync(join(root, 'resources/views/app.blade.php'))
   const window = await loadLaravelRunPartsWith(
     context,
@@ -312,7 +313,7 @@ async function wholeRun(context: TestContext, usesVite = true) {
       runClock: { now: () => performance.now(), set: () => () => undefined },
     },
   )
-  const origin = `http://localhost:${await freePort()}`
+  const origin = `http://localhost:${await freeLoopbackPort()}`
   let vite: DevelopmentApp | undefined
   context.after(() => vite?.close())
   const run = await laravelRunInService(context, {

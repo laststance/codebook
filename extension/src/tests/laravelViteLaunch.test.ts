@@ -8,7 +8,8 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { assessLaravelVite } from '../utils/assessLaravelVite'
 import { rootVitePackage } from '../utils/resolveVitePackage'
 
-import { createViteRepository, freePort } from './utils/createViteRepository'
+import { createViteRepository } from './utils/createViteRepository'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import {
   learnersServer,
   refusalOf,
@@ -18,7 +19,7 @@ import {
 // Value: protects=the page finds its modules at the run's Vite and its links at the run's PHP, and the project has no trace of either afterwards; fails_when=the launcher starts with CI, which the plugin refuses, the plugin's placeholder is refused as a foreign origin, or public/hot stays; no_claim=the real plugin, which a check by hand runs
 test('the project’s Vite starts for a page that PHP serves at another address, and leaves no hot file', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port, logEnv: ['APP_URL', 'CI', 'HUSKY'] },
   })
@@ -46,12 +47,15 @@ test('the project’s Vite starts for a page that PHP serves at another address,
 // Value: protects=a site that Laravel Herd or Valet secured, or whose config names another host for the websocket as Laravel's documentation does for Sail, can be learned from; fails_when=Vite serves over https with a certificate for another name, or public/hot names a host that the run does not seal; no_claim=a listener of its own for the websocket, which stays refused
 test('a secured site is served over http at the address of the run', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startVite(context, {
     behavior: { port, laravelPlugin: { securedHost: 'shop.test' } },
   })
   const own = await startVite(context, {
-    behavior: { port: await freePort(), server: { hmr: { port: 24_999 } } },
+    behavior: {
+      port: await freeLoopbackPort(),
+      server: { hmr: { port: 24_999 } },
+    },
   })
 
   // Act
@@ -71,7 +75,7 @@ test('a run that is refused leaves the hot file of the learner’s server where 
   // Arrange
   const learners = await learnersServer(context)
   const before = await startVite(context, {
-    behavior: { port: await freePort() },
+    behavior: { port: await freeLoopbackPort() },
     files: { 'public/hot': learners },
   })
   const taken = createServer()
@@ -99,7 +103,7 @@ test('a dev server that the learner starts during the run keeps its hot file', a
   // Arrange
   const end = async (how: 'closed' | 'by itself') => {
     const run = await startVite(context, {
-      behavior: { port: await freePort() },
+      behavior: { port: await freeLoopbackPort() },
     })
     await run.started
     writeFileSync(run.hotPath, 'http://127.0.0.1:5999')
@@ -121,7 +125,7 @@ test('a dev server that the learner starts during the run keeps its hot file', a
 test('a Vite that had to be killed leaves no hot file either', async (context) => {
   // Arrange
   const run = await startVite(context, {
-    behavior: { port: await freePort() },
+    behavior: { port: await freeLoopbackPort() },
   })
   await run.started
   process.kill(run.app().pid!, 'SIGKILL')
@@ -138,7 +142,7 @@ test('a project whose plugin writes another hot file is told so', async (context
   // Arrange
   const run = await startVite(context, {
     behavior: {
-      port: await freePort(),
+      port: await freeLoopbackPort(),
       laravelPlugin: { hotFile: 'storage-hot' },
     },
   })
@@ -156,7 +160,7 @@ test('of the application’s settings only what can be a secret is hidden in wha
   const password = ['hunter2', 'of', 'the', 'shop'].join('-')
   const run = await startVite(context, {
     behavior: {
-      port: await freePort(),
+      port: await freeLoopbackPort(),
       logLines: [`Order keeps its database behind ${password}`],
     },
     files: {

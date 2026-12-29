@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import {
   existsSync,
   linkSync,
@@ -13,7 +14,6 @@ import { createServer } from 'node:net'
 import { test, type TestContext } from 'node:test'
 
 import { StudyError } from '../errors'
-import { listenOnLoopback } from '../ownDebugServer'
 import {
   HotFileKeeper,
   readHotFile,
@@ -22,6 +22,7 @@ import {
 } from '../utils/laravelHotFile'
 
 import { folderWith } from './utils/folderWith'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 
 /** An application with a web root, and this text in `public/hot`. */
 async function application(context: TestContext, hot?: string) {
@@ -39,10 +40,12 @@ async function application(context: TestContext, hot?: string) {
   }
 }
 
-/** A dev server that accepts, as the learner's own does; `end` lets it go. */
+/** A dev server that accepts, as the learner's own does; `end` lets it go, and no other test gets its port meanwhile. */
 async function listening(context: TestContext) {
+  const port = await freeLoopbackPort()
   const server = createServer()
-  const port = await listenOnLoopback(server)
+  server.listen(port, '127.0.0.1')
+  await once(server, 'listening')
   context.after(() => server.close())
   return {
     address: `http://127.0.0.1:${port}`,

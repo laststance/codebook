@@ -13,9 +13,9 @@ import { resolveVitePackage } from '../utils/resolveVitePackage'
 
 import {
   createViteRepository,
-  freePort,
   type StubViteBehavior,
 } from './utils/createViteRepository'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 
 /** The compiled launcher beside the compiled tests' parent folder. */
 const LAUNCHER = join(__dirname, '..', 'viteLauncher.js')
@@ -99,11 +99,11 @@ async function startNestedVite(
 // protects=AC 1 and Task 4 (Cycle 0077): Codebook starts the hoisted Vite from the app folder as its working folder and root, on the port of the app's own dev script, never running the script; fails_when=the launcher runs in the repository root, the script's --port is ignored, or the hoisted Vite is not found for the nested app; no_claim=real Vite 8 (a stub Vite package records what the launcher gave it)
 test("a nested app starts from its folder on the port of its own dev script with the repository's hoisted Vite", async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const run = await startNestedVite(context, {
     dev: `vite --port ${port}`,
-    behavior: { port: await freePort(), logCwd: true },
+    behavior: { port: await freeLoopbackPort(), logCwd: true },
   })
   const response = await fetch(`http://127.0.0.1:${run.started.port}/`)
   // Assert
@@ -117,7 +117,7 @@ test("a nested app starts from its folder on the port of its own dev script with
 // protects=Task 4 env masking: a value in the app folder's .env is masked in the server output the run keeps, and the repository root's own .env value is not treated as the app's; fails_when=the app folder's env file is not read (the secret shows) or the output is not masked; no_claim=the saved study (the same mask feeds the existing saved-study masking tests)
 test('a value in the app folders .env is masked in the output of the nested server', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const run = await startNestedVite(context, {
     dev: 'vite',
@@ -133,7 +133,7 @@ test('a value in the app folders .env is masked in the output of the nested serv
 // Protects from: a password that the server code of a nested app reads from the repository root's `.env` (SvelteKit's `kit.env.dir`, a `dotenv` call) standing in a pause and its replay, because Vite's own env folder is the app's.
 test("a value of the repository root's .env is masked in a nested app's run with a server stop, and a mode name stays readable", async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const run = await startNestedVite(context, {
     dev: 'vite',
@@ -155,7 +155,7 @@ test("a value of the repository root's .env is masked in a nested app's run with
 // Protects from: a password of the root's `.env.staging`, which the server code reads because the script says `--mode staging`, standing in a pause while the one in `.env` is hidden.
 test("the values of the root's env files of the script's own mode are masked too, beside those of development", async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const run = await startNestedVite(context, {
     dev: 'vite --mode staging',
@@ -180,7 +180,7 @@ test("the values of the root's env files of the script's own mode are masked too
 // protects=decision D8: a timestamp file another app wrote into the shared hoisted node_modules/.vite-temp during the run survives the run's end when the app has no node_modules of its own; fails_when=cleanup deletes every new matching file of the nearest node_modules, so another app's temp file is lost; no_claim=Vite's own removal of its temp file after loading a config
 test('a timestamp file another app writes into the shared hoisted .vite-temp survives the run', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const run = await startNestedVite(context, {
     dev: 'vite',
     behavior: { port },
@@ -197,7 +197,7 @@ test('a timestamp file another app writes into the shared hoisted .vite-temp sur
 // protects=decision D8 (the app's own folder is still cleaned): a timestamp file the forced kill left in the app's own node_modules/.vite-temp is removed, and one that existed before the launch is kept; fails_when=the own folder is no longer cleaned or a pre-existing file is deleted; no_claim=a shared ancestor folder (test above)
 test('a timestamp file left in the apps own .vite-temp is removed and one from before the launch is kept', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const repository = await createViteRepository(context)
   const appFolder = join(repository.root, APP)
   const tempFolder = 'node_modules/.vite-temp'

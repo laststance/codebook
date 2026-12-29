@@ -11,9 +11,9 @@ import type { ViteLauncherLibraryOptions } from '../viteLauncherProtocol'
 
 import {
   createViteRepository,
-  freePort,
   type StubViteBehavior,
 } from './utils/createViteRepository'
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 /** The compiled launcher beside the compiled tests' parent folder. */
@@ -91,7 +91,7 @@ async function factsOf(
 test('creates the server with the redirect plugin, a private cache, the optimizer exclusion and file access when the library option is present', async (context) => {
   // Arrange
   const library = await libraryOptions(context)
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const message = await factsOf(context, { port }, library)
   const inline: unknown = JSON.parse(
@@ -121,7 +121,7 @@ test('creates the server with the redirect plugin, a private cache, the optimize
 test('reports the blockers of the resolved config in the facts message only for a library run', async (context) => {
   // Arrange
   const library = await libraryOptions(context)
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const config = {
     optimizeDeps: { include: ['@acme/widgets/sub'] },
     // The sibling `react` entry proves a package other than the library is not reported.
@@ -145,7 +145,7 @@ test('reports the blockers of the resolved config in the facts message only for 
 // protects=a run without library creates the server with only the read-only post transform observer (no library redirect plugin, no cache, no exclusion, no fs.allow); fails_when=the library settings leak into an ordinary Vite run; no_claim=none beyond protects
 test('adds no library setting to the server of a run without library', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const message = await factsOf(context, { port }, undefined)
   const inline: unknown = JSON.parse(
@@ -164,7 +164,7 @@ test('adds no library setting to the server of a run without library', async (co
 // protects=a malformed library option stops the launcher before any server exists; fails_when=a half-formed option creates a server with a broken plugin; no_claim=the wording of the refusal
 test('fails the launch for a malformed library option', async (context) => {
   // Arrange
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   // Act
   const outcome = await factsOf(context, { port }, { packageName: '' }).then(
     () => 'facts',

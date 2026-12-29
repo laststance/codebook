@@ -24,10 +24,10 @@ import { sha256 } from '../../runtimeSupport/utils/sha256'
 import type { ProcessStartReader } from '../../utils/readProcessStart'
 import type { RustLldbEditorApi } from '../../vscodeRustLldbDebugger'
 
-import { freePort } from './createViteRepository'
 import { FakeLldbDap, fakeLldbEditor } from './fakeLldbDap'
 import { fakePhpServer } from './fakePhpServer'
 import { folderWith } from './folderWith'
+import { freeLoopbackPort } from './freeLoopbackPort'
 import { LARAVEL_PROJECT } from './laravelProject'
 import { runFolders } from './phpTestRunHarness'
 
@@ -292,7 +292,7 @@ export async function laravelServer(
     onOutput: (text) => heard.push(`output ${text.trimEnd()}`),
     onForeignMove: () => heard.push('foreign move'),
   }
-  const port = await freePort()
+  const port = await freeLoopbackPort()
   const editor = await fakeLldbEditor()
   let standIn: StandInRequestDebugger | undefined
   let kept: NotedProcess | undefined

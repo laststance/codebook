@@ -156,7 +156,7 @@ for (const bash of BASHES) {
         'run.sh': [
           '#!/bin/bash',
           "trap 'while :; do sleep 0.1; done' EXIT",
-          'echo ready',
+          'echo ready > ready',
           'for n in {1..300}; do sleep 0.1; done',
           '',
         ].join('\n'),
@@ -172,6 +172,11 @@ for (const bash of BASHES) {
         breakpoints: { 'run.sh': [3] },
         async onPause(pause) {
           await pause.request('continue', { threadId: 1 })
+          // Right behind Continue the end can come without the trap (Issue 555); this test is about a script that runs on.
+          await waitUntil(
+            () => existsSync(repository.at('ready')),
+            'the script to run on',
+          )
           return 'terminate'
         },
       })

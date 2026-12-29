@@ -68,6 +68,7 @@ import {
   viteSetupDeadlineText,
 } from '../viteRefusals'
 
+import { freeLoopbackPort } from './utils/freeLoopbackPort'
 import { readBundledSkillFile } from './utils/readBundledSkillFile'
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -1287,12 +1288,7 @@ test('Issue #479 follow-ups: debugger regex is not a comment, custom HTML readin
     () => undefined,
     () => 43,
   )
-  const probeServer = createServer()
-  await new Promise<void>((done) => probeServer.listen(0, '127.0.0.1', done))
-  const probeAddress = probeServer.address()
-  assert.ok(probeAddress && typeof probeAddress !== 'string')
-  const childPort = probeAddress.port
-  await new Promise<void>((done) => probeServer.close(() => done()))
+  const childPort = await freeLoopbackPort()
 
   const customChildScript = [
     `const http = require('node:http');`,
