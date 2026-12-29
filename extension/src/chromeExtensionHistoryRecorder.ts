@@ -3,15 +3,20 @@ import {
   type ExtensionFrameBudget,
   ExtensionHistoryFrameWriter,
 } from './chromeExtensionHistoryFrames'
-import type { ExtensionPauseCloseReason } from './chromeExtensionHistorySchemas'
+import type {
+  ExtensionHistoryEntryOf,
+  ExtensionPauseCloseReason,
+} from './chromeExtensionHistorySchemas'
 import type {
   ChromeExtensionHistorySink,
   ExtensionHistoryPause,
+  ExtensionHistoryResultFacts,
 } from './chromeExtensionHistorySink'
 import type { ExtensionHistorySummary } from './chromeExtensionHistoryTypes'
 import type { ChromeExtensionHistoryWriter } from './chromeExtensionHistoryWriter'
 import { extensionObservationResult } from './chromeExtensionObservation'
 import {
+  CHROME_EXTENSION_HISTORY_HEADER_FORMATS,
   EXTENSION_HISTORY_DRAIN_TIMEOUT_MS,
   EXTENSION_HISTORY_REASON_CODES,
   EXTENSION_HISTORY_RESULT_UNREAD_CAUSE,
@@ -21,6 +26,7 @@ import type { StudyId } from './domainTypes'
 import { HistoryLimitReachedError } from './nodeHistoryJournalWriter'
 import type { ChromeExtensionObserved } from './runtime'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
+import type { ExtensionRequestsFact } from './utils/extensionRequestsFact'
 import { maskSavedFacts } from './utils/maskSavedFacts'
 import { sealWithTransientRetry } from './utils/sealWithTransientRetry'
 import {
@@ -55,7 +61,7 @@ export type ExtensionHistoryBegun =
   { recorder: ChromeExtensionHistoryRecorder } | { unavailable: string }
 
 /** How the run ended, as far as the history needs it. */
-type ExtensionHistoryEnd = {
+type ExtensionHistoryEnd = ExtensionHistoryResultFacts & {
   /** The run's failure code, when it failed. */
   failureCode?: string
   /** The final observation the run kept; `null` or absent when it never read one. */
@@ -91,6 +97,8 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private readonly openPauses = new Map<string, ExtensionHistoryPause>()
   /** Every pause the history was told of, open or closed: a pin names one of them. */
   private readonly knownPauseIds = new Set<string>()
+  /** What the extension had sent up to each pause whose capture failed. */
+  private readonly requestsByPause = new Map<string, ExtensionRequestsFact>()
   /** Document generation recorded for each format-3 pause at open time so late pins keep their pause's generation. */
   private readonly pauseDocumentGenerations = new Map<string, number>()
   /** Pauses whose screenshot capture failed in the live run (e.g. before a reloaded document painted). */
@@ -264,8 +272,15 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
           workerGeneration: capture.workerGeneration,
           targetUrl: capture.targetUrl,
         }),
+        ...(capture.requests === undefined || !this.holdsOperations
+          ? {}
+          : { requests: capture.requests }),
       }),
     )
+  }
+
+  requestsRead(pauseId: string, requests: ExtensionRequestsFact): void {
+    this.requestsByPause.set(pauseId, requests)
   }
 
   nowMs(): number {
@@ -280,11 +295,40 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     this.safely(() => this.closePause(pauseId, reason, endedAtMs))
   }
 
-  resultObserved(observed: ChromeExtensionObserved): void {
-    this.safely(() => this.resultObservedNow(observed))
+  resultObserved(
+    observed: ChromeExtensionObserved,
+    facts: ExtensionHistoryResultFacts = {},
+  ): void {
+    this.safely(() => this.resultObservedNow(observed, facts))
   }
 
-  private resultObservedNow(observed: ChromeExtensionObserved): void {
+  /** Gives what a result says besides the observation, in a format that holds it. */
+  private resultFactsOf({
+    requests,
+    stopsMissed,
+  }: ExtensionHistoryResultFacts): Pick<
+    ExtensionHistoryEntryOf<'result'>,
+    'requests' | 'stopsMissed'
+  > {
+    if (!this.holdsOperations) return {}
+    return {
+      ...(requests === undefined ? {} : { requests: [...requests] }),
+      ...(stopsMissed === undefined ? {} : { stopsMissed: [...stopsMissed] }),
+    }
+  }
+
+  /** Whether the history's format holds requests, the operation of a stop and the stops missed. */
+  private get holdsOperations(): boolean {
+    return (
+      this.writer.header.formatVersion ===
+      CHROME_EXTENSION_HISTORY_HEADER_FORMATS.operations
+    )
+  }
+
+  private resultObservedNow(
+    observed: ChromeExtensionObserved,
+    facts: ExtensionHistoryResultFacts,
+  ): void {
     if (this.didWriteResult) return
     const outcome = extensionObservationResult(observed)
     // Serialized and queued before the flag is set: a throw leaves the slot free for the seal's fallback result.
@@ -295,6 +339,7 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
       ...('unavailable' in observed.after
         ? { cause: observed.after.cause }
         : {}),
+      ...this.resultFactsOf(facts),
       ...(this.tracksDocumentGeneration()
         ? { documentGeneration: this.documentGeneration }
         : {}),
@@ -334,13 +379,15 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private appendPendingSealEntries(end: ExtensionHistoryEnd): void {
     for (const pause of [...this.openPauses.values()])
       this.closePause(pause.pauseId, this.closeReasonOf(pause, end))
-    if (!this.didWriteResult && end.observed) this.resultObserved(end.observed)
+    if (!this.didWriteResult && end.observed)
+      this.resultObserved(end.observed, end)
     if (this.didWriteResult) return
     this.didWriteResult = true
     this.write(
       this.writer.appendResult({
         outcome: 'unavailable',
         cause: EXTENSION_HISTORY_RESULT_UNREAD_CAUSE,
+        ...this.resultFactsOf(end),
         ...(this.tracksDocumentGeneration()
           ? { documentGeneration: this.documentGeneration }
           : {}),
@@ -424,11 +471,15 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     endedAtMs?: number,
   ): void {
     if (!this.openPauses.delete(pauseId)) return
+    const requests = this.requestsByPause.get(pauseId)
     this.write(
       this.writer.appendPauseClose({
         pauseId,
         reason,
         ...(endedAtMs === undefined ? {} : { endedAtMs }),
+        ...(requests === undefined || !this.holdsOperations
+          ? {}
+          : { requests }),
       }),
     )
   }

@@ -6,6 +6,7 @@ import type {
   ResolvedExtensionStop,
 } from './chromeExtensionContracts'
 import { EXTENSION_STOP_COLUMN } from './constants'
+import type { StopNumber } from './domainTypes'
 import { OwnedRepositoryBreakpoint } from './ownedRepositoryBreakpoint'
 
 /** One declared stop and whether its single hit was already taken. */
@@ -59,6 +60,14 @@ export class ExtensionStopRegistry {
       }
       this.logical.push({ stop, physical, retired: false })
     }
+  }
+
+  /** Whether the adapter of a session has answered for a stop, also when it could not place it yet: its script may not be loaded. @example registry.isKnownTo(registry.logical[0]!, pageSession) // => true once `setBreakpoints` was answered */
+  isKnownTo(
+    logical: LogicalExtensionStop,
+    session: vscode.DebugSession,
+  ): boolean {
+    return this.idOf(logical.physical, session) !== undefined
   }
 
   /** Passes an editor request to every physical breakpoint. */
@@ -205,7 +214,7 @@ export class ExtensionStopRegistry {
   }
 
   /** 1-based indexes of stops not yet retired. */
-  unretiredIndexes(): number[] {
+  unretiredIndexes(): StopNumber[] {
     return this.logical
       .filter((entry) => !entry.retired)
       .map((entry) => entry.stop.index)

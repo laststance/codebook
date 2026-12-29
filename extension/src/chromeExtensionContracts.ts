@@ -6,6 +6,7 @@ import type {
 } from './domainTypes'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
+import type { ExtensionRequestsFact } from './utils/extensionRequestsFact'
 
 /**
  * The host name under which Codebook serves a content script's page on this machine.
@@ -47,12 +48,24 @@ export interface ResolvedExtensionStop {
   /** 1-based line. */
   line: OneBasedLine
   context: ExtensionStopContext
+  /** The operation whose code the stop is in, 0 for the opening; absent for a stop that any operation can reach. */
+  afterClick?: number
   /** SHA-256 of the file's bytes when the run started. */
   sha256: string
   /** Only a stop of a built extension: the text the build's source map embedded, which equals the file on disk. */
   executedText?: string
   /** Only when the build's map counts the source from its bundler's folder and not from the map (`webpack://app/./src/a.ts`, or `src/a.ts` beside a map in `dist/`): that name, which the debugger is told to read as {@link ResolvedExtensionStop.absolutePath}. */
   mapSource?: string
+}
+
+/** On which side of the operation that a stop names its line ran, without a pause for the learner. */
+export type ExtensionHitOutside =
+  'ran-before-its-operation' | 'ran-after-its-operation'
+
+/** A declared stop that the run ended without, and why: its line ran beside its operation, or was not seen to run. */
+export type ExtensionMissedStop = {
+  stop: StopNumber
+  reason: ExtensionHitOutside | 'not-seen'
 }
 
 /** What built the extension of a run: the project's own WXT with the version resolved from it, or the project's own script with the folder it wrote (no `script` for a folder loaded as an earlier build left it), and how long the build took. */
@@ -97,6 +110,8 @@ export type ResolvedExtensionHostPage =
       hostname: LoopbackHostname
       /** Root-anchored encoded request path, e.g. `/index.html`. */
       pathname: string
+      /** The page's title; the content-script host's own when left out. */
+      title?: string
       /** Optional exact-port predicate re-verified once the OS binds an ephemeral port. */
       matchesBoundUrl?: (url: URL) => boolean
     }
@@ -161,6 +176,8 @@ export interface ResolvedExtensionRun {
   surfaceUrl: string
   /** Loopback host page descriptor for a `content-script` surface; absent for `popup` and `page`. */
   hostPage?: ResolvedExtensionHostPage
+  /** The page in the tab that the popup opens over; absent when the popup opens over an empty tab. */
+  tab?: ResolvedPopupTab
   /** The manifest's `background.service_worker`, relative to the root, when declared. */
   workerPath?: string
   stops: readonly ResolvedExtensionStop[]
@@ -170,6 +187,17 @@ export interface ResolvedExtensionRun {
   observe: ExtensionObservation
   /** SHA-256 per pinned file (manifest, surface HTML or custom host page, every stop file), keyed by absolute path. */
   pinnedHashes: Readonly<Record<string, string>>
+}
+
+/** The page that a popup opens over, as the learner's own page stands behind the popup. */
+export interface ResolvedPopupTab {
+  hostPage: ResolvedExtensionHostPage
+  /** The page's file below the repository; absent for the page that Codebook makes. */
+  path?: string
+  /** The title of the page that Codebook makes. */
+  title?: string
+  /** Where the page is served, once its server has a port. */
+  url?: string
 }
 
 /** One resolved loopback host candidate (`127.0.0.1` or `localhost`) with its own stops and pinned hashes, tried in order until one binds an eligible port. */
@@ -235,16 +263,18 @@ export interface WorkerStart {
  * Produced by the owned-browser launch; consumed by the debugger (attach port, surface identity) and the executor (CDP input).
  */
 export interface OwnedExtensionBrowser {
-  /** The browser's random local debugging port (`DevToolsActivePort`). */
+  /** The local port the debugger attaches to: a {@link CdpBridge} before the browser's own debugging port, so a starting service worker waits for its stops. */
   port: number
   extensionId: string
   cdp: FlatCdpConnection
   /** Target id of the open surface (popup, extension page, or loopback content-script host page). */
   surfaceTargetId: string
   /**
-   * The empty page of the extension at which the surface's tab waits, when the surface page itself starts the worker again and again: the debugger attaches there, and the run then opens the surface in the same tab. Absent when the surface is open already.
+   * The page of the extension at which a popup or an extension page waits, and which runs none of its code: the debugger attaches there, the run sets its stops, and then the surface goes to {@link OwnedExtensionBrowser.surfaceAddress} in the same tab. Absent for a content script's host page, which is open already.
    */
   waitingSurfaceUrl?: string
+  /** The surface's own address, with the query and the fragment that the manifest or the extension itself gave the popup. */
+  surfaceAddress: string
   /** Target id of the hidden extension-origin `manifest.json` helper tab opened when a `content-script` surface also declares `service-worker` stops. */
   workerHostTargetId?: string
   /** How many pages of the extension's own (for example an install handler's tab) the launch closed: copies of the surface, and a page in the tab a popup opens from; the run lists a close as the `close-duplicate-surface-page` intervention. */
@@ -306,6 +336,8 @@ export interface CapturedExtensionStop {
   sha256: string
   capturedAtMs: number
   snapshot: ReplayDebugSnapshot
+  /** What the extension had sent in this operation up to the pause; absent for a content script's page. */
+  requests?: ExtensionRequestsFact
 }
 
 /** The preparation phases of a chrome-extension run reported through `onPhase`, named as the run phase state machine names them: the owned launch reports `launching`, `installing` and `opening`; the debugger reports `attaching`, `waking` and `arming`. */

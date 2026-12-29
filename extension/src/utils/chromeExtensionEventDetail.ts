@@ -53,10 +53,12 @@ const CHROME_EXTENSION_EVENT_FIELDS: Record<
   'chrome-extension.output-dropped': (input) => ({
     count: integerField(input.count),
   }),
-  'chrome-extension.prepare-pause': (input) => ({
+  'chrome-extension.hit-outside': (input) => ({
+    stopIndex: integerField(input.stopIndex),
     path: boundedText(input.path, NODE_SERVER_EVENT_PATH_LIMIT_CHARS),
     line: integerField(input.line),
     context: contextField(input.context),
+    operation: integerField(input.operation),
   }),
   'chrome-extension.repeat-hit': (input) => ({
     stopIndex: integerField(input.stopIndex),

@@ -8,6 +8,7 @@ import type { OneBasedLine, StopNumber, StudyId } from '../domainTypes'
 import type { HistorySummaryStatus } from '../historyStorageDescriptor'
 
 import { extensionCaptureHasSource } from './extensionCaptureHasSource'
+import type { ExtensionRequestsFact } from './extensionRequestsFact'
 
 /** The frame a journal `frame` entry describes: the blob's hash and size, and when it was received on the run clock. */
 type ExtensionReplayFrame = {
@@ -44,6 +45,8 @@ export type ExtensionReplayPause = {
   pin?: ExtensionReplayFrame
   /** The last stream frame received at or before the pause opened. */
   precedingStream?: ExtensionReplayFrame
+  /** What the extension had sent in this operation up to the pause (format 5). */
+  requests?: ExtensionRequestsFact
   /** Whether the capture holds a debugger snapshot with a top frame. */
   hasSnapshot: boolean
   /** Whether the top frame's source text matches the capture's path, line and hash (the proof a stop's source is the executed one). */
@@ -159,6 +162,7 @@ function captureExtensionPause(
   pause.line = entry.line
   pause.hasSnapshot = entry.debuggerSnapshot.frames.length > 0
   pause.hasSource = extensionCaptureHasSource(entry)
+  if (entry.requests) pause.requests = entry.requests
 }
 
 /**
@@ -177,6 +181,7 @@ function closeExtensionPause(
   if (pause && pause.closeSequence === undefined) {
     pause.closeSequence = entry.sequence
     pause.closeMs = endedMs
+    if (entry.requests) pause.requests = entry.requests
   }
   collected.events.push({
     sequence: entry.sequence,

@@ -21,6 +21,7 @@ import { launchOwnedExtensionBrowser } from '../runtimeSupport/ownedExtensionBro
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { resolveChromeExecutable } from '../utils/resolveChromeExecutable'
 
+import { openOwnSurface } from './utils/openOwnSurface'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 type OwnedExtensionBrowser = Awaited<
@@ -301,7 +302,7 @@ async function buildAndResolve(
   return { ...declared, surfaceUrl }
 }
 
-/** Launches the product's own browser on a resolved run and attaches to its surface. */
+/** Launches the product's own browser on a resolved run and opens its surface's own page. */
 async function open(
   context: TestContext,
   chromeExecutable: string,
@@ -324,7 +325,7 @@ async function open(
     owner: { hostname: 'extension-builds-test' },
     run,
   })
-  return { browser, surfaceSessionId: await browser.attachSurface() }
+  return { browser, surfaceSessionId: await openOwnSurface(browser) }
 }
 
 /** Reads the text of one element of the surface. */

@@ -1,9 +1,11 @@
 import { z } from 'zod'
 
+import { extensionStopPlaceShape } from './chromeExtensionConfigSchemas'
 import {
   CHROME_EXTENSION_HISTORY_HEADER_FORMATS,
   CHROME_EXTENSION_HISTORY_SEAL_VERSION,
   CHROME_EXTENSION_PROFILE,
+  EXTENSION_CLICK_LIMIT,
   EXTENSION_HISTORY_EARLY_STOP_LIMIT,
   EXTENSION_HISTORY_FORMAT_NEWER_TEXT,
   EXTENSION_HISTORY_KNOWN_CONTEXTS,
@@ -11,6 +13,7 @@ import {
   EXTENSION_HISTORY_REASON_CODES,
   EXTENSION_HISTORY_TEXT_LIMIT_CHARS,
   EXTENSION_STOP_LIMIT,
+  EXTENSION_TAB_TITLE_LIMIT_CHARS,
   MAX_EXPLANATION_CHARS,
   REPOSITORY_PATH_LIMIT_CHARS,
 } from './constants'
@@ -20,6 +23,7 @@ import { buildStructuredHistorySealSchema } from './historySealSchemas'
 import { studyIdSchema } from './legacyStudySchemas'
 import { replayDebugSnapshotSchema } from './replayDebugSchemas'
 import { repositoryHashSchema } from './sourceSchemas'
+import { extensionRequestsFactSchema } from './utils/extensionRequestsFact'
 
 const base = {
   sequence: z.number().int().positive().max(EXTENSION_HISTORY_MAX_ENTRIES),
@@ -115,6 +119,29 @@ const generalSurfaceShape = {
     .max(EXTENSION_STOP_LIMIT),
 }
 
+/** Surface and stops of format 5: as format 4, with the operation a stop names and the page that a popup opened over. */
+const operationsShape = {
+  ...generalSurfaceShape,
+  declaredStops: z
+    .array(
+      z.strictObject({
+        index: stopIndex,
+        path: repositoryPath,
+        ...extensionStopPlaceShape,
+      }),
+    )
+    .min(1)
+    .max(EXTENSION_STOP_LIMIT),
+  tab: z
+    .strictObject({
+      /** The title of the page that Codebook made. */
+      title: z.string().min(1).max(EXTENSION_TAB_TITLE_LIMIT_CHARS).optional(),
+      /** The page's file below the repository. */
+      path: repositoryPath.optional(),
+    })
+    .optional(),
+}
+
 /** The build a `wxt-build` run made, recorded by header format 2 (required) and format 3 (optional): the tool and the version it resolved from the project. */
 const extensionHistoryBuildSchema = z.strictObject({
   tool: z.literal('wxt'),
@@ -127,9 +154,15 @@ const projectHistoryBuildSchema = z.strictObject({
   script: z.string().min(1).max(REPOSITORY_PATH_LIMIT_CHARS).optional(),
 })
 
+/** Either build, for the formats that hold any run. */
+const anyHistoryBuildSchema = z.discriminatedUnion('tool', [
+  extensionHistoryBuildSchema,
+  projectHistoryBuildSchema,
+])
+
 /**
  * The header of a chrome-extension history: the run's identity, its question, the extension (name and version from its manifest), the surface it opened, the declared stops, the repository revision and the Chrome that ran it.
- * Format 1 (unpacked popup/page) forbids `build`; format 2 (`wxt-build` popup/page) requires `build`; format 3 (`content-script` surface, unpacked or WXT) allows optional `build`; format 4 holds a `project-build` run and any run with more stops than the others hold.
+ * Format 1 (unpacked popup/page) forbids `build`; format 2 (`wxt-build` popup/page) requires `build`; format 3 (`content-script` surface, unpacked or WXT) allows optional `build`; format 4 holds a `project-build` run and any run with more stops than the others hold; format 5 adds the operation a stop names and the page behind a popup, and its entries hold what the extension sent.
  * @example extensionHistoryHeaderSchema.parse({ formatVersion: 1, profile: 'chrome-extension', … })
  */
 const extensionHistoryHeaderSchema = z
@@ -161,12 +194,15 @@ const extensionHistoryHeaderSchema = z
       formatVersion: z.literal(CHROME_EXTENSION_HISTORY_HEADER_FORMATS.general),
       ...extensionHistoryHeaderCommon,
       ...generalSurfaceShape,
-      build: z
-        .discriminatedUnion('tool', [
-          extensionHistoryBuildSchema,
-          projectHistoryBuildSchema,
-        ])
-        .optional(),
+      build: anyHistoryBuildSchema.optional(),
+    }),
+    z.strictObject({
+      formatVersion: z.literal(
+        CHROME_EXTENSION_HISTORY_HEADER_FORMATS.operations,
+      ),
+      ...extensionHistoryHeaderCommon,
+      ...operationsShape,
+      build: anyHistoryBuildSchema.optional(),
     }),
   ])
   .refine(
@@ -210,6 +246,8 @@ const extensionHistoryEntrySchema = z.discriminatedUnion('type', [
     sourceBytes: z.number().int().nonnegative(),
     debuggerSnapshot: replayDebugSnapshotSchema,
     facts: z.record(z.string(), z.json()),
+    /** What the extension had sent in this operation up to the pause (format 5). */
+    requests: extensionRequestsFactSchema.optional(),
   }),
   z.strictObject({
     type: z.literal('pause-close'),
@@ -218,6 +256,8 @@ const extensionHistoryEntrySchema = z.discriminatedUnion('type', [
     reason: z.enum(EXTENSION_PAUSE_CLOSE_REASONS),
     /** When the pause left the debugger's open set, on the run clock, for a close journaled later (a Continue pressed in the editor's toolbar is learned at the next pause-set change). At most `elapsedMs` and not before the pause opened; the replay ends the stop here. Absent: the stop ended when the entry was appended. */
     endedAtMs: z.number().finite().nonnegative().optional(),
+    /** The requests of a pause whose values could not be captured (format 5). */
+    requests: extensionRequestsFactSchema.optional(),
   }),
   z.strictObject({
     type: z.literal('frame'),
@@ -243,6 +283,25 @@ const extensionHistoryEntrySchema = z.discriminatedUnion('type', [
     before: z.json().optional(),
     after: z.json().optional(),
     cause: z.string().max(EXTENSION_HISTORY_TEXT_LIMIT_CHARS).optional(),
+    /** What each operation sent, the opening (operation 0) included and one that sent nothing left out (format 5). */
+    requests: z
+      .array(extensionRequestsFactSchema)
+      .max(EXTENSION_CLICK_LIMIT + 1)
+      .optional(),
+    /** The declared stops the run went without, and what is known of their lines (format 5). */
+    stopsMissed: z
+      .array(
+        z.strictObject({
+          stop: stopIndex,
+          reason: z.enum([
+            'ran-before-its-operation',
+            'ran-after-its-operation',
+            'not-seen',
+          ]),
+        }),
+      )
+      .max(EXTENSION_STOP_LIMIT)
+      .optional(),
     /** Optional host-page document generation (format 3): clears pre-reload stream frames on the result moment even if no post-reload frame or pause was recorded. */
     documentGeneration: z.number().int().positive().optional(),
   }),
@@ -259,14 +318,16 @@ export type ExtensionHistoryHeader = Omit<
   Extract<z.infer<typeof extensionHistoryHeaderSchema>, { formatVersion: 1 }>,
   'formatVersion' | 'surface' | 'declaredStops'
 > & {
-  formatVersion: 1 | 2 | 3 | 4
+  formatVersion: 1 | 2 | 3 | 4 | 5
   surface: { kind: 'popup' | 'page' | 'content-script'; path: string }
   declaredStops: {
     index: number
     path: string
     line: OneBasedLine
     context: string
+    afterClick?: number
   }[]
+  tab?: { title?: string; path?: string }
   build?:
     | z.infer<typeof extensionHistoryBuildSchema>
     | z.infer<typeof projectHistoryBuildSchema>
@@ -311,12 +372,12 @@ function assertKnownExtensionContext(value: unknown): void {
  * Called by {@link parseExtensionHistoryHeader} before the schema runs.
  * @param value - The `formatVersion` of a stored header.
  * @throws An error that starts with `EXTENSION_HISTORY_FORMAT_NEWER` for a number above the newest format.
- * @example assertKnownHeaderFormat(5) // throws 'EXTENSION_HISTORY_FORMAT_NEWER: Recorded by a newer Codebook; …'
+ * @example assertKnownHeaderFormat(6) // throws 'EXTENSION_HISTORY_FORMAT_NEWER: Recorded by a newer Codebook; …'
  */
 function assertKnownHeaderFormat(value: unknown): void {
   if (
     typeof value === 'number' &&
-    value > CHROME_EXTENSION_HISTORY_HEADER_FORMATS.general
+    value > CHROME_EXTENSION_HISTORY_HEADER_FORMATS.operations
   )
     throw new Error(
       `${EXTENSION_HISTORY_REASON_CODES.formatNewer}: ${EXTENSION_HISTORY_FORMAT_NEWER_TEXT}`,
@@ -327,7 +388,7 @@ function assertKnownHeaderFormat(value: unknown): void {
  * Parses a stored header; the one reader behind the descriptor, so a header with an unknown declared context is refused (and never listed or deleted).
  * @param value - The parsed JSON of a header file.
  * @returns The header.
- * @throws The format-newer error for a header format above 4 or an unknown context; the schema's error otherwise.
+ * @throws The format-newer error for a header format above 5 or an unknown context; the schema's error otherwise.
  * @example parseExtensionHistoryHeader(JSON.parse(text)).extension.name // => 'Notes'
  */
 export function parseExtensionHistoryHeader(

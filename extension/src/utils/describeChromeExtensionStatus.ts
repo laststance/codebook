@@ -86,6 +86,7 @@ const FIXED_LIVE_PHASE_TEXT: Partial<Record<ChromeExtensionPhase, string>> = {
   installing: 'Installing extension…',
   waking: 'Waiting for the service worker…',
   arming: 'Setting stops…',
+  opened: 'The extension opens…',
   observing: 'Reading the result…',
 }
 

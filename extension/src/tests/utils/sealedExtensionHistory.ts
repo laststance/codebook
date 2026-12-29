@@ -2,11 +2,13 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { ExtensionPauseCloseReason } from '../../chromeExtensionHistorySchemas'
+import type { ExtensionHistoryResultFacts } from '../../chromeExtensionHistorySink'
 import type { ExtensionHistoryTypes } from '../../chromeExtensionHistoryTypes'
 import { createExtensionStorageDescriptor } from '../../chromeExtensionStorageDescriptor'
 import { EXTENSION_HISTORY_FRAMES_DIRECTORY } from '../../constants'
 import { NodeHistoryStore } from '../../nodeTestHistoryStore'
 import { sha256 } from '../../runtimeSupport/utils/sha256'
+import type { ExtensionRequestsFact } from '../../utils/extensionRequestsFact'
 
 import {
   capturedStop,
@@ -32,6 +34,8 @@ export type ExtensionScriptStep =
       context: 'page' | 'service-worker'
       /** Records a source hash the executed text does not have, so the stop's source cannot be proven (a partial stop). */
       staleSource?: boolean
+      /** What the extension had sent up to the stop. */
+      requests?: ExtensionRequestsFact
     }
   | {
       at: number
@@ -56,7 +60,12 @@ export type ExtensionScriptStep =
       /** Leaves the blob out of the folder, as a damaged history does. */
       withoutBlob?: boolean
     }
-  | { at: number; type: 'result' }
+  | {
+      at: number
+      type: 'result'
+      /** What each operation sent, and the stops the run went without. */
+      facts?: ExtensionHistoryResultFacts
+    }
 
 /** What {@link writeExtensionHistory} returns: the header and the journal sequence each step got. */
 export type WrittenExtensionHistory = {
@@ -129,6 +138,7 @@ export async function writeExtensionHistory(
         ),
         debuggerSnapshot: capture.snapshot,
         facts: {},
+        ...(step.requests && { requests: step.requests }),
       })
     } else if (step.type === 'close')
       await writer.appendPauseClose({
@@ -164,6 +174,10 @@ export async function writeExtensionHistory(
         outcome: 'changed',
         before: { value: 'a' },
         after: { value: 'b' },
+        ...(step.facts?.requests && { requests: [...step.facts.requests] }),
+        ...(step.facts?.stopsMissed && {
+          stopsMissed: [...step.facts.stopsMissed],
+        }),
       })
     sequences.push(++sequence)
   }

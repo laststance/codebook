@@ -13,6 +13,7 @@ import type { ResolvedExtensionHostPage } from '../chromeExtensionContracts'
 import { STATIC_PAGE_CACHE_CONTROL } from '../constants'
 import { StudyError } from '../errors'
 
+import { escapeHtml } from './escapeHtml'
 import { isInsideFolder } from './isInsideFolder'
 import {
   startIpv6LoopbackForwarder,
@@ -25,11 +26,17 @@ import {
   listenLoopbackServer,
 } from './startStaticPageServer'
 
-/** Built-in zero-script HTML served when a `content-script` surface omits `pagePath`. */
-const BUILTIN_HOST_HTML = Buffer.from(
-  '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Codebook content script host</title></head><body><main id="codebook-host"><h1>Codebook content script host</h1></main></body></html>\n',
-  'utf8',
-)
+/** The title of the page that Codebook makes when the declaration gives none. */
+const BUILTIN_HOST_TITLE = 'Codebook content script host'
+
+/** The page without scripts that Codebook serves when the declaration names no file of the repository. @example builtInHostHtml('An article') */
+function builtInHostHtml(title = BUILTIN_HOST_TITLE): Buffer {
+  const text = escapeHtml(title)
+  return Buffer.from(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${text}</title></head><body><main id="codebook-host"><h1>${text}</h1></main></body></html>\n`,
+    'utf8',
+  )
+}
 const MAX_EPHEMERAL_BIND_ATTEMPTS = 5
 
 /** Handle of a running loopback host page server for a `content-script` run. */
@@ -217,7 +224,9 @@ async function answerHostRequest(
     return sendBufferHtml(
       request,
       response,
-      hostPage.kind === 'built-in' ? BUILTIN_HOST_HTML : hostPage.bytes,
+      hostPage.kind === 'built-in'
+        ? builtInHostHtml(hostPage.title)
+        : hostPage.bytes,
     )
   }
   if (

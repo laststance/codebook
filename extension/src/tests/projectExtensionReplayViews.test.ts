@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { before, test } from 'node:test'
 
 import { adaptExtensionReplay } from '../utils/adaptExtensionReplay'
+import { describeMissedExtensionStops } from '../utils/describeMissedExtensionStops'
+import type { ExtensionRequestsFact } from '../utils/extensionRequestsFact'
 import { projectExtensionReplayViews } from '../utils/projectExtensionReplayViews'
 
 import {
@@ -328,4 +330,139 @@ test('an Extension replay’s stop whose source was not proven is no recorded st
       unverified: undefined,
     },
   ])
+})
+
+/** What the popup had sent up to a stop. */
+const ONE_REQUEST: ExtensionRequestsFact = {
+  operation: 1,
+  requests: [
+    {
+      sentBy: 'surface',
+      method: 'GET',
+      host: 'localhost:4230',
+      path: '/links',
+      type: 'fetch',
+      sentAfterMs: 12,
+      state: 'unanswered',
+    },
+  ],
+  omitted: 0,
+  settled: true,
+  sentence:
+    "Between operation 1's input and this pause, Codebook observed 1 request of the extension: the popup sent GET localhost:4230/links (12 ms after the input, no answer yet).",
+}
+
+/** The lines of the Study section at one event of a replay, or while the selection goes to another one. */
+function sectionAt(
+  replay: ReturnType<typeof adaptExtensionReplay>,
+  sequence: number,
+  leavingPosition?: number,
+) {
+  return projectExtensionReplayViews({
+    replay,
+    selected: replay.history.entries.find(
+      (entry) => entry.sequence === sequence,
+    ),
+    leavingPosition,
+    opening: false,
+    shownFrame: undefined,
+    memo: undefined,
+    nextGeneration: () => 1,
+    applicationClosed: false,
+    timeline: undefined,
+  }).views.nodeHistorySection
+}
+
+// protects=a learner who opens the replay later reads at each stop what the extension had sent by then, and at the result what each operation sent and why a stop was missed; fails_when=a stop shows another stop's requests, a stop without them stays silent, or the result hides a stop the run went without; no_claim=how the pane draws the lines
+test('a stop of an Extension replay shows the requests sent up to it, and the result those of each operation and the stops it missed', async (context) => {
+  // Arrange
+  const { store, learningDirectory } = await openExtensionStore(context)
+  const written = await writeExtensionHistory(
+    learningDirectory,
+    EXTENSION_WORKSPACE_KEY,
+    [
+      { at: 100, type: 'open', pauseId: 'p1', stopIndex: 1, context: 'page' },
+      {
+        at: 110,
+        type: 'capture',
+        pauseId: 'p1',
+        stopIndex: 1,
+        context: 'page',
+        requests: ONE_REQUEST,
+      },
+      { at: 200, type: 'close', pauseId: 'p1' },
+      {
+        at: 300,
+        type: 'open',
+        pauseId: 'p2',
+        stopIndex: 2,
+        context: 'service-worker',
+      },
+      { at: 400, type: 'close', pauseId: 'p2' },
+      {
+        at: 500,
+        type: 'result',
+        facts: {
+          requests: [ONE_REQUEST],
+          stopsMissed: [{ stop: 2, reason: 'ran-before-its-operation' }],
+        },
+      },
+    ],
+  )
+  const replay = adaptExtensionReplay(await store.read(written.studyId))
+  const [firstOpen, , firstClose, secondOpen, , result] = written.sequences
+
+  // Act
+  const atFirst = sectionAt(replay, firstOpen!)
+  const between = sectionAt(replay, firstClose!)
+  const atSecond = sectionAt(replay, secondOpen!)
+  const atResult = sectionAt(replay, result!)
+  const onTheWay = sectionAt(
+    replay,
+    firstOpen!,
+    replay.model.indexBySequence.get(result!),
+  )
+
+  // Assert
+  assert.equal(
+    atFirst?.requests,
+    "Requests: Between operation 1's input and this pause, Codebook observed 1 request of the extension: the popup sent GET localhost:4230/links (12 ms after the input, no answer yet).",
+  )
+  assert.equal(between?.requests, undefined)
+  assert.equal(atSecond?.requests, 'Requests: not recorded at this moment.')
+  assert.equal(atFirst?.missedStops, undefined)
+  assert.equal(atResult?.requests, atFirst?.requests)
+  assert.equal(
+    atResult?.missedStops,
+    'Stop 2 (worker.js:2) was not reached: its line ran only while the extension opened, before operation 1.',
+  )
+  assert.equal(onTheWay?.requests, undefined)
+})
+
+// protects=a learner reads on which side of its operation the line of a missed stop ran, or that it was not seen; fails_when=before and after are exchanged, the opening reads as operation 0, or a stop without an operation names one; no_claim=how the run learns the side (chromeExtensionDebuggerOperations.test.ts)
+test('each missed stop says where its line ran', () => {
+  // Arrange
+  const declared = [
+    { index: 1, path: 'popup.js', line: 1, context: 'page', afterClick: 0 },
+    { index: 2, path: 'popup.js', line: 9, context: 'page', afterClick: 2 },
+    { index: 3, path: 'popup.js', line: 5, context: 'page', afterClick: 2 },
+    { index: 4, path: 'worker.js', line: 7, context: 'service-worker' },
+  ]
+
+  // Act
+  const text = describeMissedExtensionStops(
+    [
+      { stop: 1, reason: 'not-seen' },
+      { stop: 2, reason: 'ran-before-its-operation' },
+      { stop: 3, reason: 'ran-after-its-operation' },
+      { stop: 4, reason: 'not-seen' },
+    ],
+    declared,
+  )
+
+  // Assert
+  assert.equal(
+    text,
+    'Stop 1 (popup.js:1) was not reached: its line was not seen to run in the opening. Stop 2 (popup.js:9) was not reached: its line ran before operation 2, not in it. Stop 3 (popup.js:5) was not reached: its line ran after operation 2, not in it. Stop 4 (worker.js:7) was not reached: its line was not seen to run.',
+  )
 })

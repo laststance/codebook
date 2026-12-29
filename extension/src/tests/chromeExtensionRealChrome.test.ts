@@ -16,6 +16,8 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -36,6 +38,8 @@ import {
   EXTENSION_STOP_WORKERS_BOUND_MS,
 } from '../constants'
 import { StudyError } from '../errors'
+import { ExtensionRequestRecorder } from '../extensionRequestRecorder'
+import { connectFlatCdp } from '../runtimeSupport/flatCdpConnection'
 import {
   launchOwnedExtensionBrowser,
   REAL_OWNED_BROWSER_DEPENDENCIES,
@@ -53,6 +57,7 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { extensionSeedCalls } from '../utils/extensionSeedCalls'
 import { resolveChromeExecutable } from '../utils/resolveChromeExecutable'
 
+import { openOwnSurface } from './utils/openOwnSurface'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 const TEST_TIMEOUT_MS = 60_000
@@ -588,6 +593,17 @@ test(
     // gstack-timing-ok: asserts the fixture's 700 ms late write never lands, so waiting past it is the contract
     await delay(1_500)
     const targets = await targetsOf(browser)
+    // The popup stays the popup of the action when it goes from the waiting page to its own.
+    const surfaceSession = await openOwnSurface(browser)
+    const popup = await browser.cdp.request(
+      'Runtime.evaluate',
+      {
+        expression:
+          "chrome.extension.getViews({ type: 'popup' }).map((view) => view.location.href + ' ' + (view === window)).join()",
+      },
+      surfaceSession,
+    )
+    // Last, since the page it opens and closes takes the popup away.
     const storage = await readStorage(browser)
     // Assert
     assert.equal(browser.extensionId, run.extensionId)
@@ -597,7 +613,11 @@ test(
     )
     assert.equal(
       targets.find(({ targetId }) => targetId === browser.surfaceTargetId)?.url,
-      `chrome-extension://${run.extensionId}/popup.html`,
+      `chrome-extension://${run.extensionId}/manifest.json`,
+    )
+    assert.equal(
+      Reflect.get(popup.result ?? {}, 'value'),
+      `chrome-extension://${run.extensionId}/popup.html true`,
     )
     assert.equal(
       targets.some(({ type }) => type === 'service_worker'),
@@ -775,6 +795,7 @@ test(
     const start = await browser.startWorker(
       performance.now() + WORKER_LISTED_WAIT_MS,
     )
+    await openOwnSurface(browser)
     // Assert
     const pages = (await targetsOf(browser)).filter(
       ({ type }) => type === 'page',
@@ -806,6 +827,7 @@ test(
     })
     // Act
     const { browser } = await launchRecording(context, chrome, run)
+    await openOwnSurface(browser)
     // Assert
     const pages = (await targetsOf(browser)).filter(
       ({ type }) => type === 'page',
@@ -840,6 +862,7 @@ test(
     })
     // Act
     const { browser } = await launchRecording(context, chrome, run)
+    await openOwnSurface(browser)
     // Assert
     const popup = (await targetsOf(browser)).find(
       ({ targetId }) => targetId === browser.surfaceTargetId,
@@ -908,9 +931,9 @@ test(
   },
 )
 
-// Value: protects=a truthful way out for the popup of such an extension; fails_when=the refusal blames time or names no other surface; no_claim=the page surface itself (the test above)
+// Value: protects=the popup of such an extension can be run too: it waits at a page without code while the worker is stopped, where it was refused before; fails_when=the launch opens the popup's own page and its worker never stays stopped; no_claim=js-debug attach
 test(
-  'real Chrome: a popup that connects to its worker again and again is refused with the surface that works',
+  'real Chrome: a popup that connects to its worker again and again waits at an empty page too',
   { timeout: START_TEST_TIMEOUT_MS },
   async (context) => {
     const chrome = await requireChrome(context)
@@ -923,10 +946,170 @@ test(
       surfaceUrl: `chrome-extension://${idOfPath(folder)}/panel.html`,
       seed: [],
     })
-    // Act and Assert
-    await assert.rejects(
-      launchRecording(context, chrome, run),
-      /surface \{ kind: "page", path: "panel\.html" \}/,
+    // Act
+    const { browser } = await launchRecording(context, chrome, run)
+    // Assert
+    assert.deepEqual(
+      (await targetsOf(browser))
+        .filter(({ url }) => url.startsWith('chrome-extension://'))
+        .map(({ type, url }) => `${type} ${url}`),
+      [`page chrome-extension://${browser.extensionId}/manifest.json`],
+    )
+  },
+)
+
+/**
+ * Attaches a debugger over the port of the run to the surface and to each worker that starts, and sends what js-debug sends in its order: it lets the worker go first and sets its stop, on the first line of worker.js, afterwards.
+ *
+ * Why it exists: the run's bridge holds a worker for exactly this client. Called by the tests of what a worker does first.
+ * @returns The debugger's own connection, closed after the test.
+ * @example const debug = await attachLikeJsDebug(context, browser)
+ */
+async function attachLikeJsDebug(
+  context: TestContext,
+  browser: OwnedExtensionBrowser,
+): Promise<FlatCdpConnection> {
+  const descriptor = await fetch(
+    `http://127.0.0.1:${browser.port}/json/version`,
+  )
+  const { webSocketDebuggerUrl } = (await descriptor.json()) as {
+    webSocketDebuggerUrl: string
+  }
+  const debug = await connectFlatCdp(webSocketDebuggerUrl, 10_000)
+  context.after(() => debug.close())
+  debug.on('Target.attachedToTarget', (params) => {
+    const session = String(params.sessionId)
+    void (async () => {
+      void debug.request('Runtime.runIfWaitingForDebugger', {}, session)
+      await delay(30)
+      await debug.request('Debugger.enable', {}, session)
+      await debug.request(
+        'Debugger.setBreakpointByUrl',
+        { lineNumber: 0, urlRegex: '.*/worker\\.js$' },
+        session,
+      )
+      await debug.request('Runtime.runIfWaitingForDebugger', {}, session)
+    })()
+  })
+  const { sessionId } = await debug.request('Target.attachToTarget', {
+    targetId: browser.surfaceTargetId,
+    flatten: true,
+  })
+  await debug.request(
+    'Target.setAutoAttach',
+    { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+    String(sessionId),
+  )
+  return debug
+}
+
+/** Writes a small extension whose popup and worker each ask a server in their first statement. */
+async function extensionThatAsks(
+  context: TestContext,
+  address: string,
+): Promise<string> {
+  const folder = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-asking-extension-')),
+  )
+  context.after(() => removeTestFolder(folder))
+  for (const [name, text] of Object.entries({
+    'manifest.json': JSON.stringify({
+      manifest_version: 3,
+      name: 'Asks at once',
+      version: '1.0',
+      host_permissions: ['http://127.0.0.1/*'],
+      action: { default_popup: 'popup.html' },
+      background: { service_worker: 'worker.js' },
+    }),
+    'worker.js': `void fetch('${address}/worker')\n`,
+    'popup.html': '<h1>Popup</h1><script src="popup.js"></script>\n',
+    'popup.js': `void fetch('${address}/popup')\n`,
+  }))
+    await writeFile(join(folder, name), text)
+  return folder
+}
+
+// Value: protects=the debugger's stops hold from a worker's first statement on: over the port of the run, a worker that starts waits until its debugger is set up, also when the debugger lets it go before that, as js-debug does; fails_when=the bridge passes that early message and the first statement runs past the stop; seam=a debugger of the test's own that sends what js-debug sends, in its order; no_claim=js-debug itself (tools/drive, extension-opening)
+test(
+  'real Chrome: a worker reached over the port of the run pauses at its first statement',
+  { timeout: START_TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const folder = await extensionWithReconnectingPage(context)
+    const run = await runOf(folder, {
+      workerPath: 'worker.js',
+      surface: { kind: 'page', path: 'panel.html' },
+      surfaceUrl: `chrome-extension://${idOfPath(folder)}/panel.html`,
+      seed: [],
+    })
+    const { browser } = await launchRecording(context, chrome, run)
+    const debug = await attachLikeJsDebug(context, browser)
+    const paused = new Promise<unknown>((resolve) => {
+      debug.on('Debugger.paused', (params) => resolve(params.hitBreakpoints))
+    })
+    // Act
+    await browser.startWorker(performance.now() + WORKER_LISTED_WAIT_MS)
+    // Assert
+    assert.equal(((await paused) as unknown[]).length, 1)
+  },
+)
+
+// Value: protects=a learner reads the very first request of an extension, whoever sent it: the popup's in its first statement, and the worker's in its own while a debugger pauses it there; fails_when=the listening begins after the first statement ran, reads the worker's request as the popup's, or lets the worker run before its stop is set; seam=a server and a debugger of the test's own; no_claim=js-debug itself (tools/drive, extension-opening)
+test(
+  'real Chrome: the first requests of the popup and of its worker are both told, by their sender',
+  { timeout: START_TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const server = createServer((_request, response) => response.end('{}'))
+    await new Promise<void>((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve()),
+    )
+    context.after(() => server.close())
+    const { port } = server.address() as AddressInfo
+    const folder = await extensionThatAsks(context, `http://127.0.0.1:${port}`)
+    const run = await runOf(folder, { workerPath: 'worker.js' })
+    const { browser } = await launchRecording(context, chrome, run)
+    const debug = await attachLikeJsDebug(context, browser)
+    const requests = new ExtensionRequestRecorder({
+      cdp: browser.cdp,
+      extensionId: run.extensionId,
+      surface: 'popup',
+      surfaceSessionId: await browser.attachSurface(),
+      maskers: [],
+    })
+    await requests.start()
+    // Act
+    const paused = new Promise<string | undefined>((resolve) => {
+      debug.on('Debugger.paused', (_params, sessionId) => resolve(sessionId))
+    })
+    await browser.startWorker(performance.now() + WORKER_LISTED_WAIT_MS)
+    const workerSession = await paused
+    const atFirstStatement = await requests.readAtPause(Date.now())
+    await debug.request('Debugger.resume', {}, workerSession)
+    await openOwnSurface(browser)
+    await waitUntil(async () => {
+      await requests.readOperations()
+      return (
+        requests.operations?.[0]?.requests.filter(
+          ({ state }) => state === 'answered',
+        ).length === 2
+      )
+    }, 'both requests to be answered')
+    // Assert
+    assert.deepEqual(atFirstStatement.requests, [])
+    assert.equal(atFirstStatement.settled, true)
+    assert.deepEqual(
+      requests.operations?.[0]?.requests
+        .map(({ sentBy, path, status }) => [sentBy, path, status])
+        .toSorted(),
+      [
+        ['service-worker', '/worker', 200],
+        ['surface', '/popup', 200],
+      ],
     )
   },
 )
@@ -1116,7 +1299,7 @@ test(
       seed: extensionSeedCalls({ storage: { seeded: 'yes' } }),
     })
     const { browser } = await launch(context, chrome, run)
-    const surfaceSession = await browser.attachSurface()
+    const surfaceSession = await openOwnSurface(browser)
     const read = (observe: ExtensionObservation) =>
       observeOnSurface(browser, observe, () => surfaceSession)
     // Act
@@ -1148,7 +1331,7 @@ test(
       seed: extensionSeedCalls({ storage: { seeded: 'yes' } }),
     })
     const { browser } = await launch(context, chrome, run)
-    const surfaceSession = await browser.attachSurface()
+    const surfaceSession = await openOwnSurface(browser)
     const destroyedTargets: unknown[] = []
     browser.cdp.on('Target.targetDestroyed', (params) =>
       destroyedTargets.push(params.targetId),

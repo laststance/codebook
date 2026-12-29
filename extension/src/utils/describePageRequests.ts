@@ -16,8 +16,8 @@ type PageRequestsSentenceInput =
       reason: string
     }
 
-/** Names a count with its noun, `1 request` and `2 requests`. */
-function countRequests(count: number): string {
+/** Names a count with its noun, `1 request` and `2 requests`. @example countRequests(2) // => '2 requests' */
+export function countRequests(count: number): string {
   return `${count} ${count === 1 ? 'request' : 'requests'}`
 }
 
@@ -31,7 +31,9 @@ const ANSWER_SOURCE_WORDS: Record<PageRequestAnsweredBy, string> = {
  * Words where one listed request stands, as far as Codebook observed it: `no answer yet`, `status 200 received` or `failed or cancelled`.
  * An `answered` request's status line arrived (`Network.responseReceived`), while its body may still be streaming; a `failed` one also covers a request the page cancelled (`Network.loadingFailed`), so the words claim no more than that. An answer of the browser's cache or a service worker says so (`status 200 received from the browser's cache`).
  */
-function describeRequestState(request: PageRequest): string {
+export function describeRequestState(
+  request: Pick<PageRequest, 'state' | 'status' | 'answeredBy'>,
+): string {
   if (request.state === 'unanswered') return 'no answer yet'
   if (request.state === 'failed') return 'failed or cancelled'
   // An answered request carries its status; without one the sentence still states only that a status arrived.

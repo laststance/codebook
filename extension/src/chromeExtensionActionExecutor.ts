@@ -118,6 +118,8 @@ export type ExtensionExecutorInput = {
     inputIndex: number,
     secret: boolean,
   ) => void
+  /** Told once per action, right before the first request that can reach the extension's code; an action refused before it (no such element) tells nothing. */
+  onFirstEffect?: (clickIndex: number) => void
 }
 
 const readySchema = controlReadinessSchema
@@ -210,6 +212,7 @@ class ClickExecution {
   private dialogFailure!: (error: unknown) => void
   private readonly dialogFailed: Promise<never>
   private effectfulInFlight = 0
+  private hasToldEffect = false
   /** The refusal of an undeclared dialog, kept for the run when no step was waiting to fail with it. */
   refusedDialog?: StudyError
 
@@ -286,12 +289,20 @@ class ClickExecution {
     return answer
   }
 
+  /** Counts an effectful request as under way, and tells the run of the action's first one. Its end lowers {@link effectfulInFlight}. */
+  private beginEffect(): void {
+    this.effectfulInFlight += 1
+    if (this.hasToldEffect) return
+    this.hasToldEffect = true
+    this.input.onFirstEffect?.(this.click.index)
+  }
+
   /** Sends one effectful request (focus, insert, mouse press or release); a dialog opening while it is unanswered belongs to this click. */
   private async sendEffectful(
     method: string,
     params: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
-    this.effectfulInFlight += 1
+    this.beginEffect()
     try {
       return await this.send(method, params)
     } finally {
@@ -645,7 +656,7 @@ class ClickExecution {
     // Hold effectfulInFlight across both Page.reload and reloadSettled so dialogs opened during reload attribute to this action rather than becoming ambiguous.
     this.progressState.clickEffect = 'unknown'
     waiter.clickSent()
-    this.effectfulInFlight += 1
+    this.beginEffect()
     this.input.onDocumentReloadStarted?.()
     try {
       await this.send('Page.reload', { ignoreCache: true })

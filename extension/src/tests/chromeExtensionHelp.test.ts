@@ -154,7 +154,7 @@ test('the help discloses the worker restarts and the reachable debugging port', 
   // Assert
   assert.match(
     disclosures.workerRestart,
-    /^Codebook restarts the extension's service worker before the clicks/,
+    /^Codebook stops the extension's service worker before the opening, so that it starts under the debugger/,
   )
   assert.match(
     disclosures.debuggingPort,
@@ -169,7 +169,7 @@ test("the help discloses that the run closes the extension's own copy of the sur
   // Assert
   assert.equal(
     disclosures.duplicateSurface,
-    "When the extension opened its own copy of the surface page (an install handler's tab in the fresh test profile), Codebook closes that copy right after it opens its own surface, which loads after the seed, and lists close-duplicate-surface-page in chromeExtension.interventions; so does a popup run when such a page of any address stood in the tab the popup opens from. Explain the extension's install-time tab as source reasoning; the run did not keep it.",
+    "When the extension opened its own copy of the surface page (an install handler's tab in the fresh test profile), Codebook closes that copy before it opens its own surface, which loads after the seed, and lists close-duplicate-surface-page in chromeExtension.interventions; so does a popup run when such a page of any address stood in the tab the popup opens from. Explain the extension's install-time tab as source reasoning; the run did not keep it.",
   )
 })
 
@@ -207,7 +207,15 @@ test('the help states the vocabulary, the one-based index rule and the phase to 
   )
   assert.deepEqual(
     help.phases.map((entry) => entry.phase.split(',')[0]),
-    ['starting', 'ready', 'paused', 'observing', 'completed', 'failed'],
+    [
+      'starting',
+      'opened',
+      'ready',
+      'paused',
+      'observing',
+      'completed',
+      'failed',
+    ],
   )
 })
 
@@ -220,7 +228,7 @@ test('the help shows three failure examples with the refusal and the correction'
     failureExamples.map((example) => example.name),
     [
       'A stop in a bundled file',
-      'A worker stop on startup code',
+      'A stop on startup code that does not name the opening',
       'A popup surface in a manifest without action.default_popup',
     ],
   )
@@ -231,7 +239,7 @@ test('the help shows three failure examples with the refusal and the correction'
   )
   assert.match(
     failureExamples[1]?.answer.message ?? '',
-    /stopsNotReached: \[1\]/,
+    /stopsMissed \[\{ stop: 1, reason: 'ran-before-its-operation' \}\]/,
   )
 })
 
@@ -246,7 +254,10 @@ test('the help lists every journal event the run writes, with its published fiel
       ['chrome-extension.click', 'clickIndex, kind, selector'],
       ['chrome-extension.output', 'context, text'],
       ['chrome-extension.output-dropped', 'count'],
-      ['chrome-extension.prepare-pause', 'path, line, context'],
+      [
+        'chrome-extension.hit-outside',
+        'stopIndex, path, line, context, operation',
+      ],
       ['chrome-extension.repeat-hit', 'stopIndex, path, line'],
       ['chrome-extension.surface-lost', 'surface'],
       ['chrome-extension.context-mismatch', 'stopIndex, context'],
@@ -308,4 +319,34 @@ test('the help limits say a run whose worker Chrome has not installed within 10 
     ),
     true,
   )
+})
+
+// protects=a chat learns from the help how to stop in the opening, which page stands behind a popup, what the requests of a stop say and why a stop was missed; fails_when=a rule leaves the help, or its correction of a stop on startup code would not parse; no_claim=that a run behaves so (chromeExtensionOpening, chromeExtensionRequests and the drives)
+test('the help explains the opening, the page behind the popup, the requests and the stops missed', () => {
+  // Arrange, Act
+  const help = chromeExtensionHelp()
+  const rules = help.stopRules.join('\n')
+  // Assert
+  assert.match(
+    rules,
+    /afterClick \(MCP API 1\.79\): the operation in which a stop pauses: 0 the opening, n click n/,
+  )
+  assert.match(rules, /chrome\.runtime\.onInstalled cannot pause/)
+  assert.match(help.tab, /^Popup only \(MCP API 1\.79\)/)
+  assert.match(
+    help.resultFields.stopsMissed,
+    /ran-before-its-operation or ran-after-its-operation .* or not-seen/,
+  )
+  assert.match(
+    help.resultFields.requests,
+    /the path only for a server of this computer, never a query, header or body; at most 8 are listed/,
+  )
+  assert.deepEqual(help.failureExamples[1]?.correctedStops, [
+    {
+      path: 'background.js',
+      line: 1,
+      context: 'service-worker',
+      afterClick: 0,
+    },
+  ])
 })

@@ -122,20 +122,22 @@ function emptyExtensionSummary(
 /**
  * Picks the lowest header format that holds a run, so an older Codebook still opens every history it can read.
  * @param header - The header before its format is stamped.
- * @returns 4 for a project's own build or more stops than the first formats hold; else 3 for a `content-script` surface, 2 for a WXT build and 1 for an unpacked extension.
- * @example headerFormatOf(header) // => 1 for an unpacked popup run with two stops
+ * @returns 5 for a popup or an extension page, whose requests are saved, and for a stop that names an operation; else 4 for a project's own build or more stops than the first formats hold, and 3 for any other `content-script` surface.
+ * @example headerFormatOf(header) // => 3 for a content script's page with two stops
  */
 function headerFormatOf(
   header: Omit<ExtensionHistoryHeader, 'formatVersion'>,
 ): ExtensionHistoryHeader['formatVersion'] {
   const formats = CHROME_EXTENSION_HISTORY_HEADER_FORMATS
   if (
-    header.build?.tool === 'project' ||
-    header.declaredStops.length > EXTENSION_HISTORY_EARLY_STOP_LIMIT
+    header.surface.kind !== 'content-script' ||
+    header.declaredStops.some(({ afterClick }) => afterClick !== undefined)
   )
-    return formats.general
-  if (header.surface.kind === 'content-script') return formats.contentScript
-  return header.build === undefined ? formats.unpacked : formats.wxtBuild
+    return formats.operations
+  return header.build?.tool === 'project' ||
+    header.declaredStops.length > EXTENSION_HISTORY_EARLY_STOP_LIMIT
+    ? formats.general
+    : formats.contentScript
 }
 
 /**

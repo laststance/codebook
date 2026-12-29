@@ -16,6 +16,7 @@ import type {
 } from '../chromeExtensionContracts'
 import {
   CHROME_EXTENSION_MIN_VERSION,
+  EXTENSION_BRIDGE_PAYLOAD_LIMIT_BYTES,
   EXTENSION_BROWSER_POLL_MS,
   EXTENSION_BROWSER_START_BOUND_MS,
   EXTENSION_CDP_COMMAND_TIMEOUT_MS,
@@ -25,7 +26,6 @@ import {
   EXTENSION_SEED_BOUND_MS,
   EXTENSION_SEED_REFUSAL_LIMIT_CHARS,
   EXTENSION_STOP_COMMAND_TIMEOUT_MS,
-  EXTENSION_STOP_WORKERS_BESIDE_PAGE_MS,
   EXTENSION_STOP_WORKERS_BOUND_MS,
   EXTENSION_WAKE_BOUND_MS,
   EXTENSION_WORKER_IDLE_BOUND_MS,
@@ -46,6 +46,7 @@ import { removeWithoutFollowing } from '../utils/removeWithoutFollowing'
 import { retryWhileBusy } from '../utils/retryWhileBusy'
 import { withoutFragment } from '../utils/withoutFragment'
 
+import { CdpBridge } from './cdpBridge'
 import {
   connectFlatCdp,
   FlatCdpCommandError,
@@ -75,6 +76,7 @@ import {
   type ProcessStopper,
 } from './utils/stopListedProcesses'
 import { writeOwnedProfileMarkers } from './utils/writeOwnedProfileMarkers'
+import { WorkerStartRules } from './workerStartRules'
 
 /** The browser process of an owned run as the launch sees it. */
 export interface BrowserProcess {
@@ -107,7 +109,13 @@ export interface OwnedBrowserLaunchOptions {
   chromeExecutable: string
   run: Pick<
     ResolvedExtensionRun,
-    'root' | 'extensionId' | 'surface' | 'surfaceUrl' | 'seed' | 'workerPath'
+    | 'root'
+    | 'extensionId'
+    | 'surface'
+    | 'surfaceUrl'
+    | 'tab'
+    | 'seed'
+    | 'workerPath'
   > & {
     /** True on a `content-script` surface when `service-worker` stops are also declared and require a persistent extension-origin `manifest.json` helper target. */
     needsWorkerHost?: boolean
@@ -595,9 +603,6 @@ async function enableWorkerDomainAndAwaitInstall(
   }
 }
 
-/** The failure of {@link stopExtensionWorkers}: a worker was still listed after the bound, for example because an open page starts it again. */
-class WorkerStillRunning extends StudyError {}
-
 /**
  * Stops every service worker of the extension and waits until none has run for a quiet period.
  * A worker that runs when the debugger attaches leaves the surface blocked, so the launch ends with this and the debugger attaches only after it. Chrome starts the worker of a freshly installed extension a moment after `loadUnpacked` answers, so one stop can come before the worker exists: the stop is sent again whenever a worker is listed, and the wait ends only after {@link EXTENSION_WORKER_QUIET_MS} without one.
@@ -656,7 +661,7 @@ async function stopExtensionWorkers(
     await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
   }
   const remaining = await workerTargets(session.cdp, session.extensionId)
-  throw new WorkerStillRunning(
+  throw new StudyError(
     'RUNTIME_FAILED',
     'The extension’s service worker did not stop in time.',
     `still listed: ${remaining.map(({ url }) => url).join(', ')}`,
@@ -737,7 +742,7 @@ async function watchUntilIdle(
 /**
  * Waits until the extension's running service worker is idle: its heap has not changed and none of its requests has been open for {@link EXTENSION_WORKER_IDLE_QUIET_MS}, or {@link EXTENSION_WORKER_IDLE_BOUND_MS} has passed.
  * Why: a worker applies the extension's own state in steps of unknown length (its install handler writes defaults, its start sets the action's popup), Chrome tells nobody when they are done, and a stop or a popup in between meets half of it. Chrome runs an install handler once, so defaults cut off there never come.
- * Called by {@link launchOwnedExtensionBrowser} after the install and after the seed, and by {@link openPopup} before the action. A worker that is not running, or ends meanwhile, is idle. The session is detached at the end, so the debugger meets the worker alone.
+ * Called by {@link launchOwnedExtensionBrowser} after the install and after the seed, and by {@link openWaitingPopup} before the action. A worker that is not running, or ends meanwhile, is idle. The session is detached at the end, so the debugger meets the worker alone.
  * @param session - The launch's connection, ids, sleep and abort signal.
  * @throws {@link StudyError} `RUNTIME_FAILED` when the launch's signal says a stop was accepted.
  * @example await waitForIdleWorker(session) // resolves about 500 ms after the worker's last step
@@ -778,12 +783,20 @@ function evaluatedValue(evaluated: Record<string, unknown>): unknown {
     : undefined
 }
 
-/** Opens `chrome-extension://<id>/manifest.json`, a page of the extension's own that runs none of its code, and attaches to it. */
+/** The address of the page at which a surface waits for the debugger: the extension's manifest, a page of its own origin that runs none of its code. @example waitingUrlOf(session) // => 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/manifest.json' */
+function waitingUrlOf({ extensionId }: Pick<Session, 'extensionId'>): string {
+  return `chrome-extension://${extensionId}/manifest.json`
+}
+
+/** Opens a page of the extension's own that runs none of its code ({@link waitingUrlOf}), and attaches to it. */
 async function openExtensionHostPage(
   session: Session,
+  isInBackground = false,
 ): Promise<{ targetId: string; sessionId: CdpSessionId }> {
   const created = await session.cdp.request('Target.createTarget', {
-    url: `chrome-extension://${session.extensionId}/manifest.json`,
+    url: waitingUrlOf(session),
+    // The tab that a popup is opened over has to stay the active one.
+    ...(isInBackground ? { background: true } : {}),
   })
   const targetId = readCdpString(created, 'targetId')
   const attached = await session.cdp.request('Target.attachToTarget', {
@@ -919,7 +932,7 @@ async function seedExtension(
 
 /**
  * Closes the extension's host page and waits until Chrome no longer lists it, so the popup the launch opens next is not opened while the page is still closing.
- * Chrome 157 dismisses a popup that opens during that close (the popup vanished about 100 ms after it appeared), so {@link openPopup} must start only after the page is gone. A close or a look that fails ends the wait: the bound and the later steps judge the launch, not this cleanup.
+ * Chrome 157 dismisses a popup that opens during that close (the popup vanished about 100 ms after it appeared), so {@link openWaitingPopup} triggers the action only after the page is gone. A close or a look that fails ends the wait: the bound and the later steps judge the launch, not this cleanup.
  * @param session - The launch's connection and ids.
  * @param targetId - The host page opened by {@link openExtensionHostPage}.
  * @example await closeExtensionHostPage(session, 'T7') // => resolves once Target.getTargets no longer lists T7, or after 3 s
@@ -927,14 +940,14 @@ async function seedExtension(
 async function closeExtensionHostPage(
   session: Session,
   targetId: string,
-): Promise<void> {
+): Promise<boolean> {
   const closed = await session.cdp
     .request('Target.closeTarget', { targetId })
     .then(
-      () => true,
+      ({ success }) => success !== false,
       () => false,
     )
-  if (!closed) return
+  if (!closed) return false
   const budget = new PollBudget(EXTENSION_HOST_PAGE_CLOSE_BOUND_MS)
   // Look at the target list, pause; the last look comes after the last pause.
   for (;;) {
@@ -948,9 +961,31 @@ async function closeExtensionHostPage(
         readCdpTargets(answer).some((target) => target.targetId === targetId),
       () => false,
     )
-    if (!isListed || budget.isSpent()) return
+    if (!isListed || budget.isSpent()) return true
     await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
   }
+}
+
+/** What the first tab shows, over which a popup opens. */
+const BLANK_PAGE_URL = 'about:blank'
+
+/** What the action would open over the active tab: Chrome's id of that tab, and the popup's whole address, with its query and fragment. */
+const popupOfTabSchema = z.object({ tabId: z.number(), address: z.string() })
+
+/** Asks an attached page for a value; `undefined` when its script fails. Called by {@link openWaitingPopup} for its `chrome.action` calls. */
+async function askPage(
+  session: Session,
+  pageSessionId: CdpSessionId,
+  expression: string,
+): Promise<unknown> {
+  return evaluatedValue(
+    await session.cdp.request(
+      'Runtime.evaluate',
+      { expression, returnByValue: true, awaitPromise: true },
+      pageSessionId,
+      EXTENSION_OPEN_BOUND_MS,
+    ),
+  )
 }
 
 /** Whether Chrome refused the action because the tab it was given shows in no window: a hidden page of Chrome's own lists as `about:blank` for a moment while it starts. */
@@ -962,18 +997,19 @@ function isWindowlessTab(error: unknown): boolean {
 }
 
 /**
- * Triggers the extension's toolbar action on a blank tab, which opens its popup.
- * @throws {@link StudyError} `POPUP_NOT_OPENED` when no blank tab takes the action within the open bound.
+ * Triggers the extension's toolbar action on the tab that shows a page, which opens the popup set for that tab. Called by {@link openWaitingPopup}.
+ * @param tabUrl - What the tab shows.
+ * @throws {@link StudyError} `POPUP_NOT_OPENED` when no such tab takes the action within the open bound.
  */
-async function triggerAction(session: Session): Promise<void> {
+async function triggerAction(session: Session, tabUrl: string): Promise<void> {
   const budget = new PollBudget(EXTENSION_OPEN_BOUND_MS)
-  // Try every blank tab; the list is read again after a pause, the last time when the bound has passed.
+  // Try every tab with that page; the list is read again after a pause, the last time when the bound has passed.
   for (;;) {
     const tabs = readCdpTargets(
       await requestWithin(session.cdp, budget, 'Target.getTargets', {
         filter: [{ type: 'tab' }],
       }),
-    ).filter((tab) => tab.url === 'about:blank')
+    ).filter((tab) => tab.url === tabUrl)
     for (const tab of tabs) {
       const isTriggered = await extensionCommand(
         session.cdp,
@@ -995,11 +1031,161 @@ async function triggerAction(session: Session): Promise<void> {
   throw new StudyError('POPUP_NOT_OPENED', popupNotOpenedSentence())
 }
 
-/** Opens the popup through the toolbar action and waits for its page target. */
-async function openPopup(
+/**
+ * Opens the page that a popup opens over in a tab, and waits until it has loaded. Called by {@link openWaitingPopup}.
+ * @throws `RUNTIME_FAILED` when the page does not load within the open bound.
+ */
+async function openTab(session: Session, url: string): Promise<void> {
+  const targetId = readCdpString(
+    await session.cdp.request('Target.createTarget', { url }),
+    'targetId',
+  )
+  const budget = new PollBudget(EXTENSION_OPEN_BOUND_MS)
+  await withPageSession(session, targetId, async (pageSessionId) => {
+    // Look whether the page is there, pause; the last look comes after the last pause.
+    for (;;) {
+      assertNotStopped(session.signal)
+      const isLoaded = await askPage(
+        session,
+        pageSessionId,
+        "document.readyState === 'complete' && location.protocol === 'http:'",
+      )
+      if (isLoaded === true) return
+      if (budget.isSpent())
+        throw new StudyError(
+          'RUNTIME_FAILED',
+          'The page that the popup opens over did not load.',
+        )
+      await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
+    }
+  })
+}
+
+/** Brings the tab with a page to the front, as a learner who presses the action on it: the popup's own `chrome.tabs.query` then names it. Called by {@link openWaitingPopup}. */
+async function showTabOf(session: Session, tabUrl: string): Promise<void> {
+  // A hidden page of Chrome's own can show the same empty page and takes no focus.
+  for (const { targetId } of await pagesAtUrl(session.cdp, tabUrl))
+    await session.cdp
+      .request('Target.activateTarget', { targetId })
+      .catch(() => undefined)
+}
+
+/**
+ * Has the action open the extension's manifest instead of its popup over one tab, and tells what it would have opened.
+ *
+ * Why it exists: Chrome opens a popup only through the action, and the popup's code would run before the debugger can attach. The other page is set for this tab alone, so what the extension set for all tabs stays as it is.
+ * Called by {@link openWaitingPopup}, which sets the popup back once it is open.
+ * @param surfaceUrl - The popup that the run is about.
+ * @throws `POPUP_NOT_OPENED` when the action would open none, or another one than the run's.
+ */
+async function replacePopupOfActiveTab(
   session: Session,
   surfaceUrl: string,
-): Promise<string> {
+): Promise<z.infer<typeof popupOfTabSchema>> {
+  const host = await openExtensionHostPage(session, true)
+  try {
+    await waitForHostPage(session, host.sessionId)
+    const popup = popupOfTabSchema.safeParse(
+      await askPage(
+        session,
+        host.sessionId,
+        '(async () => { const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); return { tabId: tab.id, address: await chrome.action.getPopup({ tabId: tab.id }) } })()',
+      ),
+    ).data
+    // A popup whose router writes a route behind `#` is still that popup.
+    if (
+      popup === undefined ||
+      withoutFragment(popup.address) !== withoutFragment(surfaceUrl)
+    )
+      throw new StudyError('POPUP_NOT_OPENED', popupNotOpenedSentence())
+    await setPopupOfTab(
+      session,
+      host.sessionId,
+      popup.tabId,
+      waitingUrlOf(session),
+    )
+    return popup
+  } finally {
+    await closeExtensionHostPage(session, host.targetId)
+  }
+}
+
+/** Sets which page the action opens over one tab. Called by {@link replacePopupOfActiveTab} and {@link openWaitingPopup}. */
+async function setPopupOfTab(
+  session: Session,
+  pageSessionId: CdpSessionId,
+  tabId: number,
+  address: string,
+): Promise<void> {
+  const details = JSON.stringify({ tabId, popup: address })
+  await askPage(session, pageSessionId, `chrome.action.setPopup(${details})`)
+}
+
+/** Takes what a waiting page shows away, so no picture holds the text of the manifest. Called for a popup and for a page before the debugger attaches. */
+async function emptyWaitingPage(
+  session: Session,
+  pageSessionId: CdpSessionId,
+): Promise<void> {
+  await askPage(
+    session,
+    pageSessionId,
+    'document.documentElement.replaceChildren()',
+  )
+}
+
+/** Waits for the page target that stands at the waiting address, which the action or `Target.createTarget` opened. */
+async function waitingPageOf(session: Session): Promise<string> {
+  const budget = new PollBudget(EXTENSION_OPEN_BOUND_MS)
+  // Look for the page, pause; the last look comes after the last pause.
+  for (;;) {
+    assertNotStopped(session.signal)
+    const [page] = await pagesAtUrl(session.cdp, waitingUrlOf(session))
+    if (page) return page.targetId
+    if (budget.isSpent())
+      throw new StudyError('POPUP_NOT_OPENED', popupNotOpenedSentence())
+    await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
+  }
+}
+
+/** Attaches to a page for the time of some work. */
+async function withPageSession<Result>(
+  { cdp }: Session,
+  targetId: string,
+  work: (pageSessionId: CdpSessionId) => Promise<Result>,
+): Promise<Result> {
+  const sessionId = readCdpString(
+    await cdp.request('Target.attachToTarget', { targetId, flatten: true }),
+    'sessionId',
+  )
+  try {
+    return await work(sessionId)
+  } finally {
+    await cdp
+      .request('Target.detachFromTarget', { sessionId })
+      .catch(() => undefined)
+  }
+}
+
+/** A surface that waits for the debugger: its page target, and the address it goes to once the stops are set. */
+type WaitingSurface = { targetId: string; address: string }
+
+/**
+ * Opens the extension's popup through its action, on a page that runs none of its code.
+ *
+ * Why it exists: the popup's own code then runs once, under the debugger, from its first statement on.
+ * Called by {@link openRunSurfaceTargets}. The popup stays the popup when its page changes: `chrome.extension.getViews({ type: 'popup' })` and `chrome.action.getPopup` answer as they do for a person (measured on Chrome 159).
+ * @param surfaceUrl - The popup's own address, as the manifest names it.
+ * @param tabUrl - The page in the tab that the popup opens over; the empty first tab when left out.
+ * @throws `POPUP_NOT_OPENED` when the action opens no popup with the seeded state.
+ * @example await openWaitingPopup(session, 'chrome-extension://…/popup.html') // => { targetId, address: 'chrome-extension://…/popup.html#/home' }
+ */
+async function openWaitingPopup(
+  session: Session,
+  surfaceUrl: string,
+  tabUrl = BLANK_PAGE_URL,
+): Promise<WaitingSurface> {
+  // The learner is on a page first: the extension hears of its tab, and may set the popup by it.
+  if (tabUrl !== BLANK_PAGE_URL) await openTab(session, tabUrl)
   // The worker applies the extension's own state first: the popup may read it, or be set by it. A popup-only extension has none to wait for.
   const now = session.dependencies.now ?? (() => performance.now())
   await startWorkerUntil(
@@ -1008,33 +1194,37 @@ async function openPopup(
     session.signal,
   )
   await waitForIdleWorker(session)
-  // A page the extension opened at the popup's url before the action (an install handler's tab) is no popup.
-  const pagesBeforeAction = new Set(
-    (await pagesAtUrl(session.cdp, surfaceUrl)).map((page) => page.targetId),
+  await showTabOf(session, tabUrl)
+  const popup = await replacePopupOfActiveTab(session, surfaceUrl)
+  await triggerAction(session, tabUrl)
+  const targetId = await waitingPageOf(session)
+  await withPageSession(session, targetId, async (pageSessionId) => {
+    await setPopupOfTab(session, pageSessionId, popup.tabId, popup.address)
+    await emptyWaitingPage(session, pageSessionId)
+  })
+  return { targetId, address: popup.address }
+}
+
+/** Opens a tab for a page of the extension, on a page that runs none of its code. Called by {@link openRunSurfaceTargets}; see {@link openWaitingPopup}. */
+async function openWaitingPage(
+  session: Session,
+  surfaceUrl: string,
+): Promise<WaitingSurface> {
+  const targetId = readCdpString(
+    await session.cdp.request('Target.createTarget', {
+      url: waitingUrlOf(session),
+    }),
+    'targetId',
   )
-  await triggerAction(session)
-  const budget = new PollBudget(EXTENSION_OPEN_BOUND_MS)
-  // Poll for the popup page up to the open bound; the last look comes after the last pause.
-  for (;;) {
-    assertNotStopped(session.signal)
-    // A popup whose router writes a route behind `#` while it loads is still that popup.
-    const popup = readCdpTargets(
-      await requestWithin(session.cdp, budget, 'Target.getTargets', {}),
-    ).find(
-      (target) =>
-        target.type === 'page' &&
-        withoutFragment(target.url) === withoutFragment(surfaceUrl) &&
-        !pagesBeforeAction.has(target.targetId),
-    )
-    if (popup) return popup.targetId
-    if (budget.isSpent()) break
-    await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
-  }
-  throw new StudyError('POPUP_NOT_OPENED', popupNotOpenedSentence())
+  await withPageSession(session, targetId, async (pageSessionId) => {
+    await waitForHostPage(session, pageSessionId)
+    await emptyWaitingPage(session, pageSessionId)
+  })
+  return { targetId, address: surfaceUrl }
 }
 
 /**
- * Lists the page targets open at a url, compared without the fragment; read by {@link openPopup} before it triggers the action and by {@link closeDuplicateSurfacePages}.
+ * Lists the page targets open at a url, compared without the fragment; read by {@link waitingPageOf} and by {@link closeDuplicateSurfacePages}.
  * @param cdp - The browser connection.
  * @param url - The surface url.
  * @returns The page targets at that url, in Chrome's order.
@@ -1067,7 +1257,7 @@ async function pagesAtUrl(
 async function closeDuplicateSurfacePages(
   session: Session,
   surfaceUrl: string,
-  surfaceTargetId: string,
+  surfaceTargetId?: string,
 ): Promise<number> {
   const duplicates = (await pagesAtUrl(session.cdp, surfaceUrl)).filter(
     (page) => page.targetId !== surfaceTargetId,
@@ -1075,12 +1265,14 @@ async function closeDuplicateSurfacePages(
   let closed = 0
   // A copy that closed by itself meanwhile, or that Chrome refuses to close, ends nothing here: the debugger's surface tie still refuses a second page it finds.
   for (const page of duplicates) {
-    const answer = await (
+    const isClosed =
       page.targetId === session.controlTargetId
-        ? clearControlPage(session)
-        : session.cdp.request('Target.closeTarget', { targetId: page.targetId })
-    ).catch(() => undefined)
-    if (answer !== undefined && answer.success !== false) closed += 1
+        ? await clearControlPage(session).then(
+            () => true,
+            () => false,
+          )
+        : await closeExtensionHostPage(session, page.targetId)
+    if (isClosed) closed += 1
   }
   return closed
 }
@@ -1587,6 +1779,7 @@ async function openRunSurfaceTargets(
   workerHostTargetId: string | undefined
   closedDuplicateSurfacePages: number
   waitingSurfaceUrl?: string
+  surfaceAddress?: string
 }> {
   const { cdp, extensionId } = session
   if (run.surface.kind === 'content-script') {
@@ -1624,66 +1817,24 @@ async function openRunSurfaceTargets(
     await clearControlPage(session)
     closedDuplicateSurfacePages += 1
   }
-  const surfaceTargetId =
-    run.surface.kind === 'popup'
-      ? await openPopup(session, run.surfaceUrl)
-      : readCdpString(
-          await cdp.request('Target.createTarget', { url: run.surfaceUrl }),
-          'targetId',
-        )
-  // The run keeps one surface: the page it opened after the seed, not a copy the extension opened itself before it.
+  // The run keeps one surface: a copy that the extension opened itself, before the seed, goes away. It goes before the popup opens, which Chrome would close with it.
   closedDuplicateSurfacePages += await closeDuplicateSurfacePages(
     session,
     run.surfaceUrl,
-    surfaceTargetId,
   )
-  // The debugger attaches to a surface whose worker is stopped.
-  const waitingSurfaceUrl = await stopWorkersBesideSurface(
-    session,
-    run,
-    surfaceTargetId,
-  )
+  const surface =
+    run.surface.kind === 'popup'
+      ? await openWaitingPopup(session, run.surfaceUrl, run.tab?.url)
+      : await openWaitingPage(session, run.surfaceUrl)
+  // Opening the tab or the popup can have woken the worker, and the debugger stops only in one that starts after it attached. The waiting page wakes none.
+  await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)
   return {
-    surfaceTargetId,
+    surfaceTargetId: surface.targetId,
     workerHostTargetId: undefined,
     closedDuplicateSurfacePages,
-    ...(waitingSurfaceUrl === undefined ? {} : { waitingSurfaceUrl }),
+    waitingSurfaceUrl: waitingUrlOf(session),
+    surfaceAddress: surface.address,
   }
-}
-
-/**
- * Stops the workers beside the open surface, and leaves a page that starts its worker again each time.
- * Why: the debugger can stop in a worker only when the worker starts after it attached, and a page that connects again whenever its connection ends (a side panel, a settings page with a live status) never lets the worker stay stopped. Its tab then goes to the extension's own `manifest.json`, which runs nothing, and the run opens the surface there once the debugger is attached.
- * @returns The address the tab waits at; `undefined` when the surface stays open.
- * @throws {@link StudyError} `RUNTIME_FAILED` for a popup, which only the extension's action can open again.
- */
-async function stopWorkersBesideSurface(
-  session: Session,
-  run: OwnedBrowserLaunchOptions['run'],
-  surfaceTargetId: string,
-): Promise<string | undefined> {
-  try {
-    await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BESIDE_PAGE_MS)
-    return undefined
-  } catch (error) {
-    if (!(error instanceof WorkerStillRunning)) throw error
-    if (run.surface.kind === 'popup')
-      throw new StudyError(
-        'RUNTIME_FAILED',
-        `The extension's popup starts its service worker again as often as it is stopped, so the debugger cannot attach to it. Declare the same page as surface { kind: "page", path: "${run.surface.path}" }.`,
-        error.causeDetail,
-      )
-  }
-  const waitingUrl = `chrome-extension://${session.extensionId}/manifest.json`
-  const attached = await session.cdp.request('Target.attachToTarget', {
-    targetId: surfaceTargetId,
-    flatten: true,
-  })
-  const sessionId = readCdpString(attached, 'sessionId')
-  await session.cdp.request('Page.navigate', { url: waitingUrl }, sessionId)
-  await session.cdp.request('Target.detachFromTarget', { sessionId })
-  await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)
-  return waitingUrl
 }
 
 /**
@@ -1706,6 +1857,7 @@ export async function launchOwnedExtensionBrowser(
     cdp?: FlatCdpConnection
     browser?: BrowserProcess
     profile?: string
+    bridge?: CdpBridge
   } = {}
   let closing:
     Promise<{ profileLeft: boolean; exitConfirmed: boolean }> | undefined
@@ -1713,6 +1865,8 @@ export async function launchOwnedExtensionBrowser(
   let closeBegan = false
   const close = () => {
     closeBegan = true
+    // js-debug's connection ends with the browser it leads to.
+    void started.bridge?.close()
     return (closing ??= closeOwnedBrowser(started, dependencies))
   }
   const reportPhase = createPhaseReporter(options.onPhase)
@@ -1788,8 +1942,13 @@ export async function launchOwnedExtensionBrowser(
       opened
     assertNotStopped(options.signal)
     const lost = watchForLoss(cdp, started.browser, () => closeBegan)
+    started.bridge = new CdpBridge(
+      endpoint,
+      (toBrowser) => new WorkerStartRules(extensionId, toBrowser),
+      EXTENSION_BRIDGE_PAYLOAD_LIMIT_BYTES,
+    )
     return {
-      port: Number(new URL(endpoint).port),
+      port: await started.bridge.listen(),
       extensionId,
       cdp,
       surfaceTargetId,
@@ -1797,6 +1956,7 @@ export async function launchOwnedExtensionBrowser(
       ...(opened.waitingSurfaceUrl === undefined
         ? {}
         : { waitingSurfaceUrl: opened.waitingSurfaceUrl }),
+      surfaceAddress: opened.surfaceAddress ?? options.run.surfaceUrl,
       closedDuplicateSurfacePages,
       stoppedWorkersCount: session.stoppedWorkersCount,
       controlSessionId: control.sessionId,

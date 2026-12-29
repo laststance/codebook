@@ -25,6 +25,7 @@ import {
 } from './utils/maskExtensionObservedRead'
 import { buildReadExtensionTextExpression } from './utils/queryExtensionSurface'
 import type { CauseRoots } from './utils/sanitizeCause'
+import { startUnpausedClock } from './utils/unpausedClock'
 
 /** The cause of a read whose value is over the byte or depth limit. */
 const OBSERVATION_LIMIT_CAUSE = 'larger than the read limit'
@@ -386,7 +387,7 @@ type ExtensionObservationLoopInput = {
  * @returns Resolves once the quiet time passed.
  * @example await waitUntilExtensionSettled(debug.pauseState, 1_000, signal)
  */
-function waitUntilExtensionSettled(
+export function waitUntilExtensionSettled(
   pauseState: ExtensionPauseState,
   settleMs: number,
   signal: AbortSignal,
@@ -459,40 +460,25 @@ export async function observeAfterLastClick(
   const settleMs = input.settleMs ?? EXTENSION_OBSERVE_SETTLE_MS
   await waitUntilExtensionSettled(pauseState, settleMs, signal)
   input.onReading?.()
-  // The bound counts only unpaused time: pause intervals are summed from the pause set's own changes.
-  const startedAtMs = now()
-  let pausedTotalMs = 0
-  let pausedSinceMs: number | undefined
-  // Counts pause-set changes while paused, so a read that a pause overlapped is recognized after it answers.
-  let pauseChanges = 0
-  const stopListening = pauseState.onChange(() => {
-    if (pauseState.isPaused()) {
-      pausedSinceMs ??= now()
-      pauseChanges += 1
-    } else if (pausedSinceMs !== undefined) {
-      pausedTotalMs += now() - pausedSinceMs
-      pausedSinceMs = undefined
-    }
-  })
-  const unpausedMs = (): number =>
-    now() -
-    startedAtMs -
-    pausedTotalMs -
-    (pausedSinceMs === undefined ? 0 : now() - pausedSinceMs)
+  // The bound counts only unpaused time.
+  const clock = startUnpausedClock(pauseState, now)
   let previous: string | undefined
   let latest: ExtensionObservedRawRead = {
     unavailable: true,
     cause: 'the result never settled',
   }
   try {
-    while (unpausedMs() < boundMs) {
+    while (clock.elapsedMs() < boundMs) {
       signal.throwIfAborted()
       await waitUntilUnpaused(pauseState, signal)
-      const pauseChangesBeforeRead = pauseChanges
+      const pauseChangesBeforeRead = clock.pauseChanges()
       const read = await input.read()
       signal.throwIfAborted()
       // A pause opened while the read was in flight: the read may predate the work the pause holds, so it is dropped and the quiet time starts again after the pause.
-      if (pauseChanges !== pauseChangesBeforeRead || pauseState.isPaused()) {
+      if (
+        clock.pauseChanges() !== pauseChangesBeforeRead ||
+        pauseState.isPaused()
+      ) {
         previous = undefined
         await waitUntilExtensionSettled(pauseState, settleMs, signal)
         continue
@@ -509,7 +495,7 @@ export async function observeAfterLastClick(
       })
     }
   } finally {
-    stopListening()
+    clock.stop()
   }
   return 'unavailable' in latest
     ? latest

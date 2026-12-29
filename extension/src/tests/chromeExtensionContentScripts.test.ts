@@ -1082,9 +1082,9 @@ test('format 3 content-script history isolates pre-reload frames by documentGene
   assert.equal(parsedWithBuild.formatVersion, 3)
   assert.equal(parsedWithBuild.build?.tool, 'wxt')
 
-  // Format 4 & unknown context fail with EXTENSION_HISTORY_FORMAT_NEWER
+  // A later format & an unknown context fail with EXTENSION_HISTORY_FORMAT_NEWER
   assert.throws(
-    () => parseExtensionHistoryHeader({ ...format3Input, formatVersion: 5 }),
+    () => parseExtensionHistoryHeader({ ...format3Input, formatVersion: 6 }),
     /EXTENSION_HISTORY_FORMAT_NEWER/,
   )
   assert.throws(

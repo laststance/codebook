@@ -104,7 +104,7 @@ test('the help states the wxt-build section and limits the bundled-file rule to 
   )
 })
 
-// protects=the packaged skill is 1.0.82 and tells the chat to declare wxt-build for a WXT project only when codebook_status reports API 1.32 or later, and the README states the wxt-build behaviors the CHANGELOG names (build in the private folder, Node 24, building phase, contextSources, never restored tracked files, history format 2, no content scripts) with the API 1.32 and skill 1.0.82 lines; fails_when=a sentence, the skill version or the API line is missing; no_claim=that the behavior is implemented, which other tests cover
+// protects=the packaged skill is 1.0.82 and tells the chat to declare wxt-build for a WXT project only when codebook_status reports API 1.32 or later, and the README states the wxt-build behaviors the CHANGELOG names (build in the private folder, Node 24, building phase, contextSources, never restored tracked files, the replay of the TypeScript source, no content scripts) with the API 1.32 and skill 1.0.82 lines; fails_when=a sentence, the skill version or the API line is missing; no_claim=that the behavior is implemented, which other tests cover
 test('the packaged skill and README state the wxt-build route, its API gate and its limits', async () => {
   // Arrange
   const skill = await readBundledSkillFile(
@@ -131,7 +131,7 @@ test('the packaged skill and README state the wxt-build route, its API gate and 
     '`details.contextSources`',
     'never restores one',
     '`tracked-file-changed`',
-    'Extension replay of history format 2',
+    'saved as an Extension replay showing the TypeScript source that ran',
   ])
     assert.ok(bullet.includes(phrase), phrase)
   assert.ok(

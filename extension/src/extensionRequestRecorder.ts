@@ -1,0 +1,78 @@
+import type { FlatCdpConnection } from './chromeExtensionContracts'
+import type { CdpSessionId } from './domainTypes'
+import { ExtensionRequestWatch } from './runtimeSupport/extensionRequestWatch'
+import { ExtensionRequestLog } from './utils/extensionRequestLog'
+import type { ExtensionRequestsFact } from './utils/extensionRequestsFact'
+import type { TextMasker } from './utils/keptRequestPathOf'
+
+/** What the recorder needs of its run. */
+type ExtensionRequestRecorderOptions = {
+  cdp: Pick<FlatCdpConnection, 'request' | 'on'>
+  extensionId: string
+  surface: 'popup' | 'page'
+  surfaceSessionId: CdpSessionId
+  /** The run's masks for a path and a host. */
+  maskers: readonly TextMasker[]
+}
+
+/**
+ * Tells, for each pause and each operation of an extension run, which requests the popup or page and the service worker had sent.
+ *
+ * Why it exists: an event of the network and a pause come over different connections, so a fact is read only after every part of the extension confirmed that its events have arrived; this ties the listening ({@link ExtensionRequestWatch}) to the keeping ({@link ExtensionRequestLog}).
+ * Created by {@link OwnedChromeExtensionRun} for a popup or an extension page, before the surface goes to its own page.
+ * @example
+ * const requests = new ExtensionRequestRecorder({ cdp, extensionId, surface: 'popup', surfaceSessionId, maskers })
+ * await requests.start()
+ * (await requests.readAtPause(Date.now())).sentence // => 'No request of the extension was observed between the start of the opening and this pause.'
+ */
+export class ExtensionRequestRecorder {
+  private readonly log: ExtensionRequestLog
+  private readonly watch: ExtensionRequestWatch
+  private operationFacts: ExtensionRequestsFact[] | undefined
+
+  constructor({
+    surface,
+    maskers,
+    ...watched
+  }: ExtensionRequestRecorderOptions) {
+    this.log = new ExtensionRequestLog({ surface, maskers })
+    this.watch = new ExtensionRequestWatch({ ...watched, log: this.log })
+  }
+
+  /** Listens from here on; the opening begins now. */
+  async start(): Promise<void> {
+    await this.watch.start()
+    this.noteOperation(0)
+  }
+
+  /** Notes that an operation begins, right before its first input. @example requests.noteOperation(1) */
+  noteOperation(operation: number): void {
+    this.log.noteOperation(operation, Date.now())
+  }
+
+  /**
+   * Reads what was sent up to a pause, in the operation it belongs to. Called by the debugger while it captures the pause.
+   * @param pausedAtMs - When the run first heard of the pause.
+   * @example (await requests.readAtPause(pause.pausedAtMs)).requests[0]?.state // => 'unanswered'
+   */
+  async readAtPause(pausedAtMs: number): Promise<ExtensionRequestsFact> {
+    const isSettled = await this.watch.settle()
+    return this.log.factAtPause(pausedAtMs, isSettled)
+  }
+
+  /** Reads what each operation sent so far. Called when the opening and when each operation has ended, and before the run ends. */
+  async readOperations(): Promise<void> {
+    const isSettled = await this.watch.settle()
+    this.operationFacts = this.log.factsOfOperations(isSettled)
+  }
+
+  /** What each operation sent, the opening included, as of the last {@link ExtensionRequestRecorder.readOperations}; `undefined` before the first. */
+  get operations(): readonly ExtensionRequestsFact[] | undefined {
+    return this.operationFacts
+  }
+
+  /** Stops listening. Called in the run's cleanup. */
+  release(): Promise<void> {
+    return this.watch.release()
+  }
+}

@@ -15,6 +15,7 @@ import type {
 import type {
   ChromeExtensionDebugger,
   ExtensionDebuggerHandlers,
+  ExtensionDebuggerInput,
 } from '../../chromeExtensionDebugger'
 import * as realConstants from '../../constants'
 import type { StudyError } from '../../errors'
@@ -44,6 +45,8 @@ export type TestStop = {
   file: 'popup.js' | 'service-worker.js' | 'content.js'
   line: number
   context: ExtensionStopContext
+  /** The operation the stop names; left out, any. */
+  afterClick?: number
 }
 
 type FakeSession = vscode.DebugSession & {
@@ -635,6 +638,8 @@ export async function extensionEditorHarness(
           timeoutMs?: number,
         ) => Promise<Array<{ targetId: string; type: string; url: string }>>
         assertSourcesUnchanged?: () => void
+        /** What the extension had sent up to a pause; none unless a test tells it. */
+        readRequests?: ExtensionDebuggerInput['readRequests']
         workerPath?: string
         onPhase?: ExtensionPhaseReporter
         /** Optional custom surface & URL (defaults to popup). */
@@ -676,6 +681,9 @@ export async function extensionEditorHarness(
               absolutePath: join(folder, stop.file),
               line: stop.line,
               context: stop.context,
+              ...(stop.afterClick === undefined
+                ? {}
+                : { afterClick: stop.afterClick }),
               sha256: hashOf(stop.file),
             })),
           },
@@ -718,6 +726,9 @@ export async function extensionEditorHarness(
           },
           assertSourcesUnchanged:
             overrides.assertSourcesUnchanged ?? ((): void => {}),
+          ...(overrides.readRequests && {
+            readRequests: overrides.readRequests,
+          }),
           roots: { storage: [], workspace: [folder], home: ['/Users/ada'] },
           record: (type, detail) => events.push({ type, detail }),
           ...(overrides.onPhase !== undefined && {

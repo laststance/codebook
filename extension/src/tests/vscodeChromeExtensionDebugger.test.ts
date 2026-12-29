@@ -536,8 +536,8 @@ test('a service-worker stop is captured with worker generation 1 and the worker 
   await run.editor.dispose()
 })
 
-// protects=a declared hit before ready is startup code that is resumed, journaled and left armed; fails_when=it is offered as a stop or retires the stop; no_claim=whether js-debug pauses startup code
-test('a declared hit before ready is resumed and journaled as a prepare pause and the stop stays armed', async () => {
+// protects=a hit of a stop that does not name the opening is resumed before ready, journaled and left armed; fails_when=it is offered as a stop or retires the stop; no_claim=whether js-debug pauses startup code
+test('a hit before ready of a stop that does not name the opening is resumed and journaled, and the stop stays armed', async () => {
   // Arrange
   const editor = await extensionEditorHarness()
   const created = editor.createDebugger([PAGE_STOP])
@@ -561,20 +561,26 @@ test('a declared hit before ready is resumed and journaled as a prepare pause an
   )
   await until(() =>
     created.events.some(
-      (event) => event.type === 'chrome-extension.prepare-pause',
+      (event) => event.type === 'chrome-extension.hit-outside',
     ),
   )
   // Assert
   assert.deepEqual(
     plain(
       created.events.filter(
-        (event) => event.type === 'chrome-extension.prepare-pause',
+        (event) => event.type === 'chrome-extension.hit-outside',
       ),
     ),
     [
       {
-        type: 'chrome-extension.prepare-pause',
-        detail: { path: 'popup.js', line: 2, context: 'page' },
+        type: 'chrome-extension.hit-outside',
+        detail: {
+          stopIndex: 1,
+          path: 'popup.js',
+          line: 2,
+          context: 'page',
+          operation: 0,
+        },
       },
     ],
   )

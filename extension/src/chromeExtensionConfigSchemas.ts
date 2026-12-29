@@ -14,6 +14,7 @@ import {
   EXTENSION_SEED_TITLE_LIMIT_CHARS,
   EXTENSION_SEED_URL_LIMIT_CHARS,
   EXTENSION_STOP_LIMIT,
+  EXTENSION_TAB_TITLE_LIMIT_CHARS,
   PRESS_KEY_LIMIT_CHARS,
   REPOSITORY_PATH_LIMIT_CHARS,
   REPOSITORY_STORAGE_KEY_LIMIT_CHARS,
@@ -27,6 +28,7 @@ import {
 import { addContentScriptConfigIssues } from './utils/addContentScriptConfigIssues'
 import { addExtensionBuildIssues } from './utils/addExtensionBuildIssues'
 import { addExtensionSeedIssues } from './utils/addExtensionSeedIssues'
+import { addPopupTabIssues } from './utils/addPopupTabIssues'
 import { parsePressKey } from './utils/pressKey'
 import { splitExtensionPageAddress } from './utils/splitExtensionPageAddress'
 
@@ -122,10 +124,17 @@ const seedCallSchema = z.strictObject({
   arguments: z.array(z.json()).default([]),
 })
 
-const stopSchema = z.strictObject({
-  path: extensionPathSchema,
+/** Where in the code and in which operation a stop pauses; a history of format 5 keeps it as it was declared. */
+export const extensionStopPlaceShape = {
   line: z.number().int().positive(),
   context: z.enum(['page', 'service-worker', 'content-script']),
+  /** The operation whose code the stop is in, 0 for the opening; left out, any operation from the first click on. */
+  afterClick: z.number().int().min(0).max(EXTENSION_CLICK_LIMIT).optional(),
+}
+
+const stopSchema = z.strictObject({
+  path: extensionPathSchema,
+  ...extensionStopPlaceShape,
 })
 
 const seedSchema = z
@@ -135,6 +144,12 @@ const seedSchema = z
     calls: z.array(seedCallSchema).optional(),
   })
   .superRefine(addExtensionSeedIssues)
+
+/** A page of the repository that Codebook serves to the test browser from this computer. */
+const servedPagePathSchema = extensionPathSchema.refine(
+  (path) => path.endsWith('.html'),
+  'expected an .html file inside the repository',
+)
 
 const surfaceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('popup') }),
@@ -147,14 +162,15 @@ const surfaceSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('content-script'),
-    pagePath: extensionPathSchema
-      .refine(
-        (path) => path.endsWith('.html'),
-        'expected an .html file inside the repository',
-      )
-      .optional(),
+    pagePath: servedPagePathSchema.optional(),
   }),
 ])
+
+/** The page in the tab that a popup opens over: a page of the repository, or one that Codebook makes with the title. */
+const popupTabSchema = z.strictObject({
+  pagePath: servedPagePathSchema.optional(),
+  title: z.string().min(1).max(EXTENSION_TAB_TITLE_LIMIT_CHARS).optional(),
+})
 
 const observeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('text'), selector: selectorSchema }),
@@ -166,7 +182,7 @@ const observeSchema = z.discriminatedUnion('kind', [
 ])
 
 /**
- * Bounds one chrome-extension run before anything launches: the shared book object, the adapter (`chrome-mv3-unpacked`, or `wxt-build` and `project-build`, where `extensionRoot` is the project's folder and each stop path a source file relative to it, never in `node_modules`), the extension folder, what `project-build` builds, the surface (popup, one extension page, or a local `content-script` host page), 1 to {@link EXTENSION_CLICK_LIMIT} declared actions, an optional seed, 1 to {@link EXTENSION_STOP_LIMIT} stops (`page`, `content-script`, or `service-worker`), and what to observe.
+ * Bounds one chrome-extension run before anything launches: the shared book object, the adapter (`chrome-mv3-unpacked`, or `wxt-build` and `project-build`, where `extensionRoot` is the project's folder and each stop path a source file relative to it, never in `node_modules`), the extension folder, what `project-build` builds, the surface (popup, one extension page, or a local `content-script` host page), the page that a popup opens over, 1 to {@link EXTENSION_CLICK_LIMIT} declared actions, an optional seed, 1 to {@link EXTENSION_STOP_LIMIT} stops (`page`, `content-script`, or `service-worker`), and what to observe.
  * Unknown keys are refused, so an `inspections` key fails. Path confinement and file checks are made later by {@link resolveChromeExtensionRun}.
  * Parsed by {@link parseChromeExtensionConfiguration}; its issues are worded by {@link describeChromeExtensionConfigurationIssues}.
  * @example
@@ -180,6 +196,7 @@ export const chromeExtensionConfigSchema = z
     extensionRoot: extensionPathSchema,
     build: buildSchema.optional(),
     surface: surfaceSchema,
+    tab: popupTabSchema.optional(),
     clicks: z.array(clickSchema).min(1).max(EXTENSION_CLICK_LIMIT),
     seed: seedSchema.default({}),
     stops: z.array(stopSchema).min(1).max(EXTENSION_STOP_LIMIT),
@@ -193,6 +210,7 @@ export const chromeExtensionConfigSchema = z
   })
   .superRefine(addExtensionBuildIssues)
   .superRefine(addContentScriptConfigIssues)
+  .superRefine(addPopupTabIssues)
 
 export type ChromeExtensionConfiguration = z.infer<
   typeof chromeExtensionConfigSchema

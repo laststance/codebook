@@ -160,6 +160,8 @@ export function projectChromeExtensionState(
       build: view.build,
       result: view.result,
       stopsNotReached: view.stopsNotReached,
+      stopsMissed: view.stopsMissed,
+      requests: view.requests,
       observed: view.observed,
       procedure: view.procedure,
       stops: {
@@ -174,6 +176,7 @@ export function projectChromeExtensionState(
           sha256: capture.sha256,
           capturedAtMs: capture.capturedAtMs,
           snapshot: capture.snapshot,
+          requests: capture.requests,
         })),
       },
       interventions: view.interventions,

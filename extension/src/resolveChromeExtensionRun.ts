@@ -9,8 +9,13 @@ import type {
   ResolvedExtensionHostCandidate,
   ResolvedExtensionHostPage,
   ResolvedExtensionStop,
+  ResolvedPopupTab,
 } from './chromeExtensionContracts'
-import { CONTENT_SCRIPT_BUILTIN_HOST_PATH } from './constants'
+import {
+  CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+  EXTENSION_TAB_DEFAULT_TITLE,
+  LOOPBACK_ADDRESS,
+} from './constants'
 import { StudyError } from './errors'
 import {
   prepareExtensionSource,
@@ -264,6 +269,7 @@ function isConfinedCustomHostPage(
 async function resolveCustomHostPage(
   repositoryRoot: string,
   pagePath: string,
+  field: 'configuration.surface.pagePath' | 'configuration.tab.pagePath',
 ): Promise<{
   surfacePath: string
   pathname: string
@@ -275,7 +281,7 @@ async function resolveCustomHostPage(
   if (normalized.startsWith('/') || hasDotSegment(normalized)) {
     throw new StudyError(
       'INVALID_CONFIGURATION',
-      'configuration.surface.pagePath must be a repository-relative path without dot segments.',
+      `${field} must be a repository-relative path without dot segments.`,
     )
   }
   const canonicalRepo = await realpath(repositoryRoot).catch(
@@ -284,7 +290,7 @@ async function resolveCustomHostPage(
   const absolutePath = await resolveExtensionFile({
     extensionRoot: canonicalRepo,
     relativePath: normalized,
-    field: 'configuration.surface.pagePath',
+    field,
     code: 'INVALID_CONFIGURATION',
     rootLabel: 'repository',
   })
@@ -295,7 +301,7 @@ async function resolveCustomHostPage(
   if (!isConfinedCustomHostPage(canonicalRepo, declaredDir, absolutePath)) {
     throw new StudyError(
       'INVALID_CONFIGURATION',
-      'configuration.surface.pagePath must resolve inside its declared repository directory without hidden dot segments.',
+      `${field} must resolve inside its declared repository directory without hidden dot segments.`,
     )
   }
   // Refuse non-regular files (such as FIFOs or devices) before reading so preparation can never hang.
@@ -303,20 +309,44 @@ async function resolveCustomHostPage(
   if (!pageInfo?.isFile()) {
     throw new StudyError(
       'INVALID_CONFIGURATION',
-      'configuration.surface.pagePath must name a regular HTML file.',
+      `${field} must name a regular HTML file.`,
     )
   }
-  const bytes = await readFileOrRefuse(
-    absolutePath,
-    normalized,
-    'configuration.surface.pagePath',
-  )
+  const bytes = await readFileOrRefuse(absolutePath, normalized, field)
   return {
     surfacePath: normalized,
     pathname: encodeHostPathname(normalized),
     pageRoot: declaredDir,
     absolutePath,
     bytes,
+  }
+}
+
+/** Resolves the page that a popup opens over, under the rules of a content script's own page. Called by {@link resolveChromeExtensionRun}. @returns `undefined` for a declaration without `tab` */
+async function resolvePopupTab(
+  repositoryRoot: string,
+  { tab }: ChromeExtensionConfiguration,
+): Promise<ResolvedPopupTab | undefined> {
+  if (tab === undefined) return undefined
+  const { pagePath, title = EXTENSION_TAB_DEFAULT_TITLE } = tab
+  if (pagePath === undefined)
+    return {
+      hostPage: {
+        kind: 'built-in',
+        hostname: LOOPBACK_ADDRESS,
+        pathname: '/index.html',
+        title,
+      },
+      title,
+    }
+  const { surfacePath, ...page } = await resolveCustomHostPage(
+    repositoryRoot,
+    pagePath,
+    'configuration.tab.pagePath',
+  )
+  return {
+    hostPage: { kind: 'file', hostname: LOOPBACK_ADDRESS, ...page },
+    path: surfacePath,
   }
 }
 
@@ -631,6 +661,7 @@ async function resolveContentScriptSurfaceAndStops(options: {
       : await resolveCustomHostPage(
           repositoryRoot,
           configuration.surface.pagePath,
+          'configuration.surface.pagePath',
         )
   const pathname = custom?.pathname ?? '/index.html'
   const candidates = matchingLoopbackCandidates(manifest, pathname)
@@ -743,8 +774,10 @@ export async function resolveChromeExtensionRun(options: {
     stops.push(await source.resolveStop(stop, position, environment))
   // The names may differ while the files are the same (link alias, case variant): compare the resolved paths.
   assertNoDuplicateResolvedStops(stops)
+  const tab = await resolvePopupTab(repositoryRoot, configuration)
   return {
     ...resolvedCommon(configuration, source, manifest, extensionId, stops),
+    ...(tab === undefined ? {} : { tab }),
     surface: { kind: surface.kind, path: surface.path },
     // Written as Chrome writes it, since the run finds its page by this address.
     surfaceUrl: new URL(
@@ -757,6 +790,9 @@ export async function resolveChromeExtensionRun(options: {
       ...Object.fromEntries(
         stops.map((stop) => [stop.absolutePath, stop.sha256]),
       ),
+      ...(tab?.hostPage.kind === 'file'
+        ? { [tab.hostPage.absolutePath]: sha256(tab.hostPage.bytes) }
+        : {}),
     },
   }
 }

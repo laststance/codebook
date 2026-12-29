@@ -1,4 +1,5 @@
 import type {
+  ExtensionHitOutside,
   CapturedExtensionStop,
   ExtensionPhaseReporter,
   ExtensionStopContext,
@@ -13,6 +14,7 @@ import type {
 } from './domainTypes'
 import type { StudyError } from './errors'
 import type { CdpTargetInfo } from './runtimeSupport/utils/cdpFieldReaders'
+import type { ExtensionRequestsFact } from './utils/extensionRequestsFact'
 import type { CauseRoots } from './utils/sanitizeCause'
 
 /** The arguments the chat copies from the run resource to continue one extension pause; a pause of a replaced worker or an earlier hold never matches again. */
@@ -24,7 +26,7 @@ export type ExtensionContinueArguments = {
 }
 
 /** Where the capture of a pause stands; a learner pause is never captured. */
-type ExtensionPauseStatus =
+export type ExtensionPauseStatus =
   'capturing' | 'captured' | 'capture-failed' | 'not-captured'
 
 /** One open pause as the run resource lists it. */
@@ -42,6 +44,8 @@ export type ExtensionPauseView = {
   stopIndex?: StopNumber
   status: ExtensionPauseStatus
   captured?: CapturedExtensionStop
+  /** What the extension had sent in this operation up to a pause whose capture failed; a captured one has it in {@link CapturedExtensionStop.requests}. */
+  requests?: ExtensionRequestsFact
   /** Why the capture failed. */
   captureFailure?: string
   /** Only a declared pause can be continued by Codebook. */
@@ -90,10 +94,14 @@ export interface ChromeExtensionDebugger {
   attach(signal: AbortSignal): Promise<void>
   /** Waits for the extension's worker child session. @throws `SERVICE_WORKER_NOT_ATTACHED`. */
   waitForWorker(signal: AbortSignal): Promise<void>
-  /** Adds every declared stop and waits until each is verified in a session of its context. @throws `STOP_NOT_BOUND`. */
+  /** Adds every declared stop, and waits until the surface's session knows those of its own scripts; none of them is loaded yet. @throws `STOP_NOT_BOUND`. */
+  registerStops(signal: AbortSignal): Promise<void>
+  /** Waits until each stop that was not taken is verified in a session of its context; adds the stops first when {@link ChromeExtensionDebugger.registerStops} did not. @throws `STOP_NOT_BOUND`. */
   armStops(signal: AbortSignal): Promise<void>
-  /** From now on a declared hit is a stop offered to the chat; before it, a hit is a prepare-pause that is resumed. */
+  /** From now on a hit of a stop without `afterClick` is offered to the chat, and no longer one with `afterClick: 0`, which belongs to the opening before. */
   markReady(): void
+  /** Tells that an operation begins, right before its first input: from now on the stops that name it are due, and those of the one before no longer. */
+  noteOperation(clickIndex: number): void
   /** Before each click: the worker thread exists and its stops are verified, else the worker is started again. @throws `SERVICE_WORKER_NOT_ATTACHED`, `STOP_NOT_BOUND`. */
   ensureWorkerReady(signal: AbortSignal): Promise<void>
   /** Starts watching the worker generation for one action. */
@@ -104,7 +112,9 @@ export interface ChromeExtensionDebugger {
   /** Continues one declared pause. @throws `STALE_PAUSE`, `LEARNER_PAUSED`, `SOURCE_CHANGED`. */
   resume(args: ExtensionContinueArguments, signal: AbortSignal): Promise<void>
   /** 1-based indexes of declared stops not yet reached. */
-  stopsNotReached(): number[]
+  stopsNotReached(): StopNumber[]
+  /** On which side of its operation the line of a stop ran, when it ran outside it; `undefined` for a stop whose line was not seen to run. */
+  hitOutsideOf(stopIndex: StopNumber): ExtensionHitOutside | undefined
   workerGeneration(): number
   interventions(): readonly ExtensionIntervention[]
   /** Journals an intervention the run itself makes (`stop-all-workers`). */
@@ -137,7 +147,7 @@ export type ExtensionDebuggerInput = {
     | 'sourceMapPathOverrides'
     | 'build'
   >
-  /** The owned browser's debugging port. */
+  /** The local port to attach to; see {@link OwnedExtensionBrowser.port}. */
   port: number
   /** Target id of the open surface; the page child is adopted only while this is the single page target matching the surface URL (js-debug's child sessions carry their own session ids, so the session cannot name its target). */
   surfaceTargetId: string
@@ -154,6 +164,8 @@ export type ExtensionDebuggerInput = {
   /** Private roots hidden from journaled output. */
   roots: CauseRoots
   record: (type: string, detail?: unknown) => unknown
+  /** Reads what the extension had sent in this operation up to a time; the debugger asks it while it captures a declared pause. Answers nothing for a content script's page. */
+  readRequests?(pausedAtMs: number): Promise<ExtensionRequestsFact | undefined>
   /** Clock for timestamps; defaults to `Date.now`. */
   now?: () => number
   /** Told when `attaching`, `waking` (only with a service-worker stop) and `arming` start, with the monotonic milliseconds since `phaseStartedAtMs`; a throwing callback is ignored. */

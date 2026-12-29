@@ -8,6 +8,7 @@ import type {
   CapturedExtensionStop,
   ExtensionBuildFacts,
   ExtensionObservation,
+  ExtensionMissedStop,
   ExtensionPreparationPhase,
   ExtensionStopContext,
   ExtensionSurfaceKind,
@@ -114,6 +115,7 @@ import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
 import type { DeclaredRequestSummary } from './utils/describeDeclaredRequest'
 import type { RepositoryPackageManagerStatus } from './utils/describeRepositoryPackageManager'
 import type { WxtProjectReport } from './utils/discoverWxtProjects'
+import type { ExtensionRequestsFact } from './utils/extensionRequestsFact'
 import type { CarriedValue } from './utils/fillCarriedValues'
 import type { NextRouterName } from './utils/findNextRouteFolder'
 import type {
@@ -413,11 +415,13 @@ export interface NodeServerRuntime {
   stop(): Promise<void>
 }
 
-/** The phase of a chrome-extension run (SR17): `starting`, the preparation phases the launch and the debugger report, then `ready`, `paused`, `observing` and the two endings. Nothing before `ready` counts as a learning stop. */
+/** The phase of a chrome-extension run (SR17): `starting`, the preparation phases the launch and the debugger report, then `opened` while the surface's own code starts, `ready`, `paused`, `observing` and the two endings. Before `ready` only a stop with `afterClick: 0` is a learning stop. */
 export type ChromeExtensionPhase =
   | 'starting'
   | 'building'
   | ExtensionPreparationPhase
+  /** The extension's own code runs at its opening, under the debugger; the first operation waits for its end. */
+  | 'opened'
   | 'ready'
   | 'paused'
   | 'observing'
@@ -476,6 +480,8 @@ export type ChromeExtensionView = {
   extension?: {
     id: string
     surface: { kind: ExtensionSurfaceKind; path: string; url: string }
+    /** The page that the popup opened over: its address on this computer, and its file below the repository or the title Codebook gave it. */
+    tab?: { url: string; path?: string; title?: string }
     /** The manifest's `name`, `permissions` and `host_permissions` (CR5). */
     manifest: {
       name: string
@@ -498,7 +504,11 @@ export type ChromeExtensionView = {
   captures: CapturedExtensionStop[]
   stopsDeclared: number
   /** 1-based indexes of declared stops not reached (DXR8). */
-  stopsNotReached: number[]
+  stopsNotReached: StopNumber[]
+  /** Why each of {@link ChromeExtensionView.stopsNotReached} was not reached; absent while the run can still reach them, and when none is left. */
+  stopsMissed?: ExtensionMissedStop[]
+  /** What each operation of the popup or page run sent, the opening (operation 0) included and one that sent nothing left out: read when the opening, each operation and the run ended. Absent before, and for a content script's page. */
+  requests?: readonly ExtensionRequestsFact[]
   /** `complete` or `partial` (any stop not reached) once the run is `completed` or was stopped after `ready` (SR17, SR22). */
   result?: 'complete' | 'partial'
   /** The observation once read; `null` when the run was stopped before its last click (SR22); absent before. */

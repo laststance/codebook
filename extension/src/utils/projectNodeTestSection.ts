@@ -42,6 +42,10 @@ export type NodeTestSectionView = {
   timeoutNote?: string
   /** The line under a Script replay's title that says whether the run used the checked-out library; absent for every other replay. */
   libraryLine?: string
+  /** What a popup or an extension page and its service worker had sent up to the selected stop, or in each operation at the result; absent at a moment outside both and in every other replay. */
+  requests?: string
+  /** Which declared stops the run went without, and why, at the result of an Extension replay. */
+  missedStops?: string
   /** Where the output up to the selected moment is, or that its pane is closed. */
   pointer: string
   applicationClosed: boolean

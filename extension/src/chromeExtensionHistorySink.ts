@@ -1,5 +1,6 @@
 import type {
   CapturedExtensionStop,
+  ExtensionMissedStop,
   ExtensionStopContext,
   ExtensionSurfaceKind,
 } from './chromeExtensionContracts'
@@ -7,6 +8,7 @@ import type { ExtensionHistoryHeader } from './chromeExtensionHistorySchemas'
 import type { OneBasedLine, StopNumber } from './domainTypes'
 import type { ChromeExtensionObserved } from './runtime'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
+import type { ExtensionRequestsFact } from './utils/extensionRequestsFact'
 
 /** The identity of one declared pause as the history journals it. */
 export type ExtensionHistoryPause = {
@@ -24,6 +26,14 @@ export type ExtensionHistoryPause = {
   documentGeneration?: number
 }
 
+/** What a result says besides the observation. */
+export type ExtensionHistoryResultFacts = {
+  /** What each operation sent, the opening included. */
+  requests?: readonly ExtensionRequestsFact[]
+  /** The declared stops the run went without, and why. */
+  stopsMissed?: readonly ExtensionMissedStop[]
+}
+
 /**
  * What a chrome-extension run tells its history while it lives. Every method returns at once, never throws and never waits for a disk: a history that fails leaves the live run exactly as it is.
  * Implemented by {@link ChromeExtensionHistoryRecorder}; the service passes it into the run, and the run calls it where it already notices a pause, a capture, a continue, the surface ending and the result.
@@ -39,6 +49,8 @@ export interface ChromeExtensionHistorySink {
   pinned(pauseId: string, pngBase64: string): void
   /** The pause's asynchronous capture finished. */
   captured(pauseId: string, capture: CapturedExtensionStop): void
+  /** What the extension had sent up to an open pause whose capture failed; a captured pause has it in its capture. A repeat changes nothing. */
+  requestsRead?(pauseId: string, requests: ExtensionRequestsFact): void
   /** The history's run clock in milliseconds since the run began; the tracker reads it when a pause vanishes, to date a close it journals later. */
   nowMs(): number
   /**
@@ -51,7 +63,10 @@ export interface ChromeExtensionHistorySink {
     endedAtMs?: number,
   ): void
   /** The run read its observation. */
-  resultObserved(observed: ChromeExtensionObserved): void
+  resultObserved(
+    observed: ChromeExtensionObserved,
+    facts?: ExtensionHistoryResultFacts,
+  ): void
   /** The surface or the test browser ended while the run lived. */
   surfaceEnded(): void
   /** A host-page reload committed a new document (format 3): flushes pending pre-reload frames and advances documentGeneration. */
@@ -69,7 +84,11 @@ export type ExtensionHistoryIdentity = {
     path: string
     line: OneBasedLine
     context: ExtensionStopContext
+    /** The operation the stop names, 0 for the opening; absent for any. */
+    afterClick?: number
   }[]
+  /** The page that a popup opened over. */
+  tab?: ExtensionHistoryHeader['tab']
   /** The Chrome that runs the extension, as `--version` reports it. */
   chromeVersion: string
   /** What built the extension; absent for an unpacked run. */
