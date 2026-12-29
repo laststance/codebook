@@ -615,12 +615,12 @@ export async function extensionEditorHarness(
       })
     },
     /** The learner sets a breakpoint of their own. */
-    learnerSetsBreakpoint(file: string, line: number): void {
+    learnerSetsBreakpoint(file: string, line: number, column = 1): void {
       editorBreakpoints.push(
         new SourceBreakpoint(
           new Location(
             { fsPath: join(folder, file) },
-            new Position(line - 1, 0),
+            new Position(line - 1, column - 1),
           ),
         ),
       )

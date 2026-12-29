@@ -1332,7 +1332,7 @@ async function stopWokenWorkers(session: Session): Promise<void> {
  */
 async function holdOtherPages(
   { cdp, controlTargetId }: Session,
-  surfaceTargetId: string,
+  surfaceTargetId: string | undefined,
 ): Promise<() => Promise<void>> {
   const pages = readCdpTargets(
     await cdp.request('Target.getTargets', {}),
@@ -2171,6 +2171,8 @@ export async function launchOwnedExtensionBrowser(
     const opened = await openRunSurfaceTargets(session, options.run)
     const { surfaceTargetId, workerHostTargetId, closedDuplicateSurfacePages } =
       opened
+    /** What lets the pages go that are held until the debugger is there. */
+    const releases = opened.releasePages ? [opened.releasePages] : []
     assertNotStopped(options.signal)
     const lost = watchForLoss(cdp, started.browser, () => closeBegan)
     started.bridge = new CdpBridge(
@@ -2188,17 +2190,20 @@ export async function launchOwnedExtensionBrowser(
         ? {}
         : { waitingSurfaceUrl: opened.waitingSurfaceUrl }),
       surfaceAddress: opened.surfaceAddress ?? options.run.surfaceUrl,
-      ...(opened.releasePages === undefined
-        ? {}
-        : { releasePages: opened.releasePages }),
+      releasePages: async (): Promise<void> => {
+        await Promise.all(releases.splice(0).map((release) => release()))
+      },
       closedDuplicateSurfacePages,
       stoppedWorkersCount: session.stoppedWorkersCount,
       controlSessionId: control.sessionId,
       profile,
       startWorker: (deadlineAt, signal) =>
         startWorkerUntil(session, deadlineAt, signal),
-      stopWorkers: (boundMs): Promise<void> =>
-        stopExtensionWorkers(session, boundMs),
+      stopWorkers: async (boundMs): Promise<void> => {
+        // The surface holds the script that would wake the worker, so it is held as well.
+        releases.push(await holdOtherPages(session, workerHostTargetId))
+        await stopExtensionWorkers(session, boundMs)
+      },
       attachSurface: () => attachSurface(cdp, surfaceTargetId),
       acquireExtensionStorageSession: createExtensionStorageLeaseFactory(
         cdp,

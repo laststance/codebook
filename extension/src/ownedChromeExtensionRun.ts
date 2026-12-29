@@ -1035,8 +1035,12 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.assertAccepting()
     if (browser.waitingSurfaceUrl !== undefined)
       await this.openUnderDebugger(resolved, browser, debug)
-    else if (resolved.stops.some(isWorkerStop))
-      await debug.waitForWorker(this.abort.signal)
+    else {
+      await browser.releasePages()
+      this.assertAccepting()
+      if (resolved.stops.some(isWorkerStop))
+        await debug.waitForWorker(this.abort.signal)
+    }
     this.assertAccepting()
     await debug.armStops(this.abort.signal)
     this.assertAccepting()
@@ -1071,7 +1075,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.executor = this.createExecutor(resolved, browser, debug, sessionId)
     this.operationBegun = 0
     this.enterPhase('opened')
-    await browser.releasePages?.()
+    await browser.releasePages()
     this.assertAccepting()
     const { pauseState } = debug
     const { signal } = this.abort

@@ -790,6 +790,52 @@ test('a hit where the editor moved a stop to runs on, and the stop still pauses 
   await run.editor.dispose()
 })
 
+// protects=a breakpoint that the learner has on the line where a stop was moved to pauses for them; fails_when=Codebook continues it because it stands at another column than the moved stop; no_claim=which of the two the debugger names
+test('a hit on a line where a stop was moved to is the learner’s when they have a breakpoint there', async () => {
+  // Arrange
+  const run = await readyRun([PAGE_STOP])
+  run.editor.learnerSetsBreakpoint('popup.js', 140, 7)
+  run.editor.movesBreakpoint('popup.js', 2, 140)
+  await until(() =>
+    run.events.some(({ type }) => type === 'chrome-extension.stop-replaced'),
+  )
+  // Act
+  run.editor.adapter.stop(
+    run.page,
+    'breakpoint',
+    [run.editor.adapterIdAt(run.page, 'popup.js', 140)],
+    { file: run.editor.path('popup.js'), line: 140 },
+  )
+  await until(() => run.debug.pauses().length === 1)
+  // Assert
+  assert.equal(run.debug.pauses()[0]?.kind, 'learner')
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
+// protects=a debugger that is asked again and answers with another line and another id is understood: nobody waits there; fails_when=the pause under the new id is kept as the learner's; no_claim=when a debugger does so
+test('a hit where the debugger placed a stop anew under another id runs on', async () => {
+  // Arrange
+  const run = await readyRun([PAGE_STOP, WORKER_STOP])
+  run.editor.setBoundLine(run.page, 140)
+  run.editor.movesBreakpoint('popup.js', 2, 2)
+  await until(() =>
+    run.events.some(({ type }) => type === 'chrome-extension.stop-replaced'),
+  )
+  // Act
+  run.editor.adapter.stop(run.page, 'breakpoint', [9_999], {
+    file: run.editor.path('popup.js'),
+    line: 140,
+  })
+  await until(() =>
+    run.editor.requests.some(({ command }) => command === 'continue'),
+  )
+  // Assert
+  assert.deepEqual(run.debug.pauses(), [])
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
 // protects=a pause at a breakpoint that nothing ties to Codebook stays the learner's, also when they take it away while the pause is on its way; fails_when=Codebook continues it because the editor holds no breakpoint of theirs any more; no_claim=a debugger statement or the learner's Pause, which name no breakpoint
 test('a hit of a breakpoint that the learner has just removed is kept as the learner’s pause', async () => {
   // Arrange

@@ -293,7 +293,7 @@ connect()
     const browser = await openPopup(context, chrome, folder, {
       tab: { pagePath: 'article.html' },
     })
-    await browser.releasePages?.()
+    await browser.releasePages()
     const titleAfterwards = await askPopup(
       browser,
       `new Promise((resolve) => setTimeout(resolve, 500)).then(() => chrome.tabs.query({ active: true, currentWindow: true })).then(([tab]) => tab.title)`,

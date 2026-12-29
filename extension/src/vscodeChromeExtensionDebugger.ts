@@ -542,14 +542,17 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     this.trackWorkerBreakpoint(index, verified)
   }
 
-  /** Sets a stop anew that the editor or its debugger moved off its line, and journals it. The tracker hears of a message before the editor does, so the change waits for the end of this turn. */
+  /** Looks for moved stops after a message. The tracker hears of it before the editor does, so the change waits for the end of this turn. */
   private replaceMovedStops(entry: SessionEntry): void {
-    queueMicrotask(() => {
-      if (this.releaseBegun) return
-      const stops = this.registry.replaceMoved(entry.session)
-      if (stops.length > 0)
-        this.input.record('chrome-extension.stop-replaced', { stops })
-    })
+    queueMicrotask(() => this.replaceMoved(entry))
+  }
+
+  /** Sets a stop anew that the editor or its debugger moved off its line, and journals it. */
+  private replaceMoved(entry: SessionEntry): void {
+    if (this.releaseBegun) return
+    const stops = this.registry.replaceMoved(entry.session)
+    if (stops.length > 0)
+      this.input.record('chrome-extension.stop-replaced', { stops })
   }
 
   /** Whether every unretired content-script stop is verified in a content-script session and none is withdrawn after a reload; fails fast if refused. */
@@ -654,13 +657,51 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       CONTEXT_OF_KIND[entry.kind],
       body,
     )
-    if (!verdict) return this.keepLearnerPause(entry, threadId, body.reason)
-    if (verdict.kind === 'moved') {
-      // Nobody asked for a pause there, so nobody would continue it.
-      this.recordIntervention('resume-moved-stop')
-      return this.autoResume(entry, threadId)
-    }
+    if (!verdict)
+      return this.onUnexplainedStop(entry, threadId, body.reason, epochAtStop)
     await this.actOnVerdict(entry, threadId, body.reason, verdict, epochAtStop)
+  }
+
+  /** Continues a pause where a stop of the run was moved to, since nobody asked for one there; any other pause that no stop explains is the learner's. */
+  private async onUnexplainedStop(
+    entry: SessionEntry,
+    threadId: DebugThreadId,
+    reason: string,
+    epochAtStop: number,
+  ): Promise<void> {
+    const isWhereMoved =
+      reason === 'breakpoint' &&
+      (await this.isWhereStopWasMoved(entry, threadId))
+    // The thread can have run on, or the run have ended, while its place was read.
+    if (
+      this.releaseBegun ||
+      this.resumeEpochOf(entry.session.id, threadId) !== epochAtStop
+    )
+      return
+    if (!isWhereMoved) return this.keepLearnerPause(entry, threadId, reason)
+    this.recordIntervention('resume-moved-stop')
+    await this.autoResume(entry, threadId)
+  }
+
+  /** Whether a thread stands on a line that a stop of the run was moved to. */
+  private async isWhereStopWasMoved(
+    entry: SessionEntry,
+    threadId: DebugThreadId,
+  ): Promise<boolean> {
+    // The move can have come to light with the pause itself.
+    this.replaceMoved(entry)
+    const places = this.registry.linesOfMovedStops()
+    if (places.length === 0) return false
+    const frame = await this.readTopFrame(entry, threadId).catch(
+      () => undefined,
+    )
+    for (const { path, line } of places)
+      if (
+        frame?.line === line &&
+        (await isFrameInStopSource(frame.source?.path, path))
+      )
+        return true
+    return false
   }
 
   /** Whether a session is none of the run's: another tab, the hidden worker helper, or a worker that is not the extension's own. */
@@ -682,6 +723,23 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     await this.autoResume(entry, threadId)
   }
 
+  /** Reads where a paused thread stands. */
+  private async readTopFrame(
+    entry: SessionEntry,
+    threadId: DebugThreadId,
+  ): Promise<StackBody['stackFrames'][number] | undefined> {
+    const stack = (await awaitResponse(
+      entry.session.customRequest('stackTrace', {
+        threadId,
+        startFrame: 0,
+        levels: 1,
+      }),
+      'the top frame',
+      this.abort.signal,
+    )) as StackBody
+    return stack.stackFrames[0]
+  }
+
   /** Verifies that a content-script pause's top frame matches the declared stop's source before retiring the logical stop. */
   private async confirmContentScriptStopSource(
     entry: SessionEntry,
@@ -689,16 +747,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     stopAbsolutePath: string,
   ): Promise<boolean> {
     try {
-      const stack = (await awaitResponse(
-        entry.session.customRequest('stackTrace', {
-          threadId,
-          startFrame: 0,
-          levels: 1,
-        }),
-        'the content-script top frame',
-        this.abort.signal,
-      )) as StackBody
-      const frame = stack.stackFrames[0]
+      const frame = await this.readTopFrame(entry, threadId)
       return (
         frame !== undefined &&
         !this.isHostPageSource(frame.source) &&
@@ -757,7 +806,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     entry: SessionEntry,
     threadId: DebugThreadId,
     reason: string,
-    verdict: Exclude<ExtensionHitVerdict, { kind: 'moved' }>,
+    verdict: ExtensionHitVerdict,
     epochAtStop: number,
   ): Promise<void> {
     const { stop } = verdict.logical

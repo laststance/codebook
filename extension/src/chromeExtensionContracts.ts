@@ -276,8 +276,8 @@ export interface OwnedExtensionBrowser {
   waitingSurfaceUrl?: string
   /** The surface's own address, with the query and the fragment that the manifest or the extension itself gave the popup. */
   surfaceAddress: string
-  /** Lets the pages behind the popup run on: their scripts are held from the last stop of the workers on, so that none of them wakes the worker before the debugger is there. Absent for a content script's host page. */
-  releasePages?(): Promise<void>
+  /** Lets the held pages run on: the scripts of every page but the waiting surface are held from the last stop of the workers on, so that none of them wakes the worker before the debugger is there. */
+  releasePages(): Promise<void>
   /** Target id of the hidden extension-origin `manifest.json` helper tab opened when a `content-script` surface also declares `service-worker` stops. */
   workerHostTargetId?: string
   /** How many pages of the extension's own (for example an install handler's tab) the launch closed: copies of the surface, and a page in the tab a popup opens from; the run lists a close as the `close-duplicate-surface-page` intervention. */
