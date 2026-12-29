@@ -4,12 +4,14 @@ import { REPOSITORY_PATH_LIMIT_CHARS } from '../constants'
 import type { Cdp } from '../runtimeSupport/cdp'
 
 /**
- * The page expression a Pages run evaluates for the page's path and Next router: `location.pathname`, whether `window.next.router` exists, whether it is ready, and its route. The page is untrusted, so the strings are cut in the page and only plain values come back.
+ * The page expression a Pages run evaluates for the page's path and Next router: `location.origin` and `location.pathname`, whether `window.next.router` exists, whether it is ready, and its route. The page is untrusted, so the strings are cut in the page and only plain values come back.
  * Exported so a test's stand-in page can answer it.
  */
-export const NEXT_PAGES_STATE_EXPRESSION = `(() => { const limit = ${REPOSITORY_PATH_LIMIT_CHARS}; const router = globalThis.next && globalThis.next.router; return { pathname: String(location.pathname).slice(0, limit), routerSeen: Boolean(router), isReady: Boolean(router) && router.isReady === true, route: router && typeof router.route === 'string' ? router.route.slice(0, limit) : undefined } })()`
+export const NEXT_PAGES_STATE_EXPRESSION = `(() => { const limit = ${REPOSITORY_PATH_LIMIT_CHARS}; const router = globalThis.next && globalThis.next.router; return { origin: String(location.origin).slice(0, limit), pathname: String(location.pathname).slice(0, limit), routerSeen: Boolean(router), isReady: Boolean(router) && router.isReady === true, route: router && typeof router.route === 'string' ? router.route.slice(0, limit) : undefined } })()`
 
 const nextPagesStateSchema = z.object({
+  /** Whose page answered: it can have left for another site since the look before. */
+  origin: z.string().max(REPOSITORY_PATH_LIMIT_CHARS).optional(),
   pathname: z.string().max(REPOSITORY_PATH_LIMIT_CHARS),
   routerSeen: z.boolean(),
   isReady: z.boolean(),

@@ -7,6 +7,7 @@ import type * as vscode from 'vscode'
 import type { ObservedPage } from '../configuredStudySchemas'
 import {
   ACTIVE_TIMEOUT_MS,
+  ANOTHER_SITE_PLACE,
   GUARD_LAYER,
   MILLISECONDS_PER_SECOND,
   ROUTE_HANDLER_REQUEST_POLL_MS,
@@ -254,8 +255,9 @@ export class PageStops {
     )
   }
 
-  /** The path the main frame shows, as the run may say and save it: as it was sent, or `/[masked]`. @example pageStops.shownPath() // => '/orders/17' */
+  /** The path the main frame shows, as the run may say and save it: as it was sent, or `/[masked]`; another site is named by no address. @example pageStops.shownPath() // => '/orders/17' */
   shownPath(): string {
+    if (this.host.isOnOtherSite) return ANOTHER_SITE_PLACE
     return this.pathOf(this.host.mainFrameUrl ?? this.entryAddress())
   }
 
@@ -349,10 +351,11 @@ export class PageStops {
     const moment =
       this.moments.get(event) ?? this.way.moment(this.host.operationsDispatched)
     if (!moment) return this.observedPage(this.entryAddress(), 'navigation')
-    // While the next page is drawn, code that both pages use can belong to either.
+    // While the next page is drawn, code that both pages use can belong to either; while another site stands, none of the application's does.
+    const isCertain = moment.ahead === undefined && !this.host.isOnOtherSite
     return this.observedPage(
       moment.address,
-      moment.ahead === undefined ? 'address' : 'unconfirmed',
+      isCertain ? 'address' : 'unconfirmed',
     )
   }
 
@@ -514,8 +517,8 @@ export class PageStops {
     if (others > 0)
       sentences.push(otherPagesTextOf(others, isShown && !entry.isGuard))
     sentences.push(...letGoSentencesOf(entry))
-    if (address !== undefined && !isShown)
-      sentences.push(`The browser shows ${this.pathOf(address)}.`)
+    if (address !== undefined && !(isShown && !this.host.isOnOtherSite))
+      sentences.push(`The browser shows ${this.shownPath()}.`)
     return sentences.join(' ')
   }
 

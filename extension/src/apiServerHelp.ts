@@ -65,6 +65,8 @@ type ApiServerHelpInput<Configuration extends object> = {
   extraAttribution: readonly string[]
   /** Limits only this adapter has. */
   extraLimits: readonly string[]
+  /** What the chat does when another service signs in, as the end of a sentence: only some adapters keep a saved session, which that way needs. */
+  withoutOwnForm: string
 }
 
 /**
@@ -103,7 +105,8 @@ export function apiServerHelp<Configuration extends object>(
       '2. Declare one text operation for each non-secret field of the account, with the value the learner named (never invent an account), then one text operation for the password with secret: "ask-learner" and no text. The learner types the password into the editor\'s masked box; it must go into an <input type=\"password\"> or the operation is refused (SECRET_INPUT_VISIBLE). The secret is never returned to you.',
       "3. Declare a click operation on the app's sign-in control, then the click on the screen's action whose request the API stop pauses in. The stop's afterOperation is the index of that last click (the request is matched to the operation that sent it).",
       'The sign-in must stay a client-side navigation of the same page: when the sign-in form loads a new document before the last operation, the run ends with NAVIGATION_BEFORE_LAST_OPERATION. When the entry page itself redirects away from entryPath, the run ends with NEXT_ENTRY_REDIRECTED: set entryPath to the page the app really shows first.',
-      'Ask the learner which account to use and whether Codebook may sign in with it; the sign-in sends a request to the API too. When the app has no sign-in form of its own (single sign-on on another origin), say so and explain from the source instead.',
+      'Ask the learner which account to use and whether Codebook may sign in with it; the sign-in sends a request to the API too. When the app has no sign-in form of its own (single sign-on at another service), ' +
+        input.withoutOwnForm,
     ],
     order: [
       `Codebook checks the configuration first, then prepares in order: api-server-launch (the API starts with an inspector), api-server-attach (the run's server participant attaches and verifies the process), api-server-listen (the API listens on apiServer.port), and only then ${devServer}. Read the run resource's preparing step to tell the learner which one is running.`,

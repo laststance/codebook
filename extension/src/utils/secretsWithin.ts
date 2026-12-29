@@ -6,17 +6,17 @@ import { percentDecodedText } from './percentDecodedText'
 const PART_SEPARATORS = /[^\w+/%-]+/
 
 /**
- * Lists the texts of the cookies that a run has to hide: each value as it was sent, and everything the code can take out of it, at any depth.
+ * Lists what a run has to hide of the cookies, or of what a sign-in service sent back: each text as it was sent, and everything the code can take out of it, at any depth.
  *
  * Why it exists: the code that reads a session's cookie takes it apart (`const [payload, signature] = cookie.split('.')`), and a debugger shows the parts under names that say nothing. Together they are the cookie again.
  * Called by {@link SessionCookies} before a pause of the server is shown.
- * @param cookies - The values, as the request or the browser holds them.
+ * @param sent - The texts, as the request or the browser holds them.
  * @param isPageAddress - Whether a text only names a page of the application, which stays readable.
  * @returns Every such text of {@link PHP_MASKED_COOKIE_MIN_CHARS} characters or more, once; a shorter one, such as a theme, is an ordinary word.
- * @example secretsOfCookies(['made-up-payload-01.made-up-signature', 'dark'], () => false) // => ['made-up-payload-01.made-up-signature', 'made-up-payload-01', 'made-up-signature']
+ * @example secretsWithin(['made-up-payload-01.made-up-signature', 'dark'], () => false) // => ['made-up-payload-01.made-up-signature', 'made-up-payload-01', 'made-up-signature']
  */
-export function secretsOfCookies(
-  cookies: readonly string[],
+export function secretsWithin(
+  sent: readonly string[],
   isPageAddress: (text: string) => boolean,
 ): string[] {
   const found = new Set<string>()
@@ -27,13 +27,13 @@ export function secretsOfCookies(
     found.add(text)
     partsOf(text).forEach(lookInto)
   }
-  cookies.forEach(lookInto)
+  sent.forEach(lookInto)
   return [...found]
 }
 
 /**
  * Lists what the code may take out of a text: the text decoded, and the values of an address, of JSON, or between separators.
- * Called by {@link secretsOfCookies} for a cookie and for each part of it.
+ * Called by {@link secretsWithin} for a cookie and for each part of it.
  * @example partsOf('made-up%2Dpayload.made-up') // => ['made-up-payload.made-up', 'made-up%2Dpayload', 'made-up']
  */
 function partsOf(text: string): string[] {

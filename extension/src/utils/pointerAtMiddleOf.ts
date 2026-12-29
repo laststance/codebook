@@ -31,24 +31,39 @@ export function withPointerAtMiddle(
  * Why it exists: many design systems draw a check box or a select themselves and lay the real control over or under the drawing with `opacity: 0`. A person clicks exactly there, so whether a control can be operated is asked of the page's hit test, never of the control's own opacity. Called by {@link configuredDomExpression}'s page code for click targets and `visible` conditions, by {@link describeOperationControl} and by {@link inspectInput}.
  *
  * @param element - A connected element.
- * @returns The middle in viewport points and what a pointer meets there. A link, button or field inside the label is `other`: a press on it does not operate the labelled control.
+ * @returns The middle in viewport points and what a pointer meets there; for an element whose text is wrapped, the middle of its first line that a pointer meets when that of the whole lies beside the lines. A link, button or field inside the label is `other`: a press on it does not operate the labelled control.
  * @example pointerAtMiddleOf(document.querySelector('.toggle')) // => { x: 20, y: 48, meets: 'label' } for a check box under its drawn label
  */
 export function pointerAtMiddleOf(element: Element): PointerTarget {
-  const rect = element.getBoundingClientRect(),
-    x = rect.x + rect.width / 2,
-    y = rect.y + rect.height / 2
-  if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight)
-    return { x, y, meets: 'outside' }
-  const hit = document.elementFromPoint(x, y)
-  if (hit && (hit === element || element.contains(hit)))
-    return { x, y, meets: 'element' }
-  // The nearest thing under the pointer that takes the press for itself, up to and including the label.
-  const taker = hit?.closest(
-    'label,a[href],button,input,select,textarea,summary,[contenteditable]',
+  const meets = (hit: Element | null): PointerTarget['meets'] => {
+    if (hit && (hit === element || element.contains(hit))) return 'element'
+    // The nearest thing under the pointer that takes the press for itself, up to and including the label.
+    const taker = hit?.closest(
+      'label,a[href],button,input,select,textarea,summary,[contenteditable]',
+    )
+    // Only a label has a `control`: the one field a press on the label operates.
+    const isOwnLabel =
+      taker && 'control' in taker ? taker.control === element : false
+    return isOwnLabel ? 'label' : 'other'
+  }
+  const pointerIn = (box: DOMRect): PointerTarget => {
+    const x = box.x + box.width / 2,
+      y = box.y + box.height / 2,
+      isInViewport = x >= 0 && y >= 0 && x < innerWidth && y < innerHeight
+    return {
+      x,
+      y,
+      meets: isInViewport ? meets(document.elementFromPoint(x, y)) : 'outside',
+    }
+  }
+  const middle = pointerIn(element.getBoundingClientRect())
+  if (middle.meets !== 'other') return middle
+  // A link over two lines has a box for each, and the middle of both together can lie beside them.
+  const boxes = Array.from(element.getClientRects()).filter(
+    ({ width, height }) => width > 0 && height > 0,
   )
-  // Only a label has a `control`: the one field a press on the label operates.
-  const isOwnLabel =
-    taker && 'control' in taker ? taker.control === element : false
-  return { x, y, meets: isOwnLabel ? 'label' : 'other' }
+  if (boxes.length < 2) return middle
+  return (
+    boxes.map(pointerIn).find((point) => point.meets === 'element') ?? middle
+  )
 }

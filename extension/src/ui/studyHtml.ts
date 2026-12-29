@@ -6726,13 +6726,29 @@ function studyClient(
       !study || (Boolean(recording) && isBottomPanel)
     text('study-state', study ? studyStateLine(message, study) : '')
   }
+  /** Says whether a recording lacks nothing but the pictures of a time of which Codebook keeps none, such as that on another site; read by {@link isRecordingIncomplete} and {@link recordingSaveLabel}. @example lacksImagesOnPurpose({ status: 'partial', reason: 'The page was on another site, of which Codebook keeps no picture.' }) // => true */
+  const lacksImagesOnPurpose = (
+    saved: NonNullable<NonNullable<StudyViewMessage['study']>['recordingSave']>,
+  ): boolean =>
+    saved.reason !== undefined &&
+    options.withheldImageTexts.includes(saved.reason)
   /** Says whether a run's recording or its source and explanations could not be saved whole, which Retry storage / refresh may answer; read by {@link recordingSaveLabel} and {@link renderErrors}. @example isRecordingIncomplete({ status: 'partial' }) // => true */
   const isRecordingIncomplete = (
     saved: NonNullable<StudyViewMessage['study']>['recordingSave'],
   ): boolean =>
-    saved?.status === 'partial' ||
+    (saved?.status === 'partial' && !lacksImagesOnPurpose(saved)) ||
     saved?.status === 'failed' ||
     saved?.contextStatus === 'failed'
+  /** Words a recording that is saved whole, and names the pictures that it lacks on purpose; called by {@link recordingSaveLabel}. @example wholeRecordingLabel({ status: 'finalized', contextStatus: 'saved' }) // => 'Recording saved.' */
+  const wholeRecordingLabel = (
+    saved: NonNullable<NonNullable<StudyViewMessage['study']>['recordingSave']>,
+  ): string => {
+    const saving =
+      saved.contextStatus === 'saved'
+        ? 'Recording saved.'
+        : 'Recording frames saved; matching source and explanation context is pending.'
+    return saved.status === 'partial' ? `${saving} ${saved.reason}` : saving
+  }
   /** Words how far the shown study's recording is saved; called by {@link renderEvidence}. @example recordingSaveLabel({ status: 'finalized', contextStatus: 'saved' }) // => 'Recording saved.' */
   const recordingSaveLabel = (
     saved: NonNullable<StudyViewMessage['study']>['recordingSave'],
@@ -6743,11 +6759,9 @@ function studyClient(
       return `Recording incomplete: ${saved.reason ?? saved.contextReason ?? 'Matching recording evidence is unavailable.'} Use Retry storage / refresh or open Recording to inspect retained evidence.`
     if (saved.status === 'recording')
       return 'Recording in progress; saving is not complete.'
-    if (saved.status !== 'finalized')
+    if (saved.status !== 'finalized' && saved.status !== 'partial')
       return 'Recording unavailable for this study.'
-    return saved.contextStatus === 'saved'
-      ? 'Recording saved.'
-      : 'Recording frames saved; matching source and explanation context is pending.'
+    return wholeRecordingLabel(saved)
   }
   /** Writes the shown study's save state and evidence summary; called by {@link renderStudy} after {@link renderStudyState}, whose line a test replay hides with them. @example renderEvidence(message) */
   const renderEvidence = (message: StudyViewMessage): void => {

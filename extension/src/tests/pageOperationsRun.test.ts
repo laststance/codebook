@@ -69,8 +69,8 @@ test('a page that loads anew before an operation that names no page ends the run
   )
 })
 
-// Value: protects=nothing is sent to another site that the path crosses; fails_when=the declared page lets any document pass
-test('another site between two operations ends the run, whatever page the next operation names', async (context) => {
+// Value: protects=nobody follows a page that Chrome does not tell of: without its requests the first picture of another site could be kept; fails_when=the declared page lets any document pass
+test("another site ends the run when Chrome tells nothing of the page's requests, whatever page the next operation names", async (context) => {
   // Arrange
   const run = await twoPresses(context, '/orders/new')
   await run.operate()
@@ -84,7 +84,7 @@ test('another site between two operations ends the run, whatever page the next o
   assert.equal(run.inputsSeen(), 1)
   assert.equal(
     run.run.view().failures[0],
-    'NAVIGATION_BEFORE_LAST_OPERATION: The page went to another site after operation 1 and before operation 2 could be sent. Codebook follows no path over another site: end the run with operation 1, or declare a path that stays in the application.',
+    'NAVIGATION_BEFORE_LAST_OPERATION: The page went to another site after operation 1 and before operation 2 could be sent. Codebook follows no path over another site here: end the run with operation 1, or declare a path that stays in the application.',
   )
   assert.doesNotMatch(
     JSON.stringify(run.run.view().failures),
@@ -333,4 +333,28 @@ test('the first drawing of a page does not hit the stop of the operation that wa
   // Assert
   assert.equal(requestedBeforeThePage, 0)
   assert.equal(pause.page?.path, '/orders/new')
+})
+
+// Value: protects=a press on a page that still loads its scripts: a drive of Cycle 0204 part 3 saw the debugger step on through Next's bundle without end, because it took its own pause at the start of a module for somebody's; fails_when=the stops of an operation are placed while the page loads; no_claim=the debugger's own race
+test('the stops of an operation are placed once the page has loaded', async (context) => {
+  // Arrange
+  const run = await pageStopsRun(context, {
+    operations: [OPEN],
+    stopOperations: [1],
+    stopPages: ['/orders/new'],
+  })
+  run.setDocumentReadyState('loading')
+
+  // Act
+  const pressed = run.operate()
+  await sleep(700)
+  const placedWhileLoading = run.ownedBreakpointsRequested()
+  const inputsWhileLoading = run.inputsSeen()
+  run.setDocumentReadyState('complete')
+  await pressed
+
+  // Assert
+  assert.deepEqual([placedWhileLoading, inputsWhileLoading], [0, 0])
+  assert.equal(run.ownedBreakpointsRequested(), 1)
+  assert.equal(run.inputsSeen(), 1)
 })

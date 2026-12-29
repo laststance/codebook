@@ -532,6 +532,8 @@ function viteApiServerHelp() {
       },
       extraAttribution: VITE_API_SERVER_ATTRIBUTION,
       extraLimits: VITE_API_SERVER_LIMITS,
+      withoutOwnForm:
+        'the path can lead over that service with the saved session (operationsSeveralPages/anotherSite); without one, say so and explain from the source.',
     }),
     configurationNested: VITE_API_SERVER_NESTED_CONFIGURATION,
     proxyPaths: VITE_PROXY_PATHS_HELP,

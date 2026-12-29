@@ -550,23 +550,28 @@ test('the example of a guarded page runs without the saved sign-in', () => {
   assert.equal(GUARDED_VISIT_CONFIGURATION.session, 'fresh')
 })
 
-// protects=a chat that follows the skill's word on what guards a page reads it with one call; fails_when=the address the skill names answers NOT_FOUND, as it did in the native trial of Cycle 0204 part 2
-test('the section on what guards a page is read at the address that the skill names', async (context) => {
-  // Arrange
-  const harness = await createHarness()
-  context.after(() => harness.close())
-  const skill = await readBundledSkillFile(
-    'references/browser-and-server-runs.md',
-  )
+for (const { section, says } of [
+  { section: 'anotherSite', says: /lead over another site/ },
+  { section: 'guardOfAPage', says: /A stop in the proxy takes participant/ },
+])
+  // protects=a chat that follows the skill's word on such a path reads the section with one call; fails_when=the address the skill names answers NOT_FOUND, as it did in the native trial of Cycle 0204 part 2
+  test(`the section ${section} is read at the address that the skill names`, async (context) => {
+    // Arrange
+    const harness = await createHarness()
+    context.after(() => harness.close())
+    const skill = await readBundledSkillFile(
+      'references/browser-and-server-runs.md',
+    )
 
-  // Act
-  const address = /`(operationsSeveralPages\/\w+)`/.exec(skill)?.[1]
-  const resource = await readResource(
-    harness.service,
-    `codebook://help/repository-browser/${address}`,
-  )
+    // Act
+    const isNamed = skill.includes(`\`operationsSeveralPages/${section}\``)
+    const resource = await readResource(
+      harness.service,
+      `codebook://help/repository-browser/operationsSeveralPages/${section}`,
+    )
 
-  // Assert
-  assert.ok('text' in resource)
-  assert.match(resource.text, /A stop in the proxy takes participant/)
-})
+    // Assert
+    assert.ok(isNamed)
+    assert.ok('text' in resource)
+    assert.match(resource.text, says)
+  })

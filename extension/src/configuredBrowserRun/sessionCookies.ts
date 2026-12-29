@@ -3,7 +3,7 @@ import type { Protocol } from 'devtools-protocol'
 import type { Cdp } from '../runtimeSupport/cdp'
 import { isDomainOfHost } from '../runtimeSupport/utils/isDomainOfHost'
 import { isSecretName } from '../utils/isSecretName'
-import { secretsOfCookies } from '../utils/secretsOfCookies'
+import { secretsWithin } from '../utils/secretsWithin'
 
 /** Whether a cookie's name says that it holds a secret; a long one is sent in numbered pieces. Called by {@link SessionCookies.hideHeld}. @example isSecretCookieName('sb-made-up-auth-token.0') // => true */
 const isSecretCookieName = (name: string): boolean =>
@@ -79,8 +79,8 @@ export class SessionCookies {
     )
   }
 
-  private async hide(cookies: readonly string[]): Promise<void> {
-    const secrets = secretsOfCookies(cookies, (text) =>
+  private async hide(texts: readonly string[]): Promise<void> {
+    const secrets = secretsWithin(texts, (text) =>
       this.options.isPageAddress(text),
     )
     if (secrets.length > 0) await this.options.register(secrets)

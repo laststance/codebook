@@ -15,6 +15,7 @@ import { isDeepStrictEqual } from 'node:util'
 
 import type { CROSS_RUNTIME_RECORDING_VERSION } from './constants'
 import {
+  CAPACITY_REACHED_TEXT,
   CONFIGURED_RECORDING_VERSION,
   IMAGE_LIMIT_BYTES,
   MAX_SAVED_STUDIES,
@@ -1979,9 +1980,7 @@ export class RecordingWriter {
         this.journalBytes + lineBytes >
           this.limits.journalBytes - RECORDING_TERMINAL_RESERVE_BYTES
       )
-        throw new Error(
-          'Recording frame capacity reached; verified prefix retained.',
-        )
+        throw new Error(CAPACITY_REACHED_TEXT)
       this.sequence++
       this.frameCount++
       this.pngBytes += binaryBytes
@@ -2039,7 +2038,8 @@ export class RecordingWriter {
       this.journalBytes + lineBytes >
         this.limits.journalBytes - RECORDING_TERMINAL_RESERVE_BYTES
     ) {
-      this.stopFrames(elapsedMs, text)
+      // Its own reason would read as pictures left out on purpose, in a recording that is whole.
+      this.stopFrames(elapsedMs, CAPACITY_REACHED_TEXT)
       return
     }
     this.sequence++

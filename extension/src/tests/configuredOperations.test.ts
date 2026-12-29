@@ -598,6 +598,55 @@ test('the settle wait passes a quiet complete page and refuses a page that keeps
   assert.equal(refusal.sent, 'not-sent')
 })
 
+for (const { says, answer } of [
+  {
+    says: 'and its question fails',
+    answer: (): boolean => {
+      throw new Error('Selected page left its owned application origin')
+    },
+  },
+  { says: 'after the page before still answered', answer: () => true },
+])
+  // Value: protects=a page whose own guard leads the visitor to a sign-in service while the next control is looked for goes on when it is back; fails_when=the question that the other page answered ends the run as an unexpected failure
+  test(`a page that leaves for another site while the control is looked for ${says} is waited for`, async () => {
+    // Arrange
+    let looks = 0
+    let isAway = false
+    const port: OperationPort = {
+      ...NEVER_HELD,
+      pageCdp: async () =>
+        ({
+          request: async () => ({ result: { value: 'complete' } }),
+        }) as unknown as Cdp,
+      origins: () => [],
+      mayShowOtherSite: () => isAway,
+      assertCurrent: () => undefined,
+      millisecondsSinceNavigation: () => 600,
+      isPagePaused: () => false,
+      sleep: async () => {
+        isAway = false
+      },
+      readClickPoint: async () => ({ x: 0, y: 0 }),
+    }
+
+    // Act
+    await waitForSettledPage(port, 2, 1_000, {
+      page: '/orders',
+      isShown: () => true,
+      shownPath: () => '/orders',
+      answerRestMs: () => 0,
+      isControlThere: async () => {
+        looks += 1
+        if (looks > 1) return true
+        isAway = true
+        return answer()
+      },
+    })
+
+    // Assert
+    assert.equal(looks, 2)
+  })
+
 // Value: protects=a page that loads anew and compiles for longer than a question to the page may take is waited for, since Chrome keeps the question until the new document stands; fails_when=the unanswered question ends the run as an unexpected failure
 test('a page that answers nothing while its next document is under way is waited for as long as the server owes it', async () => {
   // Arrange

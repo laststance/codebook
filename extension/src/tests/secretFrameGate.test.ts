@@ -2412,3 +2412,36 @@ test('a sandboxed frame the observer cannot read withholds frames without failin
     [false, 'drop-cross-origin-frame', []],
   )
 })
+
+for (const { says, prepare } of [
+  {
+    says: 'after a way over another site',
+    prepare: (gate: SecretFrameGate): void => {
+      gate.withholdOtherSite()
+      gate.releaseOtherSite()
+    },
+  },
+  {
+    says: 'where Chrome tells nothing of the requests',
+    prepare: (gate: SecretFrameGate): void => gate.awaitNewsOfSites(),
+  },
+])
+  // Value: protects=no picture of a sign-in service that Chrome restores for the back button is stored: it has no request, and its first picture can come before the news of it (1 of 40 ways in the review of Cycle 0204 part 3); fails_when=a picture is kept at once although the run was at another site before; no_claim=how long Chrome's news takes
+  test(`${says} a picture is kept only once no news of another site can follow`, async () => {
+    // Arrange
+    const gate = new SecretFrameGate({ evaluate: async () => undefined })
+    prepare(gate)
+    await delay(CLEAR_OF_MARGIN_MS)
+
+    // Act
+    const restored = gate.admitCapture(Date.now(), Date.now())
+    await delay(10)
+    gate.withholdOtherSite()
+    const verdict = await restored
+    gate.releaseOtherSite()
+    await delay(CLEAR_OF_MARGIN_MS)
+    const atHome = await gate.admitCapture(Date.now(), Date.now())
+
+    // Assert
+    assert.deepEqual([verdict, atHome], ['drop-another-site', 'pass'])
+  })

@@ -61,7 +61,11 @@ function fakePage(options: {
 /** Builds the port a run gives the engine; `isPaused` is read live, `assertCurrent` may be told to throw. */
 function portOf(
   cdp: Cdp,
-  state: { isPaused: () => boolean; isCancelled?: () => boolean },
+  state: {
+    isPaused: () => boolean
+    isCancelled?: () => boolean
+    mayShowOtherSite?: () => boolean
+  },
 ): OperationPort {
   return {
     pageCdp: async () => cdp,
@@ -72,6 +76,7 @@ function portOf(
     millisecondsSinceNavigation: () => Number.POSITIVE_INFINITY,
     ...NEVER_HELD,
     isPagePaused: () => state.isPaused(),
+    mayShowOtherSite: () => state.mayShowOtherSite?.() ?? false,
     sleep: async (): Promise<void> => {},
     readClickPoint: async () => ({ x: 0, y: 0 }),
   }
@@ -169,6 +174,35 @@ test('a press holds keyUp while the page is paused and sends it once the page ru
   await prepared.send(recordingHooks().hooks)
   // Assert
   assert.deepEqual(readsAtKeyUp, [4])
+})
+
+// Value: protects=no key of the learner's path reaches a sign-in service that the key itself led to; fails_when=the release is sent to whichever page stands, as no test noticed before (Fallow mutation)
+test('a press whose key leads to another site sends no keyUp there', async () => {
+  // Arrange
+  let isOnTheWay = false
+  const page = fakePage({
+    onKeyRequest: () => {
+      isOnTheWay = true
+    },
+  })
+  const recorded = recordingHooks()
+  const prepared = await prepareOperation(
+    portOf(page.cdp, {
+      isPaused: () => false,
+      mayShowOtherSite: () => isOnTheWay,
+    }),
+    { index: 1, total: 1, operation: PRESS },
+  )
+
+  // Act
+  await prepared.send(recorded.hooks)
+
+  // Assert
+  assert.deepEqual(
+    page.keyRequests.map((request) => request.type),
+    ['keyDown'],
+  )
+  assert.deepEqual(recorded.moments, ['before-input', 'acknowledged'])
 })
 
 // Value: protects=a press is never sent into a paused page, where the key is acknowledged and lost; fails_when=a paused page receives keyDown or the run is told the input began; no_claim=how the run reads its pause state

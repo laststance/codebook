@@ -738,6 +738,7 @@ test('DOM configuration compares literal text and attributes and refuses duplica
     matches: () => disabled,
     contains: () => false,
     getBoundingClientRect: () => ({ x: 10, y: 20, width: 40, height: 30 }),
+    getClientRects: () => [{ x: 10, y: 20, width: 40, height: 30 }],
   }
   const selector = 'button[title="literal; globalThis.injected = true"]'
   const environment = {

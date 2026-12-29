@@ -25,6 +25,7 @@ import {
   WITHHOLD_REASON_OF_VERDICT,
   type SecretFrameGate,
   type SecretFrameVerdict,
+  type SecretFrameWithholdReason,
 } from './secretFrameGate'
 import { awaitResponse } from './utils/awaitResponse'
 import { cssSizeOf } from './utils/cssSizeOf'
@@ -63,6 +64,7 @@ export interface ScreencastCommands {
     maxHeight?: number
     everyNthFrame: number
   }
+  'Page.stopScreencast': undefined
 }
 
 /**
@@ -255,6 +257,8 @@ export class BrowserViewport {
   /** The chrome-extension header, body and accessible text; absent for every other profile (DR1). */
   private extensionPane?: ExtensionPaneState
   private lastFrameAtMs?: number
+  /** Ends the picture stream and starts it anew; there once the stream of a page started. */
+  private restartStream?: () => Promise<void>
   private readonly listeners: vscode.Disposable[] = []
   private observerFailed = false
   private secretFrameGate?: SecretFrameGate
@@ -497,12 +501,18 @@ export class BrowserViewport {
         mobile: false,
       })
       await cdp.request('Page.enable', undefined)
-      await cdp.request('Page.startScreencast', {
-        format: 'png',
-        maxWidth: VIEWPORT_WIDTH_PX,
-        maxHeight: VIEWPORT_HEIGHT_PX,
-        everyNthFrame: 1,
-      })
+      const startStream = (): Promise<unknown> =>
+        cdp.request('Page.startScreencast', {
+          format: 'png',
+          maxWidth: VIEWPORT_WIDTH_PX,
+          maxHeight: VIEWPORT_HEIGHT_PX,
+          everyNthFrame: 1,
+        })
+      await startStream()
+      this.restartStream = async (): Promise<void> => {
+        await cdp.request('Page.stopScreencast', undefined)
+        await startStream()
+      }
     }
     await this.reveal(signal)
   }
@@ -583,6 +593,42 @@ export class BrowserViewport {
       elapsedMs,
       requestedAtMs,
     )
+  }
+
+  /**
+   * Declares a time without pictures in the recording, whether or not one was withheld: a page that is only passed can go without having been drawn.
+   * It stands behind the pictures that arrived before it and still wait for their verdict: the recorder takes nothing that is older than what it has, and would end there.
+   * Called by {@link HostBrowser.declareGap} when the page comes to another site.
+   * @param reason - Why none is kept; the replay shows its sentence there.
+   * @example viewport.declareGap('another-site')
+   */
+  declareGap(reason: SecretFrameWithholdReason): void {
+    const elapsedMs = this.observer?.elapsedMs() ?? 0
+    const declare = (): void =>
+      this.observe(() =>
+        this.observer!.gap?.({
+          elapsedMs,
+          reason: describeWithheldImage(reason),
+        }),
+      )
+    if (this.imageQueue) this.imageQueue = this.imageQueue.then(declare)
+    else declare()
+  }
+
+  /**
+   * Starts the picture stream anew after a moment, since Chrome sends a page that stands still once alone, and that picture can have been withheld.
+   * Called by {@link HostBrowser.drawAgain} when the page is back from another site.
+   * @param afterMs - How long pictures are still withheld.
+   * @example viewport.drawAgain(50) // one picture of the page that stands arrives right after
+   */
+  drawAgain(afterMs: number): void {
+    setTimeout(() => {
+      if (this.closed) return
+      // A page that is gone meanwhile has nothing to draw.
+      void this.restartStream?.().catch((error: unknown) =>
+        this.record('viewport.stream-restart-failed', { error: String(error) }),
+      )
+    }, afterMs + 1).unref()
   }
 
   /**

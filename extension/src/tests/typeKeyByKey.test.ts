@@ -47,10 +47,12 @@ async function openField(context: TestContext, html: string) {
   const { result } = await cdp.request('Runtime.evaluate', {
     expression: `document.querySelector('#q')`,
   })
+  const way = { isToOtherSite: false }
   const port: TypingPort = {
     cdp,
     origins: () => [origin],
     assertCurrent: () => {},
+    mayShowOtherSite: () => way.isToOtherSite,
     sleep: (delayMs) => new Promise((resolve) => setTimeout(resolve, delayMs)),
     isHeld: () => pauses.isPaused,
     lastResumeAtMs: () => pauses.resumedAtMs,
@@ -63,7 +65,7 @@ async function openField(context: TestContext, html: string) {
       { objectId: result.objectId!, classifiedAs: undefined, text, everyMs },
       (step) => progress.push(step),
     )
-  return { cdp, read, pauses, progress, type }
+  return { cdp, read, pauses, progress, type, way }
 }
 
 /** Resumes the paused page. @example await resume(field.cdp) */
@@ -221,6 +223,34 @@ test('typing ends before the next key when the focus goes to another field or th
       '',
     )
   }
+})
+
+// Value: protects=no key of a text reaches a sign-in service that the page asked for while the text was typed, also when the old field still answers; fails_when=only the field's own answer decides
+test('typing ends once the page asks for another site, though its field still answers', async (context) => {
+  // Arrange
+  const field = await openField(context, LOGGING_PAGE)
+  if (!field) return
+  // The page stands still at the release of the second key until the way out is told.
+  await field.read(
+    `q.addEventListener('keyup', (event) => { if (event.key === 'b') debugger }); 0`,
+  )
+
+  // Act
+  const typed = field.type('abcd', 30).then(
+    () => undefined,
+    (error: unknown) => (error instanceof Error ? error.message : error),
+  )
+  await waitUntil(() => field.pauses.isPaused, 'the second key was up')
+  field.way.isToOtherSite = true
+  await resume(field.cdp)
+  const outcome = await typed
+
+  // Assert
+  assert.equal(
+    outcome,
+    'the page received 2 of 4 characters for certain, then the page left the field',
+  )
+  assert.equal(await field.read('window.seen.at(-1)'), 'keyup:b:ab')
 })
 
 // Value: protects=the page a key leads to (a search field that opens its result page at the second letter): nothing of the text is typed into that page's own field, and no key arrives twice; fails_when=the typing goes on in the next document because a field has the focus there too, sends the key again because its page no longer answers, or counts a whole text as cut short; why_new=no test let a key load another document; seam=a real headless Chrome with a page of its own; no_claim=a page that leaves later than the next key is due: that key still belongs to the old page

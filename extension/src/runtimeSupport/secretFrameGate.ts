@@ -13,9 +13,12 @@
  * While the page's main frame waits for its next document Chrome answers no question ({@link SecretFrameGate.awaitDocument}): images of that time are withheld and nothing is asked; the silence is no failure, because it says nothing about the control. The checks go on with the next document.
  *
  * An error page of the application is withheld whether the gate is armed or not ({@link SecretFrameGate.withholdErrorPage}): it can print the cookies of the learner's session, which nobody typed and no observer knows.
+ *
+ * So is another site that the page leads over ({@link SecretFrameGate.withholdOtherSite}). The gate asks nothing there, and a typed value goes only to a document that was looked at before ({@link SecretFrameGateOptions.evaluateInOwnDocument}).
  */
 import {
   ERROR_PAGE_NOTICE_MARGIN_MS,
+  OTHER_SITE_MARGIN_MS,
   SECRET_FRAME_EMBEDDED_DOCUMENT_SELECTOR,
   SECRET_FRAME_MARGIN_MS,
   SECRET_FRAME_RETIRED_INTERVALS_MAX,
@@ -30,6 +33,7 @@ import {
 import { isKeptHidden } from '../utils/amongShownElements'
 
 import { coalesceOldestIntervals } from './utils/coalesceOldestIntervals'
+import { WithheldTimes } from './withheldTimes'
 
 /** Why the gate stopped letting images through for the rest of the run. */
 export type SecretFrameFailureReason =
@@ -38,13 +42,17 @@ export type SecretFrameFailureReason =
   | 'value-copied-to-text'
   | 'observer-unanswered'
 
-/** Why an image was withheld: the gate could not call it safe, a frame it cannot read was drawn, or the application answered with an error page. */
+/** Why an image was withheld: the gate could not call it safe, a frame it cannot read was drawn, the application answered with an error page, or the page was on another site. */
 export type SecretFrameWithholdReason =
-  'secret-not-verified' | 'cross-origin-frame' | 'error-page'
+  'secret-not-verified' | 'cross-origin-frame' | 'error-page' | 'another-site'
 
 /** The gate's answer for one image: `pass`, or a withheld verdict. Callers test `!== 'pass'`, never `=== 'drop'`. */
 export type SecretFrameVerdict =
-  'pass' | 'drop' | 'drop-cross-origin-frame' | 'drop-error-page'
+  | 'pass'
+  | 'drop'
+  | 'drop-cross-origin-frame'
+  | 'drop-error-page'
+  | 'drop-another-site'
 
 /** The reason a withheld verdict stands for. */
 export const WITHHOLD_REASON_OF_VERDICT: Readonly<
@@ -53,6 +61,7 @@ export const WITHHOLD_REASON_OF_VERDICT: Readonly<
   drop: 'secret-not-verified',
   'drop-cross-origin-frame': 'cross-origin-frame',
   'drop-error-page': 'error-page',
+  'drop-another-site': 'another-site',
 }
 
 /** The verdict each reason to withhold an image is told by. */
@@ -62,6 +71,7 @@ const VERDICT_OF_WITHHOLD_REASON: Readonly<
   'secret-not-verified': 'drop',
   'cross-origin-frame': 'drop-cross-origin-frame',
   'error-page': 'drop-error-page',
+  'another-site': 'drop-another-site',
 }
 
 /** What the in-page observer reports on one verification. */
@@ -105,6 +115,15 @@ type SecretFrameGateOptions = {
    * @throws When the page cannot answer.
    */
   evaluate(expression: string, timeoutMs: number): Promise<unknown>
+  /**
+   * Evaluates an expression that holds what the learner typed, in the one document that was looked at and is the application's: a navigation in between leaves it without an answer, and the value reaches no other page. Left out, {@link evaluate} takes it: by a caller whose page cannot leave the application.
+   * @returns The expression's JSON value; `undefined` when the page shows another site.
+   * @throws When the page cannot answer, or the document went meanwhile.
+   */
+  evaluateInOwnDocument?(
+    expression: string,
+    timeoutMs: number,
+  ): Promise<unknown>
   /** Called once, when the gate first concludes the control was or may have been visible; the run fails with `SECRET_BECAME_VISIBLE`. */
   onFailure?: (reason: SecretFrameFailureReason) => void
   /** Records a dropped image as an unrecorded gap (the recorder's 4A path). Optional. */
@@ -814,6 +833,12 @@ function observerInstallExpression(
   return `(${installSecretFrameObserver.toString()})(${JSON.stringify(selector)},${JSON.stringify(globalName)},${SECRET_FRAME_VALUE_COPY_MIN_CHARS},${JSON.stringify(secretValue)},${JSON.stringify(SECRET_FRAME_EMBEDDED_DOCUMENT_SELECTOR)},${SECRET_FRAME_OBSERVER_INTERVALS_MAX},${isKeptHidden.toString()})`
 }
 
+/** Waits until a moment of the host's clock; one that has passed is not waited for. Called by {@link SecretFrameGate} for a picture. @example await sleepUntil(Date.now() + 50) */
+async function sleepUntil(momentMs: number): Promise<void> {
+  const restMs = momentMs - Date.now()
+  if (restMs > 0) await new Promise((resolve) => setTimeout(resolve, restMs))
+}
+
 /**
  * Lets an image of the run's page through only when a password control was safe to draw when the image was captured (ENG-5).
  *
@@ -870,16 +895,25 @@ export class SecretFrameGate {
   private crossOriginOpenSinceMs: number | null = null
   /** Cross-origin intervals of replaced documents, so a late image of an old document is still withheld. */
   private retiredCrossOriginIntervals: [number, number][] = []
-  /** The images withheld so far; `errorPage` stands here only once one was, so a run without an error page reports what it always did. */
+  /** The images withheld so far; `errorPage` and `anotherSite` stand here only once one was, so a run without either reports what it always did. */
   private withheldTotals: {
     crossOriginFrame: number
     secretNotVerified: number
     errorPage?: number
+    anotherSite?: number
   } = { crossOriginFrame: 0, secretNotVerified: 0 }
-  /** When the application answered with the error page that may be on screen now (host clock); `undefined` while none is. */
-  private errorPageSinceMs?: number
-  /** The times an error page may have been on screen before the next document came (host clock). */
-  private readonly errorPageIntervals: [number, number][] = []
+  /** The times an error page of the application may have been on screen. */
+  private readonly errorPage = new WithheldTimes({
+    beforeMs: ERROR_PAGE_NOTICE_MARGIN_MS,
+    afterMs: 0,
+  })
+  /** The times the page may have shown another site: from the request on, until a page of the application stood for a moment. */
+  private readonly otherSite = new WithheldTimes({
+    beforeMs: OTHER_SITE_MARGIN_MS,
+    afterMs: OTHER_SITE_MARGIN_MS,
+  })
+  /** Whether no request tells that the page goes to another site ({@link awaitNewsOfSites}). */
+  private isSiteUnannounced = false
   /** Whether the page's main frame waits for its next document now ({@link awaitDocument}). */
   private isDocumentAwaited = false
   /** When the last such wait ended (host clock): a question sent before then was held by it. */
@@ -902,6 +936,7 @@ export class SecretFrameGate {
     crossOriginFrame: number
     secretNotVerified: number
     errorPage?: number
+    anotherSite?: number
   }> {
     return this.withheldTotals
   }
@@ -912,7 +947,7 @@ export class SecretFrameGate {
    * @example gate.withholdErrorPage() // the next image is 'drop-error-page'
    */
   withholdErrorPage(): void {
-    this.errorPageSinceMs ??= Date.now()
+    this.errorPage.begin()
   }
 
   /**
@@ -921,12 +956,37 @@ export class SecretFrameGate {
    * @example gate.releaseErrorPage() // an image captured from now on passes
    */
   releaseErrorPage(): void {
-    if (this.errorPageSinceMs === undefined) return
-    this.errorPageIntervals.push([
-      this.errorPageSinceMs - ERROR_PAGE_NOTICE_MARGIN_MS,
-      Date.now(),
-    ])
-    this.errorPageSinceMs = undefined
+    this.errorPage.end()
+  }
+
+  /**
+   * Keeps every image a moment back from now on, because Chrome tells nothing of the page's requests: the news of another site then comes with its document alone, which its first picture can precede.
+   * Called by {@link ConfiguredBrowserRun} when the page refuses `Network.enable`.
+   * @example gate.awaitNewsOfSites() // each verdict comes {@link OTHER_SITE_MARGIN_MS} after its image
+   */
+  awaitNewsOfSites(): void {
+    this.isSiteUnannounced = true
+  }
+
+  /**
+   * Withholds every image from now on and asks the page nothing, because its main frame shows another site or asked for one, until {@link releaseOtherSite}.
+   * Called by {@link AwaitedDocument}, armed gate or not; again and again without a change.
+   * @example gate.withholdOtherSite() // the next image is 'drop-another-site'
+   */
+  withholdOtherSite(): void {
+    this.otherSite.begin()
+  }
+
+  /**
+   * Lets images through again once a page of the application stands; what the learner typed is watched again in that document, as after every load.
+   * Called by {@link AwaitedDocument}.
+   * @example gate.releaseOtherSite() // an image captured more than {@link OTHER_SITE_MARGIN_MS} later passes
+   */
+  releaseOtherSite(): void {
+    if (!this.otherSite.isOpen) return
+    this.otherSite.end()
+    // Asked for at once, and not with the next picture: a page that stands still is drawn once more alone ({@link BrowserViewport.drawAgain}), and the picture that finds a new document is withheld.
+    if (this.armed) void this.requestVerification()
   }
 
   /**
@@ -989,10 +1049,7 @@ export class SecretFrameGate {
     if (this.observers.length === 0) this.armedAtMs = Date.now()
     this.observers.push(entry)
     try {
-      const result = await this.options.evaluate(
-        observerInstallExpression(selector, entry.global, secretValue),
-        SECRET_FRAME_OBSERVER_TIMEOUT_MS,
-      )
+      const result = await this.install(entry)
       const parsed = result as {
         ok?: boolean
         origin?: number
@@ -1040,30 +1097,32 @@ export class SecretFrameGate {
     return this.admitImage(startedAtMs, finishedAtMs, 'capture')
   }
 
-  /** Decides over an image: an error page of the application is withheld first, then the observers are asked. */
+  /** Decides over an image: another site and an error page of the application are withheld first, then the observers are asked. */
   private async admitImage(
     fromMs: number,
     toMs: number,
     kind: 'frame' | 'capture',
   ): Promise<SecretFrameVerdict> {
-    // An error page can print cookies nobody typed, so it is withheld whatever the observers say.
-    if (this.mayShowErrorPage(fromMs, toMs))
-      return this.withhold(kind, toMs, 'error-page')
+    // Chrome restores a page of another site without a request, and its first picture can come before the news of it: a run that was there once keeps a picture only a moment later, and so does one in which Chrome tells no requests at all.
+    if (this.otherSite.hasBeen || this.isSiteUnannounced)
+      await sleepUntil(toMs + OTHER_SITE_MARGIN_MS)
+    // Both are withheld whatever the observers say: an error page can print cookies nobody typed, and another site is asked nothing.
+    const reason = this.unwatchedReasonOf(fromMs, toMs)
+    if (reason) return this.withhold(kind, toMs, reason)
     const verdict = await this.admit(fromMs, toMs, kind)
-    // The error answer can have come while the observers were asked.
-    return verdict === 'pass' && this.mayShowErrorPage(fromMs, toMs)
-      ? this.withhold(kind, toMs, 'error-page')
-      : verdict
+    if (verdict !== 'pass') return verdict
+    // Either can have begun while the observers were asked.
+    const lateReason = this.unwatchedReasonOf(fromMs, toMs)
+    return lateReason ? this.withhold(kind, toMs, lateReason) : verdict
   }
 
-  /** Tells whether an image may show an error page: while one is open every image that asks, since the host hears of the answer later than the page; afterwards those from its time. */
-  private mayShowErrorPage(fromMs: number, toMs: number): boolean {
-    return (
-      this.errorPageSinceMs !== undefined ||
-      this.errorPageIntervals.some(
-        ([start, end]) => fromMs <= end && toMs >= start,
-      )
-    )
+  /** Tells why an image is withheld without a question to the page, or nothing for one that the observers judge. Called by {@link admitImage}. */
+  private unwatchedReasonOf(
+    fromMs: number,
+    toMs: number,
+  ): SecretFrameWithholdReason | undefined {
+    if (this.otherSite.covers(fromMs, toMs)) return 'another-site'
+    return this.errorPage.covers(fromMs, toMs) ? 'error-page' : undefined
   }
 
   /** Decides over an image by what the armed observers and the replaced documents say. Called by {@link admitImage}. */
@@ -1116,6 +1175,9 @@ export class SecretFrameGate {
       this.withheldTotals.crossOriginFrame += 1
     } else if (reason === 'error-page')
       this.withheldTotals.errorPage = (this.withheldTotals.errorPage ?? 0) + 1
+    else if (reason === 'another-site')
+      this.withheldTotals.anotherSite =
+        (this.withheldTotals.anotherSite ?? 0) + 1
     else this.withheldTotals.secretNotVerified += 1
     // Counted last: counting may hand the interval's summary over, and every count of this drop belongs to that summary.
     this.count('drops')
@@ -1241,10 +1303,29 @@ export class SecretFrameGate {
    * @throws When the page gives no answer; {@link failUnanswered} judges why.
    */
   private async ask(expression: string): Promise<unknown> {
+    this.assertAskable()
+    return this.options.evaluate(expression, SECRET_FRAME_OBSERVER_TIMEOUT_MS)
+  }
+
+  /** Throws while no question may go to the page. Called right before each one. */
+  private assertAskable(): void {
     // Chrome would hold the question for the whole wait.
     if (this.isDocumentAwaited)
       throw new Error('The page waits for its next document')
-    return this.options.evaluate(expression, SECRET_FRAME_OBSERVER_TIMEOUT_MS)
+    if (this.otherSite.isOpen) throw new Error('The page shows another site')
+  }
+
+  /** Installs one observer in the document that stands, which holds what the learner typed: another site never gets it. Called by {@link arm} and {@link watchInNewDocument}. */
+  private install({
+    selector,
+    global,
+    secretValue,
+  }: (typeof this.observers)[number]): Promise<unknown> {
+    const { evaluate, evaluateInOwnDocument = evaluate } = this.options
+    return evaluateInOwnDocument(
+      observerInstallExpression(selector, global, secretValue),
+      SECRET_FRAME_OBSERVER_TIMEOUT_MS,
+    )
   }
 
   /**
@@ -1252,7 +1333,11 @@ export class SecretFrameGate {
    * @param askedAtMs - When the question was sent (host clock).
    */
   private failUnanswered(askedAtMs: number): void {
-    if (this.isDocumentAwaited || this.documentWaitEndedMs >= askedAtMs) return
+    const hasMovedOn =
+      this.isDocumentAwaited ||
+      this.otherSite.isOpen ||
+      this.documentWaitEndedMs >= askedAtMs
+    if (hasMovedOn) return
     this.fail('observer-unanswered', -Infinity)
   }
 
@@ -1380,10 +1465,13 @@ export class SecretFrameGate {
       this.observers.push(entry)
       const askedAtMs = Date.now()
       try {
-        const result = (await this.ask(
-          observerInstallExpression(null, entry.global, secretValue),
-        )) as { ok?: boolean; origin?: number } | null
-        if (result?.ok !== true) this.fail('observer-unanswered', -Infinity)
+        this.assertAskable()
+        const result = (await this.install(entry)) as
+          { ok?: boolean; origin?: number } | null | undefined
+        // Another site stands there: the value is watched again in the next document.
+        if (result === undefined) isEachValueWatched = false
+        else if (result?.ok !== true)
+          this.fail('observer-unanswered', -Infinity)
         else this.documentOrigin = result.origin
       } catch {
         isEachValueWatched = false

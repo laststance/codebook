@@ -131,6 +131,7 @@ export class PageRequestLog {
   private readonly isApplicationOrigin: (origin: string) => boolean
   private readonly maskers: readonly TextMasker[]
   private readonly learnerSecrets: () => Iterable<string>
+  private readonly sentBack: () => readonly string[]
   /** The wall time, in epoch milliseconds, at which Codebook sent each operation's input, by operation order (index 0 is operation 1). */
   private readonly dispatchedAtMs: number[] = []
   /** The wall time at which Codebook requested the entry navigation: where window 0 starts. */
@@ -151,15 +152,18 @@ export class PageRequestLog {
    * @param options.isApplicationOrigin - Says whether an origin (`http://app.test:3000`) is the run's application origin: the run's own origin test, which {@link RouteHandlerRequests} takes too, and for a run with an `apiServer` the API server's origin as well. A request to any other origin is not kept.
    * @param options.maskers - The run's masks, credential shapes included, each a text in and a text out: each is shown a request's original text on its own, so a path is not kept when any of them changes anything after the origin ({@link keptRequestPathOf}), and the refusal of `Network.enable` is masked by all of them in turn.
    * @param options.learnerSecrets - Reads the secrets the learner typed so far in any run of the service, each time a request starts (the learner can type one during the run): a path that holds one is not kept ({@link maskPathFromLearnerSecret}).
+   * @param options.sentBack - Reads what another site sent the page back with, which hides no path by standing in the query; none for a run that follows no such way.
    */
   constructor(options: {
     isApplicationOrigin: (origin: string) => boolean
     maskers: readonly TextMasker[]
     learnerSecrets: () => Iterable<string>
+    sentBack?: () => readonly string[]
   }) {
     this.isApplicationOrigin = options.isApplicationOrigin
     this.maskers = options.maskers
     this.learnerSecrets = options.learnerSecrets
+    this.sentBack = options.sentBack ?? (() => [])
   }
 
   /**
@@ -245,6 +249,7 @@ export class PageRequestLog {
     const path = keptRequestPathOf(url, {
       maskers: this.maskers,
       learnerSecrets: this.learnerSecrets(),
+      sentBack: this.sentBack(),
     })
     // A request of an earlier load (the saved-session warm-up) whose event came late is counted and journaled, never kept, listed or counted as omitted.
     if (!isEarlierLoad)
