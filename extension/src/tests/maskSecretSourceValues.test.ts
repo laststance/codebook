@@ -369,6 +369,9 @@ test('a password that a function returns is hidden, whether the function has its
   assert.deepEqual(shown, [])
 })
 
+/** How much processor time the masking of one line of a megabyte may take, in milliseconds. */
+const SLOWEST_LINE_MS = 10_000
+
 // Bug: a file built to be slow (one long line of names, quotes or blanks) stopped the editor's extension host.
 for (const path of ['src/a.ts', 'run.sh', 'a.json', 'a.md', 'a.ini'])
   test(`a megabyte in one line of ${path} is masked at once, whatever it repeats`, () => {
@@ -412,16 +415,23 @@ for (const path of ['src/a.ts', 'run.sh', 'a.json', 'a.md', 'a.ini'])
       `${name}: "${'{a'.repeat(400_000)}"`,
     ]
 
-    // Act: the time of this process alone, so a busy machine changes little.
-    const before = process.cpuUsage()
-    const counts = lines.map(
-      (line) => maskSecretSourceValues([line], path).length,
-    )
-    const { user, system } = process.cpuUsage(before)
+    // Act: the time of this process alone, so a busy machine changes little; each line by itself, because one slow line is the bug.
+    const masked = lines.map((line) => {
+      const before = process.cpuUsage()
+      const count = maskSecretSourceValues([line], path).length
+      const { user, system } = process.cpuUsage(before)
+      return {
+        count,
+        start: line.slice(0, 40),
+        usedMs: (user + system) / 1_000,
+      }
+    })
 
     // Assert
-    assert.deepEqual(new Set(counts), new Set([1]))
-    const usedMs = Math.round((user + system) / 1_000)
-    // gstack-timing-ok: the bound is the contract; time that grows with the square of the line takes minutes here, and this takes a few seconds for all of them
-    assert.ok(usedMs < 40_000, `masking took ${usedMs} ms`)
+    assert.deepEqual(new Set(masked.map(({ count }) => count)), new Set([1]))
+    // gstack-timing-ok: the bound is the contract; a pattern whose time grows with the square of the line takes minutes for one line (/\s+$/ 5 seconds for a tenth of it), and the slowest line here takes under 1 second. All lines together had a bound of 40 seconds before: with coverage they take 21 to 31 on GitHub's runners and took 42 on a slow one, no line being slow
+    assert.deepEqual(
+      masked.filter(({ usedMs }) => usedMs > SLOWEST_LINE_MS),
+      [],
+    )
   })
