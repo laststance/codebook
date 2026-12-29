@@ -8,7 +8,7 @@ export default {
   stops: [
     {
       path: 'content.js',
-      at: 'line.onDisconnect.addListener(connect)',
+      at: 'const line = chrome.runtime.connect(',
       context: 'content-script',
     },
     {
