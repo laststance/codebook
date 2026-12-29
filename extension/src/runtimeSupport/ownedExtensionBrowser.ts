@@ -1343,20 +1343,26 @@ async function holdOtherPages(
         (own) => own === targetId || own === url,
       ),
   )
-  const held = await Promise.all(
-    pages.map(({ targetId }) => holdPage(cdp, targetId).catch(() => undefined)),
+  const attempts = await Promise.allSettled(
+    pages.map(({ targetId }) => holdPage(cdp, targetId)),
+  )
+  const held = attempts.flatMap((attempt) =>
+    attempt.status === 'fulfilled' ? [attempt.value] : [],
   )
   return async (): Promise<void> => {
-    // The end of the last session that debugs a page lets it run on.
-    await Promise.all(
-      held.map(async (sessionId) => {
-        if (sessionId === undefined) return
-        await cdp
-          .request('Target.detachFromTarget', { sessionId })
-          .catch(() => undefined)
-      }),
-    )
+    await Promise.all(held.map((sessionId) => releasePage(cdp, sessionId)))
   }
+}
+
+/** Lets a held page run on. A debugger that attached meanwhile hears of it as well; a page that never came to a statement is not paused, and the end of the session takes the hold away. */
+async function releasePage(
+  cdp: FlatCdpConnection,
+  sessionId: CdpSessionId,
+): Promise<void> {
+  await cdp.request('Debugger.resume', {}, sessionId).catch(() => undefined)
+  await cdp
+    .request('Target.detachFromTarget', { sessionId })
+    .catch(() => undefined)
 }
 
 /** Has a page stop before its next statement. @returns The session that holds it. */
@@ -1373,10 +1379,8 @@ async function holdPage(
     await cdp.request('Debugger.pause', {}, sessionId)
     return sessionId
   } catch (error) {
-    // Chrome may have taken the command all the same: only the end of the session lets the page run on.
-    await cdp
-      .request('Target.detachFromTarget', { sessionId })
-      .catch(() => undefined)
+    // Chrome may have taken the command all the same.
+    await releasePage(cdp, sessionId)
     throw error
   }
 }

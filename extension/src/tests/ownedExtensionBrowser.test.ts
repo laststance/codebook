@@ -706,11 +706,11 @@ test('a page whose hold fails is let go at once', async (context) => {
   const pausedAt = chrome.commands.findIndex(
     ({ method }) => method === 'Debugger.pause',
   )
-  const { method, params } = chrome.commands[pausedAt + 1]!
-  assert.deepEqual(
-    [method, params.sessionId],
-    ['Target.detachFromTarget', chrome.commands[pausedAt]!.sessionId],
-  )
+  const { sessionId } = chrome.commands[pausedAt]!
+  assert.deepEqual(chrome.commands.slice(pausedAt + 1, pausedAt + 3), [
+    { method: 'Debugger.resume', params: {}, sessionId },
+    { method: 'Target.detachFromTarget', params: { sessionId } },
+  ])
   await browser.close()
 })
 
