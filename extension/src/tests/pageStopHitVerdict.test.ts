@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import { nextLayerOf } from '../utils/nextLayerOf'
 import {
+  dataFunctionHitVerdictOf,
   pageHitVerdictOf,
   renderHitVerdictOf,
   type PageMoment,
@@ -168,6 +169,20 @@ for (const { says, hit, verdict } of [
       address: '/orders/17',
     },
     verdict: { action: 'pause', address: '/orders/17', basis: 'address' },
+  },
+  {
+    says: 'in a server action of another page is let go on, although the declared page was asked for too',
+    hit: {
+      ...ORDER,
+      renderedRoute: '/orders/[id]',
+      isAction: true,
+      requests: [
+        { kind: 'flight', address: '/orders/17' },
+        { kind: 'action', address: '/orders/18' },
+      ],
+      address: '/orders/18',
+    },
+    verdict: { action: 'resume', reason: 'other-page' },
   },
   {
     says: 'in a server action of another page is let go on',
@@ -398,3 +413,42 @@ test('a render of a page that was asked for twice names that page', () => {
     basis: 'route',
   })
 })
+
+for (const { says, addresses, verdict } of [
+  {
+    says: 'is the page that was asked for',
+    addresses: ['/orders/18'],
+    verdict: { action: 'pause', address: '/orders/18', basis: 'route' },
+  },
+  {
+    says: 'is unconfirmed when two records of the route were asked for',
+    addresses: ['/orders/18', '/orders/19'],
+    verdict: { action: 'pause', address: '/orders', basis: 'unconfirmed' },
+  },
+  {
+    says: 'is let go on when another page alone was asked for',
+    addresses: ['/help'],
+    verdict: { action: 'resume', reason: 'other-page' },
+  },
+  {
+    says: 'is unconfirmed when nothing was asked for',
+    addresses: [],
+    verdict: { action: 'pause', address: '/orders', basis: 'unconfirmed' },
+  },
+] satisfies {
+  says: string
+  addresses: string[]
+  verdict: PageStopHitVerdict
+}[])
+  // Value: protects=the data of one record is never told as the data of another; fails_when=the first of two asked records is named, or the page's requests are ignored
+  test(`a pause in the data function of a pattern ${says}`, () => {
+    // Act
+    const answer = dataFunctionHitVerdictOf(
+      addresses.map((address) => ({ kind: 'data' as const, address })),
+      (address) => address.startsWith('/orders/'),
+      '/orders',
+    )
+
+    // Assert
+    assert.deepEqual(answer, verdict)
+  })

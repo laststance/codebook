@@ -2,9 +2,12 @@ import type * as vscode from 'vscode'
 import { z } from 'zod'
 
 import {
+  BREAKPOINT_OWNER_CHECK_INTERVAL_MS,
+  BREAKPOINT_OWNER_CHECK_LIMIT,
   OWNED_BREAKPOINTS_STATE_KEY,
   REMEMBERED_BREAKPOINTS_LIMIT,
 } from './constants'
+import { isProcessGone } from './utils/isProcessGone'
 
 /** The part of the editor's debug API that finds and removes a breakpoint. */
 type BreakpointList = Pick<
@@ -21,10 +24,13 @@ const isLearnerEdited = ({
   // The editor keeps an emptied field as an empty text beside the filled one.
   [condition, hitCondition, logMessage].some(Boolean)
 
+/** What the workspace's storage holds: the ids each window noted, by the number of its extension process. */
+const savedIdsSchema = z.record(z.string(), z.array(z.string()))
+
 /**
  * Remembers which breakpoints of the editor are Codebook's, over a restart of the window.
  *
- * Why it exists: the editor saves every breakpoint with the workspace. A window that is reloaded or ends while a run holds a stop comes back with that breakpoint, although its run is gone: the learner's own debugging pauses there, and the next run cannot place a stop at the same position. The editor restores a breakpoint under its former id, so the id proves whose it is.
+ * Why it exists: the editor saves every breakpoint with the workspace. A window that is reloaded or ends while a run holds a stop comes back with that breakpoint, although its run is gone: the learner's own debugging pauses there, and the next run cannot place a stop at the same position. The editor restores a breakpoint under its former id, so the id proves whose it is; the breakpoints of a window that still runs are left alone.
  * Filled by {@link OwnedRepositoryBreakpoint} and {@link VscodeRustLldbDebugger}, the two that add breakpoints; opened once when the extension starts.
  * @example
  * ownedBreakpointLedger.open(context.workspaceState, vscode.debug) // removes what an ended window left
@@ -34,9 +40,20 @@ const isLearnerEdited = ({
 export class OwnedBreakpointLedger {
   private store?: Pick<vscode.Memento, 'get' | 'update'>
   private readonly ids = new Set<string>()
+  /** The ids that other windows noted and nobody took back, by the number of their extension process. */
+  private readonly left = new Map<string, Set<string>>()
 
   /**
-   * Reads the ids of the window before and removes those breakpoints as soon as the editor lists them.
+   * @param owner - The number of this window's extension process.
+   * @param isGone - Tells whether no process has a number any more.
+   */
+  constructor(
+    private readonly owner = process.pid,
+    private readonly isGone: (pid: number) => boolean = isProcessGone,
+  ) {}
+
+  /**
+   * Reads the ids that windows before noted, and removes those breakpoints once their window has ended and the editor lists them.
    * Called once by the extension's activation; without it the ledger keeps nothing.
    * @param store - The workspace's storage.
    * @param debug - The editor's debug API.
@@ -48,27 +65,30 @@ export class OwnedBreakpointLedger {
     debug: BreakpointList,
   ): vscode.Disposable {
     this.store = store
-    const saved = z
-      .array(z.string())
-      .safeParse(store.get(OWNED_BREAKPOINTS_STATE_KEY))
-    const left = new Set(saved.data)
+    const saved = savedIdsSchema.safeParse(
+      store.get(OWNED_BREAKPOINTS_STATE_KEY),
+    )
+    for (const [owner, ids] of Object.entries(saved.data ?? {}))
+      if (ids.length > 0) this.left.set(owner, new Set(ids))
     // Nearly every window: the runs before it removed what they added.
-    if (left.size === 0) return { dispose: () => undefined }
-    for (const id of left) this.ids.add(id)
-    const takeBack = (): void => {
-      const restored = debug.breakpoints.filter(({ id }) => left.has(id))
-      if (restored.length === 0) return
-      // Removing them reports a change of its own, which must find nothing left.
-      for (const { id } of restored) left.delete(id)
-      debug.removeBreakpoints(
-        restored.filter((breakpoint) => !isLearnerEdited(breakpoint)),
-      )
-      this.forget(restored)
-    }
+    if (this.left.size === 0) return { dispose: () => undefined }
     // The editor tells an extension of the saved breakpoints some time after it starts.
-    const watch = debug.onDidChangeBreakpoints(takeBack)
-    takeBack()
-    return watch
+    const watch = debug.onDidChangeBreakpoints(() => this.takeBack(debug))
+    let checks = 0
+    const timer = setInterval(() => {
+      checks += 1
+      this.takeBack(debug)
+      if (this.left.size === 0 || checks >= BREAKPOINT_OWNER_CHECK_LIMIT)
+        clearInterval(timer)
+    }, BREAKPOINT_OWNER_CHECK_INTERVAL_MS)
+    timer.unref()
+    this.takeBack(debug)
+    return {
+      dispose: (): void => {
+        clearInterval(timer)
+        watch.dispose()
+      },
+    }
   }
 
   /**
@@ -95,22 +115,44 @@ export class OwnedBreakpointLedger {
   }
 
   /**
-   * Tells whether a breakpoint is Codebook's.
+   * Tells whether a breakpoint is Codebook's, whichever window noted it.
    * @param breakpoint - A breakpoint of the editor.
    * @returns `true` for one that was noted and not dropped.
    * @example vscode.debug.breakpoints.filter((breakpoint) => !ownedBreakpointLedger.holds(breakpoint)) // the learner's
    */
   holds({ id }: { id: string }): boolean {
-    return this.ids.has(id)
+    return (
+      this.ids.has(id) || [...this.left.values()].some((ids) => ids.has(id))
+    )
+  }
+
+  /** Removes the breakpoints of windows that ended, as far as the editor lists them. Called by {@link open} at every change of the list and once a second for a minute. */
+  private takeBack(debug: BreakpointList): void {
+    for (const [owner, ids] of this.left) {
+      // The breakpoints of a window that still runs are its own.
+      if (owner !== String(this.owner) && !this.isGone(Number(owner))) continue
+      const restored = debug.breakpoints.filter(({ id }) => ids.has(id))
+      if (restored.length === 0) continue
+      // Removing them reports a change of its own, which must find nothing left.
+      for (const { id } of restored) ids.delete(id)
+      if (ids.size === 0) this.left.delete(owner)
+      debug.removeBreakpoints(
+        restored.filter((breakpoint) => !isLearnerEdited(breakpoint)),
+      )
+      this.save()
+    }
   }
 
   /** Writes the newest ids; a workspace storage that refuses costs the clean-up after a restart, never the run. */
   private save(): void {
+    const newest = (ids: ReadonlySet<string>): string[] =>
+      [...ids].slice(-REMEMBERED_BREAKPOINTS_LIMIT)
+    const noted = Object.fromEntries(
+      [...this.left].map(([owner, ids]) => [owner, newest(ids)]),
+    )
+    if (this.ids.size > 0) noted[String(this.owner)] = newest(this.ids)
     void Promise.resolve(
-      this.store?.update(
-        OWNED_BREAKPOINTS_STATE_KEY,
-        [...this.ids].slice(-REMEMBERED_BREAKPOINTS_LIMIT),
-      ),
+      this.store?.update(OWNED_BREAKPOINTS_STATE_KEY, noted),
     ).catch(() => undefined)
   }
 }

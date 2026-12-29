@@ -58,6 +58,24 @@ const pageOf = ({
 }: Navigation): string | undefined =>
   destination ?? (kind === 'action' ? undefined : address)
 
+/**
+ * Whether an address shows the page a request asks for.
+ * Where the page stays on its path and only its query changes, the query has to be the one that was asked for: a jump to an anchor of the page before is no arrival. The Pages Router asks for a page's data with a query of its own, which says nothing.
+ * @example isArrival(tabRequest, 'http://localhost:3000/orders', 'http://localhost:3000/orders#top') // => false while /orders?tab=new is asked for
+ */
+function isArrival(
+  navigation: Navigation,
+  before: string | undefined,
+  address: string,
+): boolean {
+  const target = pageOf(navigation)
+  if (target === undefined || !isSamePage(target, address)) return false
+  const isSamePath = before !== undefined && isSamePage(before, address)
+  return (
+    !isSamePath || navigation.kind === 'data' || isSameAddress(target, address)
+  )
+}
+
 /** Reads a header whatever its letter case, since Next writes it in lower case and Chrome gives an answer's as it was sent. @example headerOf({ RSC: '1' }, 'rsc') // => '1' */
 function headerOf(
   headers: Protocol.Network.Headers,
@@ -176,15 +194,13 @@ export class PageWay {
     const address = this.options.address()
     if (address === undefined) return isNewDocument
     this.addressWindow = this.options.operationsSent()
+    const before = this.standing
     const isOtherPage =
-      isNewDocument ||
-      this.standing === undefined ||
-      !isSamePage(this.standing, address)
+      isNewDocument || before === undefined || !isSamePage(before, address)
     this.standing = address
     let hasArrived = false
     for (const navigation of this.navigations) {
-      const target = pageOf(navigation)
-      const isShown = target !== undefined && isSamePage(target, address)
+      const isShown = isArrival(navigation, before, address)
       // Of what the page before asked for, only the new document itself can still be on its way: it is streamed.
       if (isNewDocument && !(navigation.kind === 'document' && isShown)) {
         navigation.state = 'over'
@@ -307,6 +323,8 @@ export class PageWay {
     )
     if (known && event.redirectResponse) {
       known.address = this.pageAddressOf(url, known.kind)
+      // A page that asks for itself can be sent on to another one.
+      known.isRefresh = this.isRefresh(known.kind, known.address)
       return
     }
     const kind = this.kindOf(event)

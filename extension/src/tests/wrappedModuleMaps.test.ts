@@ -44,7 +44,7 @@ function wrappedModule(lastComment: string): string {
 }
 
 /** Seals the module as a run does before it trusts a pause in it. @example sealed(wrappedModule(comment)).originalLine({ lineNumber: 1 }) */
-function sealed(javascript: string) {
+function sealed(javascript: string, scriptUrl = PAGE_URL) {
   const bundle = bundleOfEvaluatedModule(
     javascript,
     {
@@ -53,7 +53,7 @@ function sealed(javascript: string) {
       chunkPath: '/shop/.next/server/app/basket/page.js',
       chunkHash: 'a'.repeat(64),
     },
-    PAGE_URL,
+    scriptUrl,
   )
   assert.ok(bundle)
   return createBundleVerifier(bundle)
@@ -102,6 +102,23 @@ for (const { says, comment } of [
       message: 'Module has a missing or malformed last inline map',
     })
   })
+
+// Value: protects=a page whose folder is called like the comment is read like every other one; fails_when=any text with that name counts as a map that cannot be read
+test('a page whose own address holds the name of the map comment is read', () => {
+  // Arrange
+  const scriptUrl =
+    'webpack-internal:///(rsc)/./app/sourceMappingURL=basket/page.tsx'
+  const javascript = wrappedModule(mapComment(EVALUATED_MAPPINGS)).replace(
+    PAGE_URL,
+    scriptUrl,
+  )
+
+  // Act
+  const verifier = sealed(javascript, scriptUrl)
+
+  // Assert
+  assert.equal(verifier.originalLine({ lineNumber: 1, columnNumber: 2 }), 3)
+})
 
 // Value: protects=a replay never shows the present file beside values of an earlier build of it; fails_when=the text that the last map keeps of the file is not compared, or the present text in the map before it is taken for proof
 test('a wrapped page whose last map keeps an earlier text of the file is refused as a changed source', () => {

@@ -13,6 +13,12 @@ type ListedBreakpoint = {
   hitCondition?: string
 }
 
+/** The extension processes of a window that ended and of the one that opened after it. */
+const ENDED_WINDOW = 4001
+const NEXT_WINDOW = 4002
+/** Every process but the next window's has ended. */
+const isGone = (pid: number): boolean => pid !== NEXT_WINDOW
+
 /** The workspace's storage, which outlives the window. */
 function workspaceStorage(): Pick<vscode.Memento, 'get' | 'update'> {
   const values = new Map<string, unknown>()
@@ -63,13 +69,13 @@ function editorWindow(): {
 test('after a window ended in the middle of a run, its breakpoint is gone and the learner’s stay', async () => {
   // Arrange
   const storage = workspaceStorage()
-  const endedWindow = new OwnedBreakpointLedger()
+  const endedWindow = new OwnedBreakpointLedger(ENDED_WINDOW, isGone)
   endedWindow.open(storage, editorWindow().debug)
   endedWindow.remember([{ id: 'stop' }])
   const nextWindow = editorWindow()
 
   // Act
-  new OwnedBreakpointLedger().open(storage, nextWindow.debug)
+  new OwnedBreakpointLedger(NEXT_WINDOW, isGone).open(storage, nextWindow.debug)
   nextWindow.restore([
     { id: 'learner', enabled: true },
     { id: 'stop', enabled: true },
@@ -83,13 +89,13 @@ test('after a window ended in the middle of a run, its breakpoint is gone and th
 test('a breakpoint of an ended run that the learner gave a hit count stays', async () => {
   // Arrange
   const storage = workspaceStorage()
-  const endedWindow = new OwnedBreakpointLedger()
+  const endedWindow = new OwnedBreakpointLedger(ENDED_WINDOW, isGone)
   endedWindow.open(storage, editorWindow().debug)
   endedWindow.remember([{ id: 'stop' }])
   const nextWindow = editorWindow()
 
   // Act
-  new OwnedBreakpointLedger().open(storage, nextWindow.debug)
+  new OwnedBreakpointLedger(NEXT_WINDOW, isGone).open(storage, nextWindow.debug)
   nextWindow.restore([
     // The editor keeps the emptied field of a breakpoint that was given a hit count.
     { id: 'stop', enabled: true, condition: '', hitCondition: '5' },
@@ -115,5 +121,33 @@ test('a run that ended well leaves nothing to remove in the next window', async 
 
   // Assert
   assert.equal(window.holds({ id: 'first' }), false)
-  assert.deepEqual(storage.get('codebook.ownedBreakpoints'), [])
+  assert.deepEqual(storage.get('codebook.ownedBreakpoints'), {})
+})
+
+// Value: protects=a run in one window keeps its stop while the learner opens the workspace in another one; fails_when=the noted breakpoint goes although its window still runs, or stays for good once that window ended
+test('the breakpoint of a window that still runs stays until that window has ended', async (context) => {
+  // Arrange
+  context.mock.timers.enable({ apis: ['setInterval'] })
+  const storage = workspaceStorage()
+  const runningWindow = new OwnedBreakpointLedger(ENDED_WINDOW, () => false)
+  runningWindow.open(storage, editorWindow().debug)
+  runningWindow.remember([{ id: 'stop' }])
+  const nextWindow = editorWindow()
+  let hasEnded = false
+
+  // Act
+  const watch = new OwnedBreakpointLedger(NEXT_WINDOW, () => hasEnded).open(
+    storage,
+    nextWindow.debug,
+  )
+  nextWindow.restore([{ id: 'stop', enabled: true }])
+  context.mock.timers.tick(5_000)
+  const listedWhileRunning = [...nextWindow.listed]
+  hasEnded = true
+  context.mock.timers.tick(1_000)
+  watch.dispose()
+
+  // Assert
+  assert.deepEqual(listedWhileRunning, [{ id: 'stop', enabled: true }])
+  assert.deepEqual(nextWindow.listed, [])
 })

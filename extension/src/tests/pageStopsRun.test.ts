@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
+import type { ConfiguredRuntimeHarness } from './utils/configuredRuntimeHarness'
 import {
   FORM_FILE,
   LIST_FILE,
@@ -413,6 +414,9 @@ for (const { says, page, file, code, message } of [
 ])
   // Value: protects=a chat learns before anything starts which page it can name; fails_when=the server starts first, or the refusal names no page
   test(`a run refuses ${says} before anything starts`, async (context) => {
+    // Arrange
+    let harness: ConfiguredRuntimeHarness | undefined
+
     // Act
     const refused = pageStopsRun(
       context,
@@ -423,6 +427,11 @@ for (const { says, page, file, code, message } of [
         stopPages: [page],
       },
       { sourcePath: file },
+      [],
+      [],
+      (created) => {
+        harness = created
+      },
     )
 
     // Assert
@@ -431,6 +440,7 @@ for (const { says, page, file, code, message } of [
       assert.equal(error.message, message)
       return true
     })
+    assert.equal(harness?.developmentServerLaunches(), 0)
   })
 
 // Value: protects=an address can hold a secret of the learner, and a page without a known route is saved by its masked path alone; fails_when=the declared path is saved as the route, where no mask looks

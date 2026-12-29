@@ -60,6 +60,51 @@ test('the selected moment names its page beside its file, and its line says how 
   )
 })
 
+for (const { says, resultPage, shown } of [
+  {
+    says: 'names the page of the result, not that of the last stop',
+    resultPage: '/reception/bookings/sent',
+    shown: 'on /reception/bookings/sent',
+  },
+  {
+    says: 'names no page when nobody could tell which one the result shows',
+    resultPage: undefined,
+    shown: '',
+  },
+])
+  // Value: protects=a learner who reads the last step sees where the path ended; fails_when=the page of the stop before it, which the replay still holds, is shown in its place
+  test(`the step of the result ${says}`, async (context) => {
+    // Arrange: the replay holds the last stop, on /reception/bookings.
+    const { recording, ...message } = await shownPagesReplay(
+      severalPagesStudy(),
+      2,
+    )
+    const page = await openHelpPage(context, studyHtml('context'))
+    if (!page) return
+
+    // Act
+    await page.receive({
+      ...message,
+      recording: {
+        ...recording!,
+        learningSummary: {
+          ...recording!.learningSummary!,
+          resultSteps: [
+            { stepId: 'show', ...(resultPage && { page: resultPage }) },
+          ],
+        },
+      },
+    })
+
+    // Assert
+    assert.equal(
+      await page.read(
+        `document.querySelector('#learning-step-page').innerText`,
+      ),
+      shown,
+    )
+  })
+
 // Value: protects=the learner sees in the sequence, in the list of its steps, in the Trace Table and in the list of moments where the path comes to another page, and a screen reader says the same words; fails_when=a list leaves the page out, repeats it at each stop, or hides it from the accessible name
 test('the sequence, its steps, the Trace Table and the observed moments name a page where the path comes to it', async (context) => {
   // Arrange

@@ -186,6 +186,19 @@ test('a page known by its route alone is the page of its path beside it, and ano
   ])
 })
 
+// Value: protects=the learner reads that the path went on to another record; fails_when=a stop between two records that knows its route alone makes the one before it forgotten
+test('another record is named although a stop between the two knows its route alone', () => {
+  // Act
+  const words = pagesWhereChanged([
+    { path: '/orders/17', route: '/orders/[id]', basis: 'address' },
+    { route: '/orders/[id]', basis: 'route' },
+    { path: '/orders/18', route: '/orders/[id]', basis: 'address' },
+  ])
+
+  // Assert
+  assert.deepEqual(words, ['on /orders/17', undefined, 'on /orders/18'])
+})
+
 // Value: protects=the chat can say on which page a stop lies, and the learner finds it in the saved study; fails_when=the run resource, the inspection or the saved study leaves out the page of the pause or of the press
 test('the page of a pause and of a press is in the run resource, in the inspection and in the study that is opened again', async (context) => {
   // Arrange
@@ -461,6 +474,10 @@ test('the step that explains the result names the page the result was seen on', 
   assert.deepEqual(summary?.pages, [
     { stepId: 'send', words: 'on /reception/bookings/create' },
     { stepId: 'result', words: 'on /reception/bookings' },
+  ])
+  // The last pause, which the replay holds while it shows the result, stands on the form's page.
+  assert.deepEqual(summary?.resultSteps, [
+    { stepId: 'result', page: '/reception/bookings' },
   ])
 })
 

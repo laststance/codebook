@@ -23,7 +23,7 @@ async function folderWith(
   return folder
 }
 
-// Value: protects=a chat can name any page the application's files answer before Next built it, in both routers; fails_when=groups or slots stay in the address, or API routes, wrappers and private folders count as pages
+// Value: protects=a chat can name any page the application's files answer before Next built it, in both routers; fails_when=groups or slots stay in the address, a public folder keeps the escape of its underscore, or API routes, wrappers and private folders count as pages
 test('the pages of an application are read from its files, with the address each one answers', async (context) => {
   // Arrange
   const folder = await folderWith(context, [
@@ -35,6 +35,7 @@ test('the pages of an application are read from its files, with the address each
     'app/board/@team/settings/page.tsx',
     'app/feed/(..)photo/[id]/page.tsx',
     'app/_parts/page.tsx',
+    'app/%5Ftools/page.tsx',
     'app/api/items/route.ts',
     'app/orders/page.md',
     'pages/_app.tsx',
@@ -50,6 +51,7 @@ test('the pages of an application are read from its files, with the address each
   // Assert
   assert.deepEqual(pages, [
     { route: '/', router: 'app' },
+    { route: '/_tools', router: 'app' },
     { route: '/about', router: 'pages' },
     { route: '/board/settings', router: 'app' },
     { route: '/legacy', router: 'pages' },
@@ -59,21 +61,22 @@ test('the pages of an application are read from its files, with the address each
   ])
 })
 
-// Value: protects=an application under src/ with page extensions of its own is read the way its Next reads it; fails_when=the folder or the default extensions are assumed
+// Value: protects=an application under src/ with page extensions of its own is read the way its Next reads it; fails_when=the folder or the default extensions are assumed, or a short extension leaves a part of the long one in the address
 test('pages below src with extensions of the project are found', async (context) => {
   // Arrange
   const folder = await folderWith(context, [
     'src/pages/index.page.tsx',
     'src/pages/cart.page.tsx',
-    'src/pages/cart.test.tsx',
+    'src/pages/about.tsx',
   ])
 
   // Act
-  const pages = await nextPagesOf(folder, ['page.tsx'])
+  const pages = await nextPagesOf(folder, ['tsx', 'page.tsx'])
 
   // Assert
   assert.deepEqual(pages, [
     { route: '/', router: 'pages' },
+    { route: '/about', router: 'pages' },
     { route: '/cart', router: 'pages' },
   ])
 })
@@ -109,6 +112,12 @@ for (const { says, declared, address, expected } of [
     says: 'an escaped address is compared as Next reads it',
     declared: '/tags/café',
     address: '/tags/caf%C3%A9',
+    expected: true,
+  },
+  {
+    says: 'a pattern written with an escape is compared the same way',
+    declared: '/tags/caf%C3%A9/[id]',
+    address: '/tags/caf%C3%A9/17',
     expected: true,
   },
   {

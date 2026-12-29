@@ -5766,11 +5766,15 @@ function studyClient(
     learning: ReplayLearningSummary | undefined,
     message: StudyViewMessage,
   ): void => {
-    const moment = step && selectedMoment(message),
-      page = moment?.page
+    const moment = step && selectedMoment(message)
     linkToSource('learning-step-link', moment?.sourcePath)
-    element('learning-step-page').hidden = !page
-    text('learning-step-page', page ? `on ${page.name}` : '')
+    // The result has a page of its own, which can be another one than that of the last pause.
+    const result = learning?.resultSteps?.find(
+      ({ stepId }) => stepId === step?.id,
+    )
+    const page = result ? result.page : moment?.page?.name
+    element('learning-step-page').hidden = page === undefined
+    text('learning-step-page', page === undefined ? '' : `on ${page}`)
     const operationLink = element('learning-step-operation')
     const operation =
       step && learning && operationOfStep(step.id, learning, message.recording)

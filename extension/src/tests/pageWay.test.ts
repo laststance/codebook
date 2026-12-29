@@ -411,6 +411,40 @@ test('a new document ends what the page before still waited for', (context) => {
   assert.equal(page.way.answerRestMs(20_000), 0)
 })
 
+// Value: protects=an input goes into the filtered list and not into the one before it; fails_when=a jump inside the page that stands counts as the arrival of the one that was asked for
+test('a page that differs in its query alone is under way until its own address stands', () => {
+  // Arrange
+  const page = pageAt('/orders')
+  page.show('/orders', 'document')
+  page.operate()
+  page.ask('30', '/orders?tab=new&_rsc=9aB', { headers: FLIGHT })
+
+  // Act
+  page.show('/orders#details', 'within-document')
+  const afterJump = page.way.isUnderWay(500)
+  page.show('/orders?tab=new', 'within-document')
+
+  // Assert
+  assert.equal(afterJump, true)
+  assert.equal(page.way.isUnderWay(500), false)
+})
+
+// Value: protects=a page that asks for itself and is sent on, to a sign-in for example, is waited for; fails_when=the request stays a refresh, which leads nowhere
+test('a refresh that the server redirects to another page leads there', () => {
+  // Arrange
+  const page = pageAt('/orders')
+  page.operate()
+  page.ask('30', '/orders?_rsc=9aB', { headers: FLIGHT })
+  const asRefresh = page.way.isUnderWay(500)
+
+  // Act
+  page.ask('30', '/sign-in?_rsc=9aB', { headers: FLIGHT, redirected: true })
+
+  // Assert
+  assert.equal(asRefresh, false)
+  assert.equal(page.way.isUnderWay(500), true)
+})
+
 // Value: protects=a map or an editor that writes its state into the address leaves the page usable; fails_when=each written address counts as another page, and no input is ever sent
 test('an address that only takes up the state of its page moves nothing', () => {
   // Arrange

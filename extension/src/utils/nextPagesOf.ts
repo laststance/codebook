@@ -35,9 +35,10 @@ function stemOf(
   path: string,
   pageExtensions: readonly string[],
 ): string | undefined {
-  const extension = pageExtensions.find((candidate) =>
-    path.endsWith(`.${candidate}`),
-  )
+  // `page.tsx` beside `tsx`: Next cuts the longest one that fits.
+  const [extension] = pageExtensions
+    .filter((candidate) => path.endsWith(`.${candidate}`))
+    .sort((one, other) => other.length - one.length)
   return extension && path.slice(0, -extension.length - 1)
 }
 
@@ -53,7 +54,11 @@ function isLeftOut(segment: string): boolean {
 function appRouteOf(stem: string): string | undefined {
   const segments = stem.split('/')
   if (segments.pop() !== 'page') return undefined
-  return `/${segments.filter((segment) => !isLeftOut(segment)).join('/')}`
+  return `/${segments
+    .filter((segment) => !isLeftOut(segment))
+    // A folder that is public although its address begins with an underscore is written with the escape.
+    .map((segment) => segment.replace(/^%5F/i, '_'))
+    .join('/')}`
 }
 
 /** The address of a file below `pages/`; nothing for an API route and for the files that wrap every page. @example pagesRouteOf('orders/index') // => '/orders' */

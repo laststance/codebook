@@ -104,17 +104,23 @@ function onlyPageOf(requests: readonly PageRequest[]): string | undefined {
 }
 
 /**
- * Names the page of a server action: the one that sent it, whichever page's server code Next runs it with.
- * Called by {@link renderHitVerdictOf} once a request of the declared page was seen.
- * @example actionHitVerdictOf(undefined, '/orders') // => { action: 'pause', address: '/orders', basis: 'unconfirmed' }, of two pages that sent something
+ * Decides whether a pause in a server action is the stop of the declared page: an action is its sender's alone, whichever page's server code Next runs it with, and whatever else the declared page was asked for.
+ * Called by {@link renderHitVerdictOf} once an action was sent since the operation.
+ * @param asked - The requests for the declared page.
+ * @param address - The page's address.
+ * @example actionHitVerdictOf([{ kind: 'flight', address: '/orders/17' }], '/orders/18') // => { action: 'resume', reason: 'other-page' }, since /orders/17 sent no action
  */
-const actionHitVerdictOf = (
-  askedPage: string | undefined,
+function actionHitVerdictOf(
+  asked: readonly PageRequest[],
   address: string,
-): PageStopHitVerdict =>
-  askedPage === undefined
+): PageStopHitVerdict {
+  const sent = asked.filter(({ kind }) => kind === 'action')
+  if (sent.length === 0) return { action: 'resume', reason: 'other-page' }
+  const sender = onlyPageOf(sent)
+  return sender === undefined
     ? { action: 'pause', address, basis: 'unconfirmed' }
-    : { action: 'pause', address: askedPage, basis: 'address' }
+    : { action: 'pause', address: sender, basis: 'address' }
+}
 
 /**
  * Decides whether a pause of an App Router page's server code (its render, a server action, or what they call) is the stop of the declared page.
@@ -145,8 +151,7 @@ export function renderHitVerdictOf(
   const asked = requests.filter((request) => isPage(request.address))
   const askedPage = onlyPageOf(asked)
   const hasAction = requests.some(({ kind }) => kind === 'action')
-  if (isAction && asked.length > 0)
-    return actionHitVerdictOf(askedPage, address)
+  if (isAction && hasAction) return actionHitVerdictOf(asked, address)
   if (renderedRoute === undefined)
     // Without the route a request for the page, the page itself, or an action that may have led there makes it likely and never certain.
     return asked.length > 0 || isPage(address) || hasAction
@@ -165,11 +170,37 @@ export function renderHitVerdictOf(
   }
   // The route is the declared one and its page was not asked for: another page of the route was, or an action led here.
   const isWholeRoute = isPagePattern(declared) || !isPagePattern(route)
-  if (hasAction && !isAction)
+  if (hasAction)
     return isWholeRoute
       ? { action: 'pause', basis: 'route' }
       : { action: 'pause', address, basis: 'unconfirmed' }
   return requests.length > 0
     ? { action: 'resume', reason: 'other-page' }
     : { action: 'pause', address, basis: 'unconfirmed' }
+}
+
+/**
+ * Decides whether a pause in `getServerSideProps` or `getStaticProps` is the stop of the declared page, once Next's renderer named the declared page's route.
+ *
+ * Why it exists: the renderer names the route alone, and one route holds many pages (`/orders/[id]`). What the page asked for since the operation says which one is meant; of two records that were asked for, nobody can tell whose data the pause belongs to.
+ * Called by {@link PageStops} for a pause of the server in the Pages Router.
+ * @param requests - The requests of the page since the operation.
+ * @param isPage - Whether an address shows the declared page.
+ * @param address - The page's address.
+ * @returns The verdict.
+ * @example dataFunctionHitVerdictOf([{ kind: 'data', address: '/orders/18' }], (address) => address === '/orders/18', '/orders') // => { action: 'pause', address: '/orders/18', basis: 'route' }
+ */
+export function dataFunctionHitVerdictOf(
+  requests: readonly PageRequest[],
+  isPage: (address: string) => boolean,
+  address: string,
+): PageStopHitVerdict {
+  const visits = requests.filter(({ kind }) => kind !== 'action')
+  const asked = visits.filter((request) => isPage(request.address))
+  if (asked.length === 0 && visits.length > 0)
+    return { action: 'resume', reason: 'other-page' }
+  const askedPage = onlyPageOf(asked)
+  return askedPage === undefined
+    ? { action: 'pause', address, basis: 'unconfirmed' }
+    : { action: 'pause', address: askedPage, basis: 'route' }
 }

@@ -21,6 +21,15 @@ export function isPagePattern(declared: string): boolean {
     )
 }
 
+/** Decodes the fixed parts of a route pattern, as an address is decoded before the two are compared; a part that cannot be decoded stays as it is. Called by {@link isPageOf}. @example decodedPattern('/tags/caf%C3%A9/[id]') // => '/tags/café/[id]' */
+function decodedPattern(pattern: string): string {
+  try {
+    return pattern.split('/').map(decodeURIComponent).join('/')
+  } catch {
+    return pattern
+  }
+}
+
 /**
  * Says whether an address shows the page a stop or an operation declares.
  *
@@ -55,7 +64,8 @@ export function isPageOf(
     )
   }
   const pattern = declared.length > 1 ? declared.replace(/\/$/, '') : declared
-  if (nextRoutePrecedenceOf(pattern, requested) === undefined) return false
+  if (nextRoutePrecedenceOf(decodedPattern(pattern), requested) === undefined)
+    return false
   const served = mostSpecificNextRouteOf(
     routes.map((route) => [route, route] as const),
     address,

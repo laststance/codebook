@@ -173,6 +173,7 @@ function holdsPackages(name, revision) {
   } catch {
     return false
   }
+  if (typeof manifest !== 'object' || manifest === null) return false
   return options.package.every((filter) => holdsPackage(manifest, filter))
 }
 
@@ -181,7 +182,8 @@ function holdsPackage(manifest, filter) {
   const [, wanted, major, minor = '0'] = PACKAGE_FILTER.exec(filter)
   const declared =
     manifest.dependencies?.[wanted] ?? manifest.devDependencies?.[wanted]
-  if (typeof declared !== 'string') return false
+  // `<13.5` names no version the project has reached.
+  if (typeof declared !== 'string' || /^\s*</.test(declared)) return false
   const version = /(\d+)(?:\.(\d+))?/.exec(declared)
   if (!version) return true
   const [, ownMajor, ownMinor = '0'] = version

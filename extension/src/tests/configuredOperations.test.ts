@@ -629,6 +629,7 @@ test('a page that answers nothing while its next document is under way is waited
 
   // Act
   await waitForSettledPage(port, 2, 0, expected(1_000))
+  const askedUntilAnswered = questions
   questions = 0
   const unowed = await waitForSettledPage(port, 2, 0, expected(0)).then(
     () => undefined,
@@ -636,6 +637,52 @@ test('a page that answers nothing while its next document is under way is waited
   )
 
   // Assert
+  assert.equal(askedUntilAnswered, 2)
+  assert.ok(unowed instanceof CdpRequestTimeoutError)
+})
+
+// Value: protects=a new document that comes between the page's rest and the look for the control is waited for like every other one; fails_when=the unanswered look ends the run as an unexpected failure
+test('a control that cannot be looked for while the next document is under way is asked for again as long as the server owes it', async () => {
+  // Arrange
+  let looks = 0
+  const port: OperationPort = {
+    ...NEVER_HELD,
+    pageCdp: async () =>
+      ({
+        request: async () => ({
+          result: { type: 'string', value: 'complete' },
+        }),
+      }) as unknown as Cdp,
+    origins: () => [],
+    assertCurrent: () => undefined,
+    millisecondsSinceNavigation: () => 600,
+    isPagePaused: () => false,
+    sleep: async () => undefined,
+    readClickPoint: async () => ({ x: 0, y: 0 }),
+  }
+  const expected = (restMs: number) => ({
+    page: '/orders',
+    isShown: () => true,
+    shownPath: () => '/orders',
+    answerRestMs: () => restMs,
+    isControlThere: async (): Promise<boolean> => {
+      looks += 1
+      if (looks === 1) throw new CdpRequestTimeoutError('Runtime.evaluate')
+      return true
+    },
+  })
+
+  // Act
+  await waitForSettledPage(port, 2, 0, expected(1_000))
+  const looksUntilThere = looks
+  looks = 0
+  const unowed = await waitForSettledPage(port, 2, 0, expected(0)).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+
+  // Assert
+  assert.equal(looksUntilThere, 2)
   assert.ok(unowed instanceof CdpRequestTimeoutError)
 })
 

@@ -35,6 +35,7 @@ import { mostSpecificNextRouteOf } from '../utils/mostSpecificNextRouteOf'
 import { nextLayerOf } from '../utils/nextLayerOf'
 import { nextPagesOf, type NextPage } from '../utils/nextPagesOf'
 import {
+  dataFunctionHitVerdictOf,
   pageHitVerdictOf,
   renderHitVerdictOf,
   type PageMoment,
@@ -670,17 +671,13 @@ export class PageStops {
       }
     if (classified.attribution === 'unconfirmed')
       return { action: 'pause', address, basis: 'unconfirmed', classified }
-    const verdict = await this.whenRequestArrived(entry, () => {
-      const requests = this.way
-        .requestsSince(entry.operationIndex)
-        .filter(({ kind }) => kind !== 'action')
-      const asked = requests.find((request) => isPage(request.address))
-      if (asked)
-        return { action: 'pause', address: asked.address, basis: 'route' }
-      return requests.length > 0
-        ? { action: 'resume', reason: 'other-page' }
-        : { action: 'pause', address, basis: 'unconfirmed' }
-    })
+    const verdict = await this.whenRequestArrived(entry, () =>
+      dataFunctionHitVerdictOf(
+        this.way.requestsSince(entry.operationIndex),
+        isPage,
+        address,
+      ),
+    )
     // A page that could not be told from another one of its route is unconfirmed, whatever the renderer proved of the route.
     return verdict.action === 'resume' || verdict.basis === 'unconfirmed'
       ? verdict

@@ -36,7 +36,8 @@ export function pagesWhereChanged(
   return pages.map((page) => {
     if (!page) return undefined
     const isSame = shown !== undefined && isOnePage(shown, page)
-    shown = page
+    // A stop that knows its route alone does not make the page before it forgotten.
+    if (!isSame || knownPathOf(page) !== undefined) shown = page
     return isSame ? undefined : `on ${pageWordsOf(page)?.name}`
   })
 }

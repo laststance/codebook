@@ -252,6 +252,37 @@ test('a finished run tells the page its result was seen on', async (context) => 
   assert.equal(run.run.view().resultPage, '/orders/new')
 })
 
+// Value: protects=the replay never names a page beside a picture that shows another one; fails_when=the address that stands after the picture was saved is taken for the picture's
+test('a result whose page goes on while its picture is taken names no page', async (context) => {
+  // Arrange
+  let isResultTaken = false
+  const run: Awaited<ReturnType<typeof pageStopsRun>> = await pageStopsRun(
+    context,
+    { operations: [OPEN], stopOperations: [1], stopPages: ['/orders/new'] },
+    {
+      onScreenshot: () => {
+        if (isResultTaken) run.landOn('/orders', 'within-document')
+      },
+    },
+  )
+  await run.operate()
+  run.follow('22', '/orders/new').answer()
+  await run.pauseInForm()
+  const { pause } = await run.pauseOf('browser')
+  run.landOn('/orders/new', 'within-document')
+  isResultTaken = true
+
+  // Act
+  await run.run.continue('browser', pause)
+  await waitUntil(
+    () => run.run.view().status === 'completed',
+    'the run completed',
+  )
+
+  // Assert
+  assert.equal(run.run.view().resultPage, undefined)
+})
+
 // Value: protects=the same button stands on the record before and on the one that comes, and an approval is never pressed on the wrong one; fails_when=the address that still stands is enough for the input
 test('an operation is not sent into the page before while the next page of the same route is asked for', async (context) => {
   // Arrange: "Next order" leads from one order to another, and both have the button.

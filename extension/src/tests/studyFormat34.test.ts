@@ -164,6 +164,20 @@ for (const { says, study, refusal } of [
   {
     says: 'a page of an operation that was never sent',
     study: (): ConfiguredStudy => {
+      const study = severalPagesStudy()
+      return {
+        ...study,
+        operations: study.operations!.map(({ atMs, ...record }, index) =>
+          index === 3 ? record : { ...record, atMs },
+        ),
+      }
+    },
+    refusal:
+      'Only an operation that was sent in a run that names pages has a page.',
+  },
+  {
+    says: 'a page of an operation in a run that names none',
+    study: (): ConfiguredStudy => {
       const long = nineOperationsStudy(34)
       return {
         ...long,

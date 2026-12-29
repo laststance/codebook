@@ -21,29 +21,40 @@ function citedPauseOf(
   )
 }
 
-/** Names the page at each step that comes to another one, so the sequence and the list of steps say where the path goes on. Called by {@link projectLearningSummary}. @example stepPagesOf(steps, study.observations) // => { pages: [{ stepId: 'submit', words: 'on /orders/new' }, { stepId: 'list', words: 'on /orders' }] }, and {} for a study that names no pages */
+/** Whether a step cites the result: one without a pause that cites anything does. */
+const citesResult = ({
+  reference,
+}: LearningSummary['steps'][number]): boolean =>
+  reference !== undefined && !('snapshotUri' in reference)
+
+/** Names the page at each step that comes to another one, so the sequence and the list of steps say where the path goes on, and the page of each step that cites the result, where no pause says it. Called by {@link projectLearningSummary}. @example stepPagesOf(steps, study.observations) // => { pages: [{ stepId: 'submit', words: 'on /orders/new' }, { stepId: 'list', words: 'on /orders' }], resultSteps: [{ stepId: 'list', page: '/orders' }] }, and {} for a study that names no pages */
 function stepPagesOf(
   steps: LearningSummary['steps'],
   {
     observations,
     resultPage,
   }: Pick<ConfiguredStudy, 'observations' | 'resultPage'>,
-): { pages?: { stepId: LearningStepId; words: string }[] } {
+): {
+  pages?: { stepId: LearningStepId; words: string }[]
+  resultSteps?: { stepId: LearningStepId; page?: string }[]
+} {
   const newPages = pagesWhereChanged(
-    steps.map((step) => {
-      // A step without a pause that cites anything cites the result.
-      const isResult =
-        step.reference !== undefined && !('snapshotUri' in step.reference)
-      return isResult && resultPage !== undefined
+    steps.map((step) =>
+      citesResult(step) && resultPage !== undefined
         ? { path: resultPage, basis: 'address' as const }
-        : citedPauseOf(step, observations)?.page
-    }),
+        : citedPauseOf(step, observations)?.page,
+    ),
   )
   const pages = steps.flatMap(({ id }, index) => {
     const words = newPages[index]
     return words === undefined ? [] : [{ stepId: id, words }]
   })
-  return pages.length === 0 ? {} : { pages }
+  if (pages.length === 0) return {}
+  const resultSteps = steps.filter(citesResult).map(({ id }) => ({
+    stepId: id,
+    ...(resultPage !== undefined && { page: resultPage }),
+  }))
+  return { pages, ...(resultSteps.length > 0 && { resultSteps }) }
 }
 
 /** Supplies checked stop and result-frame navigation when replay builds the saved learning reader. @param study - Retained learning and stops. @param phases - Verified recording phase times. @returns Saved learning with navigable positions, the steps linked to an operation mark and the pages the steps come to, or undefined when absent. @example projectLearningSummary(study, context.phases)?.positions.find(position => position.stepId === 'result') */

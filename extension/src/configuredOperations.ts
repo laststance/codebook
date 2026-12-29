@@ -586,7 +586,8 @@ export async function waitForSettledPage(
   for (;;) {
     const isSettled = await isPageSettledNow(port, expected, boundMs)
     const isExpected = !expected || expected.isShown()
-    if (isSettled && isExpected && (await holdsControl(expected))) return
+    if (isSettled && isExpected && (await holdsControl(expected, boundMs)))
+      return
     const waitedMs = performance.now() - startedAt
     if (waitedMs >= boundMs && !isPageOwed(expected, boundMs)) {
       // The control never came to the right page: the preparation says which one is missing.
@@ -645,8 +646,20 @@ function isPageOwed(
 /** Whether the control of an operation that names its page stands there; every other operation asks for its own later. Called by {@link waitForSettledPage}. */
 async function holdsControl(
   expected: ExpectedPage | undefined,
+  boundMs: number,
 ): Promise<boolean> {
-  return !expected || expected.isControlThere()
+  if (!expected) return true
+  try {
+    return await expected.isControlThere()
+  } catch (error) {
+    // A new document can come between the page's rest and this question, which Chrome then keeps as it keeps every other one.
+    if (
+      error instanceof CdpRequestTimeoutError &&
+      isPageOwed(expected, boundMs)
+    )
+      return false
+    throw error
+  }
 }
 
 /** Words why an operation was not sent into the page that stands: another page than the declared one, or one that never came to rest. Called by {@link waitForSettledPage}. */

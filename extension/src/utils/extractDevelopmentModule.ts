@@ -185,8 +185,8 @@ function mapNamingOriginal(
 const INLINE_MAP_PATTERN =
   /^\/\/# sourceMappingURL=data:application\/json(?:;charset=utf-8)?;base64,([A-Za-z\d+/=]+)$/gm
 
-/** The name every source map comment holds, whatever map it names. */
-const MAP_COMMENT_NAME = 'sourceMappingURL='
+/** Every source map comment, whatever map it names and whether or not it can be read. */
+const MAP_COMMENT_PATTERN = /^[ \t]*\/[/*][#@][ \t]*sourceMappingURL=/gm
 
 /**
  * Decodes the one inline source map of an evaluated module.
@@ -215,11 +215,8 @@ export function inlineSourceMapOf(javascript: string): string {
  */
 function lastInlineSourceMapOf(javascript: string): string {
   const lastMap = [...javascript.matchAll(INLINE_MAP_PATTERN)].at(-1)
-  if (
-    !lastMap ||
-    javascript.lastIndexOf(MAP_COMMENT_NAME) >=
-      lastMap.index + lastMap[0].length
-  )
+  const lastComment = [...javascript.matchAll(MAP_COMMENT_PATTERN)].at(-1)
+  if (!lastMap || !lastComment || lastComment.index > lastMap.index)
     throw new Error('Module has a missing or malformed last inline map')
   return decodeInlineMap(lastMap[1]!)
 }

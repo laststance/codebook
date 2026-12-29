@@ -17074,8 +17074,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.progressDeadline(ACTIVE_TIMEOUT_MS, () =>
         this.operationDeadlineText(record.index, 'run-after'),
       )
-      await this.capture('after', current)
-      this.resultPage = this.pageStops?.shownPath()
+      await this.captureResult(current)
       current()
     }
     this.moveForward(record, { effect: 'dispatched' })
@@ -17124,8 +17123,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         ? this.operationDeadlineText(this.operationRecords.length, 'run-after')
         : this.afterDeadlineReason(),
     )
-    await this.capture('after', current)
-    this.resultPage = this.pageStops?.shownPath()
+    await this.captureResult(current)
     current()
     // The page can change while the image is captured (a participant paused during the capture runs on at its resume): the conditions are read once more with nothing paused, and a result that no longer holds is not certified.
     let afterCapture: z.infer<typeof domResultSchema>
@@ -17616,6 +17614,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.definition.descriptor.sources,
       vscode.workspace.textDocuments,
     )
+  }
+  /**
+   * Takes the picture of the result and notes which page it shows.
+   * The page can go on to another one while its picture is taken and saved; then nobody can say which of the two it shows, and the result names none.
+   * Called where a run reads its result, and where it ends without one.
+   * @param current - Throws once the run stopped being the current one.
+   * @example await this.captureResult(current) // resultPage is '/orders'
+   */
+  private async captureResult(current: () => void): Promise<void> {
+    const before = this.pageStops?.shownPath()
+    await this.capture('after', current)
+    const after = this.pageStops?.shownPath()
+    this.resultPage = before === after ? after : undefined
   }
   /** Retains exact pixels only after the source generation and native renderer both acknowledge the phase; a server stop's `documentAtPause` ({@link documentAtPauseOf}) is the only document its paint read may answer for. @example await this.capture('paused-browser', current) */
   private async capture(

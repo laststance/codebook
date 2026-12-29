@@ -45,6 +45,7 @@ export const OPEN: RepositoryOperation = {
  * @param extra - Further options of {@link configuredRuntimeHarness}.
  * @param additionalStops - The stops after the first one.
  * @param morePages - Page files beside those of the shop.
+ * @param onHarness - Gets the harness before the run is prepared, for a test of a run that is refused there.
  * @returns The harness with the shorthands of a run over pages; nothing was sent yet.
  * @example const run = await pageStopsRun(context, { operations: [OPEN], stopOperations: [1], stopPages: ['/orders/new'] })
  */
@@ -56,6 +57,7 @@ export async function pageStopsRun(
   extra: Partial<Parameters<typeof configuredRuntimeHarness>[3]> = {},
   additionalStops: Parameters<typeof configuredRuntimeHarness>[2] = [],
   morePages: readonly string[] = [],
+  onHarness?: (harness: ConfiguredRuntimeHarness) => void,
 ) {
   const harness = await configuredRuntimeHarness(
     context,
@@ -70,6 +72,7 @@ export async function pageStopsRun(
       ...extra,
     },
   )
+  onHarness?.(harness)
   await Promise.all(
     [...PAGE_FILES, ...morePages].map(async (file) => {
       const path = join(harness.directory, file)

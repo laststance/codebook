@@ -6291,7 +6291,11 @@ export const API_SERVER_PAGE_ROUTE_RULE =
 /** How often a recorded stop (`hold: "record"`) checks whether the stack refresh js-debug started on its pause was verified, before the run resumes that stop. */
 export const RECORDED_STOP_REFRESH_POLL_MS = 10
 
-/** Where the workspace's storage keeps the ids of the breakpoints that Codebook added and has not removed ({@link OwnedBreakpointLedger}). */
+/** How often a window looks again whether the window that noted a breakpoint has ended: one that is reloaded ends a few seconds after the next one began. */
+export const BREAKPOINT_OWNER_CHECK_INTERVAL_MS = 1_000
+/** How many times it looks. */
+export const BREAKPOINT_OWNER_CHECK_LIMIT = 60
+/** Where the workspace's storage keeps the ids of the breakpoints that Codebook added and has not removed, by the extension process that added them ({@link OwnedBreakpointLedger}). */
 export const OWNED_BREAKPOINTS_STATE_KEY = 'codebook.ownedBreakpoints'
 
 /** The most ids kept there, the newest: an id whose breakpoint never came back would stand for good. */
