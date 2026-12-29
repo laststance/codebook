@@ -15,16 +15,16 @@ concurrency:
 
 jobs:
   health-shard:
-    # One third of the compiled test files, measured with V8 coverage and no report (checkHealth.mjs --shard i/N). The files
-    # are balanced by test-timings.json; health-merge pools the three dumps folders and scores them as one run would.
+    # One share of the compiled test files, measured with V8 coverage and no report (checkHealth.mjs --shard i/N). The files
+    # are balanced by test-timings.json; health-merge pools the dumps of every shard and scores them as one run would.
     name: Fallow health shard ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        # The shard total below (3) and these entries change together.
-        shard: [1, 2, 3]
+        # The command below takes its total from this list (`strategy.job-total`), so the two never differ.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,7 +51,7 @@ jobs:
           fail-fast: true
 
       - name: Measure this shard of the suite
-        run: pnpm --dir extension health --shard ${{ matrix.shard }}/3 --out "$RUNNER_TEMP/health-shard"
+        run: pnpm --dir extension health --shard ${{ matrix.shard }}/${{ strategy.job-total }} --out "$RUNNER_TEMP/health-shard"
 
       - name: Keep the shard's coverage dumps and manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -165,7 +165,7 @@ jobs:
 
   analyses:
     # The other free local Fallow analyses, side by side in one job (parallel steps) instead of a job each: the plan
-    # runs 20 jobs at once. audit gates the change against its base with the committed baselines; flags, security,
+    # runs 60 jobs at once. audit gates the change against its base with the committed baselines; flags, security,
     # suppressions and decisions are candidate or discovery output for the job summary and never fail the job.
     name: Fallow analyses
     runs-on: ubuntu-24.04

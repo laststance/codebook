@@ -531,7 +531,7 @@ test('--check names the four other places when only VERSION moved, and only the 
   }
 })
 
-// protects=the real checkout's five places agree, so a partial bump fails test:package in CI; fails_when=any real place lags VERSION; no_claim=the bump itself (temporary copies cover it)
+// protects=the real checkout's five places agree, so a partial bump fails test:package in the exact-HEAD gate (CI's package job runs the same --check); fails_when=any real place lags VERSION; no_claim=the bump itself (temporary copies cover it)
 test('the real checkout has all five version places in agreement', async () => {
   // Arrange
   const argv = ['--check']
