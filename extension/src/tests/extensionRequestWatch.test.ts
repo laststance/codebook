@@ -16,6 +16,7 @@ async function startWatch(silentSession?: string) {
         throw new Error('The session did not answer.')
       return {}
     },
+    'Target.attachToBrowserTarget': () => ({ sessionId: 'documents' }),
   })
   const log = new ExtensionRequestLog({ surface: 'popup', maskers: [] })
   const watch = new ExtensionRequestWatch({
@@ -89,14 +90,154 @@ test('the popup and each worker of the extension are heard, another extension is
   )
   // The debugger alone decides when a worker runs.
   assert.deepEqual(
-    surface.sent.find(({ method }) => method === 'Target.setAutoAttach')
-      ?.params,
+    surface.sent.find(
+      ({ method, sessionId }) =>
+        method === 'Target.setAutoAttach' && sessionId === undefined,
+    )?.params,
     {
       autoAttach: true,
       waitForDebuggerOnStart: false,
       flatten: true,
       filter: [{ type: 'service_worker' }],
     },
+  )
+})
+
+// protects=a request that a page hands to its own worker, or the extension to its offscreen document, is told with its sender; fails_when=the list reads as complete without them, or a website's worker counts as the extension's; no_claim=that Chrome lists an offscreen document so (chromeExtensionRealChrome.test.ts)
+test('the offscreen document and the workers of a document are heard as parts of the extension', async () => {
+  // Arrange
+  const { surface, log } = await startWatch()
+  const attach = (
+    sessionId: string,
+    type: string,
+    url: string,
+    parentSessionId?: string,
+  ): void =>
+    surface.emit(
+      'Target.attachedToTarget',
+      { sessionId, targetInfo: { targetId: sessionId, type, url } },
+      parentSessionId,
+    )
+
+  // Act
+  attach(
+    'offscreen',
+    'background_page',
+    `chrome-extension://${EXTENSION_ID}/offscreen.html`,
+    'documents',
+  )
+  attach('popup-worker', 'worker', 'blob:made-up', 'popup')
+  attach('offscreen-worker', 'worker', 'blob:made-up', 'offscreen')
+  attach('site-worker', 'worker', 'https://site.example/w.js', 'site')
+  for (const sessionId of [
+    'offscreen',
+    'popup-worker',
+    'offscreen-worker',
+    'site-worker',
+  ])
+    surface.emit(
+      'Network.requestWillBeSent',
+      requestOf(`http://localhost:4230/${sessionId}`),
+      sessionId,
+    )
+  const [fact] = log.factsOfOperations(true)
+
+  // Assert
+  assert.deepEqual(
+    fact?.requests.map(({ sentBy, path }) => [sentBy, path]),
+    [
+      ['offscreen-document', '/offscreen'],
+      ['surface', '/popup-worker'],
+      ['offscreen-document', '/offscreen-worker'],
+    ],
+  )
+  assert.match(
+    fact?.sentence ?? '',
+    /the offscreen document sent GET localhost:4230\/offscreen /,
+  )
+})
+
+// protects=what an offscreen document asks in its first statement is heard: Chrome tells the document before it has an address, and its own first request says whose it is; fails_when=the document is taken up only once it is listed with its address, or one of another extension is taken for this one's; no_claim=that Chrome tells it so (chromeExtensionOpeningRealChrome.test.ts)
+test('a document without an address is heard from its first request on, once that names the extension', async () => {
+  // Arrange
+  const { surface, log } = await startWatch()
+
+  // Act
+  for (const [sessionId, extensionId] of [
+    ['own', EXTENSION_ID],
+    ['foreign', 'ponmlkjihgfedcbaponmlkjihgfedcba'],
+  ] as const) {
+    const documentURL = `chrome-extension://${extensionId}/offscreen.html`
+    surface.emit(
+      'Target.attachedToTarget',
+      {
+        sessionId,
+        waitingForDebugger: true,
+        targetInfo: { targetId: sessionId, type: 'other', url: '' },
+      },
+      'documents',
+    )
+    for (const address of [documentURL, `http://localhost:4230/${sessionId}`])
+      surface.emit(
+        'Network.requestWillBeSent',
+        { ...requestOf(address), documentURL },
+        sessionId,
+      )
+  }
+  const [fact] = log.factsOfOperations(true)
+  await new Promise((resolve) => setImmediate(resolve))
+
+  // Assert
+  assert.deepEqual(
+    fact?.requests.map(({ sentBy, path }) => [sentBy, path]),
+    [['offscreen-document', '/own']],
+  )
+  // Each was held until its events were switched on, and runs then, also the one of another extension.
+  for (const session of ['own', 'foreign'])
+    assert.deepEqual(
+      surface.sent
+        .filter(({ sessionId }) => sessionId === session)
+        .map(({ method }) => method)
+        .filter((method) => method !== 'Target.setAutoAttach'),
+      ['Network.enable', 'Runtime.runIfWaitingForDebugger'],
+    )
+})
+
+// protects=an extension that talks to its server through a WebSocket reads as one that sends; fails_when=the opening of the socket is missed because Chrome tells it by other events, or one that never opened reads as answered; no_claim=what goes through the socket
+test('the opening of a WebSocket is a request, with its answer or its failure', async () => {
+  // Arrange
+  const { surface, log } = await startWatch()
+
+  // Act
+  for (const requestId of ['open', 'refused']) {
+    surface.emit(
+      'Network.webSocketCreated',
+      { requestId, url: `ws://localhost:4230/${requestId}?room=1` },
+      'popup',
+    )
+    surface.emit(
+      'Network.webSocketWillSendHandshakeRequest',
+      { requestId, wallTime: 1_000.01, timestamp: 5 },
+      'popup',
+    )
+  }
+  surface.emit(
+    'Network.webSocketHandshakeResponseReceived',
+    { requestId: 'open', timestamp: 5.01, response: { status: 101 } },
+    'popup',
+  )
+  for (const requestId of ['open', 'refused'])
+    surface.emit(
+      'Network.webSocketClosed',
+      { requestId, timestamp: 5.02 },
+      'popup',
+    )
+  const [fact] = log.factsOfOperations(true)
+
+  // Assert
+  assert.equal(
+    fact?.sentence,
+    'Before operation 1, Codebook observed 2 requests of the extension: the popup opened a WebSocket to localhost:4230/open (10 ms after the start of the opening, status 101 received); the popup opened a WebSocket to localhost:4230/refused (10 ms after the start of the opening, failed or cancelled).',
   )
 })
 
@@ -134,7 +275,10 @@ test('after the release no request is heard and no new worker is attached', asyn
   assert.deepEqual(log.factsOfOperations(true), [])
   assert.deepEqual(
     surface.sent
-      .filter(({ method }) => method === 'Target.setAutoAttach')
+      .filter(
+        ({ method, sessionId }) =>
+          method === 'Target.setAutoAttach' && sessionId === undefined,
+      )
       .map(({ params }) => params.autoAttach),
     [true, false],
   )

@@ -133,7 +133,7 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
       'Seed node <path> has both a url and children. / Seed node <path> needs an http or https url.',
   },
   STOP_DUPLICATE: {
-    when: 'start: two stops at the same path, line and context',
+    when: 'start: two stops at the same path, line and context, whatever their afterClick',
     sentence: 'Stops <a> and <b> are the same.',
   },
   STOP_FILE_NOT_LOADED: {
@@ -726,7 +726,7 @@ export function chromeExtensionHelp() {
       {
         phase: 'opened',
         meaning:
-          'The service worker and the popup or page run from their first statements on, under the debugger. A stop with afterClick 0 pauses here (phase paused); a line of any other stop runs on (chrome-extension.hit-outside).',
+          'The service worker and the popup or page run from their first statements on, under the debugger. A stop with afterClick 0 pauses here (phase paused); a line of any other stop runs on (chrome-extension.hit-outside). It ends once the page has loaded and nothing is paused, and while a stop of it is left also no sooner than its requests are answered (at most 10 s).',
         clickOutcome:
           'no click is accepted yet (RUN_NOT_READY, or RUN_PAUSED at a stop)',
       },
@@ -772,8 +772,8 @@ export function chromeExtensionHelp() {
         'before and after each read: a value (masked, cut), missing (the element or key is absent), or unavailable with its cause. A real null is a value and differs from missing and unavailable. observed is null after a stop before the last click.',
       stopsNotReached:
         '1-based indexes of declared stops that did not pause; the result then reads partial.',
-      stopsMissed: `Why, once the run ended (MCP API ${EXTENSION_OPENING_API}): ran-before-its-operation or ran-after-its-operation (the line ran, but in another operation than the stop names: change afterClick), or not-seen (it was not seen to run: another path was taken). A second run answers it.`,
-      requests: `What the popup or page (sentBy surface) and the service worker sent (MCP API ${EXTENSION_OPENING_API}; not on a content-script surface). chromeExtension.stops.captured[].requests: in the stop's operation up to the stop, each as far as it had come then. chromeExtension.requests: one entry per operation that sent any, operation 0 the opening. Method and host, the path only for a server of this computer, never a query, header or body; at most ${PAGE_REQUEST_FACT_LIMIT} are listed, omitted counts the rest, settled false means one may be missing. Tell the learner sentence, and never that a line caused a request.`,
+      stopsMissed: `Why, once the run ended (MCP API ${EXTENSION_OPENING_API}): ran-before-its-operation or ran-after-its-operation (the line ran, but in another operation than the stop names: change afterClick), operation-not-performed (the run ended before that click), or not-seen (it was not seen to run in its operation, as when another path was taken). Never say that the line did not run.`,
+      requests: `What the popup or page with its own workers (sentBy surface), the service worker and the offscreen document sent (MCP API ${EXTENSION_OPENING_API}; not on a content-script surface). chromeExtension.pauses[].requests: in the operation of the pause up to it, each as far as it had come then. chromeExtension.requests: one entry per operation that sent any, operation 0 the opening. type says how: fetch, xhr, document, eventsource, ping (sendBeacon) or websocket (its opening). Method and host, the path only for a server of this computer, never a query, header or body; at most ${PAGE_REQUEST_FACT_LIMIT} are listed, omitted counts the rest, resources those for pictures, styles, fonts and scripts, settled false means one may be missing. Tell the learner sentence, and never that a line caused a request or that nothing was sent.`,
     },
     codes: [...ownCodes, ...sharedCodes],
     events: CHROME_EXTENSION_HELP_EVENTS,
@@ -783,7 +783,7 @@ export function chromeExtensionHelp() {
       "Static loads are followed through <script src>, import, export … from and literal importScripts, resolving relative and root-absolute specifiers, chrome-extension:// URLs of the run's own id and a <base href> inside the extension.",
       'Not followed: import.meta.url paths, import maps, conditional or computed imports, dynamic imports and bare package specifiers. A stop reached only through them is refused with STOP_FILE_NOT_LOADED naming the form.',
       'A stop in an inline <script> is refused with STOP_FILE_NOT_LOADED; declare it in a script file.',
-      `afterClick (MCP API ${EXTENSION_OPENING_API}): the operation in which a stop pauses: 0 the opening, n click n; without it, the first time the line is reached from click 1 on. Reached in another operation, the line runs on and the stop stays set. Name it whenever the line runs in the opening too, or in several clicks.`,
+      `afterClick (MCP API ${EXTENSION_OPENING_API}): the operation in which a stop pauses: 0 the opening, n click n; without it, the first time the line is reached once the run is ready. Reached in another operation, the line runs on and the stop stays set. Name it whenever the line runs in the opening too, or in several clicks. One line can be a stop of one operation per run (two of them are STOP_DUPLICATE): a second run shows it in the other.`,
       'The opening is how the popup or page and the service worker start, once: top-level code, DOMContentLoaded and load handlers, and what they do next. A content-script surface has none: use a reload action.',
       'chrome.runtime.onInstalled cannot pause: Chrome runs it at the install, before any page of the extension exists to which a debugger could attach. Explain it from source; what it stored stands when the popup or page opens.',
       'A worker stop works only while an extension page is open, so the worker is reachable: the popup or page surface of the run keeps it open, and on a content-script surface Codebook opens a hidden extension-origin manifest.json helper tab automatically.',
@@ -801,7 +801,7 @@ export function chromeExtensionHelp() {
       `The order is bookmarks, storage, calls; storage and calls each hold at most ${EXTENSION_SEED_STORAGE_LIMIT_BYTES} bytes as JSON. The calls run in the extension's own page after its install handler ended and before the surface opens, so they stand over what that handler wrote, and the extension's own listeners for tabs, bookmarks or storage hear them.`,
       'A tab seeded with a web address loads that address from the network; prefer about:blank or a page of the extension when only the tab matters.',
     ],
-    tab: `Popup only (MCP API ${EXTENSION_OPENING_API}): the page the learner had in front when they pressed the extension's icon, which chrome.tabs.query and chrome.scripting meet. tab { pagePath } serves an .html file of the repository (with the files beside it) on this computer while the run lives; tab { title } serves an empty page of that title; without tab the popup stands over a blank page. When the popup reads the page itself, manifest permissions decide what it gets: activeTab is granted, as by the icon.`,
+    tab: `Popup only (MCP API ${EXTENSION_OPENING_API}): the page the learner had in front when they pressed the extension's icon, which chrome.tabs.query and chrome.scripting meet. tab { pagePath } serves a file of the repository that a browser shows (.html, .pdf, a picture, text), with the files beside it, on this computer while the run lives; tab { title } serves an empty page of that title; without tab the popup stands over a blank page. When the popup reads the page itself, manifest permissions decide what it gets: activeTab is granted, as by the icon.`,
     limits: [
       `At most ${EXTENSION_CLICK_LIMIT} actions (clicks), each with a title of 1 to 80 characters and an optional dialog (accept or dismiss), and ${EXTENSION_STOP_LIMIT} stops.`,
       'The kinds of an action are the page run\'s: click (the default) or dblclick { selector, inputs? }, text { selector, text } (replaces the content of one text control), choose { selector, value } (a select or radio), press { key, selector? } (for example "Enter" or "Control+k"), and on a content-script surface reload.',

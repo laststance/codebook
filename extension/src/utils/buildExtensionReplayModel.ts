@@ -162,7 +162,6 @@ function captureExtensionPause(
   pause.line = entry.line
   pause.hasSnapshot = entry.debuggerSnapshot.frames.length > 0
   pause.hasSource = extensionCaptureHasSource(entry)
-  if (entry.requests) pause.requests = entry.requests
 }
 
 /**

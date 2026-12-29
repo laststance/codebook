@@ -1,6 +1,8 @@
 import type { InstanceId, RunId } from '../domainTypes'
 import type { ChromeExtensionView } from '../runtime'
 
+import { takesNextClick } from './takesNextClick'
+
 /** What {@link projectChromeExtensionState} reads of the service's record of the run. */
 export type ChromeExtensionProjectionInput = {
   instanceId: InstanceId
@@ -56,7 +58,7 @@ function chromeExtensionStateWord(
 }
 
 /**
- * Lists the open pauses of a run for the run resource, each with its own complete continue arguments while the run is controllable (ER16); the capture itself is listed under `stops.captured`.
+ * Lists the open pauses of a run for the run resource, each with what the extension had sent up to it and with its own complete continue arguments while the run is controllable (ER16); the capture itself is listed under `stops.captured`.
  * Called by {@link projectChromeExtensionState}.
  * @param input - The service's record of the run.
  * @returns The pauses; `continueArguments` is absent for a learner pause and once the run is no longer controllable.
@@ -105,7 +107,7 @@ function extensionNextActions(
     state === 'observing' ||
     (state === 'ready' && (isClickUnderWay || !clicksLeft))
   return [
-    input.controllable && state === 'ready' && clicksLeft && !isClickUnderWay
+    input.controllable && state === 'ready' && view && takesNextClick(view)
       ? 'extension-click'
       : undefined,
     hasResumablePause ? 'continue-extension' : undefined,
@@ -156,6 +158,7 @@ export function projectChromeExtensionState(
     chromeExtension: view && {
       surface: view.extension?.surface,
       extensionId: view.extension?.id,
+      tab: view.extension?.tab,
       phase: view.phase,
       build: view.build,
       result: view.result,
@@ -176,7 +179,6 @@ export function projectChromeExtensionState(
           sha256: capture.sha256,
           capturedAtMs: capture.capturedAtMs,
           snapshot: capture.snapshot,
-          requests: capture.requests,
         })),
       },
       interventions: view.interventions,

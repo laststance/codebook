@@ -84,9 +84,10 @@ test('requests of the popup and the service worker are told by sender, place and
         },
       ],
       omitted: 0,
+      resources: 0,
       settled: true,
       sentence:
-        'While the extension opened, Codebook observed 1 request of the extension: the popup sent GET 127.0.0.1:4230/links (12 ms after the start of the opening, status 200 received).',
+        'Before operation 1, Codebook observed 1 request of the extension: the popup sent GET 127.0.0.1:4230/links (12 ms after the start of the opening, status 200 received).',
     },
     {
       operation: 1,
@@ -101,6 +102,7 @@ test('requests of the popup and the service worker are told by sender, place and
         },
       ],
       omitted: 0,
+      resources: 0,
       settled: true,
       sentence:
         'In operation 1, Codebook observed 1 request of the extension: the service worker sent POST to api.example.com (40 ms after the input, no answer yet).',
@@ -242,11 +244,6 @@ test('a path or host with a secret is masked whole, and files of the extension a
     'popup',
     sent('3', 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/a.json', 30),
   )
-  log.start(
-    'surface',
-    'popup',
-    sent('4', 'http://localhost:4230/logo.png', 40, { type: 'Image' }),
-  )
   const [fact] = log.factsOfOperations(true)
 
   // Assert
@@ -258,4 +255,110 @@ test('a path or host with a secret is masked whole, and files of the extension a
     ],
   )
   assert.equal(JSON.stringify(fact).includes('tulip-lantern'), false)
+})
+
+// protects=a learner never reads that nothing was sent while something was: what code sends is listed whatever function it uses, and what a page loads by itself is counted; fails_when=a beacon, an event stream or a picture leaves the list silent, or the browser's own question before a request counts; no_claim=that Chrome gives these types
+test('beacons and event streams are listed, and pictures, styles and scripts are only counted', () => {
+  // Arrange
+  const log = openedLog()
+
+  // Act
+  for (const [index, type] of (
+    [
+      'Ping',
+      'EventSource',
+      'Preflight',
+      'Image',
+      'Stylesheet',
+      'Script',
+    ] as const
+  ).entries())
+    log.start(
+      'surface',
+      'popup',
+      sent(type, `http://localhost:4230/${type}`, 10 + index, { type }),
+    )
+  const [whole] = log.factsOfOperations(true)
+  const early = log.factAtPause(OPENING_MS + 13, true)
+
+  // Assert
+  assert.equal(
+    whole?.sentence,
+    'Before operation 1, Codebook observed 2 requests of the extension: the popup sent GET localhost:4230/Ping (10 ms after the start of the opening, no answer yet); the popup sent GET localhost:4230/EventSource (11 ms after the start of the opening, no answer yet). 3 requests for pictures, styles, fonts or scripts are only counted.',
+  )
+  assert.equal(early.resources, 1)
+  assert.deepEqual(extensionRequestsFactSchema.parse(whole), whole)
+})
+
+// protects=a popup that only loaded a picture does not read as one that sent nothing; fails_when=the sentence says that no request was observed at all; no_claim=what such a request can carry
+test('a pause behind a loaded picture alone says that no request of the code was observed', () => {
+  // Arrange
+  const log = openedLog()
+  log.start(
+    'surface',
+    'popup',
+    sent('1', 'http://localhost:4230/logo.png', 10, { type: 'Image' }),
+  )
+
+  // Act
+  const fact = log.factAtPause(OPENING_MS + 20, true)
+
+  // Assert
+  assert.equal(
+    fact.sentence,
+    "No request of the extension's code was observed between the start of the opening and this pause. 1 request for pictures, styles, fonts or scripts is only counted.",
+  )
+})
+
+// protects=the run waits for an answer that code can wait for, and for no other; fails_when=an answered request or a beacon keeps the opening open, or an open one does not; no_claim=how long the run waits (chromeExtensionOpening.test.ts)
+test('an operation waits for its open request until it is answered, and never for a beacon', () => {
+  // Arrange
+  const log = openedLog()
+  log.start(
+    'surface',
+    'popup',
+    sent('1', 'http://localhost:4230/seen', 10, { type: 'Ping' }),
+  )
+
+  // Act
+  const besideBeacon = log.hasUnanswered(0)
+  log.start('surface', 'popup', sent('2', 'http://localhost:4230/a', 20))
+  const whileOpen = log.hasUnanswered(0)
+  log.answered('popup', {
+    requestId: '2',
+    timestamp: 500.03,
+    response: { status: 200 },
+  })
+
+  // Assert
+  assert.deepEqual(
+    [besideBeacon, whileOpen, log.hasUnanswered(0)],
+    [false, true, false],
+  )
+})
+
+// protects=an address that a learner typed as a secret stands in no request, in whichever spelling the browser writes it; fails_when=the host is kept because its letters differ from the typed ones; no_claim=a secret that the extension takes apart itself
+test('a host that belongs to a typed address is masked, whatever its spelling', () => {
+  // Arrange
+  const log = openedLog({
+    typedSecrets: () => [
+      ' https://Hooks.Example/T0/B1 ',
+      'https://büro.example/a',
+    ],
+  })
+
+  // Act
+  for (const address of [
+    'https://hooks.example/other',
+    'https://xn--bro-hoa.example/b',
+    'https://api.example/c',
+  ])
+    log.start('surface', 'popup', sent(address, address, 10))
+  const [fact] = log.factsOfOperations(true)
+
+  // Assert
+  assert.deepEqual(
+    fact?.requests.map(({ host }) => host),
+    ['[masked]', '[masked]', 'api.example'],
+  )
 })

@@ -6,7 +6,6 @@ import type {
 } from './domainTypes'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
-import type { ExtensionRequestsFact } from './utils/extensionRequestsFact'
 
 /**
  * The host name under which Codebook serves a content script's page on this machine.
@@ -62,10 +61,10 @@ export interface ResolvedExtensionStop {
 export type ExtensionHitOutside =
   'ran-before-its-operation' | 'ran-after-its-operation'
 
-/** A declared stop that the run ended without, and why: its line ran beside its operation, or was not seen to run. */
+/** A declared stop that the run ended without, and why: its line ran beside its operation, its operation never came, or the line was not seen to run in it. */
 export type ExtensionMissedStop = {
   stop: StopNumber
-  reason: ExtensionHitOutside | 'not-seen'
+  reason: ExtensionHitOutside | 'operation-not-performed' | 'not-seen'
 }
 
 /** What built the extension of a run: the project's own WXT with the version resolved from it, or the project's own script with the folder it wrote (no `script` for a folder loaded as an earlier build left it), and how long the build took. */
@@ -122,7 +121,7 @@ export type ResolvedExtensionHostPage =
       pathname: string
       /** Canonical directory under the repository from which relative sibling assets may be served. */
       pageRoot: string
-      /** Canonical absolute path of the pinned HTML file inside the repository. */
+      /** Canonical absolute path of the pinned file inside the repository; its name says how it is served. */
       absolutePath: string
       /** Exact pinned bytes served verbatim at `pathname` so symlink/alias basenames cannot diverge from the pinned hashes. */
       bytes: Buffer
@@ -194,6 +193,8 @@ export interface ResolvedPopupTab {
   hostPage: ResolvedExtensionHostPage
   /** The page's file below the repository; absent for the page that Codebook makes. */
   path?: string
+  /** The query and the fragment that the page is opened with. */
+  suffix?: string
   /** The title of the page that Codebook makes. */
   title?: string
   /** Where the page is served, once its server has a port. */
@@ -336,8 +337,6 @@ export interface CapturedExtensionStop {
   sha256: string
   capturedAtMs: number
   snapshot: ReplayDebugSnapshot
-  /** What the extension had sent in this operation up to the pause; absent for a content script's page. */
-  requests?: ExtensionRequestsFact
 }
 
 /** The preparation phases of a chrome-extension run reported through `onPhase`, named as the run phase state machine names them: the owned launch reports `launching`, `installing` and `opening`; the debugger reports `attaching`, `waking` and `arming`. */

@@ -249,10 +249,8 @@ const apiRequestFactSchema = z.union([
     ),
 ])
 export type ApiRequestFact = z.infer<typeof apiRequestFactSchema>
-/** What Codebook observed of a request besides its method and its place; the same for a page run and for an extension run. */
+/** How far a request had come, and when it left; the same for a page run and for an extension run. */
 export const observedRequestShape = {
-  /** The resource type of `Network.requestWillBeSent`, in lower case. */
-  type: z.enum(['document', 'xhr', 'fetch']),
   /** Milliseconds between the window's start and the request. */
   sentAfterMs: z.number().int().nonnegative(),
   /** How far the request has come: no end seen yet, the response's status code arrived (its body may still be arriving), or the load failed or was cancelled. */
@@ -273,6 +271,8 @@ const pageRequestSchema = z
     method: requestMethodSchema,
     /** The masked pathname, within the request path bound. */
     path: requestPathSchema,
+    /** The resource type of `Network.requestWillBeSent`, in lower case. */
+    type: z.enum(['document', 'xhr', 'fetch']),
     ...observedRequestShape,
   })
   // A status code arrives with an answer only.

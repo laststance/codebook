@@ -246,8 +246,6 @@ const extensionHistoryEntrySchema = z.discriminatedUnion('type', [
     sourceBytes: z.number().int().nonnegative(),
     debuggerSnapshot: replayDebugSnapshotSchema,
     facts: z.record(z.string(), z.json()),
-    /** What the extension had sent in this operation up to the pause (format 5). */
-    requests: extensionRequestsFactSchema.optional(),
   }),
   z.strictObject({
     type: z.literal('pause-close'),
@@ -256,7 +254,7 @@ const extensionHistoryEntrySchema = z.discriminatedUnion('type', [
     reason: z.enum(EXTENSION_PAUSE_CLOSE_REASONS),
     /** When the pause left the debugger's open set, on the run clock, for a close journaled later (a Continue pressed in the editor's toolbar is learned at the next pause-set change). At most `elapsedMs` and not before the pause opened; the replay ends the stop here. Absent: the stop ended when the entry was appended. */
     endedAtMs: z.number().finite().nonnegative().optional(),
-    /** The requests of a pause whose values could not be captured (format 5). */
+    /** What the extension had sent in the pause's operation up to it (format 5); known a moment after the values, so it stands here and not in the capture. */
     requests: extensionRequestsFactSchema.optional(),
   }),
   z.strictObject({
@@ -296,6 +294,7 @@ const extensionHistoryEntrySchema = z.discriminatedUnion('type', [
           reason: z.enum([
             'ran-before-its-operation',
             'ran-after-its-operation',
+            'operation-not-performed',
             'not-seen',
           ]),
         }),

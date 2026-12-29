@@ -1,28 +1,26 @@
 // Real-Chrome tests of extensions that a build writes: made-up projects are built by their own script with a real bundler, loaded by the product's launch, seeded, and operated.
 // Runbook: pnpm --dir extension build && node --test --test-timeout=120000 extension/dist/tests/chromeExtensionBuildsRealChrome.test.js
 import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, stat, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { promisify } from 'node:util'
 
 import { createChromeExtensionActionExecutor } from '../chromeExtensionActionExecutor'
 import { chromeExtensionConfigSchema } from '../chromeExtensionConfigSchemas'
 import type { ResolvedExtensionRun } from '../chromeExtensionContracts'
 import { createExtensionObservationReader } from '../chromeExtensionObservation'
 import { ExtensionPauseSet } from '../chromeExtensionPauseSet'
-import { CHROME_EXTENSION_MIN_VERSION } from '../constants'
 import { StudyError } from '../errors'
 import { prepareExtensionSource } from '../extensionSource'
 import { resolveChromeExtensionRun } from '../resolveChromeExtensionRun'
 import { launchOwnedExtensionBrowser } from '../runtimeSupport/ownedExtensionBrowser'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
-import { resolveChromeExecutable } from '../utils/resolveChromeExecutable'
 
 import { openOwnSurface } from './utils/openOwnSurface'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { requireChrome } from './utils/requireChrome'
 
 type OwnedExtensionBrowser = Awaited<
   ReturnType<typeof launchOwnedExtensionBrowser>
@@ -31,35 +29,6 @@ type OwnedExtensionBrowser = Awaited<
 const TEST_TIMEOUT_MS = 110_000
 /** The package.json whose dependencies hold the bundlers the made-up build scripts load. */
 const BUNDLERS_FROM = join(__dirname, '../../package.json')
-
-/** Gives Chrome for a test, fails in CI without one, and skips locally. */
-async function requireChrome(
-  context: TestContext,
-): Promise<string | undefined> {
-  const executable = await resolveChromeExecutable(
-    process.env.CODEBOOK_CHROME_EXECUTABLE ?? '',
-    process.platform,
-    process.env.PATH,
-    (path) =>
-      stat(path).then(
-        (entry) => entry.isFile(),
-        () => false,
-      ),
-  )
-  const printed =
-    executable === undefined
-      ? ''
-      : await promisify(execFile)(executable, ['--version']).then(
-          ({ stdout }) => stdout,
-          () => '',
-        )
-  const major = Number(/(\d+)\.\d+\.\d+\.\d+/.exec(printed)?.[1] ?? 0)
-  if (major >= CHROME_EXTENSION_MIN_VERSION) return executable
-  const reason = `Google Chrome ${CHROME_EXTENSION_MIN_VERSION} or later is needed; found ${printed.trim() || 'none'}.`
-  if (process.env.CI === 'true') throw new Error(reason)
-  context.skip(reason)
-  return undefined
-}
 
 /** What the popup of the made-up extension reads: a pinned tab, the history and the synced storage. */
 const STATE_SOURCE = `// @ts-nocheck
@@ -348,6 +317,7 @@ function textOf(
 function executorOf(
   { browser, surfaceSessionId }: Awaited<ReturnType<typeof open>>,
   run: ResolvedExtensionRun,
+  begun: number[] = [],
 ) {
   return createChromeExtensionActionExecutor({
     cdp: browser.cdp,
@@ -358,11 +328,12 @@ function executorOf(
     record: () => {},
     roots: { storage: [], workspace: run.root },
     settleMs: 150,
+    onFirstEffect: (clickIndex) => begun.push(clickIndex),
   })
 }
 
 for (const bundler of [ESBUILD, WEBPACK, TYPESCRIPT]) {
-  // protects=an extension of any bundler runs: its own script builds it, a stop in an original file that an entry imports resolves through the maps, the declared calls seed tabs, history and synced storage over what the install handler wrote, that handler still ends, and text, choose and press drive the popup; fails_when=a bundler's map names are not followed, a seed call does not reach its API or runs before the install handler ended, or an action does nothing; no_claim=js-debug pausing in the original file, bundlers other than these
+  // protects=an extension of any bundler runs: its own script builds it, a stop in an original file that an entry imports resolves through the maps, the declared calls seed tabs, history and synced storage over what the install handler wrote, that handler still ends, and text, choose and press drive the popup, each beginning an operation of its own once; fails_when=a bundler's map names are not followed, a seed call does not reach its API or runs before the install handler ended, an action does nothing, or it begins without telling, so that its stops and requests count for the operation before; no_claim=js-debug pausing in the original file, bundlers other than these
   test(
     `real Chrome: an extension built by ${bundler.name} starts from the seeded tabs, history and synced storage and answers typed, chosen and pressed actions`,
     { timeout: TEST_TIMEOUT_MS },
@@ -373,7 +344,8 @@ for (const bundler of [ESBUILD, WEBPACK, TYPESCRIPT]) {
       const { repositoryRoot } = await createProject(context, bundler)
       const run = await buildAndResolve(repositoryRoot, bundler)
       const surface = await open(context, chrome, run)
-      const executor = executorOf(surface, run)
+      const begun: number[] = []
+      const executor = executorOf(surface, run, begun)
       context.after(() => executor.dispose())
       // Act
       await waitUntil(
@@ -404,6 +376,7 @@ for (const bundler of [ESBUILD, WEBPACK, TYPESCRIPT]) {
       )
       assert.equal(state, '1 1 dark en')
       assert.deepEqual(outcomes, ['settled', 'settled', 'settled'])
+      assert.deepEqual(begun, [1, 2, 3])
       assert.equal(answer, 'large tea for Ada')
     },
   )

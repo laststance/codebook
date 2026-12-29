@@ -5626,6 +5626,25 @@ export const EXTENSION_REQUEST_HOST_LIMIT_CHARS = 260
 export const EXTENSION_BRIDGE_PAYLOAD_LIMIT_BYTES = 256 * 1024 * 1024
 /** How long nothing has to be paused at the opening before the run takes it for ended, while a stop of the opening was not reached yet: a page's first effects come right after it loaded (ms). */
 export const EXTENSION_OPENING_QUIET_MS = 500
+/** The files of a repository that a browser shows in a tab instead of loading them down; a popup can be opened over any of them. */
+export const BROWSER_PAGE_EXTENSIONS: readonly string[] = [
+  '.html',
+  '.htm',
+  '.pdf',
+  '.txt',
+  '.json',
+  '.xml',
+  '.svg',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+]
+/** How long the opening goes on at most, without the time at pauses, for a request of it that has no answer yet while a stop of the opening is left (ms). */
+export const EXTENSION_OPENING_BOUND_MS = 10_000
+/** How long the run waits at most for its page to have loaded, without the time at pauses (ms): a content script needs the loaded page, a popup or an extension page goes on without a picture that does not come. */
+export const EXTENSION_DOCUMENT_BOUND_MS = 5_000
 /**
  * How long Codebook waits for every service worker of the extension to stop before the debugger attaches.
  * A freshly installed extension's worker can stay listed for more than 3 s while Chrome finishes starting it under load (seen in a full test-suite run on Chrome 156), so the bound leaves room; the wait still ends 500 ms after the worker is gone.
@@ -5774,6 +5793,8 @@ export const HISTORY_SHARED_MAX_SEQUENCE = Math.max(
 )
 /** Entries kept free of stream frames, so the closes and the result of a busy surface's run still fit. */
 export const EXTENSION_HISTORY_TERMINAL_RESERVE_ENTRIES = 100
+/** The room of an extension history that its frames never take: the ends of its pauses and its result, each with up to {@link PAGE_REQUEST_FACT_LIMIT} requests per operation, whose paths can be {@link API_REQUEST_PATH_LIMIT_CHARS} long and stand in the sentence too. */
+export const EXTENSION_HISTORY_TERMINAL_RESERVE_BYTES = 655_360
 /** Bytes of the frame blobs ({@link MAX_RECORDING_PNG_BYTES}) kept for pinned pause frames: stream frames stop 32 MiB earlier, so a busy surface cannot crowd out stop frames. */
 export const EXTENSION_HISTORY_PIN_RESERVE_BYTES = 33_554_432
 /** Frames of the frame budget ({@link MAX_RECORDING_FRAMES}) kept for pinned pause frames. */

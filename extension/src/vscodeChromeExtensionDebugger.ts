@@ -619,8 +619,21 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     const epochAtStop = this.resumeEpochOf(entry.session.id, threadId)
     const isForeign = await this.isForeign(entry)
     if (this.releaseBegun) return
+    // It ended while it was looked at: no pause can be opened, and the run lost the worker at a stop.
+    if (this.entries.get(entry.session.id) !== entry)
+      return this.reportUnexpectedWorkerEnd(entry.kind, 1)
     // A session outside the surface's stoppable tree that pauses would hang for good: continue it.
     if (isForeign) return this.resumeForeignPause(entry, threadId, epochAtStop)
+    await this.onOwnStopped(entry, body, threadId, epochAtStop)
+  }
+
+  /** Keeps or resumes a stop of one of the run's own sessions. */
+  private async onOwnStopped(
+    entry: SessionEntry,
+    body: DebugProtocol.StoppedEvent['body'],
+    threadId: DebugThreadId,
+    epochAtStop: number,
+  ): Promise<void> {
     if (!isStoppableKind(entry.kind)) return
     // A `continued` processed while the classification awaited: the thread runs, so no pause is opened for it.
     if (this.resumeEpochOf(entry.session.id, threadId) !== epochAtStop) return
@@ -920,28 +933,28 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
 
   // ---------------------------------------------------------------- capture and continue
 
-  /** Captures a declared pause; a pause that ended meanwhile (the learner's continue) drops the capture silently. */
+  /** Captures a declared pause and what the extension had sent up to it; a pause that ended meanwhile (the learner's continue) drops what was not read yet. */
   private async capture(
     pause: ExtensionPause,
     logical: LogicalExtensionStop,
     entry: SessionEntry,
   ): Promise<void> {
-    // Asked beside the values, so that a pause is told once, with both.
     const reading = this.input.readRequests?.(pause.pausedAtMs)
+    let status: ExtensionPause['status'] = 'captured'
     try {
-      const captured = await this.readCapture(pause, logical, entry)
-      const requests = await reading
-      pause.captured = { ...captured, ...(requests && { requests }) }
-      pause.status = 'captured'
+      pause.captured = await this.readCapture(pause, logical, entry)
+      // The values are told before the requests are known: a learner who continues now keeps them.
+      this.pauseSet.notify()
     } catch (error) {
-      const requests = await reading
       if (!this.pauseSet.isCurrent(pause)) return
-      if (requests) pause.requests = requests
-      pause.status = 'capture-failed'
+      status = 'capture-failed'
       pause.captureFailure =
         error instanceof Error ? error.message : String(error)
       if (error instanceof StudyError) this.fail(error)
     }
+    const requests = await reading
+    if (requests) pause.requests = requests
+    pause.status = status
     this.pauseSet.notify()
   }
 

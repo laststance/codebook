@@ -13,6 +13,8 @@ type ExtensionRequestRecorderOptions = {
   surfaceSessionId: CdpSessionId
   /** The run's masks for a path and a host. */
   maskers: readonly TextMasker[]
+  /** The texts that the run typed into secret fields so far. */
+  typedSecrets?: () => readonly string[]
 }
 
 /**
@@ -33,9 +35,10 @@ export class ExtensionRequestRecorder {
   constructor({
     surface,
     maskers,
+    typedSecrets,
     ...watched
   }: ExtensionRequestRecorderOptions) {
-    this.log = new ExtensionRequestLog({ surface, maskers })
+    this.log = new ExtensionRequestLog({ surface, maskers, typedSecrets })
     this.watch = new ExtensionRequestWatch({ ...watched, log: this.log })
   }
 
@@ -64,6 +67,11 @@ export class ExtensionRequestRecorder {
   async readOperations(): Promise<void> {
     const isSettled = await this.watch.settle()
     this.operationFacts = this.log.factsOfOperations(isSettled)
+  }
+
+  /** Whether a request of an operation has no answer yet, as far as its events have arrived. @example requests.hasUnanswered(0) // => true while the popup waits for its server */
+  hasUnanswered(operation: number): boolean {
+    return this.log.hasUnanswered(operation)
   }
 
   /** What each operation sent, the opening included, as of the last {@link ExtensionRequestRecorder.readOperations}; `undefined` before the first. */

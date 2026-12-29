@@ -8,24 +8,39 @@ type MissedStop = NonNullable<
   NonNullable<ExtensionReplayModel['result']>['stopsMissed']
 >[number]
 
+/** What is known of the line of a stop that names no operation, and so waits for the first one. */
+const WITHOUT_OPERATION: Record<MissedStop['reason'], string> = {
+  'operation-not-performed': 'the run ended before operation 1',
+  'ran-before-its-operation':
+    'its line ran only while the extension opened, before operation 1',
+  // The last operation has no end for such a stop.
+  'ran-after-its-operation': 'its line ran after the last operation',
+  'not-seen': 'its line was not seen to run',
+}
+
 /**
- * Words what is known of the line of a missed stop.
- * @param reason - Where its line ran, if it ran.
- * @param afterClick - The operation the stop names, 0 for the opening; a stop without one is taken from operation 1 on.
- * @example whyMissed('ran-before-its-operation', 2) // => 'its line ran before operation 2, not in it'
+ * Words what is known of the line of a stop that names its operation.
+ * @param operation - The operation: `the opening` or `operation 2`.
+ * @example knownOf('operation 2')['ran-before-its-operation'] // => 'its line ran before operation 2, not in it'
  */
+function knownOf(operation: string): Record<MissedStop['reason'], string> {
+  return {
+    'operation-not-performed': `the run ended before ${operation}`,
+    'ran-before-its-operation': `its line ran before ${operation}, not in it`,
+    'ran-after-its-operation': `its line ran after ${operation}, not in it`,
+    'not-seen': `its line was not seen to run in ${operation}`,
+  }
+}
+
+/** Words why one stop was missed. @example whyMissed('not-seen', 0) // => 'its line was not seen to run in the opening' */
 function whyMissed(
   reason: MissedStop['reason'],
   afterClick: number | undefined,
 ): string {
-  if (afterClick === undefined)
-    return reason === 'not-seen'
-      ? 'its line was not seen to run'
-      : 'its line ran only while the extension opened, before operation 1'
-  const operation = afterClick === 0 ? 'the opening' : `operation ${afterClick}`
-  if (reason === 'not-seen')
-    return `its line was not seen to run in ${operation}`
-  return `its line ran ${reason === 'ran-before-its-operation' ? 'before' : 'after'} ${operation}, not in it`
+  if (afterClick === undefined) return WITHOUT_OPERATION[reason]
+  return knownOf(afterClick === 0 ? 'the opening' : `operation ${afterClick}`)[
+    reason
+  ]
 }
 
 /**

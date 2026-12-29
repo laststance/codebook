@@ -140,17 +140,14 @@ test('launch lets the installed worker end its work, stops it, seeds, opens the 
     'Target.attachToTarget',
     'Network.enable',
     'Target.detachFromTarget',
-    'Target.activateTarget',
-    // In a page of the extension's own that then closes: which popup the action opens, and the waiting page in its place.
-    'Target.createTarget',
+    // In that worker, so that no tab of Codebook's opens beside it: which popup the action opens, and the waiting page in its place.
     'Target.attachToTarget',
     'Runtime.evaluate',
-    'Runtime.evaluate',
-    'Runtime.evaluate',
-    'Target.closeTarget',
+    'Target.detachFromTarget',
     'Extensions.triggerAction',
-    // In the open popup: its own page set back for the next press, and the waiting page emptied.
+    // In the open popup, once its page is there: its own page set back for the next press, and the waiting page emptied.
     'Target.attachToTarget',
+    'Runtime.evaluate',
     'Runtime.evaluate',
     'Runtime.evaluate',
     'Target.detachFromTarget',
@@ -469,7 +466,7 @@ test('launch opens the popup at a page without code and names the whole address 
   await browser.close()
 })
 
-// Value: protects=a popup that asks which tab it is on names the declared page: the page is open and in front before the extension's action is pressed on its tab; fails_when=the popup opens over the empty tab, or before the page is there; seam=the stand-in Chrome's tabs; no_claim=what chrome.tabs.query answers a real popup (tools/drive, extension-tab)
+// Value: protects=a popup that asks which tab it is on names the declared page: the page is open and in front before the extension's action is pressed on its tab; fails_when=the popup opens over the empty tab, or before the page is there, or a page of Codebook's own opens beside the running worker, which would hear of it; seam=the stand-in Chrome's tabs; no_claim=what chrome.tabs.query answers a real popup (tools/drive, extension-tab)
 test('launch opens the declared page first and presses the action on its tab', async (context) => {
   // Arrange
   const root = await profileRoot(context)
@@ -503,7 +500,6 @@ test('launch opens the declared page first and presses the action on its tab', a
   assert.deepEqual(steps, [
     ['Target.createTarget', tabUrl],
     ['Target.activateTarget', `created-1-${tabUrl}`],
-    ['Target.createTarget', WAITING_URL],
     ['Extensions.triggerAction', `tab-of-created-1-${tabUrl}`],
   ])
   assert.equal(browser.surfaceTargetId, 'popup-1')
@@ -515,7 +511,7 @@ test('launch says so when the page behind the popup does not load', async (conte
   // Arrange
   const root = await profileRoot(context)
   const chrome = fakeOwnedChrome(
-    healthy({ siteNeverLoads: true, clock: virtualClock() }),
+    healthy({ siteState: '', clock: virtualClock() }),
   )
   // Act
   const error = await failureOf(
@@ -540,6 +536,112 @@ test('launch says so when the page behind the popup does not load', async (conte
   )
 })
 
+/** Launches a popup run over a declared page and tells on which tab the action was pressed. */
+async function pressedOver(
+  root: string,
+  behaviour: Parameters<typeof healthy>[0],
+) {
+  const chrome = fakeOwnedChrome(healthy(behaviour))
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root, {
+      seed: [],
+      tab: {
+        hostPage: {
+          kind: 'built-in',
+          hostname: '127.0.0.1',
+          pathname: '/app.html',
+        },
+        url: 'http://127.0.0.1:51234/app.html',
+      },
+    }),
+    chrome.dependencies,
+  )
+  await browser.close()
+  return chrome.commands.find(
+    ({ method }) => method === 'Extensions.triggerAction',
+  )?.params.targetId
+}
+
+// Value: protects=a page with a router, or one that redirects, can stand behind the popup; fails_when=its tab is looked for at the address it was opened with, and the start ends with a popup that did not open; seam=the stand-in Chrome's tabs; no_claim=how a real page changes its address
+test('the action is pressed on the tab of a page that changed its own address', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  // Act
+  const targetId = await pressedOver(root, {
+    siteMovesTo: 'http://127.0.0.1:51234/app.html#/home',
+  })
+  // Assert
+  assert.equal(targetId, 'tab-of-created-1-http://127.0.0.1:51234/app.html')
+})
+
+// Value: protects=a page that keeps loading, by a picture or a frame that does not come, still stands behind the popup; fails_when=the start waits for all of it and ends; seam=the stand-in Chrome; no_claim=what such a page shows
+test('the popup opens over a page that is still loading when the wait for it ends', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  // Act
+  const targetId = await pressedOver(root, {
+    siteState: 'interactive',
+    clock: virtualClock(),
+  })
+  // Assert
+  assert.equal(targetId, 'tab-of-created-1-http://127.0.0.1:51234/app.html')
+})
+
+// Value: protects=a popup opens in whichever window the action is pressed, and the extension finds its popups as it had set them: also with a second window from the seed, and with a popup for one tab; fails_when=the waiting page is set for the tab of one window alone and the real popup opens in the other one, or a tab's own popup is lost or replaced by the common one; seam=the stand-in Chrome's action; no_claim=which window a real Chrome picks
+test('launch opens the popup that the extension set for the tab it is pressed on, among the tabs of several windows', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const own = `chrome-extension://${EXTENSION_ID}/popup.html?tab=22`
+  const common = `chrome-extension://${EXTENSION_ID}/other.html`
+  const chrome = fakeOwnedChrome(
+    healthy({ tabIds: [11, 22], popupAddress: common, tabPopups: { 22: own } }),
+  )
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root, {
+      surfaceUrl: `chrome-extension://${EXTENSION_ID}/popup.html?tab=22`,
+    }),
+    chrome.dependencies,
+  )
+  // Assert
+  assert.equal(browser.surfaceAddress, own)
+  assert.deepEqual(chrome.popupsSet, [
+    WAITING_URL,
+    `22 ${WAITING_URL}`,
+    common,
+    `22 ${own}`,
+  ])
+  await browser.close()
+})
+
+// Value: protects=a popup-only extension opens as well: it has no worker to ask, and its own page is closed again before the action is pressed; fails_when=the start needs a worker, or the page stands beside the popup; seam=the stand-in Chrome; no_claim=real Chrome
+test('launch asks a page of the extension about its popup when the extension has no worker', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(healthy())
+  // Act
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root, { seed: [], workerPath: undefined }),
+    chrome.dependencies,
+  )
+  // Assert
+  assert.deepEqual(
+    chrome.commands
+      .map(({ method }) => method)
+      .filter((method) =>
+        [
+          'Target.createTarget',
+          'Target.closeTarget',
+          'Extensions.triggerAction',
+        ].includes(method),
+      )
+      .slice(0, 3),
+    ['Target.createTarget', 'Target.closeTarget', 'Extensions.triggerAction'],
+  )
+  assert.equal(browser.surfaceTargetId, 'popup-1')
+  await browser.close()
+})
+
 for (const { popupAddress, label } of [
   { popupAddress: '', label: 'no popup' },
   {
@@ -556,7 +658,12 @@ for (const { popupAddress, label } of [
     const error = await failureOf(launchOptions(root), chrome)
     // Assert
     assert.equal(error.code, 'POPUP_NOT_OPENED')
-    assert.deepEqual(chrome.popupsSet, [])
+    assert.equal(
+      chrome.commands.some(
+        ({ method }) => method === 'Extensions.triggerAction',
+      ),
+      false,
+    )
   })
 }
 

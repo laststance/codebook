@@ -39,6 +39,14 @@ export interface CdpMessage {
   error?: { code: number; message: string }
 }
 
+/**
+ * Whether a request was sent to this computer by its own name, as Chrome's debugging port asks too: a website whose name was pointed at 127.0.0.1 sends its own. js-debug names `localhost` without a port.
+ * @example namesThisComputer('localhost') // => true; namesThisComputer('evil.example:4230') // => false
+ */
+function namesThisComputer(host = ''): boolean {
+  return /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host)
+}
+
 /** Decides, message by message, what one debugger connection asks and reads. */
 export interface CdpBridgeRules {
   /**
@@ -69,8 +77,9 @@ export interface CdpBridgeRules {
  */
 export class CdpBridge {
   private readonly server = createServer((request, response) => {
-    if (request.url !== '/json/version') {
-      response.writeHead(404)
+    const isKnown = request.url === '/json/version'
+    if (!isKnown || !namesThisComputer(request.headers.host)) {
+      response.writeHead(isKnown ? 403 : 404)
       response.end()
       return
     }
@@ -104,7 +113,12 @@ export class CdpBridge {
       perMessageDeflate: false,
     })
     this.server.on('upgrade', (request, socket, head) => {
-      if (request.url !== `/${this.secretPath}`) {
+      // A page of a website always names its origin; js-debug names none.
+      if (
+        request.url !== `/${this.secretPath}` ||
+        request.headers.origin !== undefined ||
+        !namesThisComputer(request.headers.host)
+      ) {
         socket.destroy()
         return
       }

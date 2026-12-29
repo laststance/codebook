@@ -309,7 +309,7 @@ async function resolveCustomHostPage(
   if (!pageInfo?.isFile()) {
     throw new StudyError(
       'INVALID_CONFIGURATION',
-      `${field} must name a regular HTML file.`,
+      `${field} must name a regular file.`,
     )
   }
   const bytes = await readFileOrRefuse(absolutePath, normalized, field)
@@ -339,14 +339,16 @@ async function resolvePopupTab(
       },
       title,
     }
+  const { path, suffix } = splitExtensionPageAddress(pagePath)
   const { surfacePath, ...page } = await resolveCustomHostPage(
     repositoryRoot,
-    pagePath,
+    path,
     'configuration.tab.pagePath',
   )
   return {
     hostPage: { kind: 'file', hostname: LOOPBACK_ADDRESS, ...page },
     path: surfacePath,
+    suffix,
   }
 }
 

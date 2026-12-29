@@ -118,6 +118,8 @@ export type ExtensionExecutorInput = {
     inputIndex: number,
     secret: boolean,
   ) => void
+  /** Told of a dialog that the extension opens by itself before any click; it stays unanswered and blocks the page, so the run ends with the refusal. */
+  onDialogBeforeAnyClick?: (refusal: StudyError) => void
   /** Told once per action, right before the first request that can reach the extension's code; an action refused before it (no such element) tells nothing. */
   onFirstEffect?: (clickIndex: number) => void
 }
@@ -292,6 +294,11 @@ class ClickExecution {
   /** Counts an effectful request as under way, and tells the run of the action's first one. Its end lowers {@link effectfulInFlight}. */
   private beginEffect(): void {
     this.effectfulInFlight += 1
+    this.tellFirstEffect()
+  }
+
+  /** Tells the run once that the action begins: from here on a stop and a request belong to it. */
+  private tellFirstEffect(): void {
     if (this.hasToldEffect) return
     this.hasToldEffect = true
     this.input.onFirstEffect?.(this.click.index)
@@ -599,6 +606,8 @@ class ClickExecution {
       })
       // The engine prepares no text for a control that reads as secret.
       classify(false)
+      // The engine focuses the control before it types or presses, which the extension's code can answer already.
+      this.tellFirstEffect()
       await prepared.send({
         beforeInput: () => {
           this.progressState.clickEffect = 'unknown'
@@ -977,6 +986,7 @@ class DialogResponder {
       'Nothing was clicked or typed: the extension opened a JavaScript dialog by itself before the first click. Recovery: none in this run; the chat can explain this part from source. See codebook://help/chrome-extension#DIALOG_UNDECLARED.',
     )
     this.journal(undefined, type, 'none', message)
+    this.input.onDialogBeforeAnyClick?.(this.lateRefusal)
   }
 
   private journal(

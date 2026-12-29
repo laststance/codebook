@@ -155,6 +155,8 @@ export type HarnessBehaviour = {
   closedDuplicateSurfacePages?: number
   /** The receipt a click returns, by 1-based index; default a settled one. */
   receipts?: Record<number, () => Promise<ExtensionClickReceipt>>
+  /** What the surface's document reports, called per look; `complete` unless a test keeps it loading. */
+  readyState?: () => 'loading' | 'interactive' | 'complete'
   /** What the text observation reads, called per read; a promise holds the read until the test lets it answer. */
   readText?: () => TextRead | Promise<TextRead>
   timings?: ChromeExtensionRunTimings
@@ -217,7 +219,10 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
       )
         return {
           result: {
-            value: { readyState: 'complete', href: resolved.surfaceUrl },
+            value: {
+              readyState: behaviour.readyState?.() ?? 'complete',
+              href: resolved.surfaceUrl,
+            },
           },
         }
       // The turn a new document gets before its first read is no read.
@@ -364,6 +369,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     return {
       run: async (click) => {
         log.push(`executor.run:${click.index}`)
+        input.onFirstEffect?.(click.index)
         const scripted = behaviour.receipts?.[click.index]
         return scripted ? scripted() : settledReceipt(click.index)
       },

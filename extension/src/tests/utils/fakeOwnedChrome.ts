@@ -39,10 +39,16 @@ export type FakeOwnedChromeBehaviour = {
   popupOpens: boolean
   /** What stands behind the address of the popup that the manifest names, such as `#/home`. */
   popupRoute?: string
-  /** A page of a site opened with `Target.createTarget` never finishes loading. */
-  siteNeverLoads?: boolean
+  /** How far a page of a site opened with `Target.createTarget` gets; empty for one that never opens, as a file that Chrome loads down. Loaded when left out. */
+  siteState?: 'interactive' | ''
+  /** The address that a page of a site gives itself as soon as it has loaded, as a router does. */
+  siteMovesTo?: string
   /** The popup that the extension set itself, when it is not the manifest's; empty for none. */
   popupAddress?: string
+  /** The popups that the extension set for one tab alone, by the tab's id. */
+  tabPopups?: Record<number, string>
+  /** The tabs of all windows; the popup stands over the last one. One tab, 11, when left out. */
+  tabIds?: number[]
   /** Runs when a command arrives, before it is answered. */
   onCommand?: (command: RecordedCommand) => void
   /** A method that rejects with this error every time it is sent (an unmapped command's failure, a lost connection). */
@@ -115,7 +121,7 @@ export type FakeOwnedChrome = {
   crashProcess: () => void
   /** Every `chrome.*` call made in the extension's own page while {@link FakeOwnedChromeBehaviour.chromeApi} is left out, in order. */
   seedCalls: { method: string; arguments: unknown[] }[]
-  /** Every popup set for the tab, in order. */
+  /** Every popup set, in order; one for a single tab stands behind the tab's id. */
   popupsSet: string[]
   /** Every `ServiceWorker.stopAllWorkers` that arrived, in order, with the time since the enable and the worker version statuses reported by then. */
   workerStops: FakeWorkerStop[]
@@ -189,13 +195,33 @@ export function fakeOwnedChrome(
   let popupAddress =
     behaviour.popupAddress ??
     `chrome-extension://${behaviour.loadedId}/popup.html${behaviour.popupRoute ?? ''}`
+  const tabPopups = new Map(
+    Object.entries(behaviour.tabPopups ?? {}).map(([id, address]) => [
+      Number(id),
+      address,
+    ]),
+  )
+  const tabIds = behaviour.tabIds ?? [11]
+  /** The tab in front of the window in which the action is pressed. */
+  const pressedTabId = tabIds.at(-1)
+  const popupOf = (tabId = pressedTabId): string =>
+    (tabId === undefined ? undefined : tabPopups.get(tabId)) ?? popupAddress
   const actionApi = {
-    tabs: { query: async () => [{ id: 11 }] },
+    tabs: {
+      query: async ({ active }: { active?: boolean }) =>
+        (active ? tabIds.slice(-1) : tabIds).map((id) => ({ id })),
+    },
     action: {
-      getPopup: async () => popupAddress,
-      setPopup: async ({ popup }: { popup: string }): Promise<void> => {
-        popupsSet.push(popup)
-        popupAddress = popup
+      getPopup: async ({ tabId }: { tabId?: number }) =>
+        tabId === undefined ? popupAddress : popupOf(tabId),
+      setPopup: async (details: {
+        tabId?: number
+        popup: string
+      }): Promise<void> => {
+        const { tabId, popup } = details
+        popupsSet.push(tabId === undefined ? popup : `${tabId} ${popup}`)
+        if (tabId === undefined) popupAddress = popup
+        else tabPopups.set(tabId, popup)
       },
     },
   }
@@ -338,8 +364,11 @@ export function fakeOwnedChrome(
         return {}
       case 'Runtime.evaluate': {
         // A page of a site answers for its document alone.
-        if (isSitePage(sessionId))
-          return { result: { value: !behaviour.siteNeverLoads } }
+        const site = sitePageOf(sessionId)
+        if (site) {
+          site.url = behaviour.siteMovesTo ?? site.url
+          return { result: { value: behaviour.siteState ?? 'complete' } }
+        }
         assertExtensionPage(sessionId)
         const isEmptyDocument = emptyDocumentLooksLeft > 0
         if (isEmptyDocument) emptyDocumentLooksLeft -= 1
@@ -378,7 +407,7 @@ export function fakeOwnedChrome(
               looksLeft > 0 && url.startsWith('chrome-extension:'),
           )
         )
-          popupPage = popupAddress
+          popupPage = popupOf()
         if (behaviour.workerStartsWithPopup) workerRunning = true
         return {}
       default:
@@ -386,19 +415,20 @@ export function fakeOwnedChrome(
     }
   }
 
-  /** Whether a session is attached to a page that Codebook opened on this computer's own address. */
-  const isSitePage = (sessionId: string | undefined): boolean =>
-    sessionId !== undefined &&
-    Boolean(
-      createdPages.get(sessions.get(sessionId) ?? '')?.url.startsWith('http:'),
-    )
+  /** The page on this computer's own address that a session is attached to. */
+  const sitePageOf = (sessionId = '') => {
+    const page = createdPages.get(sessions.get(sessionId) ?? '')
+    return page?.url.startsWith('http:') ? page : undefined
+  }
 
-  /** A page of the extension's own is the only one with its `chrome.*` functions. */
+  /** The extension's own pages and its worker are the only ones with its `chrome.*` functions. */
   const assertExtensionPage = (sessionId: string | undefined): void => {
     const target = sessionId === undefined ? undefined : sessions.get(sessionId)
     if (
       target === undefined ||
-      (target !== 'popup-1' && !target.includes('chrome-extension://'))
+      (target !== 'popup-1' &&
+        target !== 'worker-1' &&
+        !target.includes('chrome-extension://'))
     )
       throw new FlatCdpCommandError(
         'Runtime.evaluate',
@@ -414,6 +444,11 @@ export function fakeOwnedChrome(
         ...[...createdPages.entries()].map(([targetId, { url }]) => ({
           targetId: `tab-of-${targetId}`,
           type: 'tab',
+          url,
+        })),
+        ...[...createdPages.entries()].map(([targetId, { url }]) => ({
+          targetId,
+          type: 'page',
           url,
         })),
       ]

@@ -74,10 +74,7 @@ try {
     if (pause?.status === 'capturing') continue
     if (pause) {
       const { stopIndex, context } = pause
-      const captured = run.chromeExtension.stops.captured.find(
-        (stop) => stop.stopIndex === stopIndex,
-      )
-      const requests = captured?.requests ?? pause.requests
+      const { requests } = pause
       console.log(
         at(),
         'PAUSE',

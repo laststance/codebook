@@ -109,10 +109,11 @@ test('a worker that does not start while the extension opens fails the run, jour
     'opened',
   ])
   assert.equal(harness.run.view().phase, 'failed')
-  // no surface, no executor: only the debugger, the browser and the lease are left to end
+  // No surface was seen: only the debugger, what answers dialogs, the browser and the lease are left to end.
   assert.deepEqual(cleanupSteps(harness.log), [
     'debugger.browserClosing',
     'debugger.release',
+    'executor.dispose',
     'browser.close',
     'viewport.close',
   ])

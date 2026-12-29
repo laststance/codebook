@@ -63,6 +63,8 @@ export class FakeChromeExtensionRuntime implements ChromeExtensionRuntime {
     outputs: [],
     outputsDropped: 0,
   }
+  /** Whether the click's work goes on behind a continued stop, as it does until its handler has ended; the test then ends the run itself. */
+  isWorkingAfterContinue = false
   private readonly listeners = new Set<() => void>()
   private generation = 0
   private stopped = false
@@ -179,6 +181,10 @@ export class FakeChromeExtensionRuntime implements ChromeExtensionRuntime {
     this.change({
       pauses: remaining,
       phase: remaining.length > 0 ? 'paused' : 'ready',
+      procedure: {
+        ...this.current.procedure,
+        ...(this.isWorkingAfterContinue && { clickWorkPending: true }),
+      },
     })
   }
 

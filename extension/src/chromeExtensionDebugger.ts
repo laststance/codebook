@@ -44,7 +44,7 @@ export type ExtensionPauseView = {
   stopIndex?: StopNumber
   status: ExtensionPauseStatus
   captured?: CapturedExtensionStop
-  /** What the extension had sent in this operation up to a pause whose capture failed; a captured one has it in {@link CapturedExtensionStop.requests}. */
+  /** What the extension had sent in this operation up to the pause; read a moment after the values, and absent for a content script's page and a learner's pause. */
   requests?: ExtensionRequestsFact
   /** Why the capture failed. */
   captureFailure?: string
@@ -164,7 +164,7 @@ export type ExtensionDebuggerInput = {
   /** Private roots hidden from journaled output. */
   roots: CauseRoots
   record: (type: string, detail?: unknown) => unknown
-  /** Reads what the extension had sent in this operation up to a time; the debugger asks it while it captures a declared pause. Answers nothing for a content script's page. */
+  /** Reads what the extension had sent in its operation up to a time; the debugger asks it beside the values of a declared pause. Answers nothing for a content script's page. */
   readRequests?(pausedAtMs: number): Promise<ExtensionRequestsFact | undefined>
   /** Clock for timestamps; defaults to `Date.now`. */
   now?: () => number

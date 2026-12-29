@@ -49,7 +49,7 @@ export interface ChromeExtensionHistorySink {
   pinned(pauseId: string, pngBase64: string): void
   /** The pause's asynchronous capture finished. */
   captured(pauseId: string, capture: CapturedExtensionStop): void
-  /** What the extension had sent up to an open pause whose capture failed; a captured pause has it in its capture. A repeat changes nothing. */
+  /** What the extension had sent up to an open pause; the end of the pause keeps it. A repeat changes nothing. */
   requestsRead?(pauseId: string, requests: ExtensionRequestsFact): void
   /** The history's run clock in milliseconds since the run began; the tracker reads it when a pause vanishes, to date a close it journals later. */
   nowMs(): number

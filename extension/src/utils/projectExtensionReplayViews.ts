@@ -383,11 +383,15 @@ function requestsLine(
   { result }: ExtensionReplayPresentation['model'],
 ): string | undefined {
   const { requestsLabel, requestsNotRecorded } = NODE_EXTENSION_REPLAY_TEXT
-  if (stop)
-    return requestsLabel + (stop.requests?.sentence ?? requestsNotRecorded)
-  return event.type === 'result' && result?.requests?.length
-    ? requestsLabel + result.requests.map(({ sentence }) => sentence).join('\n')
-    : undefined
+  // A result can be read while a stop is still open, as when the popup closes itself.
+  if (event.type === 'result')
+    return result?.requests?.length
+      ? requestsLabel +
+          result.requests.map(({ sentence }) => sentence).join('\n')
+      : undefined
+  return (
+    stop && requestsLabel + (stop.requests?.sentence ?? requestsNotRecorded)
+  )
 }
 
 /**

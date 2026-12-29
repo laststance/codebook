@@ -49,6 +49,8 @@ function executorFor(
     record?: (type: string, detail: unknown) => void
     /** The per-step source check (ER20); absent → none. */
     assertSourcesUnchanged?: () => void | Promise<void>
+    /** Hears of a dialog before any click. */
+    onDialogBeforeAnyClick?: (refusal: StudyError) => void
     /** Hears whether each input's control reads as secret. */
     onInputClassified?: (
       clickIndex: number,
@@ -68,6 +70,9 @@ function executorFor(
     assertActionCurrent: () => {},
     ...(options.assertSourcesUnchanged && {
       assertSourcesUnchanged: options.assertSourcesUnchanged,
+    }),
+    ...(options.onDialogBeforeAnyClick && {
+      onDialogBeforeAnyClick: options.onDialogBeforeAnyClick,
     }),
     ...(options.onInputClassified && {
       onInputClassified: options.onInputClassified,
@@ -925,9 +930,13 @@ test('an undeclared dialog opened after the click settled is reported by lateDia
 })
 
 // protects=a dialog the extension opens before any click fails the run as DIALOG_UNDECLARED; fails_when=the dialog is left unanswered without a refusal, so the first click hangs on the blocked page and fails 20 s later as RUNTIME_FAILED with a retry that cannot help; no_claim=what opened the dialog in the extension
-test('a dialog the extension opens before any click is refused as undeclared, journaled without a click and left unanswered', async () => {
+test('a dialog the extension opens before any click is refused as undeclared, told to the run at once, journaled without a click and left unanswered', async () => {
   // Arrange
-  const { executor, surface, events } = executorFor()
+  const told: string[] = []
+  const { executor, surface, events } = executorFor(
+    {},
+    { onDialogBeforeAnyClick: ({ code }) => told.push(code) },
+  )
   // Act
   surface.emit(
     'Page.javascriptDialogOpening',
@@ -940,6 +949,7 @@ test('a dialog the extension opens before any click is refused as undeclared, jo
   )
   // Assert
   const refusal = executor.lateDialogRefusal()
+  assert.deepEqual(told, ['DIALOG_UNDECLARED'])
   assert.equal(refusal?.code, 'DIALOG_UNDECLARED')
   assert.equal(
     refusal?.message,

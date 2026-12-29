@@ -97,7 +97,7 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private readonly openPauses = new Map<string, ExtensionHistoryPause>()
   /** Every pause the history was told of, open or closed: a pin names one of them. */
   private readonly knownPauseIds = new Set<string>()
-  /** What the extension had sent up to each pause whose capture failed. */
+  /** What the extension had sent up to each pause. */
   private readonly requestsByPause = new Map<string, ExtensionRequestsFact>()
   /** Document generation recorded for each format-3 pause at open time so late pins keep their pause's generation. */
   private readonly pauseDocumentGenerations = new Map<string, number>()
@@ -272,9 +272,6 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
           workerGeneration: capture.workerGeneration,
           targetUrl: capture.targetUrl,
         }),
-        ...(capture.requests === undefined || !this.holdsOperations
-          ? {}
-          : { requests: capture.requests }),
       }),
     )
   }

@@ -64,14 +64,18 @@ function sendPlain(
   response.end(text)
 }
 
-/** Sends an in-memory HTML buffer for `GET` or `HEAD`. */
-function sendBufferHtml(
+/** Sends the host page itself for `GET` or `HEAD`, from memory. */
+function sendHostPage(
   request: IncomingMessage,
   response: ServerResponse,
-  bytes: Buffer,
+  hostPage: ResolvedExtensionHostPage,
 ): void {
+  const isFile = hostPage.kind === 'file'
+  const bytes = isFile ? hostPage.bytes : builtInHostHtml(hostPage.title)
   response.writeHead(200, {
-    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Type': contentTypeOfPath(
+      isFile ? hostPage.absolutePath : hostPage.pathname,
+    ),
     'Content-Length': bytes.byteLength,
     'Cache-Control': STATIC_PAGE_CACHE_CONTROL,
   })
@@ -178,7 +182,7 @@ async function answerSiblingAsset(
   if (resolved.kind === 'error')
     return sendPlain(response, resolved.status, resolved.message)
   if (resolved.kind === 'host-page')
-    return sendBufferHtml(request, response, hostPage.bytes)
+    return sendHostPage(request, response, hostPage)
   if (request.method === 'HEAD') {
     await resolved.handle.close().catch(() => undefined)
     response.writeHead(200, {
@@ -221,13 +225,7 @@ async function answerHostRequest(
   if (decoded === undefined) return sendPlain(response, 400, 'Bad request')
   // Exact decoded host pathname serves the exact pinned bytes (built-in or repository file) without double-decoding or disk reads.
   if (decoded === decodedHostPathname) {
-    return sendBufferHtml(
-      request,
-      response,
-      hostPage.kind === 'built-in'
-        ? builtInHostHtml(hostPage.title)
-        : hostPage.bytes,
-    )
+    return sendHostPage(request, response, hostPage)
   }
   if (
     hostPage.kind === 'built-in' ||

@@ -347,6 +347,7 @@ const ONE_REQUEST: ExtensionRequestsFact = {
     },
   ],
   omitted: 0,
+  resources: 0,
   settled: true,
   sentence:
     "Between operation 1's input and this pause, Codebook observed 1 request of the extension: the popup sent GET localhost:4230/links (12 ms after the input, no answer yet).",
@@ -388,9 +389,8 @@ test('a stop of an Extension replay shows the requests sent up to it, and the re
         pauseId: 'p1',
         stopIndex: 1,
         context: 'page',
-        requests: ONE_REQUEST,
       },
-      { at: 200, type: 'close', pauseId: 'p1' },
+      { at: 200, type: 'close', pauseId: 'p1', requests: ONE_REQUEST },
       {
         at: 300,
         type: 'open',
@@ -447,6 +447,7 @@ test('each missed stop says where its line ran', () => {
     { index: 2, path: 'popup.js', line: 9, context: 'page', afterClick: 2 },
     { index: 3, path: 'popup.js', line: 5, context: 'page', afterClick: 2 },
     { index: 4, path: 'worker.js', line: 7, context: 'service-worker' },
+    { index: 5, path: 'popup.js', line: 30, context: 'page', afterClick: 3 },
   ]
 
   // Act
@@ -456,6 +457,7 @@ test('each missed stop says where its line ran', () => {
       { stop: 2, reason: 'ran-before-its-operation' },
       { stop: 3, reason: 'ran-after-its-operation' },
       { stop: 4, reason: 'not-seen' },
+      { stop: 5, reason: 'operation-not-performed' },
     ],
     declared,
   )
@@ -463,6 +465,6 @@ test('each missed stop says where its line ran', () => {
   // Assert
   assert.equal(
     text,
-    'Stop 1 (popup.js:1) was not reached: its line was not seen to run in the opening. Stop 2 (popup.js:9) was not reached: its line ran before operation 2, not in it. Stop 3 (popup.js:5) was not reached: its line ran after operation 2, not in it. Stop 4 (worker.js:7) was not reached: its line was not seen to run.',
+    'Stop 1 (popup.js:1) was not reached: its line was not seen to run in the opening. Stop 2 (popup.js:9) was not reached: its line ran before operation 2, not in it. Stop 3 (popup.js:5) was not reached: its line ran after operation 2, not in it. Stop 4 (worker.js:7) was not reached: its line was not seen to run. Stop 5 (popup.js:30) was not reached: the run ended before operation 3.',
   )
 })

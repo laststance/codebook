@@ -24,7 +24,12 @@ const REQUEST_TYPES = new Map<string, ExtensionRequest['type']>([
   ['Document', 'document'],
   ['XHR', 'xhr'],
   ['Fetch', 'fetch'],
+  ['EventSource', 'eventsource'],
+  ['Ping', 'ping'],
+  ['WebSocket', 'websocket'],
 ])
+/** The browser's own question before a request to another origin; it is no request of the extension. */
+const PREFLIGHT_TYPE = 'Preflight'
 
 /** What the log reads of an answer. */
 type AnswerFacts = Pick<
@@ -41,6 +46,9 @@ export type LeavingRequest = Pick<
   redirectResponse?: AnswerFacts
 }
 
+/** What goes over the network. */
+const WEB_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:'])
+
 /** The names under which a server of this computer is reached. */
 const OWN_COMPUTER = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
@@ -53,8 +61,12 @@ type KeptRequest = ExtensionRequest & {
   endedAtMs?: number
 }
 
-/** The requests of one operation. */
-type OperationRequests = { accepted: number; kept: KeptRequest[] }
+/** The requests of one operation: the listed ones, and the times of those that are only counted. */
+type OperationRequests = {
+  kept: KeptRequest[]
+  countedAtMs: number[]
+  resourcesAtMs: number[]
+}
 
 /** Names a request within its sender's session. */
 function keyOf(sessionId: CdpSessionId, requestId: string): string {
@@ -90,6 +102,8 @@ export class ExtensionRequestLog {
       surface: 'popup' | 'page'
       /** The run's masks: a path that any of them would change is not kept, nor is such a host. */
       maskers: readonly TextMasker[]
+      /** The texts that the run typed into secret fields so far; none of them stands in a path or a host that is kept. */
+      typedSecrets?: () => readonly string[]
     },
   ) {}
 
@@ -117,23 +131,16 @@ export class ExtensionRequestLog {
     const { type, url, method } = listable
     const sentAtMs = event.wallTime * MILLISECONDS_PER_SECOND
     const operation = this.operationAt(sentAtMs)
-    const requests = this.operations.get(operation) ?? { accepted: 0, kept: [] }
-    this.operations.set(operation, requests)
-    requests.accepted += 1
+    const requests = this.requestsOf(operation)
+    if (type === undefined) return void requests.resourcesAtMs.push(sentAtMs)
     // The first requests of an operation are the ones listed; later ones are only counted.
-    if (requests.kept.length >= PAGE_REQUEST_FACT_LIMIT) return
+    if (requests.kept.length >= PAGE_REQUEST_FACT_LIMIT)
+      return void requests.countedAtMs.push(sentAtMs)
     const kept: KeptRequest = {
       sentBy,
       method,
       host: this.hostOf(url),
-      ...(OWN_COMPUTER.has(url.hostname)
-        ? {
-            path: keptRequestPathOf(url, {
-              maskers: this.options.maskers,
-              learnerSecrets: [],
-            }),
-          }
-        : {}),
+      ...this.pathOf(url),
       type,
       sentAfterMs: Math.max(
         0,
@@ -145,6 +152,13 @@ export class ExtensionRequestLog {
     }
     requests.kept.push(kept)
     this.keptByKey.set(key, kept)
+  }
+
+  /** Whether a listed request of an operation has no answer yet that its code could wait for; a beacon's answer reaches no code. @example log.hasUnanswered(0) // => true */
+  hasUnanswered(operation: number): boolean {
+    return (this.operations.get(operation)?.kept ?? []).some(
+      ({ state, type }) => state === 'unanswered' && type !== 'ping',
+    )
   }
 
   /** Notes that a request's status line arrived. */
@@ -214,15 +228,24 @@ export class ExtensionRequestLog {
     settled: boolean,
     until: 'pause' | 'end',
   ): ExtensionRequestsFact {
-    const { accepted = 0, kept = [] } = this.operations.get(operation) ?? {}
+    const {
+      kept = [],
+      countedAtMs = [],
+      resourcesAtMs = [],
+    } = this.operations.get(operation) ?? {}
+    const hadLeft = (sentAtMs: number): boolean => Math.floor(sentAtMs) <= atMs
     // Two sessions tell their events side by side; the learner reads them in the order of sending.
     const requests = kept
-      .filter(({ sentAtMs }) => Math.floor(sentAtMs) <= atMs)
+      .filter(({ sentAtMs }) => hadLeft(sentAtMs))
       .toSorted((left, right) => left.sentAtMs - right.sentAtMs)
       .map((request) => requestAt(request, atMs))
-    // When a kept one was sent after the pause, so was every later one that is only counted.
-    const omitted = requests.length === kept.length ? accepted - kept.length : 0
-    const fact = { operation, requests, omitted, settled }
+    const fact = {
+      operation,
+      requests,
+      omitted: countedAtMs.filter(hadLeft).length,
+      resources: resourcesAtMs.filter(hadLeft).length,
+      settled,
+    }
     return {
       ...fact,
       sentence: describeExtensionRequests({
@@ -247,26 +270,66 @@ export class ExtensionRequestLog {
     return request?.state === 'unanswered' ? request : undefined
   }
 
-  /** The host with its port, or the mask when one of the run's masks would change it. */
-  private hostOf({ host }: URL): string {
+  /** What is kept of an operation's requests so far. */
+  private requestsOf(operation: number): OperationRequests {
+    const requests = this.operations.get(operation) ?? {
+      kept: [],
+      countedAtMs: [],
+      resourcesAtMs: [],
+    }
+    this.operations.set(operation, requests)
+    return requests
+  }
+
+  /** The masked path of a request to a server on this computer; nothing for one elsewhere. */
+  private pathOf(url: URL): Pick<ExtensionRequest, 'path'> {
+    if (!OWN_COMPUTER.has(url.hostname)) return {}
+    return {
+      path: keptRequestPathOf(url, {
+        maskers: this.options.maskers,
+        learnerSecrets: this.typedSecrets(),
+      }),
+    }
+  }
+
+  /** The host with its port, or the mask when one of the run's masks would change it, or a typed secret holds it or stands in it. */
+  private hostOf({ host, hostname, origin }: URL): string {
     const isPlain =
       host.length <= EXTENSION_REQUEST_HOST_LIMIT_CHARS &&
-      this.options.maskers.every((mask) => mask(host) === host)
+      this.options.maskers.every(
+        (mask) => mask(host) === host && mask(origin) === origin,
+      ) &&
+      // The browser writes a host in small letters, and a letter outside ASCII in its own spelling, whatever was typed.
+      !this.typedSecrets().some((secret) => {
+        const typed = secret.trim().toLowerCase()
+        return (
+          typed !== '' &&
+          (typed.includes(hostname) ||
+            host.includes(typed) ||
+            (URL.canParse(typed) && new URL(typed).hostname === hostname))
+        )
+      })
     return isPlain ? host : REDACTION_MASK
+  }
+
+  private typedSecrets(): readonly string[] {
+    return this.options.typedSecrets?.() ?? []
   }
 }
 
-/** Reads what a fact lists of a request; `undefined` for one it never lists: a file of the extension, an image or a style, or one with an unreadable method. */
+/** Reads what a fact holds of a request, without a type for one that is only counted; `undefined` for one it never holds: a file of the extension, the browser's own question before another request, or one with an unreadable method. */
 function listableRequestOf({
   type: resourceType,
   request,
 }: LeavingRequest):
-  { type: ExtensionRequest['type']; url: URL; method: string } | undefined {
+  { type?: ExtensionRequest['type']; url: URL; method: string } | undefined {
   const type = REQUEST_TYPES.get(resourceType ?? '')
   const url = webUrlOf(request.url)
   const method = request.method.toUpperCase()
-  return type && url && isKeepableRequestMethod(method)
-    ? { type, url, method }
+  return url &&
+    resourceType !== PREFLIGHT_TYPE &&
+    isKeepableRequestMethod(method)
+    ? { ...(type && { type }), url, method }
     : undefined
 }
 
@@ -279,5 +342,5 @@ function endOf({ clockOffsetMs }: KeptRequest, timestamp: number): number {
 function webUrlOf(text: string): URL | undefined {
   if (!URL.canParse(text)) return undefined
   const url = new URL(text)
-  return url.protocol === 'http:' || url.protocol === 'https:' ? url : undefined
+  return WEB_PROTOCOLS.has(url.protocol) ? url : undefined
 }

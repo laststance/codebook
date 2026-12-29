@@ -206,14 +206,14 @@ const NOTHING_SENT: ExtensionRequestsFact = {
   operation: 0,
   requests: [],
   omitted: 0,
+  resources: 0,
   settled: true,
   sentence:
     'No request of the extension was observed between the start of the opening and this pause.',
 }
 
-// Value: protects=the chat reads a stop once, with its values and what the extension had sent up to it; fails_when=the stop is told as captured before the requests are known, so the chat explains it without them, or they are read for another time than the pause's own; seam=the harness's adapter events and a held reading; no_claim=what is listed (extensionRequestLog.test.ts)
-test('a stop is told once its values and the requests sent up to it are both known', async () => {
-  // Arrange
+/** A run with a stop at the opening whose requests are read when the test says so. */
+async function runWithHeldRequests() {
   const askedFor: number[] = []
   let answer: (fact: ExtensionRequestsFact) => void = () => undefined
   const run = await attachedRun(
@@ -226,19 +226,40 @@ test('a stop is told once its values and the requests sent up to it are both kno
     },
   )
   await run.debug.registerStops(SIGNAL())
-  // Act
   run.hitPopup(2)
-  await until(() => run.editor.captureCalls() === 1)
-  // gstack-timing-ok: a negative check; a slow runner can only miss an early capture, never fail a correct one
-  await new Promise((resolve) => setTimeout(resolve, 20))
+  await until(() => run.debug.pauses()[0]?.captured !== undefined)
+  return { ...run, askedFor, tellRequests: (): void => answer(NOTHING_SENT) }
+}
+
+// Value: protects=the chat reads a stop once, with its values and what the extension had sent up to it; fails_when=the stop reads as captured before the requests are known, so the chat explains it without them, or they are read for another time than the pause's own; seam=the harness's adapter events and a held reading; no_claim=what is listed (extensionRequestLog.test.ts)
+test('a stop reads as captured once its values and the requests sent up to it are both known', async () => {
+  // Arrange
+  const run = await runWithHeldRequests()
   const whileReading = run.debug.pauses()[0]?.status
-  answer(NOTHING_SENT)
+  // Act
+  run.tellRequests()
   await until(() => run.debug.pauses()[0]?.status === 'captured')
   // Assert
   const [pause] = run.debug.pauses()
   assert.equal(whileReading, 'capturing')
-  assert.deepEqual(askedFor, [pause?.pausedAtMs])
-  assert.deepEqual(plain(pause?.captured?.requests), NOTHING_SENT)
+  assert.deepEqual(run.askedFor, [pause?.pausedAtMs])
+  assert.deepEqual(plain(pause?.requests), NOTHING_SENT)
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
+// Value: protects=the values of a stop are never lost to a slow answer about its requests: the run hears of them first, so a learner who presses Continue in the editor meanwhile keeps them in the replay; fails_when=the run hears of the values only together with the requests; seam=the harness's adapter events and a held reading; no_claim=how long a busy page takes to answer
+test('the values of a stop are told to the run while its requests are still being read', async () => {
+  // Arrange
+  const run = await runWithHeldRequests()
+  // Act
+  const toldBefore = run.changes()
+  const heard = run.debug.pauses()[0]
+  run.editor.adapter.learnerContinues(run.page)
+  await until(() => run.debug.pauses().length === 0)
+  // Assert
+  assert.equal(heard?.captured?.stopIndex, 1)
+  assert.equal(toldBefore > 1, true)
   await run.debug.release()
   await run.editor.dispose()
 })
@@ -265,6 +286,55 @@ test('a stop whose values could not be read still tells the requests sent up to 
   const [pause] = run.debug.pauses()
   assert.equal(pause?.captured, undefined)
   assert.deepEqual(plain(pause?.requests), NOTHING_SENT)
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
+// Value: protects=a worker that Chrome ends just as it reaches a stop ends the run with its reason, and no pause stands that nobody can continue; fails_when=the pause is opened for a session that is gone, and the run waits until the pause's own limit; seam=the harness's adapter events and target list; no_claim=how often a real worker ends then
+test('a worker that ends while it is looked at opens no pause and ends the run as lost', async () => {
+  // Arrange
+  let answer: Promise<void> | undefined
+  let letAnswer: () => void = () => undefined
+  const run = await attachedRun(
+    [
+      {
+        file: 'service-worker.js',
+        line: 3,
+        context: 'service-worker',
+        afterClick: 0,
+      },
+    ],
+    {
+      readTargets: async () => {
+        await answer
+        return [
+          { targetId: SURFACE_TARGET, type: 'page', url: SURFACE_URL },
+          { targetId: 'worker', type: 'service_worker', url: WORKER_URL },
+        ]
+      },
+    },
+  )
+  await run.debug.registerStops(SIGNAL())
+  const worker = await run.editor.addChild({
+    kind: 'service_worker',
+    id: 'worker-session',
+  })
+  answer = new Promise<void>((resolve) => {
+    letAnswer = resolve
+  })
+  // Act
+  run.editor.adapter.stop(
+    worker,
+    'breakpoint',
+    [run.editor.adapterIdAt(worker, 'service-worker.js', 3)],
+    { file: run.editor.path('service-worker.js'), line: 3 },
+  )
+  run.editor.adapter.end(worker)
+  letAnswer()
+  await until(() => run.failures.length === 1)
+  // Assert
+  assert.equal(run.failures[0]?.code, 'SERVICE_WORKER_LOST')
+  assert.deepEqual(run.debug.pauses(), [])
   await run.debug.release()
   await run.editor.dispose()
 })

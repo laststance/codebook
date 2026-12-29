@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import type { ResolvedExtensionStop } from '../chromeExtensionContracts'
 import { CHROME_EXTENSION_PROFILE } from '../constants'
+import { StudyError } from '../errors'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { createHarness } from './helpers'
@@ -143,7 +144,7 @@ test('the view shows the surface once it goes to its own page, and a pause befor
   await harness.run.stop()
 })
 
-// Value: protects=a reader learns why a declared stop shows nothing: its line ran beside its operation, or was never seen; fails_when=the ended run only lists the numbers of the stops it missed, or names a reason while a stop can still be reached; seam=the harness's debugger; no_claim=when a real debugger notes a side (chromeExtensionDebuggerOperations.test.ts)
+// Value: protects=a reader learns why a declared stop shows nothing: its line ran beside its operation, or its operation never came; fails_when=the ended run only lists the numbers of the stops it missed, or names a reason while a stop can still be reached; seam=the harness's debugger; no_claim=when a real debugger notes a side (chromeExtensionDebuggerOperations.test.ts)
 test('an ended run says of each stop it missed on which side of its operation the line ran', async () => {
   // Arrange
   const harness = createRunHarness({
@@ -157,7 +158,7 @@ test('an ended run says of each stop it missed on which side of its operation th
   assert.equal(whileRunning, undefined)
   assert.deepEqual(harness.run.view().stopsMissed, [
     { stop: 1, reason: 'ran-before-its-operation' },
-    { stop: 2, reason: 'not-seen' },
+    { stop: 2, reason: 'operation-not-performed' },
   ])
 })
 
@@ -260,4 +261,195 @@ test('codebook_start and an operation answer a stop only once its values are rea
     'operation',
   ])
   assert.equal(answer.state?.chromeExtension?.pauses.at(0)?.status, 'captured')
+})
+
+// Value: protects=a popup with a picture that does not come, or a frame that never answers, can be explained: it worked in every run before the opening was followed; fails_when=the start waits for the loaded page and ends the run without it; seam=the harness's document, which stays interactive; no_claim=which pages keep loading
+test('a popup that never finishes loading becomes ready without its last picture', async () => {
+  // Arrange
+  const harness = createRunHarness({
+    readyState: () => 'interactive',
+    timings: { boundMs: 60 },
+  })
+  // Act
+  await harness.run.prepare()
+  // Assert
+  assert.equal(harness.run.view().phase, 'ready')
+  await harness.run.stop()
+})
+
+// Value: protects=a stop of what an extension does with its first answer is reached: the opening goes on while a request of it has no answer; fails_when=the run counts as ready half a second after the page loaded, so the chat clicks and the stop is missed; seam=the harness's connection and debugger; no_claim=how long a server takes
+test('the opening goes on until its request is answered, and pauses at the stop behind the answer', async () => {
+  // Arrange
+  const harness = createRunHarness({
+    resolved: resolvedHarnessRun({ stops: [OPENING_STOP] }),
+    surfaceAnswers: {
+      'Page.navigate': () => {
+        harness.surface.emit(
+          'Network.requestWillBeSent',
+          {
+            requestId: '1',
+            type: 'Fetch',
+            request: { url: 'http://localhost:4230/links', method: 'GET' },
+            wallTime: Date.now() / 1_000,
+            timestamp: 5,
+          },
+          'surface-session',
+        )
+        return {}
+      },
+    },
+  })
+  harness.debuggerState.notReached = [1]
+  let isPrepared = false
+  // Act
+  const preparing = harness.run.prepare().then(() => (isPrepared = true))
+  // gstack-timing-ok: longer than the quiet time after which an opening without a request has ended; a slow runner only waits longer
+  await new Promise((resolve) => setTimeout(resolve, 900))
+  const isPreparedWhileWaiting = isPrepared
+  harness.surface.emit(
+    'Network.responseReceived',
+    { requestId: '1', timestamp: 6, response: { status: 200 } },
+    'surface-session',
+  )
+  harness.debuggerState.notReached = []
+  harness.openDeclaredPause(1, 'page')
+  const phaseAtStop = harness.run.view().phase
+  await continueOpening(harness)
+  await preparing
+  // Assert
+  assert.equal(isPreparedWhileWaiting, false)
+  assert.equal(phaseAtStop, 'paused')
+  assert.equal(harness.run.view().phase, 'ready')
+  await harness.run.stop()
+})
+
+// Value: protects=Stop answers at once while the extension's page is held back, as by a stop in a worker that serves the extension's own files; fails_when=the run waits for Chrome's answer first and leaves the browser unconfirmed; seam=the harness's connection, which never answers the navigation; no_claim=how such a worker behaves in Chrome
+test('a stop of the run while its page is held back ends it without waiting for the page', async () => {
+  // Arrange
+  const harness = createRunHarness({
+    surfaceAnswers: { 'Page.navigate': () => new Promise(() => undefined) },
+  })
+  const preparing = harness.run.prepare().catch(() => undefined)
+  await waitUntil(
+    () => harness.surface.methods().includes('Page.navigate'),
+    'the page to be asked for',
+  )
+  // Act
+  const startedAt = performance.now()
+  await harness.run.stop()
+  await preparing
+  // Assert
+  assert.equal(performance.now() - startedAt < 5_000, true)
+  assert.deepEqual(harness.run.view().cleanup, {
+    profileLeft: false,
+    exitConfirmed: true,
+  })
+})
+
+// Value: protects=a learner hears why an extension that asks a question as it starts cannot be followed; fails_when=the run ends with a page that did not load, or goes on beside a blocked page; seam=the harness's executor, which hears the dialog; no_claim=that Chrome reports it (chromeExtensionActionExecutor.test.ts)
+test('a dialog that the extension opens while it starts ends the run with that reason', async () => {
+  // Arrange
+  const refusal = new StudyError(
+    'DIALOG_UNDECLARED',
+    'The extension opened its own confirm dialog before any click.',
+  )
+  const harness = createRunHarness({
+    readyState: () => 'loading',
+    surfaceAnswers: {
+      'Page.navigate': () => {
+        harness.executorInput.current?.onDialogBeforeAnyClick?.(refusal)
+        return {}
+      },
+    },
+  })
+  // Act
+  const failure = await harness.run.prepare().then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  // Assert
+  assert.equal(failure instanceof Error && failure.message, refusal.message)
+  assert.equal(harness.run.view().runFailure?.code, 'DIALOG_UNDECLARED')
+})
+
+/** Starts a run with a stop at the opening under the real service, and answers with what the chat got. */
+async function startedAtOpening(
+  harness: Awaited<ReturnType<typeof createHarness>>,
+  runHarness: ReturnType<typeof createRunHarness>,
+) {
+  harness.service.environment.createChromeExtensionRun = async () =>
+    runHarness.run
+  const input = {
+    instanceId: harness.service.instanceId,
+    profile: CHROME_EXTENSION_PROFILE,
+    key: 'start-3',
+    configuration: chromeExtensionConfigurationOf(harness),
+  }
+  return { input, answer: await harness.service.startOnStoredBook(input) }
+}
+
+// Value: protects=a chat that sends a click, or its start again, while the extension stands at a stop of its opening learns what to do: continue; fails_when=the click tells it to wait for a run that only the continuation makes ready, or the repeated start waits its full time; seam=the run harness under the real service; no_claim=what a chat does with the answer
+test('a click at a stop of the opening asks for the continuation, and the same start answers the stop again', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const runHarness = runThatPausesWhileOpening()
+  const { input, answer } = await startedAtOpening(harness, runHarness)
+  // Act
+  const refusal = await Promise.resolve()
+    .then(() =>
+      harness.service.performAction({
+        instanceId: harness.service.instanceId,
+        runId: answer.runId,
+        key: 'click-1',
+        action: 'extension-click',
+      }),
+    )
+    .then(
+      () => undefined,
+      (error: { code: string }) => error.code,
+    )
+  const startedAt = performance.now()
+  const again = await harness.service.startOnStoredBook(input)
+  // Assert
+  assert.equal(refusal, 'RUN_PAUSED')
+  assert.equal(performance.now() - startedAt < 5_000, true)
+  assert.equal(again.runId, answer.runId)
+  assert.equal(again.state?.chromeExtension?.pauses.at(0)?.stopIndex, 1)
+  assert.equal(again.extension?.manifest.name, 'Harness extension')
+})
+
+// Value: protects=the chat goes on from click to click without polling: the continuation of a stop in the first of two clicks answers once the second can be sent; fails_when=it answers only at its time limit, without saying that the run waits for the next click; seam=the run harness under the real service; no_claim=how long a real click's work takes
+test('continuing a stop of the first of two clicks answers ready for the second', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  let endWork: () => void = () => undefined
+  const work = new Promise<void>((resolve) => (endWork = resolve))
+  const runHarness = createRunHarness({
+    receipts: {
+      1: async () => {
+        runHarness.openDeclaredPause(1, 'page')
+        return settledReceipt(1, work, 'paused')
+      },
+    },
+  })
+  const { answer } = await startedAtOpening(harness, runHarness)
+  await runHarness.run.click()
+  const [pause] = runHarness.pauses.list()
+  assert.ok(pause)
+  // Act
+  const continuing = harness.service.continueToNextState({
+    participant: 'extension',
+    sessionId: pause.sessionId,
+    threadId: pause.threadId,
+    generation: pause.generation,
+    instanceId: harness.service.instanceId,
+    runId: answer.runId,
+    answer: 'next',
+  })
+  setTimeout(endWork, 50)
+  const continued = await continuing
+  // Assert
+  assert.equal('next' in continued && continued.next, 'ready')
 })

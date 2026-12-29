@@ -263,6 +263,26 @@ test('observe accepts text, storage and popup and refuses another kind', () => {
   assert.match(refusal.message, /^configuration\.observe/)
 })
 
+// protects=a popup can stand over what the repository really holds: a document, a picture, a page with its view; fails_when=only web pages pass, or a file that a browser would load down is taken and the start fails later; no_claim=that the browser shows it (chromeExtensionOpeningRealChrome.test.ts)
+test('a popup opens over any file that a browser shows, and over no other', () => {
+  // Arrange
+  const withPage = (pagePath: string) =>
+    baselineConfiguration({ surface: { kind: 'popup' }, tab: { pagePath } })
+  // Act
+  const accepted = [
+    'docs/paper.PDF',
+    'site/index.html?view=list#top',
+    'images/logo.svg',
+  ].map((path) => chromeExtensionConfigSchema.safeParse(withPage(path)).success)
+  const refusal = refusalOf(withPage('release/app.zip'))
+  // Assert
+  assert.deepEqual(accepted, [true, true, true])
+  assert.equal(
+    refusal.message,
+    'configuration.tab.pagePath: expected a file inside the repository that a browser shows: .html, .htm, .pdf, .txt, .json, .xml, .svg, .png, .jpg, .jpeg, .gif, .webp. See codebook://help/chrome-extension.',
+  )
+})
+
 test('a seed node with both a url and children is refused as SEED_INVALID naming the node and the field', () => {
   // protects=SR5 seed edge; fails_when=both are accepted or the wrong code is used; no_claim=the tree is written to a profile
   // Arrange

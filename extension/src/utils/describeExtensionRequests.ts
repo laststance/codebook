@@ -20,16 +20,21 @@ function describeRequest(
   request: ExtensionRequest,
   { surface, operation }: ExtensionRequestsSentenceInput,
 ): string {
-  const sender =
-    request.sentBy === 'service-worker'
-      ? 'the service worker'
-      : `the ${surface}`
+  const sender = {
+    surface: `the ${surface}`,
+    'service-worker': 'the service worker',
+    'offscreen-document': 'the offscreen document',
+  }[request.sentBy]
   const place =
     request.path === undefined
       ? `to ${request.host}`
       : `${request.host}${request.path}`
   const start = operation === 0 ? 'the start of the opening' : 'the input'
-  return `${sender} sent ${request.method} ${place} (${request.sentAfterMs} ms after ${start}, ${describeRequestState(request)})`
+  const act =
+    request.type === 'websocket'
+      ? `opened a WebSocket to ${request.host}${request.path ?? ''}`
+      : `sent ${request.method} ${place}`
+  return `${sender} ${act} (${request.sentAfterMs} ms after ${start}, ${describeRequestState(request)})`
 }
 
 /**
@@ -39,27 +44,25 @@ function describeRequest(
  * @param input - The operation, its requests and whether the list ends at a pause.
  * @returns
  * - at a pause: `Between operation 1's input and this pause, Codebook observed 1 request of the extension: the popup sent GET 127.0.0.1:4230/links (12 ms after the input, no answer yet).`
- * - of a whole operation: `In operation 1, Codebook observed …`; of the opening: `While the extension opened, Codebook observed …`
- * - without one: `No request of the extension was observed between operation 1's input and this pause.`
+ * - of a whole operation: `In operation 1, Codebook observed …`; of the opening: `Before operation 1, Codebook observed …`, since a request that leaves after the page has loaded, while the run waits for its first click, belongs to it too
+ * - without one: `No request of the extension was observed between operation 1's input and this pause.`; where pictures, styles, fonts or scripts were loaded, `No request of the extension's code was observed …`, with their number
  * @example
- * describeExtensionRequests({ operation: 1, requests: [], omitted: 0, settled: true, surface: 'popup', until: 'end' })
+ * describeExtensionRequests({ operation: 1, requests: [], omitted: 0, resources: 0, settled: true, surface: 'popup', until: 'end' })
  * // => 'No request of the extension was observed in operation 1.'
  */
 export function describeExtensionRequests(
   input: ExtensionRequestsSentenceInput,
 ): string {
-  const { operation, requests, omitted, settled, until } = input
+  const { operation, requests, omitted, resources, settled, until } = input
   const isOpening = operation === 0
   const start = isOpening
     ? 'the start of the opening'
     : `operation ${operation}'s input`
-  const whole = isOpening
-    ? 'while the extension opened'
-    : `in operation ${operation}`
+  const whole = isOpening ? 'before operation 1' : `in operation ${operation}`
   const span = until === 'pause' ? `between ${start} and this pause` : whole
   const listed =
     requests.length === 0
-      ? `No request of the extension was observed ${span}.`
+      ? `No request of the extension${resources === 0 ? '' : "'s code"} was observed ${span}.`
       : `${span[0]?.toUpperCase()}${span.slice(1)}, Codebook observed ${countRequests(requests.length)} of the extension: ${requests
           .map((request) => describeRequest(request, input))
           .join('; ')}.`
@@ -67,8 +70,12 @@ export function describeExtensionRequests(
     omitted === 0
       ? ''
       : ` ${omitted} more ${omitted === 1 ? 'request is' : 'requests are'} not listed.`
+  const loaded =
+    resources === 0
+      ? ''
+      : ` ${countRequests(resources)} for pictures, styles, fonts or scripts ${resources === 1 ? 'is' : 'are'} only counted.`
   const unconfirmed = settled
     ? ''
     : ' A part of the extension did not answer in time, so this list may be incomplete.'
-  return `${listed}${unlisted}${unconfirmed}`
+  return `${listed}${unlisted}${loaded}${unconfirmed}`
 }

@@ -220,7 +220,7 @@ test('the bundled skill explains the opening first and tells the requests of a s
     'From API 1.79 on, the popup or page and the service worker run from their first statement on under the debugger',
     'put `afterClick` on each stop, `0` for what they do as they open, `n` for click n',
     '`codebook_start` can answer with the first stop of the opening (`phase` `paused`): explain it, and continue until the run is `ready`, before the first click',
-    '`requests.sentence` of a captured stop says what the extension had sent up to it',
+    '`requests.sentence` of a pause says what the extension had sent up to it',
     'a line that sends has sent nothing yet while it is paused',
     '`chromeExtension.stopsMissed` why a stop did not pause',
   ])

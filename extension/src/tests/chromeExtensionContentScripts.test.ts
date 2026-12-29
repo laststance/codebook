@@ -3573,7 +3573,7 @@ test('CodeRabbit PR #471 regressions: resolver, host fallback, reload sync, repl
     (error: unknown) =>
       error instanceof StudyError &&
       error.code === 'INVALID_CONFIGURATION' &&
-      /regular HTML file/.test(error.message),
+      /must name a regular file/.test(error.message),
   )
 
   // 5. Overlapping custom pagePath and stop file that changes mid-resolve is refused with SOURCE_CHANGED

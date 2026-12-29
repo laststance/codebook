@@ -69,14 +69,16 @@ const OPENING_REQUESTS: ExtensionRequestsFact = {
     },
   ],
   omitted: 0,
+  resources: 0,
   settled: true,
   sentence:
-    'While the extension opened, Codebook observed 1 request of the extension: the popup sent GET 127.0.0.1:4230/links (12 ms after the start of the opening, status 200 received).',
+    'Before operation 1, Codebook observed 1 request of the extension: the popup sent GET 127.0.0.1:4230/links (12 ms after the start of the opening, status 200 received).',
 }
 const NO_REQUESTS: ExtensionRequestsFact = {
   operation: 1,
   requests: [],
   omitted: 0,
+  resources: 0,
   settled: true,
   sentence:
     "No request of the extension was observed between operation 1's input and this pause.",
@@ -235,10 +237,11 @@ test('a new popup history is written as format 5 and keeps what the extension se
 
   // Act
   recorder.pauseOpened(PAGE_PAUSE)
-  recorder.captured(PAGE_PAUSE.pauseId, {
-    ...capturedStop({ stopIndex: 1, context: 'page' }),
-    requests: OPENING_REQUESTS,
-  })
+  recorder.captured(
+    PAGE_PAUSE.pauseId,
+    capturedStop({ stopIndex: 1, context: 'page' }),
+  )
+  recorder.requestsRead(PAGE_PAUSE.pauseId, OPENING_REQUESTS)
   recorder.pauseClosed(PAGE_PAUSE.pauseId, 'continue')
   recorder.pauseOpened(WORKER_PAUSE)
   recorder.requestsRead(WORKER_PAUSE.pauseId, NO_REQUESTS)
@@ -253,7 +256,7 @@ test('a new popup history is written as format 5 and keeps what the extension se
     },
     {
       requests: [OPENING_REQUESTS],
-      stopsMissed: [{ stop: 3, reason: 'ran-before-its-operation' }],
+      stopsMissed: [{ stop: 3, reason: 'operation-not-performed' }],
     },
   )
   await recorder.seal({}, 5_000)
@@ -271,17 +274,15 @@ test('a new popup history is written as format 5 and keeps what the extension se
     history.header.declaredStops.map(({ afterClick }) => afterClick),
     [0, undefined, 1],
   )
-  const capture = history.entries.find((entry) => entry.type === 'capture')
   const closes = history.entries.filter((entry) => entry.type === 'pause-close')
   const result = history.entries.find((entry) => entry.type === 'result')
-  assert.deepEqual(capture?.requests, OPENING_REQUESTS)
   assert.deepEqual(
     closes.map(({ requests }) => requests),
-    [undefined, NO_REQUESTS],
+    [OPENING_REQUESTS, NO_REQUESTS],
   )
   assert.deepEqual(result?.requests, [OPENING_REQUESTS])
   assert.deepEqual(result?.stopsMissed, [
-    { stop: 3, reason: 'ran-before-its-operation' },
+    { stop: 3, reason: 'operation-not-performed' },
   ])
 })
 

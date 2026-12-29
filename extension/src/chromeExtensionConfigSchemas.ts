@@ -1,7 +1,10 @@
+import { posix } from 'node:path'
+
 import { z } from 'zod'
 
 import type { ExtensionSeedBookmark } from './chromeExtensionContracts'
 import {
+  BROWSER_PAGE_EXTENSIONS,
   CHROME_EXTENSION_ADAPTERS,
   EXTENSION_BUILD_ARGUMENT_LIMIT,
   EXTENSION_BUILD_ARGUMENT_LIMIT_CHARS,
@@ -166,9 +169,17 @@ const surfaceSchema = z.discriminatedUnion('kind', [
   }),
 ])
 
-/** The page in the tab that a popup opens over: a page of the repository, or one that Codebook makes with the title. */
+/** The page in the tab that a popup opens over: a file of the repository that a browser shows, or one that Codebook makes with the title. */
 const popupTabSchema = z.strictObject({
-  pagePath: servedPagePathSchema.optional(),
+  pagePath: extensionPathSchema
+    .refine(
+      (address) =>
+        BROWSER_PAGE_EXTENSIONS.includes(
+          posix.extname(splitExtensionPageAddress(address).path).toLowerCase(),
+        ),
+      `expected a file inside the repository that a browser shows: ${BROWSER_PAGE_EXTENSIONS.join(', ')}`,
+    )
+    .optional(),
   title: z.string().min(1).max(EXTENSION_TAB_TITLE_LIMIT_CHARS).optional(),
 })
 

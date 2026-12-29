@@ -34,8 +34,6 @@ export type ExtensionScriptStep =
       context: 'page' | 'service-worker'
       /** Records a source hash the executed text does not have, so the stop's source cannot be proven (a partial stop). */
       staleSource?: boolean
-      /** What the extension had sent up to the stop. */
-      requests?: ExtensionRequestsFact
     }
   | {
       at: number
@@ -45,6 +43,8 @@ export type ExtensionScriptStep =
       reason?: ExtensionPauseCloseReason
       /** When the pause left the open set, for a close journaled later. */
       endedAtMs?: number
+      /** What the extension had sent up to the stop. */
+      requests?: ExtensionRequestsFact
     }
   | {
       at: number
@@ -138,13 +138,13 @@ export async function writeExtensionHistory(
         ),
         debuggerSnapshot: capture.snapshot,
         facts: {},
-        ...(step.requests && { requests: step.requests }),
       })
     } else if (step.type === 'close')
       await writer.appendPauseClose({
         pauseId: step.pauseId,
         reason: step.reason ?? 'continue',
         ...(step.endedAtMs === undefined ? {} : { endedAtMs: step.endedAtMs }),
+        ...(step.requests && { requests: step.requests }),
       })
     else if (step.type === 'frame') {
       const width = step.width ?? 720

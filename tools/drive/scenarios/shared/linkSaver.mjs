@@ -19,8 +19,10 @@ export const linkSaver = {
       )
     if (await isAnswering()) throw new Error('Port 4230 is taken')
     const server = spawn('node', ['server/server.js'], { stdio: 'ignore' })
-    // A drive that fails leaves no server behind.
+    // A drive that fails or is ended from outside leaves no server behind.
     process.on('exit', () => server.kill())
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
+      process.on(signal, () => process.exit(1))
     for (let look = 0; look < 50; look++) {
       if (await isAnswering()) break
       await new Promise((go) => setTimeout(go, 100))
