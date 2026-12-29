@@ -6,6 +6,10 @@
 .env.*
 !.env.example
 
+# Written by tools beside the work: Serena's index, gstack's weekly reports
+.serena/
+/retros/
+
 # Large or private runtime evidence; keep sanitized manifests in cycle records
 artifacts/
 # Raw takes of the development-only host event recorder (tools/host-event-recorder)

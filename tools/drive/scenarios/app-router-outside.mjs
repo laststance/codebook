@@ -1,6 +1,8 @@
+// The last stop stands on a line without a pause of its own, and its citation ends there: the run goes on and says so.
 export default {
   application: 'several-pages',
   name: 'A stop past its citation',
+  endsWith: 'the citation of the stop ends at line',
   entryPath: '/sign-in',
   before: [{ kind: 'visible', selector: '#name' }],
   afterAll: [{ kind: 'visible', selector: '#total' }],

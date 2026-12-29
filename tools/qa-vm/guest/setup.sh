@@ -1,18 +1,19 @@
 # setup.sh <node version> <all | part…>: runs in the QA machine. Called by setup-guest.sh; ends with the line `END <failures>`.
+# APPLICATIONS names another folder to install into, to try the script on a machine that has everything.
 set -u
 node_version=$1; shift; parts=" $* "; [ "$parts" = " all " ] && parts=" node vscode cursor devin chrome obs settings "
-work=$(mktemp -d); failures=0
+work=$(mktemp -d); failures=0; applications=${APPLICATIONS:-/Applications}
 # Installs one application from its maker's own address, after the checks macOS makes itself; one that stands there is left alone.
 app() { # name of the .app, Apple team id of its maker, address
   local name=$1 team=$2 address=$3 file folder found
-  [ -d "/Applications/$name.app" ] && { echo "$name: there"; return; }
+  [ -d "$applications/$name.app" ] && { echo "$name: there"; return; }
   file="$work/$name.download"; folder="$work/$name"; mkdir -p "$folder"
   curl -sSfL -o "$file" "$address" || { echo "$name: download failed"; return 1; }
   if hdiutil attach -quiet -nobrowse -readonly -mountpoint "$folder/disk" "$file" 2>/dev/null; then found=$(ls -d "$folder"/disk/*.app | head -1)
   else ditto -x -k "$file" "$folder/files" && found=$(ls -d "$folder"/files/*.app | head -1); fi
   codesign -dv "$found" 2>&1 | grep -q "TeamIdentifier=$team" && spctl -a "$found" 2>/dev/null || { echo "$name: the signature is not its maker's"; return 1; }
-  ditto "$found" "/Applications/$name.app"; [ -d "$folder/disk" ] && hdiutil detach -quiet "$folder/disk"
-  rm -f "$file"; echo "$name: installed $(defaults read "/Applications/$name.app/Contents/Info" CFBundleShortVersionString)"
+  ditto "$found" "$applications/$name.app"; [ -d "$folder/disk" ] && hdiutil detach -quiet "$folder/disk"
+  rm -f "$file"; echo "$name: installed $(defaults read "$applications/$name.app/Contents/Info" CFBundleShortVersionString)"
 }
 part() { case "$parts" in *" $1 "*) shift; "$@" || failures=$((failures + 1));; esac; }
 node_and_pnpm() {
