@@ -107,6 +107,46 @@ test('a stop of the run while the extension opens ends it as stopped, with what 
   )
 })
 
+// Value: protects=a question about what an extension does as it opens ends whole: the run needs no made-up click, reads its result by itself and says what the opening changed; fails_when=the run waits for a click that nobody declared, the chat has to stop it and the replay reads as partial, or the result is compared with a state after the opening; seam=the harness's document and debugger; no_claim=what a real popup draws
+test('a run without a click completes after its opening and tells what the opening changed', async () => {
+  // Arrange
+  // The popup stands at its own page once the run has sent it there.
+  const harness = runThatPausesWhileOpening({
+    resolved: resolvedHarnessRun({
+      stops: [OPENING_STOP],
+      clicks: [],
+      observe: { kind: 'text', selector: '#list' },
+    }),
+    readText: () =>
+      harness.surface.methods().includes('Page.navigate')
+        ? { text: '3 links' }
+        : { missing: true },
+  })
+  // Act
+  const preparing = harness.run.prepare()
+  await waitUntil(
+    () => harness.run.view().phase === 'paused',
+    'the pause at the opening',
+  )
+  await continueOpening(harness)
+  await preparing
+  await waitUntil(
+    () => harness.run.view().phase === 'completed',
+    'the run to read its result',
+  )
+  // Assert
+  const { observed, result, runFailure } = harness.run.view()
+  assert.deepEqual(
+    [observed?.before, observed?.after, observed?.changed],
+    [{ missing: true }, { value: '3 links' }, true],
+  )
+  assert.deepEqual([result, runFailure], ['complete', undefined])
+  assert.equal(
+    harness.log.some((entry) => entry.startsWith('executor.run')),
+    false,
+  )
+})
+
 // Value: protects=the Application view shows the popup from its own document on, and before it says what is going on: a pause of the worker that starts first gets no picture of the empty page behind it; fails_when=the waiting page is shown or photographed as the extension; seam=the harness's view; no_claim=what a real popup draws before its first statement
 test('the view shows the surface once it goes to its own page, and a pause before that gets no picture', async () => {
   // Arrange

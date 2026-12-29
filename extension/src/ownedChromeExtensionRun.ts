@@ -1061,6 +1061,11 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.assertAccepting()
     this.cancelSetupTimer?.()
     await this.startRequests(resolved, browser, sessionId)
+    if (resolved.clicks.length === 0) {
+      // What the opening alone changes is told against the state before it.
+      this.reader = this.createReader(resolved, browser)
+      this.beforeRead = await this.reader.read()
+    }
     // A dialog that the extension opens as it starts blocks it: heard from the first statement on.
     this.executor = this.createExecutor(resolved, browser, debug, sessionId)
     this.operationBegun = 0
@@ -1205,17 +1210,32 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.assertAccepting()
     await (this.surfaceView ?? this.attachView(browser, sessionId))
     this.assertAccepting()
-    const isContentScript = resolved.surface.kind === 'content-script'
-    const surfaceOrigin = surfaceOriginOf(resolved)
     this.executor ??= this.createExecutor(resolved, browser, debug, sessionId)
-    this.reader = createExtensionObservationReader({
+    this.reader ??= this.createReader(resolved, browser)
+    this.beforeRead ??= await this.reader.read()
+    await this.requests?.readOperations()
+    this.assertAccepting()
+    debug.markReady()
+    this.cancelSetupTimer?.()
+    this.enterPhase('ready')
+    // A run about the opening alone has nothing left to do but to read what it left.
+    if (resolved.clicks.length === 0) void this.observe()
+  }
+
+  /** Makes what reads the declared result. */
+  private createReader(
+    resolved: ResolvedExtensionRun,
+    browser: OwnedExtensionBrowser,
+  ): ExtensionObservationReader {
+    const isContentScript = resolved.surface.kind === 'content-script'
+    return createExtensionObservationReader({
       cdp: browser.cdp,
       extensionId: resolved.extensionId,
       observe: resolved.observe,
       surfaceSessionId: () =>
         this.surfaceGone ? undefined : this.surfaceSessionId,
       surfaceIsExtensionOrigin: !isContentScript,
-      surfaceOrigin,
+      surfaceOrigin: surfaceOriginOf(resolved),
       allowShadowDom: isContentScript,
       ...(browser.acquireExtensionStorageSession === undefined
         ? {}
@@ -1227,12 +1247,6 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         ? {}
         : { readTimeoutMs: this.timings.readTimeoutMs }),
     })
-    this.beforeRead = await this.reader.read()
-    await this.requests?.readOperations()
-    this.assertAccepting()
-    debug.markReady()
-    this.cancelSetupTimer?.()
-    this.enterPhase('ready')
   }
 
   /** Makes what performs the run's clicks and answers its dialogs. */

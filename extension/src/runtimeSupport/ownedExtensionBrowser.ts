@@ -1011,7 +1011,7 @@ function isWindowlessTab(error: unknown): boolean {
 
 /**
  * Triggers the extension's toolbar action on a tab, which opens the popup set for it. Called by {@link openWaitingPopup}.
- * @param tabTargetId - The page that Codebook opened for the popup; the empty first tab when left out.
+ * @param tabTargetId - The page that Codebook opened for the popup; the empty first tab when left out. Chrome opens the popup over the tab in front of that tab's window, and lets the extension read that one.
  * @throws {@link StudyError} `POPUP_NOT_OPENED` when no such tab takes the action within the open bound.
  */
 async function triggerAction(

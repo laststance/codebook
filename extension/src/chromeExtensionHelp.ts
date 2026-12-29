@@ -767,7 +767,7 @@ export function chromeExtensionHelp() {
       claimable:
         'true only when the run completed and its observation was read (changed, unchanged or missing). Report a result as observed only when claimable is true.',
       changed:
-        'chromeExtension.observed.changed compares the value before the first click with the value after the last one. When changed is false, never say the clicks caused a result.',
+        'chromeExtension.observed.changed compares the value before the first click, or before the opening in a run without clicks, with the value after the last one. When changed is false, never say the clicks caused a result.',
       observed:
         'before and after each read: a value (masked, cut), missing (the element or key is absent), or unavailable with its cause. A real null is a value and differs from missing and unavailable. observed is null after a stop before the last click.',
       stopsNotReached:
@@ -803,7 +803,7 @@ export function chromeExtensionHelp() {
     ],
     tab: `Popup only (MCP API ${EXTENSION_OPENING_API}): the page the learner had in front when they pressed the extension's icon, which chrome.tabs.query and chrome.scripting meet. tab { pagePath } serves a file of the repository that a browser shows (.html, .pdf, a picture, text), with the files beside it, on this computer while the run lives; tab { title } serves an empty page of that title; without tab the popup stands over a blank page. When the popup reads the page itself, manifest permissions decide what it gets: activeTab is granted, as by the icon.`,
     limits: [
-      `At most ${EXTENSION_CLICK_LIMIT} actions (clicks), each with a title of 1 to 80 characters and an optional dialog (accept or dismiss), and ${EXTENSION_STOP_LIMIT} stops.`,
+      `At most ${EXTENSION_CLICK_LIMIT} actions (clicks), each with a title of 1 to 80 characters and an optional dialog (accept or dismiss), and ${EXTENSION_STOP_LIMIT} stops. None for a question about the opening alone (API ${EXTENSION_OPENING_API}): leave clicks out, give every stop afterClick 0, and after the last pause the run reads its result by itself.`,
       'The kinds of an action are the page run\'s: click (the default) or dblclick { selector, inputs? }, text { selector, text } (replaces the content of one text control), choose { selector, value } (a select or radio), press { key, selector? } (for example "Enter" or "Control+k"), and on a content-script surface reload.',
       'A password or one-time code is never typed from the chat (SECRET_INPUT_FROM_CHAT): choose an action that needs none.',
       `The run deadline is ${REPOSITORY_RUN_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s; a pause longer than ${PAUSE_HOLD_SECONDS} s ends the run (${EXTENSION_WORKER_PAUSE_HOLD_MS / MILLISECONDS_PER_SECOND} s for a service-worker stop); a continuation answer waits about ${(ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND).toFixed(0)} s and then reports the latest state without next.`,

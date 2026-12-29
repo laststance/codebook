@@ -177,6 +177,54 @@ for (const { name, tab, shown } of [
   )
 }
 
+// Value: protects=an extension that reads the page in front can be shown with a page that the chat prepared by a call of its own: pressing its icon lets it read that page, as for a learner; fails_when=Codebook brings another tab to the front before it presses the icon, so the page's address stays hidden from the extension; seam=a server of the test's own; no_claim=an extension that may read every page anyway
+test(
+  'real Chrome: the popup may read the page that the seed put in front',
+  { timeout: TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const server = createServer((_request, response) =>
+      response.end('<title>In front</title>'),
+    )
+    await new Promise<void>((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve()),
+    )
+    context.after(() => {
+      server.close()
+      server.closeAllConnections()
+    })
+    const { port } = server.address() as AddressInfo
+    const folder = await writeExtension(context, {
+      'manifest.json': JSON.stringify({
+        manifest_version: 3,
+        name: 'Reads the page in front',
+        version: '1.0',
+        permissions: ['activeTab'],
+        action: { default_popup: 'popup.html' },
+      }),
+    })
+    // Act
+    const browser = await openPopup(context, chrome, folder, {
+      seed: {
+        calls: [
+          {
+            method: 'chrome.tabs.create',
+            arguments: [{ url: `http://127.0.0.1:${port}/article` }],
+          },
+        ],
+      },
+    })
+    const title = await askPopup(
+      browser,
+      'chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => tab.title)',
+    )
+    // Assert
+    assert.equal(title, 'In front')
+  },
+)
+
 // Value: protects=what an extension keeps of the learner's tabs holds none of Codebook's: a list of closed tabs is empty when nobody closed one; fails_when=a page of Codebook's own opens and closes while the extension's worker runs; seam=none; no_claim=a run with a seed, whose calls need such a page before the opening
 test(
   'real Chrome: an extension that keeps closed tabs finds none when its popup opens',
