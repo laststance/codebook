@@ -21,7 +21,7 @@ export function threadCpuSnapshot(
 
 /**
  * Reads the processor time the calling thread has used, as a clock for {@link shortestTimesInTurns} that stands still while the thread waits for a processor.
- * Why: under the parallel suite the elapsed time of a run also counts the other processes' work, which no number of turns takes out for certain. Used in the worker of the select-pairs timing test in `withServedAddressesDeepNesting.test.ts`.
+ * Why: under the parallel suite the elapsed time of a run also counts the other processes' work, which no number of turns takes out for certain. Used in the worker of the select-pairs timing test in `withServedAddressesSelectPairs.test.ts`.
  * @returns The thread's user and system time in milliseconds.
  * @throws When the runtime cannot read a thread's processor time, so a comparison never mixes two clocks.
  * @example

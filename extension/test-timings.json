@@ -13742,17 +13742,22 @@
       }
     },
     "withServedAddressesDeepNesting.test.js": {
-      "totalMs": 62602,
+      "totalMs": 50164,
       "tests": {
-        "select pairs under deep nesting slow the reader down at most twice as much as they slow the HTML parser alone": 8470,
-        "the reader filters a page of more than 1 MB of deep plain, table-held or foreign nesting with unmatched ends of any name within four times the time of an ordinary page": 50164,
-        "the reader filters a page of more than 1 MB of select pairs after deep nesting, which it also reads by the select rules before 2025, within four times the time of an ordinary page": 3968
+        "the reader filters a page of more than 1 MB of deep plain, table-held or foreign nesting with unmatched ends of any name within four times the time of an ordinary page": 50164
       }
     },
     "withServedAddressesOpenSvg.test.js": {
       "totalMs": 38703,
       "tests": {
         "the reader filters a page of more than 1 MB with a select, a noscript and an svg open before its body end, or before its end without a body end, with its script tag put in as the reader serves it, within four times the time of an ordinary page served the same way": 38703
+      }
+    },
+    "withServedAddressesSelectPairs.test.js": {
+      "totalMs": 12438,
+      "tests": {
+        "select pairs under deep nesting slow the reader down at most twice as much as they slow the HTML parser alone": 8470,
+        "the reader filters a page of more than 1 MB of select pairs after deep nesting, which it also reads by the select rules before 2025, within four times the time of an ordinary page": 3968
       }
     },
     "withStorageLock.test.js": {
