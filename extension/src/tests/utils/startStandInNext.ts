@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -7,6 +7,7 @@ import { launchDevelopmentServer } from '../../utils/launchDevelopmentServer'
 
 import { endProcessesAfter } from './endProcessesAfter'
 import { freeLoopbackPort } from './freeLoopbackPort'
+import { removeTestFolder } from './removeTestFolder'
 
 /**
  * Starts a script in a new project folder the way a run starts Next: by the real launcher, with Next's own arguments.
@@ -23,7 +24,7 @@ export async function startStandInNext(
   prepare: (project: string) => Promise<void> = async () => undefined,
 ) {
   const project = await mkdtemp(join(tmpdir(), 'codebook-stand-in-next-'))
-  context.after(() => rm(project, { recursive: true, force: true }))
+  context.after(() => removeTestFolder(project))
   const port = await freeLoopbackPort()
   const executable = join(project, 'next.cjs')
   await writeFile(executable, `const port = ${port}\n${script}`)
