@@ -269,15 +269,20 @@ test('a manifest without a pnpm version, or not JSON, is named, so an unreadable
   )
 })
 
-// Value: protects=what the gate runs and what each check waits for: CI proves the rest on the same files (workflowPins.test.mjs names the command of each check that left); fails_when=a check is dropped, added or reordered, the suite starts before its build, or the script tests share the checkout whose build the suite reads; no_claim=each script's own command
-test('the gate runs the format check, the static complexity check, the build, the suite after it, and the script tests in a checkout of their own', () => {
+// Value: protects=what the gate runs and what each check waits for: CI proves the rest on the same files (workflowPins.test.mjs names the command of each check that left); fails_when=a check is dropped, added or reordered, the suite or the script tests start before the build, or the script tests share the checkout whose build the suite reads; no_claim=each script's own command
+test('the gate runs the format check, the static complexity check and the build, and after the build the suite and, in a checkout of their own, the script tests', () => {
   // Arrange
   const expected = [
     { name: '01-format-check', script: 'format:check' },
     { name: '02-health-static', script: 'health:static' },
     { name: '03-build', script: 'build' },
     { name: '04-suite', suite: true, after: ['03-build'] },
-    { name: '05-package-tests', script: 'test:package', ownCheckout: true },
+    {
+      name: '05-package-tests',
+      script: 'test:package',
+      ownCheckout: true,
+      after: ['03-build'],
+    },
   ]
 
   // Act
@@ -439,39 +444,41 @@ function startHeldGate(checks) {
   }
 }
 
-/** The checks of {@link startHeldGate}'s tests: a suite that needs a build, beside script tests that need nothing. */
+/** The checks of {@link startHeldGate}'s tests: one that needs nothing, and a suite and script tests that need a build. */
 const HELD_CHECKS = [
+  { name: '01-format-check' },
   { name: '03-build' },
   { name: '04-suite', suite: true, after: ['03-build'] },
-  { name: '05-package-tests' },
+  { name: '05-package-tests', after: ['03-build'] },
 ]
 
-// Value: protects=the time of the gate: the script tests run beside the build and the suite, the suite still waits for its build, and the lines show both by their start and end; fails_when=the checks run one after another again, or the suite reads a build that is not finished; no_claim=how long the real checks take
-test('checks without a prerequisite start with the gate, and the suite starts when its build has passed, beside the script tests', async () => {
+// Value: protects=the time of the gate: the suite and the script tests run beside each other, both wait for the build, and the lines show it by their start and end; fails_when=the checks run one after another again, or one of the two reads a build that is not finished; no_claim=how long the real checks take
+test('checks without a prerequisite start with the gate, and the suite and the script tests start together when the build has passed', async () => {
   // Arrange
   const gate = startHeldGate(HELD_CHECKS)
 
   // Act
+  await gate.whenStarted('01-format-check')
   await gate.whenStarted('03-build')
-  await gate.whenStarted('05-package-tests')
   const startedBeforeTheBuildEnded = [...gate.started]
+  gate.end('01-format-check', 0)
   gate.clock.ms = 27_000
   gate.end('03-build', 0)
   await gate.whenStarted('04-suite')
+  await gate.whenStarted('05-package-tests')
   gate.clock.ms = 450_000
   gate.end('04-suite', 0)
   gate.end('05-package-tests', 0)
   const { passed, summary } = await gate.verdict
 
   // Assert
-  assert.deepEqual(startedBeforeTheBuildEnded, ['03-build', '05-package-tests'])
+  assert.deepEqual(startedBeforeTheBuildEnded, ['01-format-check', '03-build'])
   assert.equal(passed, true)
-  assert.deepEqual(summary, [
-    'Checkout: clean',
+  assert.deepEqual(summary.slice(2), [
     '03-build exit=0 seconds=27 start=0 end=27',
     '04-suite suite: tests=3 pass=3 fail=0 cancelled=0 skipped=0 todo=0',
     '04-suite exit=0 seconds=423 start=27 end=450',
-    '05-package-tests exit=0 seconds=450 start=0 end=450',
+    '05-package-tests exit=0 seconds=423 start=27 end=450',
     'all checks seconds=450',
     'GATE: pass on abc',
   ])
@@ -503,30 +510,33 @@ test('the lines are printed as the checks end, and the summary holds them in the
   ])
 })
 
-// Value: protects=a failed build is told apart from a failed suite, and costs none of the other results; fails_when=the suite runs on a build that failed, its missing run counts as a pass, or the script tests are stopped; no_claim=none beyond protects
-test('a failed build leaves the suite unstarted with exit 125, and the script tests still run to their end', async () => {
+// Value: protects=a failed build is told apart from failed tests, and the checks that need none keep their result; fails_when=the suite or the script tests run on a build that failed, their missing run counts as a pass, or the format check is stopped; no_claim=none beyond protects
+test('a failed build leaves the suite and the script tests unstarted with exit 125, and the other checks still end', async () => {
   // Arrange
   const gate = startHeldGate(HELD_CHECKS)
-  // A suite that started all the same would end at once, and be seen, instead of holding the gate.
+  // A check that started all the same would end at once, and be seen, instead of holding the gate.
   gate.end('04-suite', 0)
+  gate.end('05-package-tests', 0)
 
   // Act
   gate.end('03-build', 2)
-  await gate.whenStarted('05-package-tests')
-  gate.end('05-package-tests', 0)
+  await gate.whenStarted('01-format-check')
+  gate.end('01-format-check', 0)
   const { passed, summary } = await gate.verdict
 
   // Assert
   assert.equal(passed, false)
-  assert.deepEqual(gate.started, ['03-build', '05-package-tests'])
+  assert.deepEqual(gate.started, ['01-format-check', '03-build'])
   assert.deepEqual(summary, [
     'Checkout: clean',
+    '01-format-check exit=0 seconds=0 start=0 end=0',
     '03-build exit=2 seconds=0 start=0 end=0',
     '04-suite not started: 03-build did not pass.',
     '04-suite exit=125 seconds=0 start=0 end=0',
-    '05-package-tests exit=0 seconds=0 start=0 end=0',
+    '05-package-tests not started: 03-build did not pass.',
+    '05-package-tests exit=125 seconds=0 start=0 end=0',
     'all checks seconds=0',
-    'GATE: fail (03-build, 04-suite) on abc',
+    'GATE: fail (03-build, 04-suite, 05-package-tests) on abc',
   ])
 })
 
@@ -563,8 +573,10 @@ test('failed tests of the suite and of the scripts are looked at again when ever
   // Arrange
   const gate = startHeldGate(HELD_CHECKS)
   const events = []
+  let linesAtTheFirstLook
   const lookAgainAt = (file) => async () => {
-    events.push(`${file} starts after ${gate.lines.at(-1)}`)
+    linesAtTheFirstLook ??= [...gate.lines]
+    events.push(`${file} starts`)
     // The other look would come in between if both ran at once.
     await Promise.resolve()
     events.push(`${file} ends`)
@@ -572,25 +584,33 @@ test('failed tests of the suite and of the scripts are looked at again when ever
   }
 
   // Act
+  gate.end('01-format-check', 0)
   gate.end('05-package-tests', 1, lookAgainAt('slot.test.mjs'))
   await gate.whenStarted('03-build')
   gate.end('03-build', 0)
   await gate.whenStarted('04-suite')
-  const eventsWhileTheSuiteRan = [...events]
   gate.end('04-suite', 1, lookAgainAt('amount.test.ts'))
   const { passed, summary } = await gate.verdict
 
   // Assert
   assert.equal(passed, true)
-  assert.deepEqual(eventsWhileTheSuiteRan, [])
+  // Both first runs had ended, in whichever order, before anything ran alone.
+  assert.deepEqual(
+    linesAtTheFirstLook
+      .filter((line) => line.includes('has failed tests'))
+      .toSorted(),
+    [
+      '04-suite has failed tests; their files run once more, alone, when the other checks have ended.',
+      '05-package-tests has failed tests; their files run once more, alone, when the other checks have ended.',
+    ],
+  )
   assert.deepEqual(events, [
-    'amount.test.ts starts after 04-suite has failed tests; their files run once more, alone, when the other checks have ended.',
+    'amount.test.ts starts',
     'amount.test.ts ends',
-    'slot.test.mjs starts after 04-suite exit=0 seconds=0 start=0 end=0',
+    'slot.test.mjs starts',
     'slot.test.mjs ends',
   ])
-  assert.deepEqual(summary, [
-    'Checkout: clean',
+  assert.deepEqual(summary.slice(2), [
     '03-build exit=0 seconds=0 start=0 end=0',
     '04-suite passed alone: amount.test.ts',
     '04-suite exit=0 seconds=0 start=0 end=0',
@@ -624,6 +644,7 @@ for (const [situation, lookAgain, line] of [
     const gate = startHeldGate(HELD_CHECKS)
 
     // Act
+    gate.end('01-format-check', 0)
     gate.end('03-build', 0)
     gate.end('04-suite', 1, lookAgain)
     gate.end('05-package-tests', 0)
@@ -631,7 +652,7 @@ for (const [situation, lookAgain, line] of [
 
     // Assert
     assert.equal(passed, false)
-    assert.deepEqual(summary.slice(2, 4), [
+    assert.deepEqual(summary.slice(3, 5), [
       line,
       '04-suite exit=1 seconds=0 start=0 end=0',
     ])
@@ -769,7 +790,7 @@ test('extension/.node-version pins the same Node as the root .node-version', asy
   assert.equal(extension, root)
 })
 
-// Value: protects=a gate that cannot hang: a check that prints nothing for the silence bound has its process tree ended and fails as exit 124, with a sentence in its log (local CodeRabbit CLI on the retro PR); fails_when=the gate waits for a silent check without end, or reports it as passed; why_new=the committed gate had no bound; seam=a real Node process that stays silent; no_claim=the 300 s default, and the end on a signal (endChildrenOnSignal's own tests)
+// Value: protects=a gate that cannot hang: a check that prints nothing for the silence bound has its process tree ended and fails as exit 124, with a sentence in its log (local CodeRabbit CLI on the retro PR); fails_when=the gate waits for a silent check without end, or reports it as passed; why_new=the committed gate had no bound; seam=a real Node process that stays silent; no_claim=the 600 s default, and the end on a signal (endChildrenOnSignal's own tests)
 test('a check silent past the bound is ended and fails with exit 124', async (context) => {
   // Arrange
   const folder = await mkdtemp(join(tmpdir(), 'codebook-gate-silence-'))

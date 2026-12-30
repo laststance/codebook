@@ -66,7 +66,7 @@ function leftOf({ root, head, git }) {
   }
 }
 
-// Value: protects=the time of the gate and the suite's build: the script tests run at the same time as the suite, in a checkout that is gone afterwards, and what they write to `dist` never reaches the gated one; fails_when=the two run one after another (each waits for the other here), the script tests write into the gated checkout, or their checkout stays; no_claim=the real package scripts and their time
+// Value: protects=the time of the gate and the suite's build: the script tests run at the same time as the suite, in a checkout that is gone afterwards, on a copy of the build, and what they write to `dist` never reaches the gated one; fails_when=the two run one after another (each waits for the other here), the script tests write into the gated checkout, or their checkout stays; no_claim=the real package scripts and their time
 test(
   'a gate runs the suite and the script tests at the same time, and leaves the gated checkout and its build as they were',
   { skip: isWindows },
@@ -166,7 +166,7 @@ test(
   },
 )
 
-// Value: protects=the owner's rule that a test which fails only for the load counts as passed, for the suite and for the script tests, without a second gate; fails_when=such a file fails the gate, the summary does not name it, or the script test runs again in a checkout that is gone; no_claim=how busy a machine has to be
+// Value: protects=the owner's rule that a test which fails only for the load counts as passed, for the suite and for the script tests, without a second gate; fails_when=such a file fails the gate, the summary does not name it, or the script test runs again in a checkout that is gone or without the build the package test took away; no_claim=how busy a machine has to be
 test(
   'a test file of the suite and one of the scripts that fail beside the others and pass alone pass the gate, and the summary names both',
   { skip: isWindows },
@@ -176,9 +176,15 @@ test(
       main: {
         'extension/src/tests/amount.test.ts': busyTest(join(folder, 'suite')),
         'extension/src/tests/other.test.ts': passingTest('stays'),
-        'extension/scripts/tests/slot.test.mjs': busyTest(
-          join(folder, 'scripts'),
-        ),
+        'extension/scripts/tests/slot.test.mjs': `${busyTest(join(folder, 'scripts'))}test('reads the build', () => {
+  if (!existsSync('dist/tests/amount.test.js')) throw new Error('no build')
+})
+`,
+        // As the real one does, which builds in the place of the finished build.
+        'extension/scripts/tests/package.test.mjs': `import { rmSync } from 'node:fs'
+import { test } from 'node:test'
+test('packs', () => rmSync('dist', { recursive: true }))
+`,
       },
     }))
     const { root, head } = repository

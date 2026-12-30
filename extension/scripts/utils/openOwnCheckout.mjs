@@ -36,7 +36,7 @@ async function removeCheckout(repository, checkout) {
 /**
  * Makes a second checkout of one commit, for steps that would disturb the first one, and takes it away when it is closed or when a signal ends this process.
  *
- * Why: the script tests build `extension/dist` anew, which the suite of the gated checkout reads at the same time.
+ * Why: one of the script tests empties `extension/dist` and builds it anew, while the suite of the gated checkout reads it.
  * Called by `gate.mjs` for a check marked `ownCheckout`, which closes it at every end of its own.
  * @param input.repository - The checkout the commit is in; its files are not written to.
  * @param input.checkout - Where the second checkout goes, an absolute path. One that a killed run left there is taken away first.
@@ -45,7 +45,7 @@ async function removeCheckout(repository, checkout) {
  * @returns `{ code, run, close }`: the exit code of `git worktree add`; `run`, which runs one step after the other and answers 1 without starting it when a signal is ending this process; and `close`, which takes the checkout away once the running step has ended.
  * @example
  * const own = await openOwnCheckout({ repository, checkout: join(out, 'package-checkout'), head, runStep })
- * try { await own.run({ file: 'pnpm', args: ['build'], cwd }) } finally { await own.close() }
+ * try { await own.run({ file: 'pnpm', args: ['install'], cwd }) } finally { await own.close() }
  */
 export async function openOwnCheckout({ repository, checkout, head, runStep }) {
   let lastStep = removeCheckout(repository, checkout)

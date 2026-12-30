@@ -455,7 +455,11 @@ test('refuses a summary whose gate failed', async () => {
   assert.equal(exit, 1)
   assert.match(err[0], /^E_GATE_NOT_PASSED: /)
   assert.ok(err.includes('no passing line for check 03-build'))
-  assert.ok(err.includes(`found: GATE: fail (03-build, 04-suite) on ${HEAD}`))
+  assert.ok(
+    err.includes(
+      `found: GATE: fail (03-build, 04-suite, 05-package-tests) on ${HEAD}`,
+    ),
+  )
 })
 
 // protects=a gate with another check set cannot authorize a merge; fails_when=a summary lacking one GATE_CHECKS line passes; no_claim=nothing

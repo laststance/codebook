@@ -5,27 +5,28 @@
 //   pnpm --dir extension gate                 every check; logs under artifacts/gate/<short HEAD>/
 //   pnpm --dir extension gate --out <folder>  logs in <folder>
 //   pnpm --dir extension gate --allow-dirty   also on uncommitted changes or without the newest main (a trial run, not a
-//                                             gate; 05-package-tests still tries the commit, without the changes)
-//   pnpm --dir extension gate --silence-seconds <n>  end a check silent this long (default 300)
+//                                             gate; 05-package-tests then tries the commit's files on the changed build)
+//   pnpm --dir extension gate --silence-seconds <n>  end a check silent this long (default 600)
 //
 // CI proves types, lint, duplication, dead code, import cycles, the Reader DOM checks, the measured health and the
 // compaction hook for the same pull request; `merge-pr.mjs` asks for those workflows, and `workflowPins.test.mjs` names the
 // command of each. The gate keeps what CI does not run: the suite on this system, and the script tests.
 //
-// A check starts as soon as the checks it needs have passed (GATE_CHECKS), so the suite and the script tests run side by side;
-// the script tests build `extension/dist` anew, so they run in a second checkout of HEAD, `<logs>/package-checkout`, which is
-// taken away at every end. When tests of the suite or of the scripts failed, their files run once more, alone, after every
-// other check has ended (`<check>-alone.log`): one that passes then failed for the load and counts as passed, unless the
-// branch changed it.
+// A check starts as soon as the checks it needs have passed (GATE_CHECKS), so the suite and the script tests run side
+// by side; the package test among them empties `extension/dist`, so they run in a second checkout of HEAD,
+// `<logs>/package-checkout`, with a copy of the build, which is taken away at every end. When tests of the suite or of
+// the scripts failed, their files run once more, alone, after every other check has ended (`<check>-alone.log`): one
+// that passes then failed for the load and counts as passed, unless the branch changed it.
 //
-// Exit 0: every check passed and HEAD did not move. Exit 1: a check failed, or HEAD or the tree changed during the run.
-// Exit 2: refused before any check, because Node, pnpm or Bun differ from the pins or a pin file cannot be read, the checkout has changes,
-// the branch lacks the newest main, NODE_OPTIONS holds a test runner option, or an option is
+// Exit 0: every check passed and HEAD did not move. Exit 1: a check failed, or HEAD or the tree changed during the
+// run. Exit 2: refused before any check, because Node, pnpm or Bun differ from the pins or a pin file cannot be read,
+// the checkout has changes, the branch lacks the newest main, NODE_OPTIONS holds a test runner option, or an option is
 // unknown. Each check's output goes to its own log; stdout gets one line per check as it ends and the verdict, and
-// `summary.txt` the same in the order of the checks. A check that prints
-// nothing for the silence bound has its whole process tree ended and counts as exit 124; one that was not started because a check it needs did not pass
-// counts as exit 125; the suite counts as exit 3 when it exits 0 without the test runner's summary of a run with tests and no failed or cancelled
-// test, and as exit 2 when the compiled tests are not those of the sources or changed during the run; SIGINT, SIGTERM or SIGHUP to the gate ends the running checks' trees and exits 130, 143 or 129.
+// `summary.txt` the same in the order of the checks. A check that prints nothing for the silence bound has its whole
+// process tree ended and counts as exit 124; one that was not started because a check it needs did not pass counts as
+// exit 125; the suite counts as exit 3 when it exits 0 without the test runner's summary of a run with tests and no
+// failed or cancelled test, and as exit 2 when the compiled tests are not those of the sources or changed during the
+// run; SIGINT, SIGTERM or SIGHUP to the gate ends the running checks' trees and exits 130, 143 or 129.
 import { spawn, spawnSync } from 'node:child_process'
 import { createWriteStream, existsSync } from 'node:fs'
 import {
@@ -72,14 +73,19 @@ export const GATE_CHECKS = [
   { name: '03-build', script: 'build' },
   // Every test on this system, without coverage: CI scores the measured health.
   { name: '04-suite', suite: true, after: ['03-build'] },
-  // Builds `extension/dist` anew, which the suite reads at the same time.
-  { name: '05-package-tests', script: 'test:package', ownCheckout: true },
+  // Beside the suite, whose build it takes a copy of: the package test empties `extension/dist` and builds it anew.
+  {
+    name: '05-package-tests',
+    script: 'test:package',
+    ownCheckout: true,
+    after: ['03-build'],
+  },
 ]
 
 /** Exit code of a refusal before any check. */
 const REFUSED_EXIT_CODE = 2
-/** How long a check may print nothing before its process tree is ended (seconds): the longest quiet step of a passing check (the package build's progress lines come every 30 s) stays far below it. */
-const DEFAULT_SILENCE_SECONDS = 300
+/** How long a check may print nothing before its process tree is ended (seconds). The longest quiet step of a passing check is the compiler, which says nothing until it is done: 27 s on a quiet Mac, but 278 s were measured at load 54 to 79. */
+const DEFAULT_SILENCE_SECONDS = 600
 /** The exit code a check gets when the silence bound ended it, as `timeout(1)` reports a command it ended. */
 const SILENT_EXIT_CODE = 124
 /** The exit code of a check that was not started, because one it needs did not pass. */
@@ -296,7 +302,7 @@ function checkEnvironment() {
  * @param silenceMs - How long it may print nothing.
  * @param options.isAppended - Whether the log already holds what earlier commands of the same check printed; the command's own line then stands before its output.
  * @returns Its exit code: {@link SILENT_EXIT_CODE} when the silence bound ended it, `127` when it could not start, `1` when a signal ended it.
- * @example await runCommand({ file: 'pnpm', args: ['build'], cwd: extension }, '/tmp/gate/03-build.log', 300_000) // => 0
+ * @example await runCommand({ file: 'pnpm', args: ['build'], cwd: extension }, '/tmp/gate/03-build.log', 600_000) // => 0
  */
 export async function runCommand(
   command,
@@ -356,7 +362,7 @@ export async function runCommand(
  * @param run.head - The gated commit.
  * @param run.silenceMs - How long the check may print nothing.
  * @returns `{ code, lookAgain }`: the check's exit code ({@link runCommand}), and for a check whose tests failed its second look ({@link runSuite}, {@link runPackageTests}).
- * @example await runCheck(GATE_CHECKS[0], '/tmp/gate/01-format-check.log', { head, silenceMs: 300_000 }) // => { code: 0 }
+ * @example await runCheck(GATE_CHECKS[0], '/tmp/gate/01-format-check.log', { head, silenceMs: 600_000 }) // => { code: 0 }
  */
 async function runCheck(check, logPath, { head, silenceMs }) {
   if (check.suite) return runSuite(repository, logPath, silenceMs)
@@ -428,7 +434,7 @@ function testRunOf(packageRoot, tests, timeoutMs) {
  * @param logPath - The log file of the check.
  * @param silenceMs - How long the runner may print nothing.
  * @returns `{ code, lookAgain }`: the runner's exit code ({@link runCommand}), or {@link UNPROVEN_SUITE_EXIT_CODE} with the reason in the log; `lookAgain`, only when tests failed, is the second look at their files ({@link runFailedFilesAlone}).
- * @example await runSuite('/work/codebook', '/tmp/gate/04-suite.log', 300_000) // => { code: 0 }
+ * @example await runSuite('/work/codebook', '/tmp/gate/04-suite.log', 600_000) // => { code: 0 }
  */
 export async function runSuite(root, logPath, silenceMs) {
   const packageRoot = join(root, 'extension')
@@ -475,17 +481,18 @@ export async function runSuite(root, logPath, silenceMs) {
 }
 
 /**
- * Installs, builds and runs the script tests in a second checkout of the gated commit ({@link openOwnCheckout}), with everything they print in one log.
+ * Runs the script tests in a second checkout of the gated commit ({@link openOwnCheckout}), with an install of its own and a copy of the finished build, and everything they print in one log.
  *
+ * Why a copy: the compiler would make the same files from the same commit once more, which takes minutes on a busy machine, where copying them takes seconds.
  * Why it runs the commands of the package script one by one: `test:package` is two runs of the test runner joined by `&&`, and the second one, `package.test.mjs`, does not run when the first one failed. Each has a result here, so a second look at the files of the first cannot pass for the second.
  * Called by {@link runCheck} for a check marked `ownCheckout`, and by tests with a repository of their own.
- * @param input.root - The gated checkout.
+ * @param input.root - The gated checkout; its `extension/dist` holds the finished build.
  * @param input.head - The gated commit.
- * @param input.script - The package script whose commands run after the build.
+ * @param input.script - The package script whose commands run.
  * @param input.logPath - The log file of the check; the second checkout stands beside it.
  * @param input.silenceMs - How long a step may print nothing.
  * @returns `{ code, lookAgain }`: the exit code of the first step that failed, or 0; `lookAgain`, only when nothing but tests failed, is the second look at their files. The checkout stays for it and goes with its end; without it the checkout is gone already.
- * @example await runPackageTests({ root: repository, head, script: 'test:package', logPath: '/tmp/gate/05-package-tests.log', silenceMs: 300_000 }) // => { code: 0 }
+ * @example await runPackageTests({ root: repository, head, script: 'test:package', logPath: '/tmp/gate/05-package-tests.log', silenceMs: 600_000 }) // => { code: 0 }
  */
 export async function runPackageTests({
   root,
@@ -507,7 +514,18 @@ export async function runPackageTests({
     runStep: (step, log = logPath) =>
       runCommand(step, log, silenceMs, { isAppended: true }),
   })
-  const build = { file: 'pnpm', args: ['build'], cwd: packageRoot }
+  /** Puts a copy of the finished build into the second checkout, in the place of the one that the package test left there. */
+  const takeBuild = async (log) => {
+    await rm(join(packageRoot, 'dist'), { recursive: true, force: true })
+    return own.run(
+      {
+        file: 'cp',
+        args: ['-R', join(root, 'extension/dist'), packageRoot],
+        cwd: checkout,
+      },
+      log,
+    )
+  }
   let isHeldForSecondLook = false
   try {
     if (own.code !== 0) return { code: own.code }
@@ -519,10 +537,8 @@ export async function runPackageTests({
       // The commit hook belongs to all checkouts together; this one is gone in a few minutes.
       environment: { CODEBOOK_SKIP_GIT_HOOKS: '1' },
     }
-    for (const step of [install, build]) {
-      const code = await own.run(step)
-      if (code !== 0) return { code }
-    }
+    const prepared = (await own.run(install)) || (await takeBuild(logPath))
+    if (prepared !== 0) return { code: prepared }
     const { scripts } = JSON.parse(
       await readFile(join(packageRoot, 'package.json'), 'utf8'),
     )
@@ -546,11 +562,10 @@ export async function runPackageTests({
     isHeldForSecondLook = true
     const lookAgain = async () => {
       try {
-        // The package test empties `dist` and builds parts of it; the other script tests read a whole one.
-        if ((await own.run(build, aloneLog)) !== 0)
+        if ((await takeBuild(aloneLog)) !== 0)
           return {
             passed: false,
-            lines: ['no second look: the build before it failed.'],
+            lines: ['no second look: the build could not be copied.'],
           }
         return await runFailedFilesAlone({
           logs: failedRuns.map((run) => run.log),

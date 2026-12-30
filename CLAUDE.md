@@ -321,10 +321,10 @@ Formatting: `pnpm --dir extension format` / `format:check` and lint-staged hook 
 
 **Gate and focused runs.**
 
-- Exact-HEAD gate: `pnpm --dir extension gate` = five checks CI doesn't prove for same files on this system: `01-format-check`, `02-health-static`, `03-build`, `04-suite` (whole suite, no coverage, after build), `05-package-tests` (script tests).
+- Exact-HEAD gate: `pnpm --dir extension gate` = five checks CI doesn't prove for same files on this system: `01-format-check`, `02-health-static`, `03-build`, `04-suite` (whole suite, no coverage) and `05-package-tests` (script tests), both after build.
   - Types, lint, dupes, dead code, import cycles, five Reader DOM checks, score of measured health and compaction-hook test on a head come from its CI: `merge-pr.mjs` asks for those workflows, `workflowPins.test.mjs` pins their commands.
   - CI tries head merged into `main`, so gate fetches and refuses branch without newest `main`; also Node, pnpm or Bun off pins, runner option in `NODE_OPTIONS`, checkout with changes.
-  - Script tests run beside build and suite, in own checkout `artifacts/gate/<HEAD>/package-checkout` (own install and build), gone at every end.
+  - Script tests run beside suite, in own checkout `artifacts/gate/<HEAD>/package-checkout` (own install, copy of build), gone at every end.
   - Second look: when all checks have ended, each test file of `04-suite` or `05-package-tests` that failed runs once more, alone. Passing there counts (owner, 2026-12-05); not for file branch changed, more than 10 files of one check, cancelled run or unclear log. Summary and `merge-pr.mjs` print `<check> passed alone: <file>`: goes into cycle time report.
   - One log per check, `<check>-alone.log` for second look, `summary.txt` with start and end second of each, suite's counts as `04-suite suite: …`; exits 0 only when every check passed on unmoved HEAD.
 - `pnpm --dir extension test` = build + Node's isolated runner (files parallel, tests in file serial; never same-process concurrency globally: workspace cases mock shared prototypes and timers). `pnpm --dir extension test:package` = package tests.
