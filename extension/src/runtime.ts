@@ -475,6 +475,8 @@ export type ChromeExtensionView = {
   phase: ChromeExtensionPhase
   /** What builds the extension while the phase is `building`: `WXT 0.21.4` or `script build`. */
   buildingWith?: string
+  /** Whether the run waits for a value that the learner types in the editor's box (`seed.secrets`). */
+  asksForValue?: true
   /** What built the extension (the project's WXT with its version, or its own script and the folder) and how long it took; absent before the build ended and for an unpacked run. */
   build?: ExtensionBuildFacts
   /** How far each click's prepared input texts were resolved (`secret` or `plain` once typed), by click then input; the texts are never in the view. */

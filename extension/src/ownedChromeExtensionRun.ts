@@ -338,6 +338,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private buildSettled: Promise<StudyError | undefined> | undefined
   /** What the build step said it builds with, just before it started. */
   private buildingWith: string | undefined
+  /** Whether the box for a typed value stands open. */
+  private asksForValue = false
   /** What the build made, once built. */
   private buildFacts: ExtensionBuildFacts | undefined
   /** Removes the build folder; set once the source is prepared. */
@@ -372,6 +374,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       ...(this.stage === 'building' && this.buildingWith !== undefined
         ? { buildingWith: this.buildingWith }
         : {}),
+      ...(this.asksForValue && { asksForValue: true as const }),
       ...(this.buildFacts === undefined ? {} : { build: this.buildFacts }),
       ...this.extensionView(),
       procedure: this.procedureView(),
@@ -846,11 +849,16 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     if (keys.length === 0) return
     this.cancelSetupTimer?.()
     this.cancelRunTimer?.()
+    this.asksForValue = true
+    this.changed()
     const values = await untilAborted(
       this.input.askStoredValues?.(keys) ?? Promise.resolve(undefined),
       this.abort.signal,
-    )
+    ).finally(() => {
+      this.asksForValue = false
+    })
     this.assertAccepting()
+    this.changed()
     if (values === undefined)
       throw new StudyError(
         'SEED_NOT_APPLIED',

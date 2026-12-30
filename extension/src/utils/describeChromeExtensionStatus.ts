@@ -18,6 +18,8 @@ export type ChromeExtensionStatusInput = {
   phase: ChromeExtensionPhase
   /** What builds the extension while `phase` is `building`: `WXT 0.21.4` or `script build`. */
   buildingWith?: string
+  /** Whether the editor's box waits for a value that the learner types. */
+  asksForValue?: true
   surfaceKind: ExtensionSurfaceKind
   clicksDeclared: number
   clicksPerformed: number
@@ -88,6 +90,7 @@ const FIXED_LIVE_PHASE_TEXT: Partial<Record<ChromeExtensionPhase, string>> = {
 
 /** The text of the preparation phases and `ready`, shared by both outputs. */
 function describeLivePhase(input: ChromeExtensionStatusInput): string {
+  if (input.asksForValue) return 'Waiting for the value that you type…'
   const fixed = FIXED_LIVE_PHASE_TEXT[input.phase]
   if (fixed !== undefined) return fixed
   if (input.phase === 'building') {
@@ -176,6 +179,7 @@ export function describeChromeExtensionViewStatus(
     ...(view.buildingWith === undefined
       ? {}
       : { buildingWith: view.buildingWith }),
+    ...(view.asksForValue ? { asksForValue: true } : {}),
     surfaceKind: view.extension?.surface.kind ?? 'popup',
     clicksDeclared: procedure.clicksDeclared,
     clicksPerformed: procedure.clickInFlight ?? procedure.clicksPerformed,

@@ -495,3 +495,21 @@ test('each line of a value of several lines of the server’s settings is hidden
     'plan: two',
   ])
 })
+
+test('the run says that it waits for the learner as long as the box stands there', async (context) => {
+  // Arrange
+  const phases: (true | undefined)[] = []
+  const harness = createRunHarness({
+    configuration: WITH_TOKEN,
+    askStoredValues: async () => {
+      phases.push(harness.run.view().asksForValue)
+      return new Map([['token', 'hunter2-token']])
+    },
+  })
+  context.after(() => harness.run.stop())
+  // Act
+  await harness.run.prepare()
+  phases.push(harness.run.view().asksForValue)
+  // Assert
+  assert.deepEqual(phases, [true, undefined])
+})
