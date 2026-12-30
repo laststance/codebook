@@ -121,6 +121,28 @@ function checkOperationFields(
     )
 }
 
+/** Refuses what only format 6 holds in an earlier one: what is said of the extension's own server. */
+function checkServerFields(
+  { formatVersion }: ExtensionRuleHeader,
+  entry: ExtensionHistoryEntry,
+): void {
+  if (
+    formatVersion === undefined ||
+    formatVersion >= CHROME_EXTENSION_HISTORY_HEADER_FORMATS.server
+  )
+    return
+  const isOfServer =
+    (entry.type === 'pause-close' &&
+      (entry.servesRequest !== undefined || entry.reason === 'server-ended')) ||
+    (entry.type === 'result' &&
+      (entry.serverEnded !== undefined ||
+        entry.stopsMissed?.some(({ reason }) => reason === 'server-ended')))
+  if (isOfServer)
+    throw new Error(
+      "Chrome extension history tells of the extension's own server in a format that has none.",
+    )
+}
+
 export function acceptExtensionHistoryEntry(
   progress: ExtensionJournalProgress,
   entry: ExtensionHistoryEntry,
@@ -131,6 +153,7 @@ export function acceptExtensionHistoryEntry(
   if (entry.elapsedMs < progress.lastElapsedMs)
     throw new Error('Chrome extension history time moved backward.')
   checkOperationFields(header, entry)
+  checkServerFields(header, entry)
   applyEntryRule(progress, entry, header)
   progress.lastElapsedMs = entry.elapsedMs
   progress.entryCount++

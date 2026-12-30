@@ -87,6 +87,8 @@ export type NodeServerDebuggerPause = {
    * What the request-context read on the paused top frame answered, for a declared stop that arrived inside the request window. Absent when nothing was read (another kind of pause, a stop that arrived outside the window, a run that does not judge by the arrival window) or the runtime gave no usable answer in time; the run then judges the stop by the request window alone.
    */
   requestContext?: NodeServerRequestContext
+  /** What {@link NodeServerDebuggerInput.expressionAtStop} answered on the paused top frame of a declared stop; absent when none was given, or when the runtime gave no answer in time. */
+  answerAtStop?: string
 }
 
 /** What a captured owned pause reads, already redacted. */
@@ -245,6 +247,10 @@ export type NodeServerDebuggerInput = {
    * Whether the run judges a declared stop by the request window as it stood when the adapter's `stopped` arrived ({@link NodeServerDebuggerPause.inRequestWindowAtStop}). A node-server run does: its request window is the HTTP exchange, which opens at the first byte. A script run does not: its capture eligibility is its own lifecycle (a stop on the entry's first statement and every later declared stop are captured), so the debugger reports no arrival evidence for it and the stop ledger judges at classification time.
    */
   stopsJudgedByArrivalWindow?: boolean
+  /** A constant, read-only expression that is read on the paused top frame of each declared stop before it is reported ({@link NodeServerDebuggerPause.answerAtStop}); the server of a Chrome extension run asks there which request its code works for. */
+  expressionAtStop?: string
+  /** Whether a stop saves every local before it opens any value: for a run that declares no inspections, whose large objects (a request, a response) would else take the room of the locals behind them. */
+  savesLocalsFirst?: true
   /** Masks the run's known secret values (the sign-in secret and session cookies) in every string a stop saves, before it is cut; read at call time, so values learned after the debugger was made still apply. Absent: nothing is masked. */
   maskKnownText?: (text: string) => string
 }

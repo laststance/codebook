@@ -1,13 +1,17 @@
 import { realpath, stat } from 'node:fs/promises'
 import { dirname, join, posix, relative, resolve } from 'node:path'
 
-import type { ChromeExtensionConfiguration } from './chromeExtensionConfigSchemas'
+import type {
+  ChromeExtensionConfiguration,
+  DeclaredBrowserStop,
+} from './chromeExtensionConfigSchemas'
 import type {
   LoopbackHostname,
   ResolvedExtensionClick,
   ResolvedExtensionDeclaration,
   ResolvedExtensionHostCandidate,
   ResolvedExtensionHostPage,
+  ResolvedExtensionServer,
   ResolvedExtensionStop,
   ResolvedPopupTab,
 } from './chromeExtensionContracts'
@@ -15,6 +19,7 @@ import {
   BROWSER_PAGE_EXTENSIONS,
   CONTENT_SCRIPT_BUILTIN_HOST_PATH,
   EXTENSION_TAB_DEFAULT_TITLE,
+  EXTENSION_SERVER_CONTEXT,
   LOOPBACK_ADDRESS,
 } from './constants'
 import { StudyError } from './errors'
@@ -433,9 +438,21 @@ async function resolveCandidateStops(options: {
     contentScriptPaths,
   }
   const stops: ResolvedExtensionStop[] = []
-  for (const [position, stop] of options.configuration.stops.entries())
+  for (const { stop, position } of browserStopsOf(options.configuration))
     stops.push(await options.source.resolveStop(stop, position, environment))
   return stops
+}
+
+/** The declared stops that the test browser runs, each with its place in the declaration. */
+function browserStopsOf({ stops }: ChromeExtensionConfiguration): {
+  stop: DeclaredBrowserStop
+  position: number
+}[] {
+  return stops.flatMap(({ context, ...stop }, position) =>
+    context === EXTENSION_SERVER_CONTEXT
+      ? []
+      : [{ stop: { ...stop, context }, position }],
+  )
 }
 
 /** Prefers specific refusals (`world: "MAIN"`, `all_frames`, bundled, conflicting map) over an unrelated host's plain `STOP_FILE_NOT_LOADED`. */
@@ -448,7 +465,7 @@ function isSpecificCandidateError(error: unknown): boolean {
 
 /** Checks whether one declared stop resolves against a single content-script entry's `js` files. */
 async function stopResolvesWithEntry(options: {
-  stop: ChromeExtensionConfiguration['stops'][number]
+  stop: DeclaredBrowserStop
   position: number
   source: ExtensionSource
   manifest: ExtensionManifest
@@ -481,7 +498,7 @@ async function findStopProviderEntries(options: {
   entries: readonly ExtensionContentScriptEntry[]
 }): Promise<ExtensionContentScriptEntry[][]> {
   const groups: ExtensionContentScriptEntry[][] = []
-  for (const [position, stop] of options.configuration.stops.entries()) {
+  for (const { stop, position } of browserStopsOf(options.configuration)) {
     if (stop.context !== 'content-script') continue
     const providers: ExtensionContentScriptEntry[] = []
     for (const entry of options.entries) {
@@ -510,7 +527,7 @@ const pageHashes = (
 
 /** The real path and the hash of each stop's file, for {@link pinHashes}. */
 const stopHashes = (
-  stops: readonly ResolvedExtensionStop[],
+  stops: readonly Pick<ResolvedExtensionStop, 'absolutePath' | 'sha256'>[],
 ): (readonly [string, string])[] =>
   stops.map(({ absolutePath, sha256: hash }) => [absolutePath, hash])
 
@@ -675,20 +692,6 @@ async function resolveContentScriptSurfaceAndStops(options: {
   })
 }
 
-/**
- * Runs every pre-launch check of a chrome-extension run in a fixed order and returns what the launch, the debugger and the executor need.
- * Order: the extension source (duplicate stops, extension root and, for an adapter that builds, the build), link walk, manifest (readable, V3), declared surfaces, permissions, surface page, then each stop in declaration order, checked by the source (confinement, line, static load or source map, inline script, bundled rule). The first refusal is thrown. Pins the SHA-256 of the manifest, the surface page and every stop file.
- * The manifest, the surface, the static loads and the link walk run on the source's load root; the stops resolve through the source; the repository identity stays on the repository root.
- * Called by the chrome-extension start after {@link parseChromeExtensionConfiguration}.
- * @param options.repositoryRoot - The opened repository's canonical path.
- * @param options.configuration - The parsed configuration.
- * @param options.source - The prepared extension source; the run passes one it built before arming its preparation bound. Absent, {@link prepareExtensionSource} makes it (an unpacked extension needs nothing else).
- * @returns The resolved run (see {@link ResolvedExtensionRun}); indexes are 1-based.
- * @throws `StudyError` with `STOP_DUPLICATE`, `INVALID_CONFIGURATION`, `EXTENSION_BUILD_UNSUPPORTED`, `EXTENSION_BUILD_FAILED`, `EXTENSION_LINK_OUTSIDE`, `MANIFEST_UNREADABLE`, `MANIFEST_NOT_V3`, `MANIFEST_SURFACE_MISSING`, `PERMISSIONS_NEED_ACKNOWLEDGEMENT`, `STOP_FILE_NOT_LOADED` or `BUNDLED_EXTENSION_UNSUPPORTED`.
- * @example
- * const run = await resolveChromeExtensionRun({ repositoryRoot: '/repo', configuration })
- * run.surfaceUrl // => 'chrome-extension://kgdak…/popup/popup.html'
- */
 /** Builds the finalized declaration for a `content-script` surface from its resolved loopback candidates. */
 async function resolveContentScriptDeclaration(options: {
   repositoryRoot: string
@@ -717,11 +720,58 @@ async function resolveContentScriptDeclaration(options: {
   }
 }
 
-export async function resolveChromeExtensionRun(options: {
+/**
+ * Runs every pre-launch check of a chrome-extension run in a fixed order and returns what the launch, the debugger and the executor need.
+ * Order: the extension source (duplicate stops, extension root and, for an adapter that builds, the build), link walk, manifest (readable, V3), declared surfaces, permissions, surface page, then each stop in declaration order, checked by the source (confinement, line, static load or source map, inline script, bundled rule). The first refusal is thrown. Pins the SHA-256 of the manifest, the surface page and every stop file.
+ * The manifest, the surface, the static loads and the link walk run on the source's load root; the stops resolve through the source; the repository identity stays on the repository root.
+ * Called by the chrome-extension start after {@link parseChromeExtensionConfiguration}.
+ * @param options.repositoryRoot - The opened repository's canonical path.
+ * @param options.configuration - The parsed configuration.
+ * @param options.source - The prepared extension source; the run passes one it built before arming its preparation bound. Absent, {@link prepareExtensionSource} makes it (an unpacked extension needs nothing else).
+ * @returns The resolved run (see {@link ResolvedExtensionRun}); indexes are 1-based.
+ * @throws `StudyError` with `STOP_DUPLICATE`, `INVALID_CONFIGURATION`, `EXTENSION_BUILD_UNSUPPORTED`, `EXTENSION_BUILD_FAILED`, `EXTENSION_LINK_OUTSIDE`, `MANIFEST_UNREADABLE`, `MANIFEST_NOT_V3`, `MANIFEST_SURFACE_MISSING`, `PERMISSIONS_NEED_ACKNOWLEDGEMENT`, `STOP_FILE_NOT_LOADED` or `BUNDLED_EXTENSION_UNSUPPORTED`.
+ * @example
+ * const run = await resolveChromeExtensionRun({ repositoryRoot: '/repo', configuration })
+ * run.surfaceUrl // => 'chrome-extension://kgdak…/popup/popup.html'
+ */
+export async function resolveChromeExtensionRun({
+  server,
+  ...options
+}: ExtensionToResolve & {
+  /** The extension's own server, checked before a build ({@link resolveExtensionServer}). */
+  server?: ResolvedExtensionServer
+}): Promise<ResolvedExtensionDeclaration> {
+  const declaration = await resolveExtensionItself(options)
+  if (server === undefined) return declaration
+  // A file that both sides load has one breakpoint on a line, and only one side can show it.
+  for (const stop of server.stops)
+    for (const other of declaration.stops)
+      if (other.absolutePath === stop.absolutePath && other.line === stop.line)
+        throw new StudyError(
+          'STOP_DUPLICATE',
+          `Stops ${other.index} and ${stop.index} are one line that the extension and its server both run; a second run shows the other side.`,
+        )
+  return {
+    ...declaration,
+    server,
+    pinnedHashes: {
+      ...declaration.pinnedHashes,
+      ...pinHashes(stopHashes(server.stops)),
+    },
+  }
+}
+
+/** What {@link resolveExtensionItself} looks at. */
+type ExtensionToResolve = {
   repositoryRoot: string
   configuration: ChromeExtensionConfiguration
   source?: ExtensionSource
-}): Promise<ResolvedExtensionDeclaration> {
+}
+
+/** Checks everything of a declaration that belongs to the extension; its server is checked by itself. Called by {@link resolveChromeExtensionRun}. */
+async function resolveExtensionItself(
+  options: ExtensionToResolve,
+): Promise<ResolvedExtensionDeclaration> {
   const { repositoryRoot, configuration } = options
   const source =
     options.source ??
@@ -763,7 +813,7 @@ export async function resolveChromeExtensionRun(options: {
   )
   const stops: ResolvedExtensionStop[] = []
   // Sequential, so the first failing stop is always the same one.
-  for (const [position, stop] of configuration.stops.entries())
+  for (const { stop, position } of browserStopsOf(configuration))
     stops.push(await source.resolveStop(stop, position, environment))
   // The names may differ while the files are the same (link alias, case variant): compare the resolved paths.
   assertNoDuplicateResolvedStops(stops)

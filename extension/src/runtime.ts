@@ -7,10 +7,11 @@ import type { ChromeExtensionConfiguration } from './chromeExtensionConfigSchema
 import type {
   CapturedExtensionStop,
   ExtensionBuildFacts,
+  ExtensionServerView,
   ExtensionObservation,
   ExtensionMissedStop,
   ExtensionPreparationPhase,
-  ExtensionStopContext,
+  ExtensionBrowserContext,
   ExtensionSurfaceKind,
 } from './chromeExtensionContracts'
 import type {
@@ -419,6 +420,8 @@ export interface NodeServerRuntime {
 export type ChromeExtensionPhase =
   | 'starting'
   | 'building'
+  /** The extension's own server starts, before the test browser. */
+  | 'starting-server'
   | ExtensionPreparationPhase
   /** The extension's own code runs at its opening, under the debugger; the first operation waits for its end. */
   | 'opened'
@@ -461,7 +464,7 @@ export type ChromeExtensionClickAnswer = {
 
 /** One console line of the extension (C3), masked, root-hidden and cut at the event limit. */
 export type ChromeExtensionOutputLine = {
-  context: ExtensionStopContext
+  context: ExtensionBrowserContext
   text: string
   /** Milliseconds since the run's launch. */
   atMs: number
@@ -507,6 +510,8 @@ export type ChromeExtensionView = {
   stopsNotReached: StopNumber[]
   /** Why each of {@link ChromeExtensionView.stopsNotReached} was not reached; absent while the run can still reach them, and when none is left. */
   stopsMissed?: ExtensionMissedStop[]
+  /** The extension's own server, for a run that declares one. */
+  apiServer?: ExtensionServerView
   /** What each operation of the popup or page run sent, the opening (operation 0) included and one that sent nothing left out: read when the opening, each operation and the run ended. Absent before, and for a content script's page. */
   requests?: readonly ExtensionRequestsFact[]
   /** `complete` or `partial` (any stop not reached) once the run is `completed` or was stopped after `ready` (SR17, SR22). */
@@ -524,7 +529,12 @@ export type ChromeExtensionView = {
   /** The failure that ended the run (`failed`), or `OBSERVATION_UNAVAILABLE` beside a `completed` run. */
   runFailure?: StudyError
   /** What the cleanup could not confirm (ER18); absent until the cleanup ran. */
-  cleanup?: { profileLeft: boolean; exitConfirmed: boolean }
+  cleanup?: {
+    profileLeft: boolean
+    exitConfirmed: boolean
+    /** The process of the extension's server that could not be confirmed gone. */
+    serverLeft?: number
+  }
 }
 
 /**

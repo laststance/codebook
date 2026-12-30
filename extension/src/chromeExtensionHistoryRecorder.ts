@@ -29,6 +29,7 @@ import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport
 import type { ExtensionRequestsFact } from './utils/extensionRequestsFact'
 import { maskSavedFacts } from './utils/maskSavedFacts'
 import { sealWithTransientRetry } from './utils/sealWithTransientRetry'
+import type { ServedRequestFact } from './utils/servedRequestFact'
 import {
   SEAL_DEADLINE_PASSED,
   startSealDeadline,
@@ -99,6 +100,7 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private readonly knownPauseIds = new Set<string>()
   /** What the extension had sent up to each pause. */
   private readonly requestsByPause = new Map<string, ExtensionRequestsFact>()
+  private readonly servedByPause = new Map<string, ServedRequestFact>()
   /** Document generation recorded for each format-3 pause at open time so late pins keep their pause's generation. */
   private readonly pauseDocumentGenerations = new Map<string, number>()
   /** Pauses whose screenshot capture failed in the live run (e.g. before a reloaded document painted). */
@@ -276,6 +278,10 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     )
   }
 
+  servedRequestRead(pauseId: string, served: ServedRequestFact): void {
+    this.servedByPause.set(pauseId, served)
+  }
+
   requestsRead(pauseId: string, requests: ExtensionRequestsFact): void {
     this.requestsByPause.set(pauseId, requests)
   }
@@ -286,7 +292,7 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
 
   pauseClosed(
     pauseId: string,
-    reason: 'continue' | 'worker-lost',
+    reason: 'continue' | 'worker-lost' | 'server-ended',
     endedAtMs?: number,
   ): void {
     this.safely(() => this.closePause(pauseId, reason, endedAtMs))
@@ -303,21 +309,23 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private resultFactsOf({
     requests,
     stopsMissed,
+    serverEnded,
   }: ExtensionHistoryResultFacts): Pick<
     ExtensionHistoryEntryOf<'result'>,
-    'requests' | 'stopsMissed'
+    'requests' | 'stopsMissed' | 'serverEnded'
   > {
     if (!this.holdsOperations) return {}
     return {
       ...(requests === undefined ? {} : { requests: [...requests] }),
       ...(stopsMissed === undefined ? {} : { stopsMissed: [...stopsMissed] }),
+      ...(serverEnded === undefined ? {} : { serverEnded }),
     }
   }
 
   /** Whether the history's format holds requests, the operation of a stop and the stops missed. */
   private get holdsOperations(): boolean {
     return (
-      this.writer.header.formatVersion ===
+      this.writer.header.formatVersion >=
       CHROME_EXTENSION_HISTORY_HEADER_FORMATS.operations
     )
   }
@@ -469,6 +477,7 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   ): void {
     if (!this.openPauses.delete(pauseId)) return
     const requests = this.requestsByPause.get(pauseId)
+    const servesRequest = this.servedByPause.get(pauseId)
     this.write(
       this.writer.appendPauseClose({
         pauseId,
@@ -477,6 +486,7 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
         ...(requests === undefined || !this.holdsOperations
           ? {}
           : { requests }),
+        ...(servesRequest === undefined ? {} : { servesRequest }),
       }),
     )
   }

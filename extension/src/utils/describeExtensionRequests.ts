@@ -1,4 +1,5 @@
 import { countRequests, describeRequestState } from './describePageRequests'
+import { describeExtensionSender } from './describeServedRequest'
 import type {
   ExtensionRequest,
   ExtensionRequestsFact,
@@ -20,11 +21,7 @@ function describeRequest(
   request: ExtensionRequest,
   { surface, operation }: ExtensionRequestsSentenceInput,
 ): string {
-  const sender = {
-    surface: `the ${surface}`,
-    'service-worker': 'the service worker',
-    'offscreen-document': 'the offscreen document',
-  }[request.sentBy]
+  const sender = describeExtensionSender(request.sentBy, surface)
   const place =
     request.path === undefined
       ? `to ${request.host}`

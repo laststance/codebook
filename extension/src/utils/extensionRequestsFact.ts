@@ -12,11 +12,17 @@ import {
   PAGE_REQUEST_FACT_LIMIT,
 } from '../constants'
 
+/** Which part of an extension sent a request: the popup or the extension page with its own workers, the extension's service worker, or its offscreen document. */
+export const extensionRequestSenderSchema = z.enum([
+  'surface',
+  'service-worker',
+  'offscreen-document',
+])
+
 /** One request that a part of the extension sent: never a query, a fragment, a header or a body. */
 const extensionRequestSchema = z
   .strictObject({
-    /** The popup or the extension page with its own workers, the extension's service worker, or its offscreen document. */
-    sentBy: z.enum(['surface', 'service-worker', 'offscreen-document']),
+    sentBy: extensionRequestSenderSchema,
     method: requestMethodSchema,
     /** The host with its port. */
     host: z.string().min(1).max(EXTENSION_REQUEST_HOST_LIMIT_CHARS),

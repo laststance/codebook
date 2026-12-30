@@ -24,6 +24,8 @@ export type ExtensionPause = Omit<ExtensionPauseView, 'continueArguments'> & {
  */
 export class ExtensionPauseSet implements ExtensionPauseState {
   private readonly pauses = new Map<string, ExtensionPause>()
+  /** Stops that a debugger still looks at: the thread stands already, and whose pause it is will be known in a moment. */
+  private readonly arriving = new Set<string>()
   private readonly listeners = new Set<() => void>()
   private counter = 0
 
@@ -83,6 +85,37 @@ export class ExtensionPauseSet implements ExtensionPauseState {
     return ended
   }
 
+  /** Notes that a thread has stopped and that its debugger is still reading why, so nothing goes on as if it ran. @example set.noteArrival('server:7') */
+  noteArrival(key: string): void {
+    this.arriving.add(key)
+    this.notify()
+  }
+
+  /** Notes that a stop was read: it is an open pause by now, or its thread runs on. @example set.settleArrival('server:7') */
+  settleArrival(key: string): void {
+    if (this.arriving.delete(key)) this.notify()
+  }
+
+  /**
+   * Waits until no stop is still being read, so a click is refused only for a pause that stays.
+   * @param signal - Ends the wait when the run ends.
+   * @example await set.untilArrivalsAreRead(signal)
+   */
+  untilArrivalsAreRead(signal: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      if (signal.aborted || this.arriving.size === 0) return resolve()
+      const finish = (): void => {
+        stopListening()
+        signal.removeEventListener('abort', finish)
+        resolve()
+      }
+      const stopListening = this.onChange(() => {
+        if (this.arriving.size === 0) finish()
+      })
+      signal.addEventListener('abort', finish, { once: true })
+    })
+  }
+
   /** Every open pause, oldest first. */
   list(): ExtensionPause[] {
     return [...this.pauses.values()]
@@ -94,7 +127,7 @@ export class ExtensionPauseSet implements ExtensionPauseState {
   }
 
   isPaused(): boolean {
-    return this.pauses.size > 0
+    return this.pauses.size > 0 || this.arriving.size > 0
   }
 
   hasDeclaredPause(): boolean {

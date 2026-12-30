@@ -254,6 +254,7 @@ test('the help lists every journal event the run writes, with its published fiel
       ['chrome-extension.click', 'clickIndex, kind, selector'],
       ['chrome-extension.output', 'context, text'],
       ['chrome-extension.output-dropped', 'count'],
+      ['chrome-extension.server-ended', 'exitCode, signal'],
       [
         'chrome-extension.hit-outside',
         'stopIndex, path, line, context, operation',

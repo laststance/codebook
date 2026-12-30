@@ -1,4 +1,7 @@
+import { writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+
+import { nameOf } from '../extension/names.js'
 
 const links = []
 
@@ -25,9 +28,11 @@ const server = createServer(async (request, response) => {
       response.statusCode = 400
       return response.end('{}')
     }
-    links.push(link)
+    links.push({ ...link, title: nameOf(link) })
+    await writeFile('saved-links.json', JSON.stringify(links))
     return response.end(JSON.stringify({ count: links.length }))
   }
+  if (pathname === '/quit') process.exit(3)
   response.statusCode = 404
   response.end('{}')
 })

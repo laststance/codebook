@@ -60,6 +60,8 @@ const CHROME_EXTENSION_EVENT_WHEN: Record<string, string> = {
   'chrome-extension.click':
     'each declared click or host-page reload that was dispatched',
   'chrome-extension.output': `console output of the page, content script or service worker, at most ${EXTENSION_OUTPUT_EVENT_LIMIT} per run`,
+  'chrome-extension.server-ended':
+    "the extension's own server ended by itself, with its exit code or signal; the run goes on without it",
   'chrome-extension.output-dropped':
     'once, with how many output lines the run dropped after its output limit',
   'chrome-extension.hit-outside':

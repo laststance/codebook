@@ -44,6 +44,7 @@ async function watchRun(runId: string): Promise<{
       './utils/createExtensionSourceCheck': {},
       './utils/currentStorageOwner': {},
       './vscodeChromeExtensionDebugger': {},
+      './vscodeNodeServerDebugger': {},
     },
   )
   const dependencies = module.createProductChromeExtensionRunDependencies({

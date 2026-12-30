@@ -2,7 +2,7 @@ import type { DebugProtocol } from '@vscode/debugprotocol'
 import * as vscode from 'vscode'
 
 import type {
-  ExtensionStopContext,
+  ExtensionBrowserContext,
   ResolvedExtensionStop,
 } from './chromeExtensionContracts'
 import {
@@ -10,10 +10,9 @@ import {
   EXTENSION_STOP_REPLACE_LIMIT,
 } from './constants'
 import type { OneBasedLine, StopNumber } from './domainTypes'
-import { ownedBreakpointLedger } from './ownedBreakpointLedger'
 import { OwnedRepositoryBreakpoint } from './ownedRepositoryBreakpoint'
+import { hasLearnerBreakpointOn } from './utils/hasLearnerBreakpointOn'
 import { isPlainBreakpoint } from './utils/isPlainBreakpoint'
-import { isSameFileInAnyCase } from './utils/isSameFileInAnyCase'
 
 /** One declared stop and whether its single hit was already taken. */
 export type LogicalExtensionStop = {
@@ -49,16 +48,6 @@ function standingBreakpointOf(
 /** The one-based line a breakpoint stands on in the editor. @example lineOf(breakpoint) // => 264 */
 const lineOf = ({ location }: vscode.SourceBreakpoint): number =>
   location.range.start.line + 1
-
-/** Whether the learner has a breakpoint of their own on a line, at any column. */
-const hasLearnerBreakpointOn = ({ path, line }: SourceLine): boolean =>
-  vscode.debug.breakpoints.some(
-    (breakpoint) =>
-      breakpoint instanceof vscode.SourceBreakpoint &&
-      !ownedBreakpointLedger.holds(breakpoint) &&
-      lineOf(breakpoint) === line &&
-      isSameFileInAnyCase(breakpoint.location.uri.fsPath, path),
-  )
 
 /**
  * Holds the declared stops of a run as logical stops over physical editor breakpoints: one {@link OwnedRepositoryBreakpoint} per (path, line, column) carries one logical stop per context (ER21).
@@ -200,7 +189,10 @@ export class ExtensionStopRegistry {
   replaceMoved(session: vscode.DebugSession): StopNumber[] {
     // A breakpoint that the learner sets or removes brings an answer of the adapters as well.
     for (const place of this.movedTo)
-      place.isLearners ||= hasLearnerBreakpointOn(place)
+      place.isLearners ||= hasLearnerBreakpointOn(
+        vscode.debug.breakpoints,
+        place,
+      )
     return [...this.physicals].flatMap(([key, physical]) => {
       const live = this.logical.filter(
         (entry) => entry.physical === physical && !entry.retired,
@@ -234,7 +226,10 @@ export class ExtensionStopRegistry {
       (known) => known.path === path && known.line === line,
     )
     if (isKnown) return
-    const isLearners = hasLearnerBreakpointOn({ path, line })
+    const isLearners = hasLearnerBreakpointOn(vscode.debug.breakpoints, {
+      path,
+      line,
+    })
     this.movedTo.push({ path, line, isLearners })
   }
 
@@ -278,7 +273,9 @@ export class ExtensionStopRegistry {
    */
   linesOfMovedStops(): SourceLine[] {
     return this.movedTo.filter(
-      (place) => !place.isLearners && !hasLearnerBreakpointOn(place),
+      (place) =>
+        !place.isLearners &&
+        !hasLearnerBreakpointOn(vscode.debug.breakpoints, place),
     )
   }
 
@@ -291,7 +288,7 @@ export class ExtensionStopRegistry {
    */
   verdictOf(
     session: vscode.DebugSession,
-    context: ExtensionStopContext,
+    context: ExtensionBrowserContext,
     hitBreakpointIds: readonly number[],
   ): ExtensionHitVerdict | undefined {
     const hit = this.logical.find((entry) => {
@@ -318,7 +315,7 @@ export class ExtensionStopRegistry {
   stopOfBreakpointId(
     session: vscode.DebugSession,
     breakpointId: number,
-    context: ExtensionStopContext,
+    context: ExtensionBrowserContext,
   ): LogicalExtensionStop | undefined {
     return this.logical.find(
       (entry) =>

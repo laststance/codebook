@@ -155,6 +155,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     /\(__dirname, "nodeRequestContext\.js"\)/,
   )
   assert.ok(original.has('extension/dist/nodeRequestContext.js'))
+  assert.ok(original.has('extension/dist/servedRequest.js'))
   // Codebook's baseline switch is found the same way, beside dist/extension.js, and ships as its own bundle there.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),

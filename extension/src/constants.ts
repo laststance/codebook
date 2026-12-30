@@ -3598,6 +3598,9 @@ export const NODE_SERVER_REQUEST_CAPTURE_LIMIT = 16
  */
 export const NODE_SERVER_REQUEST_CONTEXT_EXPRESSION =
   "(() => { const holder = globalThis[Symbol.for('codebook.request')]; return holder === undefined ? 'no-store' : JSON.stringify({ context: holder.store.getStore() ?? null, seen: [...holder.seen] }) })()"
+/** The constant, read-only expression that a DAP `evaluate` runs at a declared stop in the server of a Chrome extension: which request the paused code works for, as `servedRequest.ts` keeps it; `none` for code that runs for no request, `unknown` in a process without that preload. */
+export const SERVED_REQUEST_EXPRESSION =
+  "(() => { const holder = globalThis[Symbol.for('codebook.served-request')]; return holder === undefined ? 'unknown' : holder.describe() })()"
 /** How long a declared stop's classification waits for the answer of the request-context read on its paused frame ({@link NODE_SERVER_REQUEST_CONTEXT_EXPRESSION}); the read takes milliseconds on a paused frame, and a runtime that does not answer in time leaves the stop to the request window, as before the context existed. */
 export const NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS = 2_000
 /** The longest `x-codebook-request` value a request-context answer may carry before the run takes it as no answer; the server's preload keeps none longer than a run id of 128 characters and its role. */
@@ -5599,6 +5602,8 @@ export const EXTENSION_TAB_DEFAULT_TITLE = 'A page'
 export const EXTENSION_SEED_URL_LIMIT_CHARS = 2_048
 /** Seeded storage holds at most this many keys. */
 export const EXTENSION_SEED_STORAGE_KEY_LIMIT = 50
+/** A chrome-extension start asks the learner for at most this many values, one box each. */
+export const EXTENSION_SEED_SECRET_LIMIT = 5
 /** Seeded storage, and the declared seed calls together, are each at most this large as JSON. */
 export const EXTENSION_SEED_STORAGE_LIMIT_BYTES = 65_536
 /** A seed declares at most this many `chrome.*` calls: as many as the bookmark nodes it may hold, since each node is one call. */
@@ -5649,6 +5654,8 @@ export const BROWSER_PAGE_EXTENSIONS: readonly string[] = [
 ]
 /** How long the opening goes on at most, without the time at pauses, for a request of it that has no answer yet while a stop of the opening is left (ms). */
 export const EXTENSION_OPENING_BOUND_MS = 10_000
+/** How often a run with a server looks whether the extension's requests were answered (ms). */
+export const EXTENSION_ANSWER_POLL_MS = 50
 /** How long the run waits at most for its page to have loaded, without the time at pauses (ms): a content script needs the loaded page, a popup or an extension page goes on without a picture that does not come. */
 export const EXTENSION_DOCUMENT_BOUND_MS = 5_000
 /**
@@ -5779,13 +5786,14 @@ export const CHROME_EXTENSION_MINIMUM_EXTENSION_VERSION = '0.2.59'
 // The chrome-extension history profile
 /** The folder of chrome-extension histories beside `node-tests.v1` and `node-servers.v1`; 0.2.69.0 builds no store for it, so a revert leaves its histories on disk, unlisted and never deleted. */
 export const CHROME_EXTENSION_HISTORY_DIRECTORY = 'chrome-extensions.v1'
-/** The `formatVersion` of a chrome-extension history header by run kind: `unpacked` popup/page runs keep 1, `wxtBuild` popup/page runs write 2, `contentScript` runs (unpacked or WXT) write 3, `general` (4) holds what those cannot: a `project-build` run, or more than {@link EXTENSION_HISTORY_EARLY_STOP_LIMIT} stops, on any surface; and `operations` (5) adds the operation a stop names, the page behind a popup, what the extension sent and why a stop was missed: every popup or page run since API 1.79, and a `contentScript` run with a stop that names an operation. */
+/** The `formatVersion` of a chrome-extension history header by run kind: `unpacked` popup/page runs keep 1, `wxtBuild` popup/page runs write 2, `contentScript` runs (unpacked or WXT) write 3, `general` (4) holds what those cannot: a `project-build` run, or more than {@link EXTENSION_HISTORY_EARLY_STOP_LIMIT} stops, on any surface; and `operations` (5) adds the operation a stop names, the page behind a popup, what the extension sent and why a stop was missed: every popup or page run since API 1.79, and a `contentScript` run with a stop that names an operation; `server` (6) holds a run with the extension's own server (`apiServer`, API 1.80). */
 export const CHROME_EXTENSION_HISTORY_HEADER_FORMATS = {
   unpacked: 1,
   wxtBuild: 2,
   contentScript: 3,
   general: 4,
   operations: 5,
+  server: 6,
 } as const
 /** The `version` of a chrome-extension history's seal, separate from the header format so a header change never rejects existing seals. */
 export const CHROME_EXTENSION_HISTORY_SEAL_VERSION = 1
@@ -5817,11 +5825,16 @@ export const EXTENSION_HISTORY_SEAL_BOUND_MS = 10_000
 export const EXTENSION_HISTORY_FRAMES_DIRECTORY = 'frames'
 /** The context of a Chrome extension that is bound to no document: it runs on while a page is loaded again, and starts anew by itself. */
 export const EXTENSION_WORKER_CONTEXT = 'service-worker'
+/** How many requests to servers of this computer a chrome-extension run remembers, to say which of them the extension's own server is answering. */
+export const EXTENSION_SENT_REQUEST_LIMIT = 1_000
+/** The context of a stop in the extension's own server, which Codebook starts beside the test browser (`apiServer`). */
+export const EXTENSION_SERVER_CONTEXT = 'api-server'
 /** The execution contexts this build reads in a chrome-extension history; an entry naming another one makes the history unavailable. */
 export const EXTENSION_HISTORY_KNOWN_CONTEXTS: readonly string[] = [
   'page',
   EXTENSION_WORKER_CONTEXT,
   'content-script',
+  EXTENSION_SERVER_CONTEXT,
 ]
 /** The cause of the terminal result a chrome-extension history appends when its run ended before the result was read; the capture evaluation judges a result with this cause as no recorded result. */
 export const EXTENSION_HISTORY_RESULT_UNREAD_CAUSE =

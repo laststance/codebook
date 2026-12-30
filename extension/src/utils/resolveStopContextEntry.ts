@@ -1,4 +1,4 @@
-import type { ExtensionStopContext } from '../chromeExtensionContracts'
+import type { ExtensionBrowserContext } from '../chromeExtensionContracts'
 
 import type { StaticLoadEntry } from './discoverStaticLoads'
 import type { ExtensionManifest } from './readExtensionManifest'
@@ -19,7 +19,7 @@ import { resolveExtensionFile } from './resolveExtensionFile'
  */
 export async function resolveStopContextEntry(options: {
   loadRoot: string
-  context: ExtensionStopContext
+  context: ExtensionBrowserContext
   manifest: ExtensionManifest
   surfaceHtml?: string
   contentScriptPaths?: readonly string[]

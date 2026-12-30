@@ -1,3 +1,5 @@
+import type { ExtensionServerDeclaration } from './chromeExtensionServerSchema'
+import type { EXTENSION_SERVER_CONTEXT } from './constants'
 import type {
   CdpSessionId,
   OneBasedLine,
@@ -14,8 +16,13 @@ import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport
  */
 export type LoopbackHostname = '127.0.0.1' | 'localhost'
 
-/** The execution context a declared chrome-extension stop names: the surface page, the extension's service worker, or an injected content script on a local host page. */
-export type ExtensionStopContext = 'page' | 'service-worker' | 'content-script'
+/** The context of a stop that the test browser runs: the surface page, the extension's service worker, or an injected content script on a local host page. */
+export type ExtensionBrowserContext =
+  'page' | 'service-worker' | 'content-script'
+
+/** The execution context a declared chrome-extension stop names: one of the test browser, or the extension's own server beside it. */
+export type ExtensionStopContext =
+  ExtensionBrowserContext | typeof EXTENSION_SERVER_CONTEXT
 
 /** The surface a chrome-extension run opens: the manifest's action popup, one extension page, or a local loopback host page for content scripts. */
 export type ExtensionSurfaceKind = 'popup' | 'page' | 'content-script'
@@ -46,7 +53,7 @@ export interface ResolvedExtensionStop {
   absolutePath: string
   /** 1-based line. */
   line: OneBasedLine
-  context: ExtensionStopContext
+  context: ExtensionBrowserContext
   /** The operation whose code the stop is in, 0 for the opening; absent for a stop that any operation can reach. */
   afterClick?: number
   /** SHA-256 of the file's bytes when the run started. */
@@ -57,6 +64,34 @@ export interface ResolvedExtensionStop {
   mapSource?: string
 }
 
+/** One declared stop in the extension's own server, found in a file below its package. */
+export type ResolvedExtensionServerStop = Pick<
+  ResolvedExtensionStop,
+  'index' | 'path' | 'absolutePath' | 'line' | 'afterClick' | 'sha256'
+> & {
+  context: typeof EXTENSION_SERVER_CONTEXT
+  /** The file's text when the run started. */
+  text: string
+}
+
+/** The extension's own server as a run starts it. Made by {@link resolveExtensionServer} before anything starts. */
+export type ResolvedExtensionServer = {
+  declaration: ExtensionServerDeclaration
+  stops: readonly ResolvedExtensionServerStop[]
+}
+
+/** How the extension's own server stands, as the run resource shows it. */
+export type ExtensionServerView = {
+  packageRoot: string
+  entry: string
+  port: number
+  state: 'starting' | 'listening' | 'ended'
+  /** How the process ended by itself, once it did. */
+  exit?: { exitCode: number | null; signal: string | null }
+  /** The last lines that the server wrote, masked. */
+  outputTail?: string
+}
+
 /** On which side of the operation that a stop names its line ran, without a pause for the learner. */
 export type ExtensionHitOutside =
   'ran-before-its-operation' | 'ran-after-its-operation'
@@ -64,7 +99,12 @@ export type ExtensionHitOutside =
 /** A declared stop that the run ended without, and why: its line ran beside its operation, its operation never came, or the line was not seen to run in it. */
 export type ExtensionMissedStop = {
   stop: StopNumber
-  reason: ExtensionHitOutside | 'operation-not-performed' | 'not-seen'
+  reason:
+    | ExtensionHitOutside
+    | 'operation-not-performed'
+    | 'not-seen'
+    /** The extension's own server had ended by itself. */
+    | 'server-ended'
 }
 
 /** What built the extension of a run: the project's own WXT with the version resolved from it, or the project's own script with the folder it wrote (no `script` for a folder loaded as an earlier build left it), and how long the build took. */
@@ -179,7 +219,10 @@ export interface ResolvedExtensionRun {
   tab?: ResolvedPopupTab
   /** The manifest's `background.service_worker`, relative to the root, when declared. */
   workerPath?: string
+  /** The declared stops that the test browser runs; those of the server stand in {@link ResolvedExtensionRun.server}. */
   stops: readonly ResolvedExtensionStop[]
+  /** The extension's own server; absent when none is declared. */
+  server?: ResolvedExtensionServer
   clicks: readonly ResolvedExtensionClick[]
   /** Every call of the seed in order: the bookmark tree, the storage, then the declared calls ({@link extensionSeedCalls}). */
   seed: readonly ExtensionSeedCall[]

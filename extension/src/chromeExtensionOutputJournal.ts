@@ -1,4 +1,4 @@
-import type { ExtensionStopContext } from './chromeExtensionContracts'
+import type { ExtensionBrowserContext } from './chromeExtensionContracts'
 import {
   EXTENSION_OUTPUT_EVENT_LIMIT,
   PROCESS_OUTPUT_EVENT_LIMIT_CHARS,
@@ -23,7 +23,7 @@ export class ExtensionOutputJournal {
   private dropped = 0
   /** Per context: whether its last journaled text ended right after a quoted secret header name or inside its array, how deep that array is and which position the next element of its list takes, so a header list printed over several events keeps its pairing. */
   private readonly headerListCarry = new Map<
-    ExtensionStopContext,
+    ExtensionBrowserContext,
     ShapedLiteralsCarry
   >()
 
@@ -37,7 +37,7 @@ export class ExtensionOutputJournal {
    * @param context - The context whose thread printed.
    * @param text - The raw output text.
    */
-  add(context: ExtensionStopContext, text: string): void {
+  add(context: ExtensionBrowserContext, text: string): void {
     // Past the cap only the count grows.
     if (this.journaled >= EXTENSION_OUTPUT_EVENT_LIMIT) {
       this.dropped += 1

@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto'
+
 import type { Protocol } from 'devtools-protocol'
 
 import {
   EXTENSION_REQUEST_HOST_LIMIT_CHARS,
+  EXTENSION_SENT_REQUEST_LIMIT,
   MILLISECONDS_PER_SECOND,
   PAGE_REQUEST_FACT_LIMIT,
   REDACTION_MASK,
@@ -10,6 +13,7 @@ import type { CdpSessionId } from '../domainTypes'
 
 import { answerSourceOf } from './answerSourceOf'
 import { describeExtensionRequests } from './describeExtensionRequests'
+import { describeServedRequest } from './describeServedRequest'
 import type {
   ExtensionRequest,
   ExtensionRequestsFact,
@@ -18,6 +22,8 @@ import { isKeepableRequestMethod } from './isKeepableRequestMethod'
 import { isListableResponseStatus } from './isListableResponseStatus'
 import { keptRequestPathOf, type TextMasker } from './keptRequestPathOf'
 import { operationWindowOf } from './operationWindowOf'
+import type { ServedRequestAnswer } from './servedRequestAnswerOf'
+import type { ServedRequestFact, UnservedReason } from './servedRequestFact'
 
 /** The resource types that count as a request of the extension's code. */
 const REQUEST_TYPES = new Map<string, ExtensionRequest['type']>([
@@ -68,6 +74,33 @@ type OperationRequests = {
   resourcesAtMs: number[]
 }
 
+/** A request to a server of this computer, by what that server knows of it as well. */
+type SentRequest = {
+  sentBy: ExtensionRequest['sentBy']
+  operation: number
+  port: string
+  method: string
+  /** The hash of the path and the query; the address itself is kept nowhere. */
+  hash: string
+  path: string
+  /** How far Chrome's own clock stands behind the wall clock. */
+  clockOffsetMs: number
+  /** When its answer or its failure came. */
+  endedAtMs?: number
+}
+
+/** What {@link ExtensionRequestLog.servedBy} is asked. */
+type ServedQuestion = {
+  answer: ServedRequestAnswer
+  /** The port that the server listens on. */
+  port: number
+  /** `chrome-extension://<id>`, which the browser writes into a request of the extension. */
+  extensionOrigin: string
+  pausedAtMs: number
+  /** Whether every part of the extension confirmed that its events have arrived. */
+  settled: boolean
+}
+
 /** Names a request within its sender's session. */
 function keyOf(sessionId: CdpSessionId, requestId: string): string {
   return `${sessionId}:${requestId}`
@@ -98,6 +131,8 @@ export class ExtensionRequestLog {
   private readonly keptByKey = new Map<string, KeptRequest>()
   /** The operation of each request without an answer that its code could wait for, also of one that is only counted. */
   private readonly awaited = new Map<string, number>()
+  /** Every request to a server of this computer, also one that is only counted, oldest first. */
+  private readonly sent = new Map<string, SentRequest>()
 
   constructor(
     private readonly options: {
@@ -134,6 +169,13 @@ export class ExtensionRequestLog {
     const { type, url, method } = listable
     const sentAtMs = event.wallTime * MILLISECONDS_PER_SECOND
     const operation = this.operationAt(sentAtMs)
+    this.noteSent(key, {
+      sentBy,
+      operation,
+      method,
+      url,
+      clockOffsetMs: sentAtMs - event.timestamp * MILLISECONDS_PER_SECOND,
+    })
     const requests = this.requestsOf(operation)
     if (type === undefined) return void requests.resourcesAtMs.push(sentAtMs)
     // A beacon's answer reaches no code.
@@ -172,7 +214,7 @@ export class ExtensionRequestLog {
       'requestId' | 'timestamp'
     > & { response: AnswerFacts },
   ): void {
-    this.awaited.delete(keyOf(sessionId, event.requestId))
+    this.noteEnd(sessionId, event)
     const request = this.openRequestOf(sessionId, event.requestId)
     if (request === undefined) return
     const { response } = event
@@ -195,7 +237,7 @@ export class ExtensionRequestLog {
     sessionId: CdpSessionId,
     event: Pick<Protocol.Network.LoadingFailedEvent, 'requestId' | 'timestamp'>,
   ): void {
-    this.awaited.delete(keyOf(sessionId, event.requestId))
+    this.noteEnd(sessionId, event)
     const request = this.openRequestOf(sessionId, event.requestId)
     if (request === undefined) return
     request.state = 'failed'
@@ -225,6 +267,109 @@ export class ExtensionRequestLog {
       .map((operation) =>
         this.factOf(operation, Number.POSITIVE_INFINITY, settled, 'end'),
       )
+  }
+
+  /**
+   * Tells which request of the extension the paused code of its server works for.
+   *
+   * Why not by time: while a popup asks its server again and again, the one request that is open at a pause need not be the one the server is answering. The server says the method and the address, and the extension's requests say who sent that; time decides only between several alike.
+   * Called by {@link ExtensionRequestRecorder.servedBy} for each hit of a stop in the server.
+   * @param question - What the server said, and when it paused.
+   * @returns The request, or why none is named.
+   * @example log.servedBy({ answer: { kind: 'none' }, port: 4100, extensionOrigin, pausedAtMs, settled: true }) // => { state: 'cannot-tell', reason: 'outside-a-request', sentence: 'This code of the server runs for no request …' }
+   */
+  servedBy({
+    answer,
+    port,
+    extensionOrigin,
+    pausedAtMs,
+    settled,
+  }: ServedQuestion): ServedRequestFact {
+    if (answer.kind === 'none') return this.unserved('outside-a-request')
+    if (answer.kind === 'unknown') return this.unserved('not-observed')
+    const { method, path, hash, origin, asksFirst } = answer.request
+    const said = {
+      ...(isKeepableRequestMethod(method) ? { method } : {}),
+      path: this.maskedPathOf(new URL(path, `http://127.0.0.1:${port}`)),
+    }
+    if (asksFirst) return this.unserved('browser-asks-first', said)
+    if (origin !== undefined && origin !== extensionOrigin)
+      return this.unserved('not-seen', said)
+    if (!settled) return this.unserved('not-observed', said)
+    const alike = [...this.sent.values()].filter(
+      (request) =>
+        request.port === String(port) &&
+        request.method === method &&
+        request.hash === hash,
+    )
+    const open = alike.filter(
+      ({ endedAtMs = Number.POSITIVE_INFINITY }) => endedAtMs > pausedAtMs,
+    )
+    const served = alike.length === 1 ? alike[0] : open[0]
+    if (served === undefined || (alike.length > 1 && open.length > 1))
+      return this.unserved(alike.length === 0 ? 'not-seen' : 'several', said)
+    const fact = {
+      state: 'named' as const,
+      sentBy: served.sentBy,
+      operation: served.operation,
+      method: served.method,
+      path: served.path,
+    }
+    return {
+      ...fact,
+      sentence: describeServedRequest(fact, this.options.surface),
+    }
+  }
+
+  /** Says why no request of the extension is named for a pause of its server. */
+  private unserved(
+    reason: UnservedReason,
+    said: { method?: string; path?: string } = {},
+  ): ServedRequestFact {
+    const fact = { state: 'cannot-tell' as const, reason, ...said }
+    return {
+      ...fact,
+      sentence: describeServedRequest(fact, this.options.surface),
+    }
+  }
+
+  /** Keeps a request to a server of this computer for {@link ExtensionRequestLog.servedBy}. */
+  private noteSent(
+    key: string,
+    {
+      url,
+      ...request
+    }: Pick<
+      SentRequest,
+      'sentBy' | 'operation' | 'method' | 'clockOffsetMs'
+    > & { url: URL },
+  ): void {
+    if (!OWN_COMPUTER.has(url.hostname)) return
+    // A redirect goes on under the id of the request before it.
+    const earlier = this.sent.get(key)
+    if (earlier) this.sent.set(`${key}:${this.sent.size}`, earlier)
+    this.sent.set(key, {
+      ...request,
+      port: url.port || '80',
+      hash: createHash('sha256')
+        .update(`${url.pathname}${url.search}`)
+        .digest('hex'),
+      path: this.maskedPathOf(url),
+    })
+    const oldest = this.sent.keys().next().value
+    if (this.sent.size > EXTENSION_SENT_REQUEST_LIMIT && oldest !== undefined)
+      this.sent.delete(oldest)
+  }
+
+  /** Notes that the answer of a request, or its failure, has come. */
+  private noteEnd(
+    sessionId: CdpSessionId,
+    event: { requestId: string; timestamp: number },
+  ): void {
+    const key = keyOf(sessionId, event.requestId)
+    this.awaited.delete(key)
+    const sent = this.sent.get(key)
+    if (sent) sent.endedAtMs ??= endOf(sent, event.timestamp)
   }
 
   private factOf(
@@ -288,13 +433,17 @@ export class ExtensionRequestLog {
 
   /** The masked path of a request to a server on this computer; nothing for one elsewhere. */
   private pathOf(url: URL): Pick<ExtensionRequest, 'path'> {
-    if (!OWN_COMPUTER.has(url.hostname)) return {}
-    return {
-      path: keptRequestPathOf(url, {
-        maskers: this.options.maskers,
-        learnerSecrets: this.typedSecrets(),
-      }),
-    }
+    return OWN_COMPUTER.has(url.hostname)
+      ? { path: this.maskedPathOf(url) }
+      : {}
+  }
+
+  /** The path of an address as a fact keeps it. */
+  private maskedPathOf(url: URL): string {
+    return keptRequestPathOf(url, {
+      maskers: this.options.maskers,
+      learnerSecrets: this.typedSecrets(),
+    })
   }
 
   /** The host with its port, or the mask when one of the run's masks would change it, or a typed secret holds it or stands in it. */
@@ -339,7 +488,10 @@ function listableRequestOf({
 }
 
 /** When a request's end came, on the wall clock. */
-function endOf({ clockOffsetMs }: KeptRequest, timestamp: number): number {
+function endOf(
+  { clockOffsetMs }: { clockOffsetMs: number },
+  timestamp: number,
+): number {
   return timestamp * MILLISECONDS_PER_SECOND + clockOffsetMs
 }
 

@@ -940,6 +940,25 @@ test('package inspection rejects a non-built-in import in the node request-conte
   )
 })
 
+test('package inspection rejects a non-built-in import in the served-request preload', async (context) => {
+  // Arrange
+  const fixture = await sourceFixture(context)
+  const metafile = {
+    inputs: {},
+    outputs: {
+      'dist/extension.js': { imports: [{ path: 'vscode', external: true }] },
+      'dist/servedRequest.js': {
+        imports: [{ path: 'vscode', external: true }],
+      },
+    },
+  }
+  // Act / Assert
+  await assert.rejects(
+    inspectBundle(metafile, fixture.repository, new Map()),
+    /Served-request preload contains a non-built-in import/,
+  )
+})
+
 // Value: protects=a node or tsx launch, which requires dist/baselineTierOff.js into the learner's Node before every other module, where neither the editor's module nor the extension's dependencies exist; fails_when=the switch's bundle may import vscode or a package, so every Node script run, node-server run and API server fails before its first line; why_new=Cycle 0168 ship fixing cycle 1 ships the switch as its own bundled entry; seam=a metafile written by the test; no_claim=that Node runs the switch (the real-process tests do)
 test('package inspection rejects a non-built-in import in the baseline switch', async (context) => {
   // Arrange

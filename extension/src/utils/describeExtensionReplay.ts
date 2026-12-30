@@ -10,6 +10,7 @@ import type {
 } from './buildExtensionReplayModel'
 import { NODE_TEST_REPLAY_TEXT } from './describeNodeTestReplay'
 import type { ReplayMomentPlace } from './describeReplayMoment'
+import { extensionContextLabel } from './extensionContextLabel'
 import { formatEventSeconds } from './formatEventSeconds'
 import { stripTerminalControls } from './stripTerminalControls'
 
@@ -62,18 +63,6 @@ export const NODE_EXTENSION_REPLAY_TEXT = {
 type ExtensionReplayEventRow = { heading: string; body: string }
 
 /**
- * Words the context of a stop for a thread and a locator.
- * @param context - The pause's recorded context.
- * @returns `page`, `service worker`, or `content script`; any other context as recorded.
- * @example describeExtensionContext('content-script') // => 'content script'
- */
-function describeExtensionContext(context: string): string {
-  if (context === 'service-worker') return 'service worker'
-  if (context === 'content-script') return 'content script'
-  return context
-}
-
-/**
  * Words what a stop's journal lacks, for the debugger thread and the locator; empty for a complete stop.
  * @param stop - The pause.
  * @returns ` · source not recorded`, ` · source and values not recorded`; empty when both are recorded.
@@ -100,7 +89,7 @@ export function describeExtensionThread(
     'context' | 'stopIndex' | 'path' | 'line' | 'hasSnapshot' | 'hasSource'
   >,
 ): string {
-  return `Recorded ${describeExtensionContext(stop.context)} stop ${stop.stopIndex} · ${stripTerminalControls(stop.path)}:${stop.line}${describeExtensionStopGap(stop)}`
+  return `Recorded ${extensionContextLabel(stop.context)} stop ${stop.stopIndex} · ${stripTerminalControls(stop.path)}:${stop.line}${describeExtensionStopGap(stop)}`
 }
 
 /**
@@ -127,7 +116,7 @@ function capitalize(text: string): string {
 /**
  * Words how a pause ended, so only a real continue reads as continued; called by {@link describeExtensionPosition}.
  * @param reason - The journal's close reason; absent reads as a continue.
- * @returns `continued`, `service worker lost`, `surface closed` or `run ended while paused`.
+ * @returns `continued`, `service worker lost`, `surface closed`, `API server ended` or `run ended while paused`.
  * @example describeExtensionCloseReason('worker-lost') // => 'service worker lost'
  */
 function describeExtensionCloseReason(
@@ -140,6 +129,8 @@ function describeExtensionCloseReason(
       return 'surface closed'
     case 'run-ended':
       return 'run ended while paused'
+    case 'server-ended':
+      return 'API server ended'
     case 'continue':
     case undefined:
       return 'continued'
@@ -160,7 +151,7 @@ export function describeExtensionPosition(
   const time = `${formatEventSeconds(event.timeMs)} s`
   const pause = event.pauseId ? model.pauses.get(event.pauseId) : undefined
   const stop = pause
-    ? `${describeExtensionContext(pause.context)} stop ${pause.stopIndex}`
+    ? `${extensionContextLabel(pause.context)} stop ${pause.stopIndex}`
     : 'stop'
   switch (event.type) {
     case 'pause-open':
@@ -188,7 +179,7 @@ export function placeOfExtensionMoment(
   if (stop)
     return {
       kind: describeExtensionStopGap(stop) ? 'missing' : 'state',
-      name: `${describeExtensionContext(stop.context)} stop ${stop.stopIndex} of ${model.header.declaredStops.length}`,
+      name: `${extensionContextLabel(stop.context)} stop ${stop.stopIndex} of ${model.header.declaredStops.length}`,
     }
   if (event.type === 'frame') return { kind: 'event', name: 'recorded frame' }
   return event.type === 'result'
@@ -210,7 +201,7 @@ export function describeExtensionStepAction(
   const time = `${formatEventSeconds(event.timeMs)} s`
   const pause = event.pauseId ? model.pauses.get(event.pauseId) : undefined
   if (pause)
-    return `Inspect ${describeExtensionContext(pause.context)} stop ${pause.stopIndex} · ${time}`
+    return `Inspect ${extensionContextLabel(pause.context)} stop ${pause.stopIndex} · ${time}`
   return `Inspect ${event.type === 'result' ? 'result' : 'frame'} · ${time}`
 }
 

@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import { relative, resolve, sep } from 'node:path'
 
-import type { ChromeExtensionConfiguration } from '../chromeExtensionConfigSchemas'
+import type { DeclaredBrowserStop } from '../chromeExtensionConfigSchemas'
 import type { ResolvedExtensionStop } from '../chromeExtensionContracts'
 import { StudyError } from '../errors'
 
@@ -23,7 +23,7 @@ import { splitSourceLines } from './splitSourceLines'
  * await resolveBuiltExtensionStop({ stop, position: 0, repositoryRoot: '/repo', mapped }) // => { index: 1, path: 'ext/src/App.tsx', … }
  */
 export async function resolveBuiltExtensionStop(options: {
-  stop: ChromeExtensionConfiguration['stops'][number]
+  stop: DeclaredBrowserStop
   position: number
   repositoryRoot: string
   mapped: MappedSources

@@ -8,7 +8,7 @@ import { z } from 'zod'
 import type {
   ExtensionHitOutside,
   CapturedExtensionStop,
-  ExtensionStopContext,
+  ExtensionBrowserContext,
 } from './chromeExtensionContracts'
 import type {
   ChromeExtensionDebugger,
@@ -57,8 +57,11 @@ import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
 import { captureReplayDebugSnapshot } from './utils/captureReplayDebugSnapshot'
 import { CHROME_EXTENSION_RECOVERY } from './utils/chromeExtensionRecovery'
+import { extensionContextLabel } from './utils/extensionContextLabel'
 import { extensionFileUrl } from './utils/extensionFileUrl'
+import { hasLearnerBreakpointOn } from './utils/hasLearnerBreakpointOn'
 import { isDebugSessionOfRun } from './utils/isDebugSessionOfRun'
+import { isExtensionStopDue, sideOfOperation } from './utils/isExtensionStopDue'
 import { isFrameInStopSource } from './utils/isFrameInStopSource'
 import { PendingResumeRequests } from './utils/pendingResumeRequests'
 import { SharedAttempt } from './utils/sharedAttempt'
@@ -100,7 +103,7 @@ type SessionEntry = {
 /** The worker watch of one running action. */
 type ActionWatch = { restarted: boolean }
 
-const CONTEXT_OF_KIND: Record<StoppableSessionKind, ExtensionStopContext> = {
+const CONTEXT_OF_KIND: Record<StoppableSessionKind, ExtensionBrowserContext> = {
   page: 'page',
   'content-script': 'content-script',
   worker: 'service-worker',
@@ -112,7 +115,7 @@ function isStoppableKind(kind: SessionKind): kind is StoppableSessionKind {
 }
 
 /** Maps a stop context to the session kind whose sessions execute it. */
-function kindOfContext(context: ExtensionStopContext): StoppableSessionKind {
+function kindOfContext(context: ExtensionBrowserContext): StoppableSessionKind {
   if (context === 'service-worker') return 'worker'
   return context === 'content-script' ? 'content-script' : 'page'
 }
@@ -128,7 +131,6 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   private readonly abort = new AbortController()
   private readonly entries = new Map<DebugSessionId, SessionEntry>()
   private readonly registry: ExtensionStopRegistry
-  private readonly pauseSet = new ExtensionPauseSet()
   private readonly output: ExtensionOutputJournal
   private readonly holdTimers = new Map<number, ReturnType<typeof setTimeout>>()
   private readonly pendingResumes = new PendingResumeRequests()
@@ -175,7 +177,11 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   private readonly sessionStarts: vscode.Disposable
   private readonly reportPhase: ReturnType<typeof createPhaseReporter>
 
-  constructor(private readonly input: ExtensionDebuggerInput) {
+  constructor(
+    private readonly input: ExtensionDebuggerInput,
+    /** The run's open pauses, those of the extension's own server among them. */
+    private readonly pauseSet: ExtensionPauseSet,
+  ) {
     this.name = `${CHROME_EXTENSION_SESSION_NAME_PREFIX}${input.runId}`
     this.workerHostName =
       input.workerHostTargetId === undefined
@@ -349,7 +355,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     return [...this.entries.values()].filter((entry) => entry.kind === kind)
   }
 
-  private sessionsOf(context: ExtensionStopContext): vscode.DebugSession[] {
+  private sessionsOf(context: ExtensionBrowserContext): vscode.DebugSession[] {
     return this.entriesOf(kindOfContext(context)).map((entry) => entry.session)
   }
 
@@ -481,7 +487,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   private clearBoundUnverifiedStops(
     session: vscode.DebugSession,
     requestSeq: number,
-    context: ExtensionStopContext,
+    context: ExtensionBrowserContext,
     onBound: (stopIndex: StopNumber) => void,
   ): void {
     for (const logical of this.registry.logical) {
@@ -615,7 +621,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   /** Classifies a breakpoint hit on a stoppable session against the owned stop registry. */
   private ownedVerdictOf(
     session: vscode.DebugSession,
-    context: ExtensionStopContext,
+    context: ExtensionBrowserContext,
     body: DebugProtocol.StoppedEvent['body'],
   ): ExtensionHitVerdict | undefined {
     if (body.reason !== 'breakpoint') return undefined
@@ -682,14 +688,26 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     await this.autoResume(entry, threadId)
   }
 
-  /** Whether a thread stands on a line that a stop of the run was moved to. */
+  /** The stops of the extension's own server that the learner has no breakpoint at: a file that both sides load pauses here too. */
+  private stopsOfServer(): { path: string; line: number }[] {
+    return (this.input.serverStops ?? [])
+      .map(({ absolutePath, line }) => ({ path: absolutePath, line }))
+      .filter(
+        (place) => !hasLearnerBreakpointOn(vscode.debug.breakpoints, place),
+      )
+  }
+
+  /** Whether a thread stands on a line that a stop of the run was moved to, or on a stop of the extension's own server. */
   private async isWhereStopWasMoved(
     entry: SessionEntry,
     threadId: DebugThreadId,
   ): Promise<boolean> {
     // The move can have come to light with the pause itself.
     this.replaceMoved(entry)
-    const places = this.registry.linesOfMovedStops()
+    const places = [
+      ...this.registry.linesOfMovedStops(),
+      ...this.stopsOfServer(),
+    ]
     if (places.length === 0) return false
     const frame = await this.readTopFrame(entry, threadId).catch(
       () => undefined,
@@ -822,7 +840,8 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       })
       return this.autoResume(entry, threadId)
     }
-    if (!this.isDue(stop)) {
+    const moment = { operation: this.operation, isReady: this.ready }
+    if (!isExtensionStopDue(stop.afterClick, moment)) {
       this.noteHitOutside(stop, context)
       if (!this.ready) this.recordIntervention('resume-prepare-pause')
       return this.autoResume(entry, threadId)
@@ -841,21 +860,12 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     this.keepDeclaredPause(entry, threadId, reason, verdict.logical)
   }
 
-  /** Whether a hit of a stop belongs to the moment the run is at: the opening for `afterClick: 0`, the operation that a number names, and any time from `ready` on for a stop without one. */
-  private isDue({ afterClick }: LogicalExtensionStop['stop']): boolean {
-    if (afterClick === undefined) return this.ready
-    return this.ready ? afterClick === this.operation : afterClick === 0
-  }
-
   /** Journals a hit that comes before or after the moment of its stop, once per stop and side; the stop stays armed, and the run says so when it is not reached at all. Called by {@link actOnVerdict}. */
   private noteHitOutside(
     stop: LogicalExtensionStop['stop'],
-    context: ExtensionStopContext,
+    context: ExtensionBrowserContext,
   ): void {
-    const side =
-      this.operation < (stop.afterClick ?? 1)
-        ? 'ran-before-its-operation'
-        : 'ran-after-its-operation'
+    const side = sideOfOperation(stop.afterClick, this.operation)
     if (this.hitsOutside.get(stop.index) === side) return
     this.hitsOutside.set(stop.index, side)
     this.input.record('chrome-extension.hit-outside', {
@@ -1069,6 +1079,9 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       assertCurrent,
       signal: this.abort.signal,
       workspaceRoot: this.input.workspace,
+      ...(this.input.maskKnownText && {
+        maskKnownText: this.input.maskKnownText,
+      }),
       limits: {
         timeoutMs: NODE_REPLAY_DEBUG_CAPTURE_TIMEOUT_MS,
         maxFrames: NODE_REPLAY_DEBUG_MAX_FRAMES,
@@ -1565,15 +1578,10 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   }
 
   private notBound(logical: LogicalExtensionStop): StudyError {
-    const where =
-      logical.stop.context === 'service-worker'
-        ? 'service worker'
-        : logical.stop.context === 'content-script'
-          ? 'content script'
-          : 'page'
+    const { index, context } = logical.stop
     return new StudyError(
       'STOP_NOT_BOUND',
-      `Stop ${logical.stop.index} could not be set in the ${where}.`,
+      `Stop ${index} could not be set in the ${extensionContextLabel(context)}.`,
     )
   }
 
@@ -1593,7 +1601,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   }
 
   /** The refusal for the first stop (optionally restricted to one context) that is still not verified when the bound ends. */
-  private firstUnboundRefusal(context?: ExtensionStopContext): StudyError {
+  private firstUnboundRefusal(context?: ExtensionBrowserContext): StudyError {
     const logical = this.registry.logical.find(
       (entry) =>
         !entry.retired &&
@@ -1798,6 +1806,7 @@ function normalizedUrl(url: string): string {
  * Creates the editor-backed debugger of one chrome-extension run.
  * Called by the run's dependencies when its preparation starts; nothing attaches until the run calls `attach`.
  * @param input - The run id, the resolved run, the owned browser's port and surface, and the journal.
+ * @param pauses - The run's open pauses, which the debugger of its server shares.
  * @returns The debugger, listening to the editor's debug sessions of this run only.
  * @example
  * const debug = createVscodeChromeExtensionDebugger({ runId, workspace, run, port, surfaceTargetId, readTargets, startWorker, assertSourcesUnchanged, roots, record })
@@ -1805,6 +1814,7 @@ function normalizedUrl(url: string): string {
  */
 export function createVscodeChromeExtensionDebugger(
   input: ExtensionDebuggerInput,
+  pauses = new ExtensionPauseSet(),
 ): ChromeExtensionDebugger {
-  return new VscodeChromeExtensionDebugger(input)
+  return new VscodeChromeExtensionDebugger(input, pauses)
 }

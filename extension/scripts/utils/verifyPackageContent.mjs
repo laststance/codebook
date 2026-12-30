@@ -30,6 +30,7 @@ export const REQUIRED_PACKAGE_FILES = [
   'dist/mochaTestBootstrap.js',
   'dist/mochaCommandProbe.js',
   'dist/nodeRequestContext.js',
+  'dist/servedRequest.js',
   'dist/baselineTierOff.js',
   'dist/wikiFigureSource.js',
   'dist/build.json',

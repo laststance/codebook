@@ -9,7 +9,7 @@ import type * as vscode from 'vscode'
 import type {
   ExtensionBuildFacts,
   ExtensionPhaseReporter,
-  ExtensionStopContext,
+  ExtensionBrowserContext,
   WorkerStart,
 } from '../../chromeExtensionContracts'
 import type {
@@ -44,7 +44,7 @@ export type ConstantOverrides = {
 export type TestStop = {
   file: 'popup.js' | 'service-worker.js' | 'content.js'
   line: number
-  context: ExtensionStopContext
+  context: ExtensionBrowserContext
   /** The operation the stop names; left out, any. */
   afterClick?: number
 }

@@ -50,6 +50,7 @@ import {
 } from './runtimeSupport/bunScriptHold'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import { NODE_REQUEST_CONTEXT_PRELOAD } from './runtimeSupport/nodeRequestContextPath'
+import { SERVED_REQUEST_PRELOAD } from './runtimeSupport/servedRequestPath'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
@@ -96,6 +97,7 @@ type StackBody = DebugProtocol.StackTraceResponse['body']
 const SKIPPED_FILES = [
   '<node_internals>/**',
   fileURLToPath(NODE_REQUEST_CONTEXT_PRELOAD),
+  fileURLToPath(SERVED_REQUEST_PRELOAD),
   BUN_INSPECTOR_BOOTSTRAP,
 ]
 
@@ -2100,6 +2102,11 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       stop.inRequestWindowAtStop === true
         ? await this.requestContextAt(session, frame)
         : undefined
+    const { expressionAtStop } = this.input
+    const answerAtStop =
+      declaredStopIndex !== undefined && frame && expressionAtStop !== undefined
+        ? await this.readAtFrame(session, frame, expressionAtStop)
+        : undefined
     // A stop whose thread ran on while its context was read is no pause any more.
     if (!this.unreportedStops.has(stop.token)) return
     const isCodebooksHit = this.isCodebooksHit(
@@ -2129,6 +2136,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
           }),
       // What the request's own context answered on the paused frame; none when nothing answered.
       ...(requestContext ? { requestContext } : {}),
+      ...(answerAtStop === undefined ? {} : { answerAtStop }),
     })
   }
 
@@ -2175,12 +2183,31 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     session: vscode.DebugSession,
     frame: DebugProtocol.StackFrame,
   ): Promise<NodeServerRequestContext | undefined> {
+    return requestContextAnswerOf(
+      await this.readAtFrame(
+        session,
+        frame,
+        NODE_SERVER_REQUEST_CONTEXT_EXPRESSION,
+      ),
+    )
+  }
+
+  /**
+   * Reads one constant expression on a paused frame, within {@link NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS}.
+   * @returns The result's text as the adapter renders it; `undefined` once the release began, and for a runtime that refused or did not answer in time.
+   * @example await this.readAtFrame(session, frame, SERVED_REQUEST_EXPRESSION) // => "'none'"
+   */
+  private async readAtFrame(
+    session: vscode.DebugSession,
+    frame: DebugProtocol.StackFrame,
+    expression: string,
+  ): Promise<string | undefined> {
     // The release aborts every read; a stop it meets is no declared stop any more.
     if (this.releaseBegun) return undefined
     try {
       const answer: unknown = await awaitResponse(
         session.customRequest('evaluate', {
-          expression: NODE_SERVER_REQUEST_CONTEXT_EXPRESSION,
+          expression,
           frameId: frame.id,
           context: 'repl',
         }),
@@ -2189,11 +2216,11 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS,
       )
       // The adapter's body carries the string result; anything else is no answer.
-      return requestContextAnswerOf(
+      const result: unknown =
         typeof answer === 'object' && answer !== null
           ? Reflect.get(answer, 'result')
-          : undefined,
-      )
+          : undefined
+      return typeof result === 'string' ? result : undefined
     } catch (error) {
       this.input.record('node-server.debugger-error', {
         message: error instanceof Error ? error.message : String(error),
@@ -2518,6 +2545,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         maxFrames: NODE_REPLAY_DEBUG_MAX_FRAMES,
         maxVariables: NODE_REPLAY_DEBUG_MAX_VARIABLES,
         maxDepth: NODE_REPLAY_DEBUG_MAX_DEPTH,
+        ...(this.input.savesLocalsFirst ? { topLevelFirst: true } : {}),
       },
     })
     assertCurrent()

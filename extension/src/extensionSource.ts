@@ -1,7 +1,10 @@
-import type { ChromeExtensionConfiguration } from './chromeExtensionConfigSchemas'
+import type {
+  ChromeExtensionConfiguration,
+  DeclaredBrowserStop,
+} from './chromeExtensionConfigSchemas'
 import type {
   ExtensionBuildFacts,
-  ExtensionStopContext,
+  ExtensionBrowserContext,
   ResolvedExtensionStop,
 } from './chromeExtensionContracts'
 import { StudyError } from './errors'
@@ -25,7 +28,7 @@ import { resolveExtensionRoot } from './utils/resolveExtensionRoot'
 import { resolveStopContextEntry } from './utils/resolveStopContextEntry'
 import { resolveUnpackedExtensionStop } from './utils/resolveUnpackedExtensionStop'
 
-type DeclaredStop = ChromeExtensionConfiguration['stops'][number]
+type DeclaredStop = DeclaredBrowserStop
 
 /** What a source needs of the loaded extension to check a stop: the id Chrome gives it, its manifest, and either the surface page or matching content-script entry files. */
 export interface ExtensionStopEnvironment {
@@ -91,7 +94,7 @@ function stoppedBeforeReady(): StudyError {
 
 /** Cache key distinguishing separate content-script candidate sets when evaluating multiple loopback hosts. */
 function discoveryCacheKey(
-  context: ExtensionStopContext,
+  context: ExtensionBrowserContext,
   environment: ExtensionStopEnvironment,
 ): string {
   return context === 'content-script'
@@ -110,7 +113,7 @@ async function prepareUnpackedSource(
   // Discovery runs once per context (and per content-script candidate set), however many stops are resolved.
   const loadsByKey = new Map<string, Promise<StaticLoads>>()
   const loadsFor = (
-    context: ExtensionStopContext,
+    context: ExtensionBrowserContext,
     environment: ExtensionStopEnvironment,
   ): Promise<StaticLoads> => {
     const key = discoveryCacheKey(context, environment)
@@ -158,7 +161,7 @@ function builtSource(
   // Maps are read once per context (and per content-script candidate set), however many stops are resolved.
   const mappedByKey = new Map<string, Promise<MappedSources>>()
   const mappedFor = (
-    context: ExtensionStopContext,
+    context: ExtensionBrowserContext,
     environment: ExtensionStopEnvironment,
   ): Promise<MappedSources> => {
     const key = discoveryCacheKey(context, environment)

@@ -9,17 +9,23 @@ import {
   CHROME_EXTENSION_WORKER_HOST_SESSION_SUFFIX,
   EXTENSION_BUILD_FOLDER_PREFIX,
 } from './constants'
+import type { ExtensionServerParts } from './extensionApiServer'
 import { prepareExtensionSource } from './extensionSource'
+import { OwnedApiServer } from './ownedApiServer'
 import type { ChromeExtensionRunDependencies } from './ownedChromeExtensionRun'
 import { resolveChromeExtensionRun } from './resolveChromeExtensionRun'
 import { launchOwnedExtensionBrowser } from './runtimeSupport/ownedExtensionBrowser'
+import { collectApiEnvFileValues } from './utils/collectApiEnvFileValues'
 import { createExtensionSourceCheck } from './utils/createExtensionSourceCheck'
 import { currentStorageOwner } from './utils/currentStorageOwner'
 import type { ExtensionBuildNode } from './utils/extensionBuildTypes'
+import { hasLearnerBreakpointOn } from './utils/hasLearnerBreakpointOn'
+import { readProcessStart } from './utils/readProcessStart'
 import { removeWithoutFollowing } from './utils/removeWithoutFollowing'
 import { REAL_DEADLINE_TIMERS } from './utils/slotDeadline'
 import { startContentScriptHostServer } from './utils/startContentScriptHostServer'
 import { createVscodeChromeExtensionDebugger } from './vscodeChromeExtensionDebugger'
+import { createVscodeNodeServerDebugger } from './vscodeNodeServerDebugger'
 
 /**
  * Assembles the product's dependencies of a chrome-extension run: the pre-launch checks, the real owned Chrome launch, the editor-backed debugger, the action executor, the source check over the editor's open documents and the watch on the run's root debug session.
@@ -35,6 +41,11 @@ export function createProductChromeExtensionRunDependencies(input: {
   profileRoot: string
   /** Finds the external Node a build runs with; `undefined` when none resolves (the build then refuses by name). */
   resolveBuildNode?: () => Promise<ExtensionBuildNode>
+  /** What the extension's own server needs of the environment; without it a run that declares one is refused. */
+  server?: Pick<ExtensionServerParts, 'rememberProcess' | 'forgetProcess'> & {
+    /** Finds the external Node that the server runs with, and refuses by name without one. */
+    resolveNode(): Promise<ExtensionServerParts['node']>
+  }
 }): ChromeExtensionRunDependencies {
   return {
     clock: { now: () => performance.now(), set: REAL_DEADLINE_TIMERS.set },
@@ -64,6 +75,9 @@ export function createProductChromeExtensionRunDependencies(input: {
     launchBrowser: (options) => launchOwnedExtensionBrowser(options),
     startHostPageServer: (hostPage) => startContentScriptHostServer(hostPage),
     createDebugger: createVscodeChromeExtensionDebugger,
+    ...(input.server && {
+      createServerParts: serverPartsOf(input.workspace, input.server),
+    }),
     createExecutor: createChromeExtensionActionExecutor,
     createSourceCheck: (run) =>
       createExtensionSourceCheck({
@@ -87,4 +101,25 @@ export function createProductChromeExtensionRunDependencies(input: {
     profileRoot: input.profileRoot,
     readOwner: () => currentStorageOwner(),
   }
+}
+
+/** Makes what a run starts its extension's own server with. */
+function serverPartsOf(
+  workspace: string,
+  server: NonNullable<
+    Parameters<typeof createProductChromeExtensionRunDependencies>[0]['server']
+  >,
+): () => Promise<ExtensionServerParts> {
+  return async () => ({
+    check: (request) => OwnedApiServer.check(request),
+    createDebugger: createVscodeNodeServerDebugger,
+    node: await server.resolveNode(),
+    readEnvironmentValues: (packageRoot) =>
+      collectApiEnvFileValues([join(workspace, packageRoot), workspace]),
+    readProcessStart: (pid) => readProcessStart(pid),
+    hasLearnerBreakpointOn: (place) =>
+      hasLearnerBreakpointOn(vscode.debug.breakpoints, place),
+    rememberProcess: (record): Promise<void> => server.rememberProcess(record),
+    forgetProcess: (runId): Promise<void> => server.forgetProcess(runId),
+  })
 }

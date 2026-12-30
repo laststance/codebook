@@ -7,6 +7,7 @@ import type { StopNumber } from '../domainTypes'
 import type { ChromeExtensionPhase, ChromeExtensionView } from '../runtime'
 
 import { classifyChromeExtensionFailure } from './classifyChromeExtensionFailure'
+import { extensionContextLabel } from './extensionContextLabel'
 
 /** The fixed next-step line of a failure: pre-launch refusals, refused clicks and ended runs each have their own. */
 export type ChromeExtensionFailureKind =
@@ -74,16 +75,11 @@ export function describeChromeExtensionFailure(
   return `${sentence} ${FAILURE_NEXT_STEP[kind]}`
 }
 
-/** Names the context of a pause for the paused text. */
-function contextName(context: ExtensionStopContext): string {
-  if (context === 'service-worker') return 'service worker'
-  return context === 'content-script' ? 'content script' : 'page'
-}
-
 const FIXED_LIVE_PHASE_TEXT: Partial<Record<ChromeExtensionPhase, string>> = {
   starting: 'Installing extension…',
   launching: 'Installing extension…',
   installing: 'Installing extension…',
+  'starting-server': "Starting the extension's server…",
   waking: 'Waiting for the service worker…',
   arming: 'Setting stops…',
   opened: 'The extension opens…',
@@ -106,7 +102,7 @@ function describeLivePhase(input: ChromeExtensionStatusInput): string {
   if (input.phase === 'paused') {
     return input.pause === undefined
       ? 'Paused'
-      : `Paused at stop ${input.pause.stopIndex} of ${input.stopsDeclared} · ${contextName(input.pause.context)}`
+      : `Paused at stop ${input.pause.stopIndex} of ${input.stopsDeclared} · ${extensionContextLabel(input.pause.context)}`
   }
   return describeReady(input)
 }

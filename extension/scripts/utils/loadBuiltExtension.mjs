@@ -16,6 +16,10 @@ const PACKAGED_PROCESS_DEADLINE_MS = 10_000
 const REQUEST_CONTEXT_HOLDER_PROBE =
   "process.stdout.write(typeof globalThis[Symbol.for('codebook.request')])"
 
+/** Prints what the packaged served-request preload says outside a request. */
+const SERVED_REQUEST_PROBE =
+  "process.stdout.write(globalThis[Symbol.for('codebook.served-request')].describe())"
+
 /** A preload the isolated load requires before the packaged baseline switch: it wraps `setFlagsFromString` of `node:v8`, which the switch calls, and records each flag it is given under `globalThis[Symbol.for('codebook.package.v8Flags')]`. */
 const V8_FLAG_RECORDER = [
   "const v8 = require('node:v8')",
@@ -173,6 +177,19 @@ export async function loadBuiltExtension(entries) {
       preload,
       { code: 0, stdout: 'object', stderr: '' },
       'The packaged node request-context preload did not load cleanly in a fresh Node outside the checkout, or left no request-context holder.',
+    )
+    assert.deepEqual(
+      await runPackagedNode(
+        [
+          '--import',
+          pathToFileURL(join(directory, 'dist/servedRequest.js')).href,
+          '-e',
+          SERVED_REQUEST_PROBE,
+        ],
+        directory,
+      ),
+      { code: 0, stdout: 'none', stderr: '' },
+      'The packaged served-request preload did not load cleanly in a fresh Node outside the checkout, or does not say which request is served.',
     )
     // A node or tsx launch requires the shipped baseline switch into the learner's Node before every other module (`node --require`): in a fresh Node it must set V8's `--no-sparkplug` flag, print nothing and leave no trace the learner's code reads: no `--require` in `process.execArgv`, no module in `require.cache`, no resolution in `Module._pathCache`. The recorder and the probe are files, not `-e` text, which `process.execArgv` would hold, and neither name names the switch.
     const recorderPath = join(directory, 'v8-flag-recorder.cjs'),

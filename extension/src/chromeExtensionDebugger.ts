@@ -9,6 +9,7 @@ import type {
 import type {
   DebugSessionId,
   DebugThreadId,
+  OneBasedLine,
   RunId,
   StopNumber,
 } from './domainTypes'
@@ -16,6 +17,7 @@ import type { StudyError } from './errors'
 import type { CdpTargetInfo } from './runtimeSupport/utils/cdpFieldReaders'
 import type { ExtensionRequestsFact } from './utils/extensionRequestsFact'
 import type { CauseRoots } from './utils/sanitizeCause'
+import type { ServedRequestFact } from './utils/servedRequestFact'
 
 /** The arguments the chat copies from the run resource to continue one extension pause; a pause of a replaced worker or an earlier hold never matches again. */
 export type ExtensionContinueArguments = {
@@ -46,6 +48,8 @@ export type ExtensionPauseView = {
   captured?: CapturedExtensionStop
   /** What the extension had sent in this operation up to the pause; read a moment after the values, and absent for a content script's page and a learner's pause. */
   requests?: ExtensionRequestsFact
+  /** Which request of the extension the server was answering; only at a stop in the extension's own server. */
+  servesRequest?: ServedRequestFact
   /** Why the capture failed. */
   captureFailure?: string
   /** Only a declared pause can be continued by Codebook. */
@@ -161,6 +165,10 @@ export type ExtensionDebuggerInput = {
   startWorker(deadlineAt: number, signal?: AbortSignal): Promise<WorkerStart>
   /** Refuses (`SOURCE_CHANGED`) while the disk or an open editor document differs from the pinned bytes. */
   assertSourcesUnchanged(): void | Promise<void>
+  /** The declared stops of the extension's own server: in a file that both sides load they pause here too, and nobody asked for that. */
+  serverStops?: readonly { absolutePath: string; line: OneBasedLine }[]
+  /** Hides the values that the learner typed, before a value of a snapshot is cut. */
+  maskKnownText?: (text: string) => string
   /** Private roots hidden from journaled output. */
   roots: CauseRoots
   record: (type: string, detail?: unknown) => unknown

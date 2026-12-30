@@ -3,6 +3,7 @@ import type {
   ChromeExtensionHistorySink,
   ExtensionHistoryPause,
 } from './chromeExtensionHistorySink'
+import { EXTENSION_SERVER_CONTEXT, EXTENSION_WORKER_CONTEXT } from './constants'
 import type { RunId } from './domainTypes'
 
 /**
@@ -27,6 +28,8 @@ export class ExtensionHistoryPauseTracker {
     private readonly runId: RunId,
     private readonly surfaceUrl: string,
     private readonly workerUrl: string,
+    /** The extension's own server; absent for a run that starts none. */
+    private readonly server?: { readonly address: string; hasEnded: boolean },
   ) {}
 
   /** The history's id of an open pause of this generation, `undefined` when the history was not told of it. @example tracker.pauseIdOf(2) */
@@ -62,6 +65,8 @@ export class ExtensionHistoryPauseTracker {
       const recorded = this.open(pause, workerGeneration, history)
       if (pause.requests)
         history.requestsRead?.(recorded.pauseId, pause.requests)
+      if (pause.servesRequest)
+        history.servedRequestRead?.(recorded.pauseId, pause.servesRequest)
       if (pause.captured && !this.captured.has(recorded.pauseId)) {
         this.captured.add(recorded.pauseId)
         history.captured(recorded.pauseId, pause.captured)
@@ -79,18 +84,26 @@ export class ExtensionHistoryPauseTracker {
     const known = this.opened.get(pause.generation)
     if (known) return known
     const stopIndex = pause.stopIndex ?? 0
-    const isWorker = pause.context === 'service-worker'
+    const isWorker = pause.context === EXTENSION_WORKER_CONTEXT
     const recorded: ExtensionHistoryPause = {
       pauseId: `${this.runId}:${pause.generation}:${pause.context}:${stopIndex}`,
       generation: pause.generation,
       context: pause.context,
       stopIndex,
-      targetUrl: isWorker ? this.workerUrl : this.surfaceUrl,
+      targetUrl: this.targetUrlOf(pause.context),
       workerGeneration: isWorker ? workerGeneration : 0,
     }
     this.opened.set(pause.generation, recorded)
     history.pauseOpened(recorded)
     return recorded
+  }
+
+  /** The address under which a replay names where a pause stood. */
+  private targetUrlOf(context: ExtensionPauseView['context']): string {
+    if (context === EXTENSION_WORKER_CONTEXT) return this.workerUrl
+    return context === EXTENSION_SERVER_CONTEXT && this.server
+      ? this.server.address
+      : this.surfaceUrl
   }
 
   /**
@@ -113,7 +126,7 @@ export class ExtensionHistoryPauseTracker {
   }
 
   /**
-   * Closes the pauses that are no longer open when the run knows why: it continued them, or their service worker was replaced.
+   * Closes the pauses that are no longer open when the run knows why: it continued them, their service worker was replaced, or the server they stood in ended.
    * A pause that vanished with no such reason waits in {@link ExtensionHistoryPauseTracker.settleUndecided} for a liveness decision.
    */
   private closeGone(
@@ -128,12 +141,17 @@ export class ExtensionHistoryPauseTracker {
         history.pauseClosed(recorded.pauseId, 'continue')
         continue
       }
-      // Without an observed continue only a replaced worker is a known end; anything else needs the liveness decision.
+      // Without an observed continue only a replaced worker and an ended server are known ends; anything else needs the liveness decision.
       if (
-        recorded.context === 'service-worker' &&
+        recorded.context === EXTENSION_WORKER_CONTEXT &&
         workerGeneration !== recorded.workerGeneration
       )
         history.pauseClosed(recorded.pauseId, 'worker-lost')
+      else if (
+        recorded.context === EXTENSION_SERVER_CONTEXT &&
+        this.server?.hasEnded
+      )
+        history.pauseClosed(recorded.pauseId, 'server-ended')
       else this.undecided.push({ recorded, vanishedAtMs: history.nowMs() })
     }
   }

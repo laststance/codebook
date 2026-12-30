@@ -1530,6 +1530,13 @@ export async function createEnvironment(
         dependencies: createProductChromeExtensionRunDependencies({
           workspace,
           chromeExecutable: chrome.binary,
+          server: {
+            ...createNodeServerRunUtilities(orphanStore),
+            resolveNode: async () =>
+              resolveExternalNode(
+                await requireNodeRunPrerequisites("the extension's server"),
+              ),
+          },
           // The build's Node is the one node-test and node-server runs use; none found reads as a refusal by name (`node-version`), never a crash.
           resolveBuildNode: () =>
             resolveExternalNode(

@@ -6,6 +6,8 @@ import {
 } from '../constants'
 import type { NodeServerRequestContext } from '../nodeServerDebugger'
 
+import { unquotedDebugText } from './unquotedDebugText'
+
 /** The JSON text the request-context read answers when the process holds a Codebook request context. */
 const readAnswerSchema = z.object({
   context: z
@@ -16,24 +18,6 @@ const readAnswerSchema = z.object({
     .array(z.string().max(NODE_SERVER_REQUEST_CONTEXT_VALUE_LIMIT_CHARS))
     .max(NODE_SERVER_REQUEST_CONTEXT_SEEN_LIMIT_COUNT),
 })
-
-/** The quote characters a debugger may wrap a string result in. */
-const QUOTES = new Set(["'", '"', '`'])
-
-/**
- * Removes the one layer of quotes a debugger may render a string result with, and the backslashes it escaped inside them.
- * Why it exists: js-debug answers a DAP `evaluate` of a string as `'…'` (or `"…"` or `` `…` `` when the text holds the first quote), escaping that quote and backslashes; a direct inspector read (`returnByValue`) gives the raw text.
- * @param text - The trimmed result.
- * @returns The text inside matching outer quotes, unescaped; the text itself otherwise.
- * @example unquoted(`'{"context":null,"seen":[]}'`) // => '{"context":null,"seen":[]}'
- */
-function unquoted(text: string): string {
-  const quote = text[0]
-  // Only a text that starts and ends with the same quote is a quoted rendering.
-  if (text.length < 2 || !quote || !QUOTES.has(quote) || !text.endsWith(quote))
-    return text
-  return text.slice(1, -1).replace(/\\(.)/gs, '$1')
-}
 
 /**
  * Reads the answer of the request-context read on a declared stop's paused frame ({@link NODE_SERVER_REQUEST_CONTEXT_EXPRESSION}).
@@ -53,7 +37,7 @@ export function requestContextAnswerOf(
   result: unknown,
 ): NodeServerRequestContext | undefined {
   if (typeof result !== 'string') return undefined
-  const text = unquoted(result.trim())
+  const text = unquotedDebugText(result.trim())
   if (text === 'no-store') return { kind: 'no-store' }
   let parsed: unknown
   try {

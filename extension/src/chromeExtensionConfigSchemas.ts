@@ -2,7 +2,11 @@ import { posix } from 'node:path'
 
 import { z } from 'zod'
 
-import type { ExtensionSeedBookmark } from './chromeExtensionContracts'
+import type {
+  ExtensionBrowserContext,
+  ExtensionSeedBookmark,
+} from './chromeExtensionContracts'
+import { extensionServerSchema } from './chromeExtensionServerSchema'
 import {
   BROWSER_PAGE_EXTENSIONS,
   CHROME_EXTENSION_ADAPTERS,
@@ -14,8 +18,10 @@ import {
   LEARNER_LANGUAGE_NOTE,
   EXTENSION_CLICK_TITLE_LIMIT_CHARS,
   EXTENSION_SEED_METHOD_LIMIT_CHARS,
+  EXTENSION_SEED_SECRET_LIMIT,
   EXTENSION_SEED_TITLE_LIMIT_CHARS,
   EXTENSION_SEED_URL_LIMIT_CHARS,
+  EXTENSION_SERVER_CONTEXT,
   EXTENSION_STOP_LIMIT,
   EXTENSION_TAB_TITLE_LIMIT_CHARS,
   PRESS_KEY_LIMIT_CHARS,
@@ -31,6 +37,7 @@ import {
 import { addContentScriptConfigIssues } from './utils/addContentScriptConfigIssues'
 import { addExtensionBuildIssues } from './utils/addExtensionBuildIssues'
 import { addExtensionSeedIssues } from './utils/addExtensionSeedIssues'
+import { addExtensionServerIssues } from './utils/addExtensionServerIssues'
 import { addOpeningOnlyIssues } from './utils/addOpeningOnlyIssues'
 import { addPopupTabIssues } from './utils/addPopupTabIssues'
 import { parsePressKey } from './utils/pressKey'
@@ -128,17 +135,17 @@ const seedCallSchema = z.strictObject({
   arguments: z.array(z.json()).default([]),
 })
 
-/** Where in the code and in which operation a stop pauses; a history of format 5 keeps it as it was declared. */
-export const extensionStopPlaceShape = {
-  line: z.number().int().positive(),
-  context: z.enum(['page', 'service-worker', 'content-script']),
-  /** The operation whose code the stop is in, 0 for the opening; left out, any operation from the first click on. */
-  afterClick: z.number().int().min(0).max(EXTENSION_CLICK_LIMIT).optional(),
-}
-
 const stopSchema = z.strictObject({
   path: extensionPathSchema,
-  ...extensionStopPlaceShape,
+  line: z.number().int().positive(),
+  context: z.enum([
+    'page',
+    'service-worker',
+    'content-script',
+    EXTENSION_SERVER_CONTEXT,
+  ]),
+  /** The operation whose code the stop is in, 0 for the opening; left out, any operation from the first click on. */
+  afterClick: z.number().int().min(0).max(EXTENSION_CLICK_LIMIT).optional(),
 })
 
 const seedSchema = z
@@ -146,6 +153,12 @@ const seedSchema = z
     bookmarks: z.array(seedNodeSchema).optional(),
     storage: z.record(z.string(), z.json()).optional(),
     calls: z.array(seedCallSchema).optional(),
+    /** Keys of `chrome.storage.local` whose values the learner types in the editor; the chat never sees them. */
+    secrets: z
+      .array(z.string().min(1).max(REPOSITORY_STORAGE_KEY_LIMIT_CHARS))
+      .min(1)
+      .max(EXTENSION_SEED_SECRET_LIMIT)
+      .optional(),
   })
   .superRefine(addExtensionSeedIssues)
 
@@ -202,7 +215,7 @@ const observeSchema = z.discriminatedUnion('kind', [
 ])
 
 /**
- * Bounds one chrome-extension run before anything launches: the shared book object, the adapter (`chrome-mv3-unpacked`, or `wxt-build` and `project-build`, where `extensionRoot` is the project's folder and each stop path a source file relative to it, never in `node_modules`), the extension folder, what `project-build` builds, the surface (popup, one extension page, or a local `content-script` host page), the page that a popup opens over, up to {@link EXTENSION_CLICK_LIMIT} declared actions (none for a question about the opening alone), an optional seed, 1 to {@link EXTENSION_STOP_LIMIT} stops (`page`, `content-script`, or `service-worker`), and what to observe.
+ * Bounds one chrome-extension run before anything launches: the shared book object, the adapter (`chrome-mv3-unpacked`, or `wxt-build` and `project-build`, where `extensionRoot` is the project's folder and each stop path a source file relative to it, never in `node_modules`), the extension folder, what `project-build` builds, the surface (popup, one extension page, or a local `content-script` host page), the page that a popup opens over, up to {@link EXTENSION_CLICK_LIMIT} declared actions (none for a question about the opening alone), an optional seed, 1 to {@link EXTENSION_STOP_LIMIT} stops (`page`, `content-script`, `service-worker`, or `api-server` in the extension's own server), that server, and what to observe.
  * Unknown keys are refused, so an `inspections` key fails. Path confinement and file checks are made later by {@link resolveChromeExtensionRun}.
  * Parsed by {@link parseChromeExtensionConfiguration}; its issues are worded by {@link describeChromeExtensionConfigurationIssues}.
  * @example
@@ -220,6 +233,7 @@ export const chromeExtensionConfigSchema = z
     // None for a question about the opening alone; {@link addOpeningOnlyIssues} checks the stops then.
     clicks: z.array(clickSchema).max(EXTENSION_CLICK_LIMIT).default([]),
     seed: seedSchema.default({}),
+    apiServer: extensionServerSchema.optional(),
     stops: z.array(stopSchema).min(1).max(EXTENSION_STOP_LIMIT),
     observe: observeSchema,
     acknowledgedPermissions: z
@@ -233,7 +247,14 @@ export const chromeExtensionConfigSchema = z
   .superRefine(addContentScriptConfigIssues)
   .superRefine(addPopupTabIssues)
   .superRefine(addOpeningOnlyIssues)
+  .superRefine(addExtensionServerIssues)
 
 export type ChromeExtensionConfiguration = z.infer<
   typeof chromeExtensionConfigSchema
 >
+
+/** One declared stop that the test browser runs, not the extension's own server. */
+export type DeclaredBrowserStop =
+  ChromeExtensionConfiguration['stops'][number] & {
+    context: ExtensionBrowserContext
+  }

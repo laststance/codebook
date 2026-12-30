@@ -4,6 +4,8 @@ import { ExtensionRequestWatch } from './runtimeSupport/extensionRequestWatch'
 import { ExtensionRequestLog } from './utils/extensionRequestLog'
 import type { ExtensionRequestsFact } from './utils/extensionRequestsFact'
 import type { TextMasker } from './utils/keptRequestPathOf'
+import type { ServedRequestAnswer } from './utils/servedRequestAnswerOf'
+import type { ServedRequestFact } from './utils/servedRequestFact'
 
 /** What the recorder needs of its run. */
 type ExtensionRequestRecorderOptions = {
@@ -31,6 +33,7 @@ export class ExtensionRequestRecorder {
   private readonly log: ExtensionRequestLog
   private readonly watch: ExtensionRequestWatch
   private operationFacts: ExtensionRequestsFact[] | undefined
+  private readonly extensionOrigin: string
 
   constructor({
     surface,
@@ -40,6 +43,7 @@ export class ExtensionRequestRecorder {
   }: ExtensionRequestRecorderOptions) {
     this.log = new ExtensionRequestLog({ surface, maskers, typedSecrets })
     this.watch = new ExtensionRequestWatch({ ...watched, log: this.log })
+    this.extensionOrigin = `chrome-extension://${watched.extensionId}`
   }
 
   /** Listens from here on; the opening begins now. */
@@ -61,6 +65,21 @@ export class ExtensionRequestRecorder {
   async readAtPause(pausedAtMs: number): Promise<ExtensionRequestsFact> {
     const isSettled = await this.watch.settle()
     return this.log.factAtPause(pausedAtMs, isSettled)
+  }
+
+  /**
+   * Tells which request of the extension its server is answering at a pause. Called by {@link ExtensionApiServer} for each hit of a declared stop.
+   * @param answer - What the paused server said of its request.
+   * @param pause - The server's port, and when it paused.
+   * @example (await requests.servedBy(answer, { port: 4100, pausedAtMs })).sentence // => 'The server is answering POST /links, which the service worker sent.'
+   */
+  async servedBy(
+    answer: ServedRequestAnswer,
+    pause: { port: number; pausedAtMs: number },
+  ): Promise<ServedRequestFact> {
+    const settled = await this.watch.settle()
+    const { extensionOrigin } = this
+    return this.log.servedBy({ ...pause, answer, extensionOrigin, settled })
   }
 
   /** Reads what each operation sent so far. Called when the opening and when each operation has ended, and before the run ends. */

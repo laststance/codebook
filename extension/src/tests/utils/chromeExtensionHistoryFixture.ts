@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 
-import type { CapturedExtensionStop } from '../../chromeExtensionContracts'
+import type {
+  CapturedExtensionStop,
+  ExtensionStopContext,
+} from '../../chromeExtensionContracts'
 import type { ExtensionHistoryHeader } from '../../chromeExtensionHistorySchemas'
 import type { ExtensionHistoryIdentity } from '../../chromeExtensionHistorySink'
 import type { ExtensionHistoryTypes } from '../../chromeExtensionHistoryTypes'
@@ -102,7 +105,7 @@ export function pngOf(width: number, height: number, salt: string): Buffer {
  */
 export function capturedStop(options: {
   stopIndex: number
-  context: 'page' | 'service-worker' | 'content-script'
+  context: ExtensionStopContext
   workerGeneration?: number
   targetUrl?: string
   text?: string
