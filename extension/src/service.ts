@@ -10729,6 +10729,7 @@ export class StudyService {
     try {
       const values = new Map<string, string>()
       for (const storageKey of keys) {
+        const askedAtMs = this.now()
         const value = await this.promptLearnerSecret(
           record,
           ask,
@@ -10736,8 +10737,11 @@ export class StudyService {
           () => undefined,
           { purpose: { storageKey } },
         )
+        // How long the learner looked for the value is no time of the run.
+        record.deadlineAt += this.now() - askedAtMs
         if (!value) return undefined
-        await this.registerLearnerSecrets([value])
+        // An extension often trims a value that was pasted with a space at its end.
+        await this.registerLearnerSecrets([value, value.trim()])
         values.set(storageKey, value)
       }
       return values

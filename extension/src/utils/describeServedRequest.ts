@@ -15,7 +15,10 @@ export function describeExtensionSender(
 
 /** What follows the request that the server is answering, by why no request of the extension is named for it. */
 const UNSERVED_ENDINGS: Record<
-  Exclude<UnservedReason, 'outside-a-request' | 'browser-asks-first'>,
+  Exclude<
+    UnservedReason,
+    'outside-a-request' | 'browser-asks-first' | 'answered-already'
+  >,
   string
 > = {
   several:
@@ -32,7 +35,9 @@ const UNSERVED_ENDINGS: Record<
  * @param surface - What the learner sees of the extension.
  * @returns
  * - named: `The server is answering POST /links, which the service worker sent.`
+ * - named, behind its answer: `The server has answered POST /links, which the service worker sent, and this code still runs for it.`
  * - several, unseen: `The server is answering GET /links. The extension was not seen to send it.`
+ * - a request answered before: `The server names GET /links, which it had answered already, while another request of the extension waits for its answer, so which one this code works for cannot be told.`
  * - a question before a request: `The browser asks the server first whether a request to /links may be sent; the request itself has not come yet.`
  * - a server that said nothing: `The server did not say in time which request it is answering, so who sent it cannot be told.`
  * - no request: `This code of the server runs for no request that can be named, such as its start, a timer or work left over from a request.`
@@ -45,13 +50,19 @@ export function describeServedRequest(
     | Omit<Extract<ServedRequestFact, { state: 'cannot-tell' }>, 'sentence'>,
   surface: 'popup' | 'page',
 ): string {
-  if (fact.state === 'named')
-    return `The server is answering ${fact.method} ${fact.path}, which ${describeExtensionSender(fact.sentBy, surface)} sent.`
+  if (fact.state === 'named') {
+    const request = `${fact.method} ${fact.path}, which ${describeExtensionSender(fact.sentBy, surface)} sent`
+    return fact.isAnswered
+      ? `The server has answered ${request}, and this code still runs for it.`
+      : `The server is answering ${request}.`
+  }
   const { reason, method, path } = fact
   if (reason === 'outside-a-request')
     return 'This code of the server runs for no request that can be named, such as its start, a timer or work left over from a request.'
   if (reason === 'browser-asks-first')
     return `The browser asks the server first whether a request to ${path ?? 'this address'} may be sent; the request itself has not come yet.`
+  if (reason === 'answered-already')
+    return `The server names ${method === undefined || path === undefined ? 'a request' : `${method} ${path}`}, which it had answered already, while another request of the extension waits for its answer, so which one this code works for cannot be told.`
   // Without an address it is the server that said nothing, not a part of the extension.
   if (reason === 'not-observed' && path === undefined)
     return 'The server did not say in time which request it is answering, so who sent it cannot be told.'

@@ -174,6 +174,7 @@ export class ExtensionRequestLog {
       operation,
       method,
       url,
+      address: event.request.url,
       clockOffsetMs: sentAtMs - event.timestamp * MILLISECONDS_PER_SECOND,
     })
     const requests = this.requestsOf(operation)
@@ -287,7 +288,7 @@ export class ExtensionRequestLog {
   }: ServedQuestion): ServedRequestFact {
     if (answer.kind === 'none') return this.unserved('outside-a-request')
     if (answer.kind === 'unknown') return this.unserved('not-observed')
-    const { method, path, hash, origin, asksFirst } = answer.request
+    const { method, path, hash, origin, asksFirst, isAnswered } = answer.request
     const address = new URL(`http://127.0.0.1:${port}`)
     // Set as a path: resolved as an address, one that begins with two slashes would name a host.
     address.pathname = path
@@ -305,18 +306,27 @@ export class ExtensionRequestLog {
         request.method === method &&
         request.hash === hash,
     )
-    const open = alike.filter(
-      ({ endedAtMs = Number.POSITIVE_INFINITY }) => endedAtMs > pausedAtMs,
-    )
+    const isOpen = ({
+      endedAtMs = Number.POSITIVE_INFINITY,
+    }: SentRequest): boolean => endedAtMs > pausedAtMs
+    const open = alike.filter(isOpen)
     const served = alike.length === 1 ? alike[0] : open[0]
     if (served === undefined || (alike.length > 1 && open.length > 1))
       return this.unserved(alike.length === 0 ? 'not-seen' : 'several', said)
+    // A callback of a kept database connection runs under the request that opened it: while another request waits, the answered one is no proof.
+    const isAnotherWaiting = [...this.sent.values()].some(
+      (request) =>
+        request !== served && request.port === String(port) && isOpen(request),
+    )
+    if (isAnswered && isAnotherWaiting)
+      return this.unserved('answered-already', said)
     const fact = {
       state: 'named' as const,
       sentBy: served.sentBy,
       operation: served.operation,
       method: served.method,
       path: served.path,
+      ...(isAnswered ? { isAnswered: true as const } : {}),
     }
     return {
       ...fact,
@@ -341,11 +351,12 @@ export class ExtensionRequestLog {
     key: string,
     {
       url,
+      address,
       ...request
     }: Pick<
       SentRequest,
       'sentBy' | 'operation' | 'method' | 'clockOffsetMs'
-    > & { url: URL },
+    > & { url: URL; address: string },
   ): void {
     if (!OWN_COMPUTER.has(url.hostname)) return
     // A redirect goes on under the id of the request before it.
@@ -354,9 +365,7 @@ export class ExtensionRequestLog {
     this.sent.set(key, {
       ...request,
       port: url.port || '80',
-      hash: createHash('sha256')
-        .update(`${url.pathname}${url.search}`)
-        .digest('hex'),
+      hash: createHash('sha256').update(targetOf(address)).digest('hex'),
       path: this.maskedPathOf(url),
     })
     const oldest = this.sent.keys().next().value
@@ -449,8 +458,9 @@ export class ExtensionRequestLog {
     })
   }
 
-  /** The host with its port, or the mask when one of the run's masks would change it, or a typed secret holds it or stands in it. */
+  /** The host with its port, or the mask when one of the run's masks would change it, or a typed secret holds it or stands in it. This computer's own name is no secret, although an `.env` file of the server often holds it. */
   private hostOf({ host, hostname, origin }: URL): string {
+    if (OWN_COMPUTER.has(hostname)) return host
     const isPlain =
       host.length <= EXTENSION_REQUEST_HOST_LIMIT_CHARS &&
       this.options.maskers.every(
@@ -472,6 +482,14 @@ export class ExtensionRequestLog {
   private typedSecrets(): readonly string[] {
     return this.options.typedSecrets?.() ?? []
   }
+}
+
+/** What a server receives as a request's address: all behind the origin, as the browser sent it, an empty query (`/links?`) included. @example targetOf('http://localhost:4100/links?#top') // => '/links?' */
+function targetOf(address: string): string {
+  const target = address
+    .replace(/^[a-z]+:\/\/[^/?#]*/i, '')
+    .replace(/#.*$/s, '')
+  return target.startsWith('/') ? target : `/${target}`
 }
 
 /** Reads what a fact holds of a request, without a type for one that is only counted; `undefined` for one it never holds: a file of the extension, the browser's own question before another request, or one with an unreadable method. */

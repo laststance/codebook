@@ -117,6 +117,38 @@ test('a stop pauses only in the operation it names, and the run knows on which s
   await run.editor.dispose()
 })
 
+// Value: protects=a server's stop whose statement begins its value on the next line does not hold the popup there as a pause of the learner; fails_when=only the declared line counts, while both debuggers put such a stop on the next one; seam=the harness's adapter events over the text of the run's stop; no_claim=where V8 puts the stop (Cycle 0214, review: a real inspector)
+test('the page runs over a stop of the server on a later line of its statement', async () => {
+  // Arrange
+  const run = await attachedRun(
+    [{ file: 'popup.js', line: 3, context: 'page', afterClick: 1 }],
+    {
+      serverStops: [
+        {
+          file: 'popup.js',
+          line: 1,
+          text: 'const named =\n  String(1)\nconsole.log(named)\n',
+        },
+      ],
+    },
+  )
+  await run.debug.registerStops(SIGNAL())
+  await run.debug.armStops(SIGNAL())
+  run.debug.markReady()
+  // Act
+  run.editor.adapter.stop(run.page, 'breakpoint', [77], {
+    file: run.editor.path('popup.js'),
+    line: 2,
+  })
+  await until(() =>
+    run.editor.requests.some(({ command }) => command === 'continue'),
+  )
+  // Assert
+  assert.equal(run.debug.pauses().length, 0)
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
 // Value: protects=a file that the popup and its server both load pauses the popup only where somebody asked for that: at a stop of the popup or a breakpoint of the learner; fails_when=the popup stands at the server's stop, which the chat cannot continue, or runs over the learner's breakpoint there; seam=the harness's adapter events and the editor's breakpoints; no_claim=that the adapter binds the server's breakpoint in the page (tools/drive, extension-server-shared)
 test('the page runs over a stop of the server in a file that both load, unless the learner has a breakpoint there', async () => {
   // Arrange

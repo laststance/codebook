@@ -560,7 +560,7 @@ test('an owned API that has exited when the ready bound passes fails as SERVER_E
 // The debugger-disconnect notice, read on the raw stderr lines (Cycle 0099, review round 1)
 // ---------------------------------------------------------------------------
 
-// Value: protects=E-6 with a typed password: the notice is found as a complete raw stderr line although the live secret mask splits the published chunks, so the debugger is let go and SERVER_EXITED wins; fails_when=detection depends on one published chunk holding the whole notice (the run waits for the debugger forever after a password was typed); no_claim=which chunk boundaries the mask makes on another machine (the test asserts the notice is found whatever they are)
+// Value: protects=E-6 with a typed password: the notice is found as a complete raw stderr line although the live secret mask holds published text back, so the debugger is let go and SERVER_EXITED wins; fails_when=detection depends on one published chunk holding the whole notice (the run waits for the debugger forever after a password was typed); no_claim=how the published output is cut
 test('the debugger-disconnect notice is found on raw stderr lines after a password was typed and the run ends SERVER_EXITED', async (t) => {
   // Arrange
   const secrets = new Set<string>()
@@ -570,10 +570,8 @@ test('the debugger-disconnect notice is found on raw stderr lines after a passwo
   })
   let notices = 0
   let cdp: Cdp | undefined
-  const publishedChunks: string[] = []
   const { api } = await launchApi(t, repository, {
     secrets: () => secrets,
-    onOutput: (event) => void publishedChunks.push(event.text),
     // The run lets go of its debugger on the notice, as the browser run does.
     onDebuggerDisconnectNotice: () => {
       notices += 1
@@ -590,16 +588,35 @@ test('the debugger-disconnect notice is found on raw stderr lines after a passwo
   waiting.catch(() => undefined)
   const exit = await api.whenExited()
   // Assert
-  // The mask published the notice in pieces, so only the raw lines can show it whole.
-  assert.equal(
-    publishedChunks.some((text) =>
-      text.includes('Waiting for the debugger to disconnect'),
-    ),
-    false,
-  )
   assert.equal(notices, 1)
   assert.equal(exit.exitCode, 5)
   await assert.rejects(waiting, { code: 'SERVER_EXITED' })
+})
+
+// Value: protects=a server that forks a child answers under Codebook as it does without it; fails_when=the child takes the inspector's option over from process.execArgv, waits for a debugger that nobody starts, and its parent waits for it; seam=a real Node with the whole launch; no_claim=worker threads, which take the option from Node itself
+test('a child that the server forks runs its own code', async (t) => {
+  // Arrange
+  const repository = await apiRepository(t, {})
+  await writeFile(
+    join(repository.packageRoot, 'server.cjs'),
+    [
+      "if (process.argv[2] === 'child') process.send('CHILD RAN')",
+      "else require('node:child_process').fork(__filename, ['child']).on('message', (said) => console.log(said))",
+    ].join('\n'),
+  )
+  let printed = ''
+  const { api } = await launchApi(t, repository, {
+    onOutput: ({ text }) => {
+      printed += text
+    },
+  })
+  const cdp = await connectInspector(t, api)
+  // Act
+  void cdp
+    .request('Runtime.runIfWaitingForDebugger', undefined)
+    .catch(() => undefined)
+  // Assert
+  await waitUntil(() => printed.includes('CHILD RAN'), 'the child’s message')
 })
 
 // Value: protects=the notice is application-controlled text: a line that repeats it while the API still listens on its declared port does not detach the debugger; fails_when=any stderr line equal to the notice detaches a healthy API; no_claim=a real process.exit under the debugger (the native check)

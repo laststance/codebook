@@ -40,6 +40,11 @@ export type FakeServerBehaviour = {
   killFailure?: () => Error | undefined
   /** Holds the reading of the time at which the process started. */
   processStartGate?: Promise<void>
+  /** What the end of the debug session, and the store of the processes, fail with once the process is gone. */
+  releaseFailure?: Error
+  forgetFailure?: Error
+  /** Runs while the port that answers is still looked at. */
+  onListenerFound?: () => void
   /** Whether the learner has a breakpoint of their own on a line. */
   hasLearnerBreakpointOn?: ExtensionServerParts['hasLearnerBreakpointOn']
   /** What the server's `.env` files hold. */
@@ -98,6 +103,7 @@ export function createFakeExtensionServer(
           throw await serverProcess.exitError()
         }),
       ])
+      behaviour.onListenerFound?.()
       return { host: '127.0.0.1', port: 4100 }
     },
     whenExited: () => exited.promise,
@@ -166,10 +172,14 @@ export function createFakeExtensionServer(
       if (failure) throw failure
       runOn(pause.token)
     },
+    retireStop: async (declaredStopIndex) => {
+      log.push(`serverDebugger.retireStop ${declaredStopIndex}`)
+    },
     retireStops: async () => undefined,
     hasUnreportedPause: () => false,
     release: async () => {
       log.push('serverDebugger.release')
+      if (behaviour.releaseFailure) throw behaviour.releaseFailure
     },
   }
 
@@ -197,6 +207,7 @@ export function createFakeExtensionServer(
       remembered.push(runId)
     },
     forgetProcess: async (runId) => {
+      if (behaviour.forgetFailure) throw behaviour.forgetFailure
       const index = remembered.indexOf(runId)
       if (index >= 0) remembered.splice(index, 1)
     },

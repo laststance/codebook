@@ -20,7 +20,7 @@ export async function extensionServerRefusalOf(
 ): Promise<unknown> {
   const refusal = await apiServerRefusalOf(error, {
     ...context,
-    journalUri: 'codebook://help/chrome-extension',
+    journalUri: "the run resource's eventsUri",
   })
   return refusal instanceof StudyError
     ? new StudyError(

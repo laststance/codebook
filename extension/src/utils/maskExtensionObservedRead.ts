@@ -28,6 +28,9 @@ function maskNode(
 ): unknown {
   if (typeof value === 'string')
     return hidePrivateRoots(maskFactString(maskKnown(value)), roots)
+  // A typed value of digits can be stored as a number.
+  if (typeof value === 'number')
+    return maskKnown(String(value)) === String(value) ? value : REDACTION_MASK
   if (Array.isArray(value))
     return value.map((item) => maskNode(item, roots, maskKnown))
   if (typeof value === 'object' && value !== null)

@@ -17,6 +17,8 @@ const UNSERVED_REASONS = [
   'not-seen',
   /** A part of the extension did not say in time what it had sent, or the server did not say which request it answers. */
   'not-observed',
+  /** The server names a request that it had answered before, while another one waits: work that kept its first request, as a callback of a kept database connection does. */
+  'answered-already',
   /** The browser asks whether a request may be sent; the request itself has not come. */
   'browser-asks-first',
   /** The server's code runs for no request: its start, a timer, or work that lost its request. */
@@ -38,6 +40,8 @@ export const servedRequestFactSchema = z.discriminatedUnion('state', [
     operation: z.number().int().min(0).max(EXTENSION_CLICK_LIMIT),
     method: requestMethodSchema,
     path: requestPathSchema,
+    /** Its answer had been sent before the pause: the code goes on with something behind it. */
+    isAnswered: z.literal(true).optional(),
     sentence: pageRequestsSentenceSchema,
   }),
   z.strictObject({

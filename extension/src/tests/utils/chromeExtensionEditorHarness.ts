@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -713,7 +714,7 @@ export async function extensionEditorHarness(
         /** Optional hidden worker-host target id for content-script dual attach. */
         workerHostTargetId?: string
         /** The stops of the extension's own server, in a file that the page loads as well. */
-        serverStops?: { file: string; line: number }[]
+        serverStops?: { file: string; line: number; text?: string }[]
         /** Makes the run a `wxt-build` run, whose captures are checked against the frame's source. */
         build?: ExtensionBuildFacts
       } = {},
@@ -797,9 +798,10 @@ export async function extensionEditorHarness(
             readRequests: overrides.readRequests,
           }),
           ...(overrides.serverStops && {
-            serverStops: overrides.serverStops.map(({ file, line }) => ({
+            serverStops: overrides.serverStops.map(({ file, line, text }) => ({
               absolutePath: join(folder, file),
               line,
+              text: text ?? readFileSync(join(folder, file), 'utf8'),
             })),
           }),
           roots: { storage: [], workspace: [folder], home: ['/Users/ada'] },

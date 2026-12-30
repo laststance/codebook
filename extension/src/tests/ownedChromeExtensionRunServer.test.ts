@@ -41,6 +41,7 @@ const ANSWERS_SAVE = `'${JSON.stringify({
   hash: createHash('sha256').update('/links').digest('hex'),
   origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop',
   asksFirst: false,
+  isAnswered: false,
 })}'`
 
 /** What a test of a run with a server changes. */
@@ -878,4 +879,33 @@ test('a press of a run without a server is under way at once', async () => {
   assert.equal(clickInFlight, 1)
   assert.equal(harness.run.view().apiServer, undefined)
   await harness.run.stop()
+})
+
+// Value: protects=the next press goes out only when the first one's request is answered, so a stop behind that answer still belongs to the first press; fails_when=the run offers the next press as soon as the route is continued; seam=the fake server's answer, which comes 300 ms after the continue; no_claim=nothing
+test('the next press is offered once the continued route has answered', async (t) => {
+  // Arrange
+  const run = await runWithServer(t, {
+    timings: { settleMs: 50 },
+    // Two presses: the harness's own.
+    resolved: resolvedHarnessRun({ stops: [] }),
+    onPress: () => {
+      run.ask('1')
+      run.pauseInRoute()
+    },
+  })
+  t.after(() => run.run.stop())
+  await run.run.prepare()
+  await run.run.click()
+  // Act
+  await run.run.continue(continueArgumentsOf(run, 'api-server'))
+  await delay(200)
+  const whileWaiting = run.run.view().procedure.clickWorkPending
+  run.answer('1')
+  await waitUntil(
+    () => run.run.view().procedure.clickWorkPending !== true,
+    'the end of the first press',
+  )
+  // Assert
+  assert.equal(whileWaiting, true)
+  assert.equal(run.run.view().phase, 'ready')
 })

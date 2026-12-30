@@ -59,6 +59,7 @@ import {
   type CodebookRequestRole,
 } from './utils/codebookRequestHeaderValue'
 import { createKnownValueMaskStage } from './utils/createKnownValueMaskStage'
+import { cutSecretRangesIn } from './utils/cutSecretRangesIn'
 import { declaredBodySecretsOf } from './utils/declaredBodySecretsOf'
 import {
   describeDeclaredRequest,
@@ -654,7 +655,9 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       ? text.replace(this.loneSecret, REDACTION_MASK)
       : text
     if (this.localSecrets.size === 0) return shown
-    return maskRunSecrets(shown, this.maskForms().forms)
+    const { forms } = this.maskForms()
+    // The debugger cuts the middle out of a long text: what is left of a secret there is hidden too.
+    return maskRunSecrets(shown, forms, (cut) => cutSecretRangesIn(cut, forms))
   }
 
   /** Masks what a request took into its path ({@link maskTakenIntoPath}); a run with one request leaves its number out. */

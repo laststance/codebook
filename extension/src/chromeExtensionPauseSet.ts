@@ -3,6 +3,7 @@ import type {
   ExtensionPauseState,
   ExtensionPauseView,
 } from './chromeExtensionDebugger'
+import { EXTENSION_SERVER_CONTEXT } from './constants'
 import type { DebugSessionId, DebugThreadId } from './domainTypes'
 
 /** One open pause, mutable while its capture runs. */
@@ -128,6 +129,18 @@ export class ExtensionPauseSet implements ExtensionPauseState {
 
   isPaused(): boolean {
     return this.pauses.size > 0 || this.arriving.size > 0
+  }
+
+  /** @example set.noteArrival('server:7'); set.isOnlyArriving() // => true until it is a pause or runs on */
+  isOnlyArriving(): boolean {
+    return this.pauses.size === 0 && this.arriving.size > 0
+  }
+
+  /** Only the extension's own server tells its arrivals, so none of them is a pause of the extension. */
+  isExtensionPaused(): boolean {
+    return this.list().some(
+      ({ context }) => context !== EXTENSION_SERVER_CONTEXT,
+    )
   }
 
   hasDeclaredPause(): boolean {

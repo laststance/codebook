@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { waitUntilExtensionSettled } from '../chromeExtensionObservation'
 import { ExtensionPauseSet } from '../chromeExtensionPauseSet'
 import { isExtensionStopDue } from '../utils/isExtensionStopDue'
 
@@ -84,4 +85,84 @@ test('a stop is due in its own operation, and one without an operation from the 
   assert.deepEqual(dueOf(0), [false, true, true, false])
   assert.deepEqual(dueOf(1), [false, false, false, true])
   assert.deepEqual(dueOf(undefined), [false, false, true, true])
+})
+
+// Value: protects=a run whose popup asks its server again and again comes to its result; fails_when=each stop that is only read and let go starts the quiet time anew, and the run ends at its limit with nothing observed; seam=the set and real timers, a hit every 40 ms against a quiet time of 200 ms; no_claim=how long a real debugger reads a stop
+test('stops that are only read and let go do not keep a run from coming to rest', async () => {
+  // Arrange
+  const pauses = new ExtensionPauseSet()
+  let hits = 0
+  const polling = setInterval(() => {
+    const key = `api-server:${++hits}`
+    pauses.noteArrival(key)
+    setTimeout(() => pauses.settleArrival(key), 5)
+  }, 40)
+  // Act
+  const settled = waitUntilExtensionSettled(
+    pauses,
+    200,
+    AbortSignal.timeout(5_000),
+  )
+  // Assert
+  await assert.doesNotReject(settled)
+  clearInterval(polling)
+  assert.equal(hits > 1, true)
+})
+
+// Value: protects=what a continued stop sets off still has its whole quiet time; fails_when=a real pause counts as a stop that was only read, and the result is taken too early; seam=the set and real timers; no_claim=nothing
+test('a stop that became a pause starts the quiet time anew once it is over', async () => {
+  // Arrange
+  const pauses = new ExtensionPauseSet()
+  const settled = waitUntilExtensionSettled(
+    pauses,
+    200,
+    AbortSignal.timeout(5_000),
+  )
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  pauses.noteArrival('api-server:1')
+  pauses.open({
+    sessionId: 'server',
+    threadId: 1,
+    context: 'api-server',
+    reason: 'breakpoint',
+    kind: 'declared',
+    stopIndex: 1,
+    status: 'captured',
+    pausedAtMs: 0,
+  })
+  pauses.settleArrival('api-server:1')
+  // Act
+  pauses.close('server', 1)
+  const overAtMs = performance.now()
+  await settled
+  // Assert
+  // gstack-timing-ok: a lower bound only (a timer never fires early), so a slow runner cannot fail it
+  assert.equal(performance.now() - overAtMs >= 190, true)
+})
+
+// Value: protects=a key press in the popup goes out while the popup's own server stands or is about to; fails_when=the server's pause reads as one of the page, and the press ends the run as "the page was paused"; seam=the set; no_claim=the press itself (configuredOperations)
+test('a pause of the server alone is no pause of the extension', () => {
+  // Arrange
+  const pauses = new ExtensionPauseSet()
+  const pauseOf = (context: 'api-server' | 'page') =>
+    pauses.open({
+      sessionId: context,
+      threadId: 1,
+      context,
+      reason: 'breakpoint',
+      kind: 'learner',
+      status: 'not-captured',
+      pausedAtMs: 0,
+    })
+  // Act
+  pauses.noteArrival('api-server:1')
+  const whileRead = pauses.isExtensionPaused()
+  pauseOf('api-server')
+  const atServer = pauses.isExtensionPaused()
+  pauseOf('page')
+  // Assert
+  assert.deepEqual(
+    [whileRead, atServer, pauses.isExtensionPaused()],
+    [false, false, true],
+  )
 })

@@ -164,6 +164,7 @@ for (const { kind, entry } of [
         hash: hashOf('/links?token=typed-by-nobody'),
         origin: EXTENSION_ORIGIN,
         asksFirst: false,
+        isAnswered: false,
       },
     }
     assert.deepEqual(readAnswers(text), {
@@ -174,12 +175,15 @@ for (const { kind, entry } of [
       afterAwait: saved,
       afterTimer: saved,
     })
-    // What the route does once its answer is out still belongs to the request.
+    // What the route does once its answer is out still belongs to the request, and says that it is answered.
     const finished = await waitUntil(
       () => /^finished (.*)$/m.exec(server.printed().stdout)?.[1],
       'the line after the answer',
     )
-    assert.deepEqual(servedRequestAnswerOf(finished), saved)
+    assert.deepEqual(servedRequestAnswerOf(finished), {
+      kind: 'request',
+      request: { ...saved.request, isAnswered: true },
+    })
     // The query can hold what nobody should read, so it stays in the process.
     assert.equal(text.includes('typed-by-nobody'), false)
   })

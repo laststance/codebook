@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -22,11 +23,12 @@ import {
 } from './constants'
 import type { OneBasedLine, RunId, StopNumber } from './domainTypes'
 import { StudyError } from './errors'
-import type {
-  NodeServerArmedStop,
-  NodeServerDebugger,
-  NodeServerDebuggerInput,
-  NodeServerDebuggerPause,
+import {
+  StopBoundElsewhereError,
+  type NodeServerArmedStop,
+  type NodeServerDebugger,
+  type NodeServerDebuggerInput,
+  type NodeServerDebuggerPause,
 } from './nodeServerDebugger'
 import type {
   OwnedApiServer,
@@ -41,6 +43,7 @@ import {
   sideOfOperation,
   type ExtensionRunMoment,
 } from './utils/isExtensionStopDue'
+import { isLineOfStop } from './utils/isLineOfStop'
 import { isSameFileInAnyCase } from './utils/isSameFileInAnyCase'
 import type { NodeServerOrphanRecord } from './utils/nodeServerOrphanRecords'
 import { NodeServerResumeRefusedError } from './utils/nodeServerResumeRefusedError'
@@ -146,6 +149,8 @@ export class ExtensionApiServer {
   private readonly debuggerAbort = new AbortController()
   private state: ExtensionServerView['state'] = 'starting'
   private exit?: OwnedApiServerExit
+  /** Where the run stood when the server ended by itself. */
+  private endedAt?: ExtensionRunMoment
   /** The time that the listener may take, without the time at a pause. */
   private listenClock?: () => number
   private isEnding = false
@@ -219,6 +224,8 @@ export class ExtensionApiServer {
       clock.stop()
     }
     this.assertWanted()
+    // It can end right after it listens, while its port is still being looked at.
+    if (this.exit) throw await process.exitError()
     this.assertStopsPlaced(this.placed)
     this.state = 'listening'
     this.input.onChange()
@@ -267,11 +274,12 @@ export class ExtensionApiServer {
       onEnd: () => void this.onSessionEnd(),
     })
     this.assertStopsPlaced(
-      await debug.armStops(server.stops.map(targetOf), held),
+      await debug.armStops(server.stops.map(targetOf), held).catch(stopRefusal),
     )
     // From here on the learner's code runs, so nothing may let it go once the run ends.
     this.assertWanted()
-    await debug.releaseEntry(held)
+    // Ending this wait lets nothing go, so the run's own signal may: no entry is continued once Stop came.
+    await debug.releaseEntry(signal)
     debug.setRequestWindow(true)
   }
 
@@ -380,10 +388,14 @@ export class ExtensionApiServer {
   /** Decides whose pause a hit is, and what becomes of it. */
   private async judge(reported: NodeServerDebuggerPause): Promise<void> {
     const stop = this.declaredStopOf(reported)
-    if (stop === undefined)
-      return !reported.learnerRequested && this.isStopOfExtension(reported)
+    if (stop === undefined) {
+      const isOfExtension =
+        !reported.learnerRequested && (await this.isStopOfExtension(reported))
+      if (!this.isStanding(reported.token)) return
+      return isOfExtension
         ? this.letGo(reported)
         : this.keepLearnerPause(reported)
+    }
     const { token, answerAtStop, heldBecause } = reported
     const { moment, atMs } = this.arrivalOf(token)
     const served = await this.input.readServed(
@@ -422,21 +434,24 @@ export class ExtensionApiServer {
   }
 
   /** Whether the server stands at a stop of the extension, in a file that both load, and the learner has none there. */
-  private isStopOfExtension({
+  private async isStopOfExtension({
     reason,
     location,
-  }: NodeServerDebuggerPause): boolean {
+  }: NodeServerDebuggerPause): Promise<boolean> {
     if (reason !== 'breakpoint' || !location || location.synthetic) return false
-    return this.input.extensionStops().some(
+    const { workspace, parts } = this.input
+    const path = join(workspace, location.path)
+    const inThisFile = this.input
+      .extensionStops()
+      .filter(({ absolutePath }) => isSameFileInAnyCase(path, absolutePath))
+    if (inThisFile.length === 0) return false
+    const text = await readFile(path, 'utf8').catch(() => '')
+    return inThisFile.some(
       ({ absolutePath, line }) =>
-        line === location.line &&
-        isSameFileInAnyCase(
-          join(this.input.workspace, location.path),
-          absolutePath,
-        ) &&
-        !this.input.parts.hasLearnerBreakpointOn({
+        isLineOfStop({ path, text, line }, location.line) &&
+        !parts.hasLearnerBreakpointOn({
           path: absolutePath,
-          line,
+          line: location.line,
         }),
     )
   }
@@ -550,6 +565,8 @@ export class ExtensionApiServer {
     let status: ExtensionPause['status'] = 'captured'
     try {
       pause.captured = await this.readCapture(reported, stop)
+      // It is shown once; a route that a popup asks every second, or a loop, would stop the server again and again.
+      await this.retire(stop)
       pauses.notify()
     } catch (error) {
       if (!pauses.isCurrent(pause)) return
@@ -563,6 +580,15 @@ export class ExtensionApiServer {
     if (requests) pause.requests = requests
     pause.status = status
     pauses.notify()
+  }
+
+  /** Takes the breakpoint of a stop away while its thread still stands, so no other hit is on its way. One that stays costs time alone. */
+  private async retire({ index }: ResolvedExtensionServerStop): Promise<void> {
+    await this.debug
+      ?.retireStop?.(index - 1, this.debuggerAbort.signal)
+      .catch((error: unknown) => {
+        if (!this.isEnding) this.recordFault(error)
+      })
   }
 
   private async readCapture(
@@ -646,13 +672,16 @@ export class ExtensionApiServer {
   whyMissed(
     index: StopNumber,
   ): ExtensionHitOutside | 'server-ended' | undefined {
-    return (
-      this.hitsOutside.get(index) ??
-      (this.state === 'ended' &&
-      this.input.server.stops.some((stop) => stop.index === index)
-        ? 'server-ended'
-        : undefined)
-    )
+    const known = this.hitsOutside.get(index)
+    if (known !== undefined || !this.hasEnded) return known
+    const stop = this.input.server.stops.find((one) => one.index === index)
+    // The server was there for the operation of a stop that comes before its end.
+    const couldStillCome =
+      stop !== undefined &&
+      (stop.afterClick === undefined ||
+        this.endedAt === undefined ||
+        stop.afterClick >= this.endedAt.operation)
+    return couldStillCome ? 'server-ended' : undefined
   }
 
   // ---------------------------------------------------------------- end
@@ -687,6 +716,7 @@ export class ExtensionApiServer {
   private onExited(exit: OwnedApiServerExit): void {
     if (this.isEnding || this.exit) return
     this.exit = exit
+    this.endedAt = this.moment
     const wasListening = this.state === 'listening'
     this.state = 'ended'
     this.input.record('chrome-extension.server-ended', {
@@ -740,9 +770,13 @@ export class ExtensionApiServer {
     for (const timer of this.holdTimers.values()) clearTimeout(timer)
     for (const token of [...this.open.keys(), ...this.arrivals.keys()])
       this.onResume(token)
-    await this.debug?.release()
-    if (process) await this.forget()
+    // The process is gone: what fails from here on leaves nothing running.
     this.isGone = true
+    await this.debug
+      ?.release()
+      .catch((error: unknown) => this.recordFault(error))
+    if (process)
+      await this.forget().catch((error: unknown) => this.recordFault(error))
   }
 
   /** Ends the process and its group; also those of a server that ended by itself, since what it had started can live on in the group, and the port is this run's until then. */
@@ -782,12 +816,12 @@ function keyOf(token: number): string {
   return `${EXTENSION_SERVER_CONTEXT}:${token}`
 }
 
-/** The moment to which a hit belongs: a request belongs to the operation that sent it, also when the next one has begun meanwhile. @example momentOfRequest({ operation: 2, isReady: true }, { state: 'named', operation: 1, … }) // => { operation: 1, isReady: true } */
+/** The moment to which a hit belongs: a request belongs to the operation that sent it, also when the next one has begun meanwhile; code behind an answer belongs to when it ran. @example momentOfRequest({ operation: 2, isReady: true }, { state: 'named', operation: 1, … }) // => { operation: 1, isReady: true } */
 function momentOfRequest(
   moment: ExtensionRunMoment | undefined,
   served: ServedRequestFact | undefined,
 ): ExtensionRunMoment | undefined {
-  return moment && served?.state === 'named'
+  return moment && served?.state === 'named' && !served.isAnswered
     ? { ...moment, operation: served.operation }
     : moment
 }
@@ -803,6 +837,15 @@ function targetOf(stop: ResolvedExtensionServerStop) {
     hash: stop.sha256,
     inspections: [],
   }
+}
+
+/** Words a stop that the debugger put on another statement as the refusal of the start; any other failure stays as it is. */
+function stopRefusal(error: unknown): never {
+  if (!(error instanceof StopBoundElsewhereError)) throw error
+  throw new StudyError(
+    'STOP_NOT_BOUND',
+    `A stop could not be set in the server: ${error.message}`,
+  )
 }
 
 function stalePause(): StudyError {

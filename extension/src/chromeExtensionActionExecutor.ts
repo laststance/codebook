@@ -106,6 +106,8 @@ export type ExtensionExecutorInput = {
   record: (type: string, detail?: unknown) => unknown
   /** The private roots a journaled dialog message and a failure cause must not show. */
   roots: CauseRoots
+  /** Hides the values that nobody may read (typed by the learner, or of the server's `.env` files) in a dialog's text. */
+  maskKnown?: (text: string) => string
   /** Unpaused time one request may take; defaults to {@link EXTENSION_STEP_REQUEST_TIMEOUT_MS}. */
   stepTimeoutMs?: number
   /** How long a dispatched click waits before it answers `running`; defaults to {@link EXTENSION_CLICK_RETURN_BOUND_MS}. */
@@ -917,11 +919,8 @@ class DialogResponder {
   private recordAnswerFailure(error: unknown): void {
     try {
       this.input.record('chrome-extension.debugger-error', {
-        message: hidePrivateRoots(
-          redactSecretText(
-            error instanceof Error ? error.message : String(error),
-          ),
-          this.input.roots,
+        message: this.shownText(
+          error instanceof Error ? error.message : String(error),
         ),
       })
     } catch {
@@ -929,14 +928,17 @@ class DialogResponder {
     }
   }
 
+  /** Gives a text of the extension without what nobody may read: known values, credential shapes, then private roots. */
+  private shownText(text: string): string {
+    const { maskKnown, roots } = this.input
+    return hidePrivateRoots(redactSecretText(maskKnown?.(text) ?? text), roots)
+  }
+
   private async answerDialog(params: Record<string, unknown>): Promise<void> {
     const parsed = dialogSchema.safeParse(params).data
     const type = parsed?.type ?? 'dialog'
-    // The dialog text may show private paths or secrets: mask, then hide the roots, as the output journal does.
-    const message = hidePrivateRoots(
-      redactSecretText(parsed?.message ?? ''),
-      this.input.roots,
-    )
+    // The dialog text may show private paths or secrets, as a console line may.
+    const message = this.shownText(parsed?.message ?? '')
     const owner = this.attribute()
     // No click has run yet: the extension opened the dialog by itself and its page is blocked, so the run fails with that instead of the first click's lost answer.
     if (!owner) return this.refuseBeforeAnyClick(type, message)

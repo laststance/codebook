@@ -64,6 +64,10 @@ export type ExtensionPauseView = {
 export interface ExtensionPauseState {
   /** Whether any kept pause (declared or the learner's) is open, so a request cannot be answered. */
   isPaused(): boolean
+  /** Whether nothing is open and a stop is only being read, which may let its thread run on in a moment; left out where every stop that is told is a pause. */
+  isOnlyArriving?(): boolean
+  /** Whether a part of the extension itself is paused, and not only its own server; left out where no server can be. */
+  isExtensionPaused?(): boolean
   /** Whether a declared stop of the run is paused. */
   hasDeclaredPause(): boolean
   /** Hears every change of the pause set; returns the function that stops listening. */
@@ -166,7 +170,11 @@ export type ExtensionDebuggerInput = {
   /** Refuses (`SOURCE_CHANGED`) while the disk or an open editor document differs from the pinned bytes. */
   assertSourcesUnchanged(): void | Promise<void>
   /** The declared stops of the extension's own server: in a file that both sides load they pause here too, and nobody asked for that. */
-  serverStops?: readonly { absolutePath: string; line: OneBasedLine }[]
+  serverStops?: readonly {
+    absolutePath: string
+    line: OneBasedLine
+    text: string
+  }[]
   /** Hides the values that the learner typed, before a value of a snapshot is cut. */
   maskKnownText?: (text: string) => string
   /** Private roots hidden from journaled output. */

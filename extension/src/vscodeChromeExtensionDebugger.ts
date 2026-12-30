@@ -68,6 +68,7 @@ import { hasLearnerBreakpointOn } from './utils/hasLearnerBreakpointOn'
 import { isDebugSessionOfRun } from './utils/isDebugSessionOfRun'
 import { isExtensionStopDue, sideOfOperation } from './utils/isExtensionStopDue'
 import { isFrameInStopSource } from './utils/isFrameInStopSource'
+import { isLineOfStop } from './utils/isLineOfStop'
 import { PendingResumeRequests } from './utils/pendingResumeRequests'
 import { SharedAttempt } from './utils/sharedAttempt'
 import { stopRunDebugSessions } from './utils/stopRunDebugSessions'
@@ -704,20 +705,28 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   /** Where the extension can pause for a stop that is not its own: the lines that one was moved to, and the stops of its server in a file that both sides load. One on which the learner has a breakpoint is theirs. */
   private strayPlaces(): {
     path: string
-    line: OneBasedLine
+    isAt: (line: OneBasedLine) => boolean
     kind: StrayStop
   }[] {
-    const ofServer = (this.input.serverStops ?? [])
-      .map(({ absolutePath, line }) => ({ path: absolutePath, line }))
-      .filter(
-        (place) => !hasLearnerBreakpointOn(vscode.debug.breakpoints, place),
-      )
-    return [
-      ...this.registry
-        .linesOfMovedStops()
-        .map((place) => ({ ...place, kind: 'moved-stop' as const })),
-      ...ofServer.map((place) => ({ ...place, kind: 'server-stop' as const })),
-    ]
+    const ofServer = (this.input.serverStops ?? []).map(
+      ({ absolutePath: path, line, text }) => ({
+        path,
+        // The value of a statement can begin on a later line, where the debugger then puts the stop.
+        isAt: (paused: OneBasedLine): boolean =>
+          isLineOfStop({ path, text, line }, paused) &&
+          !hasLearnerBreakpointOn(vscode.debug.breakpoints, {
+            path,
+            line: paused,
+          }),
+        kind: 'server-stop' as const,
+      }),
+    )
+    const moved = this.registry.linesOfMovedStops().map(({ path, line }) => ({
+      path,
+      isAt: (paused: OneBasedLine): boolean => paused === line,
+      kind: 'moved-stop' as const,
+    }))
+    return [...moved, ...ofServer]
   }
 
   /** Tells whether a thread stands where nobody asked it to, and why. */
@@ -732,9 +741,10 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     const frame = await this.readTopFrame(entry, threadId).catch(
       () => undefined,
     )
-    for (const { path, line, kind } of places)
+    for (const { path, isAt, kind } of places)
       if (
-        frame?.line === line &&
+        frame !== undefined &&
+        isAt(frame.line) &&
         (await isFrameInStopSource(frame.source?.path, path))
       )
         return kind

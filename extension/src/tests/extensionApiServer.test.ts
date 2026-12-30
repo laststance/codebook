@@ -9,6 +9,7 @@ import {
   ExtensionApiServer,
   type ExtensionApiServerInput,
 } from '../extensionApiServer'
+import { StopBoundElsewhereError } from '../nodeServerDebugger'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { ExtensionRequestsFact } from '../utils/extensionRequestsFact'
 import { NodeServerResumeRefusedError } from '../utils/nodeServerResumeRefusedError'
@@ -870,4 +871,130 @@ test('a server that ended while it was being remembered leaves no record', async
   await nextTurn()
   // Assert
   assert.deepEqual(run.fake.remembered, [])
+})
+
+// Value: protects=a stop in the callback of a database pool pauses in the press that reaches it, although the pool keeps the request that opened its connection; fails_when=the server's word for a request it had answered already moves the hit into the operation of that request, so the stop is missed as "ran before"; seam=the fact that the request log gives for such a hit; no_claim=which drivers do that
+test('a hit behind a request that was answered already counts for the operation in which it came', async () => {
+  // Arrange
+  const run = await serverAfterFirstPress({
+    input: {
+      readServed: async () => ({
+        state: 'named',
+        sentBy: 'surface',
+        operation: 0,
+        method: 'GET',
+        path: '/links',
+        isAnswered: true,
+        sentence:
+          'The server has answered GET /links, which the popup sent, and this code still runs for it.',
+      }),
+    },
+  })
+  // Act
+  run.fake.report(run.fake.arrive(), { declaredStopIndex: 0 })
+  await untilRead(run)
+  // Assert
+  assert.deepEqual(run.shown(), [
+    { kind: 'declared', stopIndex: 1, status: 'capturing' },
+  ])
+})
+
+// Value: protects=a route that a popup asks every second, or a loop, does not stop the server again after its stop was shown; fails_when=the breakpoint stays once its values are read, or goes before they are; seam=the order of the debugger's calls; no_claim=the adapter's own answer to the removal
+test('a stop that was shown is taken out of the server once its values are read, before it goes on', async () => {
+  // Arrange
+  const run = await serverAfterFirstPress()
+  const token = run.fake.arrive()
+  run.fake.report(token, { declaredStopIndex: 0 })
+  await waitUntil(
+    () => run.pauses.list()[0]?.status === 'captured',
+    'the values of the stop',
+  )
+  // Act
+  await run.server.resume(
+    continueArgumentsOf(run),
+    new AbortController().signal,
+  )
+  // Assert
+  assert.deepEqual(
+    run.log.filter((entry) => /capture|retireStop|resume/.test(entry)),
+    [
+      `serverDebugger.capture ${token}`,
+      'serverDebugger.retireStop 0',
+      `serverDebugger.resume ${token}`,
+    ],
+  )
+})
+
+// Value: protects=a learner is not told that a crash hid a stop whose operation was over long before it; fails_when=every stop that was not shown reads "the server had ended" once it ended; seam=the moment at which the fake process ends; no_claim=why the line did not run
+test('a server that ends in the second press is the reason for the stops of that press alone', async () => {
+  // Arrange
+  const run = await serverAfterFirstPress({
+    stops: [
+      { ...SAVE_STOP, index: 1, afterClick: 1 },
+      { ...SAVE_STOP, index: 2, line: 2, afterClick: 2 },
+      { ...SAVE_STOP, index: 3, line: 1, afterClick: undefined },
+    ],
+  })
+  run.server.noteMoment({ operation: 2, isReady: true })
+  // Act
+  run.fake.end({ exitCode: 1 })
+  await waitUntil(() => run.server.hasEnded, 'the end of the server')
+  // Assert
+  assert.deepEqual(
+    [1, 2, 3].map((index) => run.server.whyMissed(index)),
+    [undefined, 'server-ended', 'server-ended'],
+  )
+})
+
+// Value: protects=a server that crashes right after it began to listen refuses the start instead of being shown as listening; fails_when=the start overwrites the exit that came while the port was looked at; seam=a fake process that ends in that moment; no_claim=how long the look takes
+test('a server that ends while its port is still being looked at fails its start', async () => {
+  // Arrange
+  let end = (): void => undefined
+  const run = serverOfRun({ fake: { onListenerFound: () => end() } })
+  end = (): void => void run.fake.end({ exitCode: 1 })
+  // Act
+  const start = run.start()
+  // Assert
+  await assert.rejects(start, { code: 'SERVER_EXITED' })
+  assert.equal(run.server.view().state, 'ended')
+})
+
+// Value: protects=a stop that the debugger puts on another statement is refused as that, with the place to declare instead; fails_when=the chat reads RUNTIME_FAILED and looks for a journal; seam=the debugger's own refusal; no_claim=its wording
+test('a stop that the debugger cannot set where it was declared refuses the start as a stop', async () => {
+  // Arrange
+  const run = serverOfRun({
+    fake: {
+      armGate: Promise.reject(
+        new StopBoundElsewhereError('Declare line 9 instead.'),
+      ),
+    },
+  })
+  // Act
+  const start = run.start()
+  // Assert
+  await assert.rejects(start, {
+    code: 'STOP_NOT_BOUND',
+    message: 'A stop could not be set in the server: Declare line 9 instead.',
+  })
+})
+
+// Value: protects=nobody is told to look for a process that is gone; fails_when=a debugger or a store that fails after the process ended makes the run name it as left; seam=both failing after the kill; no_claim=a process that lives on
+test('a failure after the process is gone leaves no process behind', async () => {
+  // Arrange
+  const run = serverOfRun({
+    fake: {
+      releaseFailure: new Error('the session does not answer'),
+      forgetFailure: new Error('ENOSPC'),
+    },
+  })
+  await run.start()
+  // Act
+  await run.server.end('kill')
+  // Assert
+  assert.equal(run.server.view().state, 'ended')
+  assert.equal(
+    run.journal.filter(({ type }) => type === 'chrome-extension.debugger-error')
+      .length,
+    2,
+  )
 })

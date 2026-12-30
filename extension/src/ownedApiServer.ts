@@ -253,6 +253,8 @@ export class OwnedApiServer {
               ...resolved,
               workspace: input.workspace,
               node: input.node,
+              // Both channels wait for a value that is still arriving; without this their lines would change places.
+              keepsArrivalOrder: true,
               ...(input.privateRoots
                 ? { privateRoots: input.privateRoots }
                 : {}),

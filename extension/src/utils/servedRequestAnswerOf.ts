@@ -9,6 +9,7 @@ const servedRequestSchema = z.object({
   hash: z.string().regex(/^[0-9a-f]{64}$/),
   origin: z.string().max(4_096).optional(),
   asksFirst: z.boolean(),
+  isAnswered: z.boolean(),
 })
 
 /** What a stop in the extension's own server knows of its request: the request, that the code runs for none, or nothing at all. */

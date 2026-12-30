@@ -19,17 +19,19 @@ type ServedRequest = {
   origin: string | undefined
   /** Whether it is the browser's question before a request to another origin. */
   asksFirst: boolean
+  /** Whether its answer has been sent: code that still runs for it then is work left over, or lost its own request. */
+  isAnswered(): boolean
 }
 
 /**
  * Says which request the paused code works for, as one line of JSON; `none` for code that runs for no request.
  * Called by the debugger while the server stands at a declared stop.
- * @example describeServed(store) // => '{"method":"POST","path":"/links","hash":"9f…","origin":"chrome-extension://…","asksFirst":false}'
+ * @example describeServed(store) // => '{"method":"POST","path":"/links","hash":"9f…","origin":"chrome-extension://…","asksFirst":false,"isAnswered":false}'
  */
 function describeServed(store: AsyncLocalStorage<ServedRequest>): string {
   const served = store.getStore()
   if (served === undefined) return 'none'
-  const { method, target, origin, asksFirst } = served
+  const { method, target, origin, asksFirst, isAnswered } = served
   return JSON.stringify({
     method,
     // The query can hold what nobody should read, so only its hash leaves the process.
@@ -37,6 +39,7 @@ function describeServed(store: AsyncLocalStorage<ServedRequest>): string {
     hash: createHash('sha256').update(target).digest('hex'),
     origin: origin?.slice(0, NAMED_LIMIT_CHARS),
     asksFirst,
+    isAnswered: isAnswered(),
   })
 }
 
@@ -62,6 +65,7 @@ function followRequests(): void {
       asksFirst:
         method === 'OPTIONS' &&
         rawHeaderOf(rawHeaders, 'access-control-request-method') !== undefined,
+      isAnswered: () => response.writableEnded,
     }
     store.enterWith(served)
     emitInStore(request, store, served)

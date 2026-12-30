@@ -55,7 +55,7 @@ function openedLog(
 function answering(
   method: string,
   target: string,
-  more: { origin?: string; asksFirst?: boolean } = {},
+  more: { origin?: string; asksFirst?: boolean; isAnswered?: boolean } = {},
 ): ServedRequestAnswer {
   return {
     kind: 'request',
@@ -65,6 +65,7 @@ function answering(
       hash: createHash('sha256').update(target).digest('hex'),
       origin: EXTENSION_ORIGIN,
       asksFirst: false,
+      isAnswered: false,
       ...more,
     },
   }
@@ -311,4 +312,79 @@ test('an address that begins with two slashes is told as it was sent', () => {
   // Assert
   assert.deepEqual([root.state, root.path], ['named', '//'])
   assert.deepEqual([unseen.state, unseen.path], ['cannot-tell', '//links'])
+})
+
+// Value: protects=a stop in the callback of a kept database connection is not told as part of an older request while another one waits; fails_when=the server's word alone decides, so the learner reads that the list was asked for while the link is saved; seam=the log, with what a real process said in that case (Cycle 0214, review); no_claim=which of the waiting requests it is
+test('a request that was answered already is not named while another request waits', () => {
+  // Arrange
+  const log = openedLog()
+  log.start('surface', 'popup', sent('1', 'http://localhost:4230/links', 10))
+  log.answered('popup', answeredAt('1', 40))
+  log.noteOperation(1, OPENING_MS + 1_000)
+  log.start(
+    'surface',
+    'popup',
+    sent('2', 'http://localhost:4230/links/save', 1_010, 'POST'),
+  )
+  // Act
+  const fact = servedAt(
+    log,
+    answering('GET', '/links', { isAnswered: true }),
+    1_030,
+  )
+  // Assert
+  assert.deepEqual(fact, {
+    state: 'cannot-tell',
+    reason: 'answered-already',
+    method: 'GET',
+    path: '/links',
+    sentence:
+      'The server names GET /links, which it had answered already, while another request of the extension waits for its answer, so which one this code works for cannot be told.',
+  })
+})
+
+// Value: protects=code behind the answer of a route is told as that, with who had asked; fails_when=it reads as still being answered, or names nobody; seam=the log; no_claim=nothing
+test('code that runs on behind an answer names its request as answered', () => {
+  // Arrange
+  const log = openedLog()
+  log.start('surface', 'popup', sent('1', 'http://localhost:4230/links', 10))
+  log.answered('popup', answeredAt('1', 40))
+  // Act
+  const fact = servedAt(
+    log,
+    answering('GET', '/links', { isAnswered: true }),
+    60,
+  )
+  // Assert
+  assert.equal(
+    fact.sentence,
+    'The server has answered GET /links, which the popup sent, and this code still runs for it.',
+  )
+})
+
+// Value: protects=an address that ends with a question mark alone is known again; fails_when=the empty query is lost on the way, so the learner reads that the extension was not seen to send its own request; seam=the address as Chrome reports it and as Node receives it; no_claim=nothing
+test('a request whose query is empty is named', () => {
+  // Arrange
+  const log = openedLog()
+  log.start('surface', 'popup', sent('1', 'http://localhost:4230/links?', 10))
+  // Act
+  const fact = servedAt(log, answering('GET', '/links?'), 20)
+  // Assert
+  assert.equal(
+    fact.sentence,
+    'The server is answering GET /links, which the popup sent.',
+  )
+})
+
+// Value: protects=the learner reads which server was asked although its settings name this computer; fails_when=DB_HOST=localhost in a .env file hides the host of every request to the own server; seam=a mask as a run makes it of .env values; no_claim=the path, which the mask still guards
+test('a value like localhost of the server’s settings does not hide the host of its own requests', () => {
+  // Arrange
+  const log = openedLog({
+    maskers: [(text) => text.replaceAll('localhost', '[masked]')],
+  })
+  log.start('surface', 'popup', sent('1', 'http://localhost:4230/links', 10))
+  // Act
+  const { requests } = log.factAtPause(OPENING_MS + 20, true)
+  // Assert
+  assert.equal(requests[0]?.host, 'localhost:4230')
 })

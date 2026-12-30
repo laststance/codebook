@@ -5,12 +5,15 @@
 import { Module } from 'node:module'
 import { setFlagsFromString } from 'node:v8'
 
-import { V8_BASELINE_TIER_OFF_FLAG } from './constants'
+import { LAUNCH_INSPECTOR_OPTION, V8_BASELINE_TIER_OFF_FLAG } from './constants'
 import { forgetOwnPreloadEntries } from './forgetOwnPreloadEntries'
 
 setFlagsFromString(V8_BASELINE_TIER_OFF_FLAG)
 // The flag holds for the whole process; its `--require <path>` leaves `process.execArgv`, so a child the application starts from it neither inherits the path nor splits it at a space in the extension's folder.
 forgetOwnPreloadEntries('baselineTierOff.js')
+// A child that the application forks takes `process.execArgv` over: with the inspector's option it would wait for a debugger that nobody starts, and its parent for the child.
+const inspectorAt = process.execArgv.indexOf(LAUNCH_INSPECTOR_OPTION)
+if (inspectorAt !== -1) process.execArgv.splice(inspectorAt, 1)
 // This module and the modules it loaded (in the compiled tree; the packaged bundle loads only built-in modules) leave `require.cache`, so no key there names the extension's folder.
 const switchModules = [module, ...module.children]
 for (const loaded of switchModules) delete require.cache[loaded.id]

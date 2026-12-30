@@ -50,6 +50,7 @@ import {
   EXTENSION_ANSWER_POLL_MS,
   EXTENSION_DOCUMENT_BOUND_MS,
   EXTENSION_OPENING_BOUND_MS,
+  EXTENSION_OBSERVE_SETTLE_MS,
   EXTENSION_OPENING_QUIET_MS,
   EXTENSION_STEP_REQUEST_TIMEOUT_MS,
   EXTENSION_OUTPUT_EVENT_LIMIT,
@@ -287,6 +288,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private server: ExtensionApiServer | undefined
   /** The values of the server's `.env` files, which its code can hold and print. */
   private serverValues: readonly string[] = []
+  /** Reads the values of the server's `.env` files and adds them to the hidden ones; set once a server is declared. */
+  private readServerValues?: () => Promise<void>
   /** What the learner typed for the extension's storage, by key. */
   private typedValues: ReadonlyMap<string, string> = new Map()
   /** The process of a server that could not be confirmed gone. */
@@ -484,7 +487,13 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 
   /** The values that nobody may read: what the learner typed, and what the server's `.env` files hold. */
   private hiddenValues(): ReadonlySet<string> {
-    return new Set([...this.serverValues, ...this.typedValues.values()])
+    const typed = [...this.typedValues.values()]
+    // A value pasted with a space at its end is often used without it.
+    return new Set([
+      ...this.serverValues,
+      ...typed,
+      ...typed.map((value) => value.trim()),
+    ])
   }
 
   /** Clicks performed of declared, and the click whose call has not settled. */
@@ -682,6 +691,14 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 
   /** Arms the whole-run limit and the limit up to `ready`. */
   private armDeadlines(): void {
+    this.armRunDeadline()
+    // A run that builds arms the preparation bound after its build, so a slow build never ends as a preparation failure.
+    if (this.input.configuration.adapter === 'chrome-mv3-unpacked')
+      this.armSetupDeadline()
+  }
+
+  /** Arms the whole-run limit from here. */
+  private armRunDeadline(): void {
     const { clock } = this.input.dependencies
     const runMs =
       (this.timings.runMs ?? REPOSITORY_RUN_TIMEOUT_MS) +
@@ -696,9 +713,6 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         ),
       runMs,
     )
-    // A run that builds arms the preparation bound after its build, so a slow build never ends as a preparation failure.
-    if (this.input.configuration.adapter === 'chrome-mv3-unpacked')
-      this.armSetupDeadline()
   }
 
   /** Arms the limit from here up to `ready`. */
@@ -777,9 +791,13 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         'RUNTIME_FAILED',
         'This product cannot start a server of an extension.',
       )
-    this.serverValues = await parts.readEnvironmentValues(
-      resolved.declaration.packageRoot,
-    )
+    this.readServerValues = async (): Promise<void> => {
+      const values = await parts.readEnvironmentValues(
+        resolved.declaration.packageRoot,
+      )
+      this.serverValues = [...new Set([...this.serverValues, ...values])]
+    }
+    await this.readServerValues()
     const { signal } = this.abort
     const server = this.createServer(resolved, parts)
     await this.wordingServer(server, 'api-server-check', () =>
@@ -820,13 +838,14 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 
   /**
    * Asks the learner for the values of `seed.secrets`, once everything else of the declaration is known to be right, so that nobody types a token for a run that cannot start.
-   * How long the learner looks for a token does not count against the start's limit.
+   * How long the learner looks for a token counts neither against the start's limit nor against the run's.
    * @throws `SEED_NOT_APPLIED` when a box was closed or not answered; no server and no browser was started then.
    */
   private async askTypedValues(): Promise<void> {
     const keys = this.input.configuration.seed.secrets ?? []
     if (keys.length === 0) return
     this.cancelSetupTimer?.()
+    this.cancelRunTimer?.()
     const values = await untilAborted(
       this.input.askStoredValues?.(keys) ?? Promise.resolve(undefined),
       this.abort.signal,
@@ -840,6 +859,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         "Tell the learner that the run waits for a value that only they know, and that they type it in the editor's box, never in the chat. Recovery: learner decision, at most one new start. See codebook://help/chrome-extension#SEED_NOT_APPLIED.",
       )
     this.typedValues = values
+    this.armRunDeadline()
     this.armSetupDeadline()
   }
 
@@ -848,6 +868,9 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     const { server } = this
     if (server === undefined) return
     this.enterPhase('starting-server')
+    // A build or the box for a typed value came between: the server reads its files as they stand now.
+    await this.readServerValues?.()
+    this.assertAccepting()
     // A breakpoint of the learner can stand in the server's own start, before the extension's debugger is there.
     this.cleanups.push({
       dispose: this.pauses.onChange(() => {
@@ -1528,6 +1551,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       assertSourcesUnchanged: () => this.sourceCheck?.(),
       record: this.record,
       roots: this.roots,
+      maskKnown: this.maskKnown,
       onDialogBeforeAnyClick: (refusal) => this.fail(refusal),
       onFirstEffect: (clickIndex) => {
         this.operationBegun = clickIndex
@@ -2315,7 +2339,11 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     receipt: ExtensionClickReceipt,
     isLastClick: boolean,
   ): void {
-    void receipt.completed.then(
+    // The last click leads into the observation, which waits for the server by itself.
+    const work = isLastClick
+      ? receipt.completed
+      : receipt.completed.then(() => this.untilServerIsDone(receipt.clickIndex))
+    void work.then(
       () => {
         this.workPending = false
         this.afterClickWork(isLastClick)
@@ -2329,6 +2357,29 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         this.fail(asStudyError(error))
       },
     )
+  }
+
+  /**
+   * Waits in a run with a server until nothing of an operation is under way any more: a request can leave a moment after a continued stop, and its answer can bring the next stop.
+   * Called by {@link followClickWork}, so the next click is not offered before.
+   */
+  private async untilServerIsDone(operation: number): Promise<void> {
+    if (this.server === undefined) return
+    const settleMs = this.timings.settleMs ?? EXTENSION_OBSERVE_SETTLE_MS
+    const { signal } = this.abort
+    const clock = startUnpausedClock(this.pauses)
+    try {
+      await waitUntilExtensionSettled(this.pauses, settleMs, signal)
+      while (this.isAnswerAwaited(operation, clock)) {
+        await this.untilAnswered(operation, clock)
+        await waitUntilExtensionSettled(this.pauses, settleMs, signal)
+      }
+    } catch (error) {
+      // An ending of the run says itself why.
+      if (this.ending === undefined) throw error
+    } finally {
+      clock.stop()
+    }
   }
 
   /** A click's steps ended: its action guard ends, a dialog that opened late fails the run, and the last click starts the observation. */

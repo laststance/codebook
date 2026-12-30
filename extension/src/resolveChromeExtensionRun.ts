@@ -30,6 +30,7 @@ import {
 } from './extensionSource'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { assertExtensionLinksInside } from './utils/assertExtensionLinksInside'
+import { assertNoDuplicateResolvedStops } from './utils/assertNoDuplicateResolvedStops'
 import {
   chromeExtensionIdFromKey,
   chromeExtensionIdFromPath,
@@ -52,26 +53,6 @@ import { readFileOrRefuse } from './utils/readFileOrRefuse'
 import { resolveExtensionFile } from './utils/resolveExtensionFile'
 import { splitExtensionPageAddress } from './utils/splitExtensionPageAddress'
 import { hasDotSegment } from './utils/startStaticPageServer'
-
-/**
- * Refuses two stops that resolve to the same real file, line and context although they were written differently (a link alias or a case variant).
- * @throws `STOP_DUPLICATE` with the declared 1-based indexes.
- */
-function assertNoDuplicateResolvedStops(
-  stops: readonly ResolvedExtensionStop[],
-): void {
-  const firstSeen = new Map<string, number>()
-  for (const stop of stops) {
-    const key = `${stop.context}\u0000${stop.line}\u0000${stop.absolutePath}`
-    const earlier = firstSeen.get(key)
-    if (earlier !== undefined)
-      throw new StudyError(
-        'STOP_DUPLICATE',
-        `Stops ${earlier} and ${stop.index} are the same.`,
-      )
-    firstSeen.set(key, stop.index)
-  }
-}
 
 /**
  * Refuses a manifest that lacks what the declared surface or stops need.

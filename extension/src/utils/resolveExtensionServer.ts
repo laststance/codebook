@@ -10,6 +10,7 @@ import { EXTENSION_SERVER_CONTEXT } from '../constants'
 import { StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
+import { assertNoDuplicateResolvedStops } from './assertNoDuplicateResolvedStops'
 import { isInsideFolder } from './isInsideFolder'
 import { readFileOrRefuse } from './readFileOrRefuse'
 import { resolveExtensionFile } from './resolveExtensionFile'
@@ -79,5 +80,7 @@ export async function resolveExtensionServer(
       text,
     })
   }
+  // A link or another spelling can lead to a line that is declared already.
+  assertNoDuplicateResolvedStops(resolved)
   return { declaration: apiServer, stops: resolved }
 }

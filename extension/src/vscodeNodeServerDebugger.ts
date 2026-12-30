@@ -28,17 +28,18 @@ import type {
   StopIndex,
 } from './domainTypes'
 import { StudyError } from './errors'
-import type {
-  BunScriptGateOutcome,
-  NodeServerArmedStop,
-  NodeServerDebugger,
-  NodeServerDebuggerHandlers,
-  NodeServerDebuggerInput,
-  NodeServerDebuggerPause,
-  NodeServerRequestContext,
-  NodeServerStopCapture,
-  NodeServerStopTarget,
-  ServerRuntime,
+import {
+  StopBoundElsewhereError,
+  type BunScriptGateOutcome,
+  type NodeServerArmedStop,
+  type NodeServerDebugger,
+  type NodeServerDebuggerHandlers,
+  type NodeServerDebuggerInput,
+  type NodeServerDebuggerPause,
+  type NodeServerRequestContext,
+  type NodeServerStopCapture,
+  type NodeServerStopTarget,
+  type ServerRuntime,
 } from './nodeServerDebugger'
 import {
   OwnedBreakpointMovedError,
@@ -1471,7 +1472,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
           ? error.place
           : breakpoint.refusedPlace(session)
       if (!place) throw error
-      throw new Error(
+      throw new StopBoundElsewhereError(
         boundElsewhereRefusalText(
           { line: target.line, column: target.column },
           place,
@@ -2724,6 +2725,20 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
             thread !== pause.threadId &&
             (countsOwnStops || !this.livePauses.get(token)?.isCodebooksHit),
         ))
+    )
+  }
+
+  async retireStop(
+    declaredStopIndex: StopIndex,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const armed = this.armed.find(
+      ({ target }) => target.declaredStopIndex === declaredStopIndex,
+    )
+    if (!armed || armed.breakpoint.retired) return
+    await untilAborted(
+      armed.breakpoint.retire(this.boundSession(), this.abort.signal),
+      signal,
     )
   }
 

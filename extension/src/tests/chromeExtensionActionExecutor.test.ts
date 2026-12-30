@@ -51,6 +51,8 @@ function executorFor(
     assertSourcesUnchanged?: () => void | Promise<void>
     /** Hears of a dialog before any click. */
     onDialogBeforeAnyClick?: (refusal: StudyError) => void
+    /** Hides the values that nobody may read. */
+    maskKnown?: (text: string) => string
     /** Hears whether each input's control reads as secret. */
     onInputClassified?: (
       clickIndex: number,
@@ -68,6 +70,7 @@ function executorFor(
     extensionId: 'abcdefghijklmnopabcdefghijklmnop',
     pauseState: pauses,
     assertActionCurrent: () => {},
+    maskKnown: options.maskKnown,
     ...(options.assertSourcesUnchanged && {
       assertSourcesUnchanged: options.assertSourcesUnchanged,
     }),
@@ -523,6 +526,29 @@ test('a confirm dialog opened by the click is accepted as declared and journaled
       },
     },
   ])
+})
+
+// Value: protects=a value of the server's settings or a typed token that the extension shows in a dialog reaches no journal; fails_when=the dialog's text passes the shapes of credentials alone; seam=the executor with a run's mask; no_claim=the mask itself (chromeExtensionTypedValues.test.ts)
+test('a dialog that shows a hidden value is journaled without it', async () => {
+  // Arrange
+  const { executor, surface, events } = executorFor(
+    {},
+    { maskKnown: (text) => text.replaceAll('q7w8e9-shop', '[masked]') },
+  )
+  const receipt = await executor.run({ ...CLICK, dialog: 'accept' })
+  // Act
+  surface.emit(
+    'Page.javascriptDialogOpening',
+    { type: 'alert', message: 'Saved for q7w8e9-shop' },
+    SURFACE_SESSION,
+  )
+  await requestSent(surface, 'Page.handleJavaScriptDialog')
+  await receipt.completed
+  // Assert
+  assert.equal(
+    JSON.stringify(events).includes('"message":"Saved for [masked]"'),
+    true,
+  )
 })
 
 // protects=a declared dismiss answers the dialog with accept false; fails_when=dismiss is sent as accept; no_claim=prompt text handling

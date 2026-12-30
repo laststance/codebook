@@ -24,6 +24,8 @@ import { readProcessStart } from './utils/readProcessStart'
 import { removeWithoutFollowing } from './utils/removeWithoutFollowing'
 import { REAL_DEADLINE_TIMERS } from './utils/slotDeadline'
 import { startContentScriptHostServer } from './utils/startContentScriptHostServer'
+import { withEachLine } from './utils/withEachLine'
+import { withParsedUrlSpellings } from './utils/withParsedUrlSpellings'
 import { createVscodeChromeExtensionDebugger } from './vscodeChromeExtensionDebugger'
 import { createVscodeNodeServerDebugger } from './vscodeNodeServerDebugger'
 
@@ -114,8 +116,15 @@ function serverPartsOf(
     check: (request) => OwnedApiServer.check(request),
     createDebugger: createVscodeNodeServerDebugger,
     node: await server.resolveNode(),
-    readEnvironmentValues: (packageRoot) =>
-      collectApiEnvFileValues([join(workspace, packageRoot), workspace]),
+    readEnvironmentValues: async (packageRoot) =>
+      withEachLine(
+        withParsedUrlSpellings(
+          await collectApiEnvFileValues([
+            join(workspace, packageRoot),
+            workspace,
+          ]),
+        ),
+      ),
     readProcessStart: (pid) => readProcessStart(pid),
     hasLearnerBreakpointOn: (place) =>
       hasLearnerBreakpointOn(vscode.debug.breakpoints, place),

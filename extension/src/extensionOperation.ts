@@ -24,7 +24,7 @@ type ExtensionOperationSurface = {
   origin: string
   /** Whether selectors also look into open shadow roots, where a content script draws its own controls. */
   allowShadowDom: boolean
-  pauseState: Pick<ExtensionPauseState, 'isPaused'>
+  pauseState: Pick<ExtensionPauseState, 'isPaused' | 'isExtensionPaused'>
   /** Throws when the action's run is no longer current. */
   assertCurrent(): void
   sleep(delayMs: number): Promise<void>
@@ -86,7 +86,10 @@ export async function prepareExtensionOperation(
       // An extension's page is entered once, before its first action.
       millisecondsSinceNavigation: () => Number.POSITIVE_INFINITY,
       sleep: (delayMs) => surface.sleep(delayMs),
-      isPagePaused: () => surface.pauseState.isPaused(),
+      // A pause of the extension's own server holds no input of the page back.
+      isPagePaused: () =>
+        surface.pauseState.isExtensionPaused?.() ??
+        surface.pauseState.isPaused(),
       isHeld: () => surface.pauseState.isPaused(),
       lastResumeAtMs: () => Number.NEGATIVE_INFINITY,
       pagePauseCount: () => 0,

@@ -32,6 +32,9 @@ export type NodeServerStopTarget = {
   inspections: RepositoryInspection[]
 }
 
+/** Why no run starts with a stop: the debugger put it on another statement than the declared one. Thrown while the stops are set. */
+export class StopBoundElsewhereError extends Error {}
+
 /** What arming a stop gave: the adapter's breakpoint id and the line it bound the stop to, once verified. */
 export type NodeServerArmedStop = {
   declaredStopIndex: StopIndex
@@ -211,6 +214,8 @@ export interface NodeServerDebugger {
     signal: AbortSignal,
     options?: { alone?: boolean },
   ): Promise<void>
+  /** Retires the breakpoint of one declared stop while its thread still stands, so the line pauses no more; the others stay. A debugger that cannot omits it. */
+  retireStop?(declaredStopIndex: StopIndex, signal: AbortSignal): Promise<void>
   /** Retires every owned breakpoint, one after the other, confirmed by the adapter; the stops that already arrived are classified first, so a stop that hit while the request was out is still known as an owned hit. */
   retireStops(signal: AbortSignal): Promise<void>
   /** Removes the owned breakpoints, ends the session (detach, which resumes the target) and stops listening; safe to call again after a failure. */

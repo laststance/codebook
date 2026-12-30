@@ -1,3 +1,4 @@
+import { cutSecretRangesIn } from './cutSecretRangesIn'
 import { expandLearnerSecretForms } from './expandLearnerSecretForms'
 import { maskRunSecrets } from './maskRunSecrets'
 
@@ -27,7 +28,7 @@ export function knownFormsOf(
 }
 
 /**
- * Makes the mask of the values that a run knows and nobody may read: what the learner typed, and what the `.env` files of its server hold.
+ * Makes the mask of the values that a run knows and nobody may read: what the learner typed, and what the `.env` files of its server hold. The pieces that a debugger leaves of a long one it cut in the middle are hidden too ({@link cutSecretRangesIn}).
  * Called by {@link OwnedChromeExtensionRun} for a run with a server or with typed values.
  * @param values - Reads the values as they stand; one that is typed later is hidden from then on.
  * @returns The mask, which leaves a text alone while there is no value.
@@ -38,5 +39,9 @@ export function createKnownValueMask(
 ): (text: string) => string {
   const forms = knownFormsOf(values)
   return (text) =>
-    values().size === 0 ? text : maskRunSecrets(text, forms().forms)
+    values().size === 0
+      ? text
+      : maskRunSecrets(text, forms().forms, (shown) =>
+          cutSecretRangesIn(shown, forms().forms),
+        )
 }

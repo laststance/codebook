@@ -2,6 +2,7 @@ import { basename } from 'node:path'
 
 import { BASELINE_TIER_OFF_PRELOAD } from '../runtimeSupport/baselineTierOffPath'
 import { BUN_SCRIPT_BOOTSTRAP_FILE_NAME } from '../runtimeSupport/bunScriptHold'
+import { LAUNCH_INSPECTOR_OPTION } from '../runtimeSupport/constants'
 
 import { repositoryPosixPath } from './repositoryPosixPath'
 import type { ResolvedNodeServerLaunch } from './resolveNodeServerLaunch'
@@ -11,9 +12,6 @@ type NodeServerLaunchCommandInput = ResolvedNodeServerLaunch & {
   workspace: string
   node: { executable: string; version: string }
 }
-
-/** The inspector option of a node or tsx launch: a free loopback port, paused before the entry's first line until the debugger releases it. */
-const INSPECTOR_OPTION = '--inspect-brk=127.0.0.1:0'
 
 /** How the start journal names the baseline switch ({@link BASELINE_TIER_OFF_PRELOAD}) of a node or tsx launch: by its role, like Codebook's other preloads, never by its path in the extension's folder. */
 const BASELINE_TIER_OFF_JOURNAL_NAME = '<baseline-tier-off>'
@@ -63,7 +61,7 @@ export function launchCommandOf(launch: NodeServerLaunchCommandInput): {
   return {
     program: launch.node.executable,
     args: [
-      INSPECTOR_OPTION,
+      LAUNCH_INSPECTOR_OPTION,
       // V8's baseline compiler is off before any other module loads: Node runs `--require` preloads before `--import` modules. It is a CommonJS preload and no V8 option of the command line, so a plain CommonJS entry keeps Node's synchronous start, which an `--import` would change; the switch then removes this pair from `process.execArgv`, so the application's code and the children it starts from it never see the extension's path.
       '--require',
       BASELINE_TIER_OFF_PRELOAD,
@@ -113,7 +111,7 @@ export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
   }
   return {
     args: [
-      INSPECTOR_OPTION,
+      LAUNCH_INSPECTOR_OPTION,
       // The journal names Codebook's own preloads by their role.
       '--require',
       BASELINE_TIER_OFF_JOURNAL_NAME,

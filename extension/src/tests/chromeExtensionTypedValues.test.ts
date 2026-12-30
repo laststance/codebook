@@ -10,6 +10,7 @@ import { StudyError } from '../errors'
 import { launchOwnedExtensionBrowser } from '../runtimeSupport/ownedExtensionBrowser'
 import { createKnownValueMask } from '../utils/createKnownValueMask'
 import { createLearnerSecretAsker } from '../utils/createLearnerSecretAsker'
+import { withEachLine } from '../utils/withEachLine'
 
 import { createHarness } from './helpers'
 import {
@@ -405,4 +406,92 @@ test('an observed value loses a typed value in its text and in its keys, and sti
     changed: true,
     observedAtMs: 10,
   })
+})
+
+test('a long typed token that the debugger cut in the middle leaves no readable piece', () => {
+  // Arrange
+  const token = 'a-made-up-token-that-the-learner-types-into-the-box-0214'
+  const mask = createKnownValueMask(() => new Set([token]))
+  // Act
+  const shown = mask(
+    `{workspace: 'acme', key: '${token.slice(0, 24)}…${token.slice(-24)}'}`,
+  )
+  // Assert
+  assert.equal(shown, "{workspace: 'acme', key: '[masked]…[masked]'}")
+})
+
+test('a typed value of digits that the extension stores as a number is not shown', () => {
+  // Arrange, Act
+  const observed = buildExtensionObserved({
+    kind: 'storage',
+    key: 'account',
+    before: { missing: true },
+    after: { value: { id: 48_151_623, count: 2 } },
+    observedAtMs: 10,
+    roots: { storage: [] },
+    maskKnown: createKnownValueMask(() => new Set(['48151623'])),
+  })
+  // Assert
+  assert.deepEqual(observed.after, { value: { id: '[masked]', count: 2 } })
+})
+
+test('the time at the box counts neither against the limit of the run nor against that of the service', async (context) => {
+  // Arrange
+  const harness = createRunHarness({
+    configuration: WITH_TOKEN,
+    timings: { runMs: 700 },
+    askStoredValues: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 900))
+      return new Map([['token', 'hunter2-token']])
+    },
+  })
+  context.after(() => harness.run.stop())
+  // Act
+  await harness.run.prepare()
+  // Assert
+  assert.equal(harness.run.view().phase, 'ready')
+})
+
+test('a value that was pasted with a space at its end is hidden without it too', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { service } = harness
+  service.environment.askLearnerSecret = async () => 'hunter2-token '
+  service.environment.createChromeExtensionRun = async (input) => {
+    const run = new FakeChromeExtensionRuntime()
+    const prepare = run.prepare.bind(run)
+    run.prepare = async (): Promise<void> => {
+      await input.askStoredValues?.(['token'])
+      await prepare()
+    }
+    return run
+  }
+  const start = await service.startOnStoredBook({
+    instanceId: service.instanceId,
+    profile: 'chrome-extension',
+    key: 'typed',
+    configuration: {
+      ...chromeExtensionConfigurationOf(harness),
+      seed: { secrets: ['token'] },
+    },
+  })
+  // Act
+  await service.record(start).preparation
+  // Assert
+  assert.equal(
+    service.maskLearnerSecretsInData('Bearer hunter2-token'),
+    'Bearer [masked]',
+  )
+})
+
+test('each line of a value of several lines of the server’s settings is hidden', () => {
+  // Arrange, Act
+  const values = withEachLine(['owner-code: q7w8\nplan: two\nx'])
+  // Assert
+  assert.deepEqual(values, [
+    'owner-code: q7w8\nplan: two\nx',
+    'owner-code: q7w8',
+    'plan: two',
+  ])
 })
