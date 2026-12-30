@@ -328,13 +328,22 @@ test('a server that is an ES module is refused with ts-node', async (t) => {
     join(repository, 'apps/api/package.json'),
     '{"name":"api","type":"module"}',
   )
+  await writeFile(join(repository, 'apps/api/src/start.cjs'), '')
+  const hook = join(repository, 'node_modules/ts-node/register')
+  await mkdir(hook, { recursive: true })
+  await writeFile(join(hook, 'index.js'), '')
+  const launch = { packageRoot: 'apps/api', loader: 'ts-node' } as const
   // Act
+  const commonJs = await resolveNodeServerLaunch(repository, {
+    ...launch,
+    entry: 'src/start.cjs',
+  })
   const resolving = resolveNodeServerLaunch(repository, {
-    packageRoot: 'apps/api',
+    ...launch,
     entry: 'src/server.ts',
-    loader: 'ts-node',
   })
   // Assert
+  assert.equal(commonJs.loader.kind, 'ts-node')
   await assert.rejects(resolving, {
     code: 'NODE_SERVER_SOURCE_REFUSED',
     message:

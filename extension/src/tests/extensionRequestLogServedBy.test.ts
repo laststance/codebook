@@ -136,6 +136,7 @@ test('of two equal requests the one without an answer at the pause is named', ()
   const log = openedLog()
   log.start('surface', 'popup', sent('1', 'http://localhost:4230/links', 10))
   log.answered('popup', answeredAt('1', 40))
+  log.finished('popup', answeredAt('1', 41))
   log.noteOperation(1, OPENING_MS + 1_000)
   log.start(
     'service-worker',
@@ -462,5 +463,31 @@ test('a request that leaves after the pause changes nothing about what the serve
       'The server is answering GET /links, which the popup sent.',
       'The server is answering GET /later. The extension was not seen to send it.',
     ],
+  )
+})
+
+// Value: protects=a route that has written a part of its answer is not told as working for an equal request that came later; fails_when=the first line of an answer counts as its end, as the browser sees it and the server does not; seam=the log; no_claim=which of the two it is
+test('of two equal requests none is named while the server still writes one of the answers', () => {
+  // Arrange
+  const log = openedLog()
+  log.start('surface', 'popup', sent('1', 'http://localhost:4230/links', 10))
+  log.answered('popup', answeredAt('1', 40))
+  log.start(
+    'service-worker',
+    'worker',
+    sent('1', 'http://localhost:4230/links', 50),
+  )
+  // Act
+  const whileWriting = servedAt(log, answering('GET', '/links'), 60)
+  log.finished('popup', { requestId: '1', timestamp: 500.07 })
+  const afterwards = servedAt(log, answering('GET', '/links'), 80)
+  // Assert
+  assert.deepEqual(
+    [whileWriting.state, 'reason' in whileWriting && whileWriting.reason],
+    ['cannot-tell', 'several'],
+  )
+  assert.equal(
+    afterwards.sentence,
+    'The server is answering GET /links, which the service worker sent.',
   )
 })

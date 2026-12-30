@@ -1009,6 +1009,8 @@ async function serverBesideSharedFile(
   text: string,
   learnersLine?: number,
 ) {
+  // The extension's stop stands on the first line that holds code.
+  const line = text.startsWith('//') ? 2 : 1
   const workspace = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-shared-')),
   )
@@ -1018,7 +1020,7 @@ async function serverBesideSharedFile(
   return serverAfterFirstPress({
     input: {
       workspace,
-      extensionStops: () => [{ absolutePath, line: 1 }],
+      extensionStops: () => [{ absolutePath, line }],
     },
     fake: { hasLearnerBreakpointOn: ({ line }) => line === learnersLine },
   })
@@ -1035,6 +1037,12 @@ for (const { place, text, learnersLine, isStanding } of [
     place: 'of the learner that moved to the same line from a comment',
     text: 'const link = [\n  // data\n  String(1)]\n',
     learnersLine: 2,
+    isStanding: true,
+  },
+  {
+    place: 'of the learner that moved there from a comment above the statement',
+    text: '// data\nexport const link =\n  String(1)\n',
+    learnersLine: 1,
     isStanding: true,
   },
 ])

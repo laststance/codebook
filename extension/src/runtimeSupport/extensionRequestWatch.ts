@@ -59,7 +59,7 @@ export class ExtensionRequestWatch {
       log.servedFromCache(sessionId, event.requestId),
     )
     this.hear('Network.loadingFinished', (event, sessionId) =>
-      log.finished(sessionId, event.requestId),
+      log.finished(sessionId, event),
     )
     this.hear('Network.loadingFailed', (event, sessionId) =>
       log.failed(sessionId, event),
@@ -79,6 +79,7 @@ export class ExtensionRequestWatch {
       }),
       cdp.on('Target.detachedFromTarget', ({ sessionId }) => {
         if (typeof sessionId !== 'string') return
+        log.gone(sessionId)
         this.senders.delete(sessionId)
         this.unheard.delete(sessionId)
         this.unnamed.delete(sessionId)

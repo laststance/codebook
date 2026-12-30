@@ -4,6 +4,7 @@ import type { Protocol } from 'devtools-protocol'
 
 import {
   EXTENSION_REQUEST_HOST_LIMIT_CHARS,
+  EXTENSION_ANSWER_BODY_WAIT_MS,
   EXTENSION_SENT_REQUEST_LIMIT,
   MILLISECONDS_PER_SECOND,
   PAGE_REQUEST_FACT_LIMIT,
@@ -86,8 +87,10 @@ type SentRequest = {
   sentAtMs: number
   /** How far Chrome's own clock stands behind the wall clock. */
   clockOffsetMs: number
-  /** When its answer or its failure came. */
+  /** When its answer began to arrive, or its failure came. */
   endedAtMs?: number
+  /** When the whole answer was there, or its failure came. */
+  finishedAtMs?: number
 }
 
 /** A request as the server that handles it names it. */
@@ -136,10 +139,10 @@ export class ExtensionRequestLog {
   private readonly operations = new Map<number, OperationRequests>()
   /** The kept request behind each request of a session, so its answer reaches it. */
   private readonly keptByKey = new Map<string, KeptRequest>()
-  /** The operation of each request whose answer its code could still wait for, also of one that is only counted, and whether that answer is over with its first line, as that of an event stream. */
+  /** The operation of each request whose answer its code could still wait for, also of one that is only counted; whether that answer is over with its first line, as that of an event stream; and when that line came. */
   private readonly awaited = new Map<
     string,
-    { operation: number; isStream: boolean }
+    { operation: number; isStream: boolean; answeredAtMs?: number }
   >()
   /** Every request to a server of this computer, also one that is only counted, oldest first. */
   private readonly sent = new Map<string, SentRequest>()
@@ -249,16 +252,37 @@ export class ExtensionRequestLog {
     this.awaited.set(key, { operation, isStream })
   }
 
-  /** Whether the code of an operation could still wait for an answer, also for the rest of one whose first line is there: `await response.json()` goes on only behind the whole body. @example log.hasUnanswered(0) // => true */
-  hasUnanswered(operation: number): boolean {
+  /** Notes that the answer of a request has begun; the code behind a stream goes on with that. */
+  private noteFirstLine(key: string): void {
+    const awaited = this.awaited.get(key)
+    if (awaited?.isStream) this.awaited.delete(key)
+    else if (awaited) awaited.answeredAtMs ??= Date.now()
+  }
+
+  /** Whether the code of an operation could still wait for an answer, also for {@link EXTENSION_ANSWER_BODY_WAIT_MS} for the rest of one whose first line is there: `await response.json()` goes on only behind the whole body. @example log.hasUnanswered(0) // => true */
+  hasUnanswered(operation: number, nowMs = Date.now()): boolean {
     return [...this.awaited.values()].some(
-      (request) => request.operation === operation,
+      ({ operation: sentIn, answeredAtMs = nowMs }) =>
+        sentIn === operation &&
+        nowMs - answeredAtMs < EXTENSION_ANSWER_BODY_WAIT_MS,
     )
   }
 
   /** Notes that the whole answer of a request has arrived. */
-  finished(sessionId: CdpSessionId, requestId: string): void {
-    this.awaited.delete(keyOf(sessionId, requestId))
+  finished(
+    sessionId: CdpSessionId,
+    event: { requestId: string; timestamp: number },
+  ): void {
+    const key = keyOf(sessionId, event.requestId)
+    this.awaited.delete(key)
+    const sent = this.sent.get(key)
+    if (sent) sent.finishedAtMs ??= endOf(sent, event.timestamp)
+  }
+
+  /** Notes that a part of the extension is gone: none of its code waits for an answer any more. */
+  gone(sessionId: CdpSessionId): void {
+    for (const key of [...this.awaited.keys()])
+      if (key.startsWith(keyOf(sessionId, ''))) this.awaited.delete(key)
   }
 
   /** Notes that a request's status line arrived; its body can still be on its way. */
@@ -270,8 +294,7 @@ export class ExtensionRequestLog {
     > & { response: AnswerFacts },
   ): void {
     this.noteEnd(sessionId, event)
-    if (this.awaited.get(keyOf(sessionId, event.requestId))?.isStream)
-      this.finished(sessionId, event.requestId)
+    this.noteFirstLine(keyOf(sessionId, event.requestId))
     const request = this.openRequestOf(sessionId, event.requestId)
     if (request === undefined) return
     const { response } = event
@@ -295,7 +318,7 @@ export class ExtensionRequestLog {
     event: Pick<Protocol.Network.LoadingFailedEvent, 'requestId' | 'timestamp'>,
   ): void {
     this.noteEnd(sessionId, event)
-    this.finished(sessionId, event.requestId)
+    this.finished(sessionId, event)
     const request = this.openRequestOf(sessionId, event.requestId)
     if (request === undefined) return
     request.state = 'failed'
@@ -416,8 +439,11 @@ export class ExtensionRequestLog {
     const [first] = alike
     if (first === undefined) return 'not-seen'
     if (alike.length === 1) return first
-    const [fitting, ...others] = alike.filter(
-      (request) => isUnansweredAt(request, pausedAtMs) !== isAnswered,
+    // The server counts a request as answered once it has written all of it; its first line reaches the browser earlier.
+    const [fitting, ...others] = alike.filter((request) =>
+      isAnswered
+        ? !isUnansweredAt(request, pausedAtMs)
+        : (request.finishedAtMs ?? Number.POSITIVE_INFINITY) > pausedAtMs,
     )
     return fitting === undefined || others.length > 0 ? 'several' : fitting
   }

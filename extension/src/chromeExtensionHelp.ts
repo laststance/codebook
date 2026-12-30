@@ -629,7 +629,7 @@ const EXTENSION_SERVER_HELP = {
     'pauses[].servesRequest.sentence says which request of the extension the server is answering, by the method and the address that the server itself reports, or why none can be named (several alike, one that the extension was not seen to send, one that was answered before while another waits, a question of the browser before a request, or code that runs for no request). Tell the learner that sentence; never tie a stop of the server to a click by its time alone.',
   end: [
     'codebook_stop, or a failure that Codebook meets, ends the server before anything lets go of it, so a route that stands at a pause does not run on: what stands behind its line (a write to a database) did not happen. When the learner ends the debug session of the server themselves, or the editor is closed by force, the route does run on.',
-    'When the server ends by itself the run goes on: chromeExtension.apiServer then holds exit with its exit code, beside its last output, and its stops of the operation that ran then, and of later ones, read server-ended in stopsMissed. state ended without exit is the ordinary end of a run.',
+    'When the server ends by itself the run goes on: chromeExtension.apiServer then holds exit with its exit code, beside its last output, and a stop of the operation that ran then, or of a later one, reads server-ended in stopsMissed unless its line had run in another operation. state ended without exit is the ordinary end of a run.',
     'cleanup.serverLeft names a process that could not be confirmed gone; call codebook_stop once more, and tell the learner its number if it stays.',
   ],
   notIncluded:

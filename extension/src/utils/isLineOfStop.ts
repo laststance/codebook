@@ -25,7 +25,7 @@ const BLANK_OR_COMMENT = /^\s*(?:$|\/\/|\/?\*)/
 
 /**
  * Tells whether a thread can stand on a line for a breakpoint of the learner: one on it, one on an earlier line of the same statement, or one on a blank or comment line right above.
- * Why: a debugger moves a breakpoint that stands where nothing runs, and one that Codebook set can move to the same place. Such a pause is the learner's, and nobody else may let it go.
+ * Why: a debugger moves a breakpoint that stands where nothing runs, and one that Codebook set can move to the same place. Such a pause is the learner's, and nobody else may let it go. Where both stand in one statement and only the debugger knows which was hit, it counts as the learner's too.
  * Called by {@link ExtensionApiServer} and by the debugger of an extension run before either lets a pause go by itself.
  * @param source - The file's text.
  * @param paused - The line on which the thread stands.
@@ -38,12 +38,15 @@ export function isLineOfLearner(
   hasBreakpointOn: (line: OneBasedLine) => boolean,
 ): boolean {
   const lines = source.text.split('\n')
-  let isRightAbove = true
+  // Where a breakpoint on each line begins to look for code: the nearest line from it on that holds any.
+  let nextCode = paused
   for (let line = paused; line >= 1; line--) {
-    isRightAbove &&=
-      line === paused || BLANK_OR_COMMENT.test(lines[line - 1] ?? '')
-    if (!hasBreakpointOn(line)) continue
-    if (isRightAbove || isLineOfStop({ ...source, line }, paused)) return true
+    if (!BLANK_OR_COMMENT.test(lines[line - 1] ?? '')) nextCode = line
+    if (
+      hasBreakpointOn(line) &&
+      isLineOfStop({ ...source, line: nextCode }, paused)
+    )
+      return true
   }
   return false
 }

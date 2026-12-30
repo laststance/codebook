@@ -963,6 +963,30 @@ test('the result is read after the body of the answer has arrived', async (t) =>
   assert.deepEqual(run.run.view().observed?.after, { value: 'Saved' })
 })
 
+// Value: protects=what the popup shows for a few seconds is seen although an answer of its server never ends; fails_when=the run waits for the body of a stream to the bound of an answer, and reads the popup after it went back; seam=an answer without an end, against the production bounds; no_claim=nothing
+test('an answer that never ends does not hold up the result', async (t) => {
+  // Arrange
+  let text = 'Ready'
+  const run = await runWithServer(t, {
+    timings: { settleMs: 50 },
+    readText: () => ({ text }),
+    onPress: () => {
+      run.ask('1')
+      run.answer('1', false)
+      text = 'Saved'
+      setTimeout(() => {
+        text = 'Ready'
+      }, 4_000).unref()
+    },
+  })
+  await run.run.prepare()
+  // Act
+  await run.run.click()
+  await run.untilEnded()
+  // Assert
+  assert.deepEqual(run.run.view().observed?.after, { value: 'Saved' })
+})
+
 // Value: protects=a run whose server is gone ends and names no process, also when the server's debug session never closes; fails_when=the end waits for that session without a bound: the run names a process that has ended, and a second Stop hangs; seam=a release that never settles; no_claim=why js-debug would not answer
 test('a debug session that never closes holds up no Stop once the server is gone', async (t) => {
   // Arrange

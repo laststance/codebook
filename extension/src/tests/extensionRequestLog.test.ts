@@ -331,13 +331,15 @@ test('an operation waits for its open request until the whole answer is there, a
     response: { status: 200 },
   })
   const whileBodyComes = log.hasUnanswered(0)
-  log.finished('popup', '2')
+  const afterTwoSeconds = log.hasUnanswered(0, Date.now() + 2_000)
+  log.finished('popup', { requestId: '2', timestamp: 500.04 })
 
   // Assert
   assert.deepEqual(
-    [besideBeacon, whileOpen, whileBodyComes, log.hasUnanswered(0)],
+    [besideBeacon, whileOpen, whileBodyComes, afterTwoSeconds],
     [false, true, true, false],
   )
+  assert.equal(log.hasUnanswered(0), false)
 })
 
 // protects=an extension that starts with many requests is followed to the answer of the last one; fails_when=a request behind the listed ones is forgotten, so the opening ends before its answer; no_claim=how many a popup sends
@@ -356,7 +358,7 @@ test('an operation waits for a request that is only counted too', () => {
       timestamp: 500.03,
       response: { status: 200 },
     })
-    log.finished('popup', requestId)
+    log.finished('popup', { requestId, timestamp: 500.04 })
   }
   for (let index = 1; index <= 8; index += 1) answer(String(index))
 
@@ -439,4 +441,28 @@ test('an operation does not wait for the end of an event stream', () => {
 
   // Assert
   assert.deepEqual([beforeItsStart, log.hasUnanswered(0)], [true, false])
+})
+
+// protects=an operation whose service worker went away is over; fails_when=the answer that the worker waited for is still waited for, so each such press costs the bound of the wait; no_claim=when Chrome ends a worker
+test('an operation does not wait for a part of the extension that is gone', () => {
+  // Arrange
+  const log = openedLog()
+  log.start(
+    'service-worker',
+    'worker',
+    sent('1', 'http://localhost:4230/a', 10),
+  )
+  log.start(
+    'service-worker',
+    'worker-2',
+    sent('1', 'http://localhost:4230/b', 20),
+  )
+
+  // Act
+  log.gone('worker')
+  const whileOneIsLeft = log.hasUnanswered(0)
+  log.gone('worker-2')
+
+  // Assert
+  assert.deepEqual([whileOneIsLeft, log.hasUnanswered(0)], [true, false])
 })

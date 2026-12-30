@@ -219,14 +219,14 @@ async function resolveTsxLoader(
 }
 
 /**
- * Tells whether Node loads a TypeScript file as an ES module: by its name, else by the `type` of the package it lies in.
+ * Tells whether Node loads a file as an ES module: by its name, else by the `type` of the package it lies in.
  * Called by {@link resolveTsNodeLoader}, whose hook such a module never reaches.
  * @param workspace - The opened repository's real root, where the search for a manifest ends.
  * @param file - The file's real path.
  * @example await isModuleFile('/repo', '/repo/api/src/index.mts') // => true
  */
 async function isModuleFile(workspace: string, file: string): Promise<boolean> {
-  if (/\.[cm]ts$/.test(file)) return file.endsWith('.mts')
+  if (/\.[cm][jt]s$/.test(file)) return /\.m[jt]s$/.test(file)
   for (let folder = dirname(file); ; folder = dirname(folder)) {
     const text = await readFile(join(folder, 'package.json'), 'utf8').catch(
       () => undefined,

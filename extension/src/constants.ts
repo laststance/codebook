@@ -5655,6 +5655,8 @@ export const BROWSER_PAGE_EXTENSIONS: readonly string[] = [
   '.gif',
   '.webp',
 ]
+/** How long an extension run waits for the rest of an answer whose first line has come: code often reads the whole body before it goes on, but a stream has no end, and the result of the popup must not be missed for one. */
+export const EXTENSION_ANSWER_BODY_WAIT_MS = 2_000
 /** How long the opening goes on at most, without the time at pauses, for a request of it that has no answer yet while a stop of the opening is left (ms). */
 export const EXTENSION_OPENING_BOUND_MS = 10_000
 /** How often a run with a server looks whether the extension's requests were answered (ms). */
