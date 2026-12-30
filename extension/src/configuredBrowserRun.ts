@@ -8017,7 +8017,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           )
     // A stop the preparation window covered would have paused at its module's first evaluation, so module scope is no longer a cause of its own; the other candidates are named instead.
     const candidates = this.preparationCoveredStops.has(stop.declaredIndex)
-      ? 'It may have run only while Codebook prepared the page (a module Next evaluated before the stop could be armed, or a cached result), the entry route may not import its module, or this render did not reach it. Check that the entry route imports the module and that the line runs when the module loads, or declare the stop inside the component or function that runs on every render, then start a new run.'
+      ? 'It may have run only while Codebook prepared the page (a module Next evaluated before the stop could be armed, a call by another module as that one loaded, or a cached result), the entry route may not import its module, or this render did not reach it. Check that the entry route imports the module and that the line runs when the module loads, declare the stop on the line of that call, or declare it inside the component or function that runs on every render, then start a new run.'
       : 'It may have run only while Codebook prepared the page (code at module scope, or a cached result), or this render did not reach it. Declare the stop inside the component or function that runs on every render, then start a new run.'
     return formatRefusalFailure(
       'SERVER_STOP_NOT_REACHED',

@@ -46,6 +46,30 @@ for (const [what, text, path, line] of [
     'lib/counter.ts',
     2,
   ],
+  [
+    'a getter that the file reads as it loads',
+    'const box = {\n  get size() {\n    return 1\n  },\n}\nexport const size = box.size',
+    'lib/box.ts',
+    3,
+  ],
+  [
+    'an iterator that the file spreads as it loads',
+    'const box = {\n  *[Symbol.iterator]() {\n    yield 1\n  },\n}\nexport const all = [...box]',
+    'lib/box.ts',
+    3,
+  ],
+  [
+    'a setter of a class that the file writes to as it loads',
+    'class Box {\n  static set size(value: number) {\n    log = value\n  }\n}\nlet log = 0\nBox.size = 2',
+    'lib/box.ts',
+    3,
+  ],
+  [
+    'an arrow function that an object keeps as its text',
+    'const box = {\n  toString: () => {\n    return "box"\n  },\n}\nexport const name = `${box}`',
+    'lib/box.ts',
+    3,
+  ],
   ['a file that cannot be read', 'function (', 'lib/broken.ts', 1],
   ['a file of another language', 'def a():\n  return 1\n', 'lib/a.py', 2],
 ] as const)

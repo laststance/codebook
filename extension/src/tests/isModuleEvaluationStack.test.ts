@@ -81,6 +81,21 @@ test('a named function the module calls while it loads, above the top-level fram
   assert.equal(result, true)
 })
 
+// Value: protects=the sentence of README and help on a function that another module calls while it loads: such a call is no evaluation of the function's own module, so Codebook lets it go on; fails_when=it pauses there and the sentence is no longer true; no_claim=js-debug's frame names
+test('a function that another module calls while that one loads is no evaluation of its own module', () => {
+  // Arrange
+  const frames = [
+    { functionName: 'read', location: { scriptId: '12' } },
+    { functionName: '', location: { scriptId: '14' } },
+    { functionName: '(rsc)/./app/page.tsx', location: { scriptId: '3' } },
+    { functionName: '__webpack_require__', location: { scriptId: '3' } },
+  ]
+  // Act
+  const result = isModuleEvaluationStack(frames, '12', MODULE_URL)
+  // Assert
+  assert.equal(result, false)
+})
+
 // Value: protects=an immediately invoked function at module scope runs during the evaluation: its anonymous frame above the top-level frame is still a module evaluation; fails_when=the IIFE's stop is resumed as a call; no_claim=none beyond protects
 test('an immediately invoked function above the top-level frame and the factory is a module evaluation', () => {
   // Arrange

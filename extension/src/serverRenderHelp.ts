@@ -350,7 +350,7 @@ export function serverRenderHelp() {
       moduleScope: {
         minimumExtension: SERVER_RENDER_MODULE_MINIMUM_EXTENSION,
         minimumApi: SERVER_RENDER_MODULE_MINIMUM_API,
-        rule: `API ${SERVER_RENDER_MODULE_MINIMUM_API} or later, App Router run (next-dev-webpack, configuration version 3) in a workspace without a Pages folder: a participant "server" stop with afterOperation 0 on code that runs when Next first evaluates a server module of the entry route (module scope of the page, its layout or a module they import, or a function called while the module loads) pauses at that evaluation. It is declared like any server stop; the chat adds no field. A stop with afterOperation from 1, a Pages run and a workspace with a Pages folder keep today's behavior.`,
+        rule: `API ${SERVER_RENDER_MODULE_MINIMUM_API} or later, App Router run (next-dev-webpack, configuration version 3) in a workspace without a Pages folder: a participant "server" stop with afterOperation 0 on code that runs when Next first evaluates a server module of the entry route (module scope of the page, its layout or a module they import, or a function that such a module itself calls while it loads) pauses at that evaluation. Codebook's own first request passes a function that another module calls while that one loads without a pause: declare the stop on the line of the call. It is declared like any server stop; the chat adds no field. A stop with afterOperation from 1, a Pages run and a workspace with a Pages folder keep today's behavior.`,
         scope:
           'The pause reads scope "module" on its observation in the run resource, and its message says module evaluation. scope is read from the paused stack, not from the text of the line. A pause without scope is a render pause.',
         preparation:
@@ -366,7 +366,7 @@ export function serverRenderHelp() {
         firstExecution:
           'firstExecutionObserved stays false: render code that ran during preparation was not observed. Say only that the module evaluation was paused, never that the page rendered.',
         notReached:
-          "When the stop is not reached (SERVER_STOP_NOT_REACHED; after an operation stopsNotReached names it and the run goes on), the candidates are possibilities: the entry route does not import the module, Next evaluated it before the stop could be armed (another route's module, a hot reload), or the line sits in a branch or after a statement that did not run. Check that the entry route imports the module and that the line runs when the module loads, then start once more.",
+          "When the stop is not reached (SERVER_STOP_NOT_REACHED; after an operation stopsNotReached names it and the run goes on), the candidates are possibilities: the entry route does not import the module, Next evaluated it before the stop could be armed (another route's module, a hot reload), another module called the stop's function while that module loaded, or the line sits in a branch or after a statement that did not run. Check that the entry route imports the module and that the line runs when the module loads, then start once more.",
         pagesRuns:
           'Module evaluation is observed only in App Router runs without a Pages folder; a Pages run keeps pagesLineChoice.',
         example:
