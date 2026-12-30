@@ -13,7 +13,6 @@ import {
   describeExtensionStepAction,
   describeExtensionStopGap,
   describeExtensionThread,
-  describeOperationCaption,
   EXTENSION_OPERATION_WORDS,
   NODE_EXTENSION_REPLAY_TEXT,
   placeOfExtensionMoment,
@@ -544,19 +543,19 @@ function stepEventOf(
 }
 
 /**
- * Gives the marks of a run's operations above the timeline, in the form that a page's replay has, and the caption of the one that is shown.
+ * Gives the marks of a run's operations above the timeline, in the form that a page's replay has. Which one is shown stands in the strip's line for the moment ({@link placeOfExtensionMoment}).
  * They stand apart from the recorded points, whose number is the number of stops. Called by {@link projectExtensionSection}.
  * @param model - The replay model.
- * @param moment - The moment at the selected event, absent before a selection.
- * @returns `operations` and `operationCaption`; nothing for a history without operations.
- * @example operationMarks(model, moment).operationCaption // => 'Operation 2 · Save · showing the last frame before it was sent'
+ * @returns `operations`; nothing for a history without operations.
+ * @example operationMarks(model).operations?.[1].title // => 'Save'
  */
-function operationMarks(
-  { operations }: ExtensionReplayPresentation['model'],
-  moment: ExtensionReplayMoment | undefined,
-): Pick<NodeTestSectionView, 'operations' | 'operationCaption'> {
+function operationMarks({
+  operations,
+}: ExtensionReplayPresentation['model']): Pick<
+  NodeTestSectionView,
+  'operations'
+> {
   if (operations.length === 0) return {}
-  const operationCaption = moment && describeOperationCaption(moment)
   return {
     operations: operations.map(
       ({ index, kind, title, sequence, beganMs, state }) => ({
@@ -570,7 +569,6 @@ function operationMarks(
         sequence,
       }),
     ),
-    ...(operationCaption && { operationCaption }),
   }
 }
 
@@ -627,7 +625,7 @@ function projectExtensionSection(
     ...momentLines(moment, input.isMomentStopVerified, input.pending),
     ...momentExplanation(moment, steps, Boolean(learning), input.pending),
     ...momentRequests(moment, model, input.pending),
-    ...operationMarks(model, moment),
+    ...operationMarks(model),
     pointer: input.applicationClosed
       ? NODE_EXTENSION_REPLAY_TEXT.applicationClosed
       : NODE_EXTENSION_REPLAY_TEXT.outputPointer,

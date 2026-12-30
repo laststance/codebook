@@ -1221,7 +1221,7 @@ function studyClient(
     element('operation-caption').hidden = true
   }
   /**
-   * Draws the operations of a replay that moves by events, as an Extension replay does: the same row of marks as a browser replay's, whose press selects the operation's event, and the host's caption while one is the selected event. Previous and Next event reach it as well, so the row has no buttons of its own.
+   * Draws the operations of a replay that moves by events, as an Extension replay does: the same row of marks as a browser replay's, whose press selects the operation's event. Previous and Next event reach it as well, so the row has no buttons of its own.
    * Called by {@link renderTestReplaySharedTransport}; a replay without operations has no row.
    * @param message - The current Study message.
    * @param isTransportShown - Whether this pane shows the transport.
@@ -1231,8 +1231,7 @@ function studyClient(
     message: StudyViewMessage,
     isTransportShown: boolean,
   ): void => {
-    const { operations = [], operationCaption = '' } =
-      message.nodeHistorySection ?? {}
+    const { operations = [] } = message.nodeHistorySection ?? {}
     if (!isTransportShown || operations.length === 0) {
       hideOperationRow()
       return
@@ -1243,11 +1242,11 @@ function studyClient(
       testReplayPlayheadRange(message.nodeHistoryPlayback),
       () => renderHistoryOperations(message, isTransportShown),
     )
-    text('operation-caption', operationCaption)
-    element('operation-caption').hidden = !operationCaption
-    markCurrentOperation(
-      operationCaption ? selectedEventSequence(message) : undefined,
-    )
+    // The line for the moment names the operation, so the caption of a page's replay would only say it twice.
+    text('operation-caption', '')
+    element('operation-caption').hidden = true
+    // Each mark of a history goes by the number of its event, so at any other event none is the current one.
+    markCurrentOperation(selectedEventSequence(message))
   }
   /**
    * Draws the browser replay's operation row above the playhead: one numbered button per operation at its moment (filled when done, with a cross and the word failed when failed, outlined with a question mark otherwise), marks closer than the stack distance on a second line in the bottom panel, and behind one mark with their count where the last line is taken too, the caption of the last move, and Previous and Next operation. A replay without operations draws no row.

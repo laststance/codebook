@@ -46,7 +46,7 @@ const readMarks = (page: HelpPage): Promise<unknown> =>
     `Array.from(document.querySelectorAll('[data-operation-mark]')).map((mark) => ({ text: mark.textContent.trim(), state: mark.dataset.state, name: mark.getAttribute('aria-label'), isShown: mark.getAttribute('aria-current') }))`,
   )
 
-// Value: protects=a learner sees what was done above the timeline of an Extension replay as above that of a page, and a press goes there; fails_when=the row stays empty for such a replay, a mark reads as a stop or hides that its operation failed, the caption is missing, or a press asks for another event; no_claim=what the host then shows (studyWorkspaceExtensionOperations.test.ts)
+// Value: protects=a learner sees what was done above the timeline of an Extension replay as above that of a page, and a press goes there; fails_when=the row stays empty for such a replay, a mark reads as a stop or hides that its operation failed, a second line repeats what the line for the moment says and is cut by the panel's edge, or a press asks for another event; no_claim=what the host then shows (studyWorkspaceExtensionOperations.test.ts)
 test("an Extension replay has its operations as marks above the timeline, and a press selects the operation's event", async (context) => {
   // Arrange
   const page = await openHelpPage(context, studyHtml('moments'))
@@ -56,8 +56,8 @@ test("an Extension replay has its operations as marks above the timeline, and a 
   // Act
   await page.receive(atOperation)
   const marks = await readMarks(page)
-  const caption = await page.read(
-    `document.querySelector('#operation-caption').textContent`,
+  const isCaptionShown = await page.read(
+    `document.querySelector('#operation-caption').checkVisibility()`,
   )
   const coverage = await page.read(
     `document.querySelector('#history-coverage').getAttribute('aria-label')`,
@@ -82,24 +82,20 @@ test("an Extension replay has its operations as marks above the timeline, and a 
       isShown: 'false',
     },
   ])
-  assert.equal(
-    caption,
-    'Operation 1 · Open the list · showing the last frame before it was sent',
-  )
+  assert.equal(isCaptionShown, false)
   // The number of recorded stops stays apart from the operations.
   assert.match(String(coverage), /0 recorded stops/)
   assert.deepEqual(asked, [{ studyId, sequence: 4 }])
 })
 
-// Value: protects=the strip of the next replay shows nothing of the last one; fails_when=marks or a caption stay when a replay without operations is opened, or come back when the pane changes its width; no_claim=a page's replay (operationMarksInPage.test.ts)
-test('a replay without operations takes the marks and the caption of the last one away, also after the pane was resized', async (context) => {
+// Value: protects=the strip of the next replay shows nothing of the last one; fails_when=marks stay when a replay without operations is opened, or come back when the pane changes its width; no_claim=a page's replay (operationMarksInPage.test.ts)
+test('a replay without operations takes the marks of the last one away, also after the pane was resized', async (context) => {
   // Arrange
   const page = await openHelpPage(context, studyHtml('moments'))
   if (!page) return
   await page.resize(1_300, 240)
   await page.receive(atOperation)
-  const { operations, operationCaption, ...section } =
-    atOperation.nodeHistorySection!
+  const { operations, ...section } = atOperation.nodeHistorySection!
 
   // Act
   await page.receive({
@@ -110,12 +106,11 @@ test('a replay without operations takes the marks and the caption of the last on
   await page.resize(900, 240)
   const marks = await readMarks(page)
   const isRowShown = await page.read(
-    `document.querySelector('#operation-row').checkVisibility() || document.querySelector('#operation-caption').checkVisibility()`,
+    `document.querySelector('#operation-row').checkVisibility()`,
   )
 
   // Assert
   assert.equal(operations?.length, 2)
-  assert.ok(operationCaption)
   assert.deepEqual(marks, [])
   assert.equal(isRowShown, false)
 })

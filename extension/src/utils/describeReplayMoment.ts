@@ -27,7 +27,7 @@ const startSentence = (name: string): string =>
  * @param moment.isPending - Whether the replay is still on its way there.
  * @returns
  * - A recorded stop: `Recorded state · ` with the step's label, else with the stop's number
- * - An output line, an answer or a frame: its own name, with the step's label where one stands for it
+ * - An output line, an answer, a frame or an operation: its own name, with the step's label where one stands for it and says something else
  * - A moment without recorded source and values: `Not recorded at this moment`
  * - On the way: `Loading stop 2 of 4…`
  * @example
@@ -49,7 +49,10 @@ export function describeReplayMoment({
   if (place.kind === 'state')
     return `${MOMENT_TEXT.state} · ${stepLabel ?? place.name}`
   const name = startSentence(place.name)
-  return stepLabel ? `${name} · ${stepLabel}` : name
+  // The label of a step is often the title of the operation it stands at.
+  return stepLabel && !name.includes(stepLabel)
+    ? `${name} · ${stepLabel}`
+    : name
 }
 
 /** What a page's replay tells of its moment and of the parts of its timeline with recorded source and values. */

@@ -119,11 +119,10 @@ test('a replay without a pause opens at its first operation, with the picture be
     'Recorded frame from 1.2 s before this operation',
   )
   assert.equal(section?.position, 'Operation 1 · Open the menu · 1.30 s')
-  assert.equal(
-    section?.operationCaption,
-    'Operation 1 · Open the menu · showing the last frame before it was sent',
-  )
-  assert.deepEqual(section?.moment, { kind: 'event', name: 'operation 1' })
+  assert.deepEqual(section?.moment, {
+    kind: 'event',
+    name: 'operation 1 · Open the menu',
+  })
   assert.equal(
     section?.notRecorded,
     'Source and debugger not recorded at this moment.',
@@ -165,7 +164,6 @@ test('operations are marks of their own on the timeline, and the recorded points
       sequence: OPERATION_2,
     },
   ])
-  assert.equal(section?.operationCaption, undefined)
   assert.deepEqual(section?.timeline, {
     startMs: 100,
     endMs: 3_000,
@@ -221,8 +219,8 @@ test('an operation that failed, and one that nobody saw end, say so wherever the
     },
   ])
   assert.equal(
-    sectionAt(cutOff, 1)?.operationCaption,
-    'Operation 1 · Save · did not finish · no frame was recorded before it was sent',
+    sectionAt(cutOff, 1)?.moment?.name,
+    'operation 1 · Save · did not finish',
   )
   assert.equal(
     describeExtensionStepAction(

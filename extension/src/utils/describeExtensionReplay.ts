@@ -110,25 +110,6 @@ function describeExtensionOperation({
     .join(' · ')
 }
 
-/**
- * Words the caption under the timeline while an operation is the shown moment: which one, how it ended where that is not well, and which picture stands beside it, as a page's replay says it.
- * Called by {@link projectExtensionReplayViews}.
- * @param moment - The moment at the selected event.
- * @returns The caption; `undefined` at any other moment.
- * @example describeOperationCaption(moment) // => 'Operation 2 · Save · showing the last frame before it was sent'
- */
-export function describeOperationCaption({
-  event: { operation },
-  frame,
-}: Pick<ExtensionReplayMoment, 'event' | 'frame'>): string | undefined {
-  if (!operation) return undefined
-  const picture =
-    frame.state === 'none'
-      ? 'no frame was recorded before it was sent'
-      : 'showing the last frame before it was sent'
-  return `${describeExtensionOperation(operation)} · ${picture}`
-}
-
 /** The words of one event in the Study pane's event list. */
 type ExtensionReplayEventRow = { heading: string; body: string }
 
@@ -259,7 +240,11 @@ export function placeOfExtensionMoment(
     }
   if (event.type === 'frame') return { kind: 'event', name: 'recorded frame' }
   if (event.operation)
-    return { kind: 'event', name: `operation ${event.operation.index}` }
+    return {
+      kind: 'event',
+      // The strip has one line for the moment, so what was done stands in it, and how it ended where that is not well.
+      name: describeExtensionOperation(event.operation).replace(/^O/, 'o'),
+    }
   return event.type === 'result'
     ? { kind: 'event', name: 'recorded result' }
     : { kind: 'missing', name: 'this moment' }

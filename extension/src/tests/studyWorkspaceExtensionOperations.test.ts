@@ -79,7 +79,7 @@ test('a run in which nothing paused opens at its first operation, and Next event
       'Recorded frame from 0.3 s before this operation',
     )
     assert.equal(opened.hasFrameImage, true)
-    assert.equal(openedMoment, 'Operation 1')
+    assert.equal(openedMoment, 'Operation 1 · Open the list')
     assert.equal(second.position, 'Operation 2 · Save · 0.90 s')
     assert.equal(
       second.frameLabel,

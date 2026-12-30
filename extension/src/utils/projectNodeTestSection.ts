@@ -47,8 +47,6 @@ export type NodeTestSectionView = {
   requests?: string
   /** The operations of an Extension replay, as the marks above its timeline show them; absent for a history without any, and for every other replay. */
   operations?: ReplayHistoryOperation[]
-  /** The caption of the operation that is shown; absent at every other moment. */
-  operationCaption?: string
   /** What was observed before and after, with the comparison of the run, at the result of an Extension replay. */
   observed?: string
   /** What the controls made of the operations where that is not what was sent, at the result of an Extension replay. */
