@@ -647,15 +647,13 @@ export class OwnedRepositoryBreakpoint {
   /**
    * Reads where the adapter verified this breakpoint when its owner refuses that place, in the registration reply or in a later `breakpoint` event, so the owner can answer the refusal by requesting the breakpoint elsewhere; {@link ConfiguredBrowserRun} asks it when the registration of a stop it is arming was refused.
    * Like {@link movedTo} it never throws.
-   * @param session - The debug session whose adapter answered the registration.
+   * @param session - The debug session whose adapter answered the registration; its id is enough.
    * @returns The refused line and column, or `undefined` when the session has no registration, the registration stands, or it was refused for another reason than its place (a failed or incomplete reply, an unidentified breakpoint, another source).
    * @example
    * owned.refusedPlace(session) // => { line: 26, column: 5 }
    */
-  refusedPlace(
-    session: Pick<vscode.DebugSession, 'id'>,
-  ): VerifiedPlace | undefined {
-    return this.registrations.get(session.id)?.refusedAt
+  refusedPlace({ id }: { id: DebugSessionId }): VerifiedPlace | undefined {
+    return this.registrations.get(id)?.refusedAt
   }
 
   /**
