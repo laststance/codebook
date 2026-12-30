@@ -712,6 +712,8 @@ export async function extensionEditorHarness(
         surfaceUrl?: string
         /** Optional hidden worker-host target id for content-script dual attach. */
         workerHostTargetId?: string
+        /** The stops of the extension's own server, in a file that the page loads as well. */
+        serverStops?: { file: string; line: number }[]
         /** Makes the run a `wxt-build` run, whose captures are checked against the frame's source. */
         build?: ExtensionBuildFacts
       } = {},
@@ -793,6 +795,12 @@ export async function extensionEditorHarness(
             overrides.assertSourcesUnchanged ?? ((): void => {}),
           ...(overrides.readRequests && {
             readRequests: overrides.readRequests,
+          }),
+          ...(overrides.serverStops && {
+            serverStops: overrides.serverStops.map(({ file, line }) => ({
+              absolutePath: join(folder, file),
+              line,
+            })),
           }),
           roots: { storage: [], workspace: [folder], home: ['/Users/ada'] },
           record: (type, detail) => events.push({ type, detail }),
