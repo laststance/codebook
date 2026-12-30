@@ -122,3 +122,45 @@ test('an extension password input is masked in the served manifest configuration
     false,
   )
 })
+
+// Value: protects=a password that the chat repeats in the title of its action is not served with the declaration, and moves no hash; fails_when=the title keeps a text whose field takes a secret or was not looked at yet, or hides one that its field shows; no_claim=the titles in a saved replay (ownedChromeExtensionRunOperations.test.ts)
+test('the title of an extension action repeats only what its field is known to show', () => {
+  // Arrange
+  const signingInWith = (password: string) =>
+    ({
+      clicks: [
+        {
+          title: `Sign in as anna with ${password}`,
+          selector: '#go',
+          kind: 'click',
+          inputs: [
+            { selector: '#user', text: 'anna' },
+            { selector: '#pw', text: password },
+          ],
+        },
+        { title: 'Find anna', kind: 'text', selector: '#find', text: 'anna' },
+      ],
+    }) as unknown as ChromeExtensionConfiguration
+  const titlesOf = (
+    password: string,
+    states: ('plain' | 'secret')[][],
+    form: 'canonical' | 'view',
+  ) =>
+    redactExtensionInputs(signingInWith(password), states, form).clicks.map(
+      ({ title }) => title,
+    )
+
+  // Act, Assert
+  assert.deepEqual(titlesOf('river lantern', [], 'view'), [
+    'Sign in as [masked] with [masked]',
+    'Find [masked]',
+  ])
+  assert.deepEqual(
+    titlesOf('river lantern', [['plain', 'secret'], ['plain']], 'view'),
+    ['Sign in as anna with [masked]', 'Find anna'],
+  )
+  assert.deepEqual(
+    titlesOf('river lantern', [['plain', 'secret']], 'canonical'),
+    titlesOf('garden gate', [['plain', 'secret']], 'canonical'),
+  )
+})

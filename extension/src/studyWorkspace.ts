@@ -478,6 +478,7 @@ import { sanitizeNodeTestHistory } from './utils/sanitizeNodeTestHistory'
 import { selectStudy } from './utils/selectStudy'
 import type { SettledPaneActivities } from './utils/settledPaneActivities'
 import { settledWithin } from './utils/settledWithin'
+import { shownActionTitles } from './utils/shownActionTitles'
 import { showPlainNotice } from './utils/showPlainNotice'
 import {
   REAL_DEADLINE_TIMERS,
@@ -7680,12 +7681,15 @@ export class StudyWorkspace {
   private extensionSaveItem(record: StudyRecord) {
     const extension = record.chromeExtension
     if (!extension?.run) return undefined
+    const view = extension.run.view()
     return this.chromeExtensionLearningSave.item(
       record,
       describeChromeExtensionViewStatus(
-        extension.run.view(),
-        extension.prepared?.configuration.clicks.map((click) => click.title) ??
-          [],
+        view,
+        shownActionTitles(
+          extension.prepared?.configuration.clicks ?? [],
+          view.inputStates ?? [],
+        ),
       ).statusItem,
     )
   }

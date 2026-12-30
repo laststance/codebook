@@ -106,6 +106,8 @@ import {
 } from './utils/describeChromeExtensionStatus'
 import { extensionContextLabel } from './utils/extensionContextLabel'
 import { extensionServerRefusalOf } from './utils/extensionServerRefusalOf'
+import { hiddenRunError } from './utils/hiddenRunError'
+import { hideInputTexts, type ExtensionAction } from './utils/hideInputTexts'
 import type { ExtensionObservedRawRead } from './utils/maskExtensionObservedRead'
 import { maskFactString } from './utils/maskFactString'
 import { projectBuildAllowanceMs } from './utils/projectBuildAllowanceMs'
@@ -115,6 +117,7 @@ import { redactSecretText } from './utils/redactSecretText'
 import { resolveExtensionServer } from './utils/resolveExtensionServer'
 import type { RunClock } from './utils/runningTimeLimit'
 import { hidePrivateRoots } from './utils/sanitizeCause'
+import { shownActionTitles } from './utils/shownActionTitles'
 import {
   startContentScriptHostServer,
   type ContentScriptHostServer,
@@ -578,16 +581,38 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       clickEffect: progress.clickEffect,
       ...(progress.valueNotes.length === 0
         ? {}
-        : { valueNotes: progress.valueNotes }),
+        : {
+            valueNotes: progress.valueNotes.map((note) =>
+              this.shownLine(
+                note,
+                EXTENSION_HISTORY_TEXT_LIMIT_CHARS,
+                receipt.clickIndex,
+              ),
+            ),
+          }),
     }
   }
 
-  /** The declared click titles, in order. */
+  /** The declared actions, as the run resolved them once it did. */
+  private actions(): readonly ExtensionAction[] {
+    return this.resolved?.clicks ?? this.input.configuration.clicks
+  }
+
+  /** The declared click titles, in order, as the Application view may show them. */
   private clickTitles(): string[] {
-    return (
-      this.resolved?.clicks.map((click) => click.title) ??
-      this.input.configuration.clicks.map((click) => click.title)
-    )
+    return shownActionTitles(this.actions(), this.inputStates)
+  }
+
+  /** Tells the Application view what the run is about. Told again once a field was looked at: a title may then name what the field takes. */
+  private showIdentity(resolved: ResolvedExtensionRun): void {
+    // An ended view keeps its last words.
+    if (this.ending !== undefined) return
+    this.viewport?.setIdentity({
+      manifestName: resolved.manifestName,
+      surface: resolved.surface,
+      clickTitles: this.clickTitles(),
+      stopFiles: declaredStopsOf(resolved).map((stop) => stop.absolutePath),
+    })
   }
 
   /** Writes the phase text to the viewport when it differs from the last one written. */
@@ -1079,12 +1104,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     await this.startHistory(resolved)
     this.assertAccepting()
     this.showRecordingState()
-    this.viewport?.setIdentity({
-      manifestName: resolved.manifestName,
-      surface: resolved.surface,
-      clickTitles: resolved.clicks.map((click) => click.title),
-      stopFiles: declaredStopsOf(resolved).map((stop) => stop.absolutePath),
-    })
+    this.showIdentity(resolved)
     this.changed()
     await this.askTypedValues()
     await this.startServer()
@@ -1573,7 +1593,11 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       }),
       onValueNote: (note) => {
         this.valueNotes.push(
-          this.shownLine(note, EXTENSION_HISTORY_TEXT_LIMIT_CHARS),
+          this.shownLine(
+            note,
+            EXTENSION_HISTORY_TEXT_LIMIT_CHARS,
+            this.operationBegun,
+          ),
         )
         this.changed()
       },
@@ -1594,6 +1618,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         // Fixed before the text is sent, so the manifest never holds a secret text.
         const states = (this.inputStates[clickIndex - 1] ??= [])
         states[inputIndex - 1] = secret ? 'secret' : 'plain'
+        this.showIdentity(resolved)
         this.changed()
       },
       ...(this.timings.settleMs === undefined
@@ -1602,10 +1627,21 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     })
   }
 
-  /** Gives a text of the declaration or of a control as one line that may be kept and shown: without the values that nobody may read, credential shapes, private folders and signs that a reader's screen would act on. */
-  private shownLine(text: string, limitChars: number): string {
+  /** Gives a title, or a sentence about an operation, as one line that may be kept and shown: without what the operation types unless its field shows it, the values that nobody may read, credential shapes, private folders and signs that a reader's screen would act on. */
+  private shownLine(
+    text: string,
+    limitChars: number,
+    operation: OperationNumber,
+  ): string {
     // The signs go first: a value that they cut in two would not be found.
-    const readable = this.maskKnown(stripTerminalControls(text))
+    const readable = this.maskKnown(
+      hideInputTexts(
+        stripTerminalControls(text),
+        this.actions(),
+        this.inputStates,
+        operation,
+      ),
+    )
     return cutTextToLength(
       hidePrivateRoots(maskFactString(readable), this.roots)
         .replace(/\s+/g, ' ')
@@ -1637,6 +1673,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     const title = this.shownLine(
       operation.title,
       EXTENSION_HISTORY_OPERATION_TITLE_LIMIT_CHARS,
+      index,
     )
     this.inHistoryOrder(() => {
       // A stop that the learner let go in the editor's own toolbar ended before this operation; one that still stands goes on behind it.
@@ -2261,7 +2298,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       if (receipt.outcome === 'paused' && this.debug)
         await waitUntilPausesCaptured(this.debug, this.abort.signal)
     } catch (error) {
-      throw await this.settleClickFailure(error)
+      throw await this.settleClickFailure(error, click.index)
     } finally {
       this.clickInFlight = undefined
     }
@@ -2410,10 +2447,13 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   }
 
   /** Decides what a failed click call does to the run: a refusal leaves it `ready`, anything else fails and cleans it up first. */
-  private async settleClickFailure(error: unknown): Promise<StudyError> {
+  private async settleClickFailure(
+    error: unknown,
+    operation: OperationNumber,
+  ): Promise<StudyError> {
     this.actionGuard?.end()
     this.actionGuard = undefined
-    const failure = asStudyError(error)
+    const failure = this.shownFailure(asStudyError(error), operation)
     if (this.ending !== undefined) {
       await this.endingPromise
       return this.runFailure ?? failure
@@ -2427,6 +2467,19 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     }
     await this.endRun({ kind: 'failed', error: failure })
     return this.runFailure ?? failure
+  }
+
+  /** Gives the failure of an operation as it may be told: its sentence can name the title, and the title what the operation types. */
+  private shownFailure(
+    failure: StudyError,
+    operation: OperationNumber,
+  ): StudyError {
+    const hide = (text: string): string =>
+      hideInputTexts(text, this.actions(), this.inputStates, operation)
+    const isShownWhole =
+      hide(failure.message) === failure.message &&
+      hide(failure.causeDetail) === failure.causeDetail
+    return isShownWhole ? failure : hiddenRunError(failure, hide, failure.code)
   }
 
   /** Follows the work of a click that was still going when its call answered (`paused` or `running`): a failure ends the run, the last one leads into the observation. */

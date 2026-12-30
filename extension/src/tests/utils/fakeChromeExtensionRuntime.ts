@@ -304,7 +304,8 @@ export class FakeChromeExtensionRuntime implements ChromeExtensionRuntime {
     throw new StudyError('RUN_NOT_READY', 'ended')
   }
 
-  private change(next: Partial<ChromeExtensionView>): void {
+  /** Shows a run whose view reads so, and tells its listeners. */
+  change(next: Partial<ChromeExtensionView>): void {
     this.current = { ...this.current, ...next }
     for (const listener of [...this.listeners]) listener()
   }

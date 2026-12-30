@@ -335,6 +335,133 @@ test('a stop that was let go in the editor has ended before the next operation i
   ])
 })
 
+/** Answers of a form with the field `#user`, whose text the page corrects, and the password field `#pw`. */
+const SIGN_IN_FORM: HarnessBehaviour['surfaceAnswers'] = {
+  'Runtime.callFunctionOn': (params) => {
+    const declaration = String(params.functionDeclaration)
+    if (declaration.includes('element-has-no-size'))
+      return { result: { value: { ready: true, x: 1, y: 1 } } }
+    const control = { type: params.objectId === '#pw' ? 'password' : 'text' }
+    if (declaration.includes('describeTextControl'))
+      return { result: { value: control } }
+    const isCorrected =
+      params.objectId === '#user' &&
+      JSON.stringify(params.arguments).includes('verify')
+    return {
+      result: {
+        value: isCorrected
+          ? { ready: false, reason: 'input-result-changed' }
+          : { ready: true, control },
+      },
+    }
+  },
+}
+
+// Value: protects=a password that the chat repeats in the title of its click is in no saved replay, no answer and no view of the run, and a name that its field shows stays readable; fails_when=the title is kept before the fields are looked at, or a line that names the title is left as it was written; no_claim=a password that the extension itself shows or stores
+test('a title that repeats what the click types is kept and told without the password', async (context) => {
+  // Arrange
+  const { harness, told, results } = recordingHarness({
+    createExecutor: createChromeExtensionActionExecutor,
+    resolved: resolvedHarnessRun({
+      clicks: [
+        {
+          index: 1,
+          title: 'Sign in as anna with river lantern',
+          selector: '#go',
+          kind: 'click',
+          inputs: [
+            { selector: '#user', text: 'anna' },
+            { selector: '#pw', text: 'river lantern' },
+          ],
+        },
+      ],
+    }),
+    surfaceAnswers: SIGN_IN_FORM,
+  })
+  context.after(() => harness.run.stop())
+  await harness.run.prepare()
+
+  // Act
+  const answer = await harness.run.click()
+  await waitUntil(
+    () => harness.run.view().phase === 'completed',
+    'the run to end',
+  )
+
+  // Assert
+  const note =
+    'Input 1 of operation 1 (Sign in as anna with [masked]) was sent, but its control does not hold what was sent: the app changed it.'
+  assert.equal(told[0], 'began 1 click Sign in as anna with [masked]')
+  assert.deepEqual(answer.valueNotes, [note])
+  assert.deepEqual(results[0]?.valueNotes, [note])
+  assert.deepEqual(harness.run.view().inputStates, [['plain', 'secret']])
+  assert.ok(
+    harness.viewportCalls.some(
+      ([, text]) =>
+        text === 'Performed "Sign in as anna with [masked]" (1 of 1)',
+    ),
+  )
+  assert.equal(
+    JSON.stringify([
+      harness.viewportCalls,
+      harness.journal,
+      harness.run.view(),
+    ]).includes('river lantern'),
+    false,
+  )
+})
+
+// Value: protects=a refused password is not told either, by the refusal that names its action; fails_when=the sentence of the answer or of the Application view repeats the title as it was written; no_claim=which fields the engine refuses
+test('a refusal that names its action leaves out the password in the title', async (context) => {
+  // Arrange
+  const { harness } = recordingHarness({
+    resolved: resolvedHarnessRun({
+      clicks: [
+        {
+          index: 1,
+          title: 'Type river lantern',
+          kind: 'text',
+          selector: '#pw',
+          text: 'river lantern',
+          inputs: [],
+        },
+      ],
+    }),
+    receipts: {
+      1: async () => {
+        throw new StudyError(
+          'SECRET_INPUT_FROM_CHAT',
+          'Operation 1 (Type river lantern) was not sent: its control reads as a secret.',
+        )
+      },
+    },
+  })
+  context.after(() => harness.run.stop())
+  await harness.run.prepare()
+
+  // Act
+  const failure = await harness.run.click().then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.deepEqual(
+    [failure.code, failure.message],
+    [
+      'SECRET_INPUT_FROM_CHAT',
+      'Operation 1 (Type [masked]) was not sent: its control reads as a secret.',
+    ],
+  )
+  assert.equal(
+    JSON.stringify([harness.viewportCalls, failure.causeDetail]).includes(
+      'river lantern',
+    ),
+    false,
+  )
+})
+
 // Value: protects=on a page that is loaded again the learner still sees each pause under the operation that caused it; fails_when=the next operation is told while a pause of the last one still waits for its page to be identified, and so stands before it; no_claim=how a page is identified (chromeExtensionContentScripts.test.ts)
 test('an operation waits its turn behind a pause whose page is still being identified', async (context) => {
   // Arrange

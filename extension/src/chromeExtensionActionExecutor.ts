@@ -34,8 +34,10 @@ import {
   unreadStateNote,
   type ExtensionToolbarAction,
 } from './extensionToolbarAction'
+import { describeTextControl } from './utils/describeTextControl'
 import { frameDocumentOf } from './utils/frameDocumentOf'
 import {
+  controlIdentitySchema,
   controlReadinessSchema,
   isSecretControl,
   isUndrawnSecretControl,
@@ -168,6 +170,10 @@ const objectIdSchema = z.object({
     objectId: z.string().optional(),
   }),
   exceptionDetails: z.unknown().optional(),
+})
+/** The answer of {@link describeTextControl}; none for an element that takes no text. */
+const describedFieldSchema = z.object({
+  result: z.object({ value: controlIdentitySchema }),
 })
 const dialogSchema = z.object({
   type: z.string(),
@@ -479,6 +485,31 @@ class ClickExecution {
         this.input.surfaceSessionId,
       )
       .catch(() => {})
+  }
+
+  /** Tells of each text that the title repeats whether its field takes a secret, before the first input is sent and the title is kept with it. One whose field is not there yet stays unknown, so the title hides it. */
+  private async lookAtFieldsOfTitle(): Promise<void> {
+    for (const [index, { selector, text }] of this.click.inputs.entries()) {
+      if (text === '' || !this.click.title.includes(text)) continue
+      const objectId = await this.select(selector)
+      if (!objectId) continue
+      try {
+        const answer = await this.send('Runtime.callFunctionOn', {
+          objectId,
+          functionDeclaration: describeTextControl.toString(),
+          returnByValue: true,
+        })
+        const field = describedFieldSchema.safeParse(answer)
+        if (field.success)
+          this.input.onInputClassified?.(
+            this.click.index,
+            index + 1,
+            isSecretControl(field.data.result.value),
+          )
+      } finally {
+        await this.releaseObject(objectId)
+      }
+    }
   }
 
   /** Focuses, inserts and verifies one input; a lost answer after a sent request is a partial input. */
@@ -1021,6 +1052,7 @@ class ClickExecution {
   /** Runs every step in order: the inputs, then the click. */
   async perform(waiter: ClickOutcomeWaiter): Promise<void> {
     await this.guarded(1, () => this.send('Page.enable', {}))
+    await this.guarded(1, () => this.lookAtFieldsOfTitle())
     for (const [index, input] of this.click.inputs.entries())
       await this.guarded(index + 1, () => this.typeInput(index, input))
     await this.guarded('click', () => this.act(waiter))

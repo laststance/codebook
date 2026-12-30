@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { classifySecretControl } from './classifySecretControl'
 
 /** What a page reports of a resolved text control so its text can be classified: its `type` property (`password`, `text`, `textarea`, …), `name`, `id` and raw `autocomplete`; a field the page did not report is absent. */
-const controlIdentitySchema = z.object({
+export const controlIdentitySchema = z.object({
   type: z.string().optional(),
   name: z.string().optional(),
   id: z.string().optional(),

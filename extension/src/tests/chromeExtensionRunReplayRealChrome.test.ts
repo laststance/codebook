@@ -174,3 +174,40 @@ The value changed.`,
     ])
   },
 )
+
+// Value: protects=a password that the chat repeats in the title of its click is in no saved replay, while a name that its field shows is; fails_when=the page's own fields are not told apart before the first input; no_claim=a page that makes a plain field a password one as it gets the focus
+test(
+  'the replay of a sign-in names the user and hides the password that the title repeats',
+  { timeout: TEST_TIMEOUT_MS },
+  async (context) => {
+    // Act
+    const replay = await replayOfClick(
+      context,
+      {
+        controls:
+          '<input id="user"><input id="pw" type="password"><button id="go">Sign in</button>',
+        script: `document.querySelector('#go').addEventListener('click', () => {
+  chrome.storage.local.set({ saved: document.querySelector('#user').value })
+})
+`,
+      },
+      {
+        title: 'Sign in as anna with river lantern',
+        selector: '#go',
+        inputs: [
+          { selector: '#user', text: 'anna' },
+          { selector: '#pw', text: 'river lantern' },
+        ],
+      },
+    )
+    if (!replay) return
+
+    // Assert
+    assert.deepEqual(replay.rows, [
+      'Operation 1 · Sign in as anna with [masked]: Click',
+      `Result · changed: Observed before: nothing (the element or the stored key was missing)
+Observed after: "anna"
+The value changed.`,
+    ])
+  },
+)

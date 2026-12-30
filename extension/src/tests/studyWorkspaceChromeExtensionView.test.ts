@@ -2911,6 +2911,41 @@ test('the status item of an extension run shows its phase text and its learning 
   }
 })
 
+// Value: protects=a password that the chat repeats in the title of its click does not stand in the status bar; fails_when=the item names the action as it was declared although its field takes a secret; no_claim=the Application view and the saved replay (ownedChromeExtensionRunOperations.test.ts)
+test('the status item names an action without the password that its title repeats', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    readerSeams(harness).stopOwnTimer()
+    const { run } = await startFakeChromeExtensionRun(harness, {
+      configuration: {
+        clicks: [
+          {
+            title: 'Unlock with river lantern',
+            selector: '#go',
+            inputs: [{ selector: '#pw', text: 'river lantern' }],
+          },
+        ],
+      },
+    })
+
+    // Act
+    run.change({
+      inputStates: [['secret']],
+      procedure: { clicksDeclared: 1, clicksPerformed: 0, clickInFlight: 1 },
+    })
+    await readerSeams(harness).refresh()
+
+    // Assert
+    assert.equal(
+      harness.saveStatus.text,
+      'Performed "Unlock with [masked]" (1 of 1) · Learning replay unavailable: no history was started.',
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
 // protects=Cycle 0134 D23 (Cursor 3.30.14, Cycle 0133 N2 run 122e9d6c): after Close Study Workspace and Open Study Workspace left the Study's Application pane in front of the learner's files in the first group, with the Study pane holding the keyboard, the next extension run shows its view, and its preparation takes the first group's keyboard through the Application pane without showing a learner file in column 1 with the keyboard; the learner's files stay as tabs behind the pane; fails_when=the preparation shows the retained learner file in front of the Study's Application pane (Cursor then reports the pane hidden and the placement guard refuses the run's view with "Native pane, group or focus changed while presentation waited; the learner arrangement was preserved."); no_claim=that this fake reproduces the refusal itself (it shows the learner file and no guard fires, so the test names the show), Cursor's own placement of the reopened Application pane (the reopen after a close stands in for it) and where the editor gives the keyboard (ignoresFirstGroupFocusCommandWhileOtherPaneHoldsKeyboard stands in for Cursor 3.30.14's focus command)
 test('the next extension run after Close and Open Study Workspace shows its view without putting a learner file in front of the Study’s Application pane in the first group', async () => {
   // Arrange: the Study is open beside Cursor's Agent part, closed and opened again; the reopened Application pane stands in front of both learner files in the first group while the Study pane holds the keyboard.

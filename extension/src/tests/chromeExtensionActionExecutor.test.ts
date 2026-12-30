@@ -317,7 +317,7 @@ test('a stop paused longer than the step deadline during the first input returns
   )
   const click: ResolvedExtensionClick = {
     ...CLICK,
-    inputs: [{ selector: '#name', text: 'a' }],
+    inputs: [{ selector: '#name', text: 'one' }],
   }
   // Act
   const call = executor.run(click)
@@ -350,7 +350,7 @@ test('a lost answer after the focus request ends the click with INPUT_PARTIAL', 
   // Act
   const refusal = executor.run({
     ...CLICK,
-    inputs: [{ selector: '#name', text: 'a' }],
+    inputs: [{ selector: '#name', text: 'one' }],
   })
   // Assert
   await assert.rejects(
@@ -374,7 +374,7 @@ test('a lost answer after the text insertion ends the click with INPUT_PARTIAL a
   // Act
   const refusal = executor.run({
     ...CLICK,
-    inputs: [{ selector: '#name', text: 'a' }],
+    inputs: [{ selector: '#name', text: 'one' }],
   })
   // Assert
   await assert.rejects(
@@ -399,8 +399,8 @@ test('a missing second input after the first was typed ends the click with INPUT
   const refusal = executor.run({
     ...CLICK,
     inputs: [
-      { selector: '#first', text: 'a' },
-      { selector: '#second', text: 'b' },
+      { selector: '#first', text: 'one' },
+      { selector: '#second', text: 'two' },
     ],
   })
   // Assert
@@ -432,8 +432,8 @@ test('a source change between two inputs stops the click with SOURCE_CHANGED bef
   const click = executor.run({
     ...CLICK,
     inputs: [
-      { selector: '#first', text: 'a' },
-      { selector: '#second', text: 'b' },
+      { selector: '#first', text: 'one' },
+      { selector: '#second', text: 'two' },
     ],
   })
   // Assert
@@ -467,8 +467,8 @@ test('a source change after the first input says the click stopped before input 
   const click = executor.run({
     ...CLICK,
     inputs: [
-      { selector: '#first', text: 'a' },
-      { selector: '#second', text: 'b' },
+      { selector: '#first', text: 'one' },
+      { selector: '#second', text: 'two' },
     ],
   })
   // Assert
@@ -499,7 +499,7 @@ test('a source change after the only input says the click stopped before its pre
   // Act
   const click = executor.run({
     ...CLICK,
-    inputs: [{ selector: '#first', text: 'a' }],
+    inputs: [{ selector: '#first', text: 'one' }],
   })
   // Assert
   await assert.rejects(
@@ -527,7 +527,7 @@ test('a source change before the first input keeps the plain sentence and types 
   // Act
   const click = executor.run({
     ...CLICK,
-    inputs: [{ selector: '#first', text: 'a' }],
+    inputs: [{ selector: '#first', text: 'one' }],
   })
   // Assert
   await assert.rejects(
@@ -741,7 +741,7 @@ async function focusRefusedAfterReturn(reason: string) {
   })
   const call = executor.run({
     ...CLICK,
-    inputs: [{ selector: '#name', text: 'a' }],
+    inputs: [{ selector: '#name', text: 'one' }],
   })
   await requestSent(surface, 'Runtime.callFunctionOn')
   openDeclaredPause(pauses)
@@ -765,8 +765,8 @@ test('a lost answer of the second input lookup after the first was typed ends th
   const refusal = executor.run({
     ...CLICK,
     inputs: [
-      { selector: '#first', text: 'a' },
-      { selector: '#second', text: 'b' },
+      { selector: '#first', text: 'one' },
+      { selector: '#second', text: 'two' },
     ],
   })
   // Assert
@@ -793,7 +793,7 @@ test('a lost answer of the click-centre call after an input was typed ends the c
   // Act
   const refusal = executor.run({
     ...CLICK,
-    inputs: [{ selector: '#name', text: 'a' }],
+    inputs: [{ selector: '#name', text: 'one' }],
   })
   // Assert
   await assert.rejects(
@@ -818,7 +818,7 @@ test('a click-centre answer of the wrong shape after an input was typed ends the
   // Act
   const refusal = executor.run({
     ...CLICK,
-    inputs: [{ selector: '#name', text: 'a' }],
+    inputs: [{ selector: '#name', text: 'one' }],
   })
   // Assert
   await assert.rejects(
@@ -1237,7 +1237,7 @@ test('a click whose call returned paused during an input arms no return or settl
   try {
     const call = executor.run({
       ...CLICK,
-      inputs: [{ selector: '#name', text: 'a' }],
+      inputs: [{ selector: '#name', text: 'one' }],
     })
     await requestSent(surface, 'Runtime.callFunctionOn')
     openDeclaredPause(pauses)
@@ -1417,4 +1417,69 @@ test('the end of a click is told once its release is answered, while the call st
   // Assert
   assert.equal(outcome, 'paused')
   assert.deepEqual(ended, [[1], [1, 'CLICK_OUTCOME_UNKNOWN']])
+})
+
+// Value: protects=the title that is kept with the first input can name a plain text and never a password; fails_when=a field whose text the title repeats is looked at only when its turn comes, or one that is not there yet is told as plain; no_claim=how a line hides a text (preparedTextRedaction.test.ts)
+test('the fields whose text the title repeats are looked at before the first input', async () => {
+  // Arrange: the third field comes once the first one has its text.
+  const told: string[] = []
+  const { executor, surface } = executorFor(
+    {
+      'Runtime.evaluate': ({ expression }) => {
+        const selector = /"(#[a-z-]+)"/.exec(String(expression))?.[1]
+        const isThere =
+          selector !== '#later' ||
+          surface.methods().includes('Input.insertText')
+        return {
+          result: isThere
+            ? { subtype: 'node', objectId: selector }
+            : { type: 'undefined' },
+        }
+      },
+      'Runtime.callFunctionOn': (params) => {
+        const declaration = String(params.functionDeclaration)
+        if (declaration.includes('element-has-no-size'))
+          return { result: { value: { ready: true, x: 1, y: 1 } } }
+        const control = {
+          type: params.objectId === '#pw' ? 'password' : 'text',
+        }
+        return {
+          result: {
+            value: declaration.includes('describeTextControl')
+              ? control
+              : { ready: true, control },
+          },
+        }
+      },
+    },
+    {
+      onInputClassified: (_clickIndex, inputIndex, isSecret) =>
+        void told.push(`${inputIndex} ${isSecret ? 'secret' : 'plain'}`),
+      onFirstEffect: () => void told.push('first input'),
+    },
+  )
+
+  // Act
+  const receipt = await executor.run({
+    ...CLICK,
+    title: 'Sign in as anna with garden gate in Paris',
+    inputs: [
+      { selector: '#user', text: 'anna' },
+      { selector: '#pw', text: 'garden gate' },
+      { selector: '#later', text: 'Paris' },
+      { selector: '#note', text: 'milk' },
+    ],
+  })
+  await receipt.completed
+
+  // Assert
+  assert.deepEqual(told, [
+    '1 plain',
+    '2 secret',
+    'first input',
+    '1 plain',
+    '2 secret',
+    '3 plain',
+    '4 plain',
+  ])
 })
