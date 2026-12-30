@@ -56,8 +56,12 @@ export type LeavingRequest = Pick<
 /** What goes over the network. */
 const WEB_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:'])
 
-/** The names under which a server of this computer is reached. */
-const OWN_COMPUTER = new Set(['127.0.0.1', 'localhost', '[::1]'])
+/** The names under which a server of this computer is reached; read too where a page that an extension opened is named ({@link tellOpenedPages}). */
+export const OWN_COMPUTER: ReadonlySet<string> = new Set([
+  '127.0.0.1',
+  'localhost',
+  '[::1]',
+])
 
 /** A request with the times that place its answer before or after a pause. */
 type KeptRequest = ExtensionRequest & {

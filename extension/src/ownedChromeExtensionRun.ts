@@ -1566,6 +1566,9 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       roots: this.roots,
       maskKnown: this.maskKnown,
       onDialogBeforeAnyClick: (refusal) => this.fail(refusal),
+      ...(browser.toolbarButton && {
+        toolbarButton: () => browser.toolbarButton!(),
+      }),
       onValueNote: (note) => {
         this.valueNotes.push(
           this.shownLine(note, EXTENSION_HISTORY_TEXT_LIMIT_CHARS),

@@ -33,6 +33,8 @@ export interface ExtensionManifest {
   optionalHostPermissions: readonly string[]
   /** `content_scripts`, in manifest order (CSS-only entries are kept so their `matches` still participate in permission checks). */
   contentScripts: readonly ExtensionContentScriptEntry[]
+  /** Whether the manifest declares a button in the toolbar (`action`), with or without a popup. */
+  hasAction: boolean
   /** `action.default_popup` as an address relative to the extension root, without a leading `./` or `/`; it may carry a query and a fragment ({@link splitExtensionPageAddress}). */
   popupPath?: string
   /** `background.service_worker`, relative to the extension root. */
@@ -221,6 +223,7 @@ export async function readExtensionManifest(
     optionalPermissions: stringList(manifest.optional_permissions),
     optionalHostPermissions: stringList(manifest.optional_host_permissions),
     contentScripts: parseContentScripts(manifest.content_scripts),
+    hasAction: isRecord(manifest.action),
     popupPath: optionalPath(action.default_popup),
     workerPath: optionalPath(background.service_worker),
     workerType: background.type === 'module' ? 'module' : 'classic',

@@ -27,13 +27,16 @@ export type ExtensionStopContext =
 /** The surface a chrome-extension run opens: the manifest's action popup, one extension page, or a local loopback host page for content scripts. */
 export type ExtensionSurfaceKind = 'popup' | 'page' | 'content-script'
 
-/** The kinds of a declared chrome-extension action, as the configuration and the click event name them: a pointer click, a double click, the page run's `text`, `choose` and `press`, or (on a `content-script` surface) a host-page reload. */
+/** The kinds of a declared chrome-extension action, as the configuration and the click event name them: a pointer click, a double click, a right click, a drag from one element to another, the page run's `text`, `choose` and `press`, the extension's button in the toolbar (never beside a popup), or (on a `content-script` surface) a host-page reload. */
 export const EXTENSION_ACTION_KINDS = [
   'click',
   'dblclick',
+  'contextmenu',
+  'drag',
   'text',
   'choose',
   'press',
+  'toolbar',
   'reload',
 ] as const
 
@@ -131,7 +134,16 @@ export type ResolvedExtensionOperation = ResolvedExtensionActionCommon & {
     | { kind: 'press'; key: string; selector?: string }
   )
 
-/** One declared action after validation: a pointer click or double click with a selector and optional inputs, one of the page run's operations, or a `reload` on a `content-script` surface. */
+/** An action of several inputs of the mouse: a right click, or a drag of one element to another. Performed by {@link prepareExtensionGesture}, which also tells what the page got of it. */
+export type ResolvedExtensionGesture = ResolvedExtensionActionCommon & {
+  /** Empty: only a pointer click takes inputs. */
+  inputs: readonly []
+} & (
+    | { kind: 'contextmenu'; selector: string }
+    | { kind: 'drag'; selector: string; to: string }
+  )
+
+/** One declared action after validation: a pointer click or double click with a selector and optional inputs, a right click or a drag, one of the page run's operations, the extension's button in the toolbar, or a `reload` on a `content-script` surface. */
 export type ResolvedExtensionClick =
   | (ResolvedExtensionActionCommon & {
       selector: string
@@ -140,6 +152,8 @@ export type ResolvedExtensionClick =
       inputs: readonly { selector: string; text: string }[]
     })
   | ResolvedExtensionOperation
+  | ResolvedExtensionGesture
+  | (ResolvedExtensionActionCommon & { kind: 'toolbar'; inputs: readonly [] })
   | (ResolvedExtensionActionCommon & { kind: 'reload'; inputs: readonly [] })
 
 /** What a `content-script` surface serves on loopback before an ephemeral port is bound. */
@@ -294,6 +308,30 @@ export interface FlatCdpConnection {
   close(): void
 }
 
+/** What the extension says of its button over the run's page, asked right before the button is pressed. */
+export interface ExtensionToolbarState {
+  /** Whether the button is switched on, as the extension's own calls left it. */
+  isEnabled: boolean
+  /** Whether the extension can switch the button on by rules (`chrome.declarativeContent`): `isEnabled` is `false` then whatever the rules say (measured, 20 of 20). */
+  mayBeOnByRules: boolean
+  /** The page that a press opens instead of telling the extension; empty when it opens none. */
+  popup: string
+  /** Whether a press opens the extension's side panel instead of telling the extension. */
+  opensPanel: boolean
+}
+
+/** The extension's button over the run's own page; made by {@link OwnedExtensionBrowser.toolbarButton} for one press. */
+export interface ExtensionToolbarButton {
+  /** Whether the run's page is the one in front of its window: the button belongs to that page alone. */
+  isInFront: boolean
+  /** Brings the run's page to the front. @returns Whether it stands there. */
+  bringForward(): Promise<boolean>
+  /** Asks the extension for the button's state over the page in front; `undefined` when it does not answer. */
+  readState(): Promise<ExtensionToolbarState | undefined>
+  /** Presses the button once. Chrome's answer says that it was pressed, not that the extension's `onClicked` ran. */
+  press(): Promise<void>
+}
+
 /** What {@link OwnedExtensionBrowser.startWorker} found when its wait ended. */
 export interface WorkerStart {
   /** Whether this extension's service-worker target was listed before the deadline. */
@@ -356,6 +394,11 @@ export interface OwnedExtensionBrowser {
   acquireExtensionStorageSession?(
     timeoutMs: number,
   ): Promise<ExtensionStorageSessionLease>
+  /**
+   * Finds the extension's button over the surface, for a `toolbar` action; nothing is pressed yet.
+   * @returns `undefined` when the surface's tab is not found.
+   */
+  toolbarButton?(): Promise<ExtensionToolbarButton | undefined>
   /**
    * Registers a one-shot listener that fires once when the browser was lost after the launch: the CDP socket closed or the process exited without {@link OwnedExtensionBrowser.close} having begun. It never fires after `close()` began; the returned function removes the listener.
    */

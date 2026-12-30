@@ -326,7 +326,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       "A question about this repository's own Manifest V3 Chrome extension: its popup, one of its pages, its service worker, a content script, or its own Node server beside them.",
     example: 'quickStart.example',
     exampleChanges:
-      'This one is for a folder that holds a manifest.json. When a build writes the extension, write adapter "project-build" with the script and folder of that build (section projectBuild), or adapter "wxt-build" for a WXT project (section wxtBuild), with the folder of the project as extensionRoot and stops in its source files. A question that goes into its server adds apiServer (section apiServer).',
+      'This one is for a folder that holds a manifest.json. When a build writes the extension, write adapter "project-build" with the script and folder of that build (section projectBuild), or adapter "wxt-build" for a WXT project (section wxtBuild), with the project\'s folder as extensionRoot and stops in its source files. For a question about its server add apiServer (section apiServer).',
     rules: [
       { from: 'stopRules', beginning: 'A page stop must' },
       { from: 'stopRules', beginning: 'A service-worker stop must' },
@@ -511,6 +511,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   environment: 'which variables the program gets',
   events: 'the events a run writes',
   failureExamples: 'failed runs, explained',
+  gestures: 'right click, drag, toolbar button',
   indexBases: 'which numbers count from 0 and which from 1',
   initialState: 'the state the page starts in',
   inspections: 'which values a stop can read',

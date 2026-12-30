@@ -100,6 +100,8 @@ export const EXTENSION_OPENING_API = '1.79'
 export const EXTENSION_OPERATION_ENTRIES_API = '1.81'
 /** The first MCP API whose chrome-extension runs start the extension's own server and take values that the learner types. */
 export const EXTENSION_SERVER_API = '1.80'
+/** The first MCP API whose chrome-extension runs press the right button, drag, and press the extension's button in the toolbar. */
+export const EXTENSION_GESTURE_API = '1.81'
 /** The API from which a history's own page lists what a saved explanation cites ({@link listCitableEvents}). */
 export const CITABLE_EVENTS_MINIMUM_API = '1.64'
 /** How many stops that list holds; a history with more names the events list for the rest. */
@@ -5725,6 +5727,26 @@ export const CHROME_EXTENSION_WORKER_HOST_SESSION_SUFFIX = ' worker-host'
 export const CONTENT_SCRIPT_BUILTIN_HOST_PATH = 'built-in-host.html'
 /** Every declared extension stop is requested at this column: a stop declares a line only, and the adapter binds the first position of the line. */
 export const EXTENSION_STOP_COLUMN = 1
+/** How far a drag first goes, so that Chrome (3 px, measured on Chrome 159) and the libraries that listen to the pointer (up to about 10 px) take it for one. */
+export const EXTENSION_DRAG_LIFT_PX = 12
+/** The moves in which a drag goes {@link EXTENSION_DRAG_LIFT_PX}: a listener that counts its way sees more than one. */
+export const EXTENSION_DRAG_LIFT_MOVES = 5
+/** The moves in which a drag that the page follows by the pointer goes to its end. */
+export const EXTENSION_DRAG_POINTER_MOVES = 12
+/** The time between two of these moves: one picture of a display with 60 a second, so the page draws each. */
+export const EXTENSION_DRAG_MOVE_INTERVAL_MS = 16
+/** How long, without the time at pauses, Chrome may take to hand over the data of a drag that the page began; it came within a few milliseconds of the move in every measured run. */
+export const EXTENSION_DRAG_DATA_BOUND_MS = 1_000
+/** Two ends of a drag nearer than this are one place: nothing would move. */
+export const EXTENSION_DRAG_SAME_PLACE_PX = 1
+/** The longest name of a page's element (`li#tea`) in a sentence for the learner. */
+export const EXTENSION_ELEMENT_NAME_LIMIT_CHARS = 80
+/** The longest address of a page that the toolbar button opened, in a sentence for the learner. */
+export const EXTENSION_OPENED_PAGE_LIMIT_CHARS = 200
+/** How many pages that one press of the toolbar button opened are told, one sentence each. */
+export const EXTENSION_OPENED_PAGE_NOTE_LIMIT = 3
+/** How long the run's page may take to come to the front before its toolbar button is pressed. */
+export const EXTENSION_BRING_FORWARD_BOUND_MS = 2_000
 /** Each CDP request of a click step may run this long in unpaused time before its answer counts as lost (ER14). */
 export const EXTENSION_STEP_REQUEST_TIMEOUT_MS = 20_000
 /**

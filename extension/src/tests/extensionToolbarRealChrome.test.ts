@@ -1,0 +1,507 @@
+// Real-Chrome tests of the extension's button in the toolbar, over a page of the extension and over a page with its content script, and of a drag in a real popup.
+// Runbook: pnpm --dir extension build && node --test --test-timeout=120000 extension/dist/tests/extensionToolbarRealChrome.test.js
+import assert from 'node:assert/strict'
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+
+import { createChromeExtensionActionExecutor } from '../chromeExtensionActionExecutor'
+import { chromeExtensionConfigSchema } from '../chromeExtensionConfigSchemas'
+import type {
+  ExtensionToolbarButton,
+  ResolvedExtensionClick,
+} from '../chromeExtensionContracts'
+import { ExtensionPauseSet } from '../chromeExtensionPauseSet'
+import { resolveChromeExtensionRun } from '../resolveChromeExtensionRun'
+import { launchOwnedExtensionBrowser } from '../runtimeSupport/ownedExtensionBrowser'
+import { readCdpString } from '../runtimeSupport/utils/cdpFieldReaders'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { startContentScriptHostServer } from '../utils/startContentScriptHostServer'
+
+import { dragOf, failureOf } from './utils/gestureHarness'
+import { openOwnSurface } from './utils/openOwnSurface'
+import { removeTestFolder } from './utils/removeTestFolder'
+import { requireChrome } from './utils/requireChrome'
+
+const TEST_TIMEOUT_MS = 110_000
+
+/** The press of the button, as the chat declares it. */
+const PRESS: ResolvedExtensionClick = {
+  index: 1,
+  title: 'Press the button',
+  kind: 'toolbar',
+  inputs: [],
+}
+
+/** Writes down each press with the address of the tab that it came with. */
+const NOTING_WORKER = `chrome.action.onClicked.addListener(async (tab) => {
+  const { presses = [] } = await chrome.storage.local.get('presses')
+  await chrome.storage.local.set({ presses: [...presses, tab.url.split('/').at(-1)] })
+})
+`
+
+/** Writes a made-up extension with a button and no popup. */
+async function writeButtonExtension(
+  context: TestContext,
+  files: Record<string, string>,
+  manifest: Record<string, unknown>,
+): Promise<string> {
+  const folder = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-button-extension-')),
+  )
+  context.after(() => removeTestFolder(folder))
+  const all: Record<string, string> = {
+    'manifest.json': JSON.stringify({
+      manifest_version: 3,
+      name: 'Button',
+      version: '1.0',
+      permissions: ['tabs', 'storage'],
+      action: {},
+      background: { service_worker: 'worker.js' },
+      ...manifest,
+    }),
+    'list.html': '<h1>List</h1><script src="list.js"></script>\n',
+    'list.js': "document.title = 'List'\n",
+    'worker.js': NOTING_WORKER,
+    ...files,
+  }
+  for (const [name, text] of Object.entries(all))
+    await writeFile(join(folder, name), text)
+  return folder
+}
+
+/** Opens the surface of a made-up extension as a run does, with the run's executor over it. */
+async function openSurface(
+  context: TestContext,
+  chromeExecutable: string,
+  {
+    files = {},
+    manifest = {},
+    declared = {},
+  }: {
+    files?: Record<string, string>
+    manifest?: Record<string, unknown>
+    declared?: Record<string, unknown>
+  } = {},
+) {
+  const folder = await writeButtonExtension(context, files, manifest)
+  const run = await resolveChromeExtensionRun({
+    repositoryRoot: folder,
+    configuration: chromeExtensionConfigSchema.parse({
+      version: 1,
+      adapter: 'chrome-mv3-unpacked',
+      book: { bookId: 'b', revision: 1, nodeId: 'n', anchorIndex: 0 },
+      extensionRoot: '.',
+      surface: { kind: 'page', path: 'list.html' },
+      clicks: [{ title: 'Press the button', kind: 'toolbar' }],
+      stops: [{ path: 'worker.js', line: 1, context: 'service-worker' }],
+      observe: { kind: 'storage', key: 'presses' },
+      ...declared,
+    }),
+  })
+  const server =
+    run.hostPage && (await startContentScriptHostServer(run.hostPage))
+  context.after(() => server?.close())
+  const surfaceUrl = server?.url ?? run.surfaceUrl
+  assert.ok(surfaceUrl)
+  const profileRoot = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-button-profile-')),
+  )
+  context.after(() => removeTestFolder(profileRoot))
+  const browser = await launchOwnedExtensionBrowser({
+    chromeExecutable,
+    profileRoot,
+    owner: { hostname: 'button-test' },
+    run: { ...run, surfaceUrl, needsWorkerHost: server !== undefined },
+  })
+  context.after(() => browser.close())
+  const { cdp } = browser
+  const surfaceSessionId = server
+    ? await browser.attachSurface()
+    : await openOwnSurface(browser)
+  // The run hears of new pages because it watches the browser's targets.
+  await cdp.request('Target.setDiscoverTargets', { discover: true })
+  const notes: string[] = []
+  const begun: number[] = []
+  const executor = createChromeExtensionActionExecutor({
+    cdp,
+    surfaceSessionId,
+    extensionId: browser.extensionId,
+    ...(server && { surfaceOrigin: new URL(surfaceUrl).origin }),
+    pauseState: new ExtensionPauseSet(),
+    assertActionCurrent: () => {},
+    record: () => undefined,
+    roots: { storage: [] },
+    settleMs: 10,
+    toolbarButton: () =>
+      browser.toolbarButton?.() ?? Promise.resolve(undefined),
+    onValueNote: (note) => notes.push(note),
+    onFirstEffect: (index) => begun.push(index),
+  })
+  context.after(() => executor.dispose())
+  const askIn = async (
+    sessionId: string,
+    expression: string,
+  ): Promise<unknown> => {
+    const { result } = await cdp.request(
+      'Runtime.evaluate',
+      { expression, awaitPromise: true, returnByValue: true },
+      sessionId,
+    )
+    return typeof result === 'object' && result !== null
+      ? Reflect.get(result, 'value')
+      : undefined
+  }
+  /** Opens a page of the extension that stays behind the others; only where a test asks, since a popup may close beside it. */
+  const openAskingPage = async (): Promise<string> => {
+    const targetId = readCdpString(
+      await cdp.request('Target.createTarget', {
+        url: `chrome-extension://${browser.extensionId}/manifest.json`,
+        background: true,
+      }),
+      'targetId',
+    )
+    const sessionId = readCdpString(
+      await cdp.request('Target.attachToTarget', { targetId, flatten: true }),
+      'sessionId',
+    )
+    await waitUntil(
+      async () => (await askIn(sessionId, 'typeof chrome.action')) === 'object',
+      'the extension to answer',
+    )
+    return sessionId
+  }
+  let askingPage: Promise<string> | undefined
+  const ask = async (expression: string): Promise<unknown> =>
+    askIn(await (askingPage ??= openAskingPage()), expression)
+  const presses = () =>
+    ask("chrome.storage.local.get('presses').then((all) => all.presses ?? [])")
+  return {
+    browser,
+    executor,
+    notes,
+    begun,
+    ask,
+    presses,
+    askSurface: (expression: string) => askIn(surfaceSessionId, expression),
+    async press(): Promise<void> {
+      await (
+        await executor.run(PRESS)
+      ).completed
+    },
+    /** Waits for the listener of the worker, which runs after the press was answered. */
+    untilPressed: (count: number) =>
+      waitUntil(
+        async () => ((await presses()) as unknown[]).length >= count,
+        `press ${count} to reach the worker`,
+      ),
+  }
+}
+
+const FRONT_TAB = 'chrome.tabs.query({ active: true }).then(([{ id }]) =>'
+
+// Value: protects=a question about a button without a popup is answered by one run: the worker's onClicked gets the run's own tab, once for each press; fails_when=another tab is given, a press comes twice, or none arrives; no_claim=the debugger's stop in the listener
+test(
+  'real Chrome: a press of the button reaches onClicked with the page of the run',
+  { timeout: TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const run = await openSurface(context, chrome)
+
+    // Act
+    await run.press()
+    await run.untilPressed(1)
+    await run.press()
+    await run.untilPressed(2)
+
+    // Assert
+    assert.deepEqual(await run.presses(), ['list.html', 'list.html'])
+    assert.deepEqual(run.begun, [1, 1])
+    assert.deepEqual(run.notes, [])
+  },
+)
+
+// Value: protects=a button that works on the page of a site, through a content script, is pressed over that page; fails_when=the press goes to a page of the extension or to none; no_claim=sites that are not of this computer
+test(
+  'real Chrome: a press of the button over a page with a content script reaches onClicked with that page',
+  { timeout: TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const run = await openSurface(context, chrome, {
+      files: { 'content.js': "document.body.dataset.script = 'here'\n" },
+      manifest: {
+        content_scripts: [
+          { matches: ['http://127.0.0.1/*'], js: ['content.js'] },
+        ],
+      },
+      declared: {
+        surface: { kind: 'content-script' },
+        acknowledgedPermissions: ['http://127.0.0.1/*'],
+      },
+    })
+
+    // Act
+    await run.press()
+    await run.untilPressed(1)
+
+    // Assert
+    assert.deepEqual(await run.presses(), ['index.html'])
+    assert.deepEqual(run.notes, [])
+  },
+)
+
+for (const { name, script, reason, sentence } of [
+  {
+    name: 'that the extension switched off',
+    script: 'chrome.action.disable()',
+    reason: 'button-disabled',
+    sentence:
+      'the extension has switched its button off for this page (chrome.action.disable), so a press reaches nothing.',
+  },
+  {
+    name: 'that the extension switched off for this page alone',
+    script: `${FRONT_TAB} chrome.action.disable(id))`,
+    reason: 'button-disabled',
+    sentence:
+      'the extension has switched its button off for this page (chrome.action.disable), so a press reaches nothing.',
+  },
+  {
+    name: 'for which the extension has set a popup meanwhile',
+    script: `${FRONT_TAB} chrome.action.setPopup({ tabId: id, popup: 'list.html' }))`,
+    reason: 'opens-popup',
+    sentence:
+      'the extension has set a popup for its button here, and a press opens that instead of telling the extension.',
+  },
+  {
+    name: 'that opens the side panel',
+    script:
+      'chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })',
+    reason: 'opens-side-panel',
+    sentence:
+      'the button opens the side panel here (openPanelOnActionClick), and a press does not tell the extension.',
+  },
+]) {
+  // Value: protects=Chrome answers such a press as any other, so the learner would read of a press that the extension never heard: it is refused, and the run goes on; fails_when=the button is pressed, or the refusal ends the run; no_claim=why the extension does so
+  test(
+    `real Chrome: a button ${name} is not pressed`,
+    { timeout: TEST_TIMEOUT_MS },
+    async (context) => {
+      const chrome = await requireChrome(context)
+      if (!chrome) return
+      // Arrange
+      const run = await openSurface(context, chrome, {
+        manifest: {
+          permissions: ['tabs', 'storage', 'sidePanel'],
+          side_panel: { default_path: 'list.html' },
+        },
+      })
+      await run.ask(`${script}.then(() => true)`)
+
+      // Act
+      const failure = await failureOf(run.press())
+
+      // Assert
+      assert.equal(failure.code, 'INPUT_NOT_ACCEPTED')
+      assert.equal(
+        failure.message,
+        `Operation 1 (Press the button) was not sent: ${sentence}`,
+      )
+      assert.equal(failure.details?.reason, reason)
+      assert.deepEqual(run.begun, [])
+      assert.deepEqual(await run.presses(), [])
+    },
+  )
+}
+
+// Value: protects=an extension that shows its button by rules, as Chrome's own guide has it, is not refused for a button that Chrome calls disabled: it is pressed, and the learner reads that nobody could look; fails_when=the press is refused, or told as sure; no_claim=a page on which the rules do not hold
+test(
+  'real Chrome: a button that the extension switches on by rules is pressed, with a word on what is not known',
+  { timeout: TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const run = await openSurface(context, chrome, {
+      files: {
+        'content.js': "document.body.dataset.script = 'here'\n",
+        'worker.js': `${NOTING_WORKER}
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.action.disable()
+  chrome.declarativeContent.onPageChanged.addRules([{
+    conditions: [new chrome.declarativeContent.PageStateMatcher({ pageUrl: { hostEquals: '127.0.0.1' } })],
+    actions: [new chrome.declarativeContent.ShowAction()],
+  }])
+})
+`,
+      },
+      manifest: {
+        permissions: ['tabs', 'storage', 'declarativeContent'],
+        content_scripts: [
+          { matches: ['http://127.0.0.1/*'], js: ['content.js'] },
+        ],
+      },
+      declared: {
+        surface: { kind: 'content-script' },
+        acknowledgedPermissions: ['http://127.0.0.1/*'],
+      },
+    })
+
+    // Act
+    await run.press()
+    await run.untilPressed(1)
+
+    // Assert
+    assert.deepEqual(await run.presses(), ['index.html'])
+    assert.deepEqual(run.notes, [
+      'Operation 1 (Press the button): the extension switches its button on by rules (chrome.declarativeContent), which Codebook cannot read, so the press may have reached nothing.',
+    ])
+  },
+)
+
+for (const { name, newWindow, visibleBefore } of [
+  { name: 'in the same window', newWindow: false, visibleBefore: 'hidden' },
+  { name: 'in a window of its own', newWindow: true, visibleBefore: 'visible' },
+]) {
+  // Value: protects=a second page with the same address, in front of the run's or in another window, does not take the press: the run's own page gets it, and stands in front; fails_when=the press goes to the other page, or the run gives up; no_claim=windows of other kinds
+  test(
+    `real Chrome: the button is pressed over the run's own page beside another one of the same address ${name}`,
+    { timeout: TEST_TIMEOUT_MS },
+    async (context) => {
+      const chrome = await requireChrome(context)
+      if (!chrome) return
+      // Arrange: the worker tells the id of the tab that it got.
+      const run = await openSurface(context, chrome, {
+        files: {
+          'worker.js':
+            'chrome.action.onClicked.addListener((tab) => chrome.storage.local.set({ presses: [tab.id] }))\n',
+        },
+      })
+      await run.browser.cdp.request('Target.createTarget', {
+        url: run.browser.surfaceAddress,
+        newWindow,
+      })
+      const ownTabId = await run.askSurface(
+        'chrome.tabs.getCurrent().then(({ id }) => id)',
+      )
+      const stateBefore = await run.askSurface('document.visibilityState')
+
+      // Act
+      await run.press()
+      await run.untilPressed(1)
+
+      // Assert
+      assert.equal(stateBefore, visibleBefore)
+      assert.deepEqual(await run.presses(), [ownTabId])
+      assert.equal(await run.askSurface('document.visibilityState'), 'visible')
+    },
+  )
+}
+
+// Value: protects=a button that opens a page of the extension's own is not told as if the run followed it: the learner reads which page opened; fails_when=no sentence names it, or a page of Codebook's own is named; no_claim=what the page shows
+test(
+  'real Chrome: a page that the button opens is named and not followed',
+  { timeout: TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const run = await openSurface(context, chrome, {
+      files: {
+        'worker.js':
+          "chrome.action.onClicked.addListener(() => chrome.tabs.create({ url: 'settings.html?from=button' }))\n",
+        'settings.html': '<h1>Settings</h1>\n',
+      },
+    })
+
+    // Act
+    await run.press()
+    await waitUntil(() => run.notes.length > 0, 'the sentence of the new page')
+
+    // Assert
+    assert.deepEqual(run.notes, [
+      'Operation 1 (Press the button): after the press another page opened: settings.html of the extension. This run stays with its own page and does not follow that one.',
+    ])
+  },
+)
+
+// Value: protects=what is dragged in the extension's own popup reaches its target there: the popup stays open and its page gets the drop; fails_when=the popup closes under the drag, or its drag events go to another page; no_claim=a popup that closes itself
+test(
+  'real Chrome: a drag in the popup of an extension ends on its target',
+  { timeout: TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const run = await openSurface(context, chrome, {
+      manifest: { action: { default_popup: 'shelf.html' } },
+      files: {
+        'shelf.html': `<style>div { width: 200px; height: 40px }</style>
+<div id="tea" draggable="true">Tea</div><div id="bread">Bread</div><script src="shelf.js"></script>\n`,
+        'shelf.js': `const tea = document.querySelector('#tea'), bread = document.querySelector('#bread')
+tea.addEventListener('dragstart', (event) => event.dataTransfer.setData('text/plain', 'a cup'))
+bread.addEventListener('dragover', (event) => event.preventDefault())
+bread.addEventListener('drop', (event) => { bread.textContent = 'Bread with ' + event.dataTransfer.getData('text/plain') })
+`,
+      },
+      declared: {
+        surface: { kind: 'popup' },
+        clicks: [
+          { title: 'Move Tea', kind: 'drag', selector: '#tea', to: '#bread' },
+        ],
+        stops: [{ path: 'shelf.js', line: 1, context: 'page' }],
+      },
+    })
+
+    // Act
+    await (
+      await run.executor.run(dragOf('#tea', '#bread'))
+    ).completed
+
+    // Assert
+    assert.equal(await run.askSurface('bread.textContent'), 'Bread with a cup')
+    assert.deepEqual(run.notes, [])
+  },
+)
+
+// Value: protects=the button's own answer when it cannot be found or asked: the run goes on without a press; fails_when=the press is sent blindly; no_claim=how that comes about
+test('a button whose tab is not found, or whose extension does not answer, is not pressed', async () => {
+  // Arrange
+  const pressed: string[] = []
+  const executorWith = (button: ExtensionToolbarButton | undefined) =>
+    createChromeExtensionActionExecutor({
+      cdp: {
+        request: async () => ({}),
+        on: () => () => undefined,
+        onClose: () => () => undefined,
+        close: () => undefined,
+      },
+      surfaceSessionId: 'surface-session',
+      extensionId: 'abcdefghijklmnopabcdefghijklmnop',
+      pauseState: new ExtensionPauseSet(),
+      assertActionCurrent: () => {},
+      record: () => undefined,
+      roots: { storage: [] },
+      settleMs: 10,
+      toolbarButton: async () => button,
+    })
+  const silent: ExtensionToolbarButton = {
+    isInFront: true,
+    bringForward: async () => true,
+    readState: async () => undefined,
+    press: async () => void pressed.push('press'),
+  }
+
+  // Act
+  const withoutTab = await failureOf(executorWith(undefined).run(PRESS))
+  const withoutAnswer = await failureOf(executorWith(silent).run(PRESS))
+
+  // Assert
+  assert.equal(withoutTab.details?.reason, 'tab-not-found')
+  assert.equal(withoutAnswer.details?.reason, 'state-not-read')
+  assert.deepEqual(pressed, [])
+})

@@ -9,6 +9,7 @@ import type {
   ExtensionPhaseReporter,
   ExtensionSeedCall,
   ExtensionStorageSessionLease,
+  ExtensionToolbarButton,
   FlatCdpConnection,
   OwnedExtensionBrowser,
   ResolvedExtensionRun,
@@ -17,6 +18,7 @@ import type {
 import {
   CHROME_EXTENSION_MIN_VERSION,
   EXTENSION_BRIDGE_PAYLOAD_LIMIT_BYTES,
+  EXTENSION_BRING_FORWARD_BOUND_MS,
   EXTENSION_BROWSER_POLL_MS,
   EXTENSION_BROWSER_START_BOUND_MS,
   EXTENSION_CDP_COMMAND_TIMEOUT_MS,
@@ -81,6 +83,10 @@ import {
   stopListedProcesses,
   type ProcessStopper,
 } from './utils/stopListedProcesses'
+import {
+  readToolbarStateInExtension,
+  toolbarStateSchema,
+} from './utils/toolbarState'
 import { writeOwnedProfileMarkers } from './utils/writeOwnedProfileMarkers'
 import { WorkerStartRules } from './workerStartRules'
 
@@ -1284,6 +1290,123 @@ async function waitingPageOf(session: Session): Promise<string | undefined> {
   }
 }
 
+/**
+ * Finds the tab that holds a page: the browser lists tabs and pages apart and names neither's other, and two tabs can show one address, so each tab is asked for its page.
+ * Called by {@link toolbarButtonOf}, since a press of the button names a tab.
+ * @returns The tab's target; `undefined` when no tab holds the page.
+ */
+async function tabTargetOf(
+  session: Session,
+  pageTargetId: string,
+): Promise<string | undefined> {
+  const { cdp } = session
+  const tabs = readCdpTargets(
+    await cdp.request('Target.getTargets', { filter: [{ type: 'tab' }] }),
+  )
+  // Ask one tab after the other; the page belongs to one of them alone.
+  for (const { targetId } of tabs) {
+    const pages: unknown[] = []
+    const asked = withTargetSession(session, targetId, async (tabSessionId) => {
+      const stopListening = cdp.on(
+        'Target.attachedToTarget',
+        ({ targetInfo }, parentSessionId) => {
+          if (parentSessionId === tabSessionId) pages.push(targetInfo)
+        },
+      )
+      // The answer comes after the browser has told every page of the tab.
+      await cdp
+        .request(
+          'Target.setAutoAttach',
+          { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
+          tabSessionId,
+        )
+        .finally(stopListening)
+    })
+    // Chrome lists a hidden page of its own as a tab for a moment while it starts, and that one can be gone by now; it is never the run's.
+    await asked.catch(() => undefined)
+    if (
+      readCdpTargets({ targetInfos: pages }).some(
+        (page) => page.targetId === pageTargetId,
+      )
+    )
+      return targetId
+  }
+  return undefined
+}
+
+/** Whether a page is the one in front of its window; a page behind another tab reads as hidden. */
+async function isPageInFront(
+  session: Session,
+  pageTargetId: string,
+): Promise<boolean> {
+  return withTargetSession(
+    session,
+    pageTargetId,
+    async (pageSessionId) =>
+      (await askTarget(session, pageSessionId, 'document.visibilityState')) ===
+      'visible',
+  )
+}
+
+/** Brings a page to the front of its window. @returns Whether it stands there within {@link EXTENSION_BRING_FORWARD_BOUND_MS}. */
+async function putPageInFront(
+  session: Session,
+  pageTargetId: string,
+): Promise<boolean> {
+  await bringForward(session, pageTargetId)
+  const budget = new PollBudget(EXTENSION_BRING_FORWARD_BOUND_MS)
+  // Look, pause; the last look comes after the last pause.
+  for (;;) {
+    if (await isPageInFront(session, pageTargetId)) return true
+    if (budget.isSpent()) return false
+    await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
+  }
+}
+
+/**
+ * Finds the extension's button over the run's page, for one press; the body of {@link OwnedExtensionBrowser.toolbarButton}.
+ *
+ * Why it exists: the press that opens a popup is tried until the popup stands; a press that tells the extension something may come once only, and on the run's own tab alone.
+ * @param surfaceTargetId - The run's page.
+ * @param isExtensionPage - Whether that page is one of the extension, which then answers for the button itself; else the extension's worker does, or a page that is closed again.
+ * @returns The button; `undefined` when the page's tab is not found.
+ */
+async function toolbarButtonOf(
+  session: Session,
+  surfaceTargetId: string,
+  isExtensionPage: boolean,
+): Promise<ExtensionToolbarButton | undefined> {
+  const { cdp } = session
+  const tabTargetId = await tabTargetOf(session, surfaceTargetId)
+  if (tabTargetId === undefined) return undefined
+  return {
+    isInFront: await isPageInFront(session, surfaceTargetId),
+    bringForward: () => putPageInFront(session, surfaceTargetId),
+    async readState() {
+      const { windowId } = await cdp.request('Browser.getWindowForTarget', {
+        targetId: surfaceTargetId,
+      })
+      const ask = (sessionId: CdpSessionId): Promise<unknown> =>
+        askTarget(
+          session,
+          sessionId,
+          `(${readToolbarStateInExtension.toString()})(${JSON.stringify(windowId)})`,
+        )
+      const state = await (
+        isExtensionPage
+          ? withTargetSession(session, surfaceTargetId, ask)
+          : inExtension(session, ask)
+      ).catch(() => undefined)
+      return toolbarStateSchema.safeParse(state).data
+    },
+    async press(): Promise<void> {
+      // No second try, whatever it answers: the first may have reached the extension.
+      if (!(await pressTab(session, tabTargetId)))
+        throw new Error('The tab stands in no window.')
+    },
+  }
+}
+
 /** Attaches to a page or a worker for the time of some work. */
 async function withTargetSession<Result>(
   { cdp }: Session,
@@ -2292,6 +2415,12 @@ export async function launchOwnedExtensionBrowser(
         extensionId,
         workerHostTargetId,
       ),
+      toolbarButton: () =>
+        toolbarButtonOf(
+          session,
+          surfaceTargetId,
+          options.run.surface.kind !== 'content-script',
+        ),
       onLost: lost,
       close,
     }

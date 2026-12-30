@@ -323,6 +323,35 @@ test('the help limits say a run whose worker Chrome has not installed within 10 
   )
 })
 
+// Value: protects=a chat that meets a refused or half-done gesture finds its reason in the help, and learns there what each kind takes; fails_when=a reason that a run can give is missing, or a kind; no_claim=the sentences of the refusals (gesture and toolbar tests)
+test('the help explains the right click, the drag and the toolbar button with every reason of a refusal', () => {
+  // Arrange
+  const { gestures } = chromeExtensionHelp()
+  const listedReasons = [gestures.refusals, gestures.halfWay].flatMap(
+    ({ reasons }) => Object.keys(reasons).flatMap((names) => names.split(', ')),
+  )
+
+  // Act / Assert
+  assert.match(gestures.contextmenu, /^\{ kind: "contextmenu", selector \}: /)
+  assert.match(gestures.drag[0], /^\{ kind: "drag", selector, to \}: /)
+  assert.match(gestures.toolbar[0], /^\{ kind: "toolbar" \}: /)
+  assert.deepEqual(listedReasons.sort(), [
+    'button-disabled',
+    'drag-began-late',
+    'drag-data-missing',
+    'drag-target-gone',
+    'element-detached',
+    'element-has-no-size',
+    'element-obscured',
+    'not-seen-at-once',
+    'opens-popup',
+    'opens-side-panel',
+    'same-place',
+    'state-not-read',
+    'tab-not-found',
+  ])
+})
+
 // protects=a chat learns from the help how to stop in the opening, which page stands behind a popup, what the requests of a stop say and why a stop was missed; fails_when=a rule leaves the help, or its correction of a stop on startup code would not parse; no_claim=that a run behaves so (chromeExtensionOpening, chromeExtensionRequests and the drives)
 test('the help explains a run with the extension’s own server and a value that the learner types', () => {
   // Arrange

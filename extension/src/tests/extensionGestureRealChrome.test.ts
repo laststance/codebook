@@ -1,0 +1,558 @@
+// Real-Chrome tests of the right click and the drag of an extension run, over made-up pages: what the page gets, and what Codebook tells of what it did not get.
+// Runbook: pnpm --dir extension build && node --test --test-timeout=60000 extension/dist/tests/extensionGestureRealChrome.test.js
+import assert from 'node:assert/strict'
+import { after, test } from 'node:test'
+
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+
+import {
+  dragOf,
+  failureOf,
+  openGesturePage,
+  rightClickOn,
+} from './utils/gestureHarness'
+import { closeRealChrome } from './utils/realChromePage'
+
+after(closeRealChrome)
+
+/** Two boxes, one below the other, and a page that notes the events it gets with the element that got them. */
+const shelf = (script: string, more = ''): string => `<!doctype html>
+<style>
+  body { margin: 20px; height: 500px }
+  .box { width: 120px; height: 40px; margin: 12px 0; background: #cde; touch-action: none; user-select: none }
+</style>
+<div id="tea" class="box">Tea</div>
+<div id="bread" class="box">Bread</div>
+<div id="milk" class="box">Milk</div>
+<p id="state"></p>${more}
+<script>
+  const tea = document.querySelector('#tea'), bread = document.querySelector('#bread'), state = document.querySelector('#state')
+  window.seen = []
+  for (const name of ['mousedown', 'contextmenu', 'dragstart', 'dragenter', 'drop', 'dragend', 'pointerup', 'mouseup'])
+    document.addEventListener(name, (event) => window.seen.push(name + ' ' + (event.target.id || event.target.localName)), true)
+  ${script}
+</script>`
+
+/** A box that the browser drags, and one that takes it. */
+const BROWSER_DRAG = `
+  tea.draggable = true
+  tea.addEventListener('dragstart', (event) => event.dataTransfer.setData('text/plain', 'a cup'))
+  bread.addEventListener('dragover', (event) => event.preventDefault())
+  bread.addEventListener('drop', (event) => { event.preventDefault(); state.textContent = 'Bread got ' + event.dataTransfer.getData('text/plain') })`
+
+/** A box that the page moves by the pointer, and says over which other box it was let go. */
+const POINTER_DRAG = `
+  tea.addEventListener('pointerdown', () => {
+    const up = (event) => {
+      document.removeEventListener('pointerup', up)
+      const below = document.elementsFromPoint(event.clientX, event.clientY).find((element) => element.className === 'box' && element !== tea)
+      state.textContent = 'Let go over ' + below?.id
+    }
+    document.addEventListener('pointerup', up)
+  })`
+
+// Value: protects=a question about a page's own menu is answered: the page's handler of the right click runs, once; fails_when=the button is another one, the page gets no contextmenu, or a sentence tells of something missing; no_claim=the order on another system than the one of the test, the browser's own menu
+test("a right click opens the page's own menu", async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    shelf(
+      `tea.addEventListener('contextmenu', (event) => { event.preventDefault(); state.textContent = 'Menu of Tea, button ' + event.button })`,
+    ),
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(rightClickOn('#tea'))
+
+  // Assert
+  assert.equal(await page.read('state.textContent'), 'Menu of Tea, button 2')
+  assert.deepEqual(
+    await page.read(
+      'window.seen.filter((entry) => !entry.startsWith("pointer")).sort()',
+    ),
+    ['contextmenu tea', 'mousedown tea', 'mouseup tea'],
+  )
+  assert.deepEqual(page.told, {
+    notes: [],
+    begun: [1],
+    inputs: ['mousePressed', 'mouseReleased'],
+  })
+})
+
+// Value: protects=Codebook never says that a menu was asked for where it saw nothing of it, nor that the page got nothing; fails_when=the sentence is missing, or claims more than what was seen; no_claim=who stopped the event
+test('a right click whose event nobody sees is told as not seen', async (context) => {
+  // Arrange: a listener of the page at the window keeps the event from every later one.
+  const page = await openGesturePage(
+    context,
+    shelf(
+      `window.addEventListener('contextmenu', (event) => event.stopImmediatePropagation(), true)`,
+    ),
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(rightClickOn('#tea'))
+
+  // Assert
+  assert.deepEqual(page.told.notes, [
+    'Operation 1 (Open the menu): the right button was pressed, but Codebook saw no contextmenu event on the page. The page may have stopped the event before others could see it.',
+  ])
+})
+
+// Value: protects=a drag of the browser reaches dragstart and drop with a stop in each, and the page gets its own data; fails_when=an input is sent while a stop is open, the drop is lost, or the page hears a release that a drag by hand never gives; no_claim=the editor's debugger
+test('a drag stops in dragstart and in drop, and brings the data to the target', async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    shelf(
+      `${BROWSER_DRAG}
+  tea.addEventListener('dragstart', () => { debugger })
+  bread.addEventListener('drop', () => { debugger })`,
+    ),
+  )
+  if (!page) return
+  const { pauses, told } = page
+
+  // Act
+  const receipt = await page.executor.run(dragOf('#tea', '#bread'))
+  const inputsAtDragstart = [...told.inputs]
+  await page.resume()
+  await waitUntil(
+    () => told.inputs.at(-1) === 'drop' && pauses.isPaused(),
+    'the stop in drop',
+  )
+  const inputsAtDrop = [...told.inputs]
+  await page.resume()
+  await receipt.completed
+
+  // Assert
+  assert.equal(receipt.outcome, 'paused')
+  assert.deepEqual(inputsAtDragstart, [
+    'mouseMoved',
+    'mousePressed',
+    'mouseMoved',
+    'mouseMoved',
+  ])
+  assert.deepEqual(inputsAtDrop.slice(-4), [
+    'dragEnter',
+    'dragOver',
+    'dragOver',
+    'drop',
+  ])
+  assert.equal(await page.read('state.textContent'), 'Bread got a cup')
+  assert.deepEqual(await page.read('window.seen'), [
+    'mousedown tea',
+    'dragstart tea',
+    'dragenter bread',
+    'drop bread',
+    'dragend tea',
+  ])
+  assert.deepEqual(told.notes, [
+    'Operation 1 (Move Tea): a stop stood in drop, so the page got dragend only afterwards, and with dropEffect none, as if nothing had been dropped.',
+  ])
+})
+
+// Value: protects=a page that takes the dragged element away in drop, as one that draws its list anew, hears its end once, as by hand; fails_when=Codebook brings a second dragend, or tells of one that nobody saw; no_claim=pages that keep the element
+test('a page that takes the dragged element away in drop gets no second dragend', async (context) => {
+  // Arrange: the element's own listener hears dragend also when the element is on the page no more.
+  const page = await openGesturePage(
+    context,
+    shelf(`tea.draggable = true
+  let ends = 0
+  tea.addEventListener('dragend', () => { ends += 1 })
+  bread.addEventListener('dragover', (event) => event.preventDefault())
+  bread.addEventListener('drop', () => tea.remove())`),
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#tea', '#bread'))
+
+  // Assert
+  assert.equal(await page.read('ends'), 1)
+  assert.deepEqual(page.told.notes, [])
+})
+
+// Value: protects=a page that keeps what is dragged in a variable, and gives the browser no data, is dragged all the same; fails_when=the drag waits for data that the page never sets; no_claim=what the data would be
+test('a drag of a page that sets no data ends with its drop', async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    shelf(`tea.draggable = true
+  let held
+  tea.addEventListener('dragstart', () => { held = 'Tea' })
+  bread.addEventListener('dragover', (event) => event.preventDefault())
+  bread.addEventListener('drop', () => { state.textContent = 'Bread got ' + held })`),
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#tea', '#bread'))
+
+  // Assert
+  assert.equal(await page.read('state.textContent'), 'Bread got Tea')
+  assert.deepEqual(page.told.notes, [])
+})
+
+// Value: protects=after a drag the page goes on as before: the next right click and the next drag of the same run reach it; fails_when=the button stays held, or a later drag never begins; no_claim=other actions
+test('a right click and a second drag follow a drag on the same page', async (context) => {
+  // Arrange
+  const page = await openGesturePage(context, shelf(BROWSER_DRAG))
+  if (!page) return
+  await page.perform(dragOf('#tea', '#bread'))
+  await page.read('window.seen.length = 0')
+
+  // Act
+  await page.perform(rightClickOn('#milk'))
+  const afterRightClick = await page.read('window.seen.splice(0)')
+  await page.perform(dragOf('#tea', '#bread'))
+
+  // Assert
+  assert.deepEqual((afterRightClick as string[]).sort(), [
+    'contextmenu milk',
+    'mousedown milk',
+    'mouseup milk',
+    'pointerup milk',
+  ])
+  assert.deepEqual(await page.read('window.seen'), [
+    'mousedown tea',
+    'dragstart tea',
+    'dragenter bread',
+    'drop bread',
+    'dragend tea',
+  ])
+})
+
+// Value: protects=a list that moves its entries by the pointer is dragged as by hand; fails_when=the browser's drag events are sent to it, or the button is let go elsewhere; no_claim=touch
+test('a page that follows the pointer itself gets the release over the target', async (context) => {
+  // Arrange
+  const page = await openGesturePage(context, shelf(POINTER_DRAG))
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#tea', '#bread'))
+
+  // Assert
+  assert.equal(await page.read('state.textContent'), 'Let go over bread')
+  assert.equal(await page.read('window.seen.at(-1)'), 'mouseup bread')
+  assert.deepEqual(page.told.notes, [])
+})
+
+// Value: protects=a list whose entry holds the pointer, with a preview that goes with it, is not told as let go elsewhere: the release goes to the entry by the platform's rule; fails_when=a sentence says that another element got the release; no_claim=what the page does with it
+test('an entry that holds the pointer under a preview is let go over its target without a sentence', async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    shelf(
+      `const preview = document.querySelector('#preview')
+  tea.addEventListener('pointerdown', (event) => {
+    tea.setPointerCapture(event.pointerId)
+    tea.addEventListener('pointermove', (move) => { preview.style.cssText = 'position: fixed; width: 80px; height: 30px; background: #fea; left: ' + (move.clientX - 10) + 'px; top: ' + (move.clientY - 10) + 'px' })
+    tea.addEventListener('pointerup', (up) => {
+      preview.hidden = true
+      state.textContent = 'Let go over ' + document.elementFromPoint(up.clientX, up.clientY).id
+    })
+  })`,
+      '<div id="preview"></div>',
+    ),
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#tea', '#bread'))
+
+  // Assert
+  assert.equal(await page.read('state.textContent'), 'Let go over bread')
+  assert.equal(await page.read('window.seen.includes("pointerup tea")'), true)
+  assert.deepEqual(page.told.notes, [])
+})
+
+// Value: protects=a preview that takes the release itself is the page's own way too, and no sentence tells of another element; fails_when=the topmost element is taken for the end of the drag; no_claim=what the page does with it
+test('a preview that takes the release over the target brings no sentence', async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    shelf(
+      `const preview = document.querySelector('#preview')
+  tea.addEventListener('pointerdown', () => document.addEventListener('pointermove', (move) => { preview.style.cssText = 'position: fixed; width: 80px; height: 30px; background: #fea; left: ' + (move.clientX - 10) + 'px; top: ' + (move.clientY - 10) + 'px' }))`,
+      '<div id="preview"></div>',
+    ),
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#tea', '#bread'))
+
+  // Assert
+  assert.equal(
+    await page.read('window.seen.includes("pointerup preview")'),
+    true,
+  )
+  assert.deepEqual(page.told.notes, [])
+})
+
+// Value: protects=a page that keeps the browser from dragging and moves the entry itself is dragged by the pointer, and the learner reads why no drop came; fails_when=Codebook waits for a drag that never begins, or tells nothing; no_claim=why the page does so
+test('a page that prevents dragstart is dragged by the pointer, and the learner is told', async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    shelf(`${POINTER_DRAG}
+  tea.draggable = true
+  tea.addEventListener('dragstart', (event) => event.preventDefault())`),
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#tea', '#bread'))
+
+  // Assert
+  assert.equal(await page.read('state.textContent'), 'Let go over bread')
+  assert.deepEqual(page.told.notes, [
+    'Operation 1 (Move Tea): the page did not let the browser drag (it prevented dragstart), so Codebook went on with the pointer alone, as a hand does.',
+  ])
+})
+
+// Value: protects=a drop that the page does not accept is never told as one: the run goes on and the learner reads that no drop came; fails_when=the action fails, or its answer reads as a drop; no_claim=why the page does not accept it
+test('a target that does not accept the drop gets none, and the learner is told', async (context) => {
+  // Arrange
+  const page = await openGesturePage(context, shelf('tea.draggable = true'))
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#tea', '#bread'))
+
+  // Assert
+  assert.equal(
+    await page.read('window.seen.some((entry) => entry.startsWith("drop"))'),
+    false,
+  )
+  assert.deepEqual(page.told.notes, [
+    'Operation 1 (Move Tea): the drag was let go at its target, but Codebook saw no drop event on the page: a page gets none where it does not accept the drop.',
+  ])
+})
+
+// Value: protects=a drag onto something that lies under a cover is refused before the page gets anything, and the run can go on; fails_when=the cover gets the drop, the first input is sent, or the refusal ends the run; no_claim=a cover that comes later
+test('a drag onto a covered target is refused with nothing sent', async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    shelf(
+      BROWSER_DRAG,
+      '<div style="position: fixed; left: 0; top: 70px; width: 400px; height: 45px; background: #eee"></div>',
+    ),
+  )
+  if (!page) return
+
+  // Act
+  const failure = await failureOf(page.perform(dragOf('#tea', '#bread')))
+
+  // Assert
+  assert.equal(failure.code, 'INPUT_NOT_ACCEPTED')
+  assert.equal(
+    failure.message,
+    'Operation 1 (Move Tea) was not sent: the pointer does not reach #bread: something else covers it.',
+  )
+  assert.deepEqual(failure.details, {
+    clickIndex: 1,
+    sent: 'not-sent',
+    reason: 'element-obscured',
+  })
+  assert.deepEqual(page.told, { notes: [], begun: [], inputs: [] })
+})
+
+// Value: protects=two ends that never stand on the screen together are refused with both places, instead of a drag that lets go somewhere else; fails_when=the drag is sent, or the message leaves one place out; no_claim=a page that scrolls while something is dragged
+test('a drag over more than a screen is refused and names both places', async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    shelf(BROWSER_DRAG + `; bread.style.marginTop = '4000px'`),
+  )
+  if (!page) return
+
+  // Act
+  const failure = await failureOf(page.perform(dragOf('#tea', '#bread')))
+
+  // Assert
+  assert.equal(failure.details?.reason, 'not-seen-at-once')
+  assert.match(
+    failure.message,
+    /^Operation 1 \(Move Tea\) was not sent: its two ends cannot be seen at once, and a drag does not scroll\. With #bread in sight, #tea is at 80, -\d+ and #bread at 80, \d+, and the page shows \d+ × \d+\. Choose two elements that stand nearer to each other\.$/,
+  )
+  assert.deepEqual(page.told.inputs, [])
+})
+
+// Value: protects=two ends that fit on the screen together are dragged also when the first one in the middle would push the other out; fails_when=an ordinary long page is refused; no_claim=lists that scroll by themselves
+test('a drag is made where both ends fit on the screen once the page is scrolled for both', async (context) => {
+  // Arrange: from the top of the visible part to its bottom, on a page of several screens.
+  const page = await openGesturePage(
+    context,
+    shelf(
+      `${BROWSER_DRAG}
+  tea.style.marginTop = '2000px'
+  bread.style.marginTop = (innerHeight - 160) + 'px'
+  document.body.style.height = '6000px'`,
+    ),
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#tea', '#bread'))
+
+  // Assert
+  assert.equal(await page.read('state.textContent'), 'Bread got a cup')
+})
+
+// Value: protects=a drop never goes to something that only looks like the declared target: the run ends before the button is let go; fails_when=the new element gets the drop; no_claim=whether the page would have taken it
+test('a target that the page replaces while it is dragged over ends the drag before the drop', async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    shelf(`tea.draggable = true
+  document.addEventListener('dragover', (event) => {
+    event.preventDefault()
+    const old = document.querySelector('#bread')
+    old.replaceWith(old.cloneNode(true))
+  })`),
+  )
+  if (!page) return
+
+  // Act
+  const failure = await failureOf(page.perform(dragOf('#tea', '#bread')))
+
+  // Assert
+  assert.equal(failure.code, 'INPUT_PARTIAL')
+  assert.equal(
+    failure.message,
+    'Operation 1 (Move Tea) did not end: the page took the target (#bread) away while it was dragged over, so nothing was let go.',
+  )
+  assert.deepEqual(failure.details, {
+    clickIndex: 1,
+    sent: 'partly',
+    reason: 'drag-target-gone',
+  })
+  assert.equal(page.told.inputs.includes('drop'), false)
+  assert.deepEqual(page.told.notes, [
+    'Operation 1 (Move Tea) did not end: the page got only the first part of it.',
+  ])
+})
+
+// Value: protects=a list that puts the dragged entry in its new place at once works as by hand, and the learner reads where the drop went; fails_when=the drag is refused because the target made room, or the drop is told as one on the target; no_claim=which place the list takes
+test('a list that makes room under the drag gets the drop at that place, and the learner is told', async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    `<!doctype html><style>li { height: 30px; margin: 6px 0 }</style>
+<ul id="list"><li id="tea" draggable="true">Tea</li><li id="bread">Bread</li><li id="milk">Milk</li></ul>
+<script>
+  const list = document.querySelector('#list'), tea = document.querySelector('#tea')
+  list.addEventListener('dragover', (event) => {
+    event.preventDefault()
+    const over = event.target.closest('li')
+    if (over && over !== tea) over.after(tea)
+  })
+</script>`,
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#tea', '#milk'))
+
+  // Assert
+  assert.equal(
+    await page.read("[...list.children].map((entry) => entry.id).join(' ')"),
+    'bread milk tea',
+  )
+  assert.deepEqual(page.told.notes, [
+    'Operation 1 (Move Tea): the drag was let go where its target had stood, and the page got its drop on li#tea, not on the target: the target had moved away from there while the page answered the drag.',
+  ])
+})
+
+// Value: protects=the browser asks the page once more right before the drop, and lets it go on the element that stood there then: a target that leaves in that moment has got it, and no sentence says otherwise; fails_when=the learner reads of another element; no_claim=pages that move the target earlier
+test('a target that moves away in the last dragover still gets the drop', async (context) => {
+  // Arrange: the page hears dragover for each of the two moves over the target and a third time for the drop itself.
+  const page = await openGesturePage(
+    context,
+    shelf(`tea.draggable = true
+  let count = 0
+  document.addEventListener('dragover', (event) => {
+    event.preventDefault()
+    count += 1
+    if (count === 3) bread.style.transform = 'translateX(300px)'
+  })
+  bread.addEventListener('drop', () => { state.textContent = 'Bread got it after ' + count })`),
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#tea', '#bread'))
+
+  // Assert
+  assert.equal(await page.read('state.textContent'), 'Bread got it after 3')
+  assert.deepEqual(page.told.notes, [])
+})
+
+// Value: protects=two small things that stand close together are dragged too: the way is long enough for the page to take it for a drag; fails_when=a short way never begins the drag; no_claim=overlapping elements
+test('a drag over a few pixels still begins and ends on its target', async (context) => {
+  // Arrange: two chips of 8 px, their middles 9 px apart.
+  const page = await openGesturePage(
+    context,
+    shelf(`${BROWSER_DRAG}
+  for (const [chip, left] of [[tea, 40], [bread, 49]]) chip.style.cssText = 'position: absolute; margin: 0; top: 200px; width: 8px; height: 8px; left: ' + left + 'px'`),
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#tea', '#bread'))
+
+  // Assert
+  assert.equal(await page.read('state.textContent'), 'Bread got a cup')
+  assert.deepEqual(page.told.notes, [])
+})
+
+// Value: protects=what a content script draws in an open shadow root is dragged as anything else; fails_when=its elements are not found there, or the drop is told as one on another element; no_claim=closed roots
+test('a drag inside an open shadow root reaches its target', async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    `<!doctype html><div id="host"></div><p id="state"></p>
+<script>
+  const root = document.querySelector('#host').attachShadow({ mode: 'open' })
+  root.innerHTML = '<div id="tea" draggable="true" style="width: 120px; height: 40px">Tea</div><div id="bread" style="width: 120px; height: 40px">Bread</div>'
+  const bread = root.querySelector('#bread')
+  bread.addEventListener('dragover', (event) => event.preventDefault())
+  bread.addEventListener('drop', () => { document.querySelector('#state').textContent = 'Bread got it' })
+</script>`,
+    { allowShadowDom: true },
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#tea', '#bread'))
+
+  // Assert
+  assert.equal(
+    await page.read("document.querySelector('#state').textContent"),
+    'Bread got it',
+  )
+  assert.deepEqual(page.told.notes, [])
+})
+
+// Value: protects=a question that the page asks as something is dropped belongs to the drag and is answered as declared; fails_when=the dialog stays open or ends the run as nobody's; no_claim=dialogs of a frame
+test('a dialog that opens in drop is answered as the drag declares', async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    shelf(`tea.draggable = true
+  bread.addEventListener('dragover', (event) => event.preventDefault())
+  bread.addEventListener('drop', () => { state.textContent = confirm('Put Tea there?') ? 'Put there' : 'Left' })`),
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#tea', '#bread', 'accept'))
+
+  // Assert
+  assert.equal(await page.read('state.textContent'), 'Put there')
+  assert.equal(page.executor.lateDialogRefusal(), undefined)
+})

@@ -136,14 +136,17 @@ test('chromeExtensionConfigSchema exports one strict shape per action kind in JS
   }
   const branches = jsonSchema.properties?.clicks?.items?.anyOf ?? []
 
-  // Act & Assert: the JSON Schema a chat reads shows the fields of each kind: a pointer action, text, choose, press and reload
+  // Act & Assert: the JSON Schema a chat reads shows the fields of each kind: a pointer action, contextmenu, drag, text, choose, press, toolbar and reload
   assert.deepEqual(
     branches.map(({ properties = {} }) => Object.keys(properties).sort()),
     [
       ['dialog', 'inputs', 'kind', 'selector', 'title'],
+      ['dialog', 'kind', 'selector', 'title'],
+      ['dialog', 'kind', 'selector', 'title', 'to'],
       ['dialog', 'kind', 'selector', 'text', 'title'],
       ['dialog', 'kind', 'selector', 'title', 'value'],
       ['dialog', 'key', 'kind', 'selector', 'title'],
+      ['dialog', 'kind', 'title'],
       ['dialog', 'kind', 'title'],
     ],
   )

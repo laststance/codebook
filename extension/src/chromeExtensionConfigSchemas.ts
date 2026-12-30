@@ -79,13 +79,25 @@ const pressKeySchema = z
       context.addIssue({ code: 'custom', message: parsed.message })
   })
 
-/** One action: a pointer click (the kind when none is named), one of the page run's operations with its own field shapes, or a reload of the host page. */
+/** One action: a pointer click (the kind when none is named), a right click, a drag, one of the page run's operations with its own field shapes, the extension's button in the toolbar, or a reload of the host page. */
 const clickSchema = z.union([
   z.strictObject({
     ...actionCommonShape,
     selector: selectorSchema,
     kind: z.enum(['click', 'dblclick']).default('click'),
     inputs: repositoryInputsSchema.optional(),
+  }),
+  z.strictObject({
+    ...actionCommonShape,
+    kind: z.literal('contextmenu'),
+    selector: selectorSchema,
+  }),
+  z.strictObject({
+    ...actionCommonShape,
+    kind: z.literal('drag'),
+    selector: selectorSchema,
+    /** The element on which the dragged one is let go. */
+    to: selectorSchema,
   }),
   z.strictObject({
     ...actionCommonShape,
@@ -105,6 +117,7 @@ const clickSchema = z.union([
     key: pressKeySchema,
     selector: selectorSchema.optional(),
   }),
+  z.strictObject({ ...actionCommonShape, kind: z.literal('toolbar') }),
   z.strictObject({ ...actionCommonShape, kind: z.literal('reload') }),
 ])
 

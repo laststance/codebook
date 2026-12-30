@@ -55,8 +55,25 @@ import { splitExtensionPageAddress } from './utils/splitExtensionPageAddress'
 import { hasDotSegment } from './utils/startStaticPageServer'
 
 /**
- * Refuses a manifest that lacks what the declared surface or stops need.
- * @throws `MANIFEST_SURFACE_MISSING` for a popup surface without `action.default_popup`, or a service-worker stop without `background.service_worker`.
+ * Refuses a `toolbar` action for an extension whose button cannot tell it of a press.
+ * @throws `MANIFEST_SURFACE_MISSING` without `action`; `INVALID_CONFIGURATION` with `action.default_popup`, which a press opens instead.
+ */
+function assertButtonWithoutPopup(manifest: ExtensionManifest): void {
+  if (!manifest.hasAction)
+    throw new StudyError(
+      'MANIFEST_SURFACE_MISSING',
+      'The manifest declares no button in the toolbar (action).',
+    )
+  if (manifest.popupPath !== undefined)
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `The extension's button opens its popup (${manifest.popupPath}) and tells the extension nothing. Choose surface { kind: "popup" } and leave the toolbar action out: Codebook opens the popup by that button.`,
+    )
+}
+
+/**
+ * Refuses a manifest that lacks what the declared surface, actions or stops need.
+ * @throws `MANIFEST_SURFACE_MISSING` for a popup surface without `action.default_popup`, a `toolbar` action without `action`, or a service-worker stop without `background.service_worker`.
  */
 function assertManifestDeclaresSurfaces(
   configuration: ChromeExtensionConfiguration,
@@ -71,6 +88,8 @@ function assertManifestDeclaresSurfaces(
       'MANIFEST_SURFACE_MISSING',
       'The manifest declares no popup.',
     )
+  if (configuration.clicks.some(({ kind }) => kind === 'toolbar'))
+    assertButtonWithoutPopup(manifest)
   const needsWorker = configuration.stops.some(
     (stop) => stop.context === 'service-worker',
   )

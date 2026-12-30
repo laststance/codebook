@@ -2452,3 +2452,60 @@ test('content-script launch creates a background worker helper before the host p
     0,
   )
 })
+
+// Value: protects=the button is found for the run's page although Chrome lists a hidden page of its own as a tab that is gone a moment later, and it is pressed once on that page's tab; fails_when=the vanished tab ends the action, or another tab is pressed (seen in 1 of 20 runs of the real Chrome); no_claim=which tabs a real Chrome lists
+test('the toolbar button is found beside a tab that goes away while it is asked', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(healthy())
+  const connection = await chrome.dependencies.connect('ws://fake', 1_000)
+  const surfaceUrl = `chrome-extension://${EXTENSION_ID}/list.html`
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root, {
+      surface: { kind: 'page', path: 'list.html' },
+      surfaceUrl,
+    }),
+    {
+      ...chrome.dependencies,
+      connect: async () => ({
+        ...connection,
+        request: async (method, params, sessionId, timeoutMs) => {
+          // The first tab of the list is gone once somebody attaches to it.
+          if (method === 'Target.attachToTarget' && params.targetId === 'tab-1')
+            throw new FlatCdpCommandError(
+              method,
+              -32602,
+              'No target with given id found',
+            )
+          if (method === 'Target.setAutoAttach' && sessionId)
+            chrome.emitEvent(
+              'Target.attachedToTarget',
+              {
+                sessionId: 'page-of-tab',
+                targetInfo: {
+                  targetId: sessionId.replace('session-tab-of-', ''),
+                  type: 'page',
+                  url: surfaceUrl,
+                },
+              },
+              sessionId,
+            )
+          return connection.request(method, params, sessionId, timeoutMs)
+        },
+      }),
+    },
+  )
+
+  // Act
+  const button = await browser.toolbarButton?.()
+  await button?.press()
+
+  // Assert
+  assert.deepEqual(
+    chrome.commands
+      .filter(({ method }) => method === 'Extensions.triggerAction')
+      .map(({ params }) => params),
+    [{ id: EXTENSION_ID, targetId: `tab-of-${browser.surfaceTargetId}` }],
+  )
+  await browser.close()
+})
