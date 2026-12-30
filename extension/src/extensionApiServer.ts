@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import type {
@@ -40,6 +41,7 @@ import {
   sideOfOperation,
   type ExtensionRunMoment,
 } from './utils/isExtensionStopDue'
+import { isSameFileInAnyCase } from './utils/isSameFileInAnyCase'
 import type { NodeServerOrphanRecord } from './utils/nodeServerOrphanRecords'
 import { NodeServerResumeRefusedError } from './utils/nodeServerResumeRefusedError'
 import {
@@ -50,10 +52,27 @@ import type { ServedRequestFact } from './utils/servedRequestFact'
 import { splitSourceLines } from './utils/splitSourceLines'
 import { startUnpausedClock } from './utils/unpausedClock'
 
+/** What {@link ExtensionApiServer} uses of the {@link OwnedApiServer} that it starts. */
+export type ExtensionServerProcess = Pick<
+  OwnedApiServer,
+  | 'pid'
+  | 'processGroup'
+  | 'packageRoot'
+  | 'inspectorEndpoint'
+  | 'waitForListener'
+  | 'whenExited'
+  | 'exitError'
+  | 'outputTailNow'
+  | 'killIfPaused'
+  | 'close'
+>
+
 /** What the server of an extension run is made of; the product's in {@link createProductExtensionServerParts}, fakes in tests. */
 export type ExtensionServerParts = {
   /** Checks the folder, the entry, the loader and the port, and starts nothing; {@link OwnedApiServer.check}. */
-  check: typeof OwnedApiServer.check
+  check(
+    input: OwnedApiServerInput,
+  ): Promise<{ launch(): Promise<ExtensionServerProcess> }>
   createDebugger(input: NodeServerDebuggerInput): NodeServerDebugger
   /** The learner's own Node. */
   node: OwnedApiServerInput['node']
@@ -116,9 +135,13 @@ type Arrival = { moment: ExtensionRunMoment | undefined; atMs: number }
  * await server.end('finish')
  */
 export class ExtensionApiServer {
-  private process?: OwnedApiServer
-  private launching?: Promise<OwnedApiServer>
+  private process?: ExtensionServerProcess
+  private launching?: Promise<ExtensionServerProcess>
   private debug?: NodeServerDebugger
+  /** Where the debugger says that the stops stand by now; a file that is loaded late binds its stops only then. */
+  private placed: readonly NodeServerArmedStop[] = []
+  /** The writing of the record for the next window. */
+  private remembering?: Promise<void>
   /** Cancels the debugger's waits. A cancelled attach lets go of the process, so this comes only once the process is gone. */
   private readonly debuggerAbort = new AbortController()
   private state: ExtensionServerView['state'] = 'starting'
@@ -126,6 +149,8 @@ export class ExtensionApiServer {
   /** The time that the listener may take, without the time at a pause. */
   private listenClock?: () => number
   private isEnding = false
+  /** Whether the run ended the server and all of it. */
+  private isGone = false
   private ended?: Promise<void>
   /** Where the run stands; `undefined` until the extension opens. */
   private moment: ExtensionRunMoment | undefined
@@ -182,7 +207,7 @@ export class ExtensionApiServer {
     const process = await this.launching
     this.process = process
     this.assertWanted()
-    void this.remember(process)
+    this.remembering = this.remember(process)
     void process.whenExited().then((exit) => this.onExited(exit))
     await this.unlessExited(this.attach(process, signal))
     this.assertWanted()
@@ -194,14 +219,14 @@ export class ExtensionApiServer {
       clock.stop()
     }
     this.assertWanted()
-    this.assertStopsPlaced(this.debug?.currentlyBoundStops?.() ?? [])
+    this.assertStopsPlaced(this.placed)
     this.state = 'listening'
     this.input.onChange()
   }
 
   /** Attaches the debugger at the held entry, sets every stop and lets the server run. */
   private async attach(
-    process: OwnedApiServer,
+    process: ExtensionServerProcess,
     signal: AbortSignal,
   ): Promise<void> {
     const { runId, workspace, server, parts, record, maskKnown } = this.input
@@ -236,6 +261,9 @@ export class ExtensionApiServer {
       onArrival: (token) => this.onArrival(token),
       onPause: (pause) => void this.onPause(pause),
       onResume: (token) => this.onResume(token),
+      onStopsPlaced: (stops) => {
+        this.placed = stops
+      },
       onEnd: () => void this.onSessionEnd(),
     })
     this.assertStopsPlaced(
@@ -258,7 +286,7 @@ export class ExtensionApiServer {
   }
 
   /** Keeps the process for the next window; a store that fails costs that alone. */
-  private async remember(process: OwnedApiServer): Promise<void> {
+  private async remember(process: ExtensionServerProcess): Promise<void> {
     const { parts, runId, server } = this.input
     try {
       const [leaderStartedAt, endpoint] = await Promise.all([
@@ -279,6 +307,12 @@ export class ExtensionApiServer {
     } catch (error) {
       this.recordFault(error)
     }
+  }
+
+  /** Takes the process out of the store, once its record was written, so that none outlives the server. */
+  private async forget(): Promise<void> {
+    await this.remembering
+    await this.input.parts.forgetProcess(this.input.runId)
   }
 
   /** Ends a wait with the server's own exit, which no debugger reports. */
@@ -372,7 +406,9 @@ export class ExtensionApiServer {
       reported.heldBecause !== undefined ||
       !isExtensionStopDue(stop.afterClick, at)
     ) {
-      if (!this.taken.has(stop.index)) this.noteHitOutside(stop, at)
+      // A hit at another statement says nothing about when the declared line ran.
+      if (!this.taken.has(stop.index) && reported.heldBecause === undefined)
+        this.noteHitOutside(stop, at)
       return this.letGo(reported)
     }
     // Taken at its hit: a second one while this is read is a repeat.
@@ -389,7 +425,10 @@ export class ExtensionApiServer {
     return this.input.extensionStops().some(
       ({ absolutePath, line }) =>
         line === location.line &&
-        absolutePath.endsWith(`/${location.path}`) &&
+        isSameFileInAnyCase(
+          join(this.input.workspace, location.path),
+          absolutePath,
+        ) &&
         !this.input.parts.hasLearnerBreakpointOn({
           path: absolutePath,
           line,
@@ -624,7 +663,7 @@ export class ExtensionApiServer {
       packageRoot,
       entry,
       port,
-      state: this.state,
+      state: this.isGone ? 'ended' : this.state,
       ...(this.exit && {
         exit: { exitCode: this.exit.exitCode, signal: this.exit.signal },
       }),
@@ -644,9 +683,7 @@ export class ExtensionApiServer {
     })
     for (const token of [...this.open.keys(), ...this.arrivals.keys()])
       this.onResume(token)
-    void this.input.parts
-      .forgetProcess(this.input.runId)
-      .catch((error: unknown) => this.recordFault(error))
+    void this.forget().catch((error: unknown) => this.recordFault(error))
     // Before it listened, the start itself tells of the exit.
     if (wasListening) this.input.onChange()
   }
@@ -696,7 +733,8 @@ export class ExtensionApiServer {
     for (const token of [...this.open.keys(), ...this.arrivals.keys()])
       this.onResume(token)
     await debug?.release()
-    if (process) await this.input.parts.forgetProcess(this.input.runId)
+    if (process) await this.forget()
+    this.isGone = true
   }
 
   /** The process that could still be running, for a run that could not confirm its end. */

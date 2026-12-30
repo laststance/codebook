@@ -177,6 +177,10 @@ export type HarnessBehaviour = {
   /** Starts the run's history once its declaration resolved; absent → the run does not record. */
   beginHistory?: ChromeExtensionRunInput['beginHistory']
   historyUnavailable?: ChromeExtensionRunInput['historyUnavailable']
+  /** The opened repository; a run with a server finds its files there. `/repo` unless a test makes one. */
+  workspace?: string
+  /** What the extension's own server is started with, for a configuration that declares one. */
+  createServerParts?: ChromeExtensionRunDependencies['createServerParts']
   /** The created viewport cannot show the surface, as when a learner's tab opened in its group makes the editor's lease refuse the reveal. */
   viewportAttachFailure?: Error
 }
@@ -241,7 +245,8 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     ...behaviour.surfaceAnswers,
   })
   const resolveInputs: unknown[] = []
-  const pauses = new ExtensionPauseSet()
+  // The run's own set once the debugger is made, as the product's debugger takes it.
+  let pauses = new ExtensionPauseSet()
   const debuggerState: {
     handlers?: ExtensionDebuggerHandlers
     input?: ExtensionDebuggerInput
@@ -302,8 +307,10 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
 
   const debuggerFake = (
     input: ExtensionDebuggerInput,
+    pausesOfRun: ExtensionPauseSet,
   ): ChromeExtensionDebugger => {
     debuggerState.input = input
+    pauses = pausesOfRun
     // Setting the stops is told once, whichever of the two steps does it.
     let hasRegistered = false
     const fail = (step: 'attach' | 'waitForWorker' | 'armStops'): void => {
@@ -424,13 +431,16 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
       resolveInputs.push(options)
       log.push('resolve')
       if (behaviour.resolveFailure) throw behaviour.resolveFailure
-      return resolved
+      return options.server ? { ...resolved, server: options.server } : resolved
     },
     ...(behaviour.prepareSource
       ? { prepareSource: behaviour.prepareSource }
       : {}),
     ...(behaviour.startHostPageServer
       ? { startHostPageServer: behaviour.startHostPageServer }
+      : {}),
+    ...(behaviour.createServerParts
+      ? { createServerParts: behaviour.createServerParts }
       : {}),
     launchBrowser: async (options) => {
       log.push('launch')
@@ -470,7 +480,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     configuration: behaviour.configuration ?? HARNESS_CONFIGURATION,
     acknowledgedPermissions: ['storage'],
     record: (type, detail) => journal.push({ type, detail }),
-    workspace: '/repo',
+    workspace: behaviour.workspace ?? '/repo',
     dependencies,
     chromeVersion: 'Google Chrome 156.0.8078.74',
     ...(behaviour.beginHistory ? { beginHistory: behaviour.beginHistory } : {}),
@@ -499,7 +509,9 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     viewportObserver,
     executorInput,
     surface,
-    pauses,
+    get pauses(): ExtensionPauseSet {
+      return pauses
+    },
     browser,
     debuggerState,
     loseBrowser: (): void => loseBrowser(),
