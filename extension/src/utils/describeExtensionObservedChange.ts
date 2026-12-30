@@ -20,7 +20,7 @@ const recordedReadSchema = z.union([
   z.object({ value: z.json(), truncated: z.boolean().optional() }),
 ])
 
-/** What the recorded comparison says. It was made on the values themselves: two that read alike here can differ in a part that is hidden or was cut. */
+/** What the recorded comparison says. It was made on the values themselves. */
 const COMPARISON_WORDS: Record<RecordedResult['outcome'], string> = {
   changed: 'The value changed.',
   unchanged: 'The value did not change.',
@@ -28,6 +28,10 @@ const COMPARISON_WORDS: Record<RecordedResult['outcome'], string> = {
   missing: '',
   unavailable: 'The two were not compared.',
 }
+
+/** Said of two values that differ and read alike here: what differs is hidden, or stands behind the part that was kept or is shown. */
+const CHANGED_OUT_OF_SIGHT =
+  'The value changed, in a part that does not show here.'
 
 /**
  * Words one value as it was recorded: JSON as JSON, so that an empty text, a number and `null` are told apart.
@@ -87,10 +91,13 @@ export function describeExtensionObservedChange(
   const { before, after, cause, outcome } = result
   if (before === undefined && after === undefined)
     return stripTerminalControls(cause ?? '')
+  const wordsBefore = wordRead(before)
+  const wordsAfter = wordRead(after)
+  const isOutOfSight = outcome === 'changed' && wordsBefore === wordsAfter
   return [
-    `Observed before: ${wordRead(before)}`,
-    `Observed after: ${wordRead(after)}`,
-    COMPARISON_WORDS[outcome],
+    `Observed before: ${wordsBefore}`,
+    `Observed after: ${wordsAfter}`,
+    isOutOfSight ? CHANGED_OUT_OF_SIGHT : COMPARISON_WORDS[outcome],
   ]
     .filter(Boolean)
     .join('\n')

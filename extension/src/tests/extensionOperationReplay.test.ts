@@ -257,6 +257,52 @@ test('the result shows what was observed before and after, what the page did not
   assert.equal(sectionAt(replay, OPERATION_1)?.observed, undefined)
 })
 
+// Value: protects=a learner who stands at the mark of a drag that the page did not accept reads there what became of it, and not only at the end of the replay; fails_when=the mark looks simply done, or tells of another operation; seam=a history whose sentences begin as the run writes them; no_claim=how a run judges a gesture
+test('the mark of an operation tells what the run said of that operation alone', async (context) => {
+  // Arrange
+  const operation = (
+    index: number,
+    at: number,
+    title: string,
+  ): ExtensionScriptStep[] => [
+    { at, type: 'operation', index, kind: 'drag', title },
+    { at: at + 50, type: 'operation-end', index },
+  ]
+  const replay = await presented(context, [
+    ...operation(1, 100, 'Move Tea'),
+    ...operation(2, 300, 'Undo operation 1 (Move Tea)'),
+    ...operation(3, 500, 'Save'),
+    {
+      at: 900,
+      type: 'result',
+      observed: {
+        outcome: 'unchanged',
+        before: { value: 1 },
+        after: { value: 1 },
+      },
+      facts: {
+        valueNotes: [
+          'Operation 1 (Move Tea): the page did not accept it.',
+          'Operation 2 (Undo operation 1 (Move Tea)): a stop stood in drop.',
+          'Input 1 of operation 3 (Save) was sent, but its control does not hold what was sent: the app changed it.',
+        ],
+      },
+    },
+  ])
+
+  // Act
+  const told = [1, 3, 5].map(
+    (sequence) => sectionAt(replay, sequence)?.valueNotes,
+  )
+
+  // Assert
+  assert.deepEqual(told, [
+    'Operation 1 (Move Tea): the page did not accept it.',
+    'Operation 2 (Undo operation 1 (Move Tea)): a stop stood in drop.',
+    'Input 1 of operation 3 (Save) was sent, but its control does not hold what was sent: the app changed it.',
+  ])
+})
+
 // Value: protects=a value is told for what it is: an empty text, a number and nothing at all are not mixed up, and a hidden or a cut one is not told as whole or as unchanged; fails_when=two hidden values that differ read as unchanged, null reads as missing, or a cut value reads as whole; no_claim=what the run hides (maskExtensionObservedRead)
 test('each kind of observed value is told apart, and the comparison is the one that the run made', () => {
   // Arrange
@@ -296,7 +342,19 @@ test('each kind of observed value is told apart, and the comparison is the one t
     [
       'Observed before: a value that Codebook hides',
       'Observed after: a value that Codebook hides',
-      'The value changed.',
+      'The value changed, in a part that does not show here.',
+    ],
+  )
+  assert.deepEqual(
+    told({
+      outcome: 'changed',
+      before: { value: '[{"id":1', truncated: true },
+      after: { value: '[{"id":1', truncated: true },
+    }),
+    [
+      'Observed before: [{"id":1… (only its beginning was recorded)',
+      'Observed after: [{"id":1… (only its beginning was recorded)',
+      'The value changed, in a part that does not show here.',
     ],
   )
   assert.deepEqual(

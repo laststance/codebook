@@ -1,3 +1,4 @@
+import type { OperationNumber } from '../domainTypes'
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
 import { projectReplayFigures } from '../replayFigures/projectReplayFigures'
 import type { SavedFigure } from '../replayFigures/resolveExplainer'
@@ -404,6 +405,32 @@ function requestsLine(
 }
 
 /**
+ * Gives what the run told of its operations: that a control did not keep what was typed, or that the page did not get a gesture as it was meant; called by {@link factsAtResult} for all of them and by {@link momentRequests} at the mark of one.
+ *
+ * Why it exists: a drag that the page did not accept was sent whole and so reads as done, and the learner who stands at its mark has to read there what became of it.
+ * @param result - The recorded result, which holds the sentences.
+ * @param operationIndex - The number of the one operation to tell of; all of them when left out.
+ * @returns The sentences, one a line; nothing without any.
+ * @example toldOfOperations(model.result, 2) // => { valueNotes: 'Operation 2 (Move Tea): the drag was let go at its target, but …' }
+ */
+function toldOfOperations(
+  result: ExtensionReplayPresentation['model']['result'],
+  operationIndex?: OperationNumber,
+): Pick<NodeTestSectionView, 'valueNotes'> {
+  // A sentence begins with its operation, or with an input of it: "Input 1 of operation 2 (Save) …".
+  const isToTell = (note: string): boolean =>
+    operationIndex === undefined ||
+    new RegExp(
+      String.raw`^(Input \d+ of o|O)peration ${operationIndex} \(`,
+    ).test(note)
+  const valueNotes = result?.valueNotes
+    ?.filter(isToTell)
+    .map((note) => stripTerminalControls(note))
+    .join('\n')
+  return valueNotes ? { valueNotes } : {}
+}
+
+/**
  * Gives what the result says: what was observed before and after, what the controls made of the operations, the end of the extension's own server, and the stops the run missed; called by {@link momentRequests}.
  * @param model - The replay model.
  * @returns The lines that apply.
@@ -417,9 +444,6 @@ function factsAtResult({
   'observed' | 'valueNotes' | 'serverEnd' | 'missedStops'
 > {
   const observed = describeExtensionObservedChange(result)
-  const valueNotes = result?.valueNotes
-    ?.map((note) => stripTerminalControls(note))
-    .join('\n')
   const serverEnd = describeExtensionServerEnd(result?.serverEnded)
   const missedStops = describeMissedExtensionStops(
     result?.stopsMissed,
@@ -427,14 +451,14 @@ function factsAtResult({
   )
   return {
     ...(observed && { observed }),
-    ...(valueNotes && { valueNotes }),
+    ...toldOfOperations(result),
     ...(serverEnd && { serverEnd }),
     ...(missedStops && { missedStops }),
   }
 }
 
 /**
- * Gives what a settled moment says of the extension's requests, and at the result what {@link factsAtResult} tells; called by {@link projectExtensionSection}.
+ * Gives what a settled moment says of the extension's requests, at the mark of an operation what the run told of it, and at the result what {@link factsAtResult} tells; called by {@link projectExtensionSection}.
  * @param moment - The moment, absent before a selection.
  * @param model - The replay model.
  * @param pending - Whether the moment is only the one a selection is going to, which says nothing yet.
@@ -452,6 +476,8 @@ function momentRequests(
     : undefined
   return {
     ...(requests && { requests }),
+    ...(moment.event.operation &&
+      toldOfOperations(model.result, moment.event.operation.index)),
     ...(moment.event.type === 'result' && factsAtResult(model)),
   }
 }
