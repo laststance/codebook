@@ -233,6 +233,26 @@ test('titles and sentences about controls reach the history without typed values
   assert.deepEqual(harness.run.view().valueNotes, results[0]?.valueNotes)
 })
 
+// Value: protects=a stop that the learner let go in the editor's own toolbar reads as over at the operation that followed, and one that still stood does not; fails_when=the end of the first is told behind the operation; no_claim=how the replay shows both (extensionOperationReplay.test.ts)
+test('a stop that was let go in the editor has ended before the next operation is told', async (context) => {
+  // Arrange
+  const { harness, told } = recordingHarness()
+  context.after(() => harness.run.stop())
+  await harness.run.prepare()
+  const pause = harness.openDeclaredPause(1, 'page')
+  harness.pauses.close(pause.sessionId, pause.threadId)
+
+  // Act
+  await harness.run.click()
+
+  // Assert
+  assert.deepEqual(told.slice(0, 3), [
+    'paused at stop 1',
+    'pause ended: continue',
+    'began 1 click Open dialog',
+  ])
+})
+
 // Value: protects=on a page that is loaded again the learner still sees each pause under the operation that caused it; fails_when=the next operation is told while a pause of the last one still waits for its page to be identified, and so stands before it; no_claim=how a page is identified (chromeExtensionContentScripts.test.ts)
 test('an operation waits its turn behind a pause whose page is still being identified', async (context) => {
   // Arrange

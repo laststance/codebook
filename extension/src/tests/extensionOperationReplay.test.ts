@@ -392,39 +392,114 @@ test('an operation after a reload shows no picture of the page before it', async
   )
 })
 
-// Value: protects=the learner sees the operation first and then the pause it caused, also when both have one time, and a pause whose end nobody recorded does not lend its values to a later operation; fails_when=equal times are ordered against the journal, or a stop stays open behind an operation; no_claim=how a run dates them
-test('an operation stands before the pause it causes, and ends a pause that was never seen to end', async (context) => {
+// Value: protects=the learner sees the operation first and then the pause it caused, also when both have one time, and a stop that still stood when the next operation was sent goes on to show what was recorded there; fails_when=equal times are ordered against the journal, or an operation hides the values of an open stop; no_claim=which pauses a run tells as over (ownedChromeExtensionRunOperations.test.ts)
+test('an operation stands before the pause it causes, and leaves a stop that is still open its source and values', async (context) => {
+  // Arrange: the second stop opens while the worker is woken for operation 2.
+  const replay = await presented(context, [
+    { at: 50, type: 'operation', index: 1, title: 'Save' },
+    { at: 50, type: 'open', pauseId: 'p1', stopIndex: 1, context: 'page' },
+    { at: 51, type: 'capture', pauseId: 'p1', stopIndex: 1, context: 'page' },
+    { at: 60, type: 'operation-end', index: 1 },
+    { at: 100, type: 'close', pauseId: 'p1' },
+    {
+      at: 300,
+      type: 'open',
+      pauseId: 'p2',
+      stopIndex: 2,
+      context: 'service-worker',
+    },
+    {
+      at: 310,
+      type: 'capture',
+      pauseId: 'p2',
+      stopIndex: 2,
+      context: 'service-worker',
+    },
+    { at: 400, type: 'operation', index: 2, title: 'Close' },
+    { at: 410, type: 'operation-end', index: 2 },
+    { at: 500, type: 'frame', kind: 'stream', salt: 'late' },
+    { at: 900, type: 'close', pauseId: 'p2' },
+    { at: 1_000, type: 'result' },
+  ])
+  const [SECOND, LATE_FRAME, SECOND_CLOSE] = [8, 10, 11]
+
+  // Act
+  const order = replay.model.events.map(({ type }) => type)
+  const shown = [SECOND, LATE_FRAME, SECOND_CLOSE].map((sequence) => {
+    const section = sectionAt(replay, sequence)
+    return [section?.position, section?.notRecorded]
+  })
+
+  // Assert
+  assert.deepEqual(order, [
+    'operation',
+    'pause-open',
+    'pause-close',
+    'pause-open',
+    'operation',
+    'frame',
+    'pause-close',
+    'result',
+  ])
+  // A run with a pause opens at the pause, as before.
+  assert.equal(openingExtensionEvent(replay.model)?.type, 'pause-open')
+  assert.deepEqual(shown, [
+    [
+      'Operation 2 · Close · 0.40 s · at service worker stop 2 · worker.js:2',
+      undefined,
+    ],
+    ['Frame · 0.50 s · at service worker stop 2 · worker.js:2', undefined],
+    [
+      'Service worker stop 2 continued · 0.90 s',
+      'Source and debugger not recorded at this moment.',
+    ],
+  ])
+  assert.deepEqual(projectExtensionHistoryTimeline(replay.model), {
+    startMs: 50,
+    endMs: 1_000,
+    gaps: [
+      { startMs: 100, endMs: 300 },
+      { startMs: 900, endMs: 1_000 },
+    ],
+    recordedPoints: [50, 300],
+  })
+})
+
+// Value: protects=what was recorded at a stop stays readable when the editor closed before anyone went on; fails_when=an operation ends a stop whose end the journal never saw; no_claim=the state of an interrupted recording
+test('a stop that was open when the recording broke off is shown behind the operation too', async (context) => {
   // Arrange
   const replay = await presented(
     context,
     [
-      { at: 50, type: 'operation', index: 1, title: 'Save' },
-      { at: 50, type: 'open', pauseId: 'p1', stopIndex: 1, context: 'page' },
-      { at: 51, type: 'capture', pauseId: 'p1', stopIndex: 1, context: 'page' },
-      { at: 60, type: 'operation-end', index: 1 },
-      { at: 400, type: 'operation', index: 2, title: 'Close' },
+      {
+        at: 50,
+        type: 'open',
+        pauseId: 'p1',
+        stopIndex: 2,
+        context: 'service-worker',
+      },
+      {
+        at: 60,
+        type: 'capture',
+        pauseId: 'p1',
+        stopIndex: 2,
+        context: 'service-worker',
+      },
+      { at: 400, type: 'operation', index: 1, title: 'Save' },
       { at: 500, type: 'frame', kind: 'stream', salt: 'late' },
     ],
     { seal: false },
   )
 
   // Act
-  const order = replay.model.events.map(({ type }) => type)
-  const second = momentAt(replay, 5)
-  const after = momentAt(replay, 6)
+  const atOperation = sectionAt(replay, 3)
 
   // Assert
-  assert.deepEqual(order, ['operation', 'pause-open', 'operation', 'frame'])
-  // A run with a pause opens at the pause, as before.
-  assert.equal(openingExtensionEvent(replay.model)?.type, 'pause-open')
-  assert.equal(second.stop, undefined)
-  assert.equal(after.stop, undefined)
-  assert.deepEqual(projectExtensionHistoryTimeline(replay.model), {
-    startMs: 50,
-    endMs: 500,
-    gaps: [{ startMs: 400, endMs: 500 }],
-    recordedPoints: [50],
-  })
+  assert.equal(
+    atOperation?.position,
+    'Operation 1 · Save · did not finish · 0.40 s · at service worker stop 2 · worker.js:2',
+  )
+  assert.equal(atOperation?.notRecorded, undefined)
 })
 
 // Value: protects=a learner comes back to the operation they left at, also when the saved place names its end; fails_when=a saved place inside an operation opens the replay at its beginning; no_claim=how the place is stored (studyWorkspaceExtensionReplay.test.ts)

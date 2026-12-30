@@ -1630,9 +1630,11 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       operation.title,
       EXTENSION_HISTORY_OPERATION_TITLE_LIMIT_CHARS,
     )
-    this.inHistoryOrder(() =>
-      this.history?.operationBegun?.({ index, kind: operation.kind, title }),
-    )
+    this.inHistoryOrder(() => {
+      // A stop that the learner let go in the editor's own toolbar ended before this operation; one that still stands goes on behind it.
+      this.settleVanishedPauses()
+      this.history?.operationBegun?.({ index, kind: operation.kind, title })
+    })
   }
 
   /** Tells the history how an operation's own work ended. */
@@ -2072,23 +2074,20 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     }
   }
 
-  /** Whether the test browser and the surface are still alive; tells a manual resume from a lost browser or closed surface (matching {@link settleVanishedPausesAtEnd} when draining pre-stop snapshots during cleanup). */
+  /** Whether the test browser and the surface are still alive; tells a manual resume from a lost browser or closed surface (matching {@link settleVanishedPauses} when draining pre-stop snapshots during cleanup). */
   private isBrowserAlive(): boolean {
     return !this.browserGone && !this.surfaceGone
   }
 
   /**
-   * Decides the pauses that vanished with no continue when the run ends, before the history seals.
-   * Why: the debugger's pause set can change before the browser's loss reaches the run, so a vanished pause is decided on a later check (the next pause-set change, or here), never at the vanishing; the liveness here ignores `ending`, which is already set.
+   * Decides the pauses that vanished with no continue, before the next operation is told and before the history seals.
+   * Why: the debugger's pause set can change before the browser's loss reaches the run, so a vanished pause is decided on a later check (the next pause-set change, or here), never at the vanishing; the liveness here ignores `ending`, which is already set at the end. Else an operation that followed a pause let go in the editor would seem to be sent while that pause still stood.
    */
-  private settleVanishedPausesAtEnd(): void {
+  private settleVanishedPauses(): void {
     const { history } = this
     if (history === undefined) return
     try {
-      this.historyPauses?.settleUndecided(
-        () => !this.browserGone && !this.surfaceGone,
-        history,
-      )
+      this.historyPauses?.settleUndecided(() => this.isBrowserAlive(), history)
     } catch {
       // A history that throws must not end the run.
     }
@@ -2741,7 +2740,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       await Promise.race([this.pauseSyncChain, stopBound.passed])
       // Detach any still-pending pause sync before settling/sealing so late CDP replies can never mutate documentGeneration or history afterward.
       this.pauseSyncDetached = true
-      this.settleVanishedPausesAtEnd()
+      this.settleVanishedPauses()
       for (const cancelPinTimer of [...this.pinTimerCancels])
         this.safely(cancelPinTimer)
       this.pinTimerCancels.clear()

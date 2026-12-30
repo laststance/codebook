@@ -213,8 +213,7 @@ function closeExtensionPause(
   const endedMs = entry.endedAtMs ?? entry.elapsedMs
   if (pause && pause.closeSequence === undefined) {
     pause.closeSequence = entry.sequence
-    // An operation that began meanwhile says that the pause was over by then.
-    pause.closeMs = Math.min(pause.closeMs ?? endedMs, endedMs)
+    pause.closeMs = endedMs
     if (entry.requests) pause.requests = entry.requests
     if (entry.servesRequest) pause.servesRequest = entry.servesRequest
   }
@@ -266,7 +265,7 @@ function collectExtensionFrame(
 
 /**
  * Records an `operation` entry as a timeline event at the moment before its first input.
- * An operation is sent only while nothing is paused, so a pause without a recorded end was over by then.
+ * It ends no pause: one can open while Codebook wakes the service worker for the operation, and still stand when its input is sent. A pause that was over by then has its end in the journal before the operation ({@link ExtensionHistoryPauseTracker.settleUndecided}).
  * @param collected - What the pass holds so far.
  * @param entry - The entry.
  * @example collectExtensionOperation(collected, entry)
@@ -276,8 +275,6 @@ function collectExtensionOperation(
   entry: ExtensionHistoryEntryOf<'operation'>,
 ): void {
   const { sequence, elapsedMs, index, kind, title, documentGeneration } = entry
-  // The entry of a pause's end can still follow; an earlier time in it then stands.
-  for (const pause of collected.pauses.values()) pause.closeMs ??= elapsedMs
   const operation: ExtensionReplayOperation = {
     index,
     kind,
@@ -496,8 +493,6 @@ function trackOpenPause(
   open: ExtensionReplayPause[],
   lastStream: ExtensionReplayFrame | undefined,
 ): void {
-  // Nothing is paused when an operation is sent: a pause that the journal never saw end was over.
-  if (type === 'operation') open.length = 0
   if (!pause) return
   if (type === 'pause-open') {
     // Only pair a preceding stream frame when it belongs to the exact same document generation (both `undefined` in formats 1–2; exact match in format 3).
