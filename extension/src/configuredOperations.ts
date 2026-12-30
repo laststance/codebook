@@ -7,6 +7,7 @@ import {
   OPERATION_SETTLE_POLL_MS,
   OPERATION_SETTLE_QUIET_MS,
   PRESS_RELEASE_TIMEOUT_MS,
+  REPOSITORY_ADAPTER_PAUSE_LIMIT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
   type PressRefusalReason,
   type SignInRequiredReason,
@@ -1719,6 +1720,23 @@ async function releaseWhenPageRuns(
 }
 
 /**
+ * Gives a pause that ends by itself the time to: one that the debugger makes for its own work, and a hit of a stop from before the input, which the run lets go on.
+ * Called by {@link sendPress} before each look that would refuse the press. A page that still stands afterwards is refused by the caller, which looks once more in the turn of its request.
+ * @param port - What the run lets the engine use.
+ * @returns Once the page runs, or after {@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS}, the longest such a pause lasts.
+ * @throws When the run ends meanwhile.
+ * @example await untilPassingPauseEnds(port) // returns at once on a page that runs
+ */
+async function untilPassingPauseEnds(port: OperationPort): Promise<void> {
+  const startedAt = performance.now()
+  while (
+    port.isPagePaused() &&
+    performance.now() - startedAt < REPOSITORY_ADAPTER_PAUSE_LIMIT_MS
+  )
+    await port.sleep(OPERATION_SETTLE_POLL_MS)
+}
+
+/**
  * Builds the refusal of a press that met a paused page before its key.
  * Called by {@link sendPress} before the send-time focus read and again right before `keyDown`.
  * @param context - The press operation and its 1-based index.
@@ -1770,6 +1788,7 @@ async function sendPress(
   hooks: OperationSendHooks,
 ): Promise<void> {
   const cdp = await port.pageCdp()
+  await untilPassingPauseEnds(port)
   port.assertCurrent()
   // A paused page cannot answer the focus read: refuse before it waits for the request timeout.
   if (port.isPagePaused()) throw pausedPressRefusalOf(context)
@@ -1834,6 +1853,7 @@ async function sendFocusedPress(
   }
   // The focus step can have satisfied the press's own after conditions: the run checks them again before any key.
   await hooks.beforeKey?.()
+  await untilPassingPauseEnds(port)
   port.assertCurrent()
   // The pause read, the run's moment and the request share one synchronous turn.
   if (port.isPagePaused()) throw pausedPressRefusalOf(context)

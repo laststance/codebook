@@ -7,6 +7,7 @@ import {
   PAGE_ANSWER_LIMIT_MS,
   REPLAY_DEBUG_ENGINE_INTERNAL_NAMES,
   REPLAY_DEBUG_INTERNALS_NOT_RECORDED,
+  REPOSITORY_ADAPTER_PAUSE_LIMIT_MS,
   REPOSITORY_OPERATION_ACTION,
   REPOSITORY_OPERATION_LIMIT,
   PRESS_MINIMUM_API,
@@ -586,8 +587,7 @@ export function operationsHelp() {
             PRESS_REFUSAL_ROWS[reason],
           ]),
         ),
-        pausedPage:
-          'A press sent while the page is paused fails with RUN_FAILED_UNEXPECTEDLY, sent "not-sent", and a message that names the page as paused at the press.',
+        pausedPage: `A press that meets a paused page waits up to ${REPOSITORY_ADAPTER_PAUSE_LIMIT_MS / MILLISECONDS_PER_SECOND} s for a pause that ends by itself. On a page that stays paused it fails with RUN_FAILED_UNEXPECTEDLY, sent "not-sent", and a message that names the page as paused at the press.`,
       },
       recovery:
         'An invalid declaration (rejected at start, nothing sent) is repaired with one corrected codebook_start. While the run resource shows operationRefused, send the operation corrected in the same run. After another refusal or a failure once earlier operations were sent, sideEffects reads unknown: tell the learner what ran and the exact fix, and run the flow again only when the learner asks.',

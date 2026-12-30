@@ -21,6 +21,11 @@ const SUBMIT: RepositoryOperation = {
   selector: 'button[type=submit]',
 }
 const SHOW: RepositoryOperation = { ...SUBMIT, title: 'Show the bookings' }
+const CLOSE_BY_KEY: RepositoryOperation = {
+  kind: 'press',
+  title: 'Close the dialog',
+  key: 'Escape',
+}
 /** A required value of the harness page at a stop. */
 const ENABLED_STOP = [
   { path: 'enabled', mode: 'value', required: true },
@@ -50,6 +55,7 @@ type Stop = {
 async function makeRun(
   context: TestContext,
   [first, ...others]: [Stop, ...Stop[]],
+  operation = SUBMIT,
 ): Promise<ConfiguredRuntimeHarness> {
   const stops = [first, ...others]
   assert.equal(first.line, 1)
@@ -67,8 +73,8 @@ async function makeRun(
       fixture: { source: FIVE_LINES, citationEndLine: 5 },
       operations: {
         operations: stops.some((stop) => stop.operation === 2)
-          ? [SUBMIT, SHOW]
-          : [SUBMIT],
+          ? [operation, SHOW]
+          : [operation],
         stopOperations: stops.map((stop) => stop.operation ?? 1),
         stopParticipants: stops.map(({ side }) => side ?? 'browser'),
       },
@@ -91,8 +97,9 @@ async function makeRun(
 async function openRun(
   context: TestContext,
   stops: [Stop, ...Stop[]],
+  operation = SUBMIT,
 ): Promise<ConfiguredRuntimeHarness> {
-  const harness = await makeRun(context, stops)
+  const harness = await makeRun(context, stops, operation)
   await harness.run.prepare()
   return harness
 }
@@ -572,6 +579,59 @@ test('a hit of the second stop just before the click is let go on, and the one a
   assert.equal(inputsBefore, 0)
   assert.equal(shown, 1)
   assert.equal(run.view().snapshots.length, 1)
+})
+
+// Value: protects=a line that also runs by a timer pauses right before a key press: the hit is let go on and the key goes out once the page runs; fails_when=the press is refused because the page was paused, and the learner has to start again although nothing of theirs was in the way; no_claim=a page that stays paused, which still gets no key (pressOperationSend.test.ts)
+test('a key press waits for a hit that is let go on instead of being refused', async (context) => {
+  // Arrange: once both breakpoints stand, the page takes its time to settle, so the key waits.
+  const harness = await openRun(
+    context,
+    [{ line: 1 }, { line: 3 }],
+    CLOSE_BY_KEY,
+  )
+  const { run } = harness
+  const armStops = run['armStopsOfOperation'].bind(run)
+  let settlePage: (() => void) | undefined
+  run['armStopsOfOperation'] = async (index): Promise<void> => {
+    await armStops(index)
+    settlePage = harness.holdReadyStateReads()
+  }
+  run.action('press-1', OPERATION_ACTION)
+  await waitUntil(() => settlePage, 'both breakpoints')
+  const [, second] = harness.acknowledgeOwnedBreakpointsInPage()
+
+  // Act: the page stands as the key would go out, and the debugger names the breakpoint a moment later.
+  harness.emitCdpPauseAt({
+    scriptId: 'actual',
+    lineNumber: 2,
+    columnNumber: 0,
+    functionName: 'tick',
+    hitBreakpoints: ['mapped-source'],
+  })
+  const looksBefore = harness.pagePausedReads()
+  settlePage!()
+  await waitUntil(
+    () => harness.pagePausedReads() > looksBefore,
+    'the look at the page right before the key',
+  )
+  harness.emitStopped({
+    hitBreakpointIds: [second!],
+    source: { line: 3, column: 1 },
+  })
+  await waitUntil(
+    () =>
+      run.view().status === 'failed' ||
+      run.view().operations?.[0]?.ack === 'yes',
+    "the page's answer to the key",
+  )
+
+  // Assert
+  assert.deepEqual(plain(run.view().failures), [])
+  assert.deepEqual(plain(harness.keys), [
+    { type: 'keyDown', key: 'Escape' },
+    { type: 'keyUp', key: 'Escape' },
+  ])
+  assert.deepEqual(plain(harness.lostKeys), [])
 })
 
 // Value: protects=the debugger renews the stack of a pause that waits behind the learner's, as js-debug does once it has read a source map, and the pause is still shown in its turn; fails_when=the renewal is taken for a resume by somebody else and ends the run while the learner reads; no_claim=when js-debug renews a stack
