@@ -738,6 +738,62 @@ test('the run resource says that the server compiles the page, for how long, and
   assert.equal(before.materialSignature, after.materialSignature)
 })
 
+// Value: protects=the next question after a run whose Chrome was still ending when Codebook stopped looking (a busy computer, 2026-12-31); fails_when=the refused start names neither that run nor the stop that releases it; no_claim=how long a Chrome takes to end
+test('a start beside a run whose release failed names that run and the stop that lets the next one start', async (context) => {
+  // Arrange
+  const { service, configuration, environment } =
+    await configuredServiceHarness(context)
+  const createRuntime = environment.createRuntime
+  let isChromeGone = false
+  environment.createRuntime = async (...arguments_) => {
+    const runtime = await createRuntime(...arguments_),
+      stop = runtime.stop.bind(runtime)
+    runtime.stop = async (): Promise<void> => {
+      if (!isChromeGone)
+        throw new Error('owned browser close: Chrome is still there')
+      await stop()
+    }
+    return runtime
+  }
+  const start = (key: string) =>
+    service.start({
+      instanceId: service.instanceId,
+      profile: 'repository-browser',
+      key,
+      configuration,
+    })
+  const first = start('first')
+  await service.record(first).preparation
+  await assert.rejects(service.stop(first))
+
+  // Act
+  let refusal: unknown
+  try {
+    start('second')
+  } catch (error) {
+    refusal = error
+  }
+  isChromeGone = true
+  await service.stop(first)
+  const second = start('second')
+
+  // Assert
+  assert.ok(refusal instanceof StudyError)
+  const { code, message, recovery } = refusal.describe()
+  assert.equal(code, 'BUSY')
+  assert.equal(
+    message,
+    `Run ${first.runId} is over, but Codebook did not see everything end that it had started for it. Nothing was started.`,
+  )
+  assert.match(
+    recovery,
+    new RegExp(`^Call codebook_stop for run ${first.runId} once more`),
+  )
+  assert.equal(service.state(service.record(second)).state, 'preparing')
+  await service.record(second).preparation
+  await service.stop(second)
+})
+
 test('repository entry rejects missing configuration and unknown profiles without input', async (context) => {
   // Arrange
   const { service, configuration, runtimes } =

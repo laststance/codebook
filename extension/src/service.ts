@@ -1367,6 +1367,27 @@ function assertRustTestPrerequisitesReady(prerequisites: {
     )
 }
 
+/**
+ * Words the refusal of a start while an earlier run still holds what it started.
+ *
+ * Why it exists: a run whose Chrome or server was not seen to end in time stays unreleased, and only another stop looks again; a chat that read "another run" alone did not know which one, or that it had to be stopped once more.
+ * Called by {@link StudyService.start}.
+ * @param holder - The run that is not released.
+ * @returns The `BUSY` refusal, which names the run and the stop to send when its release failed.
+ * @example runInTheWay(record).message // => 'Another run still owns resources.' while that run is under way
+ */
+function runInTheWay(holder: StudyRecord): StudyError {
+  if (!holder.cleanupError || holder.stopping)
+    return new StudyError('BUSY', 'Another run still owns resources.')
+  const message = `Run ${holder.id} is over, but Codebook did not see everything end that it had started for it. Nothing was started.`
+  return new StudyError(
+    'BUSY',
+    message,
+    holder.cleanupError.causeDetail,
+    `Call codebook_stop for run ${holder.id} once more: it looks again, and releases the run when all of it has ended. Then start again. When that stop fails too, tell the learner what its cause names, so that they can end it.`,
+  )
+}
+
 /** How long a run may take in all: one that builds the project's code first gets the time of that build on top, so a first build of minutes leaves the learner as long at the stops as any other. @example wholeRunLimitMs({ profile: 'rust-test', configuration }) // => 1_800_000 */
 function wholeRunLimitMs(
   run: Pick<StartIntent, 'profile' | 'configuration'>,
@@ -3438,8 +3459,8 @@ export class StudyService {
     }
     this.assertReaderIdleFor(intent.profile)
     this.refuseWhileScriptConfirmationIsOpen()
-    if ([...this.records.values()].some((record) => !record.stopped))
-      throw new StudyError('BUSY', 'Another run still owns resources.')
+    const holder = [...this.records.values()].find((record) => !record.stopped)
+    if (holder) throw runInTheWay(holder)
     this.reserveRunSlot(refusal)
     const createdAt = this.now()
     const timeout = wholeRunLimitMs(intent)
