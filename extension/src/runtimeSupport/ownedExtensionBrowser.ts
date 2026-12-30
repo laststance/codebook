@@ -1038,6 +1038,28 @@ function tabsToPress(
     : tabs.filter(({ url }) => url === BLANK_PAGE_URL)
 }
 
+/** Has a page before the learner who presses; Chrome 154 loses fewer popups then. The command takes the page, not its tab, and nothing happens without one. */
+async function bringForward(
+  { cdp }: Session,
+  targetId: string | undefined,
+): Promise<void> {
+  if (targetId === undefined) return
+  await cdp
+    .request('Target.activateTarget', { targetId })
+    .catch(() => undefined)
+}
+
+/** Finds the page of a tab by its address. @returns `undefined` when two pages show it: they cannot be told apart, and the tab to press is in front already. */
+function solePageAt(
+  targets: readonly CdpTargetInfo[],
+  url: string,
+): string | undefined {
+  const pages = targets.filter(
+    (target) => target.type === 'page' && target.url === url,
+  )
+  return pages.length === 1 ? pages[0]?.targetId : undefined
+}
+
 /** Presses the extension's icon on one tab. @returns `false` for a tab that shows in no window. */
 function pressTab(session: Session, targetId: string): Promise<boolean> {
   return extensionCommand(
@@ -1064,27 +1086,19 @@ async function triggerAction(
   tabTargetId: string | undefined,
 ): Promise<void> {
   const budget = new PollBudget(EXTENSION_OPEN_BOUND_MS)
-  /** Has a page before the learner who presses; Chrome 154 loses fewer popups then. The command takes the page, not its tab. */
-  const bringForward = (targetId: string): Promise<unknown> =>
-    session.cdp
-      .request('Target.activateTarget', { targetId })
-      .catch(() => undefined)
   // Try every tab with that page; the lists are read again after a pause, the last time when the bound has passed.
   for (;;) {
     // Codebook's own page first: which tab is in front then tells its tab from another one of the same address.
-    if (tabTargetId !== undefined) await bringForward(tabTargetId)
+    await bringForward(session, tabTargetId)
     const targets = readCdpTargets(
       await requestWithin(session.cdp, budget, 'Target.getTargets', {
         filter: [{ type: 'tab' }, { type: 'page' }],
       }),
     )
     for (const { targetId, url } of tabsToPress(targets, tabTargetId)) {
-      const pages = targets.filter(
-        (target) => target.type === 'page' && target.url === url,
-      )
-      // Two pages of one address cannot be told apart, and the tab to press is in front already.
-      if (tabTargetId === undefined && pages[0] && pages.length === 1)
-        await bringForward(pages[0].targetId)
+      // Codebook's page stands there already.
+      if (tabTargetId === undefined)
+        await bringForward(session, solePageAt(targets, url))
       const isTriggered = await pressTab(session, targetId)
       if (isTriggered) return
     }
