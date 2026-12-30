@@ -32,6 +32,10 @@ export const POPUP_SOURCE_TEXT =
 export const WORKER_SOURCE_TEXT =
   'chrome.runtime.onMessage.addListener((message, sender, reply) => {\n  reply({ pong: message.type })\n})\n'
 
+/** The executed file of the stop in the extension's own server, three lines. */
+export const SERVER_SOURCE_TEXT =
+  "app.post('/links', (request, response) => {\n  response.status(201).json({ saved: request.body.url })\n})\n"
+
 /**
  * Builds what a resolved declaration tells the history: the extension `Bookmark Notes 1.2.0`, a popup, a page stop at `popup.js:2` and a service-worker stop at `worker.js:2`.
  * @returns The identity the run hands its history starter.
@@ -54,15 +58,33 @@ export function extensionIdentity(): ExtensionHistoryIdentity {
 }
 
 /**
+ * Builds what the declaration of a run with the extension's own server tells the history: that of {@link extensionIdentity}, the server on port 4230 and a stop in its route at `server/server.js:2`.
+ * @returns The identity the run hands its history starter.
+ * @example extensionServerIdentity().declaredStops[2]?.context // => 'api-server'
+ */
+export function extensionServerIdentity(): ExtensionHistoryIdentity {
+  const identity = extensionIdentity()
+  return {
+    ...identity,
+    declaredStops: [
+      ...identity.declaredStops,
+      { index: 3, path: 'server/server.js', line: 2, context: 'api-server' },
+    ],
+    apiServer: { packageRoot: 'server', entry: 'server.js', port: 4230 },
+  }
+}
+
+/**
  * Builds the header input of an extension history, the way the run builds it.
  * @param workspaceKey - The workspace key.
+ * @param identity - What the declaration told; the popup without a server when omitted.
  * @returns The header without its `formatVersion`, which the store stamps.
  * @example const header = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
  */
 export function extensionHistoryHeader(
   workspaceKey: string,
+  identity: ExtensionHistoryIdentity = extensionIdentity(),
 ): Omit<ExtensionHistoryHeader, 'formatVersion'> {
-  const identity = extensionIdentity()
   const instanceId = randomUUID()
   const runId = randomUUID()
   return {
@@ -78,6 +100,7 @@ export function extensionHistoryHeader(
     declaredStops: identity.declaredStops.map((stop) => ({ ...stop })),
     repositoryRevision: { revision: 'abc1234', dirty: false },
     chrome: { version: identity.chromeVersion },
+    ...(identity.apiServer && { apiServer: identity.apiServer }),
   }
 }
 
@@ -97,6 +120,47 @@ export function pngOf(width: number, height: number, salt: string): Buffer {
   return Buffer.concat([header, Buffer.from(salt)])
 }
 
+/** What a stop of each context stands in: its file with its text, the function and one local of it, and the address of what runs it. */
+const STOP_PLACES: Record<
+  ExtensionStopContext,
+  {
+    path: string
+    text: string
+    functionName: string
+    local: { name: string; value: string }
+    targetUrl: string
+  }
+> = {
+  page: {
+    path: 'popup.js',
+    text: POPUP_SOURCE_TEXT,
+    functionName: 'onClick',
+    local: { name: 'type', value: '"ping"' },
+    targetUrl: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html',
+  },
+  'content-script': {
+    path: 'content.js',
+    text: POPUP_SOURCE_TEXT,
+    functionName: 'onClick',
+    local: { name: 'type', value: '"ping"' },
+    targetUrl: 'http://127.0.0.1:41234/index.html',
+  },
+  'service-worker': {
+    path: 'worker.js',
+    text: WORKER_SOURCE_TEXT,
+    functionName: 'onMessage',
+    local: { name: 'pong', value: '"ping"' },
+    targetUrl: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/worker.js',
+  },
+  'api-server': {
+    path: 'server/server.js',
+    text: SERVER_SOURCE_TEXT,
+    functionName: 'saveLink',
+    local: { name: 'url', value: '"https://example.com/article"' },
+    targetUrl: 'http://127.0.0.1:4230/',
+  },
+}
+
 /**
  * Builds the run's capture of one stop with a presentable snapshot: the top frame at the stop's line with its source text, a local scope and one variable.
  * @param options - Which stop, its context and file, the executed text and the worker generation.
@@ -110,22 +174,15 @@ export function capturedStop(options: {
   targetUrl?: string
   text?: string
 }): CapturedExtensionStop {
-  const isPage = options.context === 'page'
-  const isContentScript = options.context === 'content-script'
-  const isDocumentContext = isPage || isContentScript
-  const text =
-    options.text ?? (isDocumentContext ? POPUP_SOURCE_TEXT : WORKER_SOURCE_TEXT)
-  const path = isPage
-    ? 'popup.js'
-    : isContentScript
-      ? 'content.js'
-      : 'worker.js'
+  const place = STOP_PLACES[options.context]
+  const text = options.text ?? place.text
+  const { path } = place
   const hash = sha256(text)
   const snapshot: ReplayDebugSnapshot = {
     version: 1,
     frames: [
       {
-        name: isDocumentContext ? 'onClick' : 'onMessage',
+        name: place.functionName,
         line: 2,
         column: 1,
         source: { name: path, text, hash, line: 2 },
@@ -134,26 +191,22 @@ export function capturedStop(options: {
     ],
     variables: [
       {
-        name: isDocumentContext ? 'type' : 'pong',
-        value: '"ping"',
+        ...place.local,
         type: 'string',
         children: [],
       },
     ],
     limitations: [],
   }
-  const defaultTargetUrl = isPage
-    ? 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html'
-    : isContentScript
-      ? 'http://127.0.0.1:41234/index.html'
-      : 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/worker.js'
   return {
     stopIndex: options.stopIndex,
     path,
     line: 2,
     context: options.context,
-    workerGeneration: options.workerGeneration ?? (isDocumentContext ? 0 : 1),
-    targetUrl: options.targetUrl ?? defaultTargetUrl,
+    workerGeneration:
+      options.workerGeneration ??
+      (options.context === 'service-worker' ? 1 : 0),
+    targetUrl: options.targetUrl ?? place.targetUrl,
     sha256: hash,
     capturedAtMs: 0,
     snapshot,
