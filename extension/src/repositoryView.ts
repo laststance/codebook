@@ -64,7 +64,7 @@ export interface RepositoryViewMessage {
   loading: boolean
   saving: boolean
   error?: string
-  /** The books that the pane offers: the latest ones, and the one it shows ({@link RepositoryBookStore.list}). */
+  /** The books that the pane offers: the latest ones, and those opened in this window ({@link RepositoryBookStore.list}). */
   catalog: ListedBook[]
   /** How many older books the library keeps that `catalog` leaves out. */
   unlistedBooks: number

@@ -3955,6 +3955,61 @@ test('an article older than the listed books opens at the saved place and stays 
   assert.equal(harness.reader.inspect().view.book?.latestRevision, 2)
 })
 
+// Value: protects=a learner who reads a book that 64 later ones have pushed out of the list, looks at a listed one and wants to go back: the older book is still offered, also after the next publication; fails_when=the list keeps the shown book alone, so the learner needs a replay or the agent to get back; no_claim=a window that was loaded again, which begins with the latest books
+test('an older book stays in the Book list after the learner chose another one, so that the way back stays open', async (context) => {
+  // Arrange: 64 books are later than the one the learner opened first.
+  const harness = await readerHarness(context)
+  const publication = { expectedRevision: 0, document: harness.document }
+  await harness.store.publish({ ...publication, bookId: 'login', key: 'one' })
+  const longAgo = new Date('2025-06-01')
+  await utimes(
+    join(harness.library.directory, 'architecture.book.v2.json'),
+    longAgo,
+    longAgo,
+  )
+  await copyBook(
+    harness.library.directory,
+    'login',
+    Array.from({ length: 63 }, (_, index) => `question-${index + 1}`),
+  )
+  await harness.reader.open(harness.selection)
+  const offered = () => {
+    const { catalog, selection, unlistedBooks } = harness.reader.inspect().view
+    return {
+      selected: selection?.bookId,
+      isOlderBookOffered: catalog.some(
+        ({ bookId, status }) =>
+          bookId === 'architecture' && status === 'available',
+      ),
+      listed: catalog.length,
+      unlistedBooks,
+    }
+  }
+
+  // Act
+  await harness.reader.open({ ...harness.selection, bookId: 'login' })
+  const afterChoice = offered()
+  await harness.store.publish({ ...publication, bookId: 'zoom', key: 'zoom' })
+  await harness.reader.published()
+  const afterPublication = offered()
+  await harness.reader.open(harness.selection)
+
+  // Assert
+  assert.deepEqual(afterChoice, {
+    selected: 'login',
+    isOlderBookOffered: true,
+    listed: 65,
+    unlistedBooks: 0,
+  })
+  assert.deepEqual(afterPublication, {
+    selected: 'login',
+    isOlderBookOffered: true,
+    listed: 65,
+    unlistedBooks: 1,
+  })
+  assert.equal(offered().selected, 'architecture')
+})
+
 test('secondary citation edits and unsaved editor changes require review while historical understanding stays retained', async (context) => {
   // Arrange
   const harness = await readerHarness(context)

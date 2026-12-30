@@ -58,7 +58,7 @@ export interface ListedBook {
 
 /** What {@link RepositoryBookStore.list} answers. */
 export interface RepositoryBookList {
-  /** The books written last, at most {@link BOOK_LIST_LIMIT}, and the one the caller has open, sorted by id. */
+  /** The books written last, at most {@link BOOK_LIST_LIMIT}, and those the caller asked for, sorted by id. */
   books: ListedBook[]
   /** How many books the library keeps, in both of its folders. */
   total: number
@@ -83,14 +83,16 @@ export class RepositoryBookStore {
   ) {}
 
   /**
-   * Lists the books written last, read one at a time, so that a library of any size answers in bounded time; called for the Repository Wiki ({@link RepositoryReader}) and for a chat ({@link readRepositoryResource}).
+   * Lists the books written last, read one at a time; of the others it reads none, however many there are. Called for the Repository Wiki ({@link RepositoryReader}) and for a chat ({@link readRepositoryResource}).
    * A book that cannot be read is listed with the reason and hides no other one. A link in the place of the second folder is such an entry too, named `books/`.
    * The time is that of the file. A copy or a restored backup can change it: then other books are listed, and each still opens by its id.
-   * @param openBookId - A book that is listed whatever its age: the one the reader shows.
+   * @param openedBookIds - Books that are listed whatever their age: the ones opened in the Repository Wiki. An id that no book has is passed over.
    * @returns The listed books, how many there are, and the ids of the others.
    * @example await books.list() // => { books: [{ bookId: 'architecture', revision: 2, … }, …], total: 71, unlistedBookIds: ['first-question', …] }
    */
-  async list(openBookId?: string): Promise<RepositoryBookList> {
+  async list(
+    openedBookIds: Iterable<string> = [],
+  ): Promise<RepositoryBookList> {
     await mkdir(this.library.directory, {
       recursive: true,
       mode: PRIVATE_DIRECTORY_MODE,
@@ -101,8 +103,8 @@ export class RepositoryBookStore {
     const files = new Map([...later.files, ...inOwnFolder])
     const newestFirst = await bookIdsNewestFirst(files)
     const listedIds = new Set(newestFirst.slice(0, BOOK_LIST_LIMIT))
-    if (openBookId !== undefined && files.has(openBookId))
-      listedIds.add(openBookId)
+    for (const bookId of openedBookIds)
+      if (files.has(bookId)) listedIds.add(bookId)
     const books: ListedBook[] = []
     for (const bookId of [...listedIds].sort())
       books.push(await this.describe(bookId))

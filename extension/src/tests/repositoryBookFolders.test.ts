@@ -268,8 +268,8 @@ test('a later book of the first format gets its next revision beside its file', 
   assert.equal((await books.read('login', 1)).latestRevision, 2)
 })
 
-// Value: protects=the list of a large library: the books of the latest questions are described, the older ones are counted and named, and the one that is open stays in the list; fails_when=the list holds more than it says, an older book is neither listed nor named, or the open one disappears from it; no_claim=the pane's words (repository-return-qa.mjs)
-test('the list describes the sixty-four books written last and the open one, and names the ids of the older ones', async (context) => {
+// Value: protects=the list of a large library: the books of the latest questions are described, the older ones are counted and named, and the ones that were opened stay in the list; fails_when=the list holds more than it says, an older book is neither listed nor named, or an opened one disappears from it; no_claim=the pane's words (repository-return-qa.mjs)
+test('the list describes the sixty-four books written last and the opened ones, and names the ids of the older ones', async (context) => {
   // Arrange: 63 questions a minute apart from January 2026 on, `architecture` in 2025, two of now.
   const { books, intent, path } = await fullLibrary(context)
   await utimes(path, new Date('2025-06-01'), new Date('2025-06-01'))
@@ -278,8 +278,9 @@ test('the list describes the sixty-four books written last and the open one, and
 
   // Act
   const latest = await books.list()
-  const withOpenBook = await books.list('architecture')
-  const withUnknownBook = await books.list('never-published')
+  const withOpenedBook = await books.list(['architecture'])
+  const withBothOlderBooks = await books.list(['question-1', 'architecture'])
+  const withUnknownBook = await books.list(['never-published'])
 
   // Assert
   assert.equal(latest.total, 66)
@@ -289,9 +290,11 @@ test('the list describes the sixty-four books written last and the open one, and
     latest.books.some(({ bookId }) => bookId === 'login'),
     true,
   )
-  assert.equal(withOpenBook.books.length, 65)
-  assert.deepEqual(withOpenBook.unlistedBookIds, ['question-1'])
-  assert.deepEqual(withOpenBook.books[0], {
+  assert.equal(withOpenedBook.books.length, 65)
+  assert.deepEqual(withOpenedBook.unlistedBookIds, ['question-1'])
+  assert.equal(withBothOlderBooks.books.length, 66)
+  assert.deepEqual(withBothOlderBooks.unlistedBookIds, [])
+  assert.deepEqual(withOpenedBook.books[0], {
     bookId: 'architecture',
     revision: 1,
     title: 'Module architecture',

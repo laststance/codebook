@@ -348,6 +348,8 @@ export class RepositoryReader {
   private catalog: ListedBook[] = []
   /** How many older books the library keeps that {@link catalog} leaves out. */
   private unlistedBooks = 0
+  /** The books whose articles this reader has shown. {@link catalog} keeps them whatever their age, so that a learner who chooses another one can go back. */
+  private readonly openedBookIds = new Set<string>()
   private book?: Awaited<ReturnType<RepositoryBookStore['read']>>
   private selection?: RepositorySelection
   private progress?: LearnerProgress
@@ -609,7 +611,7 @@ export class RepositoryReader {
   }
 
   /**
-   * Reads the learner's progress and the library's list; called by {@link open}. The progress comes first: the list has to hold the book that is opened also when it is older than every other one there.
+   * Reads the learner's progress and the library's list; called by {@link open}. The progress comes first: the list has to hold the book that is opened also when it is older than every other one there, as it holds the ones opened before it.
    * @param store - The library.
    * @param input - The article the caller asked for.
    * @returns The list, the progress or why it could not be read, and the article to open: the one asked for, else the learner's saved one or the one shown last.
@@ -621,7 +623,11 @@ export class RepositoryReader {
   ) {
     const learner = await readLearnerProgress(store.library)
     const requested = input ?? this.rememberedSelection(learner.progress)
-    return { learner, requested, list: await store.list(requested?.bookId) }
+    const list = await store.list([
+      ...this.openedBookIds,
+      ...(requested ? [requested.bookId] : []),
+    ])
+    return { learner, requested, list }
   }
 
   /**
@@ -1134,7 +1140,7 @@ export class RepositoryReader {
   async published(): Promise<void> {
     const generation = this.generation,
       store = await this.storage(),
-      list = await store.list(this.book?.bookId)
+      list = await store.list(this.openedBookIds)
     if (generation !== this.generation || this.disposed) return
     this.takeBookList(list)
     if (this.book)
@@ -1476,6 +1482,7 @@ export class RepositoryReader {
     source?.assertFocused()
     this.book = book
     this.selection = selection
+    this.openedBookIds.add(selection.bookId)
     this.revision++
     this.rendered = undefined
     this.sourceUri = undefined
