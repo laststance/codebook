@@ -90,6 +90,27 @@ test('words waiting for chat and a dispatched click with 1-based counts', () => 
   )
 })
 
+// Value: protects=a learner between two stops of one drag, or while a call still works, does not read that the action was performed; fails_when=the title of an action that goes on reads as done, or a performed one as going on; no_claim=when the run counts it (ownedChromeExtensionRunClicks)
+test('words an action whose work goes on apart from one that was performed', () => {
+  // Act / Assert
+  assert.equal(
+    statusItem({
+      clicksPerformed: 1,
+      dispatchedClickTitle: 'Move Tea',
+      isClickGoingOn: true,
+    }),
+    'Performing "Move Tea" (1 of 2)…',
+  )
+  assert.equal(
+    statusItem({
+      clicksPerformed: 2,
+      dispatchedClickTitle: 'Move Tea',
+      isClickGoingOn: false,
+    }),
+    'Performed "Move Tea" (2 of 2)',
+  )
+})
+
 // Value: protects=DR3: a pause names its stop, the total and its context; fails_when=the context words or the order change; no_claim=the pinned frame
 test('words a pause with its stop number, the total and its context', () => {
   // Act / Assert

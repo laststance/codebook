@@ -143,7 +143,7 @@ test('a popup that closes in the middle of its last action leaves that action un
   assert.deepEqual(observed?.before, { value: 'value' })
 })
 
-// Value: protects=the status tells which action is going on while its work has not ended; fails_when=it names the action before it, or waits for the next one; no_claim=its wording at a pause
+// Value: protects=the status tells which action is going on while its work has not ended; fails_when=it names the action before it, waits for the next one, or calls it performed; no_claim=its wording at a pause
 test('the status names the action whose work still goes on', async () => {
   // Arrange
   const work = defer<void>()
@@ -159,7 +159,7 @@ test('the status names the action whose work still goes on', async () => {
       'Open dialog',
       'Confirm',
     ]).statusItem,
-    'Performed "Open dialog" (1 of 2)',
+    'Performing "Open dialog" (1 of 2)…',
   )
   work.resolve()
   await harness.run.stop()
