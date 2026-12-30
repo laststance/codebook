@@ -157,6 +157,7 @@ test('the row of an Extension replay starts with its saved title', () => {
     extensionName: 'Bookmarks',
     extensionVersion: '1.2.0',
     surfaceKind: 'popup',
+    operationCount: 1,
     declaredStopCount: 1,
     reachedStopCount: 1,
     stopCount: 1,

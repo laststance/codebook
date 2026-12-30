@@ -228,6 +228,10 @@ export type HistoryStorageDescriptor<Types extends HistoryTypes> = {
   /** How this profile's learning material is parsed, built and checked against the journal. */
   readonly learningMaterial: HistoryLearningMaterialCodec<Types>
   emptySummary(header: Types['Header']): Types['Summary']
+  /** Says of a header that a later Codebook wrote whose it is and what a list shows of it; nothing for any other header. A profile without it lists no such history. */
+  summarizeNewer?(
+    value: unknown,
+  ): { workspaceKey: WorkspaceKey; summary: Types['Summary'] } | undefined
   /** Counts a verified history into a summary. */
   summarize(input: {
     history: Pick<

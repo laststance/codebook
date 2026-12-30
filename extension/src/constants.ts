@@ -96,6 +96,8 @@ export const GUARDED_VISIT_API = '1.77'
 export const OTHER_SITE_API = '1.78'
 /** The API since which a popup or an extension page is followed from its opening on, with the requests it sends. */
 export const EXTENSION_OPENING_API = '1.79'
+/** The API from which the operations of a chrome-extension run stand in its history, so that a run in which no stop paused is kept too. */
+export const EXTENSION_OPERATION_ENTRIES_API = '1.81'
 /** The first MCP API whose chrome-extension runs start the extension's own server and take values that the learner types. */
 export const EXTENSION_SERVER_API = '1.80'
 /** The API from which a history's own page lists what a saved explanation cites ({@link listCitableEvents}). */
@@ -5803,7 +5805,7 @@ export const CHROME_EXTENSION_MINIMUM_EXTENSION_VERSION = '0.2.59'
 // The chrome-extension history profile
 /** The folder of chrome-extension histories beside `node-tests.v1` and `node-servers.v1`; 0.2.69.0 builds no store for it, so a revert leaves its histories on disk, unlisted and never deleted. */
 export const CHROME_EXTENSION_HISTORY_DIRECTORY = 'chrome-extensions.v1'
-/** The `formatVersion` of a chrome-extension history header by run kind: `unpacked` popup/page runs keep 1, `wxtBuild` popup/page runs write 2, `contentScript` runs (unpacked or WXT) write 3, `general` (4) holds what those cannot: a `project-build` run, or more than {@link EXTENSION_HISTORY_EARLY_STOP_LIMIT} stops, on any surface; and `operations` (5) adds the operation a stop names, the page behind a popup, what the extension sent and why a stop was missed: every popup or page run since API 1.79, and a `contentScript` run with a stop that names an operation; `server` (6) holds a run with the extension's own server (`apiServer`, API 1.80). */
+/** The `formatVersion` of a chrome-extension history header by run kind: `unpacked` popup/page runs keep 1, `wxtBuild` popup/page runs write 2, `contentScript` runs (unpacked or WXT) write 3, `general` (4) holds what those cannot: a `project-build` run, or more than {@link EXTENSION_HISTORY_EARLY_STOP_LIMIT} stops, on any surface; and `operations` (5) adds the operation a stop names, the page behind a popup, what the extension sent and why a stop was missed: every popup or page run since API 1.79, and a `contentScript` run with a stop that names an operation; `server` (6) holds a run with the extension's own server (`apiServer`, API 1.80); and `operationEntries` (7), which every new run writes, holds any of them, with the run's operations on its timeline and what the controls made of them. */
 export const CHROME_EXTENSION_HISTORY_HEADER_FORMATS = {
   unpacked: 1,
   wxtBuild: 2,
@@ -5811,7 +5813,27 @@ export const CHROME_EXTENSION_HISTORY_HEADER_FORMATS = {
   general: 4,
   operations: 5,
   server: 6,
+  operationEntries: 7,
 } as const
+/** The newest `formatVersion` of a chrome-extension history header, the one every new run writes; a header above it is one of a newer Codebook. */
+export const CHROME_EXTENSION_HISTORY_NEWEST_FORMAT =
+  CHROME_EXTENSION_HISTORY_HEADER_FORMATS.operationEntries
+/** The kinds of an operation that a chrome-extension history can name, as the declaration of the run names them. */
+export const EXTENSION_HISTORY_OPERATION_KINDS = [
+  'click',
+  'dblclick',
+  'text',
+  'choose',
+  'press',
+  'reload',
+  'contextmenu',
+  'drag',
+  'toolbar',
+] as const
+/** The longest title of an operation that a chrome-extension history keeps: a declared title of {@link EXTENSION_CLICK_TITLE_LIMIT_CHARS} can grow where the mask is longer than what it hides. */
+export const EXTENSION_HISTORY_OPERATION_TITLE_LIMIT_CHARS = 256
+/** The most sentences about what the controls made of a run's operations that its result keeps: far more than {@link EXTENSION_CLICK_LIMIT} operations with their inputs give. */
+export const EXTENSION_HISTORY_VALUE_NOTE_LIMIT = 100
 /** The `version` of a chrome-extension history's seal, separate from the header format so a header change never rejects existing seals. */
 export const CHROME_EXTENSION_HISTORY_SEAL_VERSION = 1
 /** The most entries one chrome-extension history holds: every frame the budget admits ({@link MAX_RECORDING_FRAMES}) plus 1,000 for pauses, captures, closes and the result. */
@@ -5856,9 +5878,12 @@ export const EXTENSION_HISTORY_KNOWN_CONTEXTS: readonly string[] = [
 /** The cause of the terminal result a chrome-extension history appends when its run ended before the result was read; the capture evaluation judges a result with this cause as no recorded result. */
 export const EXTENSION_HISTORY_RESULT_UNREAD_CAUSE =
   'The run ended before its result was read.'
-/** What the run resource and a save answer for a chrome-extension run that ended before any declared stop paused: its empty history was removed at the seal. */
+/** What the run resource and a save answer for a chrome-extension run in which no stop paused and no operation began: its empty history was removed at the seal. */
 export const EXTENSION_HISTORY_EMPTY_MESSAGE =
-  'No declared stop was reached, so nothing was recorded.'
+  'No stop paused and no operation was performed, so there is nothing to replay.'
+/** What a chat does about such a run, beside {@link EXTENSION_HISTORY_EMPTY_MESSAGE}. */
+export const EXTENSION_HISTORY_EMPTY_NEXT =
+  'Tell the learner that there is nothing to replay; do not claim a saved replay.'
 /** How long a chrome-extension history waits at its end for the frames already queued before it seals; frames still queued then are dropped and the filmstrip reads incomplete. */
 export const EXTENSION_HISTORY_DRAIN_TIMEOUT_MS = 2_000
 /** The longest context, pause id, URL and path text an entry keeps. */
@@ -5877,6 +5902,8 @@ export const EXTENSION_HISTORY_REASON_CODES = {
   formatNewer: 'EXTENSION_HISTORY_FORMAT_NEWER',
   frameDamaged: 'EXTENSION_HISTORY_FRAME_DAMAGED',
 } as const
+/** The most characters an Extension replay shows of one observed value at its result; the run keeps up to {@link EXTENSION_OBSERVED_VALUE_LIMIT_CHARS}. */
+export const EXTENSION_REPLAY_OBSERVED_LIMIT_CHARS = 300
 /** The most decoded frames an Extension replay keeps in memory; a frame is loaded lazily by its hash and the least recently shown one leaves first. */
 export const EXTENSION_REPLAY_FRAME_CACHE_SIZE = 8
 /** The folder under the learning directory a removed history's folder is renamed into before it goes to the Trash; no listing or count scans it, so the rename is the removal's one atomic step. */

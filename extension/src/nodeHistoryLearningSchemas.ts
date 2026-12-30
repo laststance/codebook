@@ -5,7 +5,7 @@ import { HISTORY_SHARED_MAX_SEQUENCE } from './constants'
 import { nodeServerLearningReferenceSchema } from './nodeServerLearningSchemas'
 import { buildNodeLearningMaterialContentSchema } from './nodeTestHistorySchemas'
 
-/** Every entry a step of any history profile may cite (a node-script or rust-test history cites stops, outputs and its end): a node-server history has the request, stops, outputs, the response, the request failure or the sign-in (its own reference schema); a node-test history has stops, outputs and the result; a chrome-extension history has captured stops (with their context), pauses and the result. One schema for both, so a malformed step is refused at its own element, whichever profile its study id names. */
+/** Every entry a step of any history profile may cite (a node-script or rust-test history cites stops, outputs and its end): a node-server history has the request, stops, outputs, the response, the request failure or the sign-in (its own reference schema); a node-test history has stops, outputs and the result; a chrome-extension history has captured stops (with their context), pauses, operations and the result. One schema for both, so a malformed step is refused at its own element, whichever profile its study id names. */
 const [
   requestReference,
   serverStopReference,
@@ -36,6 +36,8 @@ const nodeHistoryReferenceSchema = z.discriminatedUnion('type', [
   }),
   // A pause of a chrome-extension history.
   chromeExtensionLearningReferenceSchema.options[1],
+  // An operation of a chrome-extension history.
+  chromeExtensionLearningReferenceSchema.options[3],
   z.strictObject({
     type: z.literal('result'),
     sequence: sharedSequence,
@@ -54,6 +56,6 @@ const nodeHistoryReferenceSchema = z.discriminatedUnion('type', [
 export const nodeHistoryLearningMaterialContentSchema =
   buildNodeLearningMaterialContentSchema(
     nodeHistoryReferenceSchema,
-    'Required for an observed or source-derived step: an entry of this history by its sequence number. node-test: a stop (with its sourceHash), an output (with its channel) or the result. node-script, rust-test, rust-bin, swift-test, bash-script and php-test: a stop (with its sourceHash), an output (with its channel) or the end. node-server: the request, a stop (with its sourceHash), an output (with its channel), the response, the request failure or the sign-in. chrome-extension: a captured stop (with its sourceHash and its context, page, content-script, service-worker or api-server), a pause (with its context) or the result. Omit it only for an unknown step.',
-    'Give it the reference of an entry of this history ({type, sequence}, with sourceHash for a stop and channel for an output): node-test cites stops, outputs and the result, node-script, rust-test, rust-bin, swift-test, bash-script and php-test stops, outputs and the end, node-server the request, stops, outputs, the response, the request failure or the sign-in, chrome-extension captured stops (with context), pauses and the result; or label it unknown.',
+    'Required for an observed or source-derived step: an entry of this history by its sequence number. node-test: a stop (with its sourceHash), an output (with its channel) or the result. node-script, rust-test, rust-bin, swift-test, bash-script and php-test: a stop (with its sourceHash), an output (with its channel) or the end. node-server: the request, a stop (with its sourceHash), an output (with its channel), the response, the request failure or the sign-in. chrome-extension: a captured stop (with its sourceHash and its context, page, content-script, service-worker or api-server), a pause (with its context), an operation or the result. Omit it only for an unknown step.',
+    'Give it the reference of an entry of this history ({type, sequence}, with sourceHash for a stop and channel for an output): node-test cites stops, outputs and the result, node-script, rust-test, rust-bin, swift-test, bash-script and php-test stops, outputs and the end, node-server the request, stops, outputs, the response, the request failure or the sign-in, chrome-extension captured stops (with context), pauses, operations and the result; or label it unknown.',
   )

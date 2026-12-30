@@ -1,7 +1,11 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import type { ExtensionPauseCloseReason } from '../../chromeExtensionHistorySchemas'
+import type {
+  ExtensionHistoryEntryOf,
+  ExtensionHistoryHeader,
+  ExtensionPauseCloseReason,
+} from '../../chromeExtensionHistorySchemas'
 import type { ExtensionHistoryResultFacts } from '../../chromeExtensionHistorySink'
 import type { ExtensionHistoryTypes } from '../../chromeExtensionHistoryTypes'
 import { createExtensionStorageDescriptor } from '../../chromeExtensionStorageDescriptor'
@@ -59,12 +63,36 @@ export type ExtensionScriptStep =
       capturedAtMs?: number
       /** Leaves the blob out of the folder, as a damaged history does. */
       withoutBlob?: boolean
+      /** The host page's document, in a history of a content script. */
+      documentGeneration?: number
+    }
+  | {
+      at: number
+      type: 'operation'
+      index: number
+      /** What was done; a click when omitted. */
+      kind?: ExtensionHistoryEntryOf<'operation'>['kind']
+      title: string
+      /** The host page's document, in a history of a content script. */
+      documentGeneration?: number
+    }
+  | {
+      at: number
+      type: 'operation-end'
+      index: number
+      /** How it ended; done when omitted. */
+      outcome?: ExtensionHistoryEntryOf<'operation-end'>['outcome']
     }
   | {
       at: number
       type: 'result'
-      /** What each operation sent, and the stops the run went without. */
+      /** What each operation sent, the stops the run went without, and what the controls made of the operations. */
       facts?: ExtensionHistoryResultFacts
+      /** What was observed; `a` before and `b` after, changed, when omitted. */
+      observed?: Pick<
+        ExtensionHistoryEntryOf<'result'>,
+        'outcome' | 'before' | 'after' | 'cause'
+      >
     }
 
 /** What {@link writeExtensionHistory} returns: the header and the journal sequence each step got. */
@@ -85,7 +113,7 @@ export type WrittenExtensionHistory = {
  * @param learningDirectory - The workspace's learning directory.
  * @param workspaceKey - The workspace key.
  * @param script - The steps in journal order; times never go back.
- * @param options - Whether to seal, and the question.
+ * @param options - Whether to seal, the question, and the surface when it is not the popup.
  * @returns The written history's identity.
  * @example const { studyId } = await writeExtensionHistory(directory, key, [{ at: 10, type: 'open', pauseId: 'p1', stopIndex: 1, context: 'page' }])
  */
@@ -93,7 +121,11 @@ export async function writeExtensionHistory(
   learningDirectory: string,
   workspaceKey: string,
   script: readonly ExtensionScriptStep[],
-  options: { seal?: boolean; question?: string } = {},
+  options: {
+    seal?: boolean
+    question?: string
+    surface?: ExtensionHistoryHeader['surface']
+  } = {},
 ): Promise<WrittenExtensionHistory> {
   let now = 0
   const store: NodeHistoryStore<ExtensionHistoryTypes> = new NodeHistoryStore(
@@ -104,6 +136,7 @@ export async function writeExtensionHistory(
   const header = {
     ...extensionHistoryHeader(workspaceKey),
     ...(options.question ? { question: options.question } : {}),
+    ...(options.surface ? { surface: options.surface } : {}),
   }
   const writer = await store.start(header)
   const sequences: number[] = []
@@ -168,12 +201,34 @@ export async function writeExtensionHistory(
         width,
         height,
         capturedAtMs: step.capturedAtMs ?? step.at,
+        ...(step.documentGeneration === undefined
+          ? {}
+          : { documentGeneration: step.documentGeneration }),
       })
-    } else
+    } else if (step.type === 'operation')
+      await writer.appendOperation({
+        index: step.index,
+        kind: step.kind ?? 'click',
+        title: step.title,
+        ...(step.documentGeneration === undefined
+          ? {}
+          : { documentGeneration: step.documentGeneration }),
+      })
+    else if (step.type === 'operation-end')
+      await writer.appendOperationEnd({
+        index: step.index,
+        outcome: step.outcome ?? 'done',
+      })
+    else
       await writer.appendResult({
-        outcome: 'changed',
-        before: { value: 'a' },
-        after: { value: 'b' },
+        ...(step.observed ?? {
+          outcome: 'changed',
+          before: { value: 'a' },
+          after: { value: 'b' },
+        }),
+        ...(step.facts?.valueNotes && {
+          valueNotes: [...step.facts.valueNotes],
+        }),
         ...(step.facts?.requests && { requests: [...step.facts.requests] }),
         ...(step.facts?.stopsMissed && {
           stopsMissed: [...step.facts.stopsMissed],

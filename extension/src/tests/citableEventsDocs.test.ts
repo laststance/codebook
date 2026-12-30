@@ -31,7 +31,7 @@ test('the help of every kind of run sends the chat to citableEvents, and to /eve
       [
         'chrome-extension',
         'chromeExtension',
-        'every captured stop (with the context its step has to name) and the result',
+        'every captured stop (with the context its step has to name), every operation (with its number, kind and title) and the result',
       ],
       ['node-test', 'nodeTest', 'every stop and the result'],
     ] as const

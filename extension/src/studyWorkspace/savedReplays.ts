@@ -28,6 +28,7 @@ import {
 } from '../utils/describeSavedReplay'
 import { explainedStopsOf } from '../utils/explainedStopsOf'
 import { isDeclaredResultNotSeen } from '../utils/isDeclaredResultNotSeen'
+import { isFromNewerCodebook } from '../utils/isFromNewerCodebook'
 import type { LibraryListSource } from '../utils/learningLibraryView'
 import { nameOfBrowserStudy } from '../utils/nameOfBrowserStudy'
 import { savedReplayKind } from '../utils/savedReplayKind'
@@ -249,6 +250,7 @@ export class SavedReplays {
         history.verification === 'verified' ? 'validated' : 'unavailable',
       ...(label ? { label } : {}),
       ...(history.reason ? { reason: history.reason } : {}),
+      ...(isFromNewerCodebook(history) ? { isFromNewerCodebook: true } : {}),
     }
   }
 
@@ -621,7 +623,8 @@ export class SavedReplays {
       savedAt: history.createdAt,
       version: `${history.status}:${history.materialRevision}`,
       isRepairable: false,
-      isRemovable: !isRecording,
+      // What a later Codebook saved stays as it is, a study as well.
+      isRemovable: !isRecording && !isFromNewerCodebook(history),
     }
     if (history.verification === 'unavailable')
       return {
@@ -664,7 +667,11 @@ export class SavedReplays {
             result: words.slice(
               `${history.title ?? history.question} · `.length,
             ),
-            stops: explainedStopsOf(history),
+            // An Extension replay without a stop says so in its words; there is nothing to count.
+            ...(history.profile === 'chrome-extension' &&
+            history.stopCount === 0
+              ? {}
+              : { stops: explainedStopsOf(history) }),
           }),
       understanding: await this.marksOf(
         store,

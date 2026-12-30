@@ -1,6 +1,9 @@
 import type { ChromeExtensionHistoryRecorder } from '../chromeExtensionHistoryRecorder'
 import type { ExtensionHistorySummary } from '../chromeExtensionHistoryTypes'
-import { EXTENSION_HISTORY_EMPTY_MESSAGE } from '../constants'
+import {
+  EXTENSION_HISTORY_EMPTY_MESSAGE,
+  EXTENSION_HISTORY_EMPTY_NEXT,
+} from '../constants'
 
 /** What {@link projectChromeExtensionHistory} reads of an extension run's history. */
 type ChromeExtensionHistoryProjectionInput = {
@@ -35,7 +38,7 @@ type ChromeExtensionHistoryProjection = {
 
 /**
  * Projects an extension run's history for the run resource: its state, where its journal is read, the capture codes of the sealed history and the issue a history that is unavailable, failing or unsealable reports.
- * Called by {@link StudyService.state} for a chrome-extension run. The live run is unaffected by every state; a saved replay is claimed only from a sealed history with an empty `captureMissing`.
+ * Called by {@link StudyService.state} for a chrome-extension run. The live run is unaffected by every state. Whether a replay is saved is `history: "sealed"` alone; what it lacks is `captureMissing`, and what was observed is the run's own `observed`: none of the three says another.
  * @param input - The run's recorder or the cause it has none, and the history's URI.
  * @returns The `chromeExtension` fields of the history.
  * @example projectChromeExtensionHistory({ recorder: undefined, unavailable: 'storage is full.', historyUri }).history // => 'unavailable'
@@ -59,19 +62,18 @@ export function projectChromeExtensionHistory(
           }
         : {}),
     }
-  // A history sealed with no stop was removed with its folder: no URI answers, and a normal "nothing recorded" end is no failure.
+  const appendFailure = recorder.appendFailure
+  // An empty history was removed with its folder: no URI answers, and a normal "nothing recorded" end is no failure. One whose first entry could not be written says so.
   if (recorder.isRemovedAsEmpty)
     return {
       history: 'unavailable',
       historyIssue: {
         code: 'HISTORY_UNAVAILABLE',
-        message: EXTENSION_HISTORY_EMPTY_MESSAGE,
-        preserved:
-          'The run ended before any declared stop paused, so nothing was recorded for a replay.',
-        next: 'Tell the learner no stop was reached; do not claim a saved replay.',
+        message: appendFailure ?? EXTENSION_HISTORY_EMPTY_MESSAGE,
+        preserved: 'Nothing of the run was kept for a replay.',
+        next: EXTENSION_HISTORY_EMPTY_NEXT,
       },
     }
-  const appendFailure = recorder.appendFailure
   const historyIssue: ChromeExtensionHistoryIssue | undefined =
     recorder.status === 'failed'
       ? {
@@ -87,7 +89,7 @@ export function projectChromeExtensionHistory(
             message: appendFailure,
             preserved:
               'The live run goes on; the evidence recorded before the failure is kept and the history will seal as a partial replay.',
-            next: 'Go on explaining in the chat; claim a saved replay only from a sealed history whose captureMissing is empty.',
+            next: 'Go on explaining in the chat; once history reads sealed the replay is saved, and captureMissing names what it lacks.',
           }
         : undefined
   const summary = recorder.sealed?.summary

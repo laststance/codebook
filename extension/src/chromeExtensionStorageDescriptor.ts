@@ -2,6 +2,7 @@ import {
   extensionHistorySealSchema,
   parseExtensionHistoryEntry,
   parseExtensionHistoryHeader,
+  parseNewerExtensionHistoryHeader,
   type ExtensionHistoryEntry,
   type ExtensionHistoryHeader,
 } from './chromeExtensionHistorySchemas'
@@ -20,9 +21,9 @@ import {
 } from './chromeExtensionLearningSchemas'
 import {
   CHROME_EXTENSION_HISTORY_DIRECTORY,
-  CHROME_EXTENSION_HISTORY_HEADER_FORMATS,
+  CHROME_EXTENSION_HISTORY_NEWEST_FORMAT,
   CHROME_EXTENSION_PROFILE,
-  EXTENSION_HISTORY_EARLY_STOP_LIMIT,
+  EXTENSION_HISTORY_FORMAT_NEWER_TEXT,
   EXTENSION_HISTORY_JOURNAL_LIMIT_BYTES,
   EXTENSION_HISTORY_REASON_CODES as CODES,
   EXTENSION_HISTORY_SEAL_LIMIT_BYTES,
@@ -37,6 +38,7 @@ import {
   newExtensionJournalProgress,
   type ExtensionJournalProgress,
 } from './utils/extensionHistoryJournalRules'
+import { maskFactString } from './utils/maskFactString'
 import type { CitableEvent } from './utils/recordingJournalScan'
 import { removeTemporaryFrameBlobs } from './utils/removeTemporaryFrameBlobs'
 
@@ -51,7 +53,7 @@ const RECORDING_PENDING_CODES: readonly string[] = [
 ]
 
 /**
- * Reduces an entry to what a learning step may cite: a capture (by its source hash and the context, target URL and worker generation of its pause), a pause, and the result.
+ * Reduces an entry to what a learning step may cite: a capture (by its source hash and the context, target URL and worker generation of its pause), a pause, an operation, and the result.
  * @param entry - A journal entry.
  * @param progress - What the journal established through this entry; its pause supplies the capture's context.
  * @returns The citable form, or `undefined` for an entry no step may cite.
@@ -85,6 +87,14 @@ function citableExtensionEvent(
         : {}),
     }
   }
+  if (entry.type === 'operation')
+    return {
+      type: 'operation',
+      index: entry.index,
+      kind: entry.kind,
+      // Masked again, as every text of a history is before a chat reads it.
+      title: maskFactString(entry.title),
+    }
   return entry.type === 'result' ? { type: 'result' } : undefined
 }
 
@@ -95,7 +105,11 @@ function citableExtensionEvent(
  * @example emptyExtensionSummary(header).extensionName // => 'Notes'
  */
 function emptyExtensionSummary(
-  header: ExtensionHistoryHeader,
+  header: Pick<ExtensionHistoryHeader, 'studyId' | 'createdAt' | 'question'> & {
+    extension: { name: string; version: string }
+    surface: { kind: string }
+    declaredStops: readonly unknown[]
+  },
 ): ExtensionHistorySummary {
   return {
     studyId: header.studyId,
@@ -110,6 +124,7 @@ function emptyExtensionSummary(
     declaredStopCount: header.declaredStops.length,
     reachedStopCount: 0,
     stopCount: 0,
+    operationCount: 0,
     capturedStopCount: 0,
     captureComplete: false,
     captureMissing: [],
@@ -117,28 +132,6 @@ function emptyExtensionSummary(
     learningMissing: [],
     materialRevision: 0,
   }
-}
-
-/**
- * Picks the lowest header format that holds a run, so an older Codebook still opens every history it can read.
- * @param header - The header before its format is stamped.
- * @returns 6 for a run with the extension's own server; 5 for a popup or an extension page, whose requests are saved, and for a stop that names an operation; else 4 for a project's own build or more stops than the first formats hold, and 3 for any other `content-script` surface.
- * @example headerFormatOf(header) // => 3 for a content script's page with two stops
- */
-function headerFormatOf(
-  header: Omit<ExtensionHistoryHeader, 'formatVersion'>,
-): ExtensionHistoryHeader['formatVersion'] {
-  const formats = CHROME_EXTENSION_HISTORY_HEADER_FORMATS
-  if (header.apiServer !== undefined) return formats.server
-  if (
-    header.surface.kind !== 'content-script' ||
-    header.declaredStops.some(({ afterClick }) => afterClick !== undefined)
-  )
-    return formats.operations
-  return header.build?.tool === 'project' ||
-    header.declaredStops.length > EXTENSION_HISTORY_EARLY_STOP_LIMIT
-    ? formats.general
-    : formats.contentScript
 }
 
 /**
@@ -182,7 +175,8 @@ export function createExtensionStorageDescriptor(options?: {
     stampHeader: (input) =>
       parseExtensionHistoryHeader({
         ...input,
-        formatVersion: headerFormatOf(input),
+        // Every run can perform an operation, and only the newest format has a place for one.
+        formatVersion: CHROME_EXTENSION_HISTORY_NEWEST_FORMAT,
       }),
     parseHeader: parseExtensionHistoryHeader,
     parseSeal: (value) => extensionHistorySealSchema.parse(value),
@@ -218,6 +212,19 @@ export function createExtensionStorageDescriptor(options?: {
         )
     },
     emptySummary: emptyExtensionSummary,
+    summarizeNewer: (value) => {
+      const header = parseNewerExtensionHistoryHeader(value)
+      return (
+        header && {
+          workspaceKey: header.workspaceKey,
+          summary: {
+            ...emptyExtensionSummary(header),
+            reason: EXTENSION_HISTORY_FORMAT_NEWER_TEXT,
+            isFromNewerCodebook: true,
+          },
+        }
+      )
+    },
     summarize: ({ history, materialContent, materialRevision }) => {
       const { header, entries, seal } = history
       const opened = entries.filter((entry) => entry.type === 'pause-open')
@@ -251,6 +258,8 @@ export function createExtensionStorageDescriptor(options?: {
           stopCount: opened.length,
           reachedStopCount: new Set(opened.map((pause) => pause.stopIndex))
             .size,
+          operationCount: entries.filter((entry) => entry.type === 'operation')
+            .length,
           capturedStopCount: entries.filter((entry) => entry.type === 'capture')
             .length,
           ...(result ? { resultOutcome: result.outcome } : {}),

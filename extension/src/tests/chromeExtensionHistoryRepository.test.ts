@@ -131,8 +131,8 @@ test('an extension history cannot start when a server history takes the only pla
   )
 })
 
-// protects=a history whose header is written by a later format is not listed, not counted and never deleted; fails_when=it is listed, counted or its folder is removed; no_claim=what a newer Codebook writes into it
-test('a header of a newer format version is not listed, not counted and stays on disk', async (context) => {
+// Value: protects=a history that a later Codebook saved shows that it exists, takes its place of the limit and is never deleted; fails_when=it vanishes from the list or the count, reads as verified, or its folder is removed; no_claim=what a newer Codebook writes into it
+test('a header of a newer format version is listed as unavailable, counted and stays on disk', async (context) => {
   // Arrange
   const { repository, learningDirectory } = await openServerRepository(
     context,
@@ -145,7 +145,7 @@ test('a header of a newer format version is not listed, not counted and stays on
   await mkdir(folder, { recursive: true })
   await writeFile(
     join(folder, 'header.json'),
-    JSON.stringify({ ...header, formatVersion: 7 }),
+    JSON.stringify({ ...header, formatVersion: 8 }),
   )
   await writeFile(join(folder, 'events.jsonl'), '')
 
@@ -154,8 +154,21 @@ test('a header of a newer format version is not listed, not counted and stays on
   const counted = await repository.extensionHistories.countListedHistories(10)
 
   // Assert
-  assert.deepEqual(listed, [])
-  assert.equal(counted, 0)
+  assert.deepEqual(
+    listed.map(({ studyId, verification, reason }) => ({
+      studyId,
+      verification,
+      reason,
+    })),
+    [
+      {
+        studyId: header.studyId,
+        verification: 'unavailable',
+        reason: 'Recorded by a newer Codebook; update Codebook to open it.',
+      },
+    ],
+  )
+  assert.equal(counted, 1)
   assert.equal(existsSync(folder), true)
 })
 

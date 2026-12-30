@@ -5,10 +5,12 @@ import {
 } from './chromeExtensionHistoryFrames'
 import type {
   ExtensionHistoryEntryOf,
+  ExtensionOperationOutcome,
   ExtensionPauseCloseReason,
 } from './chromeExtensionHistorySchemas'
 import type {
   ChromeExtensionHistorySink,
+  ExtensionHistoryOperation,
   ExtensionHistoryPause,
   ExtensionHistoryResultFacts,
 } from './chromeExtensionHistorySink'
@@ -20,9 +22,10 @@ import {
   EXTENSION_HISTORY_REASON_CODES,
   EXTENSION_HISTORY_RESULT_UNREAD_CAUSE,
   EXTENSION_HISTORY_START_BOUND_MS,
+  EXTENSION_HISTORY_VALUE_NOTE_LIMIT,
   EXTENSION_SERVER_CONTEXT,
 } from './constants'
-import type { StudyId } from './domainTypes'
+import type { OperationNumber, StudyId } from './domainTypes'
 import { HistoryLimitReachedError } from './nodeHistoryJournalWriter'
 import type { ChromeExtensionObserved } from './runtime'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
@@ -92,7 +95,7 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     summary: ExtensionHistorySummary | undefined
     hash: string | undefined
   }
-  /** Whether the seal removed the history because no declared stop was reached, so nothing is left to open or save. */
+  /** Whether the seal removed the history because no stop paused and no operation began, so nothing is left to open or save. The status bar, the save notice and the MCP answer read it here; none of them works it out anew. */
   isRemovedAsEmpty = false
   readonly frameObserver: ViewportRecordingObserver
   private readonly frames: ExtensionHistoryFrameWriter
@@ -109,7 +112,11 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private readonly failedPinCaptures = new Set<string>()
   /** Current document generation on a `content-script` surface; incremented on each reload commit. */
   private documentGeneration = 1
+  /** The operation whose end is still to be told; an end without a beginning is no entry. */
+  private openOperation?: OperationNumber
   private didWriteResult = false
+  /** Cleared in the turn the seal begins: what was told until then is written out, and nothing new comes behind the result. */
+  private takesLiveEvents = true
   private didSurfaceEnd = false
   private didReportFault = false
   private sealOperation?: Promise<void>
@@ -197,7 +204,7 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   }
 
   documentCommitted(): void {
-    this.safely(() => {
+    this.whileLive(() => {
       if (!this.tracksDocumentGeneration()) return
       // Record any pending pre-reload trailing frame under the old generation before advancing.
       this.frames.flushPendingStream()
@@ -212,7 +219,37 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   }
 
   pauseOpened(pause: ExtensionHistoryPause): void {
-    this.safely(() => this.pauseOpenedNow(pause))
+    this.whileLive(() => this.pauseOpenedNow(pause))
+  }
+
+  operationBegun({ index, kind, title }: ExtensionHistoryOperation): void {
+    this.whileLive(() => {
+      // A result closes the operations: one behind it would break the journal's order.
+      if (this.didWriteResult) return
+      this.openOperation = index
+      this.write(
+        this.writer.appendOperation({
+          index,
+          kind,
+          // A title of nothing but signs that were taken out still needs a name.
+          title: title || `Operation ${index}`,
+          ...(this.tracksDocumentGeneration()
+            ? { documentGeneration: this.documentGeneration }
+            : {}),
+        }),
+      )
+    })
+  }
+
+  operationEnded(
+    index: OperationNumber,
+    outcome: ExtensionOperationOutcome,
+  ): void {
+    this.whileLive(() => {
+      if (this.didWriteResult || this.openOperation !== index) return
+      this.openOperation = undefined
+      this.write(this.writer.appendOperationEnd({ index, outcome }))
+    })
   }
 
   pinned(pauseId: string, pngBase64: string): void {
@@ -256,7 +293,7 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   }
 
   captured(pauseId: string, capture: CapturedExtensionStop): void {
-    this.safely(() => this.capturedNow(pauseId, capture))
+    this.whileLive(() => this.capturedNow(pauseId, capture))
   }
 
   private capturedNow(pauseId: string, capture: CapturedExtensionStop): void {
@@ -297,40 +334,41 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     reason: 'continue' | 'worker-lost' | 'server-ended',
     endedAtMs?: number,
   ): void {
-    this.safely(() => this.closePause(pauseId, reason, endedAtMs))
+    this.whileLive(() => this.closePause(pauseId, reason, endedAtMs))
   }
 
   resultObserved(
     observed: ChromeExtensionObserved,
     facts: ExtensionHistoryResultFacts = {},
   ): void {
-    this.safely(() => this.resultObservedNow(observed, facts))
+    this.whileLive(() => this.resultObservedNow(observed, facts))
   }
 
-  /** Gives what a result says besides the observation, in a format that holds it. */
+  /** Gives what a result says besides the observation; of a server only in a run that has one. */
   private resultFactsOf({
     requests,
     stopsMissed,
     serverEnded,
+    valueNotes = [],
   }: ExtensionHistoryResultFacts): Pick<
     ExtensionHistoryEntryOf<'result'>,
-    'requests' | 'stopsMissed' | 'serverEnded'
+    'requests' | 'stopsMissed' | 'serverEnded' | 'valueNotes'
   > {
-    if (!this.holds('operations')) return {}
     return {
       ...(requests === undefined ? {} : { requests: [...requests] }),
       ...(stopsMissed === undefined ? {} : { stopsMissed: [...stopsMissed] }),
-      ...(serverEnded === undefined || !this.holds('server')
+      ...(serverEnded === undefined || !this.hasServer ? {} : { serverEnded }),
+      ...(valueNotes.length === 0
         ? {}
-        : { serverEnded }),
+        : {
+            valueNotes: valueNotes.slice(0, EXTENSION_HISTORY_VALUE_NOTE_LIMIT),
+          }),
     }
   }
 
-  /** Whether the format of this history holds what a later one added. @example this.holds('server') // => false for a popup without a server */
-  private holds(
-    addition: Parameters<typeof extensionHistoryHolds>[0],
-  ): boolean {
-    return extensionHistoryHolds(addition, this.writer.header.formatVersion)
+  /** Whether the run started the extension's own server; a history without one says nothing of it. */
+  private get hasServer(): boolean {
+    return extensionHistoryHolds('server', this.writer.header)
   }
 
   private resultObservedNow(
@@ -357,22 +395,22 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   }
 
   surfaceEnded(): void {
-    this.safely(() => this.surfaceEndedNow())
-  }
-
-  private surfaceEndedNow(): void {
-    this.didSurfaceEnd = true
+    this.whileLive(() => {
+      this.didSurfaceEnd = true
+    })
   }
 
   /**
-   * Ends and seals the history; the first call decides, every later call joins it.
+   * Ends and seals the history; the first call decides, every later call joins it. From this call on the run's events are no longer taken: one that came while the frames drain would stand behind the result.
    * @param end - How the run ended.
    * @param boundMs - How long the seal may take; past it the writer is abandoned (the folder lists as interrupted).
    * @returns Settles when the seal ended in a sealed or a failed state; never rejects.
    * @example await recorder.seal({ failureCode: 'SURFACE_LOST' }, 10_000)
    */
   seal(end: ExtensionHistoryEnd, boundMs: number): Promise<void> {
-    this.sealOperation ??= this.runSeal(end, boundMs)
+    if (this.sealOperation) return this.sealOperation
+    this.takesLiveEvents = false
+    this.sealOperation = this.runSeal(end, boundMs)
     return this.sealOperation
   }
 
@@ -387,8 +425,8 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private appendPendingSealEntries(end: ExtensionHistoryEnd): void {
     for (const pause of [...this.openPauses.values()])
       this.closePause(pause.pauseId, this.closeReasonOf(pause, end))
-    if (!this.didWriteResult && end.observed)
-      this.resultObserved(end.observed, end)
+    const { observed } = end
+    if (observed) this.safely(() => this.resultObservedNow(observed, end))
     if (this.didWriteResult) return
     this.didWriteResult = true
     this.write(
@@ -487,14 +525,17 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
         pauseId,
         reason,
         ...(endedAtMs === undefined ? {} : { endedAtMs }),
-        ...(requests === undefined || !this.holds('operations')
-          ? {}
-          : { requests }),
-        ...(servesRequest === undefined || !this.holds('server')
+        ...(requests === undefined ? {} : { requests }),
+        ...(servesRequest === undefined || !this.hasServer
           ? {}
           : { servesRequest }),
       }),
     )
+  }
+
+  /** Runs one sink call of the living run as {@link safely} does, and none once the seal began. */
+  private whileLive(step: () => void): void {
+    if (this.takesLiveEvents) this.safely(step)
   }
 
   /** Runs one sink call so that nothing it throws reaches the run; the fault is reported once. */

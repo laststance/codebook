@@ -49,6 +49,8 @@ import {
   CHROME_EXTENSION_STOP_DEADLINE_MS,
   EXTENSION_ANSWER_POLL_MS,
   EXTENSION_DOCUMENT_BOUND_MS,
+  EXTENSION_HISTORY_OPERATION_TITLE_LIMIT_CHARS,
+  EXTENSION_HISTORY_TEXT_LIMIT_CHARS,
   EXTENSION_NOT_READY_RECOVERY,
   EXTENSION_OPENING_BOUND_MS,
   EXTENSION_OBSERVE_SETTLE_MS,
@@ -61,7 +63,12 @@ import {
   REPOSITORY_RUN_TIMEOUT_MS,
   REPOSITORY_SETUP_TIMEOUT_MS,
 } from './constants'
-import type { CdpSessionId, RunId, StopNumber } from './domainTypes'
+import type {
+  CdpSessionId,
+  OperationNumber,
+  RunId,
+  StopNumber,
+} from './domainTypes'
 import { StudyError } from './errors'
 import {
   ExtensionApiServer,
@@ -91,6 +98,7 @@ import { causeRootsFor } from './utils/causeRootsFor'
 import { classifyChromeExtensionFailure } from './utils/classifyChromeExtensionFailure'
 import { createExtensionBuildError } from './utils/createExtensionBuildError'
 import { createKnownValueMask } from './utils/createKnownValueMask'
+import { cutTextToLength } from './utils/cutTextToLength'
 import {
   chromeExtensionFailureNextStep,
   describeChromeExtensionFailure,
@@ -99,6 +107,7 @@ import {
 import { extensionContextLabel } from './utils/extensionContextLabel'
 import { extensionServerRefusalOf } from './utils/extensionServerRefusalOf'
 import type { ExtensionObservedRawRead } from './utils/maskExtensionObservedRead'
+import { maskFactString } from './utils/maskFactString'
 import { projectBuildAllowanceMs } from './utils/projectBuildAllowanceMs'
 import type { StorageOwnerIdentity } from './utils/readRecordedOwner'
 import type { PreparedTextState } from './utils/redactPreparedTexts'
@@ -110,6 +119,7 @@ import {
   startContentScriptHostServer,
   type ContentScriptHostServer,
 } from './utils/startContentScriptHostServer'
+import { stripTerminalControls } from './utils/stripTerminalControls'
 import { startUnpausedClock, type UnpausedClock } from './utils/unpausedClock'
 import { untilAborted } from './utils/untilAborted'
 import { waitUntilPausesCaptured } from './utils/waitUntilPausesCaptured'
@@ -1555,7 +1565,9 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       maskKnown: this.maskKnown,
       onDialogBeforeAnyClick: (refusal) => this.fail(refusal),
       onValueNote: (note) => {
-        this.valueNotes.push(note)
+        this.valueNotes.push(
+          this.shownLine(note, EXTENSION_HISTORY_TEXT_LIMIT_CHARS),
+        )
         this.changed()
       },
       onFirstEffect: (clickIndex) => {
@@ -1563,6 +1575,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         debug.noteOperation(clickIndex)
         this.server?.noteMoment({ operation: clickIndex, isReady: true })
         this.requests?.noteOperation(clickIndex)
+        this.noteOperationBegun(resolved, clickIndex)
       },
       onInputClassified: (clickIndex, inputIndex, secret) => {
         // Fixed before the text is sent, so the manifest never holds a secret text.
@@ -1574,6 +1587,62 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         ? {}
         : { settleMs: this.timings.settleMs }),
     })
+  }
+
+  /** Gives a text of the declaration or of a control as one line that may be kept and shown: without the values that nobody may read, credential shapes, private folders and signs that a reader's screen would act on. */
+  private shownLine(text: string, limitChars: number): string {
+    // The signs go first: a value that they cut in two would not be found.
+    const readable = this.maskKnown(stripTerminalControls(text))
+    return cutTextToLength(
+      hidePrivateRoots(maskFactString(readable), this.roots)
+        .replace(/\s+/g, ' ')
+        .trim(),
+      limitChars,
+    )
+  }
+
+  /** Runs a step of the history in the order of the run: behind a pause that still waits for the reloaded page to be identified, else at once. */
+  private inHistoryOrder(step: () => void): void {
+    const tell = (): void => {
+      // The cleanup has let go of what was still waiting, and the seal follows.
+      if (!this.pauseSyncDetached) this.safely(step)
+    }
+    if (this.pauseSyncPending === 0) return tell()
+    this.pauseSyncPending += 1
+    this.pauseSyncChain = this.pauseSyncChain.then(tell).finally(() => {
+      this.pauseSyncPending -= 1
+    })
+  }
+
+  /** Tells the history that an operation begins. Called in the turn before its first input is sent, so that it stands before every pause it causes. */
+  private noteOperationBegun(
+    { clicks }: ResolvedExtensionRun,
+    index: OperationNumber,
+  ): void {
+    const operation = clicks[index - 1]
+    if (operation === undefined) return
+    const title = this.shownLine(
+      operation.title,
+      EXTENSION_HISTORY_OPERATION_TITLE_LIMIT_CHARS,
+    )
+    this.inHistoryOrder(() =>
+      this.history?.operationBegun?.({ index, kind: operation.kind, title }),
+    )
+  }
+
+  /** Tells the history how an operation's own work ended. */
+  private noteOperationEnd(
+    index: OperationNumber,
+    outcome: 'done' | 'failed',
+  ): void {
+    this.inHistoryOrder(() => this.history?.operationEnded?.(index, outcome))
+  }
+
+  /** Tells the history of an operation that failed. One that the end of the run cut off, or whose last answer was lost, has no known end: nothing is told, and the replay says so. */
+  private noteOperationFailure(index: OperationNumber, error: unknown): void {
+    if (this.ending !== undefined) return
+    if (asStudyError(error).code === 'CLICK_OUTCOME_UNKNOWN') return
+    this.noteOperationEnd(index, 'failed')
   }
 
   /** True while initial document wait may keep polling. */
@@ -2322,7 +2391,18 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         ? { selector: click.selector }
         : {}),
     })
-    return executor.run(click)
+    try {
+      const receipt = await executor.run(click)
+      // Listened to before anything else of the run is, so that the end stands before what follows from it.
+      void receipt.completed.then(
+        () => this.noteOperationEnd(click.index, 'done'),
+        (error: unknown) => this.noteOperationFailure(click.index, error),
+      )
+      return receipt
+    } catch (error) {
+      this.noteOperationFailure(click.index, error)
+      throw error
+    }
   }
 
   /** Decides what a failed click call does to the run: a refusal leaves it `ready`, anything else fails and cleans it up first. */
@@ -2519,11 +2599,13 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       observedAtMs: this.elapsedMs(),
       roots: this.roots,
     })
-    if (this.observed)
-      this.history?.resultObserved(this.observed, this.resultFacts())
+    const { observed } = this
+    if (!observed) return
+    const facts = this.resultFacts()
+    this.inHistoryOrder(() => this.history?.resultObserved(observed, facts))
   }
 
-  /** What a result says besides the observation: each operation's requests, and the stops the run went without. */
+  /** What a result says besides the observation: each operation's requests, the stops the run went without, and what the controls made of the operations. */
   private resultFacts(): ExtensionHistoryResultFacts {
     const stopsMissed = this.missedStops()
     return {
@@ -2531,6 +2613,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         requests: this.requests.operations,
       }),
       ...(stopsMissed.length === 0 ? {} : { stopsMissed }),
+      ...(this.valueNotes.length > 0 && { valueNotes: [...this.valueNotes] }),
       ...(this.server?.exitFact && {
         serverEnded: {
           exitCode: this.server.exitFact.exitCode,

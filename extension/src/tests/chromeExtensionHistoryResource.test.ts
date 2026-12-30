@@ -137,7 +137,7 @@ test('a run that ends before any stop reports its removed empty history as unava
   assert.equal(ended.historyIssue.code, 'HISTORY_UNAVAILABLE')
   assert.equal(
     ended.historyIssue.message,
-    'No declared stop was reached, so nothing was recorded.',
+    'No stop paused and no operation was performed, so there is nothing to replay.',
   )
 })
 
@@ -276,4 +276,65 @@ test('the history resources carry no frame bytes and no absolute paths for a his
     false,
   )
   assert.equal(/\/Users\/|\/home\/|[A-Za-z]:\\\\/.test(text), false)
+})
+
+// Value: protects=a chat that explains a run without a pause finds what was done, by number, kind and title, with the sequence that a step cites; fails_when=an operation is missing from the citable events, or a title that holds a cookie is served as it was saved; no_claim=the masking when a run records (ownedChromeExtensionRunOperations.test.ts)
+test('the history lists the operations that a step may cite, without a cookie in a title', async (context) => {
+  // Arrange
+  const { harness, run, record } = await startRecordedRun(context)
+  const studyId = `${harness.service.instanceId}_${record.id}`
+  run.history?.operationBegun?.({
+    index: 1,
+    kind: 'contextmenu',
+    title: 'Open the menu',
+  })
+  run.history?.operationEnded?.(1, 'done')
+  run.history?.operationBegun?.({
+    index: 2,
+    kind: 'text',
+    title: 'sid=abc; theme=dark',
+  })
+  await harness.service.stop({
+    instanceId: harness.service.instanceId,
+    runId: record.id,
+  })
+
+  // Act
+  const state = (await readJson(harness, harness.service.uri(record.id)))
+    .chromeExtension
+  const top = await readPagedJson(harness, `codebook://node-history/${studyId}`)
+  const events = await readPagedJson(
+    harness,
+    `codebook://node-history/${studyId}/events`,
+  )
+
+  // Assert
+  assert.equal(state.history, 'sealed')
+  assert.equal(state.historyIssue, undefined)
+  assert.deepEqual(
+    top.citableEvents
+      .slice(0, 1)
+      .map(({ elapsedMs: _elapsedMs, ...event }: Record<string, unknown>) => ({
+        ...event,
+      })),
+    [
+      {
+        sequence: 1,
+        type: 'operation',
+        index: 1,
+        kind: 'contextmenu',
+        title: 'Open the menu',
+      },
+    ],
+  )
+  assert.deepEqual(
+    events.map(({ type, title }: Record<string, unknown>) => [type, title]),
+    [
+      ['operation', 'Open the menu'],
+      ['operation-end', undefined],
+      ['operation', '[masked]'],
+      ['result', undefined],
+    ],
+  )
+  assert.equal(JSON.stringify(top).includes('sid=abc'), false)
 })

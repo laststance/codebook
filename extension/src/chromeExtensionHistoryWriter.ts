@@ -116,9 +116,9 @@ class ExtensionWriterRules implements HistoryWriterRules<ExtensionHistoryTypes> 
     return this.progress.pauses.get(pauseId)?.isPinned === true
   }
 
-  /** A history in which no stop paused holds nothing to replay. */
+  /** A history in which no stop paused and no operation began holds nothing to replay. */
   holdsNothingToReplay(): boolean {
-    return this.progress.pauses.size === 0
+    return this.progress.pauses.size === 0 && this.progress.operationCount === 0
   }
 
   /** The seal's status comes from the evaluator, so any requested status is accepted and then decided by the evidence. */
@@ -163,7 +163,7 @@ class ExtensionWriterRules implements HistoryWriterRules<ExtensionHistoryTypes> 
 }
 
 /**
- * Writes a chrome-extension run's evidence as it happens: pauses, their captures, frames, the result, in the one verified order every reader checks. Every typed method accepts synchronously, stamps the entry with the run clock in the caller's turn and returns the promise of its durability, so a caller never has to wait for the disk.
+ * Writes a chrome-extension run's evidence as it happens: operations, pauses, their captures, frames, the result, in the one verified order every reader checks. Every typed method accepts synchronously, stamps the entry with the run clock in the caller's turn and returns the promise of its durability, so a caller never has to wait for the disk.
  * Built by {@link createExtensionStorageDescriptor} when the store reserves a history; the run feeds it through {@link ChromeExtensionHistoryRecorder}.
  * @example const writer = await extensions.start(header); void writer.appendPauseOpen({ … }); await writer.seal()
  */
@@ -257,6 +257,30 @@ export class ChromeExtensionHistoryWriter extends HistoryJournalWriter<Extension
     )
       return Promise.resolve()
     return this.appendEntry({ type: 'frame', ...input })
+  }
+
+  /** Records that an operation begins. @example void writer.appendOperation({ index: 1, kind: 'click', title: 'Save' }) */
+  // Called through the recorder's `writer`, which the dead-code scan cannot follow.
+  // fallow-ignore-next-line unused-class-member
+  appendOperation(
+    input: Omit<
+      ExtensionHistoryEntryOf<'operation'>,
+      'type' | 'sequence' | 'elapsedMs'
+    >,
+  ): Promise<void> {
+    return this.appendEntry({ type: 'operation', ...input })
+  }
+
+  /** Records that an operation's own work ended. @example void writer.appendOperationEnd({ index: 1, outcome: 'done' }) */
+  // Called through the recorder's `writer`, which the dead-code scan cannot follow.
+  // fallow-ignore-next-line unused-class-member
+  appendOperationEnd(
+    input: Omit<
+      ExtensionHistoryEntryOf<'operation-end'>,
+      'type' | 'sequence' | 'elapsedMs'
+    >,
+  ): Promise<void> {
+    return this.appendEntry({ type: 'operation-end', ...input })
   }
 
   /** Records the run's result. @example void writer.appendResult({ outcome: 'changed', before: { value: 'a' }, after: { value: 'b' } }) */

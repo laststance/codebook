@@ -30,6 +30,12 @@ type ReplayOperationMark = {
   state: ReplayOperationState
 }
 
+/** One mark of the operation row of a replay that moves by events: as a page's, with the event that a press selects. Two marks can bear one number, where a failed operation was tried again. */
+export type ReplayHistoryOperation = Omit<ReplayOperationMark, 'kind'> & {
+  kind: string
+  sequence: number
+}
+
 /**
  * Projects the operations of a saved version 3 run into the marks of the replay's operation row.
  * Called by {@link PlaybackController} for every state it reports, so the Study page draws the row from the same place as the history-coverage strip. A replay without operations (versions 1 and 2, or one saved by 0.2.70.0) yields none, and the page shows no row.

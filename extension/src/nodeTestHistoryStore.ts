@@ -429,7 +429,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
 
   /**
    * Counts the histories the list shows, so that nothing takes a place of the saved study limit that no list shows; called by {@link reserve} for every start, under the storage lock.
-   * A history counts when {@link listedHeader} reads its header: a folder without one (made by hand, or left by a failed start of an earlier build), one whose header cannot be read, and any entry not named like a study id count nothing. A history that is being started is never met without its header here: its start holds the storage lock until the header is written.
+   * A history counts when {@link listedHeader} reads its header, or {@link newerSummary} that of a later Codebook: a folder without one (made by hand, or left by a failed start of an earlier build), one whose header cannot be read, and any entry not named like a study id count nothing. A history that is being started is never met without its header here: its start holds the storage lock until the header is written.
    * It costs one read and one parse of a header for each folder named like a study id, one after another, so one header is in memory at a time; a header is some kilobytes as a rule and {@link HISTORY_HEADER_LIMIT_BYTES} at most. The count stops at `places`, because a start only needs to know whether they are taken.
    * @param places - The places the histories may take; the count is not carried beyond it.
    * @returns The number of listed histories, or `places` once that many are found.
@@ -443,7 +443,8 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
       // A history sealed with no entry (written before D6) is removed when met and counts nothing, as the list shows nothing of it (D28, F213); so is one whose header a removal at its seal took before it failed (F266).
       if (isNodeHistoryIdentity(name) && (await this.dropSealedEmpty(name)))
         continue
-      if (await this.listedHeader(name)) listed += 1
+      if ((await this.listedHeader(name)) ?? (await this.newerSummary(name)))
+        listed += 1
     }
     return listed
   }
@@ -459,18 +460,43 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   ): Promise<Types['Header'] | undefined> {
     try {
       const header = this.descriptor.parseHeader(
-        JSON.parse(
-          (
-            await this.readPrivateFile(
-              join(this.path(name), HISTORY_HEADER_FILE),
-              HISTORY_HEADER_LIMIT_BYTES,
-            )
-          ).toString('utf8'),
-        ),
+        await this.readStoredHeader(name),
       )
       return header.workspaceKey === this.workspaceKey &&
         header.studyId === name
         ? header
+        : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Reads the header file of a history's folder as it stands. @throws When it is no bounded regular file, or no JSON. */
+  private async readStoredHeader(name: string): Promise<unknown> {
+    const header = await this.readPrivateFile(
+      join(this.path(name), HISTORY_HEADER_FILE),
+      HISTORY_HEADER_LIMIT_BYTES,
+    )
+    return JSON.parse(header.toString('utf8'))
+  }
+
+  /**
+   * Says what the list shows of a history that a later Codebook saved in this workspace, so that it does not vanish where an older one is open too.
+   * Called for an entry whose header {@link listedHeader} does not read, by {@link listedHistoryCount} and {@link unavailableMemo}.
+   * @param name - The name of an entry of the history directory.
+   * @returns The unavailable summary with its reason; `undefined` for any other entry and for a profile that lists none.
+   * @example (await this.newerSummary(studyId))?.reason // => 'Recorded by a newer Codebook; update Codebook to open it.'
+   */
+  private async newerSummary(
+    name: string,
+  ): Promise<Types['Summary'] | undefined> {
+    const { summarizeNewer } = this.descriptor
+    if (!summarizeNewer) return undefined
+    try {
+      const newer = summarizeNewer(await this.readStoredHeader(name))
+      return newer?.workspaceKey === this.workspaceKey &&
+        newer.summary.studyId === name
+        ? newer.summary
         : undefined
     } catch {
       return undefined
@@ -844,6 +870,13 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     previousSummary: Types['Summary'] | undefined,
   ): Promise<SummaryMemo<Types> | undefined> {
     const header = await this.listedHeader(studyId)
+    const newer = header ? undefined : await this.newerSummary(studyId)
+    if (newer)
+      return {
+        historySignal: signals.history,
+        materialSignal: signals.material,
+        summary: newer,
+      }
     if (!header) {
       // A header that cannot be read for a transient reason does not make the history vanish: its earlier summary stays, not remembered, and the next refresh reads again (F217).
       return previousSummary && isTransientFileError(error)

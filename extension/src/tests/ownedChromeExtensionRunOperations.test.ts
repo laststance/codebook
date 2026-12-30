@@ -1,0 +1,298 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import type { ExtensionClickReceipt } from '../chromeExtensionActionExecutor'
+import type { ChromeExtensionConfiguration } from '../chromeExtensionConfigSchemas'
+import type { ChromeExtensionHistorySink } from '../chromeExtensionHistorySink'
+import { StudyError } from '../errors'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+
+import {
+  createRunHarness,
+  HARNESS_CONFIGURATION,
+  resolvedHarnessRun,
+  settledReceipt,
+  type HarnessBehaviour,
+} from './utils/chromeExtensionRunHarness'
+import { defer } from './utils/defer'
+
+/** A run over fake parts, with everything it told its history in the order of telling. */
+function recordingHarness(behaviour: HarnessBehaviour = {}) {
+  const told: string[] = []
+  const results: Parameters<ChromeExtensionHistorySink['resultObserved']>[1][] =
+    []
+  const history: ChromeExtensionHistorySink = {
+    frameObserver: {
+      elapsedMs: () => 0,
+      frame: () => undefined,
+      closed: () => undefined,
+    },
+    livePartialCode: undefined,
+    pauseOpened: ({ stopIndex }) => told.push(`paused at stop ${stopIndex}`),
+    pinned: () => undefined,
+    captured: () => undefined,
+    nowMs: () => 0,
+    pauseClosed: (_pauseId, reason) => told.push(`pause ended: ${reason}`),
+    operationBegun: ({ index, kind, title }) =>
+      told.push(`began ${index} ${kind} ${title}`),
+    operationEnded: (index, outcome) => told.push(`ended ${index} ${outcome}`),
+    resultObserved: (_observed, facts) => {
+      told.push('result')
+      results.push(facts)
+    },
+    surfaceEnded: () => undefined,
+  }
+  const harness = createRunHarness({
+    ...behaviour,
+    beginHistory: async () => history,
+  })
+  return { harness, told, results }
+}
+
+/** Runs a click that is refused or fails, and gives the code of its error. */
+async function codeOfClick(
+  harness: ReturnType<typeof createRunHarness>,
+): Promise<string> {
+  const failure = await harness.run.click().then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  assert.ok(failure instanceof StudyError)
+  return failure.code
+}
+
+// Value: protects=the learner sees the press first and then what it set off, and sees when its work ended; fails_when=an operation is told behind its own pause, its end before its work ended, or behind the result; no_claim=the real executor's moment of telling (chromeExtensionActionExecutor.test.ts)
+test('a run tells an operation before the pause it causes, and its end once its work has ended', async (context) => {
+  // Arrange
+  const worked = defer<void>()
+  const { harness, told } = recordingHarness({
+    receipts: {
+      1: async () => {
+        harness.openDeclaredPause(1, 'page')
+        return settledReceipt(1, worked.promise, 'paused')
+      },
+    },
+  })
+  context.after(() => harness.run.stop())
+  await harness.run.prepare()
+
+  // Act
+  await harness.run.click()
+  const whilePaused = [...told]
+  const pause = harness.run.view().pauses[0]
+  assert.ok(pause?.continueArguments)
+  await harness.run.continue(pause.continueArguments)
+  worked.resolve()
+  await waitUntil(
+    () => harness.run.view().procedure.clickWorkPending !== true,
+    "the first operation's work to end",
+  )
+  await harness.run.click()
+  await waitUntil(
+    () => harness.run.view().phase === 'completed',
+    'the run to end',
+  )
+
+  // Assert
+  assert.deepEqual(whilePaused, [
+    'began 1 click Open dialog',
+    'paused at stop 1',
+  ])
+  assert.deepEqual(told, [
+    'began 1 click Open dialog',
+    'paused at stop 1',
+    'pause ended: continue',
+    'ended 1 done',
+    'began 2 click Confirm',
+    'ended 2 done',
+    'result',
+  ])
+})
+
+// Value: protects=a replay never tells of an end that nobody saw; fails_when=an operation that Stop cut off, or whose last answer was lost, is told as done or as failed; no_claim=how the executor finds that an answer was lost
+test('an operation that Stop cuts off, or whose answer was lost, has no end in the history', async () => {
+  // Arrange
+  const cutOff = defer<void>()
+  const stopped = recordingHarness({
+    receipts: { 1: async () => settledReceipt(1, cutOff.promise, 'running') },
+  })
+  const lost = recordingHarness({
+    receipts: {
+      1: async (): Promise<ExtensionClickReceipt> => {
+        throw new StudyError(
+          'CLICK_OUTCOME_UNKNOWN',
+          "The click's outcome is unknown; the extension may have reacted.",
+        )
+      },
+    },
+  })
+  await stopped.harness.run.prepare()
+  await lost.harness.run.prepare()
+
+  // Act
+  await stopped.harness.run.click()
+  const stopping = stopped.harness.run.stop()
+  cutOff.reject(new Error('The run is ending.'))
+  await stopping
+  const code = await codeOfClick(lost.harness)
+
+  // Assert
+  assert.equal(code, 'CLICK_OUTCOME_UNKNOWN')
+  assert.deepEqual(stopped.told, ['began 1 click Open dialog'])
+  assert.deepEqual(lost.told, ['began 1 click Open dialog'])
+})
+
+// Value: protects=an operation that did not go through reads as failed, and the same one can be tried again; fails_when=a failure is left without an end although it is known, or a refusal before the first input leaves a trace; no_claim=which refusals reach the page
+test('an operation that fails is told as failed, one that is refused before its first input is not told at all', async (context) => {
+  // Arrange
+  const refusal = new StudyError(
+    'SELECTOR_NOT_FOUND',
+    'No element matches #open in the extension surface.',
+  )
+  let attempts = 0
+  const tried = recordingHarness({
+    receipts: {
+      1: async () => {
+        attempts += 1
+        if (attempts === 1) throw refusal
+        return settledReceipt(1)
+      },
+    },
+  })
+  const untouched = recordingHarness({
+    ensureWorkerReadyFailure: new StudyError(
+      'SERVICE_WORKER_NOT_ATTACHED',
+      "The extension's service worker did not start.",
+    ),
+  })
+  context.after(() => tried.harness.run.stop())
+  context.after(() => untouched.harness.run.stop())
+  await tried.harness.run.prepare()
+  await untouched.harness.run.prepare()
+
+  // Act
+  const code = await codeOfClick(tried.harness)
+  await tried.harness.run.click()
+  const untouchedCode = await codeOfClick(untouched.harness)
+
+  // Assert
+  assert.equal(code, 'SELECTOR_NOT_FOUND')
+  assert.deepEqual(tried.told, [
+    'began 1 click Open dialog',
+    'ended 1 failed',
+    'began 1 click Open dialog',
+    'ended 1 done',
+  ])
+  assert.equal(untouchedCode, 'SERVICE_WORKER_NOT_ATTACHED')
+  assert.deepEqual(untouched.told, [])
+})
+
+// Value: protects=nothing that a learner typed, no folder of their computer and no sign that acts on a screen gets into a saved replay by way of a title or of a sentence about a control; fails_when=a title or such a sentence reaches the history as it was written; no_claim=the titles in the chat's own declaration
+test('titles and sentences about controls reach the history without typed values, private folders and control signs', async (context) => {
+  // Arrange
+  const { harness, told, results } = recordingHarness({
+    configuration: {
+      ...(HARNESS_CONFIGURATION as ChromeExtensionConfiguration),
+      seed: { secrets: ['note'] },
+    },
+    askStoredValues: async () => new Map([['note', 'summer-garden']]),
+    resolved: resolvedHarnessRun({
+      clicks: [
+        {
+          index: 1,
+          title:
+            'Open \u001b[31msummer-\u0007garden\u001b[0m\nin /repo/extension/popup.html',
+          selector: '#open',
+          kind: 'click',
+          inputs: [],
+        },
+      ],
+    }),
+  })
+  context.after(() => harness.run.stop())
+  await harness.run.prepare()
+
+  // Act
+  harness.executorInput.current?.onValueNote?.(
+    'Operation 1 (summer-garden): the field shows\nsummer-garden of /repo/extension.',
+  )
+  await harness.run.click()
+  await waitUntil(
+    () => harness.run.view().phase === 'completed',
+    'the run to end',
+  )
+
+  // Assert
+  assert.equal(
+    told[0],
+    'began 1 click Open [masked] in <workspace>/extension/popup.html',
+  )
+  assert.deepEqual(results[0]?.valueNotes, [
+    'Operation 1 ([masked]): the field shows [masked] of <workspace>/extension.',
+  ])
+  assert.deepEqual(harness.run.view().valueNotes, results[0]?.valueNotes)
+})
+
+// Value: protects=on a page that is loaded again the learner still sees each pause under the operation that caused it; fails_when=the next operation is told while a pause of the last one still waits for its page to be identified, and so stands before it; no_claim=how a page is identified (chromeExtensionContentScripts.test.ts)
+test('an operation waits its turn behind a pause whose page is still being identified', async (context) => {
+  // Arrange
+  const identified = defer<Record<string, unknown>>()
+  let isLoadingAgain = false
+  const { harness, told } = recordingHarness({
+    startHostPageServer: async () => ({
+      origin: 'http://127.0.0.1:41234',
+      url: 'http://127.0.0.1:41234/index.html',
+      port: 41_234,
+      isRunning: () => true,
+      close: async () => undefined,
+    }),
+    resolved: {
+      ...resolvedHarnessRun(),
+      surface: { kind: 'content-script', path: 'built-in-host.html' },
+      hostPage: {
+        kind: 'built-in',
+        hostname: '127.0.0.1',
+        pathname: '/index.html',
+      },
+      stops: [
+        {
+          index: 1,
+          path: 'content.js',
+          absolutePath: '/repo/extension/content.js',
+          line: 3,
+          context: 'content-script',
+          sha256: 'aa',
+        },
+      ],
+    },
+    surfaceAnswers: {
+      'Page.getFrameTree': () =>
+        isLoadingAgain
+          ? identified.promise
+          : { frameTree: { frame: { id: 'main', loaderId: 'first' } } },
+    },
+  })
+  context.after(() => harness.run.stop())
+  await harness.run.prepare()
+
+  // Act: the pause of a reload opens and is let go on before the page is known.
+  isLoadingAgain = true
+  harness.executorInput.current?.onDocumentReloadStarted?.()
+  const pause = harness.openDeclaredPause(1, 'content-script')
+  harness.pauses.close(pause.sessionId, pause.threadId)
+  await harness.run.click()
+  const beforeKnown = [...told]
+  identified.resolve({
+    frameTree: { frame: { id: 'main', loaderId: 'second' } },
+  })
+  await waitUntil(() => told.includes('ended 1 done'), 'the operation is told')
+
+  // Assert
+  assert.deepEqual(beforeKnown, [])
+  assert.deepEqual(told.slice(0, 4), [
+    'paused at stop 1',
+    'pause ended: continue',
+    'began 1 click Open dialog',
+    'ended 1 done',
+  ])
+})

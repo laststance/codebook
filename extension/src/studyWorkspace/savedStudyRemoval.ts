@@ -35,6 +35,7 @@ import type { StudyFilesCopied, StudyRemovalView } from '../ui/studyHtml'
 import { evidenceInUseElsewhere } from '../utils/evidenceInUseElsewhere'
 import type { StudyRemovalAvailability } from '../utils/fullLibraryMessage'
 import { initialStudyRemovalAvailability } from '../utils/initialStudyRemovalAvailability'
+import { isFromNewerCodebook } from '../utils/isFromNewerCodebook'
 import { libraryHasRoom } from '../utils/libraryHasRoom'
 import { sanitizeCause } from '../utils/sanitizeCause'
 import { savedStudyIdentityLine } from '../utils/savedStudyIdentityLine'
@@ -401,6 +402,7 @@ export class SavedStudyRemoval {
       ? STUDY_REMOVAL_REFUSALS_WITHOUT_TRASH
       : STUDY_REMOVAL_REFUSALS
     if (this.studyOpening()) return sentences.studyOpening
+    if (isFromNewerCodebook(summary)) return sentences.newerFormat
     const record = this.recordOfStudy(summary.studyId)
     const liveRunMatches =
       this.unstoppedStudyId() === summary.studyId && record?.profile === profile

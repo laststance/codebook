@@ -1084,7 +1084,7 @@ test('format 3 content-script history isolates pre-reload frames by documentGene
 
   // A later format & an unknown context fail with EXTENSION_HISTORY_FORMAT_NEWER
   assert.throws(
-    () => parseExtensionHistoryHeader({ ...format3Input, formatVersion: 7 }),
+    () => parseExtensionHistoryHeader({ ...format3Input, formatVersion: 8 }),
     /EXTENSION_HISTORY_FORMAT_NEWER/,
   )
   assert.throws(
@@ -1164,8 +1164,22 @@ test('format 3 content-script history isolates pre-reload frames by documentGene
     (m) => m.stop?.pauseId === pause.pauseId,
   )
 
-  // Assert: stamped format 3, pre-reload gen-1 frame NEVER pairs onto gen-2 pause, missing pin recorded
-  assert.equal(history.header.formatVersion, 3)
+  // The same journal under the header that an earlier Codebook wrote for it.
+  const headerPath = join(
+    freshStore.historyDirectory(format3Input.studyId),
+    'header.json',
+  )
+  await writeFile(
+    headerPath,
+    JSON.stringify({ ...history.header, formatVersion: 3 }),
+  )
+  const earlier = await freshStore.read(format3Input.studyId)
+
+  // Assert: pre-reload gen-1 frame NEVER pairs onto gen-2 pause, missing pin recorded, and format 3 reads as the newest one
+  assert.equal(history.header.formatVersion, 7)
+  assert.equal(earlier.header.formatVersion, 3)
+  assert.equal(earlier.status, history.status)
+  assert.deepEqual(earlier.entries, history.entries)
   assert.ok(postReloadStop)
   assert.equal(postReloadStop.context, 'content-script')
   assert.equal(

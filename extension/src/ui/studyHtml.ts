@@ -351,7 +351,7 @@ export function studyHtml(
 <details id="study-controls"><summary>Study controls</summary><div id="next-scenario"><div class="row"><button class="primary" data-action="connect">Connect your editor agent</button><button data-action="click">Perform configured action once</button></div><p class="muted" id="profile-description">Ask your editor agent to explain a code path in the open repository.</p></div></details>
 <section id="workspace-panes"><h2>Workspace panes</h2><div class="row"><button data-action="focus-app">Focus application</button><button data-action="source">Focus source</button><button data-action="focus-context">Focus explanation</button><button data-action="outline">Show learning outline</button><button data-action="arrange">${STUDY_RESTORE_CONTROL_LABEL}</button></div></section></div>
 <p id="recording-save-state" class="status" role="status" aria-live="polite"></p><details id="evidence-details" hidden><summary id="evidence-summary">Evidence status</summary><p id="study-state" class="status" hidden></p></details>
-<section id="node-history"><h2 id="node-history-heading">${STUDY_UI_OPTIONS.testReplay.heading}</h2><section id="node-history-learning" hidden><p id="node-learning-run" class="muted"></p></section><p id="node-history-library" class="muted"></p>${clampedText('node-history-capture-reason', 'muted clamp')}<p id="node-history-timeout-note" class="muted"></p><div id="node-history-material" hidden>${clampedText('node-learning-question', 'muted clamp')}<div id="node-learning-bets"></div>${heldExplanationHtml}<div id="node-learning-explanation">${clampedText('node-learning-summary', 'clamp')}<div id="node-learning-figures"></div><div id="node-learning-sequence" aria-label="Test replay learning sequence"></div></div></div><p id="node-history-no-material" class="muted" hidden>${STUDY_UI_OPTIONS.testReplay.noMaterial}</p><div id="node-step-place" class="step-place"><div><div id="node-history-moment" role="status" aria-live="polite"><h3 id="node-history-step-heading" class="step-heading" tabindex="-1" data-focus-fallback hidden></h3><small id="node-history-step-evidence" class="step-evidence"></small><p id="node-history-position" class="status" tabindex="-1" data-focus-fallback></p><p id="node-history-attribution" class="muted"></p><p id="node-history-explanation" class="step-text"></p></div><div id="node-step" hidden><div class="step-links"><button id="node-step-link" type="button" class="link" hidden></button></div><label><input id="node-step-understood" type="checkbox" aria-describedby="node-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="node-step-state" class="muted" role="status" aria-live="polite"></p><p id="node-step-progress" class="muted"></p></div><p id="node-history-not-recorded" class="muted"></p><p id="node-history-unverified" class="muted"></p><p id="node-history-requests" class="muted"></p><p id="node-history-server-end" class="muted"></p><p id="node-history-missed-stops" class="muted"></p></div></div>${allSteps('node-learning')}<div id="node-inspect-room" class="kept-room"><div><p id="node-history-hint" class="muted" role="status" aria-live="polite"></p><button id="node-history-show-variables" type="button" data-action="show-variables" hidden>Show Variables</button><button id="node-history-inspect" type="button" hidden>Inspect in native debugger</button></div></div><p id="node-history-status" class="status" role="status"></p><p id="node-history-pointer" class="muted"></p><div id="node-history-closed" class="row" hidden><button type="button" data-action="focus-app">${STUDY_UI_OPTIONS.testReplay.showRecordedOutput}</button></div><label><input id="node-history-understood" type="checkbox"><span><span id="node-history-understanding-label">${STUDY_UI_OPTIONS.testReplay.understanding}</span> <span id="node-history-understanding-state" class="muted"></span></span></label><details id="node-history-events-details"><summary id="node-history-events-summary">Events</summary><div class="row"><span id="node-history-page" class="muted"></span><button id="node-history-previous" type="button">Previous page</button><button id="node-history-next" type="button">Next page</button></div><div id="node-history-events"></div></details></section>
+<section id="node-history"><h2 id="node-history-heading">${STUDY_UI_OPTIONS.testReplay.heading}</h2><section id="node-history-learning" hidden><p id="node-learning-run" class="muted"></p></section><p id="node-history-library" class="muted"></p>${clampedText('node-history-capture-reason', 'muted clamp')}<p id="node-history-timeout-note" class="muted"></p><div id="node-history-material" hidden>${clampedText('node-learning-question', 'muted clamp')}<div id="node-learning-bets"></div>${heldExplanationHtml}<div id="node-learning-explanation">${clampedText('node-learning-summary', 'clamp')}<div id="node-learning-figures"></div><div id="node-learning-sequence" aria-label="Test replay learning sequence"></div></div></div><p id="node-history-no-material" class="muted" hidden>${STUDY_UI_OPTIONS.testReplay.noMaterial}</p><div id="node-step-place" class="step-place"><div><div id="node-history-moment" role="status" aria-live="polite"><h3 id="node-history-step-heading" class="step-heading" tabindex="-1" data-focus-fallback hidden></h3><small id="node-history-step-evidence" class="step-evidence"></small><p id="node-history-position" class="status" tabindex="-1" data-focus-fallback></p><p id="node-history-attribution" class="muted"></p><p id="node-history-explanation" class="step-text"></p></div><div id="node-step" hidden><div class="step-links"><button id="node-step-link" type="button" class="link" hidden></button></div><label><input id="node-step-understood" type="checkbox" aria-describedby="node-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="node-step-state" class="muted" role="status" aria-live="polite"></p><p id="node-step-progress" class="muted"></p></div><p id="node-history-not-recorded" class="muted"></p><p id="node-history-unverified" class="muted"></p><p id="node-history-observed"></p><p id="node-history-value-notes" class="muted"></p><p id="node-history-requests" class="muted"></p><p id="node-history-server-end" class="muted"></p><p id="node-history-missed-stops" class="muted"></p></div></div>${allSteps('node-learning')}<div id="node-inspect-room" class="kept-room"><div><p id="node-history-hint" class="muted" role="status" aria-live="polite"></p><button id="node-history-show-variables" type="button" data-action="show-variables" hidden>Show Variables</button><button id="node-history-inspect" type="button" hidden>Inspect in native debugger</button></div></div><p id="node-history-status" class="status" role="status"></p><p id="node-history-pointer" class="muted"></p><div id="node-history-closed" class="row" hidden><button type="button" data-action="focus-app">${STUDY_UI_OPTIONS.testReplay.showRecordedOutput}</button></div><label><input id="node-history-understood" type="checkbox"><span><span id="node-history-understanding-label">${STUDY_UI_OPTIONS.testReplay.understanding}</span> <span id="node-history-understanding-state" class="muted"></span></span></label><details id="node-history-events-details"><summary id="node-history-events-summary">Events</summary><div class="row"><span id="node-history-page" class="muted"></span><button id="node-history-previous" type="button">Previous page</button><button id="node-history-next" type="button">Next page</button></div><div id="node-history-events"></div></details></section>
 <section id="observed-moments"><h2>Observed moments</h2><p class="muted" id="moments-caption">Select a captured observation or open Recording to follow its time.</p><div id="moments" class="moments"></div></section>
 <section id="saved-studies"><h2>Saved studies</h2><select id="studies" aria-label="Saved study"><option value="">No saved study yet</option></select><p id="study-unopenable" class="muted" hidden></p><p id="study-newer" class="muted" hidden></p><p id="study-repairable" class="muted" hidden></p><div id="delete-study-row" class="row" hidden><button id="repair-study" class="primary" type="button" data-action="retry" aria-describedby="study-repairable" hidden>Repair saved study</button><button id="delete-study" type="button" aria-describedby="delete-study-reason delete-study-status">Delete saved study…</button></div><p id="delete-study-reason" class="muted" hidden></p><p id="delete-study-status" role="status" aria-live="polite"></p><details id="study-files" hidden><summary>Remove by hand</summary><p id="study-files-note" role="status" aria-live="polite"></p><ul id="study-files-list" class="muted" aria-label="Files of the chosen saved study"></ul><div class="row"><button id="copy-study-files" type="button">Copy paths</button><button type="button" data-action="retry">Retry storage / refresh</button></div><p id="copy-study-files-status" role="status" aria-live="polite"></p></details><details id="removed-replays" hidden><summary id="removed-replays-summary"></summary><p class="muted">${STUDY_UI_OPTIONS.removedReplays.note}</p><ul id="removed-replays-list" class="muted" aria-label="Folders of deleted replays"></ul><div class="row"><button type="button" data-action="retry">Retry storage / refresh</button></div></details></section>
 <details id="replay-more" hidden><summary>${STUDY_UI_OPTIONS.replayMore}</summary></details>
@@ -792,7 +792,7 @@ function studyClient(
       : undefined
   }
   /**
-   * The operation the learner's last press went to: one that was only named because it was never sent, or the sought one; read by {@link operationOfPress}, so that a mark that stands for several goes through all of them.
+   * The operation the learner's last press went to: one that was only named because it was never sent, or the sought one; read by {@link operationShown}, so that a mark that stands for several goes through all of them.
    * @returns Its number, or `undefined` once the replay shows another moment.
    * @example operationReached() // => 3 after a press named operation 3, which was not sent
    */
@@ -831,6 +831,11 @@ function studyClient(
         ...(stepId === undefined ? {} : { stepId }),
       })
   }
+  /** Names an operation's mark among those of its replay: by its event in a replay that moves by events, where a failed operation that was tried again bears its number twice, else by its number. @example operationKeyOf({ index: 2, sequence: 9 }) // => 9 */
+  const operationKeyOf = ({
+    index,
+    sequence,
+  }: Pick<OperationMark, 'index' | 'sequence'>): number => sequence ?? index
   /**
    * Moves the replay to the moment an operation's input was sent: the last frame at or before it and the stop state there; called by an operation mark, Previous and Next operation and a summary step linked to an operation.
    * An operation that was never sent has no moment, so the move is only announced as not made.
@@ -894,11 +899,21 @@ function studyClient(
     operationMark = '',
   }: DOMStringMap): number[] =>
     (operationGroup ?? operationMark).split(' ').map(Number)
+  /** Names the operation the replay stands at ({@link operationKeyOf}): in a replay that moves by events the selected event, in a page's the one that the last press went to. Read by {@link operationOfPress}. @example operationShown() // => 9 while the event with this sequence is selected */
+  const operationShown = (): number | undefined =>
+    current?.replayFamily === 'test'
+      ? selectedEventSequence(current)
+      : operationReached()
+  /** Goes to an operation by its key ({@link operationKeyOf}): a replay that moves by events selects its event and says itself where it arrived, a page's seeks its moment. Called by {@link seekToMarkedMoment}. @example goToOperation(9) */
+  const goToOperation = (key: number): void => {
+    if (current?.replayFamily === 'test') selectTestReplayEvent(key)
+    else seekToOperation(key)
+  }
   /** Gives the operation a press of a mark goes to: its own; of several gathered ones the one after the operation the last press went to, and the first again after the last. @example operationOfPress({ operationMark: '2', operationGroup: '2 3 4' }) // => 3 while operation 2 is shown */
   const operationOfPress = (mark: DOMStringMap): number => {
     const operations = operationsOfMark(mark)
     return (
-      operations[operations.indexOf(operationReached() ?? NaN) + 1] ??
+      operations[operations.indexOf(operationShown() ?? NaN) + 1] ??
       operations[0]!
     )
   }
@@ -913,7 +928,7 @@ function studyClient(
       const index = operationOfPress(target.dataset)
       // The keyboard goes along with a press of the mark it stands on.
       keyboardOperation = index
-      seekToOperation(index)
+      goToOperation(index)
       return
     }
     if (target.dataset.recordedMs) {
@@ -981,19 +996,17 @@ function studyClient(
    * @example operationKindPhrase({ kind: 'press', key: 'Control+k' }) // => 'press Control+k'
    */
   const operationKindPhrase = (
-    mark: Pick<
-      NonNullable<StudyViewMessage['recording']>['operations'][number],
-      'kind' | 'key' | 'typing' | 'path'
-    >,
+    mark: Pick<OperationMark, 'kind' | 'key' | 'typing' | 'path'>,
   ): string => {
     if (mark.typing !== undefined) return `${mark.kind}, ${mark.typing}`
     const detail = mark.key ?? mark.path
     return detail === undefined ? mark.kind : `${mark.kind} ${detail}`
   }
-  /** An operation of a browser replay, as its mark shows it. */
-  type OperationMark = NonNullable<
-    StudyViewMessage['recording']
-  >['operations'][number]
+  /** An operation as its mark shows it: one of a browser replay, or of a replay that moves by events, which names its event. */
+  type OperationMark = Omit<
+    NonNullable<StudyViewMessage['recording']>['operations'][number],
+    'kind'
+  > & { kind: string; sequence?: number }
   // The number alone means done; the sign says what is not.
   const operationSigns = { done: '', failed: ' ✕', pending: ' ?', unseen: ' ?' }
   /** Says when an operation's input was sent: one that was has a moment, one that never was has none. @example momentPhraseOf(mark) // => 'at 1.50 s' */
@@ -1058,9 +1071,9 @@ function studyClient(
       { state, text: words, title, name } = wordOperationMark(marks)
     control.type = 'button'
     control.className = 'operation-mark'
-    control.dataset.operationMark = String(marks[0]!.index)
+    control.dataset.operationMark = String(operationKeyOf(marks[0]!))
     if (marks.length > 1)
-      control.dataset.operationGroup = marks.map(({ index }) => index).join(' ')
+      control.dataset.operationGroup = marks.map(operationKeyOf).join(' ')
     control.dataset.state = state
     control.style.left = `${x}px`
     control.style.top = `${line * options.operations.lineHeightPx}px`
@@ -1096,13 +1109,11 @@ function studyClient(
     return isCaptionMoment ? soughtMomentShown(recording) : undefined
   }
   /**
-   * Marks the captioned operation's mark as the current one and every other mark as not current; called by {@link renderOperationCaption}.
-   * @param captioned - The captioned operation, `undefined` when none is captioned, which leaves no mark current.
-   * @example markCurrentOperation({ index: 3, atMs: 1500 }) // the mark numbered 3 gets aria-current="true", the others "false"
+   * Marks the captioned operation's mark as the current one and every other mark as not current; called by {@link renderOperationCaption} and {@link renderHistoryOperations}.
+   * @param captionedKey - The captioned operation ({@link operationKeyOf}), `undefined` when none is captioned, which leaves no mark current.
+   * @example markCurrentOperation(3) // the mark numbered 3 gets aria-current="true", the others "false"
    */
-  const markCurrentOperation = (
-    captioned: { index: number } | undefined,
-  ): void => {
+  const markCurrentOperation = (captionedKey: number | undefined): void => {
     for (const control of Array.from(
       element('operation-row').querySelectorAll<HTMLButtonElement>(
         '[data-operation-mark]',
@@ -1111,8 +1122,8 @@ function studyClient(
       control.setAttribute(
         'aria-current',
         String(
-          captioned !== undefined &&
-            operationsOfMark(control.dataset).includes(captioned.index),
+          captionedKey !== undefined &&
+            operationsOfMark(control.dataset).includes(captionedKey),
         ),
       )
   }
@@ -1138,17 +1149,10 @@ function studyClient(
         ? `Operation ${captionMark.index} · ${captionMark.title} · showing the last frame before it was sent`
         : '',
     )
-    markCurrentOperation(captioned)
+    markCurrentOperation(captioned?.index)
   }
-  // The last input of {@link renderOperationRow} and the rounded row width its marks stand on, so a change of the row's width draws the marks again where the new width puts them.
-  let lastOperationRow:
-    | {
-        recording: NonNullable<StudyViewMessage['recording']>
-        isTransportShown: boolean
-        selectedHistoryGap: boolean
-        rowWidthPx: number
-      }
-    | undefined
+  // How the row was drawn last ({@link drawOperationMarks}) and the rounded row width its marks stand on, so a change of the row's width draws the marks again where the new width puts them.
+  let lastOperationRow: { redraw: () => void; rowWidthPx: number } | undefined
   /** Names the operation the keyboard stands at: of those its mark stands for, the one it stood at before they were gathered or went to with a press since, else the first. What the replay shows does not count: the learner can have gone on to another mark. @returns `undefined` while the keyboard is elsewhere. @example operationAtKeyboard() // => 2 */
   const operationAtKeyboard = (): number | undefined => {
     const focused = document.activeElement
@@ -1176,39 +1180,20 @@ function studyClient(
       ?.focus({ preventScroll: true })
   }
   /**
-   * Draws the browser replay's operation row above the playhead: one numbered button per operation at its moment (filled when done, with a cross and the word failed when failed, outlined with a question mark otherwise), marks closer than the stack distance on a second line in the bottom panel, and behind one mark with their count where the last line is taken too, the caption of the last move, and Previous and Next operation. A replay without operations draws no row.
-   * @param recording - The browser replay's state.
-   * @param isTransportShown - Whether this pane shows the transport.
-   * @param selectedHistoryGap - Whether the shown moment lies in an unrecorded interval, where the transport's own "Not recorded at this moment" text stays and no caption is shown.
-   * @example renderOperationRow(message.recording, true, false)
+   * Draws the marks of a replay's operations at their moments on the row's present width, and keeps how, for the width observer; called by {@link renderOperationRow} and {@link renderHistoryOperations}, which decide whether the row is shown.
+   * @param marks - The operations.
+   * @param range - The replay's time range.
+   * @param redraw - Draws the row again from the same input.
+   * @example drawOperationMarks(recording.operations, recording.range, () => renderOperationRow(recording, true, false))
    */
-  const renderOperationRow = (
-    recording: NonNullable<StudyViewMessage['recording']>,
-    isTransportShown: boolean,
-    selectedHistoryGap: boolean,
+  const drawOperationMarks = (
+    marks: readonly OperationMark[],
+    range: { startMs: number; endMs: number },
+    redraw: () => void,
   ): void => {
-    const marks = recording.operations ?? []
-    const range = recording.range
     const row = element('operation-row')
-    const isShown = isTransportShown && marks.length > 0 && Boolean(range)
-    row.hidden = !isShown
-    element('playback-events').hidden = !isShown
-    showTransportMoves(false)
-    if (!isShown || !range) {
-      // A hidden row keeps no input and no marks: a width change of the hidden row must not draw the previous replay's marks again.
-      lastOperationRow = undefined
-      replace('operation-row', 'hidden', () => [])
-      text('operation-caption', '')
-      element('operation-caption').hidden = true
-      return
-    }
     const rowWidth = row.getBoundingClientRect().width
-    lastOperationRow = {
-      recording,
-      isTransportShown,
-      selectedHistoryGap,
-      rowWidthPx: Math.round(rowWidth),
-    }
+    lastOperationRow = { redraw, rowWidthPx: Math.round(rowWidth) }
     const { places, lineCount } = placeMarks(marks, range, rowWidth, {
       ...options.operations,
       maxLines: isBottomPanel
@@ -1226,13 +1211,76 @@ function studyClient(
       places.map(createOperationMark),
     )
     keepOperationMarkFocus(row, keyboardOperation)
+  }
+  /** Takes the marks and the caption of the operation row away, and what the width observer would draw them again from: a width change of a hidden row must not bring back the marks of an earlier replay. @example hideOperationRow() */
+  const hideOperationRow = (): void => {
+    element('operation-row').hidden = true
+    lastOperationRow = undefined
+    replace('operation-row', 'hidden', () => [])
+    text('operation-caption', '')
+    element('operation-caption').hidden = true
+  }
+  /**
+   * Draws the operations of a replay that moves by events, as an Extension replay does: the same row of marks as a browser replay's, whose press selects the operation's event, and the host's caption while one is the selected event. Previous and Next event reach it as well, so the row has no buttons of its own.
+   * Called by {@link renderTestReplaySharedTransport}; a replay without operations has no row.
+   * @param message - The current Study message.
+   * @param isTransportShown - Whether this pane shows the transport.
+   * @example renderHistoryOperations(message, true)
+   */
+  const renderHistoryOperations = (
+    message: StudyViewMessage,
+    isTransportShown: boolean,
+  ): void => {
+    const { operations = [], operationCaption = '' } =
+      message.nodeHistorySection ?? {}
+    if (!isTransportShown || operations.length === 0) {
+      hideOperationRow()
+      return
+    }
+    element('operation-row').hidden = false
+    drawOperationMarks(
+      operations,
+      testReplayPlayheadRange(message.nodeHistoryPlayback),
+      () => renderHistoryOperations(message, isTransportShown),
+    )
+    text('operation-caption', operationCaption)
+    element('operation-caption').hidden = !operationCaption
+    markCurrentOperation(
+      operationCaption ? selectedEventSequence(message) : undefined,
+    )
+  }
+  /**
+   * Draws the browser replay's operation row above the playhead: one numbered button per operation at its moment (filled when done, with a cross and the word failed when failed, outlined with a question mark otherwise), marks closer than the stack distance on a second line in the bottom panel, and behind one mark with their count where the last line is taken too, the caption of the last move, and Previous and Next operation. A replay without operations draws no row.
+   * @param recording - The browser replay's state.
+   * @param isTransportShown - Whether this pane shows the transport.
+   * @param selectedHistoryGap - Whether the shown moment lies in an unrecorded interval, where the transport's own "Not recorded at this moment" text stays and no caption is shown.
+   * @example renderOperationRow(message.recording, true, false)
+   */
+  const renderOperationRow = (
+    recording: NonNullable<StudyViewMessage['recording']>,
+    isTransportShown: boolean,
+    selectedHistoryGap: boolean,
+  ): void => {
+    const marks = recording.operations ?? []
+    const range = recording.range
+    const isShown = isTransportShown && marks.length > 0 && Boolean(range)
+    element('operation-row').hidden = !isShown
+    element('playback-events').hidden = !isShown
+    showTransportMoves(false)
+    if (!isShown || !range) {
+      hideOperationRow()
+      return
+    }
+    drawOperationMarks(marks, range, () =>
+      renderOperationRow(recording, isTransportShown, selectedHistoryGap),
+    )
     renderOperationCaption(recording, selectedHistoryGap)
     setDisabled('previous-operation', !operationStep('previous'))
     setDisabled('next-operation', !operationStep('next'))
   }
   /**
    * Takes the last browser replay's operation row away when a Study message opens no replay, so neither its marks nor its cached input stay for the width observer; called by {@link renderTransport} after a browser recording's parts would be drawn.
-   * A browser replay draws the row with {@link renderOperationRow}, and a test replay hides it with its own transport.
+   * A browser replay draws the row with {@link renderOperationRow}, and a replay that moves by events with {@link renderHistoryOperations}.
    * @param recording - The message's browser recording, `undefined` when none is open.
    * @param replayFamily - The message's replay family, `undefined` outside a replay.
    * @example clearOperationRowOutsideReplay(undefined, undefined) // hides the row and caption and forgets the marks
@@ -1243,10 +1291,7 @@ function studyClient(
   ): void => {
     // A browser or test replay owns the row.
     if (recording || replayFamily) return
-    element('operation-row').hidden = true
-    element('operation-caption').hidden = true
-    lastOperationRow = undefined
-    replace('operation-row', 'hidden', () => [])
+    hideOperationRow()
   }
   /**
    * The input the titles of the steps are drawn from, so {@link replace} draws them again when the summary or the operations they link to change; read by {@link drawBrowserLearning}.
@@ -2021,11 +2066,7 @@ function studyClient(
       element('operation-row').getBoundingClientRect().width,
     )
     if (width === lastOperationRow.rowWidthPx) return
-    renderOperationRow(
-      lastOperationRow.recording,
-      lastOperationRow.isTransportShown,
-      lastOperationRow.selectedHistoryGap,
-    )
+    lastOperationRow.redraw()
   }
   // The marks stand at pixel places of the row's width, which changes with the pane's width.
   new ResizeObserver(fitOperationRowToWidth).observe(element('operation-row'))
@@ -2627,6 +2668,9 @@ function studyClient(
         (profile === undefined || (study.profile ?? '') === profile),
     )
   }
+  /** Says whether a newer Codebook saved an entry, a study or a replay, which is then kept as it is. @example isSavedByNewer(entry) // => false for an entry of this version */
+  const isSavedByNewer = (entry: SavedStudyEntry | undefined): boolean =>
+    entry?.format === 'newer' || entry?.isFromNewerCodebook === true
   /** Says whether an entry cannot be opened; both browser studies and unavailable non-browser replays can still be chosen for deletion or Remove by hand. @example cannotBeOpened(staleEntry) // => true */
   const cannotBeOpened = (entry: SavedStudyEntry | undefined): boolean =>
     entry?.metadata === 'unavailable'
@@ -2848,7 +2892,7 @@ function studyClient(
         nodeReplayRefusal(message, chosen),
       ],
       // The host moves nothing of a study a newer Codebook saved: which files that format keeps is not known here.
-      [chosen.format === 'newer', sentences.newerFormat],
+      [isSavedByNewer(chosen), sentences.newerFormat],
       [browserLiveMatches, sentences.runNotStopped],
       [message.contentTab === 'recording', sentences.recordingOpen],
     ]
@@ -2929,7 +2973,7 @@ function studyClient(
   ): 'study-unopenable' | 'study-newer' | 'study-repairable' | undefined => {
     if (!cannotBeOpened(chosen)) return undefined
     if (canBeRepaired(chosen)) return 'study-repairable'
-    return chosen?.format === 'newer' ? 'study-newer' : 'study-unopenable'
+    return isSavedByNewer(chosen) ? 'study-newer' : 'study-unopenable'
   }
   /** Names which wording of the notes this window gets: the one that ends with the removal by hand in a window without a Trash, else the one that ends with the deletion. Read by {@link showStudyNote}. @example studyNoteWording(message) // => 'withoutTrash' in a WSL remote window */
   const studyNoteWording = (
@@ -4957,6 +5001,8 @@ function studyClient(
     ['node-history-timeout-note', 'timeoutNote'],
     ['node-history-attribution', 'attribution'],
     ['node-history-explanation', 'explanation'],
+    ['node-history-observed', 'observed'],
+    ['node-history-value-notes', 'valueNotes'],
     ['node-history-requests', 'requests'],
     ['node-history-server-end', 'serverEnd'],
     ['node-history-missed-stops', 'missedStops'],
@@ -5013,12 +5059,7 @@ function studyClient(
     hideBrowserRecovery()
     element('playback-events').hidden = false
     showTransportMoves(true)
-    element('operation-row').hidden = true
-    element('operation-caption').hidden = true
-    // A replay without an operation row keeps no marks and no cached row for the width observer to draw again over the event buttons.
-    lastOperationRow = undefined
-    replace('operation-row', 'hidden', () => [])
-    text('operation-caption', '')
+    renderHistoryOperations(message, isTransportShown)
     renderTestReplayToggle(message, playing)
     renderTestReplayMoves(message)
     renderTestReplayPlayhead(playbackState, message.nodeHistoryEventCount ?? 0)

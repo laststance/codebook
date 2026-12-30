@@ -14,7 +14,7 @@ const context = z.string().min(1).max(64)
 const targetUrl = z.string().min(1).max(2_048).optional()
 const workerGeneration = z.number().int().nonnegative().optional()
 
-/** The entries of a chrome-extension history a learning step may cite: a captured stop (its capture, by source hash and context), a pause (its `pause-open`, by context) or the result. */
+/** The entries of a chrome-extension history a learning step may cite: a captured stop (its capture, by source hash and context), a pause (its `pause-open`, by context), an operation or the result. */
 export const chromeExtensionLearningReferenceSchema = z.discriminatedUnion(
   'type',
   [
@@ -34,19 +34,20 @@ export const chromeExtensionLearningReferenceSchema = z.discriminatedUnion(
       workerGeneration,
     }),
     z.strictObject({ type: z.literal('result'), sequence }),
+    z.strictObject({ type: z.literal('operation'), sequence }),
   ],
 )
 
 /**
- * The learning material the chat saves for a chrome-extension history: the same question, title, summary and evidence-classified sequence a test or server history has, citing a capture (with its sourceHash and the context it was recorded in), a pause or the result by journal sequence.
+ * The learning material the chat saves for a chrome-extension history: the same question, title, summary and evidence-classified sequence a test or server history has, citing a capture (with its sourceHash and the context it was recorded in), a pause, an operation or the result by journal sequence.
  * Read by {@link createExtensionStorageDescriptor}'s material codec; saved by `codebook_explain_node_history`.
  * @example chromeExtensionLearningMaterialContentSchema.parse({ question, title, summary, participants, steps })
  */
 export const chromeExtensionLearningMaterialContentSchema =
   buildNodeLearningMaterialContentSchema(
     chromeExtensionLearningReferenceSchema,
-    'Required for an observed or source-derived step: a captured stop or the result of this history by its sequence number (a stop with its sourceHash and the context it was recorded in, page, content-script, service-worker or api-server; optionally its targetUrl or workerGeneration), or a pause with its context; omit it only for an unknown step.',
-    'Give it the reference of a captured stop, a pause or the result of this history ({type, sequence}, with sourceHash and context for a stop and context for a pause), or label it unknown.',
+    'Required for an observed or source-derived step: a captured stop or the result of this history by its sequence number (a stop with its sourceHash and the context it was recorded in, page, content-script, service-worker or api-server; optionally its targetUrl or workerGeneration), a pause with its context, or an operation; omit it only for an unknown step.',
+    'Give it the reference of a captured stop, a pause, an operation or the result of this history ({type, sequence}, with sourceHash and context for a stop and context for a pause), or label it unknown.',
   )
 
 /** A saved chrome-extension learning material: the content at a revision. */

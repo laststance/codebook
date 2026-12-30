@@ -1,9 +1,10 @@
 import type {
   ExtensionHistoryEntry,
+  ExtensionHistoryEntryOf,
   ExtensionHistoryHeader,
 } from '../chromeExtensionHistorySchemas'
 import { CHROME_EXTENSION_HISTORY_HEADER_FORMATS } from '../constants'
-import type { StopNumber } from '../domainTypes'
+import type { OperationNumber, StopNumber } from '../domainTypes'
 
 import { extensionHistoryHolds } from './extensionHistoryHolds'
 
@@ -33,6 +34,12 @@ export type ExtensionJournalProgress = {
   lastStreamDocumentGeneration: number
   /** Each pause by id: the declared stop it opened, whether it is still open, and whether it has its capture and its pin. */
   pauses: Map<string, ExtensionJournalPause>
+  /** The number of the latest operation that began, 0 before the first; they are numbered from 1 without a gap. */
+  operationCount: number
+  /** Whether that operation ended without being carried out, so that the same one may begin again. */
+  mayRepeatOperation: boolean
+  /** The operation that began and has not ended yet. */
+  openOperation?: OperationNumber
   hasResult: boolean
 }
 
@@ -48,6 +55,8 @@ export function newExtensionJournalProgress(): ExtensionJournalProgress {
     lastFrameCapturedMs: 0,
     lastStreamDocumentGeneration: 0,
     pauses: new Map(),
+    operationCount: 0,
+    mayRepeatOperation: false,
     hasResult: false,
   }
 }
@@ -70,7 +79,7 @@ export function cloneExtensionJournalProgress(
 }
 
 /**
- * Applies the extension journal's ordering rules to the next entry: consecutive sequences, time that never goes back, a pause opened once and for a declared stop, its capture and pin at most once, a close of an open pause, frames in capture order, and at most one result. A `capture` may follow a `pause-close` (the asynchronous capture can finish after the pause ended).
+ * Applies the extension journal's ordering rules to the next entry: consecutive sequences, time that never goes back, a pause opened once and for a declared stop, its capture and pin at most once, a close of an open pause, frames in capture order, operations numbered from 1 one after another with at most one end each (a failed one may begin again), none of them behind the result, and at most one result. A `capture` may follow a `pause-close` (the asynchronous capture can finish after the pause ended).
  * Called for each entry by the writer before it writes, by the incremental scan while another window records, and by the store's full read.
  * @param progress - What the entries before this one established; updated only when the entry is accepted.
  * @param entry - The next parsed entry.
@@ -78,8 +87,23 @@ export function cloneExtensionJournalProgress(
  * @throws When the entry breaks an ordering rule; `progress` is left as it was.
  * @example acceptExtensionHistoryEntry(progress, pauseOpenEntry, header) // progress.pauses.size => 1
  */
-type ExtensionRuleHeader = Pick<ExtensionHistoryHeader, 'declaredStops'> &
+type ExtensionRuleHeader = Pick<
+  ExtensionHistoryHeader,
+  'declaredStops' | 'apiServer'
+> &
   Partial<Pick<ExtensionHistoryHeader, 'formatVersion' | 'surface'>>
+
+/** Whether a header holds what a later format added; a header without a number is no stored one, and its rules are the order alone. */
+function lacks(
+  header: ExtensionRuleHeader,
+  addition: Parameters<typeof extensionHistoryHolds>[0],
+): boolean {
+  const { formatVersion, apiServer } = header
+  return (
+    formatVersion !== undefined &&
+    !extensionHistoryHolds(addition, { formatVersion, apiServer })
+  )
+}
 
 /** Whether the run's page can be reloaded, so its pauses and frames name the document they belong to: a `content-script` surface, which format 3 is made for and format 4 may hold. */
 function hasDocumentGenerations(header: ExtensionRuleHeader): boolean {
@@ -110,12 +134,11 @@ function checkDocumentGeneration(
 
 /** Refuses in formats 1 to 4 what format 5 added, whose readers would refuse the whole history. */
 function checkOperationFields(
-  { formatVersion }: ExtensionRuleHeader,
+  header: ExtensionRuleHeader,
   entry: ExtensionHistoryEntry,
 ): void {
   if (
-    formatVersion !== undefined &&
-    !extensionHistoryHolds('operations', formatVersion) &&
+    lacks(header, 'operations') &&
     ('requests' in entry || 'stopsMissed' in entry)
   )
     throw new Error(
@@ -135,18 +158,30 @@ function tellsOfServer(entry: ExtensionHistoryEntry): boolean {
   )
 }
 
-/** Refuses in formats 1 to 5 what format 6 added: what is said of the extension's own server. */
+/** Refuses what is said of the extension's own server in formats 1 to 5, and in a later history whose header names no server. */
 function checkServerFields(
-  { formatVersion }: ExtensionRuleHeader,
+  header: ExtensionRuleHeader,
+  entry: ExtensionHistoryEntry,
+): void {
+  if (lacks(header, 'server') && tellsOfServer(entry))
+    throw new Error(
+      "Chrome extension history tells of the extension's own server in a history that has none.",
+    )
+}
+
+/** Refuses in formats 1 to 6 what format 7 added: the operations, and what the controls made of them. */
+function checkOperationEntries(
+  header: ExtensionRuleHeader,
   entry: ExtensionHistoryEntry,
 ): void {
   if (
-    formatVersion !== undefined &&
-    !extensionHistoryHolds('server', formatVersion) &&
-    tellsOfServer(entry)
+    lacks(header, 'operationEntries') &&
+    (entry.type === 'operation' ||
+      entry.type === 'operation-end' ||
+      'valueNotes' in entry)
   )
     throw new Error(
-      "Chrome extension history tells of the extension's own server in a format that has none.",
+      'Chrome extension history names an operation in a format that has none.',
     )
 }
 
@@ -161,6 +196,7 @@ export function acceptExtensionHistoryEntry(
     throw new Error('Chrome extension history time moved backward.')
   checkOperationFields(header, entry)
   checkServerFields(header, entry)
+  checkOperationEntries(header, entry)
   applyEntryRule(progress, entry, header)
   progress.lastElapsedMs = entry.elapsedMs
   progress.entryCount++
@@ -228,6 +264,61 @@ function applyPauseCloseRule(
   pause.isOpen = false
 }
 
+/** The kinds of operation that one kind of surface alone takes, or that one kind of surface never takes. */
+function takesOperation(
+  surface: ExtensionHistoryHeader['surface']['kind'],
+  kind: ExtensionHistoryEntryOf<'operation'>['kind'],
+): boolean {
+  // Only the page that Codebook serves is loaded again, and the extension's button would close the popup that it opened.
+  if (kind === 'reload') return surface === 'content-script'
+  return kind !== 'toolbar' || surface !== 'popup'
+}
+
+/** Applies the `operation` rule: the next number (or the same one again, where a run was still ready after it failed), on a surface that takes its kind, while no operation is under way and before the result. */
+function applyOperationRule(
+  progress: ExtensionJournalProgress,
+  entry: ExtensionHistoryEntryOf<'operation'>,
+  header: ExtensionRuleHeader,
+): void {
+  checkDocumentGeneration(header, entry.documentGeneration, true)
+  if (progress.hasResult)
+    throw new Error(
+      'Chrome extension history begins an operation after its result.',
+    )
+  if (progress.openOperation !== undefined)
+    throw new Error(
+      'Chrome extension history begins an operation inside another.',
+    )
+  const isRepeated =
+    progress.mayRepeatOperation && entry.index === progress.operationCount
+  if (!isRepeated && entry.index !== progress.operationCount + 1)
+    throw new Error('Chrome extension history operations are not consecutive.')
+  if (header.surface && !takesOperation(header.surface.kind, entry.kind))
+    throw new Error(
+      'Chrome extension history names an operation that its surface does not take.',
+    )
+  progress.operationCount = entry.index
+  progress.openOperation = entry.index
+  progress.mayRepeatOperation = false
+}
+
+/** Applies the `operation-end` rule: it ends the operation that is under way, once and before the result. */
+function applyOperationEndRule(
+  progress: ExtensionJournalProgress,
+  entry: ExtensionHistoryEntryOf<'operation-end'>,
+): void {
+  if (progress.hasResult)
+    throw new Error(
+      'Chrome extension history ends an operation after its result.',
+    )
+  if (entry.index !== progress.openOperation)
+    throw new Error(
+      'Chrome extension history ends an operation that is not under way.',
+    )
+  progress.openOperation = undefined
+  progress.mayRepeatOperation = entry.outcome === 'failed'
+}
+
 /** The rule of each entry type: checks it against the progress and records what it establishes. */
 function applyEntryRule(
   progress: ExtensionJournalProgress,
@@ -250,6 +341,12 @@ function applyEntryRule(
       return
     case 'frame':
       applyFrameRule(progress, entry, header)
+      return
+    case 'operation':
+      applyOperationRule(progress, entry, header)
+      return
+    case 'operation-end':
+      applyOperationEndRule(progress, entry)
       return
     case 'result':
       checkDocumentGeneration(header, entry.documentGeneration, false)

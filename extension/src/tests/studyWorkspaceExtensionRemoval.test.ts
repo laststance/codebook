@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { before, test } from 'node:test'
 
 import { systemTrashName } from '../utils/systemTrashName'
@@ -160,6 +163,44 @@ test('deleting an Extension replay that is still recording is refused', async ()
     assert.deepEqual(harness.trashMoves, [])
     assert.equal(isListed(harness, header.studyId), true)
     writer.abandon()
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a learner with an older window sees a replay that a newer Codebook saved, reads what opens it, and cannot throw it away by mistake; fails_when=the row is missing, reads as broken, or its folder goes to the Trash; no_claim=the words of the browser studies (their own tests)
+test('an Extension replay of a newer Codebook is listed with what opens it, and is not deleted', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const { studyId, directory } = await writeExtensionHistoryFor(harness, RUN)
+    const headerFile = join(directory, 'header.json')
+    const header: unknown = JSON.parse(await readFile(headerFile, 'utf8'))
+    await writeFile(
+      headerFile,
+      JSON.stringify({ ...Object(header), formatVersion: 8 }),
+    )
+    await harness.reader.action('retry')
+
+    // Act
+    const entry = harness.reader
+      .inspect()
+      .view!.studies.find(({ id }) => id === studyId)
+    await requestRemoval(harness, studyId)
+
+    // Assert
+    assert.equal(entry?.metadata, 'unavailable')
+    assert.equal(
+      entry?.reason,
+      'Recorded by a newer Codebook; update Codebook to open it.',
+    )
+    assert.equal(entry?.isFromNewerCodebook, true)
+    assert.equal(
+      harness.reader.inspect().view!.studyRemoval?.text,
+      'This study was saved by a newer Codebook and is kept as it is. Update the extension, then delete it there.',
+    )
+    assert.deepEqual(harness.trashMoves, [])
+    assert.equal(existsSync(directory), true)
   } finally {
     await harness.close()
   }

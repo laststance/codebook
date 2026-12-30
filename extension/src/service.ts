@@ -40,6 +40,7 @@ import {
   CHROME_EXTENSION_PROFILE,
   CHROME_EXTENSION_EXPLAIN_REDIRECT,
   EXTENSION_HISTORY_EMPTY_MESSAGE,
+  EXTENSION_HISTORY_EMPTY_NEXT,
   EXTENSION_HISTORY_STILL_RECORDING_TEXT,
   EXTENSION_NOT_READY_RECOVERY,
   CHROME_EXTENSION_START_ANSWER_MS,
@@ -5065,9 +5066,9 @@ export class StudyService {
     if (history.isRemovedAsEmpty)
       throw new StudyError(
         'EVIDENCE_UNAVAILABLE',
-        EXTENSION_HISTORY_EMPTY_MESSAGE,
+        history.appendFailure ?? EXTENSION_HISTORY_EMPTY_MESSAGE,
         undefined,
-        'Tell the learner no stop was reached; do not claim a saved replay.',
+        EXTENSION_HISTORY_EMPTY_NEXT,
       )
     if (history.status === 'failed')
       throw new StudyError(
@@ -10829,6 +10830,7 @@ export class StudyService {
         requests: view?.requests,
         stopsMissed: view?.stopsMissed,
         serverEnded: view?.apiServer?.exit,
+        valueNotes: view?.valueNotes,
       },
       this.chromeExtensionHistorySealBoundMs,
     )

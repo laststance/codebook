@@ -149,12 +149,16 @@ test('a run records a page stop, a service-worker stop and the result into a com
       .filter((entry) => entry.type !== 'frame')
       .map((entry) => entry.type),
     [
+      'operation',
+      'operation-end',
       'pause-open',
       'capture',
       'pause-close',
       'pause-open',
       'capture',
       'pause-close',
+      'operation',
+      'operation-end',
       'result',
     ],
   )

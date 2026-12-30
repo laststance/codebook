@@ -311,7 +311,14 @@ test('the result row of the event list strips terminal controls from the recorde
   const resultEvent = model.events.find((event) => event.type === 'result')!
   const withCause = {
     ...model,
-    result: { ...model.result!, cause: '\u001b[31mread failed\u001b[0m' },
+    // A run that ended before its result was read holds its cause alone.
+    result: {
+      ...model.result!,
+      outcome: 'unavailable' as const,
+      before: undefined,
+      after: undefined,
+      cause: '\u001b[31mread failed\u001b[0m',
+    },
   }
 
   // Act
