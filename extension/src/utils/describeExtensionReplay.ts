@@ -223,28 +223,28 @@ export function describeExtensionPosition(
 }
 
 /**
- * Names where an Extension replay stands, for the strip of controls: inside a stop, whose values the debugger keeps over the frames in between, or at a frame, an operation or the result outside every stop. Called by {@link projectExtensionReplayViews}'s section.
+ * Names where an Extension replay stands, for the strip of controls: at an operation, also where a stop is still open, inside a stop, whose values the debugger keeps over the frames in between, or at a frame or the result outside every stop. Called by {@link projectExtensionReplayViews}'s section.
  * @param moment - The moment at the selected event.
  * @param model - The replay model, for the number of declared stops.
- * @returns The stop by its context and number, as a missing moment where its source or its values were not recorded, as the summary says too; else the event's name, and a missing moment for the end of a stop.
+ * @returns The operation by its number, title and end; else the stop by its context and number, as a missing moment where its source or its values were not recorded, as the summary says too; else the event's name, and a missing moment for the end of a stop.
  * @example placeOfExtensionMoment(moment, model) // => { kind: 'state', name: 'page stop 1 of 2' }
  */
 export function placeOfExtensionMoment(
   { event, stop }: Pick<ExtensionReplayMoment, 'event' | 'stop'>,
   model: Pick<ExtensionReplayModel, 'header'>,
 ): ReplayMomentPlace {
+  // Before the stop: the strip has one line for the moment, and the operation, with how it ended, is told nowhere else beside the timeline.
+  if (event.operation)
+    return {
+      kind: 'event',
+      name: describeExtensionOperation(event.operation).replace(/^O/, 'o'),
+    }
   if (stop)
     return {
       kind: describeExtensionStopGap(stop) ? 'missing' : 'state',
       name: `${extensionContextLabel(stop.context)} stop ${stop.stopIndex} of ${model.header.declaredStops.length}`,
     }
   if (event.type === 'frame') return { kind: 'event', name: 'recorded frame' }
-  if (event.operation)
-    return {
-      kind: 'event',
-      // The strip has one line for the moment, so what was done stands in it, and how it ended where that is not well.
-      name: describeExtensionOperation(event.operation).replace(/^O/, 'o'),
-    }
   return event.type === 'result'
     ? { kind: 'event', name: 'recorded result' }
     : { kind: 'missing', name: 'this moment' }

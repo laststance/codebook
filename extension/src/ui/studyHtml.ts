@@ -1245,8 +1245,12 @@ function studyClient(
     // The line for the moment names the operation, so the caption of a page's replay would only say it twice.
     text('operation-caption', '')
     element('operation-caption').hidden = true
-    // Each mark of a history goes by the number of its event, so at any other event none is the current one.
-    markCurrentOperation(selectedEventSequence(message))
+    // Each mark of a history goes by the number of its event, so at any other event none is the current one; nor before the replay shows its first moment.
+    markCurrentOperation(
+      message.nodeHistorySection?.moment
+        ? selectedEventSequence(message)
+        : undefined,
+    )
   }
   /**
    * Draws the browser replay's operation row above the playhead: one numbered button per operation at its moment (filled when done, with a cross and the word failed when failed, outlined with a question mark otherwise), marks closer than the stack distance on a second line in the bottom panel, and behind one mark with their count where the last line is taken too, the caption of the last move, and Previous and Next operation. A replay without operations draws no row.

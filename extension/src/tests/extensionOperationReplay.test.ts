@@ -521,7 +521,7 @@ test('an operation stands before the pause it causes, and leaves a stop that is 
   })
 })
 
-// Value: protects=what was recorded at a stop stays readable when the editor closed before anyone went on; fails_when=an operation ends a stop whose end the journal never saw; no_claim=the state of an interrupted recording
+// Value: protects=what was recorded at a stop stays readable when the editor closed before anyone went on; fails_when=an operation ends a stop whose end the journal never saw, or the strip names that stop and drops the operation that did not finish; no_claim=the state of an interrupted recording
 test('a stop that was open when the recording broke off is shown behind the operation too', async (context) => {
   // Arrange
   const replay = await presented(
@@ -556,6 +556,10 @@ test('a stop that was open when the recording broke off is shown behind the oper
     'Operation 1 · Save · did not finish · 0.40 s · at service worker stop 2 · worker.js:2',
   )
   assert.equal(atOperation?.notRecorded, undefined)
+  assert.deepEqual(atOperation?.moment, {
+    kind: 'event',
+    name: 'operation 1 · Save · did not finish',
+  })
 })
 
 // Value: protects=a learner comes back to the operation they left at, also when the saved place names its end; fails_when=a saved place inside an operation opens the replay at its beginning; no_claim=how the place is stored (studyWorkspaceExtensionReplay.test.ts)

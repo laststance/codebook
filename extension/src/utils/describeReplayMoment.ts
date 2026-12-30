@@ -49,8 +49,8 @@ export function describeReplayMoment({
   if (place.kind === 'state')
     return `${MOMENT_TEXT.state} · ${stepLabel ?? place.name}`
   const name = startSentence(place.name)
-  // The label of a step is often the title of the operation it stands at.
-  return stepLabel && !name.includes(stepLabel)
+  // The label of a step is often the title of the operation it stands at, which is a part of the name already.
+  return stepLabel && !name.split(' · ').includes(stepLabel)
     ? `${name} · ${stepLabel}`
     : name
 }

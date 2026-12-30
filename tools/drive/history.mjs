@@ -29,14 +29,19 @@ export async function readWhole(read, uri) {
  */
 export function operationsOf(events) {
   const operations = []
+  // The latest attempt of each operation: one that failed may be tried again under its number.
+  const attempts = new Map()
   for (const { type, index, kind, title, outcome, stopIndex } of events) {
-    if (type === 'operation')
-      operations.push({ kind, title, outcome: 'did not end', stops: [] })
+    if (type === 'operation') {
+      const attempt = { kind, title, outcome: 'did not end', stops: [] }
+      operations.push(attempt)
+      attempts.set(index, attempt)
+    }
     // The end's title counts, as in the replay: at the start a typed text is still hidden in it, since nobody has looked at its field yet.
-    if (type === 'operation-end' && operations[index - 1])
-      Object.assign(operations[index - 1], {
+    if (type === 'operation-end' && attempts.has(index))
+      Object.assign(attempts.get(index), {
         outcome,
-        title: title ?? operations[index - 1].title,
+        title: title ?? attempts.get(index).title,
       })
     // A stop of the opening pauses before there is an operation.
     if (type === 'pause-open') operations.at(-1)?.stops.push(stopIndex)

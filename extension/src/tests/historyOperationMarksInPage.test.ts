@@ -114,3 +114,22 @@ test('a replay without operations takes the marks of the last one away, also aft
   assert.deepEqual(marks, [])
   assert.equal(isRowShown, false)
 })
+
+// Value: protects=a mark says "this is shown" only once it is; fails_when=the mark of the event the replay is on its way to is current while the strip still reads "Before the first recorded moment"; no_claim=how long the way takes
+test('no mark is the current one before the replay shows its first moment', async (context) => {
+  // Arrange
+  const page = await openHelpPage(context, studyHtml('moments'))
+  if (!page) return
+  await page.resize(1_300, 240)
+  const { moment, ...section } = atOperation.nodeHistorySection!
+
+  // Act
+  await page.receive({ ...atOperation, nodeHistorySection: section })
+  const current = await page.read(
+    `document.querySelectorAll('[data-operation-mark][aria-current="true"]').length`,
+  )
+
+  // Assert
+  assert.equal(moment?.name, 'operation 1 · Open the list')
+  assert.equal(current, 0)
+})
