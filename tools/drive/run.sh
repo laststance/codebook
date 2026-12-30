@@ -4,7 +4,7 @@
 #
 # It copies the client, the scenario and the made-up applications into the machine, makes the application when it is missing or renews its files, opens
 # it in the editor and runs. The last line and the exit code say whether the run went as the scenario is written. RELOAD=1 reloads
-# the window first, which a newly installed build needs. PRINT, EXPLAIN and HOLD_MS go to drive.mjs. Install a build with tools/qa-vm/install-build.sh; read a run's journal there with ~/qa/scripts/read-run.py.
+# the window first, which a newly installed build needs. PRINT, EXPLAIN and HOLD_MS go to drive.mjs or drive-extension.mjs. Install a build with tools/qa-vm/install-build.sh; read a run's journal there with ~/qa/scripts/read-run.py.
 set -eu
 [ $# -gt 0 ] || { sed -n '2,9p' "$0"; ls "$(dirname "$0")/scenarios"; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"; scenario=$1; editor=${2:-Code}; vm=${QA_VM:-local:codebook-qa}

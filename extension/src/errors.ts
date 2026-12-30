@@ -336,7 +336,7 @@ export const ERROR_RECOVERY = {
   MANIFEST_NOT_V3:
     'Set "manifest_version": 3 in the extension root\'s manifest.json, or choose the folder of a Manifest V3 extension, then start again. Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#MANIFEST_NOT_V3.',
   MANIFEST_SURFACE_MISSING:
-    'Choose a surface or stop the manifest declares (action.default_popup for a popup, background.service_worker for a worker stop, or manifest.content_scripts matching http://127.0.0.1/* or http://localhost/* on an ephemeral port with existing js files for a content-script surface), then start again. Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#MANIFEST_SURFACE_MISSING.',
+    'Choose a surface or stop the manifest declares (action.default_popup for a popup, unless surface.path names one that the extension sets itself; background.service_worker for a worker stop, or manifest.content_scripts matching http://127.0.0.1/* or http://localhost/* on an ephemeral port with existing js files for a content-script surface), then start again. Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#MANIFEST_SURFACE_MISSING.',
   SEED_INVALID:
     'Change the seed field the message names (its rules stand in seedRules of the help), then start again. Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#SEED_INVALID.',
   STOP_DUPLICATE:
