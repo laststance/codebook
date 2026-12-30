@@ -269,6 +269,12 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
 /** The existing codes this profile answers beside its own, with what each means for an extension run (their recovery text in `codebook://help/errors` is shared with the other profiles; {@link EXTENSION_RECOVERY} replaces it here where it speaks of another one's run). */
 const SHARED_CODES = [
   {
+    code: 'INPUT_NOT_ACCEPTED',
+    when: 'codebook_action: a right click, a drag, a press of the toolbar button, a text, a choice or a key could not be sent as declared; details.reason names why where there is one',
+    inThisProfile:
+      'Nothing was sent and the run is still ready. The reasons of a right click, a drag and the toolbar button stand in section gestures (gestures.refusals).',
+  },
+  {
     code: 'LEARNER_PAUSED',
     when: 'codebook_action or codebook_continue: the learner paused the extension, set a breakpoint or enabled an exception pause in the native debugger',
     inThisProfile:
@@ -322,6 +328,8 @@ const SHARED_CODES = [
 const EXTENSION_RECOVERY: Partial<
   Record<(typeof SHARED_CODES)[number]['code'], string>
 > = {
+  INPUT_NOT_ACCEPTED:
+    'Follow the recovery of the answer itself: some reasons pass, and the same action can be tried once more with a new key; for the others correct the declaration and start one new run. Side effects: none. See codebook://help/chrome-extension#gestures.',
   LEARNER_PAUSED: CHROME_EXTENSION_RECOVERY.learnerPaused,
   PAUSE_HOLD_EXPIRED: CHROME_EXTENSION_RECOVERY.anyPauseHoldExpired,
   SOURCE_CHANGED: CHROME_EXTENSION_RECOVERY.sourceChanged,
