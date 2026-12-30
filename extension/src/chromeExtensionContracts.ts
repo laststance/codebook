@@ -322,11 +322,11 @@ export interface ExtensionToolbarState {
 
 /** The extension's button over the run's own page; made by {@link OwnedExtensionBrowser.toolbarButton} for one press. */
 export interface ExtensionToolbarButton {
-  /** Whether the run's page is the one in front of its window: the button belongs to that page alone. */
-  isInFront: boolean
-  /** Brings the run's page to the front. @returns Whether it stands there. */
-  bringForward(): Promise<boolean>
-  /** Asks the extension for the button's state over the page in front; `undefined` when it does not answer. */
+  /** Asks the run's page whether it is the one in front of its window: the button belongs to that page alone. @throws When the page does not answer, as at a stop. */
+  isInFront(): Promise<boolean>
+  /** Has the browser put the run's page in front, which the page hears of; {@link ExtensionToolbarButton.isInFront} tells when it stands there. */
+  bringForward(): Promise<void>
+  /** Asks the extension for the button's state over the page in front; `undefined` when it does not answer, as at a stop. */
   readState(): Promise<ExtensionToolbarState | undefined>
   /** Presses the button once. Chrome's answer says that it was pressed, not that the extension's `onClicked` ran. */
   press(): Promise<void>

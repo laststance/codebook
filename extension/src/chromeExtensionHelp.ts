@@ -610,9 +610,9 @@ const GESTURES_HELP = {
       'same-place': 'both ends of a drag have their middle at one place',
       'button-disabled': 'the extension switched its button off for this page',
       'opens-popup, opens-side-panel':
-        'a press opens a popup that the extension set itself, or its side panel, and does not reach onClicked',
+        'a press opens a popup, that of the manifest or one that the extension set, or its side panel, and does not reach onClicked',
       'tab-not-found, state-not-read':
-        "the tab of the run's page was not found, or the extension did not answer for its button",
+        "the tab of the run's page was not found, or the extension did not answer for its button: try once more with a new key",
     },
   },
   halfWay: {

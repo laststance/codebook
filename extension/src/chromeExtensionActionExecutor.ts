@@ -13,6 +13,8 @@ import type {
 import type { ExtensionPauseState } from './chromeExtensionDebugger'
 import { waitUntilUnpaused } from './chromeExtensionObservation'
 import {
+  EXTENSION_BRING_FORWARD_BOUND_MS,
+  EXTENSION_BROWSER_POLL_MS,
   EXTENSION_CLICK_RETURN_BOUND_MS,
   EXTENSION_OBSERVE_SETTLE_MS,
   EXTENSION_STEP_REQUEST_TIMEOUT_MS,
@@ -827,6 +829,47 @@ class ClickExecution {
     return answer
   }
 
+  /**
+   * Asks the page or the extension something that a stop leaves without an answer: once nothing of the run is paused, and again when a stop came in between.
+   *
+   * Why it exists: a page that is brought forward hears of it, and a stop in what it does then stands for as long as the learner reads.
+   * @param ask - Asks once; it throws or gives nothing when no answer came.
+   * @returns The answer; nothing when none came although nothing was paused.
+   */
+  private async askBetweenStops<Answer>(
+    ask: () => Promise<Answer>,
+  ): Promise<Answer> {
+    const { pauseState } = this.input
+    for (;;) {
+      await this.untilRunning()
+      let hasStopped = false
+      const stopListening = pauseState.onChange(() => {
+        hasStopped ||= pauseState.isPaused()
+      })
+      try {
+        const answer = await this.browserStep(ask())
+        if (answer !== undefined || !hasStopped) return answer
+      } catch (error) {
+        if (error instanceof StudyError || !hasStopped) throw error
+      } finally {
+        stopListening()
+      }
+    }
+  }
+
+  /** Brings the run's page before the others, for a press of the button over it. @returns Whether it stands there within {@link EXTENSION_BRING_FORWARD_BOUND_MS}, which the time at stops is no part of. */
+  private async bringPageForward(
+    button: ExtensionToolbarButton,
+  ): Promise<boolean> {
+    await this.browserStep(button.bringForward())
+    // Look, wait; the last look comes after the last wait.
+    for (let waitedMs = 0; ; waitedMs += EXTENSION_BROWSER_POLL_MS) {
+      if (await this.askBetweenStops(() => button.isInFront())) return true
+      if (waitedMs >= EXTENSION_BRING_FORWARD_BOUND_MS) return false
+      await Promise.race([delay(EXTENSION_BROWSER_POLL_MS), this.dialogFailed])
+    }
+  }
+
   /** Presses the extension's button in the toolbar once, over the run's own page, when the press reaches the extension. */
   private async pressToolbarButton(
     action: ExtensionToolbarAction,
@@ -841,24 +884,23 @@ class ClickExecution {
     const stateForPress = async (
       hasBegun: boolean,
     ): Promise<ExtensionToolbarState> => {
-      const state = await this.browserStep(button.readState())
+      const state = await this.askBetweenStops(() => button.readState())
       const reason = toolbarRefusalReason(state)
       if (state === undefined || reason !== undefined)
         throw toolbarRefusal(action, reason ?? 'state-not-read', hasBegun)
       return state
     }
-    const stateInFront = button.isInFront
+    const stateInFront = (await this.askBetweenStops(() => button.isInFront()))
       ? await stateForPress(false)
       : undefined
     // The extension can hear that its page comes to the front, so this belongs to the action already.
-    const bringForward = async (): Promise<ExtensionToolbarState> => {
-      if (!(await this.browserStep(button.bringForward())))
+    const stateBroughtForward = async (): Promise<ExtensionToolbarState> => {
+      if (!(await this.bringPageForward(button)))
         throw toolbarRefusal(action, 'tab-not-found', true)
-      await this.untilRunning()
       return stateForPress(true)
     }
     await this.asOneEffect(waiter, async () => {
-      const state = stateInFront ?? (await bringForward())
+      const state = stateInFront ?? (await stateBroughtForward())
       await this.untilRunning()
       const { cdp, extensionId } = this.input
       this.keepListening(

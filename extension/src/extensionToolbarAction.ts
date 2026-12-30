@@ -26,13 +26,28 @@ const TOOLBAR_REFUSALS = {
   'button-disabled':
     'the extension has switched its button off for this page (chrome.action.disable), so a press reaches nothing.',
   'opens-popup':
-    'the extension has set a popup for its button here, and a press opens that instead of telling the extension.',
+    'the button opens a popup here, and a press does not tell the extension.',
   'opens-side-panel':
     'the button opens the side panel here (openPanelOnActionClick), and a press does not tell the extension.',
 } as const
 
 /** Which of {@link TOOLBAR_REFUSALS} it is, as `details.reason` names it. */
 type ToolbarRefusalReason = keyof typeof TOOLBAR_REFUSALS
+
+/** What helps after a press that was not sent, where the button's own state has to change. */
+const OTHER_STATE =
+  'Seed the state in which the button tells the extension of a press (seed), or put the action that leads to it first, and start one new run.'
+/** The same where a tab or an answer was only missing at that moment, and can be there at the next look. */
+const ANOTHER_LOOK =
+  'Try the action once more with a new key. If that is refused too, stop this run and start one new run.'
+/** What a chat does about each of {@link TOOLBAR_REFUSALS}. */
+const UNSENT_RECOVERY: Record<ToolbarRefusalReason, string> = {
+  'tab-not-found': ANOTHER_LOOK,
+  'state-not-read': ANOTHER_LOOK,
+  'button-disabled': OTHER_STATE,
+  'opens-popup': `For a question about that popup start one new run with surface { kind: "popup" } and without the toolbar action: Codebook opens the popup by the button. For one about chrome.action.onClicked: ${OTHER_STATE}`,
+  'opens-side-panel': OTHER_STATE,
+}
 
 /**
  * Tells why a press of the button would not reach the extension's `chrome.action.onClicked`.
@@ -73,7 +88,7 @@ export function toolbarRefusal(
     message,
     hasBegun
       ? "The button was not pressed, but the run's page was brought to the front for it, which the extension can hear. The run has ended. Start one new run in which the button can be pressed. Recovery: new run, at most one. Side effects: partial. See codebook://help/chrome-extension#gestures."
-      : 'Nothing was pressed and the run is still ready. Seed the state in which the button tells the extension of a press (seed), or put the action that leads to it first, and start one new run. Side effects: none. See codebook://help/chrome-extension#gestures.',
+      : `Nothing was pressed and the run is still ready. ${UNSENT_RECOVERY[reason]} Side effects: none. See codebook://help/chrome-extension#gestures.`,
     undefined,
     { clickIndex: action.index, sent: 'not-sent', reason },
   )

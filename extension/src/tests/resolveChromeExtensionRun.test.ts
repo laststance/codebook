@@ -336,37 +336,48 @@ test('a popup surface without action.default_popup is refused as MANIFEST_SURFAC
   assert.equal(refusal.message, 'The manifest declares no popup.')
 })
 
-for (const { name, action, code, message } of [
-  {
-    name: 'without a button in the manifest',
-    action: undefined,
-    code: 'MANIFEST_SURFACE_MISSING',
-    message: 'The manifest declares no button in the toolbar (action).',
-  },
-  {
-    name: 'whose button opens a popup',
-    action: { default_popup: 'popup/popup.html' },
-    code: 'INVALID_CONFIGURATION',
-    message:
-      'The extension\'s button opens its popup (popup/popup.html) and tells the extension nothing. Choose surface { kind: "popup" } and leave the toolbar action out: Codebook opens the popup by that button.',
-  },
-]) {
-  test(`a toolbar action for an extension ${name} is refused before Chrome opens`, async (context) => {
-    // protects=a press that could never reach the extension is refused at the start; fails_when=the run resolves; no_claim=a popup that the extension sets later (toolbar tests)
-    // Arrange
-    const repositoryRoot = await repositoryWith(context, {
-      'ext/manifest.json': manifestWith({ action }),
-      'ext/options.html': '<script src="popup/popup.js"></script>\n',
-    })
-    // Act
-    const refusal = await refusalOf(repositoryRoot, {
-      surface: { kind: 'page', path: 'options.html' },
-      clicks: [{ title: 'Button', kind: 'toolbar' }],
-    })
-    // Assert
-    assert.deepEqual([refusal.code, refusal.message], [code, message])
-  })
+/** A press of the button over a page of the extension. */
+const PRESS_OVER_OPTIONS = {
+  surface: { kind: 'page', path: 'options.html' },
+  clicks: [{ title: 'Button', kind: 'toolbar' }],
 }
+
+test('a toolbar action for an extension without a button is refused before Chrome opens', async (context) => {
+  // protects=a press that could never reach the extension is refused at the start; fails_when=the run resolves; no_claim=what the button of an extension does (toolbar tests)
+  // Arrange
+  const repositoryRoot = await repositoryWith(context, {
+    'ext/manifest.json': manifestWith({ action: undefined }),
+    'ext/options.html': '<script src="popup/popup.js"></script>\n',
+  })
+  // Act
+  const refusal = await refusalOf(repositoryRoot, PRESS_OVER_OPTIONS)
+  // Assert
+  assert.deepEqual(
+    [refusal.code, refusal.message],
+    [
+      'MANIFEST_SURFACE_MISSING',
+      'The manifest declares no button in the toolbar (action).',
+    ],
+  )
+})
+
+test('a toolbar action is started for an extension whose manifest names a popup', async (context) => {
+  // Value: protects=an extension that takes the popup of its manifest away as it runs, and hears of the press itself, is explained: neither surface refuses it; fails_when=the start judges the button by the manifest and sends the chat to a popup that does not open; no_claim=a button that does open its popup (extensionToolbarRealChrome)
+  // Arrange
+  const repositoryRoot = await repositoryWith(context, {
+    'ext/options.html': '<script src="popup/popup.js"></script>\n',
+  })
+  // Act
+  const run = await resolveChromeExtensionRun({
+    repositoryRoot,
+    configuration: parsedBaseline(PRESS_OVER_OPTIONS),
+  })
+  // Assert
+  assert.deepEqual(
+    run.clicks.map(({ kind }) => kind),
+    ['toolbar'],
+  )
+})
 
 test('a worker stop without background.service_worker is refused as MANIFEST_SURFACE_MISSING', async (context) => {
   // protects=MANIFEST_SURFACE_MISSING worker; fails_when=the worker stop passes; no_claim=nothing

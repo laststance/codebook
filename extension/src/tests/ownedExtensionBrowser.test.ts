@@ -2510,78 +2510,87 @@ test('the toolbar button is found beside a tab that goes away while it is asked'
   await browser.close()
 })
 
-// Value: protects=a button over a page with a content script is pressed although the extension's worker was just ending as it was asked; fails_when=the one unanswered question refuses the action (seen in 1 of 20 runs of the real Chrome); no_claim=when a real worker ends
-test('the state of the toolbar button is asked again when the ending worker does not answer', async (context) => {
-  // Arrange
-  const root = await profileRoot(context)
-  const asked: string[] = []
-  const chrome = fakeOwnedChrome(
-    healthy({
-      chromeApi: {
-        tabs: { query: async () => [{ id: 11 }] },
-        action: { isEnabled: async () => true, getPopup: async () => '' },
-        storage: { local: { set: async () => undefined } },
-      },
-      neverAnswers: ({ method, params, sessionId }) => {
-        if (
-          method !== 'Runtime.evaluate' ||
-          !String(params.expression).includes('isEnabled')
-        )
-          return false
-        asked.push(sessionId === 'session-worker-1' ? 'the worker' : 'a page')
-        if (sessionId !== 'session-worker-1') return false
-        // The worker is gone when somebody looks for it again.
-        void connection.request('ServiceWorker.stopAllWorkers', {})
-        return true
-      },
-    }),
-  )
-  const connection = await chrome.dependencies.connect('ws://fake', 1_000)
-  const browser = await launchOwnedExtensionBrowser(
-    launchOptions(root, {
-      surface: {
-        kind: 'content-script',
-        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
-      },
-      surfaceUrl: 'http://127.0.0.1:41234/index.html',
-      seed: [],
-    }),
-    {
-      ...chrome.dependencies,
-      connect: async () => ({
-        ...connection,
-        request: async (method, params, sessionId, timeoutMs) => {
-          if (method === 'Target.setAutoAttach' && sessionId)
-            chrome.emitEvent(
-              'Target.attachedToTarget',
-              {
-                sessionId: 'page-of-tab',
-                targetInfo: {
-                  targetId: sessionId.replace('session-tab-of-', ''),
-                  type: 'page',
-                  url: 'http://127.0.0.1:41234/index.html',
-                },
-              },
-              sessionId,
-            )
-          return connection.request(method, params, sessionId, timeoutMs)
+for (const { name, isWorkerSilent, expected } of [
+  {
+    name: 'of a worker that has ended, which is started for it',
+    isWorkerSilent: false,
+    expected: ['the worker'],
+  },
+  {
+    name: 'of a page of the extension when the ending worker stays there and does not answer',
+    isWorkerSilent: true,
+    expected: ['the worker', 'a page'],
+  },
+]) {
+  // Value: protects=a button over a page with a content script is pressed although the extension's worker has ended or is just ending, as it does half a minute after its last work, and the extension hears of no page of Codebook's where its worker can answer; fails_when=a silent worker refuses the action (seen in 1 of 4 runs of the real Chrome after 40 s), or a page is opened beside a worker that answers; no_claim=when a real worker ends
+  test(`the state of the toolbar button is asked ${name}`, async (context) => {
+    // Arrange
+    const root = await profileRoot(context)
+    const asked: string[] = []
+    const chrome = fakeOwnedChrome(
+      healthy({
+        chromeApi: {
+          tabs: { query: async () => [{ id: 11 }] },
+          action: { isEnabled: async () => true, getPopup: async () => '' },
+          storage: { local: { set: async () => undefined } },
+        },
+        neverAnswers: ({ method, params, sessionId }) => {
+          if (
+            method !== 'Runtime.evaluate' ||
+            !String(params.expression).includes('isEnabled')
+          )
+            return false
+          const isWorker = sessionId?.startsWith('session-worker-') === true
+          asked.push(isWorker ? 'the worker' : 'a page')
+          return isWorker && isWorkerSilent
         },
       }),
-    },
-  )
-  await browser.startWorker(performance.now() + 1_000)
+    )
+    const connection = await chrome.dependencies.connect('ws://fake', 1_000)
+    const browser = await launchOwnedExtensionBrowser(
+      launchOptions(root, {
+        surface: {
+          kind: 'content-script',
+          path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+        },
+        surfaceUrl: 'http://127.0.0.1:41234/index.html',
+        seed: [],
+      }),
+      {
+        ...chrome.dependencies,
+        connect: async () => ({
+          ...connection,
+          request: async (method, params, sessionId, timeoutMs) => {
+            if (method === 'Target.setAutoAttach' && sessionId)
+              chrome.emitEvent(
+                'Target.attachedToTarget',
+                {
+                  sessionId: 'page-of-tab',
+                  targetInfo: {
+                    targetId: sessionId.replace('session-tab-of-', ''),
+                    type: 'page',
+                    url: 'http://127.0.0.1:41234/index.html',
+                  },
+                },
+                sessionId,
+              )
+            return connection.request(method, params, sessionId, timeoutMs)
+          },
+        }),
+      },
+    )
+    // Act
+    const button = await browser.toolbarButton?.()
+    const state = await button?.readState()
 
-  // Act
-  const button = await browser.toolbarButton?.()
-  const state = await button?.readState()
-
-  // Assert
-  assert.deepEqual(asked, ['the worker', 'a page'])
-  assert.deepEqual(state, {
-    isEnabled: true,
-    mayBeOnByRules: false,
-    popup: '',
-    opensPanel: false,
+    // Assert
+    assert.deepEqual(asked, expected)
+    assert.deepEqual(state, {
+      isEnabled: true,
+      mayBeOnByRules: false,
+      popup: '',
+      opensPanel: false,
+    })
+    await browser.close()
   })
-  await browser.close()
-})
+}

@@ -19,7 +19,7 @@ import { readCdpString } from '../runtimeSupport/utils/cdpFieldReaders'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { startContentScriptHostServer } from '../utils/startContentScriptHostServer'
 
-import { dragOf, failureOf } from './utils/gestureHarness'
+import { dragOf, failureOf, openPause } from './utils/gestureHarness'
 import { openOwnSurface } from './utils/openOwnSurface'
 import { removeTestFolder } from './utils/removeTestFolder'
 import { requireChrome } from './utils/requireChrome'
@@ -255,7 +255,15 @@ test(
   },
 )
 
-for (const { name, script, reason, sentence } of [
+for (const { name, script, reason, sentence, action = {} } of [
+  {
+    name: 'that opens the popup of the manifest',
+    script: 'Promise.resolve()',
+    reason: 'opens-popup',
+    sentence:
+      'the button opens a popup here, and a press does not tell the extension.',
+    action: { default_popup: 'list.html' },
+  },
   {
     name: 'that the extension switched off',
     script: 'chrome.action.disable()',
@@ -275,7 +283,7 @@ for (const { name, script, reason, sentence } of [
     script: `${FRONT_TAB} chrome.action.setPopup({ tabId: id, popup: 'list.html' }))`,
     reason: 'opens-popup',
     sentence:
-      'the extension has set a popup for its button here, and a press opens that instead of telling the extension.',
+      'the button opens a popup here, and a press does not tell the extension.',
   },
   {
     name: 'that opens the side panel',
@@ -296,6 +304,7 @@ for (const { name, script, reason, sentence } of [
       // Arrange
       const run = await openSurface(context, chrome, {
         manifest: {
+          action,
           permissions: ['tabs', 'storage', 'sidePanel'],
           side_panel: { default_path: 'list.html' },
         },
@@ -312,11 +321,45 @@ for (const { name, script, reason, sentence } of [
         `Operation 1 (Press the button) was not sent: ${sentence}`,
       )
       assert.equal(failure.details?.reason, reason)
+      assert.match(
+        failure.describe().recovery,
+        reason === 'opens-popup'
+          ? /^Nothing was pressed and the run is still ready\. For a question about that popup start one new run with surface \{ kind: "popup" \}/
+          : /^Nothing was pressed and the run is still ready\. Seed the state in which the button tells the extension of a press \(seed\)/,
+      )
       assert.deepEqual(run.begun, [])
       assert.deepEqual(await run.presses(), [])
     },
   )
 }
+
+// Value: protects=an extension that takes the popup of its manifest away as it starts, as one does once it is set up, hears of the press; fails_when=the press is refused for what the manifest says; no_claim=when an extension takes it away
+test(
+  'real Chrome: the button is pressed once the extension has taken the popup of its manifest away',
+  { timeout: TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const run = await openSurface(context, chrome, {
+      manifest: { action: { default_popup: 'list.html' } },
+      files: {
+        'worker.js': `chrome.action.setPopup({ popup: '' })\n${NOTING_WORKER}`,
+      },
+    })
+    await waitUntil(
+      async () => (await run.ask('chrome.action.getPopup({})')) === '',
+      'the extension to take its popup away',
+    )
+
+    // Act
+    await run.press()
+    await run.untilPressed(1)
+
+    // Assert
+    assert.deepEqual(await run.presses(), ['list.html'])
+  },
+)
 
 // Value: protects=an extension that shows its button by rules, as Chrome's own guide has it, is not refused for a button that Chrome calls disabled: it is pressed, and the learner reads that nobody could look; fails_when=the press is refused, or told as sure; no_claim=a page on which the rules do not hold
 test(
@@ -472,30 +515,71 @@ bread.addEventListener('drop', (event) => { bread.textContent = 'Bread with ' + 
   },
 )
 
-// Value: protects=the button's own answer when it cannot be found or asked: the run goes on without a press; fails_when=the press is sent blindly; no_claim=how that comes about
+/** The run's executor over a button that the test makes. */
+const executorWith = (
+  button: ExtensionToolbarButton | undefined,
+  pauseState = new ExtensionPauseSet(),
+) =>
+  createChromeExtensionActionExecutor({
+    cdp: {
+      request: async () => ({}),
+      on: () => () => undefined,
+      onClose: () => () => undefined,
+      close: () => undefined,
+    },
+    surfaceSessionId: 'surface-session',
+    extensionId: 'abcdefghijklmnopabcdefghijklmnop',
+    pauseState,
+    assertActionCurrent: () => {},
+    record: () => undefined,
+    roots: { storage: [] },
+    settleMs: 10,
+    toolbarButton: async () => button,
+  })
+
+// Value: protects=a learner reads for as long as they like at a stop in visibilitychange, which the page hears as it is brought before another tab: the button is pressed once the run goes on; fails_when=Codebook's own question, which a stopped page does not answer, ends the action while the stop is open; seam=a button of the test's own whose page stops as it comes forward; no_claim=that Chrome does not answer at a stop (seen in the review of Cycle 0214)
+test('a stop in what the page does as it comes to the front holds the press back', async () => {
+  // Arrange
+  const pauses = new ExtensionPauseSet()
+  const did: string[] = []
+  const button: ExtensionToolbarButton = {
+    isInFront: async () => {
+      if (!did.includes('brought forward')) return false
+      if (did.includes('stopped')) return true
+      // The stop is reached while the question is on its way, and the page answers nothing there.
+      did.push('stopped')
+      openPause(pauses, 'surface-session')
+      throw new Error('Runtime.evaluate: timed out')
+    },
+    bringForward: async () => void did.push('brought forward'),
+    readState: async () => ({
+      isEnabled: true,
+      mayBeOnByRules: false,
+      popup: '',
+      opensPanel: false,
+    }),
+    press: async () => void did.push('pressed'),
+  }
+
+  // Act
+  const receipt = await executorWith(button, pauses).run(PRESS)
+  const didAtTheStop = [...did]
+  pauses.close('surface-session')
+  await receipt.completed
+
+  // Assert
+  assert.equal(receipt.outcome, 'paused')
+  assert.deepEqual(didAtTheStop, ['brought forward', 'stopped'])
+  assert.deepEqual(did, ['brought forward', 'stopped', 'pressed'])
+})
+
+// Value: protects=the button's own answer when it cannot be found or asked: the run goes on without a press, and the chat is told to try again, since no seed changes that; fails_when=the press is sent blindly, or the recovery sends the chat to the seed; no_claim=how that comes about
 test('a button whose tab is not found, or whose extension does not answer, is not pressed', async () => {
   // Arrange
   const pressed: string[] = []
-  const executorWith = (button: ExtensionToolbarButton | undefined) =>
-    createChromeExtensionActionExecutor({
-      cdp: {
-        request: async () => ({}),
-        on: () => () => undefined,
-        onClose: () => () => undefined,
-        close: () => undefined,
-      },
-      surfaceSessionId: 'surface-session',
-      extensionId: 'abcdefghijklmnopabcdefghijklmnop',
-      pauseState: new ExtensionPauseSet(),
-      assertActionCurrent: () => {},
-      record: () => undefined,
-      roots: { storage: [] },
-      settleMs: 10,
-      toolbarButton: async () => button,
-    })
   const silent: ExtensionToolbarButton = {
-    isInFront: true,
-    bringForward: async () => true,
+    isInFront: async () => true,
+    bringForward: async () => undefined,
     readState: async () => undefined,
     press: async () => void pressed.push('press'),
   }
@@ -507,5 +591,10 @@ test('a button whose tab is not found, or whose extension does not answer, is no
   // Assert
   assert.equal(withoutTab.details?.reason, 'tab-not-found')
   assert.equal(withoutAnswer.details?.reason, 'state-not-read')
+  for (const failure of [withoutTab, withoutAnswer])
+    assert.equal(
+      failure.describe().recovery,
+      'Nothing was pressed and the run is still ready. Try the action once more with a new key. If that is refused too, stop this run and start one new run. Side effects: none. See codebook://help/chrome-extension#gestures.',
+    )
   assert.deepEqual(pressed, [])
 })

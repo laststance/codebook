@@ -77,6 +77,8 @@ let run
 let performed = 0
 let hasAsked = false
 let isBoxTold = false
+/** Whether the action that the scenario has refused was refused with its sentence, and the run stood ready after it. */
+let isActionRefusedAsWritten = scenario.refusedAction === undefined
 /** Compares a start that has to be refused: what the refusal says, and that no Chrome was started for it. */
 async function isRefusedAsWritten({ runId, runUri, failure }) {
   const said = JSON.stringify(failure ?? null)
@@ -149,14 +151,28 @@ try {
     }
     if (phase === 'ready' && performed < scenario.clicks.length) {
       performed++
-      await tool('codebook_action', {
+      const refusal = await tool('codebook_action', {
         instanceId,
         runId,
         key: keyOf('operation'),
         action: 'extension-click',
-      })
-      console.log(at(), 'operation', scenario.clicks[performed - 1].title)
-      continue
+      }).then(
+        () => undefined,
+        (error) => error.message,
+      )
+      if (refusal === undefined) {
+        console.log(at(), 'operation', scenario.clicks[performed - 1].title)
+        continue
+      }
+      console.log(at(), 'REFUSED', refusal.slice(0, 900))
+      run = await read(runUri)
+      const { phase: phaseAfter, procedure } = run.chromeExtension ?? {}
+      isActionRefusedAsWritten =
+        scenario.refusedAction !== undefined &&
+        refusal.includes(scenario.refusedAction) &&
+        phaseAfter === 'ready' &&
+        procedure.clicksPerformed === performed - 1
+      break
     }
     if (phase === 'completed' || phase === 'failed') break
   }
@@ -268,7 +284,8 @@ writeFileSync(
 // `operations` names what stands on the timeline of the kept replay: each operation's kind, title and outcome, and the stops that paused in it.
 // `kept` names what else the replay holds: what it lacks, and the kinds of its events in their order. It opens on the first `stop` among them, else on the first `operation`: LOOK=1 of run.sh shows that on the screen.
 // `before` and `after` are what the run observed; Chrome's storage gives the members of an object back in the order of the alphabet, so the order is not compared.
-// `refused` stands in place of all these: the start has to be refused with this in its words, before Chrome starts.
+// `refused` stands in place of all these: the start has to be refused with this sentence, before Chrome starts. A single word of it could stand in the refusal of another cause too.
+// `refusedAction` is the sentence with which the operation after the last pause has to be refused, unsent: the run is ready after it, and is stopped then.
 // A member that a scenario leaves out is not compared, as what a popup sends that asks its server every second.
 const written = scenario.pauses.map((expected, index) =>
   Object.fromEntries(
@@ -279,6 +296,7 @@ const isSame = {
   explanation: !hasExplanationFailed,
   'left behind': isLeftAsWritten,
   end: end.phase === 'completed',
+  'refused action': isActionRefusedAsWritten,
   pauses:
     pauses.length === scenario.pauses.length &&
     isDeepStrictEqual(written, scenario.pauses),

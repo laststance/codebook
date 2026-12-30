@@ -18,7 +18,6 @@ import type {
 import {
   CHROME_EXTENSION_MIN_VERSION,
   EXTENSION_BRIDGE_PAYLOAD_LIMIT_BYTES,
-  EXTENSION_BRING_FORWARD_BOUND_MS,
   EXTENSION_BROWSER_POLL_MS,
   EXTENSION_BROWSER_START_BOUND_MS,
   EXTENSION_CDP_COMMAND_TIMEOUT_MS,
@@ -1212,7 +1211,7 @@ async function openTab(session: Session, url: string): Promise<string> {
  * Runs some work where the extension's own functions are: in its service worker, or, for an extension without one, in a page of its own that is closed afterwards.
  *
  * Why it exists: an extension hears of every tab that opens and closes. A page of Codebook's beside a running worker would stand in what the extension keeps of its tabs.
- * Called by {@link replaceActionPopups}.
+ * Called by {@link replaceActionPopups} and {@link inStartedWorker}.
  * @throws `POPUP_NOT_OPENED` when the page does not open.
  */
 async function inExtension<Result>(
@@ -1226,7 +1225,30 @@ async function inExtension<Result>(
         new PollBudget(EXTENSION_OPEN_BOUND_MS),
       )
     : []
-  if (worker) return withTargetSession(session, worker.targetId, work)
+  return worker
+    ? withTargetSession(session, worker.targetId, work)
+    : inExtensionPage(session, work)
+}
+
+/** Runs some work in the extension's worker, which it starts where it has ended: the press that follows would start it too, and no page of Codebook's opens then. Called by {@link toolbarButtonOf}. */
+async function inStartedWorker<Result>(
+  session: Session,
+  work: (sessionId: CdpSessionId) => Promise<Result>,
+): Promise<Result> {
+  const now = session.dependencies.now ?? (() => performance.now())
+  await startWorkerUntil(
+    session,
+    now() + EXTENSION_OPEN_BOUND_MS,
+    session.signal,
+  )
+  return inExtension(session, work)
+}
+
+/** Runs some work in a page of the extension that is opened for it and closed afterwards. Called by {@link inExtension}, and by {@link toolbarButtonOf} when the worker does not answer. @throws `POPUP_NOT_OPENED` when the page does not open. */
+async function inExtensionPage<Result>(
+  session: Session,
+  work: (sessionId: CdpSessionId) => Promise<Result>,
+): Promise<Result> {
   const host = await openExtensionHostPage(session, true)
   try {
     await waitForHostPage(session, host.sessionId, WAITING_PAGE_MISSING)
@@ -1348,21 +1370,6 @@ async function isPageInFront(
   )
 }
 
-/** Brings a page to the front of its window. @returns Whether it stands there within {@link EXTENSION_BRING_FORWARD_BOUND_MS}. */
-async function putPageInFront(
-  session: Session,
-  pageTargetId: string,
-): Promise<boolean> {
-  await bringForward(session, pageTargetId)
-  const budget = new PollBudget(EXTENSION_BRING_FORWARD_BOUND_MS)
-  // Look, pause; the last look comes after the last pause.
-  for (;;) {
-    if (await isPageInFront(session, pageTargetId)) return true
-    if (budget.isSpent()) return false
-    await budget.pause(session.dependencies.sleep, EXTENSION_BROWSER_POLL_MS)
-  }
-}
-
 /**
  * Finds the extension's button over the run's page, for one press; the body of {@link OwnedExtensionBrowser.toolbarButton}.
  *
@@ -1380,8 +1387,8 @@ async function toolbarButtonOf(
   const tabTargetId = await tabTargetOf(session, surfaceTargetId)
   if (tabTargetId === undefined) return undefined
   return {
-    isInFront: await isPageInFront(session, surfaceTargetId),
-    bringForward: () => putPageInFront(session, surfaceTargetId),
+    isInFront: () => isPageInFront(session, surfaceTargetId),
+    bringForward: (): Promise<void> => bringForward(session, surfaceTargetId),
     async readState() {
       const { windowId } = await cdp.request('Browser.getWindowForTarget', {
         targetId: surfaceTargetId,
@@ -1392,16 +1399,15 @@ async function toolbarButtonOf(
           sessionId,
           `(${readToolbarStateInExtension.toString()})(${JSON.stringify(windowId)})`,
         )
-      const read = async () =>
-        toolbarStateSchema.safeParse(
-          await (
-            extensionTargetId === undefined
-              ? inExtension(session, ask)
-              : withTargetSession(session, extensionTargetId, ask)
-          ).catch(() => undefined),
-        ).data
-      // A worker that is just ending is still listed and answers nothing; the second look asks what is there then.
-      return (await read()) ?? (await read())
+      const answerOf = async (asked: Promise<unknown>) =>
+        toolbarStateSchema.safeParse(await asked.catch(() => undefined)).data
+      if (extensionTargetId !== undefined)
+        return answerOf(withTargetSession(session, extensionTargetId, ask))
+      return (
+        (await answerOf(inStartedWorker(session, ask))) ??
+        // A worker that is just ending can stay listed and answer nothing: a page of the extension answers for it.
+        (await answerOf(inExtensionPage(session, ask)))
+      )
     },
     async press(): Promise<void> {
       // No second try, whatever it answers: the first may have reached the extension.
