@@ -331,6 +331,7 @@ test('a server that is an ES module is refused with ts-node', async (t) => {
   await writeFile(join(repository, 'apps/api/src/start.cjs'), '')
   const hook = join(repository, 'node_modules/ts-node/register')
   await mkdir(hook, { recursive: true })
+  await writeFile(join(hook, '..', 'package.json'), '{"name":"ts-node"}')
   await writeFile(join(hook, 'index.js'), '')
   const launch = { packageRoot: 'apps/api', loader: 'ts-node' } as const
   // Act
