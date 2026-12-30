@@ -10,13 +10,18 @@ const SLOT = fileURLToPath(new URL('../../../tools/slot.sh', import.meta.url))
 const onlyWithBash = { skip: process.platform === 'win32' }
 
 /** Starts a command through slot.sh with places of the test's own. */
-const inPlace = (folder, places, command) =>
+const inPlace = (folder, places, command, more = {}) =>
   new Promise((resolve) => {
     execFile(
       'bash',
       [SLOT, 'bash', '-c', command],
       {
-        env: { ...process.env, XDG_STATE_HOME: folder, SLOTS: String(places) },
+        env: {
+          ...process.env,
+          XDG_STATE_HOME: folder,
+          SLOTS: String(places),
+          ...more,
+        },
         timeout: 50_000,
       },
       (error, stdout) =>
@@ -84,9 +89,9 @@ const untilWaiting = async (folder, count) => {
   throw new Error(`never ${count} callers in the queue`)
 }
 
-// Value: protects=an agent that waited longest from being passed over by each later one; fails_when=a later caller gets the place first; no_claim=that a short command goes before a long one
+// Value: protects=an agent that waited longest from being passed over by each later one, and the work that others wait for from standing behind them; fails_when=a later caller gets the place first, or an urgent one stands at the end; no_claim=that a short command goes before a long one
 test(
-  'a place goes to the caller that came first',
+  'a place goes to the urgent caller, then to the one that came first',
   onlyWithBash,
   async (context) => {
     // Arrange: one holds the place until the others stand in line.
@@ -104,15 +109,16 @@ test(
 
     // Act
     const waiting = []
-    for (const [index, name] of ['first', 'second', 'third'].entries()) {
-      waiting.push(inPlace(folder, 1, `echo ${name} >> '${log}'`))
+    for (const [index, name] of ['first', 'second', 'urgent'].entries()) {
+      const more = name === 'urgent' ? { SLOT_FIRST: '1' } : {}
+      waiting.push(inPlace(folder, 1, `echo ${name} >> '${log}'`, more))
       await untilWaiting(folder, index + 1)
     }
     await writeFile(go, '')
     await Promise.all([holder, ...waiting])
 
     // Assert
-    assert.equal(await readFile(log, 'utf8'), 'first\nsecond\nthird\n')
+    assert.equal(await readFile(log, 'utf8'), 'urgent\nfirst\nsecond\n')
   },
 )
 

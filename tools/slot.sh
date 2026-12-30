@@ -3,14 +3,16 @@
 #
 # Worktrees and agents share the machine; too many builds at once make tests fail by load.
 # SLOTS sets the number of places (2 by default; AGENTS.md "Parallel fixers" and the session watch say how many fit).
+# SLOT_FIRST=1 puts a caller before all who wait without it, for the work that the others wait for.
 # A place is a lock on a file that the command itself holds: the system frees it when the command and all it started have ended.
-[ $# -gt 0 ] || { sed -n '2,6p' "$0"; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,7p' "$0"; exit 2; }
 [[ ${SLOTS:-2} =~ ^[1-9][0-9]*$ ]] || { echo "SLOTS has to be a number from 1 on, not $SLOTS" >&2; exit 2; }
 folder="${XDG_STATE_HOME:-$HOME/.local/state}/codebook/slots"; mkdir -p "$folder" || exit 1
 # Whoever came first goes first: each caller that waits holds a lock on a ticket, and takes no place that an older living ticket could use.
 exec perl -MFcntl=:flock,F_SETFD -MTime::HiRes=time -e '
   my ($count, $folder, @command) = @ARGV;
-  my $name = sprintf("ticket-%017.6f-%d-%d", time, $$, $count);
+  # A ticket sorts by its time; one of an urgent caller counts from much earlier.
+  my $name = sprintf("ticket-%017.6f-%d-%d", time - ($ENV{SLOT_FIRST} ? 1e9 : 0), $$, $count);
   open(my $ticket, ">", "$folder/$name") or die "cannot write $folder/$name: $!\n";
   flock($ticket, LOCK_EX);
   END { unlink "$folder/$name" }
