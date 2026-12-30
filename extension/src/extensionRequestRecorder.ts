@@ -57,6 +57,11 @@ export class ExtensionRequestRecorder {
     this.log.noteOperation(operation, Date.now())
   }
 
+  /** Notes whether anything of the run stands at a stop; called at each change of its pauses. @example requests.noteStop(pauses.isPaused()) */
+  noteStop(isStopped: boolean): void {
+    this.log.noteStop(isStopped, Date.now())
+  }
+
   /**
    * Reads what was sent up to a pause, in the operation it belongs to. Called by the debugger while it captures the pause.
    * @param pausedAtMs - When the run first heard of the pause.

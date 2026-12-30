@@ -1408,6 +1408,11 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         ...this.typedValues.values(),
       ],
     })
+    this.cleanups.push({
+      dispose: this.pauses.onChange(() =>
+        this.requests?.noteStop(this.pauses.isPaused()),
+      ),
+    })
     await this.requests.start()
     this.assertAccepting()
   }

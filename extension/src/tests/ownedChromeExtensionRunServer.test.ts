@@ -909,3 +909,31 @@ test('the next press is offered once the continued route has answered', async (t
   assert.equal(whileWaiting, true)
   assert.equal(run.run.view().phase, 'ready')
 })
+
+// Value: protects=the time that a request is told with is the extension's own, however long the learner stood at a stop before it; fails_when=the run does not tell its request log of its stops; seam=a route that stands 400 ms before the popup asks again; no_claim=the exact time
+test('a request behind a stop is told without the time of that stop', async (t) => {
+  // Arrange
+  const run = await runWithServer(t, {
+    onPress: () => {
+      run.ask('1')
+      run.pauseInRoute()
+    },
+  })
+  t.after(() => run.run.stop())
+  await run.run.prepare()
+  await run.run.click()
+  await delay(400)
+  // Act
+  await run.run.continue(continueArgumentsOf(run, 'api-server'))
+  run.ask('2')
+  run.answer('1')
+  run.answer('2')
+  await run.untilEnded()
+  // Assert
+  const times = run.run
+    .view()
+    .requests?.find(({ operation }) => operation === 1)
+    ?.requests.map(({ sentAfterMs }) => sentAfterMs)
+  assert.equal(times?.length, 2)
+  assert.equal((times?.[1] ?? 400) < 300, true)
+})

@@ -388,3 +388,28 @@ test('a value like localhost of the server’s settings does not hide the host o
   // Assert
   assert.equal(requests[0]?.host, 'localhost:4230')
 })
+
+// Value: protects=a learner who reads for a minute at a stop is not told that the extension took a minute to send its request; fails_when=the time of a request counts the stops before it, or leaves out one that stood outside its operation; seam=the log, told of two stops and of one before the operation; no_claim=the run that tells it (ownedChromeExtensionRunServer.test.ts)
+test('the time of a request leaves out the stops between its operation and it', () => {
+  // Arrange
+  const log = openedLog()
+  log.noteStop(true, OPENING_MS + 100)
+  log.noteStop(false, OPENING_MS + 900)
+  log.noteOperation(1, OPENING_MS + 1_000)
+  log.noteStop(true, OPENING_MS + 1_010)
+  log.noteStop(true, OPENING_MS + 5_000)
+  log.noteStop(false, OPENING_MS + 21_010)
+  log.noteStop(true, OPENING_MS + 21_015)
+  log.noteStop(false, OPENING_MS + 40_015)
+  // Act
+  log.start(
+    'service-worker',
+    'worker',
+    sent('1', 'http://localhost:4230/links', 40_020, 'POST'),
+  )
+  // Assert
+  assert.equal(
+    log.factAtPause(OPENING_MS + 40_030, true).sentence,
+    "Between operation 1's input and this pause, Codebook observed 1 request of the extension: the service worker sent POST localhost:4230/links (20 ms after the input, no answer yet).",
+  )
+})

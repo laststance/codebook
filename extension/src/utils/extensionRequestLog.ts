@@ -140,6 +140,9 @@ export class ExtensionRequestLog {
   /** Every request to a server of this computer, also one that is only counted, oldest first. */
   private readonly sent = new Map<string, SentRequest>()
 
+  /** When the extension or its server stood at a stop, oldest first; the last span has no end while it still stands. */
+  private readonly stops: { fromMs: number; toMs?: number }[] = []
+
   constructor(
     private readonly options: {
       surface: 'popup' | 'page'
@@ -153,6 +156,29 @@ export class ExtensionRequestLog {
   /** Notes that an operation begins, right before its first input; 0 is the opening. @example log.noteOperation(1, Date.now()) */
   noteOperation(operation: number, atMs: number): void {
     this.beganAtMs[operation] ??= atMs
+  }
+
+  /**
+   * Notes whether anything of the run stands at a stop from now on.
+   * Why: a learner reads for a minute at a stop, and that minute is no time of the code; {@link ExtensionRequest.sentAfterMs} leaves it out.
+   * @example log.noteStop(true, Date.now())
+   */
+  noteStop(isStopped: boolean, atMs: number): void {
+    const last = this.stops.at(-1)
+    const isOpen = last !== undefined && last.toMs === undefined
+    if (isStopped === isOpen) return
+    if (isOpen) last.toMs = atMs
+    else this.stops.push({ fromMs: atMs })
+  }
+
+  /** The time between two moments without the stops in it, in whole milliseconds. */
+  private runningMsBetween(fromMs: number, toMs: number): number {
+    const stoppedMs = this.stops.reduce((sum, stop) => {
+      const from = Math.max(fromMs, stop.fromMs)
+      const to = Math.min(toMs, stop.toMs ?? toMs)
+      return sum + Math.max(0, to - from)
+    }, 0)
+    return Math.max(0, Math.round(toMs - fromMs - stoppedMs))
   }
 
   /** Notes a request as it leaves. A redirect is a request of its own and answers the one before it. */
@@ -196,9 +222,9 @@ export class ExtensionRequestLog {
       host: this.hostOf(url),
       ...this.pathOf(url),
       type,
-      sentAfterMs: Math.max(
-        0,
-        Math.round(sentAtMs - (this.beganAtMs[operation] ?? sentAtMs)),
+      sentAfterMs: this.runningMsBetween(
+        this.beganAtMs[operation] ?? sentAtMs,
+        sentAtMs,
       ),
       state: 'unanswered',
       sentAtMs,
