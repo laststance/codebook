@@ -531,7 +531,14 @@
       "revision": "8eb473b832b49c73a9ef8a1cc76e5d745889c8a8",
       "drawnAt": "2026-12-30",
       "cycle": "0214",
-      "use": "a press in the extension answered by its own server in one run, VS Code, Claude Code extension"
+      "use": "how the popup checks that a user name exists and what happens when it does not, VS Code, Claude Code extension: the chat first ran the server alone, as if the popup were a web page, and it ended at once since ts-node was not used (the choice of the run repaired); asked for the extension itself, one run went from the popup into its own ts-node server twice, every statement true, and showed that a name of spaces is registered; the value that decides was not recorded, since old JavaScript keeps it in a closure; replay after a restart"
+    },
+    {
+      "repository": "ynshung/better-yt-shorts",
+      "revision": "f1b97e1d9c505661616714101e4a16e45193a4d2",
+      "drawnAt": "2026-12-30",
+      "cycle": "0214",
+      "use": "which run a chat chooses for the popup of an extension that Vite builds, VS Code, Claude Code extension"
     }
   ]
 }
