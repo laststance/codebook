@@ -4486,6 +4486,8 @@ export const REPOSITORY_STORAGE_VALUE_LIMIT_CHARS = 2_048
 export const REPOSITORY_STORAGE_LIMIT_BYTES = 16_384
 /** The longest a run may take from its start until it is ready: the project's own server starts, compiles the first page and is checked. It keeps a server that never answers from holding the run; the run is ended, and the refusal names the step it was at. Five minutes, because a development server compiles for minutes without a line of output the first time it serves a large application, so its silence says nothing. */
 export const REPOSITORY_SETUP_TIMEOUT_MS = 300_000
+/** The folder that Next makes in the server's working folder when it starts with `CI` set, for a telemetry store that is switched off ({@link noteNextCacheFolder}). */
+export const NEXT_TELEMETRY_FOLDER = 'cache'
 /** How long {@link readNextRouteManifests} waits, after the readiness GET of the entry path, for the route to appear in Next's route manifests. A cold first compile writes them shortly after it answers; the wait counts against {@link REPOSITORY_SETUP_TIMEOUT_MS}. */
 export const NEXT_MANIFEST_POLL_MS = 10_000
 /** How often {@link readNextRouteManifests} reads the route manifests again while it waits within {@link NEXT_MANIFEST_POLL_MS}. */

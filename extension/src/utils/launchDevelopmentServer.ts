@@ -36,6 +36,7 @@ import {
   nextLaunchArguments,
   type NextLaunchOptions,
 } from './nextLaunchArguments'
+import { noteNextCacheFolder } from './noteNextCacheFolder'
 import {
   beginReleaseOfOwnedDevelopmentPort,
   claimOwnedDevelopmentPort,
@@ -184,6 +185,8 @@ export function launchDevelopmentServer(
   const nextOutput = nextOutputHandling(outputMask, identitySecret)
   const mask = spec?.mask ?? nextOutput.mask
   const serverName = spec?.name ?? 'Next'
+  // Looked at before the start: only a folder that this server made is taken away after its end.
+  const afterClose = spec ? spec.afterClose : noteNextCacheFolder(target)
   const child = spawn(node, arguments_, {
     cwd: target,
     env: environment,
@@ -424,7 +427,7 @@ export function launchDevelopmentServer(
   const cleanUpAfterServer = async (): Promise<void> => {
     if (finishedSteps.has('cleanup')) return
     const isServerGone = serverGroup?.isTreeGone() ?? true
-    await spec?.afterClose?.()
+    await afterClose?.()
     if (isServerGone) finishedSteps.add('cleanup')
   }
   record('application.acquired', {
