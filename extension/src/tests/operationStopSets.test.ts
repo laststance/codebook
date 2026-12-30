@@ -719,6 +719,118 @@ test('of a server line that is declared twice and runs once, the second stop is 
   })
 })
 
+/** The mappings of {@link FIVE_LINES} in a module that the server parsed again, whose generated code has one line more. */
+const MAP_OF_MODULE_PARSED_AGAIN = `;${FIVE_LINES_MAP}`
+
+for (const { what, renew } of [
+  { what: 'a module that is parsed again', renew: (): void => {} },
+  {
+    what: 'a module that is parsed again, whose stack the debugger renews',
+    renew: ({ server }: ConfiguredRuntimeHarness): void => {
+      server!.emitContinued()
+      server!.stopDap()
+    },
+  },
+])
+  // Value: protects=the server compiles a route for the press and stands at its declared stop before Codebook has read the module's new text, while the learner reads the page's stop: the server's stop is shown after their continue; fails_when=the run ends at once as an unexpected stop because the pause is held until the text was read; no_claim=how often a real server is that quick
+  test(`a server stop in ${what} waits while the learner reads the page's`, async (context) => {
+    // Arrange
+    const harness = await openRun(context, [
+      { line: 1 },
+      { side: 'server', line: 3 },
+    ])
+    const { run, server } = harness
+    await press(harness, 1)
+    pageRunsLine(harness, 1)
+    const first = await nextPause(harness, 0)
+    server!.announceScript('server')
+    const readText = server!.holdScriptRead('parsed-again')
+    server!.announceInstance(
+      'parsed-again',
+      undefined,
+      MAP_OF_MODULE_PARSED_AGAIN,
+    )
+
+    // Act
+    server!.hit({
+      scriptId: 'parsed-again',
+      generated: { line: 3, column: 0 },
+      source: { line: 3, column: 1 },
+      hitBreakpoints: ['owned-breakpoint-2'],
+    })
+    await waitUntil(
+      () =>
+        run['pendingDapStops'].has('server') || run.view().status === 'failed',
+      "the news of the server's pause",
+    )
+    renew(harness)
+    readText()
+    await goOn(harness)
+    const second = await nextPause(harness, 1)
+    await goOn(harness)
+    const end = await endOf(harness)
+
+    // Assert
+    assert.deepEqual([first, second], [0, 1])
+    assert.deepEqual(end, { failures: [], pauses: [0, 1], notReached: [] })
+  })
+
+// Value: protects=the debugger puts the page's breakpoint at another column of its line and the page pauses there while the learner reads the server's stop: the page's stop is shown after their continue; fails_when=the run ends at once as an unexpected stop because the page's own pause came before the debugger's word; no_claim=when js-debug moves a breakpoint
+test("a page stop whose breakpoint moved along its line waits while the learner reads the server's", async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { side: 'server', line: 1 },
+    { line: 3, column: 5 },
+  ])
+  await press(harness, 1)
+  const [, idOfPageStop] = harness.acknowledgeOwnedBreakpointsInPage()
+  serverRunsLine(harness, 1)
+  const first = await nextPause(harness, 0)
+
+  // Act
+  harness.bindLaterStopsAt(3, 15)
+  pageRunsLine(harness, 3, 15, [idOfPageStop!])
+  await goOn(harness)
+  const second = await nextPause(harness, 1)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual([first, second], [0, 1])
+  assert.deepEqual(end, { failures: [], pauses: [0, 1], notReached: [] })
+})
+
+// Value: protects=the page and the server both reach a stop in the moment the run stops waiting: both are shown, one after the other, and only the third is named; fails_when=the one that waits is named as not reached while it stands there, and the run ends at the learner's continue; no_claim=how often two sides are that late
+test('stops of both sides that are reached as the wait ends are both shown', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { line: 1 },
+    { side: 'server', line: 3 },
+    { line: 5 },
+  ])
+  await press(harness, 1)
+
+  // Act: the wait ends, and both lines run before the debugger took their breakpoints back.
+  harness.advance(20_000)
+  pageRunsLine(harness, 5)
+  serverRunsLine(harness, 3)
+  const first = await nextPause(harness, 0)
+  await goOn(harness)
+  const second = await nextPause(harness, 1)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual([first, second], [2, 1])
+  assert.deepEqual(end, {
+    failures: [],
+    pauses: [2, 1],
+    notReached: [
+      '0 Declared stop src/theme.ts:1 was not reached in the 20 s after operation 1 was accepted.',
+    ],
+  })
+})
+
 // Value: protects=two stops on one line are both watched where the debugger can pause at two places of it, so the second one is shown when only its call runs; fails_when=stops of one line wait for each other although each has a place of its own; no_claim=where a real debugger can pause on such a line
 test('two places of one line are two stops, and the second one pauses without the first', async (context) => {
   // Arrange

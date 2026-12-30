@@ -5353,7 +5353,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     event: DebugProtocol.Event,
   ): boolean {
     const isBehindOther =
-      this.isQueuedBehindOther(name) && !this.isStrayPauseBehindStop(name)
+      this.isQueuedBehindOther(name) &&
+      !this.isStrayPauseBehindStop(name, event.body)
     if (!isBehindOther && !this.isCdpPauseQueuedBehindHit(name)) return false
     if (
       this.pendingDapStops.has(name) ||
@@ -5369,16 +5370,43 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Tells whether a pause that came while the run stands at a stop of the other participant is at none of the stops still ahead, so that it ends the run at once instead of after the learner's continue.
    * @param name - The participant whose `stopped` arrived.
-   * @returns `true` when its runtime pause is known and was held as nobody's, or no stop of that participant is ahead. A pause the debugger made for itself says nothing: the announced one is on its way.
-   * @example this.isStrayPauseBehindStop('server') // true for a `debugger` statement on the server while a browser stop is explained
+   * @param body - The `stopped` event's body.
+   * @returns `true` when its runtime pause is known and was held as nobody's, or no stop of that participant is ahead. A pause the debugger made for itself says nothing: the announced one is on its way. Neither does one of a stop ahead that is only held until its place is known ({@link stopOfAnnouncedPause}).
+   * @example this.isStrayPauseBehindStop('server', body) // true for a `debugger` statement on the server while a browser stop is explained
    */
-  private isStrayPauseBehindStop(name: Participant): boolean {
-    if (!this.standsAtStopOfOther(name)) return false
+  private isStrayPauseBehindStop(
+    name: Participant,
+    body: DebugProtocol.StoppedEvent['body'],
+  ): boolean {
+    if (
+      !this.standsAtStopOfOther(name) ||
+      this.stopOfAnnouncedPause(name, body)
+    )
+      return false
     const held =
       name === 'browser'
         ? this.announcedPagePause()
         : this.announcedPause('server')
     return held !== undefined || this.expectedStops(name).length === 0
+  }
+
+  /**
+   * Finds the stop still ahead that a `stopped` is about although its runtime pause was held at no stop's exact place: a module that was parsed again and whose text is still being read, or a breakpoint that the debugger moved along its line.
+   * Called where a pause has to wait and the run asks whether it is a declared stop's: {@link isStrayPauseBehindStop} and {@link stopsReachedInRelease}. Once its turn has come, {@link inspect} judges the pause as any other.
+   * @param name - The participant that paused.
+   * @param body - The `stopped` event's body.
+   * @returns The stop whose breakpoint the event names, else the one in whose module the pause was held while it was expected.
+   * @example this.stopOfAnnouncedPause('server', body)?.declaredIndex // 1
+   */
+  private stopOfAnnouncedPause(
+    name: Participant,
+    body: DebugProtocol.StoppedEvent['body'],
+  ): ModuleStop | undefined {
+    const stops = this.expectedStops(name)
+    return (
+      stops.find((stop) => this.isNamedIn(stop, body.hitBreakpointIds)) ??
+      stops.find((stop) => this.pauseBinding.pauseHeldForStop(stop))
+    )
   }
 
   /**
@@ -11301,7 +11329,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     await this.settleHeldInstanceRead(name)
     const participant = this.participants[name],
       current = asModuleStop(this.stops[this.stopIndex])
-    if (participant.stopped || (current && this.isNamedAtPause(current))) return
+    if (
+      participant.stopped ||
+      (current && this.isNamedIn(current, participant.hitBreakpointIds))
+    )
+      return
     /** Gives the only stop in whose module the held pause lies, unless the debugger made that pause for itself. */
     const onlyStopInModule = (): ModuleStop | undefined => {
       const held = participant.unannouncedPause
@@ -13433,7 +13465,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     return current &&
       start === this.stopIndex &&
       this.acceptedStop &&
-      this.isNamedAtPause(current)
+      this.isNamedIn(current, this.participants[name].hitBreakpointIds)
       ? [current]
       : stops
   }
@@ -13462,9 +13494,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.stops[from] = displaced
   }
 
-  /** Says whether the `stopped` that was accepted last for a stop's participant names the stop's own breakpoint. Called by {@link expectedStops} and {@link settleStopOfPause}. @example this.isNamedAtPause(stop) // false for an event without breakpoint ids */
-  private isNamedAtPause(stop: ModuleStop): boolean {
-    const { selected, hitBreakpointIds } = this.participants[stop.participant],
+  /** Says whether the breakpoint ids of a `stopped` of a stop's participant name the stop's own breakpoint. Called wherever the event decides which stop paused. @example this.isNamedIn(stop, body.hitBreakpointIds) // false for an event without breakpoint ids */
+  private isNamedIn(
+    stop: ModuleStop,
+    hitBreakpointIds: readonly number[] | undefined,
+  ): boolean {
+    const { selected } = this.participants[stop.participant],
       id = selected && stop.breakpoint?.acknowledgedId(selected)
     return id !== undefined && hitBreakpointIds?.includes(id) === true
   }
@@ -16135,7 +16170,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       body: DebugProtocol.StoppedEvent['body'] = event.body
     if (this.resumesHitBeforeInput(session, event, name)) return
     // The `stopped` can come before the runtime's pause: the place is taken for its participant, by the stop whose breakpoint it names.
-    if (!this.acceptedStop) this.takePlaceForStopped(session, name, body)
+    if (!this.acceptedStop) this.takePlaceForStopped(name, body)
     if (
       this.stops[this.stopIndex]?.participant !== name ||
       !Number.isInteger(body.threadId) ||
@@ -16172,25 +16207,22 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Gives the run's place to the stop an announced pause belongs to: the one whose breakpoint the event names; without a name the one whose runtime pause came already, else the first stop of that participant, until {@link settleStopOfPause} knows more.
    * Called by {@link acceptStop}, before the pause is taken for the stop at that place.
-   * @param session - The session that stopped.
-   * @param name - The participant of that session.
+   * @param name - The participant that stopped.
    * @param body - The `stopped` event's body.
-   * @example this.takePlaceForStopped(session, 'browser', body) // the second browser stop moves to the place when the event names its breakpoint
+   * @example this.takePlaceForStopped('browser', body) // the second browser stop moves to the place when the event names its breakpoint
    */
   private takePlaceForStopped(
-    session: vscode.DebugSession,
     name: Participant,
     body: DebugProtocol.StoppedEvent['body'],
   ): void {
-    const stops = this.expectedStops(name),
-      isNamed = (stop: ModuleStop): boolean => {
-        const id = stop.breakpoint?.acknowledgedId(session)
-        return id !== undefined && body.hitBreakpointIds?.includes(id) === true
-      }
+    const stops = this.expectedStops(name)
     const isTaken =
       this.participants[name].stopped !== undefined &&
       this.stops[this.stopIndex]?.participant === name
-    const stop = stops.find(isNamed) ?? (isTaken ? undefined : stops[0])
+    const stop =
+      stops.find((candidate) =>
+        this.isNamedIn(candidate, body.hitBreakpointIds),
+      ) ?? (isTaken ? undefined : stops[0])
     if (stop) this.takePlaceOfRun(stop)
   }
 
@@ -16320,13 +16352,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Forgets the queued `stopped` of a pause that waits behind the other participant's stop when js-debug refreshes its stack ({@link notesStackRefresh}): the runtime still stands there, and the `stopped` that follows takes the queued one's place.
    * Called by {@link onContinued}. A real resume of such a pause is told by the runtime itself and ends the run ({@link onCdpResumed}).
    * @param name - The participant whose session sent the `continued`.
-   * @returns `true` when both events of that participant's pause were waiting.
+   * @returns `true` when that participant's `stopped` was waiting and its runtime stands at the pause.
    * @example if (this.forgetsStopOfRefresh('server')) return
    */
   private forgetsStopOfRefresh(name: Participant): boolean {
     if (
       this.continuation?.participant === name ||
-      !this.pendingCdpStops.has(name) ||
+      !this.holdsPause(name) ||
       !this.pendingDapStops.delete(name)
     )
       return false
@@ -20396,7 +20428,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
   /**
    * Gives up the stops their operation did not reach and goes on with the operation: retires their breakpoints, asks each participant once more for a pause made before that, then lists the stops as not reached and lets {@link settleOperation} check the operation's `after`.
-   * A browser stop that is hit during the release was reached after all: only the others are listed, and its pause is handled as usual. A server stop's pause needs the registration the release removes, so such a hit ends the run, which says why ({@link StopBinding.registrationFailure}). A pause that is no declared stop's leaves nothing to say about the others, whose breakpoints are gone, so the run fails as the deadline said.
+   * A stop that is hit during the release was reached after all, also while the run stands at another one: only the others are listed, and its pause is handled as usual. A server stop's pause needs its registration, so a hit in the moment the release removes it ends the run, which says why ({@link StopBinding.registrationFailure}). A pause that is no declared stop's leaves nothing to say about the others, whose breakpoints are gone, so the run fails as the deadline said.
    * @param unreached - The stops, from {@link stopsToGiveUp}.
    * @param failureText - Records the failure's fields and gives its text, used when the release cannot be confirmed.
    * @example await this.releaseUnreachedStops(this.stopsToGiveUp(), () => 'Operation 3 reached no verified pause: …')
@@ -20415,13 +20447,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       if (!this.cleaning) this.fail(failureText())
       return
     }
-    const reached = this.stopReachedInRelease()
-    if (!this.isNothingPaused() && !reached) {
+    const reached = this.stopsReachedInRelease()
+    if (!this.isNothingPaused() && !reached.size) {
       if (armed.length > 1) this.fail(failureText())
       return
     }
     const left = unreached.filter(
-      ({ declaredIndex }) => declaredIndex !== reached?.declaredIndex,
+      ({ declaredIndex }) => !reached.has(declaredIndex),
     )
     const givenUp = new Set(left.map(({ declaredIndex }) => declaredIndex))
     for (const { declaredIndex, place, reason, serverRender } of left) {
@@ -20450,12 +20482,23 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
     this.settleOperation(index)
   }
-  /** Gives the stop whose pause came while the run was giving the stops of its operation up ({@link releaseUnreachedStops}). @example this.stopReachedInRelease()?.declaredIndex // 1 */
-  private stopReachedInRelease(): PreparedStop | undefined {
-    return this.isPlaceTaken() ? this.stops[this.stopIndex] : undefined
+  /** Names the stops whose pause came while the run was giving the stops of its operation up ({@link releaseUnreachedStops}): the one the run stands at, and one of the other runtime that waits behind it. @example this.stopsReachedInRelease().has(1) // true once the second declared stop paused after all */
+  private stopsReachedInRelease(): Set<StopIndex> {
+    const reached = [
+      this.isPlaceTaken() ? this.stops[this.stopIndex] : undefined,
+      ...[...this.pendingCdpStops].map(([name, event]) =>
+        this.stopPausedAt(name, event),
+      ),
+      ...[...this.pendingDapStops].map(([name, event]) =>
+        this.stopOfAnnouncedPause(name, event.body),
+      ),
+    ]
+    return new Set(
+      reached.flatMap((stop) => (stop ? [stop.declaredIndex] : [])),
+    )
   }
   /**
-   * Retires the breakpoints of stops the run gives up, and returns once every pause made before that has arrived; called by {@link releaseUnreachedStops}.
+   * Retires the breakpoints of stops the run gives up, and returns once every pause made before that has arrived; called by {@link releaseUnreachedStops}. A stop that pauses before its turn keeps its breakpoint, which the pause needs.
    * @param armed - The stops that have a breakpoint, in a module or in PHP.
    * @throws When a retirement is not confirmed, a participant does not answer, or the run ended.
    * @example await this.disarmUnreachedStops(armed)
@@ -20465,16 +20508,18 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   ): Promise<void> {
     // PHP runs over the line from now on; a hit whose values are being read is let go once its pause comes ({@link PhpStops}).
     for (const { mark } of armed) mark?.retire()
-    const inModules = armed.flatMap(({ breakpoint, participant }) =>
-      breakpoint ? [{ breakpoint, participant }] : [],
+    const inModules = armed.flatMap(
+      ({ breakpoint, participant, declaredIndex }) =>
+        breakpoint ? [{ breakpoint, participant, declaredIndex }] : [],
     )
-    for (const { breakpoint } of inModules)
+    for (const { breakpoint, participant, declaredIndex } of inModules) {
+      if (this.stopsReachedInRelease().has(declaredIndex)) continue
       this.givenUpBreakpoints.add(breakpoint)
-    for (const { breakpoint, participant } of inModules)
       await breakpoint.retire(
         this.participants[participant].selected!,
         this.abort.signal,
       )
+    }
     // Events of one connection keep their order: a pause made before the retirement has arrived once the participant answered.
     for (const name of new Set(
       inModules.map(({ participant }) => participant),
