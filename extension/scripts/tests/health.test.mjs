@@ -942,7 +942,7 @@ test('a test runner filter in NODE_OPTIONS is refused before the build', async (
   assert.equal(result.code, 2)
   assert.equal(
     lineOf(result.stderr, 'Health refused:'),
-    'Health refused: NODE_OPTIONS holds a test runner option (--test-name-pattern=positive); the measured suite runs every test, unfiltered.',
+    'Health refused: NODE_OPTIONS holds a test runner option (--test-name-pattern=positive); the suite runs every test, unfiltered.',
   )
   await assert.rejects(stat(join(fixture.root, 'dist')), { code: 'ENOENT' })
 })

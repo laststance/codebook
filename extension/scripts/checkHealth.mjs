@@ -54,6 +54,13 @@ import {
 import { planHealthShards } from './utils/planHealthShards.mjs'
 import { readBuildIdentity } from './utils/readBuildIdentity.mjs'
 import { readTestTimings } from './utils/readTestTimings.mjs'
+import {
+  assertUnfilteredSuite,
+  changedNames,
+  hashCompiled,
+  listCompiledTests,
+  shown,
+} from './utils/suiteGuards.mjs'
 
 const extension = fileURLToPath(new URL('../', import.meta.url))
 const repository = join(extension, '..')
@@ -91,8 +98,6 @@ const TAP_SUMMARY_LINE = /^# (tests|pass|fail|cancelled|skipped|todo) (\d+)$/gm
 const MAX_SHARD_TOTAL = 1000
 /** The recorded durations that balance the shard plan, relative to the extension. */
 const TIMINGS_FILE = 'test-timings.json'
-/** How many names a refusal lists before "and N more". */
-const SHOWN_NAME_LIMIT = 5
 
 /** The heap of the c8 process in MB. It merges the dumps of every test process at once: 1,502 files took more than Node's default of about 4,000 MB, and the finished suite ended as an aborted one (Cycle 0194). */
 const COVERAGE_HEAP_MB = 8192
@@ -121,13 +126,6 @@ async function readJson(path) {
       `${relative(repository, path)} is no JSON: ${error.message}`,
     )
   }
-}
-
-/** Lists at most {@link SHOWN_NAME_LIMIT} names for a refusal. @example shown(['a', 'b']) // => 'a, b' */
-function shown(names) {
-  const hidden = names.length - SHOWN_NAME_LIMIT
-  const more = hidden > 0 ? ` and ${hidden} more` : ''
-  return `${names.slice(0, SHOWN_NAME_LIMIT).join(', ')}${more}`
 }
 
 /** Reads one dotted field of a record. @example fieldOf({ limits: { maxCrap: 25 } }, 'limits.maxCrap') // => 25 */
@@ -210,15 +208,6 @@ function assertMatching(kind, recorded, current) {
     )
 }
 
-/** Refuses a test runner option in `NODE_OPTIONS`, which could filter, shard or force-exit the suite that measures coverage. @example assertUnfilteredSuite({ NODE_OPTIONS: '--test-name-pattern=focus' }) // throws */
-function assertUnfilteredSuite(environment) {
-  const options = environment.NODE_OPTIONS ?? ''
-  if (/(?:^|\s)--test\b/.test(options))
-    throw new Error(
-      `NODE_OPTIONS holds a test runner option (${options}); the measured suite runs every test, unfiltered.`,
-    )
-}
-
 /** Gives a child this process's environment without a parent test runner's context, with the extension's own tool binaries first on the search path, as a package script runs. @example childEnvironment().PATH // => '/repo/extension/node_modules/.bin:/usr/bin:…' */
 function childEnvironment() {
   const environment = Object.fromEntries(
@@ -286,53 +275,6 @@ async function runBuild() {
     )
 }
 
-/** Names the files of one directory that end with a suffix, without it. @example await testNames('/repo/extension/src/tests', '.test.ts') // => ['amount', 'service'] */
-async function testNames(directory, suffix) {
-  return (await readdir(directory))
-    .filter((name) => name.endsWith(suffix))
-    .map((name) => name.slice(0, -suffix.length))
-    .sort()
-}
-
-/**
- * Lists the compiled test files of the suite and refuses an inventory that is not exactly one compiled file for each test source; called by {@link measureHealth} after the build.
- * @returns The compiled test files relative to the extension, such as `dist/tests/service.test.js`.
- * @throws When there is no test source, a source has no compiled file, or a compiled file has no source (a stale output of a removed test).
- * @example
- * await listCompiledTests() // => ['dist/tests/aiChatReadyMessage.test.js', …]
- */
-async function listCompiledTests() {
-  const sources = await testNames(join(extension, 'src', 'tests'), '.test.ts')
-  const compiled = await testNames(join(extension, 'dist', 'tests'), '.test.js')
-  if (sources.length === 0) throw new Error('src/tests holds no test file.')
-  const uncompiled = sources.filter((name) => !compiled.includes(name))
-  const stale = compiled.filter((name) => !sources.includes(name))
-  if (uncompiled.length + stale.length > 0)
-    throw new Error(
-      `The compiled tests are not the test sources: not compiled [${shown(uncompiled)}], without a source [${shown(stale)}].`,
-    )
-  return compiled.map((name) => `dist/tests/${name}.test.js`)
-}
-
-/** Hashes every file the build wrote to `dist`, so a rebuild while the suite runs is seen. @example await hashCompiled() // => { 'extension/dist/extension.js': '9b1e…', … } */
-async function hashCompiled() {
-  const compiled = join(extension, 'dist'),
-    hashes = {}
-  const files = (
-    await readdir(compiled, { recursive: true, withFileTypes: true })
-  ).filter((entry) => entry.isFile())
-  // One file at a time: thousands of files opened together exceed a small descriptor limit.
-  for (const file of files) {
-    const path = join(file.parentPath, file.name)
-    hashes[relative(repository, path).split(sep).join('/')] = createHash(
-      'sha256',
-    )
-      .update(await readFile(path))
-      .digest('hex')
-  }
-  return hashes
-}
-
 /**
  * Reads everything the measured run depends on besides its compiled output: the revision and the package's sources and tests ({@link readBuildIdentity}), the settings, the reference and its baseline, and the producers' versions; called by {@link measureHealth} before the build and after the suite.
  * @param reference - The reference of {@link readReference}, which names the baseline.
@@ -358,12 +300,6 @@ async function readInputs(reference) {
   for (const file of [REFERENCE_FILE, reference.baseline.file])
     inputs[`extension/${file}`] = await hashText(join(extension, file))
   return inputs
-}
-
-/** Names the entries that differ between two readings of the same map. @example changedNames({ a: '1', b: '2' }, { a: '1', b: '3', c: '4' }) // => ['b', 'c'] */
-function changedNames(before, after) {
-  const names = new Set([...Object.keys(before), ...Object.keys(after)])
-  return [...names].filter((name) => before[name] !== after[name]).sort()
 }
 
 /** Reads the counts of the summary a TAP report ends with; a count the report lacks stays 0. @example readSummary('# tests 2\n# pass 1\n# skipped 1\n') // => { tests: 2, pass: 1, fail: 0, cancelled: 0, skipped: 1, todo: 0 } */
