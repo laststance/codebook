@@ -304,11 +304,11 @@ export async function prepareDrag(
       `${gesture.selector} and ${gesture.to} have their middle at the same place, so nothing would move.`,
       'same-place',
     )
-  const watchId = await page.watch(startId, targetId, [
-    'dragstart',
-    'drop',
-    'dragend',
-    'pointerup',
-  ])
+  const watchId = await page.watch(
+    startId,
+    targetId,
+    ['pointerdown', 'dragstart', 'drop', 'dragend', 'pointerup'],
+    { from: gesture.selector, to: gesture.to },
+  )
   return new ExtensionDrag(surface, gesture, page, watchId, start, end)
 }

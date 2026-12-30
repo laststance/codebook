@@ -608,7 +608,7 @@ const GESTURES_HELP = {
     'The run stays with its own page: a tab that the extension opens then is named in valueNotes and not followed. On a content-script surface no requests are told, as for every action there.',
   ],
   notes:
-    'valueNotes of the answer and of the run resource also says what the page did not get of a gesture: no contextmenu, no drop because the page did not accept it, a drop on another element, or an action that did not end because the popup closed or the run stopped. Tell the learner that sentence; an action that did not end is not performed (procedure.clicksPerformed).',
+    'valueNotes of the answer and of the run resource also says what the page did not get of a gesture: no contextmenu, a drag that took hold of another element (something came over the declared one, or it moved away), no drop because the page did not accept it, a drop on another element, or an action that did not end because the popup closed or the run stopped. Tell the learner that sentence; an action that did not end is not performed (procedure.clicksPerformed).',
   refusals: {
     code: 'INPUT_NOT_ACCEPTED with details.reason: nothing was sent and the run stays ready. A missing or repeated element is SELECTOR_NOT_FOUND.',
     reasons: {

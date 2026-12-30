@@ -1,7 +1,7 @@
 /** What the page got of a gesture, as {@link watchGestureInPage} noted it. */
 export type GestureEvent = {
   name: string
-  /** Whether the event went to the element that the gesture began on, or to something in it. */
+  /** Whether the event went to the element that the gesture began on, or to something in it; for `dragstart` also to the entry around it, which goes with a handle that is pressed. */
   isOnStart: boolean
   /** Whether it went to the declared target, or to something in it. */
   isOnTarget: boolean
@@ -34,6 +34,7 @@ interface GestureWatch {
  * @param from - The element that the gesture begins on.
  * @param to - The target of a drag; `undefined` for a right click.
  * @param names - The events to note.
+ * @param selectors - How both elements were declared: an element that the page has drawn anew by the time of an event is known by it.
  * @returns The watch.
  * @example watchGestureInPage(tea, bread, ['dragstart', 'drop']).read() // => [{ name: 'drop', isOnStart: false, isOnTarget: true, isPrevented: true, element: 'b' }]
  */
@@ -41,15 +42,39 @@ export function watchGestureInPage(
   from: Element,
   to: Element | undefined,
   names: readonly string[],
+  selectors: { from?: string; to?: string } = {},
 ): GestureWatch {
-  const noted: { event: Event; path: EventTarget[] }[] = []
+  const noted: {
+    event: Event
+    path: EventTarget[]
+    isOnStart: boolean
+    isOnTarget: boolean
+  }[] = []
   let dragged: EventTarget | undefined
+  /** Whether an event goes to an element, or to the one that the page has put in its place. */
+  const isOn = (
+    path: EventTarget[],
+    element: Element | undefined,
+    selector: string | undefined,
+  ): boolean => {
+    if (element === undefined) return false
+    if (path.includes(element)) return true
+    if (element.isConnected || selector === undefined) return false
+    return path.some(
+      (node) => node instanceof Element && node.matches(selector),
+    )
+  }
   const note = (event: Event): void => {
     // An event that a script of the page made is none of the gesture's; one that passes the window and the dragged element is noted once.
     if (!event.isTrusted || noted.some((known) => known.event === event)) return
     // The path is known only while the event is on its way.
     const path = event.composedPath()
-    noted.push({ event, path })
+    noted.push({
+      event,
+      path,
+      isOnStart: isOn(path, from, selectors.from),
+      isOnTarget: isOn(path, to, selectors.to),
+    })
     if (event.type !== 'dragstart') return
     dragged = path[0]
     dragged?.addEventListener('dragend', note, true)
@@ -65,11 +90,20 @@ export function watchGestureInPage(
         : ''
     return target.localName + mark
   }
+  /** Whether the browser drags an entry by the handle in it that was pressed. */
+  const isAroundPressed = (event: Event, [target]: EventTarget[]): boolean =>
+    event.type === 'dragstart' &&
+    noted.some(
+      (press) =>
+        press.event.type === 'pointerdown' &&
+        press.isOnStart &&
+        press.path.some((node) => node === target),
+    )
   const read = (): GestureEvent[] =>
-    noted.map(({ event, path }) => ({
+    noted.map(({ event, path, isOnStart, isOnTarget }) => ({
       name: event.type,
-      isOnStart: path.includes(from),
-      isOnTarget: to !== undefined && path.includes(to),
+      isOnStart: isOnStart || isAroundPressed(event, path),
+      isOnTarget,
       // Read late: the page's listeners run after this one.
       isPrevented: event.defaultPrevented,
       element: nameOf(path[0]),

@@ -164,13 +164,15 @@ export class GesturePage {
     startId: string,
     targetId: string | undefined,
     names: readonly string[],
+    selectors: { from?: string; to?: string } = {},
   ): Promise<string> {
     const answer = await this.surface.send('Runtime.callFunctionOn', {
       objectId: startId,
-      functionDeclaration: `function(to, names) { return (${watchGestureInPage.toString()})(this, to, names) }`,
+      functionDeclaration: `function(to, names, selectors) { return (${watchGestureInPage.toString()})(this, to, names, selectors) }`,
       arguments: [
         targetId === undefined ? {} : { objectId: targetId },
         { value: names },
+        { value: selectors },
       ],
     })
     return objectSchema.parse(answer).result.objectId

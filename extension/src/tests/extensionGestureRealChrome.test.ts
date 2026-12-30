@@ -465,6 +465,80 @@ test('a target that the page replaces while it is dragged over ends the drag bef
   ])
 })
 
+// Value: protects=what the page lays over an entry as the pointer comes, and has dragged in its place, is never told as the declared entry; fails_when=no sentence names the other element; no_claim=why the page does so
+test('a cover that comes with the pointer and is dragged instead is named', async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    shelf(
+      `document.addEventListener('dragstart', (event) => event.dataTransfer.setData('text/plain', event.target.id))
+  tea.draggable = true
+  tea.addEventListener('mouseenter', () => { document.querySelector('#cover').hidden = false })
+  bread.addEventListener('dragover', (event) => event.preventDefault())
+  bread.addEventListener('drop', (event) => { state.textContent = 'Bread got ' + event.dataTransfer.getData('text/plain') })`,
+      '<div id="cover" draggable="true" hidden style="position: absolute; left: 20px; top: 20px; width: 120px; height: 50px; background: #fcc"></div>',
+    ),
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#tea', '#bread'))
+
+  // Assert
+  assert.equal(await page.read('state.textContent'), 'Bread got cover')
+  assert.deepEqual(page.told.notes, [
+    'Operation 1 (Move Tea): the page got its pointerdown on div#cover, not on the element that was to be dragged.',
+  ])
+})
+
+// Value: protects=an entry that moves away as the pointer comes is not told as dragged when the press went to what stands there then; fails_when=no sentence names it; no_claim=what the page does with the press
+test('an entry that moves away before the press is told as not taken', async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    shelf(
+      `tea.addEventListener('mouseenter', () => { tea.style.transform = 'translateX(400px)' })`,
+    ),
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#tea', '#bread'))
+
+  // Assert
+  assert.deepEqual(page.told.notes, [
+    'Operation 1 (Move Tea): the page got its pointerdown on body, not on the element that was to be dragged.',
+  ])
+})
+
+// Value: protects=an entry that the browser drags by a handle in it is dragged as the page means it, without a sentence about another element; fails_when=the entry counts as another element than its handle; no_claim=libraries with handles of their own
+test('a row that is dragged by its handle brings no sentence', async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    `<!doctype html><style>li { height: 40px; width: 200px; margin: 8px 0 }</style>
+<ul><li id="tea" draggable="true"><span id="handle">=</span> Tea</li><li id="bread">Bread</li></ul><p id="state"></p>
+<script>
+  const bread = document.querySelector('#bread')
+  let held
+  document.addEventListener('dragstart', (event) => { held = event.target.id })
+  bread.addEventListener('dragover', (event) => event.preventDefault())
+  bread.addEventListener('drop', () => { document.querySelector('#state').textContent = 'Bread got ' + held })
+</script>`,
+  )
+  if (!page) return
+
+  // Act
+  await page.perform(dragOf('#handle', '#bread'))
+
+  // Assert
+  assert.equal(
+    await page.read("document.querySelector('#state').textContent"),
+    'Bread got tea',
+  )
+  assert.deepEqual(page.told.notes, [])
+})
+
 // Value: protects=a list that puts the dragged entry in its new place at once works as by hand, and the learner reads where the drop went; fails_when=the drag is refused because the target made room, or the drop is told as one on the target; no_claim=which place the list takes
 test('a list that makes room under the drag gets the drop at that place, and the learner is told', async (context) => {
   // Arrange

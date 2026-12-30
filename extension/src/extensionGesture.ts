@@ -40,7 +40,9 @@ async function prepareRightClick(
       unreached(gesture.selector, centre.reason),
       centre.reason,
     )
-  const watchId = await page.watch(elementId, undefined, ['contextmenu'])
+  const watchId = await page.watch(elementId, undefined, ['contextmenu'], {
+    from: gesture.selector,
+  })
   let isAllSent = false
   return {
     isAllSent: () => isAllSent,

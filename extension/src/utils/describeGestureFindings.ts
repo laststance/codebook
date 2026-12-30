@@ -32,6 +32,21 @@ function rightClickFinding(
     : `the right click went to ${shown(event)}, not to the declared element.`
 }
 
+/** Says that a drag took hold of another element than the declared one: as the pointer comes over it, a page can lay something on top or move it away. */
+function dragHoldFinding(
+  events: readonly GestureEvent[],
+  shown: ShownElement,
+): string | undefined {
+  const event = events.find(
+    ({ name, isOnStart }) =>
+      ['pointerdown', 'dragstart'].includes(name) && !isOnStart,
+  )
+  return (
+    event &&
+    `the page got its ${event.name} on ${shown(event)}, not on the element that was to be dragged.`
+  )
+}
+
 /** Says where a drag ended, when it did not end on its target. */
 function dragEndFinding(
   { events, endsWith, targetPlace }: GestureFindings,
@@ -85,6 +100,7 @@ export function describeGestureFindings(
     findings.endsWith === undefined
       ? [rightClickFinding(findings.events, shown)]
       : [
+          dragHoldFinding(findings.events, shown),
           dragWayFinding(findings.events),
           dragEndFinding(findings, shown),
           findings.isDragendLate
