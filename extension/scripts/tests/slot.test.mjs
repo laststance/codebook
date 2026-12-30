@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -70,6 +70,70 @@ test(
 
     // Assert
     assert.equal(await readFile(log, 'utf8'), 'child\nnext\n')
+  },
+)
+
+/** Waits until as many callers wait for a place as the test needs. */
+const untilWaiting = async (folder, count) => {
+  for (let tries = 0; tries < 400; tries++) {
+    const names = await readdir(join(folder, 'codebook/slots')).catch(() => [])
+    if (names.filter((name) => name.startsWith('ticket-')).length === count)
+      return
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  throw new Error(`never ${count} callers in the queue`)
+}
+
+// Value: protects=an agent that waited longest from being passed over by each later one; fails_when=a later caller gets the place first; no_claim=that a short command goes before a long one
+test(
+  'a place goes to the caller that came first',
+  onlyWithBash,
+  async (context) => {
+    // Arrange: one holds the place until the others stand in line.
+    const folder = await mkdtemp(join(tmpdir(), 'codebook-slot-'))
+    context.after(() => rm(folder, { recursive: true, force: true }))
+    const log = join(folder, 'log')
+    const go = join(folder, 'go')
+    const holder = inPlace(
+      folder,
+      1,
+      `touch '${go}.held'; until [ -e '${go}' ]; do sleep 0.05; done`,
+    )
+    while (!(await readdir(folder)).includes('go.held'))
+      await new Promise((resolve) => setTimeout(resolve, 25))
+
+    // Act
+    const waiting = []
+    for (const [index, name] of ['first', 'second', 'third'].entries()) {
+      waiting.push(inPlace(folder, 1, `echo ${name} >> '${log}'`))
+      await untilWaiting(folder, index + 1)
+    }
+    await writeFile(go, '')
+    await Promise.all([holder, ...waiting])
+
+    // Assert
+    assert.equal(await readFile(log, 'utf8'), 'first\nsecond\nthird\n')
+  },
+)
+
+// Value: protects=everyone behind a caller that was killed while it waited; fails_when=its ticket holds the line for good; no_claim=nothing beyond protects
+test(
+  'a caller that ended while it waited holds nobody up',
+  onlyWithBash,
+  async (context) => {
+    // Arrange: a ticket older than any, which no process holds.
+    const folder = await mkdtemp(join(tmpdir(), 'codebook-slot-'))
+    context.after(() => rm(folder, { recursive: true, force: true }))
+    await inPlace(folder, 1, 'true')
+    const slots = join(folder, 'codebook/slots')
+    await writeFile(join(slots, 'ticket-0000000001.000000-1-1'), '')
+
+    // Act
+    const { stdout } = await inPlace(folder, 1, 'echo built')
+
+    // Assert
+    assert.equal(stdout, 'built\n')
+    assert.deepEqual(await readdir(slots), ['place-1'])
   },
 )
 

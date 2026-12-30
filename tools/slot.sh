@@ -7,14 +7,34 @@
 [ $# -gt 0 ] || { sed -n '2,6p' "$0"; exit 2; }
 [[ ${SLOTS:-2} =~ ^[1-9][0-9]*$ ]] || { echo "SLOTS has to be a number from 1 on, not $SLOTS" >&2; exit 2; }
 folder="${XDG_STATE_HOME:-$HOME/.local/state}/codebook/slots"; mkdir -p "$folder" || exit 1
-exec perl -MFcntl=:flock,F_SETFD -e '
+# Whoever came first goes first: each caller that waits holds a lock on a ticket, and takes no place that an older living ticket could use.
+exec perl -MFcntl=:flock,F_SETFD -MTime::HiRes=time -e '
   my ($count, $folder, @command) = @ARGV;
+  my $name = sprintf("ticket-%017.6f-%d-%d", time, $$, $count);
+  open(my $ticket, ">", "$folder/$name") or die "cannot write $folder/$name: $!\n";
+  flock($ticket, LOCK_EX);
+  END { unlink "$folder/$name" }
+  $SIG{$_} = sub { exit 1 } for qw(INT TERM HUP);
+  # Tells whether an older caller that is still there waits for this place; a ticket that nobody holds any more is taken away.
+  my $isOlderWaiting = sub {
+    my $number = shift;
+    opendir(my $listing, $folder) or return 0;
+    for my $other (sort grep { /^ticket-/ } readdir $listing) {
+      last if $other ge $name;
+      open(my $held, ">>", "$folder/$other") or next;
+      if (flock($held, LOCK_EX | LOCK_NB)) { unlink "$folder/$other"; next }
+      return 1 if $other =~ /-(\d+)$/ && $1 >= $number;
+    }
+    return 0;
+  };
   for (my $waited = 0; ; $waited++) {
     for my $number (1 .. $count) {
+      next if $isOlderWaiting->($number);
       open(my $place, ">>", "$folder/place-$number") or die "cannot write $folder/place-$number: $!\n";
       next unless flock($place, LOCK_EX | LOCK_NB);
       # Stays open across exec, so that the lock lives as long as the command.
       fcntl($place, F_SETFD, 0);
+      unlink "$folder/$name";
       warn "[place $number after ${waited}s]\n" if $waited;
       exec { $command[0] } @command or die "cannot run $command[0]: $!\n";
     }
