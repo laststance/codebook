@@ -117,6 +117,7 @@ function browserDragPage(page: FakePage = {}): FakePage {
     eventsAtEnd: () => [
       eventOn('dragstart', 'start'),
       eventOn('drop', 'target'),
+      eventOn('dragend', 'start'),
     ],
     ...page,
   }
