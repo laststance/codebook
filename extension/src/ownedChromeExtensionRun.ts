@@ -328,6 +328,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private actionGuard: ExtensionActionGuard | undefined
   private lastReceipt: ExtensionClickReceipt | undefined
   private clicksPerformed = 0
+  /** The latest action whose call has answered; its work can still go on, and only its end counts it as performed. */
+  private lastBegunClick = 0
   private clickInFlight: number | undefined
   private workPending = false
   private beforeRead: ExtensionObservedRawRead | undefined
@@ -1884,7 +1886,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     if (
       this.reader === undefined ||
       this.beforeRead === undefined ||
-      this.clicksPerformed < resolved.clicks.length
+      this.lastBegunClick < resolved.clicks.length
     )
       return false
     const observedAfterLoss = await this.reader.read()
@@ -2233,7 +2235,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     // A stop of the server that is let go on in a moment refuses no click.
     if (this.server) await this.pauses.untilArrivalsAreRead(this.abort.signal)
     const resolved = this.assertCanClick()
-    const click = resolved.clicks[this.clicksPerformed]
+    const click = resolved.clicks[this.lastBegunClick]
     if (click === undefined) throw this.noMoreActions()
     this.clickInFlight = click.index
     this.changed()
@@ -2252,11 +2254,13 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     } finally {
       this.clickInFlight = undefined
     }
-    this.clicksPerformed = click.index
+    this.lastBegunClick = click.index
     this.lastReceipt = receipt
     const isLastClick = click.index >= resolved.clicks.length
-    if (receipt.outcome === 'settled') this.afterClickWork(isLastClick)
-    else {
+    if (receipt.outcome === 'settled') {
+      this.clicksPerformed = click.index
+      this.afterClickWork(isLastClick)
+    } else {
       this.workPending = true
       this.followClickWork(receipt, isLastClick)
     }
@@ -2330,7 +2334,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     // After the last declared click the run only observes; a completed run performed them all.
     if (
       resolved !== undefined &&
-      this.clicksPerformed >= resolved.clicks.length &&
+      this.lastBegunClick >= resolved.clicks.length &&
       (isAlive || this.stage === 'completed')
     )
       throw this.noMoreActions()
@@ -2430,10 +2434,14 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     receipt: ExtensionClickReceipt,
     isLastClick: boolean,
   ): void {
+    // An action that a stop held half way is performed once its own work has ended, not when its call answered.
+    const performed = receipt.completed.then(() => {
+      this.clicksPerformed = receipt.clickIndex
+    })
     // The last click leads into the observation, which waits for the server by itself.
     const work = isLastClick
-      ? receipt.completed
-      : receipt.completed.then(() => this.untilServerIsDone(receipt.clickIndex))
+      ? performed
+      : performed.then(() => this.untilServerIsDone(receipt.clickIndex))
     void work.then(
       () => {
         this.workPending = false

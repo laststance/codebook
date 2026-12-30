@@ -171,7 +171,10 @@ export function describeChromeExtensionViewStatus(
     procedure.clickInFlight !== undefined ||
     procedure.clickWorkPending === true ||
     (allClicksDone && view.phase === 'ready')
-  const dispatchedIndex = procedure.clickInFlight ?? procedure.clicksPerformed
+  // A click whose work goes on is not counted as performed yet; its answer names it.
+  const dispatchedIndex =
+    procedure.clickInFlight ??
+    Math.max(procedure.clicksPerformed, view.lastClick?.clickIndex ?? 0)
   const declaredPause = view.pauses.find((pause) => pause.kind === 'declared')
   const failure = view.phase === 'failed' ? view.runFailure : undefined
   return describeChromeExtensionStatus({
@@ -182,7 +185,10 @@ export function describeChromeExtensionViewStatus(
     ...(view.asksForValue ? { asksForValue: true } : {}),
     surfaceKind: view.extension?.surface.kind ?? 'popup',
     clicksDeclared: procedure.clicksDeclared,
-    clicksPerformed: procedure.clickInFlight ?? procedure.clicksPerformed,
+    clicksPerformed:
+      view.phase === 'ready' && clickIsGoingOn
+        ? dispatchedIndex
+        : procedure.clicksPerformed,
     ...(clickIsGoingOn && clickTitles[dispatchedIndex - 1] !== undefined
       ? { dispatchedClickTitle: clickTitles[dispatchedIndex - 1] }
       : {}),

@@ -496,7 +496,7 @@ export type ChromeExtensionView = {
       hostPermissions: readonly string[]
     }
   }
-  /** Clicks performed of declared (CR9's `procedure`); `clickInFlight` is the 1-based index of a click whose call has not settled; `clickWorkPending` says the latest click's work still goes on after its call answered `paused` or `running`. */
+  /** Clicks performed of declared (CR9's `procedure`), each counted once its own work has ended, so one that a stop holds or that was cut off is not among them; `clickInFlight` is the 1-based index of a click whose call has not settled; `clickWorkPending` says the latest click's work still goes on after its call answered `paused` or `running`. */
   procedure: {
     clicksDeclared: number
     clicksPerformed: number

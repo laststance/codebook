@@ -83,7 +83,7 @@ test('a click that answered running offers the next click once its work has fini
   assert.equal(first.outcome, 'running')
   assert.deepEqual(procedureWhileRunning, {
     clicksDeclared: 2,
-    clicksPerformed: 1,
+    clicksPerformed: 0,
     clickWorkPending: true,
   })
   assert.deepEqual(harness.run.view().procedure, {
@@ -97,6 +97,71 @@ test('a click that answered running offers the next click once its work has fini
     ]).statusItem,
     'Waiting for chat · next action 2 of 2',
   )
+  await harness.run.stop()
+})
+
+// Value: protects=an action that a stop holds half way is not told as performed: a drag whose drop never came reads 0 of 1, also after a Stop; fails_when=the count goes up when the call answers; no_claim=what the page got (gesture tests)
+test('an action that was stopped half way is not counted as performed', async () => {
+  // Arrange
+  const work = defer<void>()
+  const harness = createRunHarness({
+    receipts: { 1: async () => settledReceipt(1, work.promise, 'paused') },
+  })
+  await harness.run.prepare()
+  await harness.run.click()
+  // Act
+  const whilePaused = harness.run.view().procedure.clicksPerformed
+  const stopping = harness.run.stop()
+  work.reject(new StudyError('RUNTIME_FAILED', 'The extension run ended.'))
+  await stopping
+  // Assert
+  assert.equal(whilePaused, 0)
+  assert.equal(harness.run.view().procedure.clicksPerformed, 0)
+})
+
+// Value: protects=a popup that closes while its last action is held half way still tells what can be read, and that action is not counted as performed; fails_when=the result is not read, or the count says 2 of 2; no_claim=what a closed popup leaves in the storage
+test('a popup that closes in the middle of its last action leaves that action uncounted', async () => {
+  // Arrange
+  const work = defer<void>()
+  const harness = createRunHarness({
+    receipts: { 2: async () => settledReceipt(2, work.promise, 'paused') },
+  })
+  await harness.run.prepare()
+  await harness.run.click()
+  await harness.run.click()
+  // Act
+  harness.surface.emit('Target.targetDestroyed', { targetId: 'surface-target' })
+  await waitUntil(
+    () => harness.run.view().phase === 'failed',
+    'the run to end without its popup',
+  )
+  work.reject(new Error('Session with given id not found.'))
+  // Assert
+  const { observed, procedure, runFailure } = harness.run.view()
+  assert.equal(runFailure?.code, 'SURFACE_LOST')
+  assert.equal(procedure.clicksPerformed, 1)
+  assert.deepEqual(observed?.before, { value: 'value' })
+})
+
+// Value: protects=the status tells which action is going on while its work has not ended; fails_when=it names the action before it, or waits for the next one; no_claim=its wording at a pause
+test('the status names the action whose work still goes on', async () => {
+  // Arrange
+  const work = defer<void>()
+  const harness = createRunHarness({
+    receipts: { 1: async () => settledReceipt(1, work.promise, 'running') },
+  })
+  await harness.run.prepare()
+  // Act
+  await harness.run.click()
+  // Assert
+  assert.equal(
+    describeChromeExtensionViewStatus(harness.run.view(), [
+      'Open dialog',
+      'Confirm',
+    ]).statusItem,
+    'Performed "Open dialog" (1 of 2)',
+  )
+  work.resolve()
   await harness.run.stop()
 })
 
