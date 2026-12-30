@@ -33,7 +33,7 @@ const base = {
 }
 const text = z.string().min(1).max(EXTENSION_HISTORY_TEXT_LIMIT_CHARS)
 const repositoryPath = z.string().min(1).max(REPOSITORY_PATH_LIMIT_CHARS)
-/** An open string set: this build reads `page`, `service-worker` and `content-script`; {@link assertKnownExtensionContext} refuses any other on read so a later context needs no format bump. */
+/** An open string set: this build reads `page`, `service-worker`, `content-script` and `api-server`; {@link assertKnownExtensionContext} refuses any other on read so a later context needs no format bump. */
 const context = z.string().min(1).max(64)
 const pauseId = z.string().min(1).max(256)
 const stopIndex: z.ZodType<StopNumber, StopNumber> = z

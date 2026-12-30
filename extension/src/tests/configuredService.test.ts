@@ -4660,7 +4660,7 @@ test('the input schemas of codebook_explain and codebook_explain_node_history sa
   )
   assert.equal(
     referenceDescription('codebook_explain_node_history', 'content'),
-    'Required for an observed or source-derived step: an entry of this history by its sequence number. node-test: a stop (with its sourceHash), an output (with its channel) or the result. node-script, rust-test, rust-bin, swift-test, bash-script and php-test: a stop (with its sourceHash), an output (with its channel) or the end. node-server: the request, a stop (with its sourceHash), an output (with its channel), the response, the request failure or the sign-in. chrome-extension: a captured stop (with its sourceHash and its context, page, content-script or service-worker), a pause (with its context) or the result. Omit it only for an unknown step.',
+    'Required for an observed or source-derived step: an entry of this history by its sequence number. node-test: a stop (with its sourceHash), an output (with its channel) or the result. node-script, rust-test, rust-bin, swift-test, bash-script and php-test: a stop (with its sourceHash), an output (with its channel) or the end. node-server: the request, a stop (with its sourceHash), an output (with its channel), the response, the request failure or the sign-in. chrome-extension: a captured stop (with its sourceHash and its context, page, content-script, service-worker or api-server), a pause (with its context) or the result. Omit it only for an unknown step.',
   )
 })
 
