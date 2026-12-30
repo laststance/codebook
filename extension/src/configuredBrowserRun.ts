@@ -511,6 +511,7 @@ import {
   matchSignInPath,
   type SignInPageLocation,
 } from './utils/matchSignInPath'
+import { mayRunWhileLoading } from './utils/mayRunWhileLoading'
 import {
   moduleLoadedInOtherCase,
   type LoadedModuleName,
@@ -4799,7 +4800,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (!this.opensPreparationWindow(adapter, hasPagesFolder)) return
     const sources = await this.readWindowSources()
     if (sources.length === 0) return
-    await this.selectServer({ pauseForSourceMap: true })
+    // The halt before each script is only for a stop that runs as its file loads: it slows the compile of the page many times over.
+    const needsHalts = sources.some(({ sourceText, stop, requestedLine }) =>
+      mayRunWhileLoading(sourceText, stop.source.path, requestedLine),
+    )
+    await this.selectServer(needsHalts ? { pauseForSourceMap: true } : {})
     this.serverSelectedEarly = true
     const session = this.participants.server.selected!
     const timeout = createHoldAwareTimeout(SERVER_REQUEST_CEILING_MS)
@@ -13631,7 +13636,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Attaches only the launched worker, then verifies its OS ownership through the native proxy before granting control.
-   * @param options - `pauseForSourceMap` for a run with a preparation window: js-debug then pauses before each script with a source map runs, so a provisional breakpoint on a module's top-level line is bound before that module is evaluated (without it js-debug binds the pending breakpoint after the script was parsed, a race a module whose dependencies are already loaded loses: native C86-1). Left unset, a run pauses for the source map when it declares a route-handler stop or a Next server stop after an operation ({@link declaresLazilyCompiledServerStop}: the operation's own request compiles that module, native Q3); the API-server attach passes `false`.
+   * @param options - `pauseForSourceMap` for a run with a preparation window for a stop that may run while its file loads ({@link mayRunWhileLoading}): js-debug then pauses before each script with a source map runs, so a provisional breakpoint on a module's top-level line is bound before that module is evaluated (without it js-debug binds the pending breakpoint after the script was parsed, a race a module whose dependencies are already loaded loses: native C86-1). Left unset, a run pauses for the source map when it declares a route-handler stop or a Next server stop after an operation ({@link declaresLazilyCompiledServerStop}: the operation's own request compiles that module, native Q3); the API-server attach passes `false`.
    * @example await this.selectServer()
    * @example await this.selectServer({ pauseForSourceMap: true }) // the preparation window
    */

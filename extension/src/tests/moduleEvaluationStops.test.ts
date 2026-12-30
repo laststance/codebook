@@ -717,6 +717,26 @@ test('a run with a preparation window attaches the server debugger with pauseFor
   assert.deepEqual(launches, [true])
 })
 
+// Value: protects=the learner's wait for the first compile of a page, which the halt before each script makes many times longer; fails_when=a run whose only stop lies inside a component asks js-debug for those halts; no_claim=the time itself (measured beside the pull request)
+test('a run whose stop lies inside a component attaches the server debugger without the halt before each script', async (context) => {
+  // Arrange
+  const { harness, prepared } = await heldReadiness(context, {
+    fixture: {
+      source:
+        "export function Reception() {\n  const nextTheme = 'dark'\n  return nextTheme\n}\n",
+      declaredLine: 2,
+      citationEndLine: 4,
+    },
+  })
+  prepared.catch(() => undefined)
+  // Act
+  const launches = harness.serverLaunches.map(
+    (config) => config.pauseForSourceMap,
+  )
+  // Assert
+  assert.deepEqual(launches, [undefined])
+})
+
 // Value: protects=the cost of pauseForSourceMap stays with preparation-window runs: a workspace with a Pages folder (no window) attaches its server debugger without it; fails_when=every run with a server stop pauses before each mapped script; no_claim=the run's timing
 test('a run without a preparation window attaches the server debugger without pauseForSourceMap', async (context) => {
   // Arrange
