@@ -1,4 +1,3 @@
-import { CHROME_EXTENSION_HISTORY_HEADER_FORMATS } from '../constants'
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
 import { projectReplayFigures } from '../replayFigures/projectReplayFigures'
 import type { SavedFigure } from '../replayFigures/resolveExplainer'
@@ -15,7 +14,9 @@ import {
   NODE_EXTENSION_REPLAY_TEXT,
   placeOfExtensionMoment,
 } from './describeExtensionReplay'
+import { describeExtensionServerEnd } from './describeExtensionServerEnd'
 import { describeMissedExtensionStops } from './describeMissedExtensionStops'
+import { extensionHistoryHolds } from './extensionHistoryHolds'
 import { formatEventSeconds } from './formatEventSeconds'
 import { labelLearningStepActions } from './labelLearningStepActions'
 import type { ReplayStepDirection } from './nodeHistoryStepTarget'
@@ -366,17 +367,18 @@ function keepsRequests({
   surface,
 }: ExtensionReplayPresentation['model']['header']): boolean {
   return (
-    formatVersion === CHROME_EXTENSION_HISTORY_HEADER_FORMATS.operations &&
+    extensionHistoryHolds('operations', formatVersion) &&
     surface.kind !== 'content-script'
   )
 }
 
 /**
- * Words what the extension had sent up to the stop a moment stands in, or at the result what each operation sent.
+ * Words what the extension had sent up to the stop a moment stands in, or at the result what each operation sent. A stop of the extension's own server says first which request the server was answering.
  * @param moment - The moment at the selected event.
  * @param model - The replay model.
  * @returns The line; `undefined` at another moment.
  * @example requestsLine(moment, model) // => 'Requests: Between operation 1's input and this pause, Codebook observed 1 request of the extension: …'
+ * @example requestsLine(momentInServer, model) // => 'Requests: The server is answering POST /links, which the service worker sent.\nBetween operation 1's input …'
  */
 function requestsLine(
   { stop, event }: ExtensionReplayMoment,
@@ -389,37 +391,57 @@ function requestsLine(
       ? requestsLabel +
           result.requests.map(({ sentence }) => sentence).join('\n')
       : undefined
-  return (
-    stop && requestsLabel + (stop.requests?.sentence ?? requestsNotRecorded)
+  if (!stop) return undefined
+  const said = [stop.servesRequest, stop.requests].flatMap(
+    (fact) => fact?.sentence ?? [],
   )
+  return requestsLabel + (said.join('\n') || requestsNotRecorded)
 }
 
 /**
- * Gives what a settled moment says of the extension's requests, and at the result of the stops the run went without; called by {@link projectExtensionSection}.
+ * Gives what the result says of a run that went without something: the end of the extension's own server, and the stops it missed; called by {@link momentRequests}.
+ * @param model - The replay model.
+ * @returns `serverEnd` and `missedStops` where they apply.
+ * @example lossesAtResult(model).missedStops // => 'Stop 2 (worker.js:5) was not reached: its line was not seen to run.'
+ */
+function lossesAtResult({
+  result,
+  header,
+}: ExtensionReplayPresentation['model']): Pick<
+  NodeTestSectionView,
+  'serverEnd' | 'missedStops'
+> {
+  const serverEnd = describeExtensionServerEnd(result?.serverEnded)
+  const missedStops = describeMissedExtensionStops(
+    result?.stopsMissed,
+    header.declaredStops,
+  )
+  return {
+    ...(serverEnd && { serverEnd }),
+    ...(missedStops && { missedStops }),
+  }
+}
+
+/**
+ * Gives what a settled moment says of the extension's requests, and at the result of a server that had ended by itself and of the stops the run went without; called by {@link projectExtensionSection}.
  * @param moment - The moment, absent before a selection.
  * @param model - The replay model.
  * @param pending - Whether the moment is only the one a selection is going to, which says nothing yet.
- * @returns `requests` and `missedStops` where they apply.
+ * @returns `requests`, `serverEnd` and `missedStops` where they apply.
  * @example momentRequests(moment, model, false).missedStops // => 'Stop 2 (worker.js:5) was not reached: its line was not seen to run.'
  */
 function momentRequests(
   moment: ExtensionReplayMoment | undefined,
   model: ExtensionReplayPresentation['model'],
   pending: boolean,
-): Pick<NodeTestSectionView, 'requests' | 'missedStops'> {
+): Pick<NodeTestSectionView, 'requests' | 'serverEnd' | 'missedStops'> {
   if (pending || !moment) return {}
   const requests = keepsRequests(model.header)
     ? requestsLine(moment, model)
     : undefined
-  const missedStops =
-    moment.event.type === 'result' &&
-    describeMissedExtensionStops(
-      model.result?.stopsMissed,
-      model.header.declaredStops,
-    )
   return {
     ...(requests && { requests }),
-    ...(missedStops && { missedStops }),
+    ...(moment.event.type === 'result' && lossesAtResult(model)),
   }
 }
 

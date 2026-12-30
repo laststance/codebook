@@ -33,11 +33,11 @@ export type CitableEvent =
       line: OneBasedLine
       /** The declared stop a server stop belongs to; a test stop has none. */
       declaredStopIndex?: StopIndex
-      /** The context a chrome-extension stop was recorded in (`page`, `service-worker`). */
+      /** The context a chrome-extension stop was recorded in (`page`, `content-script`, `service-worker`, `api-server`). */
       context?: string
       /** The target URL of a chrome-extension stop's pause. */
       targetUrl?: string
-      /** The service worker generation of a chrome-extension stop's pause; 0 for a page. */
+      /** The service worker generation of a chrome-extension stop's pause; 0 for a stop outside the worker. */
       workerGeneration?: number
       /** The report's sentence when a test history's seal attributes its stops to no test (a Bun test run whose report could not confirm that exactly the cited test ran, F3), or, while the history has no seal, the run's sentence a stop of its journal carries ({@link journaledWithdrawal}): no learning step may cite such a stop. */
       unattributed?: string

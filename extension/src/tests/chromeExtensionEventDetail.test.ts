@@ -88,6 +88,11 @@ test('publishes only the whitelisted fields of each chrome-extension event', () 
       { message: 'failed in <home>/x' },
     ],
     ['chrome-extension.output-dropped', { count: 7 }, { count: 7 }],
+    [
+      'chrome-extension.server-ended',
+      { exitCode: 1, signal: null, output: 'not for the journal' },
+      { exitCode: 1, signal: null },
+    ],
   ]
   // Act
   const published = cases.map(([type, detail]) =>
@@ -112,6 +117,7 @@ test('omits an unlisted event type and lists every whitelisted type', () => {
     'chrome-extension.click',
     'chrome-extension.output',
     'chrome-extension.output-dropped',
+    'chrome-extension.server-ended',
     'chrome-extension.hit-outside',
     'chrome-extension.stop-replaced',
     'chrome-extension.repeat-hit',

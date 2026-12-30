@@ -128,6 +128,8 @@ export async function buildPackage(
           // A node or tsx server run imports this preload into the learner's Node first (`node --import`), so it sits beside the extension's bundle as well.
           nodeRequestContext:
             'extension/dist/runtimeSupport/nodeRequestContext.js',
+          // The server of a Chrome extension run imports this one instead, which keeps the request that the server's code works for.
+          servedRequest: 'extension/dist/runtimeSupport/servedRequest.js',
           // A node or tsx launch requires Codebook's baseline switch into the learner's Node before every other module (`node --require`), so it sits beside the extension's bundle as well.
           baselineTierOff: 'extension/dist/runtimeSupport/baselineTierOff.js',
           // The Wiki publisher reads the files its figures cite with the extension's own search for secrets and its reading of code, and loads them by this path in a built checkout and in an installed VSIX alike.
@@ -215,6 +217,7 @@ export async function buildPackage(
         'mochaTestBootstrap',
         'mochaCommandProbe',
         'nodeRequestContext',
+        'servedRequest',
         'baselineTierOff',
         'wikiFigureSource',
       ]) {

@@ -377,14 +377,14 @@ export function operationsHelp() {
           'not-run, sending, paused (a stop of the operation is open), done or failed. It only moves forward; done and failed are final.',
         ack: "pending or yes: the page took the input. It stays pending while a stop inside the control's input or change handler is paused.",
         valueCheck:
-          'pending, passed, failed or n/a (a click has no value, and a field typed into key by key could not be read again): the control holds the value the operation set.',
+          'pending, passed, failed or n/a. passed: the control holds what the operation set. failed: it holds something else; the app has had the value and changed it, so the run goes on, and conditionNotes says so (a secret that the learner typed has to read back as typed: there the operation fails). n/a: a click has no value, or the control could not be read again. conditionNotes also names a number field whose limits (min, max, step) do not allow the value it holds.',
         effect:
           "pending, dispatched or after-verified: after-verified once the operation's own after conditions held. A non-last operation without its own after reads dispatched when done: Codebook sent it and no condition checked its result. For the last operation, the run-level after decides, and observed.afterVerified reads true.",
         failure:
           'After a refusal or failure the resource adds operationFailure { code, operationIndex, path, sent, sideEffects, logId }: path is the configuration field to fix, sent says whether anything reached the page, sideEffects says whether the app may have changed (unknown too when an earlier operation of the run was sent, so a rerun would repeat it), and logId matches one line in Output > Codebook.',
       },
       firstSuccess:
-        'The chat knows the first operation took effect only when the run resource shows operations[0].state done with ack yes, valueCheck passed or n/a and, if you claim its result, effect after-verified. A receipt or a ready state is not that evidence. The whole flow succeeded when every operation reads done and observed.afterVerified is true.',
+        'The chat knows the first operation took effect only when the run resource shows operations[0].state done with ack yes and, if you claim its result, effect after-verified. A receipt or a ready state is not that evidence. The whole flow succeeded when every operation reads done and observed.afterVerified is true.',
       stops:
         "Every stop declares afterOperation, the one-based operation after whose input the stop is armed; Codebook arms a stop only in its operation's turn. The declared stops stay in order and afterOperation never decreases from one to the next.",
       goesOnWithout: {
@@ -430,7 +430,7 @@ export function operationsHelp() {
         'choose: { kind: "choose", title, selector, value } selects the enabled option with that value in a native single <select>. A list that is no select element (a button that opens one) is driven with click operations: one opens it, one takes the option.',
         'click: { kind: "click", title, selector } presses the one visible enabled target at its centre, a link over several lines at the centre of one of them.',
       ],
-      limits: `Up to ${REPOSITORY_OPERATION_LIMIT} operations; titles are distinct; a text or choose selector must match one visible enabled control, otherwise the operation is refused with INPUT_NOT_ACCEPTED and nothing is sent (goesOnWithout.refusedOperation says how to send it corrected). An optional after on an operation is checked before the next operation is offered. A text operation needs none for the text itself: Codebook reads it back (valueCheck).`,
+      limits: `Up to ${REPOSITORY_OPERATION_LIMIT} operations; titles are distinct; a text or choose selector must match one visible enabled control, otherwise the operation is refused with INPUT_NOT_ACCEPTED and nothing is sent (goesOnWithout.refusedOperation says how to send it corrected). An optional after on an operation is checked before the next operation is offered. A text operation needs none for the text itself: Codebook reads it back (valueCheck), and an app that corrects or refuses it is part of the answer, never a failed operation: tell what conditionNotes says. Only the learner's secret has to read back as typed; else the operation fails with INPUT_NOT_ACCEPTED.`,
       typing: {
         minimumApi: TYPED_TEXT_MINIMUM_API,
         whenToUse:

@@ -5,7 +5,6 @@ import { test } from 'node:test'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { z } from 'zod'
 
 import { RUST_TEST_HISTORY_DIRECTORY } from '../constants'
 import { StudyError } from '../errors'
@@ -466,8 +465,8 @@ test('codebook_explain_node_history refuses an unknown sequence, a wrong source 
   assert.equal(state.rustTest.materialRevision, 0)
 })
 
-// protects=a direct service save of a Rust test explanation answers an observed step without a reference, and a stop whose sourceHash is no SHA-256, with the material schema's parse error naming that field, and only a step citing a node-test result with INVALID_REFERENCE; nothing is saved; fails_when=a missing reference or a malformed field of a stop reads "cites an entry a Rust test history does not hold" (any issue at a step's reference taken for a foreign kind), or the foreign kind loses its INVALID_REFERENCE; no_claim=the MCP tool's input schema, which refuses a missing reference before the service parses
-test('a Rust test explanation step without a reference or with a malformed stop gets the parse error, and one citing a result gets INVALID_REFERENCE', async (context) => {
+// protects=a direct service save of a Rust test explanation refuses an observed step without a reference, and a stop whose sourceHash is no SHA-256, by naming that field, and a step citing a node-test result by its kind; nothing is saved; fails_when=a missing reference or a malformed field of a stop reads "cites an entry a Rust test history does not hold" (any issue at a step's reference taken for a foreign kind), or a refusal reads as a failed run; no_claim=the MCP tool's input schema, which refuses a missing reference before the service parses
+test('a Rust test explanation step without a reference, with a malformed stop or citing a result is refused by the field it lacks', async (context) => {
   // Arrange
   const harness = await createRustTestHarness()
   context.after(() => harness.close())
@@ -509,21 +508,17 @@ test('a Rust test explanation step without a reference or with a malformed stop 
   const state = await readRun(service, record)
 
   // Assert
-  assert.ok(missing instanceof z.ZodError)
-  assert.deepEqual(
-    missing.issues.map(({ path, message }) => ({ path, message })),
-    [
-      {
-        path: ['steps', 0, 'reference'],
-        message:
-          'content.steps[0] (step-1) is observed and has no reference. Give it the reference of a stop, an output or the end of this history ({type, sequence}, with sourceHash for a stop and channel for an output), or label it unknown.',
-      },
-    ],
+  assert.ok(missing instanceof StudyError)
+  assert.equal(missing.code, 'INVALID_REFERENCE')
+  assert.equal(
+    missing.message,
+    `The explanation was not saved: content.steps[0] (step-1) is observed and has no reference. Give it the reference of a stop, an output or the end of this history ({type, sequence}, with sourceHash for a stop and channel for an output), or label it unknown.`,
   )
-  assert.ok(malformedStop instanceof z.ZodError)
-  assert.deepEqual(
-    malformedStop.issues.map(({ path }) => path),
-    [['steps', 0, 'reference', 'sourceHash']],
+  assert.ok(malformedStop instanceof StudyError)
+  assert.equal(malformedStop.code, 'INVALID_REFERENCE')
+  assert.match(
+    malformedStop.message,
+    /^The explanation was not saved: steps\[0\]\.reference\.sourceHash: /,
   )
   assert.ok(foreign instanceof StudyError)
   assert.equal(foreign.code, 'INVALID_REFERENCE')

@@ -1748,12 +1748,7 @@ export async function configuredRuntimeHarness(
     if (declaration.includes('applyNativeValue')) {
       if (operationsOption?.unappliedNativeValue?.includes(selector))
         return { applied: false, reason: 'option-missing' }
-      return {
-        applied: true,
-        valueMatches: true,
-        isValid: true,
-        rule: { min: '1' },
-      }
+      return { applied: true, holdsValue: true }
     }
     if (
       argument.phase === 'verify' &&
@@ -1877,6 +1872,7 @@ export async function configuredRuntimeHarness(
       pageSubscriptions.push(...events)
     },
     aggregateScreencastTelemetry(): void {},
+    async leaveWorkerThreads(): Promise<void> {},
     close(): void {
       if (this.closed) return
       this.closed = true

@@ -7,6 +7,7 @@ import type { StopNumber } from '../domainTypes'
 import type { ChromeExtensionPhase, ChromeExtensionView } from '../runtime'
 
 import { classifyChromeExtensionFailure } from './classifyChromeExtensionFailure'
+import { extensionContextLabel } from './extensionContextLabel'
 
 /** The fixed next-step line of a failure: pre-launch refusals, refused clicks and ended runs each have their own. */
 export type ChromeExtensionFailureKind =
@@ -17,6 +18,8 @@ export type ChromeExtensionStatusInput = {
   phase: ChromeExtensionPhase
   /** What builds the extension while `phase` is `building`: `WXT 0.21.4` or `script build`. */
   buildingWith?: string
+  /** Whether the editor's box waits for a value that the learner types. */
+  asksForValue?: true
   surfaceKind: ExtensionSurfaceKind
   clicksDeclared: number
   clicksPerformed: number
@@ -74,16 +77,11 @@ export function describeChromeExtensionFailure(
   return `${sentence} ${FAILURE_NEXT_STEP[kind]}`
 }
 
-/** Names the context of a pause for the paused text. */
-function contextName(context: ExtensionStopContext): string {
-  if (context === 'service-worker') return 'service worker'
-  return context === 'content-script' ? 'content script' : 'page'
-}
-
 const FIXED_LIVE_PHASE_TEXT: Partial<Record<ChromeExtensionPhase, string>> = {
   starting: 'Installing extension…',
   launching: 'Installing extension…',
   installing: 'Installing extension…',
+  'starting-server': "Starting the extension's server…",
   waking: 'Waiting for the service worker…',
   arming: 'Setting stops…',
   opened: 'The extension opens…',
@@ -92,6 +90,7 @@ const FIXED_LIVE_PHASE_TEXT: Partial<Record<ChromeExtensionPhase, string>> = {
 
 /** The text of the preparation phases and `ready`, shared by both outputs. */
 function describeLivePhase(input: ChromeExtensionStatusInput): string {
+  if (input.asksForValue) return 'Waiting for the value that you type…'
   const fixed = FIXED_LIVE_PHASE_TEXT[input.phase]
   if (fixed !== undefined) return fixed
   if (input.phase === 'building') {
@@ -106,7 +105,7 @@ function describeLivePhase(input: ChromeExtensionStatusInput): string {
   if (input.phase === 'paused') {
     return input.pause === undefined
       ? 'Paused'
-      : `Paused at stop ${input.pause.stopIndex} of ${input.stopsDeclared} · ${contextName(input.pause.context)}`
+      : `Paused at stop ${input.pause.stopIndex} of ${input.stopsDeclared} · ${extensionContextLabel(input.pause.context)}`
   }
   return describeReady(input)
 }
@@ -180,6 +179,7 @@ export function describeChromeExtensionViewStatus(
     ...(view.buildingWith === undefined
       ? {}
       : { buildingWith: view.buildingWith }),
+    ...(view.asksForValue ? { asksForValue: true } : {}),
     surfaceKind: view.extension?.surface.kind ?? 'popup',
     clicksDeclared: procedure.clicksDeclared,
     clicksPerformed: procedure.clickInFlight ?? procedure.clicksPerformed,

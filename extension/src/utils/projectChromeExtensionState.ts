@@ -160,13 +160,21 @@ export function projectChromeExtensionState(
       extensionId: view.extension?.id,
       tab: view.extension?.tab,
       phase: view.phase,
+      asksForValue: view.asksForValue,
       build: view.build,
       result: view.result,
       stopsNotReached: view.stopsNotReached,
       stopsMissed: view.stopsMissed,
       requests: view.requests,
+      apiServer: view.apiServer && {
+        ...view.apiServer,
+        ...(view.apiServer.outputTail === undefined
+          ? {}
+          : { outputTail: input.sanitize(view.apiServer.outputTail) }),
+      },
       observed: view.observed,
       procedure: view.procedure,
+      valueNotes: view.valueNotes,
       stops: {
         declared: view.stopsDeclared,
         captured: view.captures.map((capture) => ({

@@ -5,11 +5,13 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 
 import { COMPILED_DIRECTORIES } from './packageConstants.mjs'
 
-/** What each file is that a Jest or Mocha test run loads into the learner's Node. */
-const PACKAGE_TEST_RUNNER_PRELOADS = {
+/** What each file is that a run loads into the learner's Node before the learner's code. */
+const LEARNER_NODE_PRELOADS = {
   'jestTestBootstrap.js': 'Jest test bootstrap',
   'mochaTestBootstrap.js': 'Mocha test bootstrap',
   'mochaCommandProbe.js': 'Mocha command probe',
+  'nodeRequestContext.js': 'Node request-context preload',
+  'servedRequest.js': 'Served-request preload',
 }
 
 /** Combines per-bundle captured input ledgers and fails if any shared input changed bytes between bundle passes. */
@@ -32,8 +34,8 @@ function mergeCapturedInputs(capturedInputs) {
 export async function inspectBundle(metafile, repository, capturedInputs) {
   const verifiedInputs = mergeCapturedInputs(capturedInputs)
   const outputs = Object.values(metafile.outputs)
-  // Seventeen entries: the extension host bundle, the Cursor, Devin and Claude Code MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun script ESM bootstrap, the Bun test bootstrap, the Node-native test bootstrap and NDJSON reporter, the Jest and Mocha test bootstraps and the Mocha command probe, the node request-context preload, the baseline switch and the reading of source files the Wiki publisher loads.
-  if (outputs.length < 1 || outputs.length > 17)
+  // Eighteen entries: the extension host bundle, the Cursor, Devin and Claude Code MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun script ESM bootstrap, the Bun test bootstrap, the Node-native test bootstrap and NDJSON reporter, the Jest and Mocha test bootstraps and the Mocha command probe, the node request-context preload, the served-request preload, the baseline switch and the reading of source files the Wiki publisher loads.
+  if (outputs.length < 1 || outputs.length > 18)
     throw new Error('Unexpected JavaScript bundle count.')
   const imports = outputs.flatMap((output) => output.imports)
   const externals = [...new Set(imports.map((value) => value.path))].sort()
@@ -121,21 +123,12 @@ export async function inspectBundle(metafile, repository, capturedInputs) {
       throw new Error(
         'Node-native test reporter contains a non-built-in import.',
       )
-  // The Jest and Mocha preloads run inside the learner's Node (`node --require`), where the project's packages exist and Codebook's do not.
+  // These run inside the learner's Node (`--require`, `--import`), where the project's packages exist and Codebook's do not.
   for (const [path, output] of Object.entries(metafile.outputs)) {
-    const preload = PACKAGE_TEST_RUNNER_PRELOADS[basename(path)]
+    const preload = LEARNER_NODE_PRELOADS[basename(path)]
     if (preload && output.imports.some((value) => !isBuiltin(value.path)))
       throw new Error(`${preload} contains a non-built-in import.`)
   }
-  // The request-context preload runs inside the learner's Node (`node --import`), where only Node's built-in modules exist.
-  for (const [path, output] of Object.entries(metafile.outputs))
-    if (
-      basename(path) === 'nodeRequestContext.js' &&
-      output.imports.some((value) => !isBuiltin(value.path))
-    )
-      throw new Error(
-        'Node request-context preload contains a non-built-in import.',
-      )
   // The baseline switch runs inside the learner's Node too (`node --require`), before every other module, where only Node's built-in modules exist.
   for (const [path, output] of Object.entries(metafile.outputs))
     if (

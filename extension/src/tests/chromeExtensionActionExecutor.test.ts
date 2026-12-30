@@ -51,6 +51,8 @@ function executorFor(
     assertSourcesUnchanged?: () => void | Promise<void>
     /** Hears of a dialog before any click. */
     onDialogBeforeAnyClick?: (refusal: StudyError) => void
+    /** Hides the values that nobody may read. */
+    maskKnown?: (text: string) => string
     /** Hears whether each input's control reads as secret. */
     onInputClassified?: (
       clickIndex: number,
@@ -68,6 +70,7 @@ function executorFor(
     extensionId: 'abcdefghijklmnopabcdefghijklmnop',
     pauseState: pauses,
     assertActionCurrent: () => {},
+    maskKnown: options.maskKnown,
     ...(options.assertSourcesUnchanged && {
       assertSourcesUnchanged: options.assertSourcesUnchanged,
     }),
@@ -140,7 +143,103 @@ test('a click with one input focuses, inserts, verifies and then presses the mou
     clickDispatched: true,
     inputEffects: ['confirmed'],
     clickEffect: 'confirmed',
+    valueNotes: [],
   })
+})
+
+// Value: protects=an extension that corrects what somebody types into its form (a limit, a mask, capitals), or hands the keyboard on to the next field: the press still follows, and the answer says that the control holds something else; fails_when=the click ends as a partial input, or a correction goes untold; seam=the page's answers; no_claim=a real page (extension-corrected-value of tools/drive)
+test('an input that the app changes is told and its press still comes, and one that hands the keyboard on is told nothing', async () => {
+  // Arrange
+  const answersAfterTyping = ['input-result-changed', 'input-focus-changed']
+  const { executor, surface } = executorFor({
+    'Runtime.callFunctionOn': (params) => {
+      if (!('arguments' in params))
+        return { result: { value: { ready: true, x: 120, y: 48 } } }
+      return inspectionPhase(params) === 'verify'
+        ? {
+            result: {
+              value: { ready: false, reason: answersAfterTyping.shift() },
+            },
+          }
+        : { result: { value: { ready: true, control: { type: 'text' } } } }
+    },
+  })
+  // Act
+  const receipt = await executor.run({
+    ...CLICK,
+    inputs: [
+      { selector: '#amount', text: '999' },
+      { selector: '#code', text: '1' },
+    ],
+  })
+  await receipt.completed
+  // Assert
+  assert.deepEqual(receipt.progress(), {
+    inputsApplied: 2,
+    clickDispatched: true,
+    inputEffects: ['confirmed', 'confirmed'],
+    clickEffect: 'confirmed',
+    valueNotes: [
+      `Input 1 of operation 1 (${CLICK.title}) was sent, but its control does not hold what was sent: the app changed it.`,
+    ],
+  })
+  assert.ok(surface.methods().includes('Input.dispatchMouseEvent'))
+})
+
+// protects=an input whose text may have gone to another field, and a check that answers something nobody expects, still end the click; fails_when=the press follows a form that was never filled in; no_claim=when a real page gives each reason
+test('an input whose text may have gone elsewhere ends the click before its press', async () => {
+  for (const reason of ['input-changed-and-left', 'something-new']) {
+    // Arrange
+    const { executor, surface } = executorFor({
+      'Runtime.callFunctionOn': (params) => ({
+        result: {
+          value:
+            inspectionPhase(params) === 'verify'
+              ? { ready: false, reason }
+              : { ready: true, control: { type: 'text' } },
+        },
+      }),
+    })
+    // Act
+    const refusal = executor.run({
+      ...CLICK,
+      inputs: [{ selector: '#name', text: 'bread' }],
+    })
+    // Assert
+    await assert.rejects(
+      refusal,
+      (error: unknown) =>
+        error instanceof StudyError && error.code === 'INPUT_PARTIAL',
+    )
+    assert.equal(surface.methods().includes('Input.dispatchMouseEvent'), false)
+  }
+})
+
+// protects=a secret that the app changed, which Codebook could not hide, still ends the click; fails_when=the run goes on and records a form of the secret that nobody masks; no_claim=how a password field is drawn
+test('a changed input of a control that reads as a secret still ends the click with INPUT_PARTIAL', async () => {
+  // Arrange
+  const { executor, surface } = executorFor({
+    'Runtime.callFunctionOn': (params) => ({
+      result: {
+        value:
+          inspectionPhase(params) === 'verify'
+            ? { ready: false, reason: 'input-result-changed' }
+            : { ready: true, control: { type: 'password' } },
+      },
+    }),
+  })
+  // Act
+  const refusal = executor.run({
+    ...CLICK,
+    inputs: [{ selector: '#password', text: 'made-up' }],
+  })
+  // Assert
+  await assert.rejects(
+    refusal,
+    (error: unknown) =>
+      error instanceof StudyError && error.code === 'INPUT_PARTIAL',
+  )
+  assert.equal(surface.methods().includes('Input.dispatchMouseEvent'), false)
 })
 
 // protects=a declared double click reaches the page as two press-release pairs with click counts 1 and 2; fails_when=one pair is sent or both carry count 1; no_claim=that the page's dblclick handler runs
@@ -523,6 +622,29 @@ test('a confirm dialog opened by the click is accepted as declared and journaled
       },
     },
   ])
+})
+
+// Value: protects=a value of the server's settings or a typed token that the extension shows in a dialog reaches no journal; fails_when=the dialog's text passes the shapes of credentials alone; seam=the executor with a run's mask; no_claim=the mask itself (chromeExtensionTypedValues.test.ts)
+test('a dialog that shows a hidden value is journaled without it', async () => {
+  // Arrange
+  const { executor, surface, events } = executorFor(
+    {},
+    { maskKnown: (text) => text.replaceAll('q7w8e9-shop', '[masked]') },
+  )
+  const receipt = await executor.run({ ...CLICK, dialog: 'accept' })
+  // Act
+  surface.emit(
+    'Page.javascriptDialogOpening',
+    { type: 'alert', message: 'Saved for q7w8e9-shop' },
+    SURFACE_SESSION,
+  )
+  await requestSent(surface, 'Page.handleJavaScriptDialog')
+  await receipt.completed
+  // Assert
+  assert.equal(
+    JSON.stringify(events).includes('"message":"Saved for [masked]"'),
+    true,
+  )
 })
 
 // protects=a declared dismiss answers the dialog with accept false; fails_when=dismiss is sent as accept; no_claim=prompt text handling

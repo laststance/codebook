@@ -126,6 +126,8 @@ export interface OwnedBrowserLaunchOptions {
     /** True on a `content-script` surface when `service-worker` stops are also declared and require a persistent extension-origin `manifest.json` helper target. */
     needsWorkerHost?: boolean
   }
+  /** The values that the learner typed, by their keys in the extension's storage. */
+  typedValues?: ReadonlyMap<string, string>
   /** The directory that holds the profile folder ({@link managedProfileRoot}); a test names its own. */
   profileRoot: string
   owner: StorageOwnerIdentity
@@ -781,6 +783,15 @@ async function waitForIdleWorker(session: Session): Promise<void> {
   }
 }
 
+/** Reads by which name Chrome keeps the object of a `Runtime.evaluate` answer; `undefined` when it holds none. */
+function evaluatedObjectId(
+  evaluated: Record<string, unknown>,
+): string | undefined {
+  return z
+    .object({ result: z.object({ objectId: z.string() }) })
+    .safeParse(evaluated).data?.result.objectId
+}
+
 /** Reads the value of a `Runtime.evaluate` answer; `undefined` when it holds none. */
 function evaluatedValue(evaluated: Record<string, unknown>): unknown {
   const { result } = evaluated
@@ -882,19 +893,61 @@ function seedNotApplied(
 }
 
 /**
+ * Stores the values that the learner typed, as data and never as a part of a script, so that no script text holds them.
+ * Called by {@link seedExtension} in the extension's own page, after the seed's calls.
+ * @throws {@link StudyError} `SEED_NOT_APPLIED` naming the keys alone; Chrome's own words could quote a value.
+ */
+async function storeTypedValues(
+  { cdp }: Session,
+  sessionId: CdpSessionId,
+  typedValues: ReadonlyMap<string, string>,
+): Promise<void> {
+  const refusal = new StudyError(
+    'SEED_NOT_APPLIED',
+    `The typed values were not stored (seed.secrets: ${[...typedValues.keys()].join(', ')}). The manifest needs the permission storage, and chrome.storage.local has to take them.`,
+  )
+  const page = evaluatedObjectId(
+    await cdp.request(
+      'Runtime.evaluate',
+      { expression: 'globalThis' },
+      sessionId,
+    ),
+  )
+  if (page === undefined) throw refusal
+  const stored = await cdp
+    .request(
+      'Runtime.callFunctionOn',
+      {
+        objectId: page,
+        functionDeclaration:
+          'async function (values) { await chrome.storage.local.set(values); return true }',
+        arguments: [{ value: Object.fromEntries(typedValues) }],
+        awaitPromise: true,
+        returnByValue: true,
+      },
+      sessionId,
+      EXTENSION_SEED_BOUND_MS,
+    )
+    .catch(() => ({}))
+  if (evaluatedValue(stored) !== true) throw refusal
+}
+
+/**
  * Makes the seed's `chrome.*` calls in the extension's own page, one after another, so the extension finds the declared state when its surface opens.
  * Why: the page has exactly the APIs the manifest permits, so any state the extension could have made itself can be declared, and nothing else.
  * Called by {@link launchOwnedExtensionBrowser} while the worker is stopped. A call that wakes the worker (its own listener for a new tab or bookmark) lets it run to idle, and the worker is stopped again, so its next start reads the whole seed.
  * @param session - The launch's connection and ids.
  * @param calls - The calls in order ({@link extensionSeedCalls}); nothing is done for an empty seed.
+ * @param typedValues - The values that the learner typed, stored last ({@link storeTypedValues}).
  * @throws {@link StudyError} `SEED_NOT_APPLIED` naming the call Chrome refused or does not have.
  * @example await seedExtension(session, [{ method: 'chrome.storage.local.set', arguments: [{ theme: 'dark' }], from: 'seed.storage' }])
  */
 async function seedExtension(
   session: Session,
   calls: readonly ExtensionSeedCall[],
+  typedValues: ReadonlyMap<string, string> = new Map(),
 ): Promise<void> {
-  if (calls.length === 0) return
+  if (calls.length === 0 && typedValues.size === 0) return
   const host = await openExtensionHostPage(session)
   // The calls travel as text the page parses, so a key such as `__proto__` stays a key.
   const declared = JSON.stringify(
@@ -933,6 +986,9 @@ async function seedExtension(
       evaluatedValue(evaluated),
     ).data
     if (answer?.done !== true) throw seedNotApplied(calls, answer)
+    // After every call, so none of them can read a typed value or write over it.
+    if (typedValues.size > 0)
+      await storeTypedValues(session, host.sessionId, typedValues)
   } finally {
     await closeExtensionHostPage(session, host.targetId)
   }
@@ -2191,7 +2247,7 @@ export async function launchOwnedExtensionBrowser(
     await waitForIdleWorker(session)
     assertNotStopped(options.signal)
     await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)
-    await seedExtension(session, options.run.seed)
+    await seedExtension(session, options.run.seed, options.typedValues)
     assertNotStopped(options.signal)
     reportPhase('opening')
     const opened = await openRunSurfaceTargets(session, options.run)

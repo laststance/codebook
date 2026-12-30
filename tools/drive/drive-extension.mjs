@@ -17,9 +17,10 @@ const [, , scenarioPath, editor = 'Code'] = process.argv
 const scenario = (await import(resolve(scenarioPath))).default
 const endServer = await scenario.serve?.()
 const { tool, read, instanceId } = await connect(editor)
-/** A stop names its file below the folder of the extension, the article below the workspace. */
+/** A stop of the extension names its file below the extension's folder; one of its server, and the article, below the workspace. */
 const stops = scenario.stops.map((stop) => {
-  const path = join(scenario.extensionRoot, stop.path)
+  const isOfServer = stop.context === 'api-server'
+  const path = isOfServer ? stop.path : join(scenario.extensionRoot, stop.path)
   return { ...stop, file: stop.path, path, ...lineOf(path, stop.at) }
 })
 const { bookId, revision } = await publishArticle(
@@ -63,14 +64,28 @@ console.log(
 )
 let run
 let performed = 0
+let hasAsked = false
+let isBoxTold = false
 /** One request in short: who sent it where, and how far it had come. */
 const inShort = ({ sentBy, method, host, path = '', state }) =>
   `${sentBy} ${method} ${host}${path} ${state}`
+/** The request that the server answers, in short, or why none is named. */
+const servedInShort = ({ sentBy, method, path, reason }) =>
+  reason ?? `${sentBy} ${method} ${path}`
 const LIMIT_MS = 200_000
 try {
   while (Date.now() - started < LIMIT_MS) {
     run = await read(runUri, 5)
     const { phase, pauses: open = [] } = run.chromeExtension ?? {}
+    if (run.whileAsking && !hasAsked) {
+      hasAsked = true
+      console.log(at(), 'ASKING', phase)
+    }
+    if (run.chromeExtension?.asksForValue && !isBoxTold) {
+      isBoxTold = true
+      // tools/drive/run.sh types the value of TYPE once this stands there: without the box, it would go into a file.
+      if (process.env.ASKS) writeFileSync(process.env.ASKS, '')
+    }
     const pause = open.find(({ continueArguments }) => continueArguments)
     if (pause?.status === 'capturing') continue
     if (pause) {
@@ -84,12 +99,16 @@ try {
         `after ${performed}`,
         pause.status,
         requests?.sentence,
+        pause.servesRequest?.sentence ?? '',
       )
       pauses.push({
         stop: stopIndex,
         after: performed,
         sent: requests?.requests.map(inShort),
+        serves: pause.servesRequest && servedInShort(pause.servesRequest),
       })
+      // A scenario that stops the run at a pause looks afterwards at what ran on.
+      if (scenario.stopAt === stopIndex) break
       if (process.env.HOLD_MS)
         await new Promise((go) => setTimeout(go, Number(process.env.HOLD_MS)))
       await tool('codebook_continue', {
@@ -122,6 +141,8 @@ try {
   console.log('stop:', error.message.slice(0, 200))
 }
 endServer?.()
+run = await read(runUri).catch(() => run)
+const isLeftAsWritten = (await scenario.isLeftAsWritten?.()) ?? true
 const { chromeExtension: end = {} } = run ?? {}
 let hasExplanationFailed = false
 if (process.env.EXPLAIN) {
@@ -171,10 +192,14 @@ console.log(
     observed,
     stopsNotReached,
     stopsMissed,
+    valueNotes: end.valueNotes,
     sent,
     interventions,
     failure,
-  }).slice(0, 1500),
+    apiServer: end.apiServer,
+    cleanup: end.cleanup,
+    isLeftAsWritten,
+  }).slice(0, 2400),
 )
 const events = run?.eventsUri
   ? await read(run.eventsUri).catch((error) => error.message)
@@ -192,13 +217,27 @@ writeFileSync(
   join(homedir(), `qa/drive/${bookId}.json`),
   JSON.stringify({ receipt, pauses, run, events }, null, 1),
 )
-// `missed` names the stops that were not reached, with the reason. `pauses` of a scenario names each pause it expects: the stop, how many operations had been performed, and what the extension had sent in that operation. `sent` names what each operation sent, 0 for the opening.
+// `missed` names the stops that were not reached, with the reason. `pauses` of a scenario names each pause it expects: the stop, how many operations had been performed, and what the extension had sent in that operation. `serves` names there which request the server answered. `sent` names what each operation sent, 0 for the opening. `isLeftAsWritten` looks at what the run left behind.
+// `notes` names the inputs whose control did not simply hold what was typed or chosen, by the start of their sentence.
+// A member that a scenario leaves out is not compared, as what a popup sends that asks its server every second.
+const written = scenario.pauses.map((expected, index) =>
+  Object.fromEntries(
+    Object.keys(expected).map((member) => [member, pauses[index]?.[member]]),
+  ),
+)
 const isAsWritten =
   !hasExplanationFailed &&
+  isLeftAsWritten &&
   end.phase === 'completed' &&
-  JSON.stringify(pauses) === JSON.stringify(scenario.pauses) &&
-  JSON.stringify(sent) === JSON.stringify(scenario.sent) &&
+  pauses.length === scenario.pauses.length &&
+  JSON.stringify(written) === JSON.stringify(scenario.pauses) &&
+  (scenario.sent === undefined ||
+    JSON.stringify(sent) === JSON.stringify(scenario.sent)) &&
   JSON.stringify(stopsMissed ?? []) === JSON.stringify(scenario.missed ?? []) &&
+  (end.valueNotes ?? []).length === (scenario.notes ?? []).length &&
+  (scenario.notes ?? []).every((start, index) =>
+    end.valueNotes[index].startsWith(start),
+  ) &&
   (scenario.after === undefined || observed?.after?.value === scenario.after)
 console.log(isAsWritten ? 'AS WRITTEN' : 'NOT AS WRITTEN')
 process.exitCode = isAsWritten ? 0 : 1

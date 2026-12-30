@@ -29,6 +29,7 @@ import { createStepOrder } from './utils/createStepOrder'
 import { declaresProjectMcpServer } from './utils/declaresProjectMcpServer'
 import { isCommandStartable } from './utils/isCommandStartable'
 import { missingNodeSentence } from './utils/missingNodeSentence'
+import { nodeFailureSentenceOf } from './utils/nodeFailureSentenceOf'
 import {
   refreshSetupPieces,
   type SetupRefreshResult,
@@ -137,8 +138,8 @@ const claudeSetupLock = <Value>(
 async function entryFor(
   input: ClaudeCodeSetupInput,
 ): Promise<ClaudeMcpEntrySpec> {
-  const node = await input.resolveNode().catch(() => {
-    throw new Error(CLAUDE_NODE_FAILURE_SENTENCE)
+  const node = await input.resolveNode().catch((error: unknown) => {
+    throw new Error(nodeFailureSentenceOf(error, CLAUDE_NODE_FAILURE_SENTENCE))
   })
   return claudeEntrySpec(input.storageRoot, node)
 }

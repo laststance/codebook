@@ -42,6 +42,9 @@ export function buildExtensionHistoryHeader(
     repositoryRevision: input.repositoryRevision,
     chrome: { version: identity.chromeVersion },
     ...(identity.tab === undefined ? {} : { tab: identity.tab }),
+    ...(identity.apiServer === undefined
+      ? {}
+      : { apiServer: identity.apiServer }),
     ...(identity.build === undefined ? {} : { build: identity.build }),
   }
 }

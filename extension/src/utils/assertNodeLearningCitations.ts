@@ -11,7 +11,7 @@ export type CitationReference = {
   /** The declared stop a server stop citation names; when given, the cited stop must be a hit of it. */
   declaredStopIndex?: StopIndex
   channel?: OutputChannel
-  /** The context an extension stop or pause citation names (`page`, `service-worker`); when given, the cited event must have been recorded in it. */
+  /** The context an extension stop or pause citation names (`page`, `service-worker`, `api-server`); when given, the cited event must have been recorded in it. */
   context?: string
   /** The target URL an extension stop or pause citation names; when given, the cited event must carry it. */
   targetUrl?: string

@@ -8,14 +8,17 @@ type MissedStop = NonNullable<
   NonNullable<ExtensionReplayModel['result']>['stopsMissed']
 >[number]
 
+/** What is known of a stop in a server that was gone. */
+const SERVER_ENDED = 'the server had ended by itself before'
+
 /** What is known of the line of a stop that names no operation, and so waits for the first one. */
 const WITHOUT_OPERATION: Record<MissedStop['reason'], string> = {
   'operation-not-performed': 'the run ended before operation 1',
-  'ran-before-its-operation':
-    'its line ran only while the extension opened, before operation 1',
+  'ran-before-its-operation': 'its line ran only before operation 1',
   // The last operation has no end for such a stop.
   'ran-after-its-operation': 'its line ran after the last operation',
   'not-seen': 'its line was not seen to run',
+  'server-ended': SERVER_ENDED,
 }
 
 /**
@@ -29,6 +32,7 @@ function knownOf(operation: string): Record<MissedStop['reason'], string> {
     'ran-before-its-operation': `its line ran before ${operation}, not in it`,
     'ran-after-its-operation': `its line ran after ${operation}, not in it`,
     'not-seen': `its line was not seen to run in ${operation}`,
+    'server-ended': SERVER_ENDED,
   }
 }
 

@@ -1,8 +1,10 @@
 import {
   EXTENSION_ACTION_KINDS,
   type ExtensionActionKind,
+  type ExtensionStopContext,
 } from '../chromeExtensionContracts'
 import {
+  EXTENSION_SERVER_CONTEXT,
   EXTENSION_STOP_LIMIT,
   NODE_SERVER_EVENT_PATH_LIMIT_CHARS,
   NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
@@ -17,12 +19,12 @@ import {
 } from './eventFieldReaders'
 
 /** The contexts a stop or an output line names. */
-function contextField(
-  value: unknown,
-): 'page' | 'service-worker' | 'content-script' {
-  if (value === 'service-worker') return 'service-worker'
-  if (value === 'content-script') return 'content-script'
-  return 'page'
+function contextField(value: unknown): ExtensionStopContext {
+  return (
+    (
+      ['service-worker', 'content-script', EXTENSION_SERVER_CONTEXT] as const
+    ).find((context) => context === value) ?? 'page'
+  )
 }
 
 /** The surface kind a surface-lost event names. */
@@ -53,6 +55,10 @@ const CHROME_EXTENSION_EVENT_FIELDS: Record<
   }),
   'chrome-extension.output-dropped': (input) => ({
     count: integerField(input.count),
+  }),
+  'chrome-extension.server-ended': (input) => ({
+    exitCode: integerField(input.exitCode),
+    signal: boundedText(input.signal, NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS),
   }),
   'chrome-extension.hit-outside': (input) => ({
     stopIndex: integerField(input.stopIndex),

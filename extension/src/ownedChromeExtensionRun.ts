@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises'
+
 import type {
   ChromeExtensionActionExecutor,
   ExtensionClickReceipt,
@@ -17,6 +19,8 @@ import type {
   ResolvedExtensionHostCandidate,
   ResolvedExtensionHostPage,
   ResolvedExtensionRun,
+  ResolvedExtensionServer,
+  ResolvedExtensionServerStop,
   ResolvedExtensionStop,
 } from './chromeExtensionContracts'
 import type {
@@ -40,10 +44,14 @@ import {
   type ExtensionObservationReader,
   waitUntilExtensionSettled,
 } from './chromeExtensionObservation'
+import { ExtensionPauseSet, viewOfPause } from './chromeExtensionPauseSet'
 import {
   CHROME_EXTENSION_STOP_DEADLINE_MS,
+  EXTENSION_ANSWER_POLL_MS,
   EXTENSION_DOCUMENT_BOUND_MS,
+  EXTENSION_NOT_READY_RECOVERY,
   EXTENSION_OPENING_BOUND_MS,
+  EXTENSION_OBSERVE_SETTLE_MS,
   EXTENSION_OPENING_QUIET_MS,
   EXTENSION_STEP_REQUEST_TIMEOUT_MS,
   EXTENSION_OUTPUT_EVENT_LIMIT,
@@ -55,6 +63,10 @@ import {
 } from './constants'
 import type { CdpSessionId, RunId, StopNumber } from './domainTypes'
 import { StudyError } from './errors'
+import {
+  ExtensionApiServer,
+  type ExtensionServerParts,
+} from './extensionApiServer'
 import { REFUSED_OPERATION_CODES } from './extensionOperation'
 import { ExtensionRequestRecorder } from './extensionRequestRecorder'
 import type { ExtensionSource } from './extensionSource'
@@ -74,30 +86,36 @@ import {
   readCdpString,
   readCdpTargets,
 } from './runtimeSupport/utils/cdpFieldReaders'
+import type { ApiServerStep } from './utils/apiServerRefusalOf'
 import { causeRootsFor } from './utils/causeRootsFor'
 import { classifyChromeExtensionFailure } from './utils/classifyChromeExtensionFailure'
 import { createExtensionBuildError } from './utils/createExtensionBuildError'
+import { createKnownValueMask } from './utils/createKnownValueMask'
 import {
   chromeExtensionFailureNextStep,
   describeChromeExtensionFailure,
   describeChromeExtensionViewStatus,
 } from './utils/describeChromeExtensionStatus'
+import { extensionContextLabel } from './utils/extensionContextLabel'
+import { extensionServerRefusalOf } from './utils/extensionServerRefusalOf'
 import type { ExtensionObservedRawRead } from './utils/maskExtensionObservedRead'
 import { projectBuildAllowanceMs } from './utils/projectBuildAllowanceMs'
 import type { StorageOwnerIdentity } from './utils/readRecordedOwner'
 import type { PreparedTextState } from './utils/redactPreparedTexts'
 import { redactSecretText } from './utils/redactSecretText'
+import { resolveExtensionServer } from './utils/resolveExtensionServer'
 import type { RunClock } from './utils/runningTimeLimit'
 import { hidePrivateRoots } from './utils/sanitizeCause'
 import {
   startContentScriptHostServer,
   type ContentScriptHostServer,
 } from './utils/startContentScriptHostServer'
-import { startUnpausedClock } from './utils/unpausedClock'
+import { startUnpausedClock, type UnpausedClock } from './utils/unpausedClock'
 import { untilAborted } from './utils/untilAborted'
 import { waitUntilPausesCaptured } from './utils/waitUntilPausesCaptured'
 import { withoutFragment } from './utils/withoutFragment'
 import { withPausableDeadline } from './utils/withPausableDeadline'
+import { withTrimmedForm } from './utils/withTrimmedForm'
 
 /** What the run's own timings default to; a test names shorter ones. */
 export type ChromeExtensionRunTimings = {
@@ -134,7 +152,12 @@ export type ChromeExtensionRunDependencies = {
   startHostPageServer?(
     hostPage: ResolvedExtensionHostPage,
   ): Promise<ContentScriptHostServer>
-  createDebugger(input: ExtensionDebuggerInput): ChromeExtensionDebugger
+  createDebugger(
+    input: ExtensionDebuggerInput,
+    pauses: ExtensionPauseSet,
+  ): ChromeExtensionDebugger
+  /** Makes what the extension's own server runs with; absent for a product that starts none. */
+  createServerParts?(): Promise<ExtensionServerParts>
   createExecutor(input: ExtensionExecutorInput): ChromeExtensionActionExecutor
   /** Makes the source check of one resolved run: refuses with `SOURCE_CHANGED` while the disk or an open editor document differs from the pinned bytes. */
   createSourceCheck(run: ResolvedExtensionRun): () => void | Promise<void>
@@ -173,17 +196,20 @@ type HandledResources = {
   hostServer: ContentScriptHostServer | undefined
 }
 
+/** The preparation phases that the Application view counts as steps. */
+type ShownPhase = ExtensionPreparationPhase | 'opened' | 'starting-server'
+
 /** The sentence of each preparation phase for the viewport's "Preparing" body. */
-const PREPARING_SENTENCE: Record<ExtensionPreparationPhase | 'opened', string> =
-  {
-    launching: 'Starting the test browser',
-    installing: 'Installing the extension',
-    opening: 'Opening the extension',
-    attaching: 'Attaching the debugger',
-    waking: 'Waiting for the service worker',
-    arming: 'Setting stops',
-    opened: 'Starting the extension',
-  }
+const PREPARING_SENTENCE: Record<ShownPhase, string> = {
+  'starting-server': "Starting the extension's server",
+  launching: 'Starting the test browser',
+  installing: 'Installing the extension',
+  opening: 'Opening the extension',
+  attaching: 'Attaching the debugger',
+  waking: 'Waiting for the service worker',
+  arming: 'Setting stops',
+  opened: 'Starting the extension',
+}
 
 /**
  * What built the extension, without how long the build took: the time is the live run's fact, and a saved history names only what built. Called when {@link OwnedChromeExtensionRun} begins its history.
@@ -230,6 +256,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private readonly captures: ChromeExtensionView['captures'] = []
   /** Where each click's prepared input texts stand, by click then input (zero-based). */
   private readonly inputStates: PreparedTextState[][] = []
+  /** One sentence for each text or choice that its control did not simply keep. */
+  private readonly valueNotes: string[] = []
   private readonly pinnedGenerations = new Set<number>()
   /** The run's history once it started; `undefined` before, and for a run that goes on unrecorded. */
   private history: ChromeExtensionHistorySink | undefined
@@ -258,6 +286,20 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private stoppedWorkersBeforeAttach = false
   private browser: OwnedExtensionBrowser | undefined
   private debug: ChromeExtensionDebugger | undefined
+  /** Every open pause of the run, the server's among them. */
+  private readonly pauses = new ExtensionPauseSet()
+  /** The extension's own server; absent for a run that declares none. */
+  private server: ExtensionApiServer | undefined
+  /** The values of the server's `.env` files, which its code can hold and print. */
+  private serverValues: readonly string[] = []
+  /** Reads the values of the server's `.env` files and adds them to the hidden ones; set once a server is declared. */
+  private readServerValues?: () => Promise<void>
+  /** What the learner typed for the extension's storage, by key. */
+  private typedValues: ReadonlyMap<string, string> = new Map()
+  /** The process of a server that could not be confirmed gone. */
+  private serverLeft: number | undefined
+  /** Hides those values and the ones that the learner typed. */
+  private readonly maskKnown = createKnownValueMask(() => this.hiddenValues())
   private executor: ChromeExtensionActionExecutor | undefined
   private reader: ExtensionObservationReader | undefined
   private viewport: ChromeExtensionViewport | undefined
@@ -300,6 +342,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private buildSettled: Promise<StudyError | undefined> | undefined
   /** What the build step said it builds with, just before it started. */
   private buildingWith: string | undefined
+  /** Whether the box for a typed value stands open. */
+  private asksForValue = false
   /** What the build made, once built. */
   private buildFacts: ExtensionBuildFacts | undefined
   /** Removes the build folder; set once the source is prepared. */
@@ -325,26 +369,27 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 
   /** What the run shows the service. */
   view(): ChromeExtensionView {
-    const pauses = this.debug?.pauses() ?? []
-    const declaredCount =
-      this.resolved?.stops.length ?? this.input.configuration.stops.length
+    const pauses = this.openPauses()
+    const declaredCount = this.resolved
+      ? declaredStopsOf(this.resolved).length
+      : this.input.configuration.stops.length
     return {
       phase: this.derivedPhase(pauses.length > 0),
       ...(this.stage === 'building' && this.buildingWith !== undefined
         ? { buildingWith: this.buildingWith }
         : {}),
+      ...(this.asksForValue && { asksForValue: true as const }),
       ...(this.buildFacts === undefined ? {} : { build: this.buildFacts }),
       ...this.extensionView(),
       procedure: this.procedureView(),
-      ...(this.lastReceipt && { lastClick: this.answerOf(this.lastReceipt) }),
+      ...this.performedView(),
       pauses,
       inputStates: this.inputStates.map((states) => [...states]),
       captures: [...this.captures],
       stopsDeclared: declaredCount,
-      stopsNotReached:
-        this.debug?.stopsNotReached() ??
-        Array.from({ length: declaredCount }, (_unused, index) => index + 1),
+      stopsNotReached: this.stopsNotReached(),
       ...this.missedStopsView(),
+      ...(this.server && { apiServer: this.server.view() }),
       ...(this.requests?.operations && { requests: this.requests.operations }),
       ...(this.result && { result: this.result }),
       ...(this.observed !== undefined && { observed: this.observed }),
@@ -356,8 +401,42 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         viewUnavailable: this.viewUnavailable,
       }),
       ...(this.runFailure && { runFailure: this.runFailure }),
-      ...(this.cleanupResult && { cleanup: this.cleanupResult }),
+      ...(this.cleanupResult && {
+        cleanup: {
+          ...this.cleanupResult,
+          ...(this.serverLeft === undefined
+            ? {}
+            : { serverLeft: this.serverLeft }),
+        },
+      }),
     }
+  }
+
+  /** What the performed operations left to tell: the inputs that their controls did not simply keep, and the answer of the latest one. */
+  private performedView(): Pick<
+    ChromeExtensionView,
+    'valueNotes' | 'lastClick'
+  > {
+    return {
+      ...(this.valueNotes.length > 0 && { valueNotes: [...this.valueNotes] }),
+      ...(this.lastReceipt && { lastClick: this.answerOf(this.lastReceipt) }),
+    }
+  }
+
+  /** Every open pause, also one of the server before the test browser runs. */
+  private openPauses(): ExtensionPauseView[] {
+    return this.debug?.pauses() ?? this.pauses.list().map(viewOfPause)
+  }
+
+  /** The 1-based numbers of the declared stops that were not shown, those of the extension and those of its server. */
+  private stopsNotReached(): StopNumber[] {
+    const { debug, server } = this
+    if (debug === undefined)
+      return this.input.configuration.stops.map((_stop, index) => index + 1)
+    return [
+      ...debug.stopsNotReached(),
+      ...(server?.stopsNotReached() ?? []),
+    ].toSorted((left, right) => left - right)
   }
 
   /** Names the reason of each stop that the run ended without. */
@@ -370,10 +449,14 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 
   /** The stops not reached so far, each with what is known of its line. */
   private missedStops(): ExtensionMissedStop[] {
-    const { debug } = this
-    return (debug?.stopsNotReached() ?? []).map((stop) => ({
+    const { debug, server } = this
+    if (debug === undefined) return []
+    return this.stopsNotReached().map((stop) => ({
       stop,
-      reason: debug?.hitOutsideOf(stop) ?? this.unseenReasonOf(stop),
+      reason:
+        debug.hitOutsideOf(stop) ??
+        server?.whyMissed(stop) ??
+        this.unseenReasonOf(stop),
     }))
   }
 
@@ -381,7 +464,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private unseenReasonOf(
     stopIndex: StopNumber,
   ): 'operation-not-performed' | 'not-seen' {
-    const stop = this.resolved?.stops.find(({ index }) => index === stopIndex)
+    const stop = this.input.configuration.stops[stopIndex - 1]
     // A stop that names no operation waits for the first click.
     return (stop?.afterClick ?? 1) > this.operationBegun
       ? 'operation-not-performed'
@@ -418,6 +501,14 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         },
       },
     }
+  }
+
+  /** The values that nobody may read: what the learner typed, and what the server's `.env` files hold. */
+  private hiddenValues(): ReadonlySet<string> {
+    return new Set([
+      ...this.serverValues,
+      ...[...this.typedValues.values()].flatMap(withTrimmedForm),
+    ])
   }
 
   /** Clicks performed of declared, and the click whose call has not settled. */
@@ -471,6 +562,9 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       clickDispatched: progress.clickDispatched,
       inputEffects: progress.inputEffects,
       clickEffect: progress.clickEffect,
+      ...(progress.valueNotes.length === 0
+        ? {}
+        : { valueNotes: progress.valueNotes }),
     }
   }
 
@@ -565,6 +659,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     if (this.viewport === undefined || this.surfaceAttached) return
     const isHostPage = this.resolved?.surface.kind === 'content-script'
     const steps: string[] = [
+      ...(this.server ? ['starting-server'] : []),
       'installing',
       'opening',
       ...(isHostPage && this.resolved?.stops.some(isWorkerStop)
@@ -581,8 +676,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
           ? 'opening'
           : name
     const step = Math.max(1, steps.indexOf(stepName) + 1)
-    const sentence =
-      PREPARING_SENTENCE[name as ExtensionPreparationPhase | 'opened']
+    const sentence = PREPARING_SENTENCE[name as ShownPhase]
     this.viewport.showPreparing(
       step,
       steps.length,
@@ -615,6 +709,14 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 
   /** Arms the whole-run limit and the limit up to `ready`. */
   private armDeadlines(): void {
+    this.armRunDeadline()
+    // A run that builds arms the preparation bound after its build, so a slow build never ends as a preparation failure.
+    if (this.input.configuration.adapter === 'chrome-mv3-unpacked')
+      this.armSetupDeadline()
+  }
+
+  /** Arms the whole-run limit from here. */
+  private armRunDeadline(): void {
     const { clock } = this.input.dependencies
     const runMs =
       (this.timings.runMs ?? REPOSITORY_RUN_TIMEOUT_MS) +
@@ -629,9 +731,6 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         ),
       runMs,
     )
-    // A run that builds arms the preparation bound after its build, so a slow build never ends as a preparation failure.
-    if (this.input.configuration.adapter === 'chrome-mv3-unpacked')
-      this.armSetupDeadline()
   }
 
   /** Arms the limit from here up to `ready`. */
@@ -694,6 +793,168 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.buildFacts = prepared.source.build
     this.armSetupDeadline()
     return prepared.source
+  }
+
+  /**
+   * Finds the declared server and its stops, and checks its folder, entry and port, before anything of the run starts.
+   * @returns The server for the declaration's own checks; `undefined` for a run that declares none.
+   */
+  private async checkServer(): Promise<ResolvedExtensionServer | undefined> {
+    const { dependencies, workspace, configuration } = this.input
+    const resolved = await resolveExtensionServer(workspace, configuration)
+    if (resolved === undefined) return undefined
+    const parts = await dependencies.createServerParts?.()
+    if (parts === undefined)
+      throw new StudyError(
+        'RUNTIME_FAILED',
+        'This product cannot start a server of an extension.',
+      )
+    this.readServerValues = async (): Promise<void> => {
+      const values = await parts.readEnvironmentValues(
+        resolved.declaration.packageRoot,
+      )
+      this.serverValues = [...new Set([...this.serverValues, ...values])]
+    }
+    await this.readServerValues()
+    const { signal } = this.abort
+    const server = this.createServer(resolved, parts)
+    await this.wordingServer(server, 'api-server-check', () =>
+      server.check(signal),
+    )
+    this.assertAccepting()
+    this.server = server
+    return resolved
+  }
+
+  private createServer(
+    resolved: ResolvedExtensionServer,
+    parts: ExtensionServerParts,
+  ): ExtensionApiServer {
+    const { port } = resolved.declaration
+    return new ExtensionApiServer({
+      runId: this.id,
+      workspace: this.input.workspace,
+      server: resolved,
+      parts,
+      pauses: this.pauses,
+      extensionStops: () => this.resolved?.stops ?? [],
+      readServed: (answer, pausedAtMs) =>
+        this.requests?.servedBy(answer, { port, pausedAtMs }),
+      readRequests: async (pausedAtMs) =>
+        this.requests?.readAtPause(pausedAtMs),
+      assertSourcesUnchanged: () => this.sourceCheck?.(),
+      secrets: () => this.hiddenValues(),
+      maskKnown: this.maskKnown,
+      maskText: (text) =>
+        hidePrivateRoots(redactSecretText(this.maskKnown(text)), this.roots),
+      privateRoots: this.roots,
+      record: this.record,
+      onChange: () => this.onDebuggerChange(),
+      onFailure: (error) => this.fail(error),
+    })
+  }
+
+  /**
+   * Asks the learner for the values of `seed.secrets`, once everything else of the declaration is known to be right, so that nobody types a token for a run that cannot start.
+   * How long the learner looks for a token counts neither against the start's limit nor against the run's.
+   * @throws `SEED_NOT_APPLIED` when a box was closed or not answered; no server and no browser was started then.
+   */
+  private async askTypedValues(): Promise<void> {
+    const keys = this.input.configuration.seed.secrets ?? []
+    if (keys.length === 0) return
+    this.cancelSetupTimer?.()
+    this.cancelRunTimer?.()
+    this.asksForValue = true
+    this.changed()
+    const values = await untilAborted(
+      this.input.askStoredValues?.(keys) ?? Promise.resolve(undefined),
+      this.abort.signal,
+    ).finally(() => {
+      this.asksForValue = false
+    })
+    this.assertAccepting()
+    this.changed()
+    if (values === undefined)
+      throw new StudyError(
+        'SEED_NOT_APPLIED',
+        `The learner gave no value for seed.secrets (${keys.join(', ')}), so no server and no browser was started.`,
+        undefined,
+        "Tell the learner that the run waits for a value that only they know, and that they type it in the editor's box, never in the chat. Recovery: learner decision, at most one new start. See codebook://help/chrome-extension#SEED_NOT_APPLIED.",
+      )
+    this.typedValues = values
+    this.armRunDeadline()
+    this.armSetupDeadline()
+  }
+
+  /** Starts the declared server and waits until it listens, before the test browser runs. */
+  private async startServer(): Promise<void> {
+    const { server } = this
+    if (server === undefined) return
+    this.enterPhase('starting-server')
+    // A build or the box for a typed value came between: the server reads its files as they stand now.
+    await this.readServerValues?.()
+    this.assertAccepting()
+    // A breakpoint of the learner can stand in the server's own start, before the extension's debugger is there.
+    this.cleanups.push({
+      dispose: this.pauses.onChange(() => {
+        if (this.debug === undefined) this.onDebuggerChange()
+      }),
+    })
+    const { signal } = this.abort
+    await this.wordingServer(server, 'api-server-listen', () =>
+      untilAborted(server.start(signal), signal),
+    )
+    this.assertAccepting()
+  }
+
+  /** Runs one step of the server and words its failure for a run of an extension. */
+  private async wordingServer(
+    server: ExtensionApiServer,
+    step: ApiServerStep,
+    work: () => Promise<unknown>,
+  ): Promise<void> {
+    try {
+      await work()
+    } catch (error) {
+      // An accepted ending says itself why the step ended.
+      this.assertAccepting()
+      throw await extensionServerRefusalOf(error, {
+        step,
+        port: server.view().port,
+        exit: server.exitFact,
+        cause: hidePrivateRoots(
+          this.maskKnown(
+            error instanceof Error ? error.message : String(error),
+          ),
+          this.roots,
+        ),
+      })
+    }
+  }
+
+  /**
+   * Ends the server within the stop bound, and keeps the process's number when it could not be confirmed gone.
+   * @param manner - `kill` before anything lets go of it, `finish` once the browser is closed.
+   */
+  private async endServerWithin(
+    manner: 'kill' | 'finish',
+    boundPassed: Promise<false>,
+  ): Promise<void> {
+    if (this.server === undefined) return
+    const isDone = await this.settlesBefore(this.endServer(manner), boundPassed)
+    if (!isDone) this.serverLeft = this.server.pid
+  }
+
+  private async endServer(manner: 'kill' | 'finish'): Promise<void> {
+    const { server } = this
+    if (server === undefined) return
+    try {
+      await server.end(manner)
+      this.serverLeft = undefined
+    } catch {
+      this.serverLeft = server.pid
+    }
+    this.changed()
   }
 
   /** Lists the loopback host candidates to try in priority order for a `content-script` declaration. */
@@ -783,9 +1044,12 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.enterPhase('starting', 0)
     this.viewport = await this.openViewport()
     this.assertAccepting()
+    // What is wrong with the server costs no build.
+    const server = await this.checkServer()
     const source = await this.buildSource()
     const declaration = await dependencies.resolveRun({
       repositoryRoot: workspace,
+      ...(server === undefined ? {} : { server }),
       ...(source === undefined ? {} : { source }),
       // The learner's acknowledgement comes with the start, not with the declaration.
       configuration: {
@@ -805,9 +1069,11 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       manifestName: resolved.manifestName,
       surface: resolved.surface,
       clickTitles: resolved.clicks.map((click) => click.title),
-      stopFiles: resolved.stops.map((stop) => stop.absolutePath),
+      stopFiles: declaredStopsOf(resolved).map((stop) => stop.absolutePath),
     })
     this.changed()
+    await this.askTypedValues()
+    await this.startServer()
     const launchStartedAtMs = performance.now()
     this.launchedAtMs = launchStartedAtMs
     const needsWorkerHost =
@@ -816,6 +1082,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     const browser = await dependencies.launchBrowser({
       chromeExecutable: dependencies.chromeExecutable,
       run: { ...resolved, needsWorkerHost },
+      typedValues: this.typedValues,
       profileRoot: dependencies.profileRoot,
       owner: await dependencies.readOwner(),
       signal: this.abort.signal,
@@ -882,30 +1149,11 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
           resolved.workerPath ?? '',
           `chrome-extension://${resolved.extensionId}/`,
         ).href,
+        this.server,
       )
       this.history = await beginHistory({
-        extension: {
-          id: resolved.extensionId,
-          name: resolved.manifestName,
-          version: resolved.manifestVersion,
-        },
-        surface: resolved.surface,
-        declaredStops: resolved.stops.map((stop) => ({
-          index: stop.index,
-          path: stop.path,
-          line: stop.line,
-          context: stop.context,
-          ...(stop.afterClick === undefined
-            ? {}
-            : { afterClick: stop.afterClick }),
-        })),
-        ...(resolved.tab === undefined
-          ? {}
-          : { tab: { title: resolved.tab.title, path: resolved.tab.path } }),
+        ...recordedDeclarationOf(resolved),
         chromeVersion: this.input.chromeVersion ?? 'unknown',
-        ...(resolved.build === undefined
-          ? {}
-          : { build: builtWith(resolved.build) }),
       })
       if (this.history) this.historyPauses = pauses
     } catch {
@@ -971,40 +1219,45 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     phaseStartedAtMs: number,
   ): Promise<void> {
     const { dependencies } = this.input
-    const debug = dependencies.createDebugger({
-      runId: this.id,
-      workspace: this.input.workspace,
-      run: resolved,
-      port: browser.port,
-      surfaceTargetId: browser.surfaceTargetId,
-      ...(browser.waitingSurfaceUrl === undefined
-        ? {}
-        : { waitingSurfaceUrl: browser.waitingSurfaceUrl }),
-      ...(browser.workerHostTargetId === undefined
-        ? {}
-        : { workerHostTargetId: browser.workerHostTargetId }),
-      readTargets: async (timeoutMs) =>
-        readCdpTargets(
-          await browser.cdp.request(
-            'Target.getTargets',
-            {},
-            undefined,
-            timeoutMs,
+    const debug = dependencies.createDebugger(
+      {
+        runId: this.id,
+        workspace: this.input.workspace,
+        run: resolved,
+        port: browser.port,
+        surfaceTargetId: browser.surfaceTargetId,
+        ...(browser.waitingSurfaceUrl === undefined
+          ? {}
+          : { waitingSurfaceUrl: browser.waitingSurfaceUrl }),
+        ...(browser.workerHostTargetId === undefined
+          ? {}
+          : { workerHostTargetId: browser.workerHostTargetId }),
+        readTargets: async (timeoutMs) =>
+          readCdpTargets(
+            await browser.cdp.request(
+              'Target.getTargets',
+              {},
+              undefined,
+              timeoutMs,
+            ),
           ),
-        ),
-      startWorker: (deadlineAt, signal) =>
-        browser.startWorker(deadlineAt, signal),
-      assertSourcesUnchanged: () => this.sourceCheck?.(),
-      readRequests: async (pausedAtMs) =>
-        this.requests?.readAtPause(pausedAtMs),
-      roots: this.roots,
-      record: this.record,
-      // While the extension opens, the wait for its worker is a part of that, and a pause in it is the learner's.
-      onPhase: (name, elapsedMs) => {
-        if (this.stage !== 'opened') this.enterPhase(name, elapsedMs)
+        startWorker: (deadlineAt, signal) =>
+          browser.startWorker(deadlineAt, signal),
+        assertSourcesUnchanged: () => this.sourceCheck?.(),
+        readRequests: async (pausedAtMs) =>
+          this.requests?.readAtPause(pausedAtMs),
+        roots: this.roots,
+        record: this.record,
+        // While the extension opens, the wait for its worker is a part of that, and a pause in it is the learner's.
+        onPhase: (name, elapsedMs) => {
+          if (this.stage !== 'opened') this.enterPhase(name, elapsedMs)
+        },
+        phaseStartedAtMs,
+        maskKnownText: this.maskKnown,
+        ...(resolved.server && { serverStops: resolved.server.stops }),
       },
-      phaseStartedAtMs,
-    })
+      this.pauses,
+    )
     this.debug = debug
     this.cleanups.push(
       debug.subscribe({
@@ -1074,12 +1327,13 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     // A dialog that the extension opens as it starts blocks it: heard from the first statement on.
     this.executor = this.createExecutor(resolved, browser, debug, sessionId)
     this.operationBegun = 0
+    this.server?.noteMoment({ operation: 0, isReady: false })
     this.enterPhase('opened')
     await browser.releasePages()
     this.assertAccepting()
     const { pauseState } = debug
     const { signal } = this.abort
-    const openingStops = resolved.stops.filter(isOpeningStop)
+    const openingStops = declaredStopsOf(resolved).filter(isOpeningStop)
     if (resolved.stops.some(isWorkerStop)) {
       await debug.waitForWorker(signal)
       // The worker's first statements run before the surface asks it anything.
@@ -1129,7 +1383,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 
   /** Waits until the opening has ended: nothing is paused and, while a stop of it is left, nothing was reached for a moment and no request of it is without an answer, since a first effect often stands behind one. */
   private async waitForOpeningEnd(
-    openingStops: readonly ResolvedExtensionStop[],
+    openingStops: readonly DeclaredStop[],
     pauseState: ExtensionPauseState,
   ): Promise<void> {
     const clock = startUnpausedClock(pauseState)
@@ -1149,6 +1403,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         this.isOpeningStopLeft(openingStops) &&
         clock.elapsedMs() < EXTENSION_OPENING_BOUND_MS
       )
+      // What the server's first answer draws is a part of the opening, and of the state before the first operation.
+      await this.untilAnswered(0, clock)
     } finally {
       clock.stop()
     }
@@ -1165,8 +1421,20 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       extensionId,
       surface: surface.kind === 'popup' ? 'popup' : 'page',
       surfaceSessionId,
-      maskers: [redactSecretText, (text) => hidePrivateRoots(text, this.roots)],
-      typedSecrets: () => this.typedSecrets(),
+      maskers: [
+        redactSecretText,
+        this.maskKnown,
+        (text) => hidePrivateRoots(text, this.roots),
+      ],
+      typedSecrets: () => [
+        ...this.typedSecrets(),
+        ...this.typedValues.values(),
+      ],
+    })
+    this.cleanups.push({
+      dispose: this.pauses.onChange(() =>
+        this.requests?.noteStop(this.pauses.isPaused()),
+      ),
     })
     await this.requests.start()
     this.assertAccepting()
@@ -1185,8 +1453,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   }
 
   /** Whether a stop of the opening was not taken yet. Called by {@link openUnderDebugger}, which waits a moment longer for it. */
-  private isOpeningStopLeft(stops: readonly ResolvedExtensionStop[]): boolean {
-    const left = this.debug?.stopsNotReached() ?? []
+  private isOpeningStopLeft(stops: readonly DeclaredStop[]): boolean {
+    const left = this.stopsNotReached()
     return stops.some(({ index }) => left.includes(index))
   }
 
@@ -1224,6 +1492,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     await this.requests?.readOperations()
     this.assertAccepting()
     debug.markReady()
+    this.server?.noteMoment({ operation: 0, isReady: true })
     this.cancelSetupTimer?.()
     this.enterPhase('ready')
     // A run about the opening alone has nothing left to do but to read what it left.
@@ -1283,10 +1552,16 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       assertSourcesUnchanged: () => this.sourceCheck?.(),
       record: this.record,
       roots: this.roots,
+      maskKnown: this.maskKnown,
       onDialogBeforeAnyClick: (refusal) => this.fail(refusal),
+      onValueNote: (note) => {
+        this.valueNotes.push(note)
+        this.changed()
+      },
       onFirstEffect: (clickIndex) => {
         this.operationBegun = clickIndex
         debug.noteOperation(clickIndex)
+        this.server?.noteMoment({ operation: clickIndex, isReady: true })
         this.requests?.noteOperation(clickIndex)
       },
       onInputClassified: (clickIndex, inputIndex, secret) => {
@@ -1586,7 +1861,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   /** A pause opened, finished its capture or ended. */
   private onDebuggerChange(): void {
     if (this.ending !== undefined) return
-    const pauses = [...(this.debug?.pauses() ?? [])]
+    const pauses = this.openPauses()
     const workerGeneration = this.debug?.workerGeneration() ?? 0
     const hasNewDeclared = pauses.some(
       (pause) =>
@@ -1798,7 +2073,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     context: ExtensionStopContext,
     pngBase64: string,
   ): Promise<void> {
-    const text = `Paused at stop ${stopIndex ?? '?'} of ${this.view().stopsDeclared} · ${formatExtensionContextLabel(context)}`
+    const text = `Paused at stop ${stopIndex ?? '?'} of ${this.view().stopsDeclared} · ${extensionContextLabel(context)}`
     await viewport.pinPause(pngBase64, text)
     if (
       !this.isPauseOpen(generation) &&
@@ -1886,6 +2161,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   // ------------------------------------------------------------------ clicks
 
   async click(): Promise<ChromeExtensionClickAnswer> {
+    // A stop of the server that is let go on in a moment refuses no click.
+    if (this.server) await this.pauses.untilArrivalsAreRead(this.abort.signal)
     const resolved = this.assertCanClick()
     const click = resolved.clicks[this.clicksPerformed]
     if (click === undefined) throw this.noMoreActions()
@@ -1895,7 +2172,10 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     try {
       receipt = await this.dispatchClick(click)
       // A settled click's steps have ended: its failure is this call's failure, and nothing is pending when the call answers.
-      if (receipt.outcome === 'settled') await receipt.completed
+      if (receipt.outcome === 'settled') {
+        await receipt.completed
+        receipt = await this.withServerStop(receipt, click.index)
+      }
       if (receipt.outcome === 'paused' && this.debug)
         await waitUntilPausesCaptured(this.debug, this.abort.signal)
     } catch (error) {
@@ -1915,6 +2195,57 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     return this.answerOf(receipt)
   }
 
+  /**
+   * Whether a run with a server still waits for the answer to something that an operation sent.
+   * @param operation - The operation, 0 for the opening.
+   * @param clock - The time since the waiting began, without the time at pauses; a request that is never answered costs {@link EXTENSION_OPENING_BOUND_MS} at most.
+   * @returns `false` for a run without a server.
+   */
+  private isAnswerAwaited(operation: number, clock: UnpausedClock): boolean {
+    const { server, requests } = this
+    return (
+      this.ending === undefined &&
+      server?.hasEnded === false &&
+      requests?.hasUnanswered(operation) === true &&
+      clock.elapsedMs() < EXTENSION_OPENING_BOUND_MS
+    )
+  }
+
+  /**
+   * Waits for the answers to what an operation sent, so that a slow route is no missed one, and then for the stops that are still being read.
+   * @param isOver - Ends the wait early; a wait without it goes on through pauses.
+   */
+  private async untilAnswered(
+    operation: number,
+    clock: UnpausedClock,
+    isOver: () => boolean = () => false,
+  ): Promise<void> {
+    while (this.isAnswerAwaited(operation, clock) && !isOver())
+      await delay(EXTENSION_ANSWER_POLL_MS)
+    await this.pauses.untilArrivalsAreRead(this.abort.signal)
+  }
+
+  /** Answers a click with the stop that its request reached in the server, which comes after the page has settled. A pause of the learner's own ends the wait too: only they can let the route go on. */
+  private async withServerStop(
+    receipt: ExtensionClickReceipt,
+    operation: number,
+  ): Promise<ExtensionClickReceipt> {
+    if (this.server === undefined) return receipt
+    const clock = startUnpausedClock(this.pauses)
+    try {
+      await this.untilAnswered(
+        operation,
+        clock,
+        () => this.pauses.list().length > 0,
+      )
+    } finally {
+      clock.stop()
+    }
+    return this.pauses.hasDeclaredPause()
+      ? { ...receipt, outcome: 'paused' }
+      : receipt
+  }
+
   /** The refusals that consume nothing and say why a click cannot start now. */
   private assertCanClick(): ResolvedExtensionRun {
     const { resolved, debug, executor } = this
@@ -1924,6 +2255,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       throw new StudyError(
         'RUN_NOT_READY',
         'The extension run is ending and takes no further click.',
+        undefined,
+        EXTENSION_NOT_READY_RECOVERY,
       )
     // After the last declared click the run only observes; a completed run performed them all.
     if (
@@ -1941,6 +2274,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       throw new StudyError(
         'RUN_NOT_READY',
         'The extension run is not ready for a click.',
+        undefined,
+        EXTENSION_NOT_READY_RECOVERY,
       )
     if (debug.pauseState.isPaused())
       throw new StudyError(
@@ -1971,6 +2306,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       throw new StudyError(
         'RUN_NOT_READY',
         'The extension run is not ready for a click.',
+        undefined,
+        EXTENSION_NOT_READY_RECOVERY,
       )
     // A refused readiness consumes nothing: the run stays `ready`.
     await debug.ensureWorkerReady(this.abort.signal)
@@ -2013,7 +2350,11 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     receipt: ExtensionClickReceipt,
     isLastClick: boolean,
   ): void {
-    void receipt.completed.then(
+    // The last click leads into the observation, which waits for the server by itself.
+    const work = isLastClick
+      ? receipt.completed
+      : receipt.completed.then(() => this.untilServerIsDone(receipt.clickIndex))
+    void work.then(
       () => {
         this.workPending = false
         this.afterClickWork(isLastClick)
@@ -2029,6 +2370,29 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     )
   }
 
+  /**
+   * Waits in a run with a server until nothing of an operation is under way any more: a request can leave a moment after a continued stop, and its answer can bring the next stop.
+   * Called by {@link followClickWork}, so the next click is not offered before.
+   */
+  private async untilServerIsDone(operation: number): Promise<void> {
+    if (this.server === undefined) return
+    const settleMs = this.timings.settleMs ?? EXTENSION_OBSERVE_SETTLE_MS
+    const { signal } = this.abort
+    const clock = startUnpausedClock(this.pauses)
+    try {
+      await waitUntilExtensionSettled(this.pauses, settleMs, signal)
+      while (this.isAnswerAwaited(operation, clock)) {
+        await this.untilAnswered(operation, clock)
+        await waitUntilExtensionSettled(this.pauses, settleMs, signal)
+      }
+    } catch (error) {
+      // An ending of the run says itself why.
+      if (this.ending === undefined) throw error
+    } finally {
+      clock.stop()
+    }
+  }
+
   /** A click's steps ended: its action guard ends, a dialog that opened late fails the run, and the last click starts the observation. */
   private afterClickWork(isLastClick: boolean): void {
     this.actionGuard?.end()
@@ -2042,21 +2406,27 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 
   // ------------------------------------------------------------------ continue
 
+  /** The extension's debugger of a run that stands at a declared stop, of the extension or of its server. @throws `NO_PAUSE` for any other run. */
+  private debugAtDeclaredStop(): ChromeExtensionDebugger {
+    const isAtStop =
+      this.ending === undefined &&
+      this.openPauses().some(({ kind }) => kind === 'declared')
+    if (this.debug === undefined || !isAtStop)
+      throw new StudyError(
+        'NO_PAUSE',
+        'The extension run is not paused at a declared stop.',
+      )
+    return this.debug
+  }
+
   async continue(args: ExtensionContinueArguments): Promise<void> {
-    const debug = this.debug
-    if (debug === undefined || this.ending !== undefined)
-      throw new StudyError(
-        'NO_PAUSE',
-        'The extension run is not paused at a declared stop.',
-      )
-    if (!debug.pauses().some((pause) => pause.kind === 'declared'))
-      throw new StudyError(
-        'NO_PAUSE',
-        'The extension run is not paused at a declared stop.',
-      )
+    const debug = this.debugAtDeclaredStop()
     this.historyPauses?.noteContinue(args.generation)
     try {
-      await debug.resume(args, this.abort.signal)
+      await (this.server?.owns(args) ? this.server : debug).resume(
+        args,
+        this.abort.signal,
+      )
     } catch (error) {
       const failure = asStudyError(error)
       // A changed source ends the run; the pause errors leave it as it is.
@@ -2102,24 +2472,35 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       this.observationAbort.signal,
     ])
     const { pauseState } = debug
+    const clock = startUnpausedClock(pauseState)
     let after: ExtensionObservedRawRead
     let hasPaused: boolean
-    do {
-      after = await observeAfterLastClick({
-        ...this.timings,
-        read: () => reader.read(),
-        pauseState,
-        signal,
-        onReading: () => this.enterPhase('observing'),
-      })
-      hasPaused = false
-      const stopListening = pauseState.onChange(() => {
-        hasPaused = true
-      })
-      await this.requests?.readOperations()
-      stopListening()
-      // A stop reached meanwhile is still to be explained, or has let more of the extension run: the result can have changed behind it.
-    } while ((hasPaused || pauseState.isPaused()) && this.ending === undefined)
+    try {
+      do {
+        await this.untilAnswered(this.operationBegun, clock)
+        after = await observeAfterLastClick({
+          ...this.timings,
+          read: () => reader.read(),
+          pauseState,
+          signal,
+          onReading: () => this.enterPhase('observing'),
+        })
+        hasPaused = false
+        const stopListening = pauseState.onChange(() => {
+          hasPaused = true
+        })
+        await this.requests?.readOperations()
+        stopListening()
+        // A stop reached meanwhile is still to be explained, or has let more of the extension run: the result can have changed behind it. So it can behind a request that left meanwhile.
+      } while (
+        (hasPaused ||
+          pauseState.isPaused() ||
+          this.isAnswerAwaited(this.operationBegun, clock)) &&
+        this.ending === undefined
+      )
+    } finally {
+      clock.stop()
+    }
     return after
   }
 
@@ -2134,6 +2515,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         cause: 'no baseline was read',
       },
       after,
+      maskKnown: this.maskKnown,
       observedAtMs: this.elapsedMs(),
       roots: this.roots,
     })
@@ -2149,6 +2531,12 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         requests: this.requests.operations,
       }),
       ...(stopsMissed.length === 0 ? {} : { stopsMissed }),
+      ...(this.server?.exitFact && {
+        serverEnded: {
+          exitCode: this.server.exitFact.exitCode,
+          signal: this.server.exitFact.signal,
+        },
+      }),
     }
   }
 
@@ -2161,7 +2549,12 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   }
 
   async stop(): Promise<void> {
-    if (this.endingPromise !== undefined) return this.endingPromise
+    if (this.endingPromise !== undefined) {
+      await this.endingPromise
+      // A server that could not be confirmed gone is ended by a second Stop.
+      if (this.serverLeft !== undefined) await this.endServer('kill')
+      return
+    }
     if (this.stage === 'building') {
       // A repeat stop shares the pending one, so the stop bound is armed once and never restarts.
       this.buildStopPromise ??= this.stopDuringBuild()
@@ -2245,6 +2638,11 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.cancelSetupTimer?.()
     // One stop bound from the stop's admission covers every wait below (including any pending pause sync), so no step or debugger that stops answering holds the stop past it.
     const stopBound = this.admittedStopBound ?? this.armStopBound()
+    // Begun in the turn that accepts the ending: a route or an entry that stands never runs on, so its process ends before anything lets go of it.
+    const serverKilled =
+      ending.kind === 'completed'
+        ? undefined
+        : this.endServerWithin('kill', stopBound.passed)
     try {
       await Promise.race([this.pauseSyncChain, stopBound.passed])
       // Detach any still-pending pause sync before settling/sealing so late CDP replies can never mutate documentGeneration or history afterward.
@@ -2253,6 +2651,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       for (const cancelPinTimer of [...this.pinTimerCancels])
         this.safely(cancelPinTimer)
       this.pinTimerCancels.clear()
+      await serverKilled
       await this.cleanupWithin(ending, stopBound.passed)
     } finally {
       // Close the loopback host server once (even if browser close hit the stop bound) and remove any build folder.
@@ -2317,6 +2716,9 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         ? { profileLeft: false, exitConfirmed: true }
         : // A launch still under way may have made its profile and started Chrome before it hands back a browser: nothing is confirmed until it settles.
           { profileLeft: true, exitConfirmed: false }
+    // A completed run closes the browser first, so the server hears no request that nobody reads.
+    if (ending.kind === 'completed')
+      await this.endServerWithin('finish', boundPassed)
     // The viewport is read once, after the waits above: the same one is closed here and named as handled, so a late check never closes it twice.
     const closedViewport = this.viewport
     const closedHostServer = this.hostServer
@@ -2648,13 +3050,6 @@ function abortablePause(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
-/** Formats a stop context for live pause banners (`service worker`, `content script`, or `page`). */
-function formatExtensionContextLabel(context: ExtensionStopContext): string {
-  if (context === 'service-worker') return 'service worker'
-  if (context === 'content-script') return 'content script'
-  return 'page'
-}
-
 /** Shows the page behind a popup in the run resource: its address, and its file or title. */
 function tabView(
   tab: ResolvedExtensionRun['tab'],
@@ -2671,16 +3066,62 @@ function tabView(
 }
 
 /** Whether a stop stands in the service worker. @example resolved.stops.some(isWorkerStop) */
-function isWorkerStop({
-  context,
-}: Pick<ResolvedExtensionStop, 'context'>): boolean {
+function isWorkerStop({ context }: Pick<DeclaredStop, 'context'>): boolean {
   return context === 'service-worker'
+}
+
+/** A declared stop, of the extension or of its own server. */
+type DeclaredStop = ResolvedExtensionStop | ResolvedExtensionServerStop
+
+/** Every declared stop of a run in the order of the declaration, those of the extension and those of its server. @example declaredStopsOf(resolved).length // => 3 */
+function declaredStopsOf({
+  stops,
+  server,
+}: Pick<ResolvedExtensionRun, 'stops' | 'server'>): DeclaredStop[] {
+  return [...stops, ...(server?.stops ?? [])].toSorted(
+    (left, right) => left.index - right.index,
+  )
+}
+
+/**
+ * Picks what a run's history keeps of its declaration: the extension, its surface, the stops, the page below the popup, the server and the build.
+ * Called by {@link OwnedChromeExtensionRun.startHistory}.
+ * @example recordedDeclarationOf(resolved).surface // => { kind: 'popup', path: 'popup.html' }
+ */
+function recordedDeclarationOf(resolved: ResolvedExtensionRun) {
+  const { tab, server, build } = resolved
+  return {
+    extension: {
+      id: resolved.extensionId,
+      name: resolved.manifestName,
+      version: resolved.manifestVersion,
+    },
+    surface: resolved.surface,
+    declaredStops: declaredStopsOf(resolved).map(
+      ({ index, path, line, context, afterClick }) => ({
+        index,
+        path,
+        line,
+        context,
+        ...(afterClick === undefined ? {} : { afterClick }),
+      }),
+    ),
+    ...(tab && { tab: { title: tab.title, path: tab.path } }),
+    ...(server && {
+      apiServer: {
+        packageRoot: server.declaration.packageRoot,
+        entry: server.declaration.entry,
+        port: server.declaration.port,
+      },
+    }),
+    ...(build && { build: builtWith(build) }),
+  }
 }
 
 /** Whether a stop names the opening. @example resolved.stops.filter(isOpeningStop) */
 function isOpeningStop({
   afterClick,
-}: Pick<ResolvedExtensionStop, 'afterClick'>): boolean {
+}: Pick<DeclaredStop, 'afterClick'>): boolean {
   return afterClick === 0
 }
 

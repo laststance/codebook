@@ -35,6 +35,21 @@ const API_SERVER_REFUSAL_CODES = [
   'RUNTIME_FAILED',
 ] as const satisfies ReadonlyArray<keyof typeof API_SERVER_REFUSAL_TEXTS>
 
+/**
+ * Tells what each refusal of a server that Codebook starts beside a run means.
+ * Read by {@link apiServerHelp} and by the help of a Chrome extension run, whose server is refused with the same codes.
+ * @param anchorOf - The address of a code in the help that shows the table.
+ * @example apiServerRefusalTable(apiServerHelpAnchor).PORT_UNAVAILABLE.anchor // => 'codebook://help/repository-browser#api-server-PORT_UNAVAILABLE'
+ */
+export function apiServerRefusalTable(anchorOf: typeof apiServerHelpAnchor) {
+  return Object.fromEntries(
+    API_SERVER_REFUSAL_CODES.map((code) => [
+      code,
+      { anchor: anchorOf(code), meaning: API_SERVER_REFUSAL_TEXTS[code] },
+    ]),
+  )
+}
+
 /** The first line of `signInInRun`: signing in happens inside the run; a root run needs `session: "fresh"` because it opens the saved session when one exists, a nested run is fresh already. */
 const SIGN_IN_FRESH_PROFILE_NOTE =
   'A screen behind sign-in is reached by signing in through the app\'s own form inside the run, so a saved-session setup is neither needed nor used. A run of an app below the repository root opens a fresh profile already; a run at the repository root opens the saved session when one exists, so declare session: "fresh" there. The login path is still not declared in signInPaths.'
@@ -131,15 +146,7 @@ export function apiServerHelp<Configuration extends object>(
       "A request the page sends to another origin, an OPTIONS preflight and a request that started outside the operation's window are never attributed.",
       ...input.extraLimits,
     ],
-    refusals: Object.fromEntries(
-      API_SERVER_REFUSAL_CODES.map((code) => [
-        code,
-        {
-          anchor: apiServerHelpAnchor(code),
-          meaning: API_SERVER_REFUSAL_TEXTS[code],
-        },
-      ]),
-    ),
+    refusals: apiServerRefusalTable(apiServerHelpAnchor),
     studies: `${input.runLabel} that declares apiServer is saved as study format ${input.studyVersion} (.study.v${input.studyVersion}.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}; its server observations carry apiRequest. An older Codebook lists a format ${input.studyVersion} study as saved by a newer Codebook; update Codebook to open it.`,
   }
 }

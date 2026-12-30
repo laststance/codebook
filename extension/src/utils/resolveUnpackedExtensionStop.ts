@@ -1,8 +1,8 @@
 import { posix } from 'node:path'
 
-import type { ChromeExtensionConfiguration } from '../chromeExtensionConfigSchemas'
+import type { DeclaredBrowserStop } from '../chromeExtensionConfigSchemas'
 import type {
-  ExtensionStopContext,
+  ExtensionBrowserContext,
   ResolvedExtensionStop,
 } from '../chromeExtensionContracts'
 import { StudyError } from '../errors'
@@ -10,16 +10,10 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { assertStopNotBundled } from './assertStopNotBundled'
 import type { StaticLoads } from './discoverStaticLoads'
+import { extensionContextLabel } from './extensionContextLabel'
 import { readFileOrRefuse } from './readFileOrRefuse'
 import { resolveExtensionFile } from './resolveExtensionFile'
 import { splitSourceLines } from './splitSourceLines'
-
-/** Names a stop context as the refusal sentences do. */
-const CONTEXT_WORDS: Record<ExtensionStopContext, string> = {
-  page: 'page',
-  'service-worker': 'service worker',
-  'content-script': 'content script',
-}
 
 /** Words the unfollowed load forms for a refusal: `Not followed: dynamic import in a.js, bare specifier in b.js.` or an empty string. */
 function describeUnfollowed(loads: StaticLoads): string {
@@ -44,11 +38,11 @@ function describeUnfollowed(loads: StaticLoads): string {
  * await resolveUnpackedExtensionStop({ stop, position: 0, extensionRoot, surfaceHtml, loads }) // => { index: 1, path: 'popup.js', … }
  */
 export async function resolveUnpackedExtensionStop(options: {
-  stop: ChromeExtensionConfiguration['stops'][number]
+  stop: DeclaredBrowserStop
   position: number
   extensionRoot: string
   surfaceHtml?: string
-  loads: (context: ExtensionStopContext) => Promise<StaticLoads>
+  loads: (context: ExtensionBrowserContext) => Promise<StaticLoads>
 }): Promise<ResolvedExtensionStop> {
   const { stop, position, extensionRoot, surfaceHtml } = options
   const index = position + 1
@@ -80,7 +74,7 @@ export async function resolveUnpackedExtensionStop(options: {
   if (!loads.reachable.has(absolutePath))
     throw new StudyError(
       'STOP_FILE_NOT_LOADED',
-      `Stop ${index} is in a file the ${CONTEXT_WORDS[stop.context]} does not load.${describeUnfollowed(loads)}`,
+      `Stop ${index} is in a file the ${extensionContextLabel(stop.context)} does not load.${describeUnfollowed(loads)}`,
     )
   assertStopNotBundled(index, source, lines[stop.line - 1] ?? '')
   return {

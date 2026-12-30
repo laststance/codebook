@@ -380,7 +380,7 @@ type ExtensionObservationLoopInput = {
 }
 
 /**
- * Waits until no stop is paused and none was reached for `settleMs`: any change of the pause set restarts the timer, a paused stop stops it.
+ * Waits until no stop is paused and none was reached for `settleMs`: any change of the pause set restarts the timer, a paused stop stops it. A stop of the extension's server that is read and let go only holds the time: a popup that asks its server every second would else never come to rest.
  * @param pauseState - The debugger's pause set.
  * @param settleMs - The quiet time to wait.
  * @param signal - Rejects the wait with its reason.
@@ -394,6 +394,9 @@ export function waitUntilExtensionSettled(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | undefined
+    /** The quiet time before a stop that was only read, and since when it is quiet now. */
+    let quietMs = 0
+    let quietSinceMs: number | undefined
     const finish = (): void => {
       clearTimeout(timer)
       stopListening()
@@ -406,12 +409,24 @@ export function waitUntilExtensionSettled(
     const arm = (): void => {
       clearTimeout(timer)
       timer = undefined
+      const quietNowMs =
+        quietSinceMs === undefined ? 0 : performance.now() - quietSinceMs
+      const wasQuiet = quietSinceMs !== undefined
+      quietSinceMs = undefined
       // A paused stop holds the timer; the change that ends the pause starts it again.
-      if (pauseState.isPaused()) return
-      timer = setTimeout(() => {
-        finish()
-        resolve()
-      }, settleMs)
+      if (pauseState.isPaused()) {
+        quietMs = pauseState.isOnlyArriving?.() ? quietMs + quietNowMs : 0
+        return
+      }
+      if (wasQuiet) quietMs = 0
+      quietSinceMs = performance.now()
+      timer = setTimeout(
+        () => {
+          finish()
+          resolve()
+        },
+        Math.max(0, settleMs - quietMs),
+      )
     }
     const stopListening = pauseState.onChange(arm)
     if (signal.aborted) return onAbort()
@@ -537,13 +552,25 @@ export function buildExtensionObserved(input: {
   after: ExtensionObservedRawRead
   observedAtMs: number
   roots: CauseRoots
+  /** Hides the values that the learner typed for the run. */
+  maskKnown?: (text: string) => string
 }): ChromeExtensionObserved {
   const changed = extensionObservationChanged(input.before, input.after)
   const isSecretValue = input.key !== undefined && isSecretName(input.key)
   return {
     kind: input.kind,
-    before: maskExtensionObservedRead(input.before, input.roots, isSecretValue),
-    after: maskExtensionObservedRead(input.after, input.roots, isSecretValue),
+    before: maskExtensionObservedRead(
+      input.before,
+      input.roots,
+      isSecretValue,
+      input.maskKnown,
+    ),
+    after: maskExtensionObservedRead(
+      input.after,
+      input.roots,
+      isSecretValue,
+      input.maskKnown,
+    ),
     ...(changed === undefined ? {} : { changed }),
     observedAtMs: input.observedAtMs,
   }

@@ -131,6 +131,20 @@ export class Cdp {
     )
   }
 
+  /**
+   * Makes the editor's debugger let the worker threads of a Node process be; the main thread stays debugged.
+   *
+   * Why it exists: js-debug 1.140 (Cursor, Devin Desktop) attaches to every worker thread, also when its configuration says no, and Node crashes (SIGSEGV) when that debugger asks a thread for a value while the thread starts; js-debug 1.151 (VS Code) leaves them alone. The request goes through js-debug's own session, whose attachment it ends.
+   * Called once per bound process, before the program's first line runs. A process without that part of the protocol (Bun, a worker thread that runs a test) refuses it, which changes nothing.
+   * @param timeoutMs - How long an answer is waited for.
+   * @example await cdp.leaveWorkerThreads(2_000)
+   */
+  async leaveWorkerThreads(timeoutMs: number): Promise<void> {
+    await this.send('NodeWorker.disable', {}, timeoutMs, 0, true).catch(
+      () => undefined,
+    )
+  }
+
   /** Attaches schema-typed observers before input dispatch. @example cdp.on('Debugger.paused', event => inspect(event.callFrames)) */
   on<Method extends keyof ProtocolMapping.Events>(
     method: Method,

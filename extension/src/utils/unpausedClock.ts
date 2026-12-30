@@ -1,7 +1,7 @@
 import type { ExtensionPauseState } from '../chromeExtensionDebugger'
 
 /** Time that passes only while nothing is paused. */
-type UnpausedClock = {
+export type UnpausedClock = {
   /** Milliseconds since the clock began, without the time at pauses. */
   elapsedMs(): number
   /** How often the pauses changed while one was open: a read during which this number moved can predate what a pause held back. */

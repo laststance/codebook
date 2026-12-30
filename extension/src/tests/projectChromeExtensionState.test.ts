@@ -259,3 +259,19 @@ test('a finished click that answered running offers the next click, and one stil
   assert.deepEqual(finishedActions, ['extension-click', 'stop'])
   assert.deepEqual(workingActions, ['read-run', 'stop'])
 })
+
+// Value: protects=whoever reads the run resource can tell the masked box from the wait for the editor's window, which `whileAsking` names alike; fails_when=the resource leaves the box out; no_claim=the box itself
+test('the run resource says that the box for a typed value stands open', () => {
+  // Act
+  const open = projectChromeExtensionState(
+    inputOf(viewOf({ phase: 'starting', asksForValue: true })),
+  )
+  const later = projectChromeExtensionState(
+    inputOf(viewOf({ phase: 'starting' })),
+  )
+  // Assert
+  assert.deepEqual(
+    [open.chromeExtension?.asksForValue, later.chromeExtension?.asksForValue],
+    [true, undefined],
+  )
+})

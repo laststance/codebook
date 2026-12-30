@@ -323,17 +323,16 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
   },
   'chrome-extension': {
     chooseWhen:
-      "A question about this repository's own Manifest V3 Chrome extension: its popup, one of its pages, its service worker or a content script.",
+      "A question about this repository's own Manifest V3 Chrome extension: its popup, one of its pages, its service worker, a content script, or its own Node server beside them.",
     example: 'quickStart.example',
     exampleChanges:
-      'This one is for a folder that holds a manifest.json. When a build writes the extension, write adapter "project-build" with the script and folder of that build (section projectBuild), or adapter "wxt-build" for a WXT project (section wxtBuild), with the folder of the project as extensionRoot and stops in its source files.',
+      'This one is for a folder that holds a manifest.json. When a build writes the extension, write adapter "project-build" with the script and folder of that build (section projectBuild), or adapter "wxt-build" for a WXT project (section wxtBuild), with the folder of the project as extensionRoot and stops in its source files. A question that goes into its server adds apiServer (section apiServer).',
     rules: [
       { from: 'stopRules', beginning: 'A page stop must' },
       { from: 'stopRules', beginning: 'A service-worker stop must' },
       { from: 'stopRules', beginning: 'afterClick' },
       { from: 'stopRules', beginning: 'The opening is how' },
       { from: 'stopRules', beginning: 'chrome.runtime.onInstalled' },
-      { from: 'stopRules', beginning: 'For adapter chrome-mv3-unpacked' },
       { from: 'stopRules', beginning: 'No content scripts with world' },
       ARTICLE_RULE,
       SOURCE_RANGE_RULE,
@@ -491,6 +490,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   adapters: 'which kinds of test run, and the adapter of each',
   additionalStops: 'several stops in one run',
   anchors: "this profile's errors, each with its fix",
+  apiServer: 'the server that the app or the extension calls, in the same run',
   apiRouteStops: 'stops in a Next pages/api route',
   attribution: 'whose request reached a stop',
   bun: 'a server that runs on Bun',
@@ -562,7 +562,8 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   savedSession: 'an app behind sign-in (saved session)',
   scriptSelection: 'which script can run',
   startHere: 'how to choose the adapter, the app and the right section',
-  seedRules: "the state the extension's browser starts with",
+  seedRules:
+    "the state the extension's browser starts with, and values the learner types",
   sequence: 'the run in detail',
   servers:
     'the two servers Codebook starts for the page, their addresses and variables',

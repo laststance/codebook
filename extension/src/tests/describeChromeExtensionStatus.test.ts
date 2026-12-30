@@ -71,6 +71,15 @@ test('words each preparation phase as the status table does', () => {
   )
 })
 
+// Value: protects=a learner whose run waits for a token that only they know reads that it waits for them; fails_when=the pane and the status bar say "Installing extension…" while the box stands there (seen in the design review of Cycle 0214); no_claim=the box itself
+test('words the wait for a value that the learner types', () => {
+  // Act / Assert
+  assert.equal(
+    statusItem({ phase: 'starting', asksForValue: true }),
+    'Waiting for the value that you type…',
+  )
+})
+
 // Value: protects=DR2: ready names the next click and a dispatched click names its title; fails_when=the counts are 0-based or the title is missing; no_claim=the title source
 test('words waiting for chat and a dispatched click with 1-based counts', () => {
   // Act / Assert

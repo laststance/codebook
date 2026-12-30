@@ -86,6 +86,7 @@ test('attaching starts a pwa-node attach named after the run and binds the sessi
     skipFiles: [
       '<node_internals>/**',
       join(__dirname, '..', 'runtimeSupport', 'nodeRequestContext.js'),
+      join(__dirname, '..', 'runtimeSupport', 'servedRequest.js'),
       join(__dirname, '..', 'bunInspectorBootstrap.js'),
     ],
     timeout: 45_000,

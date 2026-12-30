@@ -40,6 +40,7 @@ import { captureSkillRemoval } from './utils/captureSkillRemoval'
 import { createStepOrder } from './utils/createStepOrder'
 import { isCommandStartable } from './utils/isCommandStartable'
 import { isInsideFolder } from './utils/isInsideFolder'
+import { nodeFailureSentenceOf } from './utils/nodeFailureSentenceOf'
 import { realOrSame } from './utils/realOrSame'
 import {
   refreshSetupPieces,
@@ -287,8 +288,10 @@ async function setUpInOrder(
   if ((input.platform ?? process.platform) === 'win32')
     throw new Error(ANTIGRAVITY_WINDOWS_SENTENCE)
   // The entry names the Node that passed the version check by its real path, never a link of PATH: the entry goes into a user-wide file, and a link can lead somewhere else after a checkout or an install (Discussion 410).
-  const node = await input.resolveNode().catch(() => {
-    throw new Error(ANTIGRAVITY_NODE_FAILURE_SENTENCE)
+  const node = await input.resolveNode().catch((error: unknown) => {
+    throw new Error(
+      nodeFailureSentenceOf(error, ANTIGRAVITY_NODE_FAILURE_SENTENCE),
+    )
   })
   await assertNodeOutsideProject(node, input.workspaceFolders ?? [])
   const spec = antigravityEntrySpec(

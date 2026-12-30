@@ -1,7 +1,9 @@
 import { basename } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { BASELINE_TIER_OFF_PRELOAD } from '../runtimeSupport/baselineTierOffPath'
 import { BUN_SCRIPT_BOOTSTRAP_FILE_NAME } from '../runtimeSupport/bunScriptHold'
+import { LAUNCH_INSPECTOR_OPTION } from '../runtimeSupport/constants'
 
 import { repositoryPosixPath } from './repositoryPosixPath'
 import type { ResolvedNodeServerLaunch } from './resolveNodeServerLaunch'
@@ -11,9 +13,6 @@ type NodeServerLaunchCommandInput = ResolvedNodeServerLaunch & {
   workspace: string
   node: { executable: string; version: string }
 }
-
-/** The inspector option of a node or tsx launch: a free loopback port, paused before the entry's first line until the debugger releases it. */
-const INSPECTOR_OPTION = '--inspect-brk=127.0.0.1:0'
 
 /** How the start journal names the baseline switch ({@link BASELINE_TIER_OFF_PRELOAD}) of a node or tsx launch: by its role, like Codebook's other preloads, never by its path in the extension's folder. */
 const BASELINE_TIER_OFF_JOURNAL_NAME = '<baseline-tier-off>'
@@ -34,6 +33,44 @@ function journalPath(workspace: string, path: string): string {
   const inside = repositoryPosixPath(workspace, path)
   // The repository root itself reads as the bare placeholder.
   return inside === '.' ? '<workspace>' : `<workspace>/${inside}`
+}
+
+/**
+ * Gives the options that load Codebook's request-context preload and then the repository's own loader, so that the loader and the code already run with the preload.
+ * With ts-node both go by `--require`: an `--import` lets Node load the entry by its own ESM loader, which never asks ts-node's hook.
+ * Called by {@link launchCommandOf}.
+ */
+function loaderArgumentsOf({
+  requestContextPreload,
+  loader,
+}: NodeServerLaunchCommandInput): string[] {
+  if (loader.kind === 'ts-node')
+    return [
+      ...(requestContextPreload
+        ? ['--require', fileURLToPath(requestContextPreload)]
+        : []),
+      '--require',
+      loader.path,
+    ]
+  return [
+    ...(requestContextPreload ? ['--import', requestContextPreload] : []),
+    ...(loader.kind === 'tsx' ? ['--import', loader.url] : []),
+  ]
+}
+
+/** The options of {@link loaderArgumentsOf} as the start journal names them: the preload, which lies in the extension's folder, by its role, the loader by its place in the workspace. */
+function journaledLoaderArgumentsOf({
+  workspace,
+  requestContextPreload,
+  loader,
+}: NodeServerLaunchCommandInput): string[] {
+  const option = loader.kind === 'ts-node' ? '--require' : '--import'
+  return [
+    ...(requestContextPreload ? [option, '<request-context-preload>'] : []),
+    ...(loader.kind === 'tsx' || loader.kind === 'ts-node'
+      ? [option, journalPath(workspace, loader.path)]
+      : []),
+  ]
 }
 
 /**
@@ -63,16 +100,12 @@ export function launchCommandOf(launch: NodeServerLaunchCommandInput): {
   return {
     program: launch.node.executable,
     args: [
-      INSPECTOR_OPTION,
+      LAUNCH_INSPECTOR_OPTION,
       // V8's baseline compiler is off before any other module loads: Node runs `--require` preloads before `--import` modules. It is a CommonJS preload and no V8 option of the command line, so a plain CommonJS entry keeps Node's synchronous start, which an `--import` would change; the switch then removes this pair from `process.execArgv`, so the application's code and the children it starts from it never see the extension's path.
       '--require',
       BASELINE_TIER_OFF_PRELOAD,
       ...(launch.nodeOptions?.flags ?? []),
-      // Codebook's request-context preload loads before the repository's own loader and code, so they already run with it.
-      ...(launch.requestContextPreload
-        ? ['--import', launch.requestContextPreload]
-        : []),
-      ...(launch.loader.kind === 'tsx' ? ['--import', launch.loader.url] : []),
+      ...loaderArgumentsOf(launch),
       // The library's resolve hook loads after the tsx loader, which stays first.
       ...(launch.libraryArguments ?? []),
       // A script run with a library declares none of these (nodeScriptConfigSchema refuses the combination).
@@ -113,18 +146,12 @@ export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
   }
   return {
     args: [
-      INSPECTOR_OPTION,
+      LAUNCH_INSPECTOR_OPTION,
       // The journal names Codebook's own preloads by their role.
       '--require',
       BASELINE_TIER_OFF_JOURNAL_NAME,
       ...(launch.nodeOptions?.flags ?? []),
-      // The preload lies in the extension's folder, outside the workspace: the journal names it by its role.
-      ...(launch.requestContextPreload
-        ? ['--import', '<request-context-preload>']
-        : []),
-      ...(launch.loader.kind === 'tsx'
-        ? ['--import', journalPath(launch.workspace, launch.loader.path)]
-        : []),
+      ...journaledLoaderArgumentsOf(launch),
       ...(launch.libraryArguments ? ['--import', '<library-hook>'] : []),
       ...(launch.nodeOptions?.imports ?? []).flatMap(({ path }) => [
         '--import',
@@ -137,9 +164,9 @@ export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
     ...(launch.nodeOptions ? { nodeOptions: launch.nodeOptions.words } : {}),
     cwd,
     loader:
-      launch.loader.kind === 'tsx'
-        ? journalPath(launch.workspace, launch.loader.path)
-        : 'node',
+      launch.loader.kind === 'node'
+        ? 'node'
+        : journalPath(launch.workspace, launch.loader.path),
     nodeVersion: launch.node.version,
   }
 }

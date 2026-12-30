@@ -51,6 +51,21 @@ test('a result already visible before input cannot establish completion', async 
   assert.equal(harness.run.view().finalOutcome, 'not-demonstrated')
 })
 
+// Value: protects=a question about a page whose server uses a worker thread is answered in Cursor and Devin Desktop: js-debug 1.140 opens a session for each thread, whose end closed the run (4 of 4 drives, Cycle 0214); fails_when=the server is taken without telling the debugger to leave its threads alone, or the page is told so instead; seam=the harness's two connections; no_claim=what js-debug does with the request (tools/drive, app-router)
+test('the debugger is told to leave the worker threads of a page’s server alone', async (context) => {
+  // Arrange
+  const harness = await nativeParticipantsHarness(context, ['server'])
+  // Act
+  await harness.run.prepare()
+  // Assert
+  assert.deepEqual(
+    harness.commands
+      .filter(({ method }) => method === 'NodeWorker.disable')
+      .map(({ participant }) => participant),
+    ['server'],
+  )
+})
+
 test('an internal browser CDP pause that auto resumes cannot invalidate a server-only result', async (context) => {
   // Arrange
   const harness = await nativeParticipantsHarness(context, ['server'])

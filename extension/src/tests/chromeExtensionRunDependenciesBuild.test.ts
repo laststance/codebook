@@ -48,6 +48,7 @@ async function load(
       './utils/createExtensionSourceCheck': {},
       './utils/currentStorageOwner': {},
       './vscodeChromeExtensionDebugger': {},
+      './vscodeNodeServerDebugger': {},
       './extensionSource': {
         prepareExtensionSource: async (input: { privateFolder: string }) => {
           folders.push(input.privateFolder)

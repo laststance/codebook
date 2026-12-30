@@ -360,8 +360,8 @@ function missingChromeText(platform: NodeJS.Platform): string {
     : 'codebook.chromeExecutable: configure an installed executable Chrome.'
 }
 
-/** How often the status asks a Chrome that does not answer in time: the chat reads the status again. */
-const CHROME_STATUS_ATTEMPTS = 1
+/** How often the status asks a Chrome or a Node that does not answer in time: the chat reads the status again. */
+const PROGRAM_STATUS_ATTEMPTS = 1
 /** How often a start does before it refuses: a first answer slowed by a cold disk comes at the second. */
 const CHROME_START_ATTEMPTS = 2
 
@@ -376,7 +376,7 @@ function isAccessible(path: string, mode: number): Promise<boolean> {
 /** Says how often a slow Chrome is asked by a caller of {@link StudyEnvironment.prerequisites}: only the status looks for packages. @example chromeAttemptsOf({ discoverPackages: true }) // => 1 */
 function chromeAttemptsOf(options?: { discoverPackages?: boolean }): number {
   return options?.discoverPackages
-    ? CHROME_STATUS_ATTEMPTS
+    ? PROGRAM_STATUS_ATTEMPTS
     : CHROME_START_ATTEMPTS
 }
 
@@ -497,22 +497,26 @@ export async function createEnvironment(
     // The window's own system: native Windows reads not ready without a Bun probe.
     platform: process.platform,
   })
-  const configuredNodeExecutable = () =>
+  const configuredNodeExecutable = (attempts?: number) =>
     resolveExternalNodeExecutable(
       vscode.workspace
         .getConfiguration('codebook')
         .get<string>('nodeExecutable', 'node'),
+      attempts,
     )
   // What a Node run (a vitest-node test, a server, a script) needs of the editor and the machine: the workspace, the bundled debugger and the external Node, without Chrome.
-  const resolveNodePrerequisites = async () => {
+  const resolveNodePrerequisites = async (attempts?: number) => {
     const editorMissing = editorPrerequisiteGaps(workspace)
     const nodeMissing = [...editorMissing]
     let nodeExecutable: string | undefined
     try {
-      nodeExecutable = await configuredNodeExecutable()
-    } catch {
+      nodeExecutable = await configuredNodeExecutable(attempts)
+    } catch (error) {
       nodeMissing.push(
-        'codebook.nodeExecutable: configure an executable external Node.js >=24.',
+        // A Node that is there and slow asks for no setting.
+        error instanceof StudyError
+          ? error.message
+          : 'codebook.nodeExecutable: configure an executable external Node.js >=24.',
       )
     }
     return { nodeMissing, nodeExecutable, editorMissing }
@@ -614,10 +618,10 @@ export async function createEnvironment(
       chromeVersion: chrome?.version,
     }),
   ]
-  const resolvePrerequisites = async (chromeAttempts: number) => {
+  const resolvePrerequisites = async (attempts: number) => {
     const { nodeMissing, nodeExecutable, editorMissing } =
-      await resolveNodePrerequisites()
-    const { chromeMissing, chrome } = await resolveChrome(chromeAttempts)
+      await resolveNodePrerequisites(attempts)
+    const { chromeMissing, chrome } = await resolveChrome(attempts)
     const missing = [...nodeMissing, ...chromeMissing]
     return {
       ready: missing.length === 0,
@@ -845,6 +849,7 @@ export async function createEnvironment(
               vscode.workspace
                 .getConfiguration('codebook')
                 .get<string>('nodeExecutable', 'node'),
+              PROGRAM_STATUS_ATTEMPTS,
             )
           ).version,
       )
@@ -1530,13 +1535,23 @@ export async function createEnvironment(
         dependencies: createProductChromeExtensionRunDependencies({
           workspace,
           chromeExecutable: chrome.binary,
-          // The build's Node is the one node-test and node-server runs use; none found reads as a refusal by name (`node-version`), never a crash.
+          server: {
+            ...createNodeServerRunUtilities(orphanStore),
+            resolveNode: async () =>
+              resolveExternalNode(
+                await requireNodeRunPrerequisites("the extension's server"),
+              ),
+          },
+          // The build's Node is the one node-test and node-server runs use; none found reads as a refusal by name (`node-version`), never a crash, and one that is slow to answer as what it is.
           resolveBuildNode: () =>
             resolveExternalNode(
               vscode.workspace
                 .getConfiguration('codebook')
                 .get<string>('nodeExecutable', 'node'),
-            ).catch(() => undefined),
+            ).catch((error: unknown) => {
+              if (error instanceof StudyError) throw error
+              return undefined
+            }),
           profileRoot: managedProfileRoot(process.platform, {
             environment: process.env,
             homeDirectory: homedir,

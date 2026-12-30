@@ -25,9 +25,11 @@ export class HistoryFakeExtensionRuntime extends FakeChromeExtensionRuntime {
     identity: ReturnType<typeof extensionIdentity>,
   ) => Promise<ChromeExtensionHistorySink | undefined>
   history?: ChromeExtensionHistorySink
+  /** What the declaration of this run told; the popup without a server unless a test names another. */
+  identity = extensionIdentity()
 
   override async prepare(): Promise<void> {
-    this.history = await this.beginHistory?.(extensionIdentity())
+    this.history = await this.beginHistory?.(this.identity)
     await super.prepare()
   }
 }
@@ -36,12 +38,14 @@ export class HistoryFakeExtensionRuntime extends FakeChromeExtensionRuntime {
  * Starts a chrome-extension run on a service whose learning storage is a real repository, with a fake run that feeds the history the service started.
  * @param context - The test whose end closes the service and removes the learning directory.
  * @param repositoryOptions - The repository's limit, for a full library.
+ * @param identity - What the declaration told; the popup without a server when omitted.
  * @returns The harness, the service, the run, its record and the repository.
  * @example const { run, record, service } = await startRecordedExtensionRun(context)
  */
 export async function startRecordedExtensionRun(
   context: TestContext,
   repositoryOptions: Parameters<typeof openServerRepository>[1] = {},
+  identity = extensionIdentity(),
 ) {
   const harness = await createHarness()
   context.after(() => harness.close())
@@ -49,6 +53,7 @@ export async function startRecordedExtensionRun(
   harness.service.nodeHistoryRepository = repository
   harness.service.nodeHistoryStore = repository.testHistories
   const run = new HistoryFakeExtensionRuntime()
+  run.identity = identity
   harness.service.environment.createChromeExtensionRun = async (input) => {
     run.beginHistory = input.beginHistory
     return run

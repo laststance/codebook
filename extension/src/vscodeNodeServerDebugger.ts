@@ -28,17 +28,18 @@ import type {
   StopIndex,
 } from './domainTypes'
 import { StudyError } from './errors'
-import type {
-  BunScriptGateOutcome,
-  NodeServerArmedStop,
-  NodeServerDebugger,
-  NodeServerDebuggerHandlers,
-  NodeServerDebuggerInput,
-  NodeServerDebuggerPause,
-  NodeServerRequestContext,
-  NodeServerStopCapture,
-  NodeServerStopTarget,
-  ServerRuntime,
+import {
+  StopBoundElsewhereError,
+  type BunScriptGateOutcome,
+  type NodeServerArmedStop,
+  type NodeServerDebugger,
+  type NodeServerDebuggerHandlers,
+  type NodeServerDebuggerInput,
+  type NodeServerDebuggerPause,
+  type NodeServerRequestContext,
+  type NodeServerStopCapture,
+  type NodeServerStopTarget,
+  type ServerRuntime,
 } from './nodeServerDebugger'
 import {
   OwnedBreakpointMovedError,
@@ -50,6 +51,7 @@ import {
 } from './runtimeSupport/bunScriptHold'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import { NODE_REQUEST_CONTEXT_PRELOAD } from './runtimeSupport/nodeRequestContextPath'
+import { SERVED_REQUEST_PRELOAD } from './runtimeSupport/servedRequestPath'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
@@ -96,6 +98,7 @@ type StackBody = DebugProtocol.StackTraceResponse['body']
 const SKIPPED_FILES = [
   '<node_internals>/**',
   fileURLToPath(NODE_REQUEST_CONTEXT_PRELOAD),
+  fileURLToPath(SERVED_REQUEST_PRELOAD),
   BUN_INSPECTOR_BOOTSTRAP,
 ]
 
@@ -1469,7 +1472,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
           ? error.place
           : breakpoint.refusedPlace(session)
       if (!place) throw error
-      throw new Error(
+      throw new StopBoundElsewhereError(
         boundElsewhereRefusalText(
           { line: target.line, column: target.column },
           place,
@@ -1512,12 +1515,14 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       if (stop.token !== this.entryToken && this.isNewestPausedStop(stop))
         this.enqueueClassification(stop)
     // The entry pause is continued exactly once, and only while it is still its thread's newest pause: a learner who continued it first, with the thread stopped again since, leaves nothing Codebook may resume.
-    if (isEntry && this.isNewestPausedStop(first))
-      await awaitResponse(
-        session.customRequest('continue', { threadId: first.threadId }),
-        'the entry continuation',
-        signal,
-      )
+    if (!isEntry || !this.isNewestPausedStop(first)) return
+    // A Stop can come between the wait and this line: nothing is sent then, since the process is about to be ended.
+    signal.throwIfAborted()
+    await awaitResponse(
+      session.customRequest('continue', { threadId: first.threadId }),
+      'the entry continuation',
+      signal,
+    )
   }
 
   /** Evaluates one expression quietly over the bound CDP proxy, returning its primitive value or `undefined` when it threw. */
@@ -2093,13 +2098,10 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       await this.untilWindowVerdictIsFinal(stop)
       if (!this.unreportedStops.has(stop.token)) return
     }
-    // Only a declared hit that arrived inside the request window is judged by its context: the run holds any other one outside the request whatever its context says.
-    const requestContext =
-      declaredStopIndex !== undefined &&
-      frame &&
-      stop.inRequestWindowAtStop === true
-        ? await this.requestContextAt(session, frame)
-        : undefined
+    const { requestContext, answerAtStop } =
+      declaredStopIndex !== undefined && frame
+        ? await this.askAtDeclaredHit(session, stop, frame)
+        : {}
     // A stop whose thread ran on while its context was read is no pause any more.
     if (!this.unreportedStops.has(stop.token)) return
     const isCodebooksHit = this.isCodebooksHit(
@@ -2120,16 +2122,48 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       location: this.locationOf(frame),
       // The learner asked for this stop: the run holds it as the learner's before any other rule.
       ...(stop.learnerRequested ? { learnerRequested: true } : {}),
-      // The window and its sign-in phase as they stood when the stop arrived, the same state the ledger verdict above used; none for a run that does not judge by the arrival window.
-      ...(stop.inRequestWindowAtStop === undefined
-        ? {}
-        : {
-            inRequestWindowAtStop: stop.inRequestWindowAtStop,
-            inSignInAtStop: stop.inSignInAtStop,
-          }),
+      ...this.windowAtStop(stop),
       // What the request's own context answered on the paused frame; none when nothing answered.
       ...(requestContext ? { requestContext } : {}),
+      ...(answerAtStop === undefined ? {} : { answerAtStop }),
     })
+  }
+
+  /**
+   * Asks the paused process, on the frame of a declared hit, what the run needs to judge or to tell it.
+   * Called by {@link classifyAndReport} once the hit's window verdict is final.
+   * @returns The request's own context for a hit that arrived inside the request window (the run holds any other one outside the request whatever its context says), and the answer to the run's `expressionAtStop`; each absent when it was not asked or not answered.
+   */
+  private async askAtDeclaredHit(
+    session: vscode.DebugSession,
+    stop: NativeStop,
+    frame: DebugProtocol.StackFrame,
+  ): Promise<{
+    requestContext?: NodeServerRequestContext
+    answerAtStop?: string
+  }> {
+    const { expressionAtStop } = this.input
+    return {
+      requestContext: stop.inRequestWindowAtStop
+        ? await this.requestContextAt(session, frame)
+        : undefined,
+      answerAtStop:
+        expressionAtStop === undefined
+          ? undefined
+          : await this.readAtFrame(session, frame, expressionAtStop),
+    }
+  }
+
+  /** Gives the request window and its sign-in phase as they stood when a stop arrived, the same state its ledger verdict used; nothing for a run that does not judge by the arrival window. Called by {@link classifyAndReport}. */
+  private windowAtStop(
+    stop: NativeStop,
+  ): Pick<NodeServerDebuggerPause, 'inRequestWindowAtStop' | 'inSignInAtStop'> {
+    return stop.inRequestWindowAtStop === undefined
+      ? {}
+      : {
+          inRequestWindowAtStop: stop.inRequestWindowAtStop,
+          inSignInAtStop: stop.inSignInAtStop,
+        }
   }
 
   /**
@@ -2175,12 +2209,31 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     session: vscode.DebugSession,
     frame: DebugProtocol.StackFrame,
   ): Promise<NodeServerRequestContext | undefined> {
+    return requestContextAnswerOf(
+      await this.readAtFrame(
+        session,
+        frame,
+        NODE_SERVER_REQUEST_CONTEXT_EXPRESSION,
+      ),
+    )
+  }
+
+  /**
+   * Reads one constant expression on a paused frame, within {@link NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS}.
+   * @returns The result's text as the adapter renders it; `undefined` once the release began, and for a runtime that refused or did not answer in time.
+   * @example await this.readAtFrame(session, frame, SERVED_REQUEST_EXPRESSION) // => "'none'"
+   */
+  private async readAtFrame(
+    session: vscode.DebugSession,
+    frame: DebugProtocol.StackFrame,
+    expression: string,
+  ): Promise<string | undefined> {
     // The release aborts every read; a stop it meets is no declared stop any more.
     if (this.releaseBegun) return undefined
     try {
       const answer: unknown = await awaitResponse(
         session.customRequest('evaluate', {
-          expression: NODE_SERVER_REQUEST_CONTEXT_EXPRESSION,
+          expression,
           frameId: frame.id,
           context: 'repl',
         }),
@@ -2189,11 +2242,11 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         NODE_SERVER_REQUEST_CONTEXT_TIMEOUT_MS,
       )
       // The adapter's body carries the string result; anything else is no answer.
-      return requestContextAnswerOf(
+      const result: unknown =
         typeof answer === 'object' && answer !== null
           ? Reflect.get(answer, 'result')
-          : undefined,
-      )
+          : undefined
+      return typeof result === 'string' ? result : undefined
     } catch (error) {
       this.input.record('node-server.debugger-error', {
         message: error instanceof Error ? error.message : String(error),
@@ -2518,6 +2571,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         maxFrames: NODE_REPLAY_DEBUG_MAX_FRAMES,
         maxVariables: NODE_REPLAY_DEBUG_MAX_VARIABLES,
         maxDepth: NODE_REPLAY_DEBUG_MAX_DEPTH,
+        ...(this.input.savesLocalsFirst ? { topLevelFirst: true } : {}),
       },
     })
     assertCurrent()
@@ -2673,6 +2727,20 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
             thread !== pause.threadId &&
             (countsOwnStops || !this.livePauses.get(token)?.isCodebooksHit),
         ))
+    )
+  }
+
+  async retireStop(
+    declaredStopIndex: StopIndex,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const armed = this.armed.find(
+      ({ target }) => target.declaredStopIndex === declaredStopIndex,
+    )
+    if (!armed || armed.breakpoint.retired) return
+    await untilAborted(
+      armed.breakpoint.retire(this.boundSession(), this.abort.signal),
+      signal,
     )
   }
 

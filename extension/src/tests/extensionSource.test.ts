@@ -3,6 +3,10 @@ import { mkdir, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
+import type {
+  ChromeExtensionConfiguration,
+  DeclaredBrowserStop,
+} from '../chromeExtensionConfigSchemas'
 import { StudyError } from '../errors'
 import {
   prepareExtensionSource,
@@ -27,6 +31,10 @@ import {
 
 const EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop'
 const NODE_24 = { executable: '/usr/local/bin/node', version: '24.1.0' }
+
+/** The first declared stop, which each of these declarations sets in the test browser. */
+const firstStopOf = ({ stops }: ChromeExtensionConfiguration) =>
+  stops[0] as DeclaredBrowserStop
 
 /** The environment a resolver would hand a source after reading the load root's manifest. */
 async function environmentOf(
@@ -87,7 +95,11 @@ test('an unpacked stop in a statically loaded file resolves with the file hash',
     join(source.loadRoot, 'popup/popup.html'),
   )
   // Act
-  const stop = await source.resolveStop(configuration.stops[0]!, 0, environment)
+  const stop = await source.resolveStop(
+    firstStopOf(configuration),
+    0,
+    environment,
+  )
   // Assert
   assert.deepEqual(stop, {
     index: 1,
@@ -115,7 +127,7 @@ test('an unpacked stop in a file the page does not load is refused', async (cont
     join(source.loadRoot, 'popup/popup.html'),
   )
   // Act
-  const refusal = source.resolveStop(configuration.stops[0]!, 0, environment)
+  const refusal = source.resolveStop(firstStopOf(configuration), 0, environment)
   // Assert
   await assert.rejects(refusal, (error: unknown) => {
     assert.ok(error instanceof StudyError)
@@ -163,7 +175,11 @@ test('a wxt-build page stop resolves to the project source with the executed tex
     join(source.loadRoot, 'options.html'),
   )
   // Act
-  const stop = await source.resolveStop(configuration.stops[0]!, 0, environment)
+  const stop = await source.resolveStop(
+    firstStopOf(configuration),
+    0,
+    environment,
+  )
   // Assert
   assert.equal(stop.path, 'ext/src/entrypoints/options/App.ts')
   assert.equal(
@@ -193,7 +209,11 @@ test('a wxt-build service-worker stop resolves through the worker chunk map', as
     join(source.loadRoot, 'options.html'),
   )
   // Act
-  const stop = await source.resolveStop(configuration.stops[1]!, 1, environment)
+  const stop = await source.resolveStop(
+    configuration.stops[1] as DeclaredBrowserStop,
+    1,
+    environment,
+  )
   // Assert
   assert.equal(stop.context, 'service-worker')
   assert.equal(stop.executedText, BACKGROUND_SOURCE)
@@ -219,7 +239,7 @@ test('a wxt-build stop in an unlisted file is refused with the sources the conte
     join(source.loadRoot, 'options.html'),
   )
   // Act
-  const refusal = source.resolveStop(configuration.stops[0]!, 0, environment)
+  const refusal = source.resolveStop(firstStopOf(configuration), 0, environment)
   // Assert
   await assert.rejects(refusal, (error: unknown) => {
     assert.ok(error instanceof StudyError)
@@ -363,7 +383,11 @@ test('a wxt-build stop still resolves when the private folder is reached through
     source.loadRoot,
     join(source.loadRoot, 'options.html'),
   )
-  const stop = await source.resolveStop(configuration.stops[0]!, 0, environment)
+  const stop = await source.resolveStop(
+    firstStopOf(configuration),
+    0,
+    environment,
+  )
   // Assert
   assert.equal(
     source.loadRoot,

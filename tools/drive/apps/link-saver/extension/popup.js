@@ -24,4 +24,9 @@ save.addEventListener('click', async () => {
   state.textContent = `Saved as number ${reply.count}`
 })
 
+document.querySelector('#quit').addEventListener('click', async () => {
+  const answer = await fetch('http://127.0.0.1:4230/quit').catch(() => null)
+  state.textContent = answer ? 'The server answered' : 'The server is gone'
+})
+
 void show()

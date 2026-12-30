@@ -197,10 +197,15 @@ export function buildInspectExtensionInputDeclaration(): string {
     const element = matches[0];
     if (matches.length !== 1 || element !== this || !(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement))
       return { ready: false, reason: 'unique-text-control-required' };
+    // As {@link inspectInput}: a text that may have gone to another field comes before what became of this one.
+    if (input.phase === 'verify' && element.value !== input.text && activeEl() !== element && activeEl() !== document.body)
+      return { ready: false, reason: 'input-changed-and-left' };
     const failure = checkControl(element, hitAt, isVisible);
     if (failure) return { ready: false, reason: failure };
     if (input.phase === 'verify')
-      return { ready: element.value === input.text && activeEl() === element, reason: 'input-result-changed' };
+      return element.value === input.text
+        ? { ready: activeEl() === element, reason: 'input-focus-changed' }
+        : { ready: false, reason: activeEl() === element ? 'input-result-changed' : 'input-changed-and-left' };
     element.focus();
     element.select();
     return {

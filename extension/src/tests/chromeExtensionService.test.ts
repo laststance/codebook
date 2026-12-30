@@ -492,6 +492,30 @@ test('a chrome-extension start uses the start prerequisites and never the full p
   assert.deepEqual(calls, ['chromeExtensionStartPrerequisites'])
 })
 
+test('a second Stop ends a server that the first one could not end, and a third has nothing left to do', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { service, record, run } = await startFakeChromeExtensionRun(harness)
+  run.serverLeft = 4711
+  const stop = async () => {
+    const { state } = await service.stopForTool({
+      instanceId: service.instanceId,
+      runId: record.id,
+    })
+    return state.chromeExtension?.cleanup
+  }
+  // Act
+  const answers = [await stop(), await stop(), await stop()]
+  // Assert
+  assert.deepEqual(answers, [
+    { profileLeft: false, exitConfirmed: true, serverLeft: 4711 },
+    { profileLeft: false, exitConfirmed: true },
+    { profileLeft: false, exitConfirmed: true },
+  ])
+  assert.equal(run.calls.filter((call) => call === 'stop').length, 2)
+})
+
 // protects=B2, SR22: a stop before the last click ends the run completed with a partial result, no observation, nothing claimable and no error; fails_when=the run reads failed or carries RUNTIME_FAILED; no_claim=the real run's stop path
 test('a stop before the last click reads completed with a partial result, no observation and no error', async (context) => {
   // Arrange

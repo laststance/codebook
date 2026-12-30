@@ -111,9 +111,9 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedNodeNativeTestBootstrap, true)
   assert.equal(receipt.isolatedNodeNativeTestReporter, true)
   assert.equal(receipt.isolatedWikiFigure, true)
-  assert.equal(checked.extension.version, '0.2.210')
-  assert.equal(checked.extension.apiVersion, '1.79')
-  assert.equal(checked.entries, 81)
+  assert.equal(checked.extension.version, '0.2.211')
+  assert.equal(checked.extension.apiVersion, '1.80')
+  assert.equal(checked.entries, 82)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -155,6 +155,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     /\(__dirname, "nodeRequestContext\.js"\)/,
   )
   assert.ok(original.has('extension/dist/nodeRequestContext.js'))
+  assert.ok(original.has('extension/dist/servedRequest.js'))
   // Codebook's baseline switch is found the same way, beside dist/extension.js, and ships as its own bundle there.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),

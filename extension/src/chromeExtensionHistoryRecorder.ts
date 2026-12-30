@@ -16,19 +16,21 @@ import type { ExtensionHistorySummary } from './chromeExtensionHistoryTypes'
 import type { ChromeExtensionHistoryWriter } from './chromeExtensionHistoryWriter'
 import { extensionObservationResult } from './chromeExtensionObservation'
 import {
-  CHROME_EXTENSION_HISTORY_HEADER_FORMATS,
   EXTENSION_HISTORY_DRAIN_TIMEOUT_MS,
   EXTENSION_HISTORY_REASON_CODES,
   EXTENSION_HISTORY_RESULT_UNREAD_CAUSE,
   EXTENSION_HISTORY_START_BOUND_MS,
+  EXTENSION_SERVER_CONTEXT,
 } from './constants'
 import type { StudyId } from './domainTypes'
 import { HistoryLimitReachedError } from './nodeHistoryJournalWriter'
 import type { ChromeExtensionObserved } from './runtime'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
+import { extensionHistoryHolds } from './utils/extensionHistoryHolds'
 import type { ExtensionRequestsFact } from './utils/extensionRequestsFact'
 import { maskSavedFacts } from './utils/maskSavedFacts'
 import { sealWithTransientRetry } from './utils/sealWithTransientRetry'
+import type { ServedRequestFact } from './utils/servedRequestFact'
 import {
   SEAL_DEADLINE_PASSED,
   startSealDeadline,
@@ -99,6 +101,8 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private readonly knownPauseIds = new Set<string>()
   /** What the extension had sent up to each pause. */
   private readonly requestsByPause = new Map<string, ExtensionRequestsFact>()
+  /** Which request of the extension its own server was answering at each pause of the server. */
+  private readonly servedByPause = new Map<string, ServedRequestFact>()
   /** Document generation recorded for each format-3 pause at open time so late pins keep their pause's generation. */
   private readonly pauseDocumentGenerations = new Map<string, number>()
   /** Pauses whose screenshot capture failed in the live run (e.g. before a reloaded document painted). */
@@ -276,6 +280,10 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     )
   }
 
+  servedRequestRead(pauseId: string, served: ServedRequestFact): void {
+    this.servedByPause.set(pauseId, served)
+  }
+
   requestsRead(pauseId: string, requests: ExtensionRequestsFact): void {
     this.requestsByPause.set(pauseId, requests)
   }
@@ -286,7 +294,7 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
 
   pauseClosed(
     pauseId: string,
-    reason: 'continue' | 'worker-lost',
+    reason: 'continue' | 'worker-lost' | 'server-ended',
     endedAtMs?: number,
   ): void {
     this.safely(() => this.closePause(pauseId, reason, endedAtMs))
@@ -303,23 +311,26 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private resultFactsOf({
     requests,
     stopsMissed,
+    serverEnded,
   }: ExtensionHistoryResultFacts): Pick<
     ExtensionHistoryEntryOf<'result'>,
-    'requests' | 'stopsMissed'
+    'requests' | 'stopsMissed' | 'serverEnded'
   > {
-    if (!this.holdsOperations) return {}
+    if (!this.holds('operations')) return {}
     return {
       ...(requests === undefined ? {} : { requests: [...requests] }),
       ...(stopsMissed === undefined ? {} : { stopsMissed: [...stopsMissed] }),
+      ...(serverEnded === undefined || !this.holds('server')
+        ? {}
+        : { serverEnded }),
     }
   }
 
-  /** Whether the history's format holds requests, the operation of a stop and the stops missed. */
-  private get holdsOperations(): boolean {
-    return (
-      this.writer.header.formatVersion ===
-      CHROME_EXTENSION_HISTORY_HEADER_FORMATS.operations
-    )
+  /** Whether the format of this history holds what a later one added. @example this.holds('server') // => false for a popup without a server */
+  private holds(
+    addition: Parameters<typeof extensionHistoryHolds>[0],
+  ): boolean {
+    return extensionHistoryHolds(addition, this.writer.header.formatVersion)
   }
 
   private resultObservedNow(
@@ -445,11 +456,12 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     this.sealed = { summary, hash }
   }
 
-  /** Why a still-open pause closed when the run ended: its worker went away, the surface was lost, or the run simply ended. */
+  /** Why a still-open pause closed when the run ended: its worker went away, the surface was lost, or the run simply ended. A pause of the extension's own server ends with the run: the server goes on without the surface. */
   private closeReasonOf(
     pause: ExtensionHistoryPause,
     end: ExtensionHistoryEnd,
   ): ExtensionPauseCloseReason {
+    if (pause.context === EXTENSION_SERVER_CONTEXT) return 'run-ended'
     if (
       (end.failureCode === 'SERVICE_WORKER_RESTARTED' ||
         end.failureCode === 'SERVICE_WORKER_LOST') &&
@@ -469,14 +481,18 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   ): void {
     if (!this.openPauses.delete(pauseId)) return
     const requests = this.requestsByPause.get(pauseId)
+    const servesRequest = this.servedByPause.get(pauseId)
     this.write(
       this.writer.appendPauseClose({
         pauseId,
         reason,
         ...(endedAtMs === undefined ? {} : { endedAtMs }),
-        ...(requests === undefined || !this.holdsOperations
+        ...(requests === undefined || !this.holds('operations')
           ? {}
           : { requests }),
+        ...(servesRequest === undefined || !this.holds('server')
+          ? {}
+          : { servesRequest }),
       }),
     )
   }

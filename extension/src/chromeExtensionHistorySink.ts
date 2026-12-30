@@ -9,6 +9,7 @@ import type { OneBasedLine, StopNumber } from './domainTypes'
 import type { ChromeExtensionObserved } from './runtime'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
 import type { ExtensionRequestsFact } from './utils/extensionRequestsFact'
+import type { ServedRequestFact } from './utils/servedRequestFact'
 
 /** The identity of one declared pause as the history journals it. */
 export type ExtensionHistoryPause = {
@@ -18,7 +19,7 @@ export type ExtensionHistoryPause = {
   context: ExtensionStopContext
   /** 1-based index of the declared stop. */
   stopIndex: StopNumber
-  /** The surface URL for a page or content-script stop; `chrome-extension://<id>/<workerPath>` for a worker stop. */
+  /** The surface URL for a page or content-script stop; `chrome-extension://<id>/<workerPath>` for a worker stop; the address of the extension's own server for a stop in it. */
   targetUrl: string
   /** Incremented for each new worker child session; 0 for page and content-script stops. */
   workerGeneration: number
@@ -32,6 +33,8 @@ export type ExtensionHistoryResultFacts = {
   requests?: readonly ExtensionRequestsFact[]
   /** The declared stops the run went without, and why. */
   stopsMissed?: readonly ExtensionMissedStop[]
+  /** How the extension's own server ended by itself, once it did. */
+  serverEnded?: { exitCode: number | null; signal: string | null }
 }
 
 /**
@@ -51,15 +54,17 @@ export interface ChromeExtensionHistorySink {
   captured(pauseId: string, capture: CapturedExtensionStop): void
   /** What the extension had sent up to an open pause; the end of the pause keeps it. A repeat changes nothing. */
   requestsRead?(pauseId: string, requests: ExtensionRequestsFact): void
+  /** Which request of the extension its server was answering at an open pause; the end of the pause keeps it. A repeat changes nothing. */
+  servedRequestRead?(pauseId: string, served: ServedRequestFact): void
   /** The history's run clock in milliseconds since the run began; the tracker reads it when a pause vanishes, to date a close it journals later. */
   nowMs(): number
   /**
-   * The pause ended on its own account: it was continued, or its worker went away.
+   * The pause ended on its own account: it was continued, its worker went away, or the server it stood in ended.
    * @param endedAtMs - When the pause left the debugger's open set, when that was earlier than this call.
    */
   pauseClosed(
     pauseId: string,
-    reason: 'continue' | 'worker-lost',
+    reason: 'continue' | 'worker-lost' | 'server-ended',
     endedAtMs?: number,
   ): void
   /** The run read its observation. */
@@ -89,6 +94,8 @@ export type ExtensionHistoryIdentity = {
   }[]
   /** The page that a popup opened over. */
   tab?: ExtensionHistoryHeader['tab']
+  /** The extension's own server; absent for a run that starts none. */
+  apiServer?: ExtensionHistoryHeader['apiServer']
   /** The Chrome that runs the extension, as `--version` reports it. */
   chromeVersion: string
   /** What built the extension; absent for an unpacked run. */

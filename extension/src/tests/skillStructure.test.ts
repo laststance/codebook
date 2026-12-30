@@ -200,6 +200,12 @@ test('the run kinds of SKILL.md send each kind of question to its profile and re
     "**Run kinds.** For a new run, choose the profile from the question and `codebook_status`, then read its start page, the `helpUri` there (for `repository-browser` that of the ready adapter): a complete configuration, the rules and the calls to the first stop. Before `codebook_start`, tell the learner what its `tellTheLearnerFirst` holds; read only sections it lists for points left open. A section's address: `codebook://help/repository-browser/nextReverseProxy`; an error's recovery: `codebook://help/errors/<code>`. Read the reference of the run's kind once it has started, before you inspect, continue, save or replay it, or answer without a run. For a run in progress, take the `profile` from its run resource; for a saved study, from the run it saved. A question of two kinds: read both. Several pages of a Next app are one run. Stopping needs no reference: call `codebook_stop` when the learner asks, or when a reference cannot be read.",
   )
   assert.deepEqual(rows, [
+    // First, since a popup that a web framework builds reads like a web app too.
+    [
+      "The repository's own Chrome extension (popup, page, worker, content script; Vite-built too) and its server",
+      '`chrome-extension`',
+      '`references/test-extension-script-runs.md`',
+    ],
     [
       "The repository's own web app (a page, a form, signing in) or what its server does for it, or a Node HTTP server or API route asked on its own",
       '`repository-browser`, or `node-server` for a server with no screen',
@@ -221,17 +227,12 @@ test('the run kinds of SKILL.md send each kind of question to its profile and re
       '`references/test-extension-script-runs.md`',
     ],
     [
-      "The repository's own Chrome extension",
-      '`chrome-extension`',
-      '`references/test-extension-script-runs.md`',
-    ],
-    [
-      'What a Node or Bun script of the repository does',
+      'What a Node or Bun script does',
       '`node-script`',
       '`references/test-extension-script-runs.md`',
     ],
     [
-      'A Rust test of a Cargo workspace, or what Rust code does when a test calls it',
+      'A Rust test, or what Rust code does when a test calls it',
       '`rust-test`',
       '`references/test-extension-script-runs.md`',
     ],
@@ -241,12 +242,12 @@ test('the run kinds of SKILL.md send each kind of question to its profile and re
       '`references/test-extension-script-runs.md`',
     ],
     [
-      'A Swift test of a package (`swift test`), or one that a script builds with `swiftc`',
+      'A Swift test (`swift test`), or one that a script builds with `swiftc`',
       '`swift-test`',
       '`references/test-extension-script-runs.md`',
     ],
     [
-      'What a Bash script of the repository does',
+      'What a Bash script does',
       '`bash-script`',
       '`references/test-extension-script-runs.md`',
     ],

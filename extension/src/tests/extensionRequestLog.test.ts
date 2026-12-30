@@ -312,7 +312,7 @@ test('a pause behind a loaded picture alone says that no request of the code was
 })
 
 // protects=the run waits for an answer that code can wait for, and for no other; fails_when=an answered request or a beacon keeps the opening open, or an open one does not; no_claim=how long the run waits (chromeExtensionOpening.test.ts)
-test('an operation waits for its open request until it is answered, and never for a beacon', () => {
+test('an operation waits for its open request until the whole answer is there, and never for a beacon', () => {
   // Arrange
   const log = openedLog()
   log.start(
@@ -330,12 +330,38 @@ test('an operation waits for its open request until it is answered, and never fo
     timestamp: 500.03,
     response: { status: 200 },
   })
+  const whileBodyComes = log.hasUnanswered(0)
+  const afterTwoSeconds = log.hasUnanswered(0, Date.now() + 2_000)
+  log.finished('popup', { requestId: '2', timestamp: 500.04 })
 
   // Assert
   assert.deepEqual(
-    [besideBeacon, whileOpen, log.hasUnanswered(0)],
-    [false, true, false],
+    [besideBeacon, whileOpen, whileBodyComes, afterTwoSeconds],
+    [false, true, true, false],
   )
+  assert.equal(log.hasUnanswered(0), false)
+})
+
+// Value: protects=a server that stands at a stop between its first line and its body: the time a learner reads there is not taken for the body's, so the run still waits for the answer once they go on; fails_when=the result is read before the resumed route has answered; seam=the clock is the caller's; no_claim=a real server
+test('the time at a stop does not use up the wait for the rest of an answer', () => {
+  // Arrange
+  const log = openedLog()
+  log.start('surface', 'popup', sent('1', 'http://localhost:4230/a', 20))
+  log.answered('popup', {
+    requestId: '1',
+    timestamp: 500.03,
+    response: { status: 200 },
+  })
+  const answeredAtMs = Date.now()
+
+  // Act
+  log.noteStop(true, answeredAtMs + 100)
+  log.noteStop(false, answeredAtMs + 6_100)
+  const rightAfterTheStop = log.hasUnanswered(0, answeredAtMs + 6_200)
+  const twoSecondsLater = log.hasUnanswered(0, answeredAtMs + 8_200)
+
+  // Assert
+  assert.deepEqual([rightAfterTheStop, twoSecondsLater], [true, false])
 })
 
 // protects=an extension that starts with many requests is followed to the answer of the last one; fails_when=a request behind the listed ones is forgotten, so the opening ends before its answer; no_claim=how many a popup sends
@@ -348,12 +374,14 @@ test('an operation waits for a request that is only counted too', () => {
       'popup',
       sent(String(index), `http://localhost:4230/${index}`, index),
     )
-  const answer = (requestId: string): void =>
+  const answer = (requestId: string): void => {
     log.answered('popup', {
       requestId,
       timestamp: 500.03,
       response: { status: 200 },
     })
+    log.finished('popup', { requestId, timestamp: 500.04 })
+  }
   for (let index = 1; index <= 8; index += 1) answer(String(index))
 
   // Act
@@ -413,4 +441,50 @@ test('a list without a request that left some out does not say that none was obs
     sentence,
     'No request of the extension is listed before any operation. 2 more requests are not listed.',
   )
+})
+
+// protects=an extension that listens to an event stream comes to its result; fails_when=a stream, whose answer has no end, is waited for like an ordinary answer; no_claim=a fetch that reads a stream, which costs the wait its bound
+test('an operation does not wait for the end of an event stream', () => {
+  // Arrange
+  const log = openedLog()
+  log.start(
+    'surface',
+    'popup',
+    sent('1', 'http://localhost:4230/news', 10, { type: 'EventSource' }),
+  )
+
+  // Act
+  const beforeItsStart = log.hasUnanswered(0)
+  log.answered('popup', {
+    requestId: '1',
+    timestamp: 500.03,
+    response: { status: 200 },
+  })
+
+  // Assert
+  assert.deepEqual([beforeItsStart, log.hasUnanswered(0)], [true, false])
+})
+
+// protects=an operation whose service worker went away is over; fails_when=the answer that the worker waited for is still waited for, so each such press costs the bound of the wait; no_claim=when Chrome ends a worker
+test('an operation does not wait for a part of the extension that is gone', () => {
+  // Arrange
+  const log = openedLog()
+  log.start(
+    'service-worker',
+    'worker',
+    sent('1', 'http://localhost:4230/a', 10),
+  )
+  log.start(
+    'service-worker',
+    'worker-2',
+    sent('1', 'http://localhost:4230/b', 20),
+  )
+
+  // Act
+  log.gone('worker')
+  const whileOneIsLeft = log.hasUnanswered(0)
+  log.gone('worker-2')
+
+  // Assert
+  assert.deepEqual([whileOneIsLeft, log.hasUnanswered(0)], [true, false])
 })

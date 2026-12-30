@@ -111,3 +111,22 @@ test('a source that cannot be read, or that the run does not have, moves no stop
   assert.deepEqual(moves, ['unreadable', 'unreadable'])
   assert.deepEqual(accepted, [false, false])
 })
+
+// Value: protects=a stop on an exported value that begins on the next line is known as that stop; fails_when=the word `export` makes a statement of its own, so the run takes the pause for somebody else's; why_new=outside check of Cycle 0214, seen with Node's own inspector; seam=the rule over the text
+test('a stop on an exported declaration may stand on the later lines of its value', () => {
+  // Arrange, Act, Assert
+  assert.deepEqual(
+    acceptedLines(['export const link =', '  String(1)', 'say(link)'], {
+      line: 1,
+      column: 1,
+    }),
+    [2],
+  )
+  assert.deepEqual(
+    acceptedLines(['export function read() {', '  return 1', '}'], {
+      line: 1,
+      column: 1,
+    }),
+    [],
+  )
+})

@@ -95,9 +95,25 @@ test('the bundled skill names the context of an extension stop, keeps facts apar
 
   // Assert
   for (const rule of [
-    'page, content script or service worker',
+    'page, content script, service worker or its own server',
     'keep observed facts apart from source reasoning',
     'continue with the `continueArguments` the run resource lists for that pause',
+  ])
+    assert.ok(paragraph.includes(rule), rule)
+})
+
+// protects=the skill's route to an extension's own server: declared from API 1.80 on, its stops told by the server's own word for the request, and no value typed into the chat; fails_when=the chat starts the server itself, asks for a token in the chat, or sends apiServer to an older Codebook; no_claim=what a model does with the text
+test('the bundled skill lets Codebook start the extension’s own server and the learner type a secret value in the editor', async () => {
+  // Arrange / Act
+  const paragraph = await readExtensionRuns()
+
+  // Assert
+  for (const rule of [
+    'declare the server in the same run from API 1.80 on (`apiServer`, a popup or a page only, Node, `tsx` or `ts-node` only)',
+    'give each stop in it `context: "api-server"` with a path relative to the repository and `afterClick`',
+    'Never start the server yourself',
+    'name its storage key in `seed.secrets` from API 1.80 on, say what the box in the editor will ask for, and never ask for the value in the chat',
+    'tell `servesRequest.sentence`: which request of the extension the server is answering, or why none can be named',
   ])
     assert.ok(paragraph.includes(rule), rule)
 })

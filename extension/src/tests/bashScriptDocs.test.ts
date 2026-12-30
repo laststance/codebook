@@ -189,7 +189,7 @@ test('the bundled skill sends a Bash script to its profile and tells the chat to
   // Assert
   assert.ok(
     entry.includes(
-      '| What a Bash script of the repository does | `bash-script` | `references/test-extension-script-runs.md` |',
+      '| What a Bash script does | `bash-script` | `references/test-extension-script-runs.md` |',
     ),
   )
   assert.ok(Buffer.byteLength(entry) < 9_000)

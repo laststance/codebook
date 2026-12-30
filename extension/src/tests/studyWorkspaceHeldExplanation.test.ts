@@ -77,6 +77,18 @@ const showExplanation = async (harness: Harness): Promise<void> => {
   )
 }
 
+/** Opens a test's replay from the list and gives what Run and Debug was told from then on, which comes a moment after the opening. */
+const openFromList = async (harness: Harness, studyId: string) => {
+  const shownBefore = harness.historicalDebugPresentations.length
+  await harness.reader.savedReplays.open(`node-test:${studyId}`)
+  await waitUntil(
+    () => harness.historicalDebugPresentations.length > shownBefore,
+    'what Run and Debug shows at the opening',
+    READER_RESULT_BOUND_MS,
+  )
+  return harness.historicalDebugPresentations.slice(shownBefore)
+}
+
 /** Starts the editor again over the same storage and opens the replay there; gives what the panes were told last. */
 const openAfterRestart = async (harness: Harness, studyId: string) => {
   await harness.reader.dispose()
@@ -364,11 +376,9 @@ test('Run and Debug that stands in front already shows no value of the place a r
   const { harness, studyId } = await windowThatAsks()
   try {
     const revealsBefore = harness.variablesViewReveals.length
-    const shownBefore = harness.historicalDebugPresentations.length
 
     // Act
-    await harness.reader.savedReplays.open(`node-test:${studyId}`)
-    const atOpen = harness.historicalDebugPresentations.slice(shownBefore)
+    const atOpen = await openFromList(harness, studyId)
     const inspectAtOpen =
       lastView(harness)?.nodeHistoryPosition?.debuggerAvailable
     await showExplanation(harness)
@@ -414,8 +424,7 @@ for (const { move, message } of [
     // Arrange
     const { harness, studyId } = await windowThatAsks()
     try {
-      await harness.reader.savedReplays.open(`node-test:${studyId}`)
-      const held = harness.historicalDebugPresentations.at(-1)
+      const held = (await openFromList(harness, studyId)).at(-1)
 
       // Act
       harness.receiveContext({
@@ -448,8 +457,7 @@ test('the values come once the chat saves the explanation again without its ques
   // Arrange
   const { harness, studyId } = await windowThatAsks()
   try {
-    await harness.reader.savedReplays.open(`node-test:${studyId}`)
-    const held = harness.historicalDebugPresentations.at(-1)
+    const held = (await openFromList(harness, studyId)).at(-1)
 
     // Act
     await askAlso(harness, studyId, [])

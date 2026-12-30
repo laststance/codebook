@@ -59,6 +59,7 @@ import type {
 } from './constants'
 import {
   ACTIVE_TIMEOUT_MS,
+  DEBUG_PROXY_ANSWER_TIMEOUT_MS,
   API_PROCESS_PROBE_MS,
   LARAVEL_ADAPTER,
   NEXT_LIBRARY_WRAPPED_WAIT_MS,
@@ -706,7 +707,7 @@ import {
 } from './utils/stopTurnRules'
 import { takenStopPosition } from './utils/takenStopPosition'
 import { thrownMessage } from './utils/thrownMessage'
-import { typedFieldNoteOf, valueCheckOf } from './utils/typedTextWords'
+import { fieldNoteOf, valueCheckOf } from './utils/typedTextWords'
 import { unavailableImageReasonOf } from './utils/unavailableImageReasonOf'
 import { unreadRequiredInspections } from './utils/unreadRequiredInspections'
 import { tellsWindowFocus, untilWindowFocus } from './utils/untilWindowFocus'
@@ -13204,6 +13205,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
               this.alive()
               const identity = await target.verify(candidate, this.abort.signal)
               this.alive()
+              await candidate.leaveWorkerThreads(DEBUG_PROXY_ANSWER_TIMEOUT_MS)
+              this.alive()
               this.recordVerifiedServerCandidate(session, identity)
               matches.push({ session, cdp: candidate, identity })
             } catch (error) {
@@ -14192,11 +14195,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         this.evidence.record('input.acknowledged', { operationIndex: index })
         this.logOperation(index, 'info', 'acknowledged')
       },
-      valueChecked: (passed: boolean | undefined): void => {
+      valueChecked: (passed: boolean | undefined, isAllowed = true): void => {
         const valueCheck = valueCheckOf(passed)
         this.moveForward(record, { valueCheck })
-        // Only a typed text goes on after a check that did not pass: every key arrived, whatever became of the field.
-        const note = typedFieldNoteOf(record)
+        // The text or the choice arrived, whatever the app made of it: the learner reads that the control holds something else.
+        const note = fieldNoteOf(record, isAllowed)
         if (note !== undefined) this.conditionNotes.add(note)
         this.logOperation(index, 'info', `value check ${valueCheck}`)
       },

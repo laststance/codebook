@@ -7,10 +7,11 @@ import type { ChromeExtensionConfiguration } from './chromeExtensionConfigSchema
 import type {
   CapturedExtensionStop,
   ExtensionBuildFacts,
+  ExtensionServerView,
   ExtensionObservation,
   ExtensionMissedStop,
   ExtensionPreparationPhase,
-  ExtensionStopContext,
+  ExtensionBrowserContext,
   ExtensionSurfaceKind,
 } from './chromeExtensionContracts'
 import type {
@@ -419,6 +420,8 @@ export interface NodeServerRuntime {
 export type ChromeExtensionPhase =
   | 'starting'
   | 'building'
+  /** The extension's own server starts, before the test browser. */
+  | 'starting-server'
   | ExtensionPreparationPhase
   /** The extension's own code runs at its opening, under the debugger; the first operation waits for its end. */
   | 'opened'
@@ -457,11 +460,13 @@ export type ChromeExtensionClickAnswer = {
   clickDispatched: boolean
   inputEffects: ExtensionSideEffect[]
   clickEffect: ExtensionSideEffect
+  /** One sentence for each text or choice that its control did not simply keep; left out when there is none. */
+  valueNotes?: string[]
 }
 
 /** One console line of the extension (C3), masked, root-hidden and cut at the event limit. */
 export type ChromeExtensionOutputLine = {
-  context: ExtensionStopContext
+  context: ExtensionBrowserContext
   text: string
   /** Milliseconds since the run's launch. */
   atMs: number
@@ -472,6 +477,8 @@ export type ChromeExtensionView = {
   phase: ChromeExtensionPhase
   /** What builds the extension while the phase is `building`: `WXT 0.21.4` or `script build`. */
   buildingWith?: string
+  /** Whether the run waits for a value that the learner types in the editor's box (`seed.secrets`). */
+  asksForValue?: true
   /** What built the extension (the project's WXT with its version, or its own script and the folder) and how long it took; absent before the build ended and for an unpacked run. */
   build?: ExtensionBuildFacts
   /** How far each click's prepared input texts were resolved (`secret` or `plain` once typed), by click then input; the texts are never in the view. */
@@ -496,6 +503,8 @@ export type ChromeExtensionView = {
     clickInFlight?: number
     clickWorkPending?: boolean
   }
+  /** One sentence for each text or choice of the run that its control did not simply keep: the app changed it, or its limits do not allow it. */
+  valueNotes?: readonly string[]
   /** The answer of the latest click call, updated while its steps go on. */
   lastClick?: ChromeExtensionClickAnswer
   /** Every open pause with its own continue arguments (ER16). */
@@ -507,6 +516,8 @@ export type ChromeExtensionView = {
   stopsNotReached: StopNumber[]
   /** Why each of {@link ChromeExtensionView.stopsNotReached} was not reached; absent while the run can still reach them, and when none is left. */
   stopsMissed?: ExtensionMissedStop[]
+  /** The extension's own server, for a run that declares one. */
+  apiServer?: ExtensionServerView
   /** What each operation of the popup or page run sent, the opening (operation 0) included and one that sent nothing left out: read when the opening, each operation and the run ended. Absent before, and for a content script's page. */
   requests?: readonly ExtensionRequestsFact[]
   /** `complete` or `partial` (any stop not reached) once the run is `completed` or was stopped after `ready` (SR17, SR22). */
@@ -524,7 +535,12 @@ export type ChromeExtensionView = {
   /** The failure that ended the run (`failed`), or `OBSERVATION_UNAVAILABLE` beside a `completed` run. */
   runFailure?: StudyError
   /** What the cleanup could not confirm (ER18); absent until the cleanup ran. */
-  cleanup?: { profileLeft: boolean; exitConfirmed: boolean }
+  cleanup?: {
+    profileLeft: boolean
+    exitConfirmed: boolean
+    /** The process of the extension's server that could not be confirmed gone. */
+    serverLeft?: number
+  }
 }
 
 /**
@@ -570,6 +586,13 @@ export type ChromeExtensionRunInput = {
   ) => Promise<ChromeExtensionHistorySink | undefined>
   /** Why no history started, once `beginHistory` resolved to `undefined`; the Application view's header words it as `Not recorded · <reason>`. */
   historyUnavailable?: () => string | undefined
+  /**
+   * Asks the learner for values of the extension's storage (`seed.secrets`), one box each; the service hides each value everywhere before the run gets it.
+   * @returns The values by key; `undefined` when a box was closed or not answered in time.
+   */
+  askStoredValues?: (
+    keys: readonly string[],
+  ) => Promise<ReadonlyMap<string, string> | undefined>
   /** Told `true` when the Application view starts to wait for the editor window to come to the front, and `false` when that wait is over; the run resource says so meanwhile. */
   onWindowAwaited?: (isAwaited: boolean) => void
 }
@@ -1278,6 +1301,8 @@ export interface StudyEnvironment {
       repository: string
       title: string
       takesAnyLength?: true
+      /** Set for a value of a Chrome extension's storage, which the box then names. */
+      purpose?: { storageKey: string }
     },
     signal: AbortSignal,
   ): Promise<string | undefined>

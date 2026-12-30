@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.2.211.0] - 2026-12-30 (development candidate)
+
+Cycle 0214 ([Issue #518](https://github.com/laststance/codebook/issues/518)), a feature cycle, second of three parts. **Follow one press in your extension into its own server and back.** The run pauses in the popup or the service worker, then in the route that answers, and the popup shows the result, in one run and one replay. MCP API 1.80, skill 1.1.26.
+
+### Added
+
+- **The extension with its own server in one run.** The chat declares the Node server of the same repository (`apiServer`: folder, entry, port; node, `tsx`, or `ts-node` for a CommonJS server), and a stop in its code pauses while it answers the extension. Codebook starts the server before the test browser and ends it with the run. Until now that half was explained from the source.
+- **A stop in the server says which request it answers,** by the method and the address that the server itself reports, and which part of the extension sent it; or it says why that cannot be told, for example when several alike are open.
+- **A value that only you know,** such as a token that the extension keeps in its storage, is typed by you into a masked box of the editor (`seed.secrets`). The chat never sees it, and Codebook hides it in every answer and in what it saves of the run; a picture on which the extension itself shows the value shows it.
+- **A server that ends by itself** does not end the run: the popup shows what it does without it, and the run names the exit code, the last output and the stops that were left.
+- A stop can stand in a service worker or another file that no build touches, above the folder of a popup that has a build of its own.
+
+### Changed
+
+- **An app that corrects what is typed no longer ends the run.** A number that goes back to its limit, a mask, capitals, a field that disappears: the run goes on and says that the control holds something else, for web pages and extensions. That was often the very question. A text that a number field cannot hold is refused before the app hears of it, and a secret still has to read back as you typed it.
+- A question about the popup or a page of an extension leads the chat to the extension's own run, also when Vite or React builds it.
+- The time told with a request of an extension leaves out the time at stops before it.
+- While a run waits for a value that you type, the Application view and the status bar say so.
+- A run with a server is saved in a new form (history format 6). An older Codebook does not list such a replay and leaves it on disk; every other run is saved as before.
+
+### Fixed
+
+- **A server, a script or a test that uses worker threads runs under Codebook.** Node held each worker thread before its first line for a debugger that never came, so a server whose logger or other work runs in one never answered.
+- A short password or PIN in the `.env` files of an extension's server is hidden in what a run shows of it, from four characters on.
+- On a busy computer a start could say that Node is missing although it is installed. Codebook asks twice now, and says that the computer is busy when Node still does not answer.
+- An explanation that lacks a field is refused by the name of the field, and the chat reads that nothing was lost; before it read that the study had failed.
+- In Cursor and Devin Desktop a question about a page whose server uses a worker thread ended with "Debug adapter error: connection closed", and such a server could crash. The debugger leaves those threads alone now, as it does in VS Code.
+
+### Security
+
+- When a run is stopped or fails while the server stands at a stop, the server's process ends before the debugger lets go of it, so the code behind that line does not run.
+
 ## [0.2.210.0] - 2026-12-30 (development candidate)
 
 Cycle 0214 ([Issue #518](https://github.com/laststance/codebook/issues/518)), a feature cycle, first of three parts. **Ask what your extension does the moment it opens, and what it sends.** The run follows the popup or page and the service worker from their first statement on, and tells at each stop what had been sent. MCP API 1.79, skill 1.1.25.

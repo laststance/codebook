@@ -212,7 +212,7 @@ test('the bundled skill sends a Swift test to its profile and tells the chat to 
   // Assert
   assert.ok(
     entry.includes(
-      '| A Swift test of a package (`swift test`), or one that a script builds with `swiftc` | `swift-test` | `references/test-extension-script-runs.md` |',
+      '| A Swift test (`swift test`), or one that a script builds with `swiftc` | `swift-test` | `references/test-extension-script-runs.md` |',
     ),
   )
   assert.deepEqual(missing, [])

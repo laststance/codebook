@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { apiServerRefusalTable } from './apiServerHelp'
 import { chromeExtensionConfigSchema } from './chromeExtensionConfigSchemas'
 import { chromeExtensionSaveHelp } from './chromeExtensionSaveHelp'
 import {
@@ -22,8 +23,11 @@ import {
   EXTENSION_SEED_BOOKMARK_LIMIT,
   EXTENSION_SEED_CALL_LIMIT,
   EXTENSION_SEED_DEPTH_LIMIT,
+  EXTENSION_SEED_SECRET_LIMIT,
   EXTENSION_SEED_STORAGE_KEY_LIMIT,
   EXTENSION_SEED_STORAGE_LIMIT_BYTES,
+  EXTENSION_SERVER_API,
+  EXTENSION_SERVER_CONTEXT,
   EXTENSION_SOURCE_MAP_LIMIT_BYTES,
   EXTENSION_STOP_LIMIT,
   EXTENSION_WAKE_BOUND_MS,
@@ -60,6 +64,8 @@ const CHROME_EXTENSION_EVENT_WHEN: Record<string, string> = {
   'chrome-extension.click':
     'each declared click or host-page reload that was dispatched',
   'chrome-extension.output': `console output of the page, content script or service worker, at most ${EXTENSION_OUTPUT_EVENT_LIMIT} per run`,
+  'chrome-extension.server-ended':
+    "the extension's own server ended by itself, with its exit code or signal; the run goes on without it",
   'chrome-extension.output-dropped':
     'once, with how many output lines the run dropped after its output limit',
   'chrome-extension.hit-outside':
@@ -135,7 +141,7 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
       'Seed node <path> has both a url and children. / Seed node <path> needs an http or https url.',
   },
   STOP_DUPLICATE: {
-    when: 'start: two stops at the same path, line and context, whatever their afterClick',
+    when: 'start: two stops at the same path, line and context, whatever their afterClick, or one line of a file that the extension and its server both load, declared for both',
     sentence: 'Stops <a> and <b> are the same.',
   },
   STOP_FILE_NOT_LOADED: {
@@ -177,7 +183,7 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
     sentence: 'Chrome loaded the extension under another id than expected.',
   },
   SEED_NOT_APPLIED: {
-    when: "start: Chrome refused a seed call, or the extension's page has no such API",
+    when: "start: Chrome refused a seed call, the extension's page has no such API, or the learner closed the box for a value of seed.secrets",
     sentence:
       "The seed was not applied: Chrome refused seed.calls[<n>] (<method>): <Chrome's reason>. / The seed was not applied: seed.bookmarks (<method>) is not there in the extension's page.",
   },
@@ -220,7 +226,7 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
     sentence: 'Every declared click was performed.',
   },
   INPUT_PARTIAL: {
-    when: 'click: a failure after an input was typed, or a lost answer after one',
+    when: 'click: a failure after an input was typed, or a lost answer after one; a text that the app only changed is none (valueNotes), but for an input that reads as a password or a code, which has to hold it as it was typed',
     sentence:
       'Input <i> of click <n> failed after earlier inputs were typed; the extension may have reacted.',
   },
@@ -574,6 +580,71 @@ const CONTENT_SCRIPT_HELP = {
   sample: CONTENT_SCRIPT_SAMPLE,
 } as const
 
+/** The declaration of a run with the extension's own server; every path, port, selector and key is a placeholder. */
+const EXTENSION_SERVER_SAMPLE = sampleStart({
+  extensionRoot: '<folder holding manifest.json, from codebook_sources>',
+  surface: { kind: 'popup' },
+  clicks: [{ title: '<what the action does>', selector: '#main-button' }],
+  seed: { secrets: ['<a storage key whose value only the learner knows>'] },
+  apiServer: {
+    packageRoot:
+      '<folder in which the server is started, relative to the repository>',
+    entry: '<the file that its start script runs, relative to that folder>.js',
+    port: 4100,
+  },
+  stops: [
+    {
+      path: '<popup or worker file, relative to extensionRoot>',
+      line: 12,
+      context: 'page',
+      afterClick: 1,
+    },
+    {
+      path: '<file of the server, relative to the repository>',
+      line: 34,
+      context: EXTENSION_SERVER_CONTEXT,
+      afterClick: 1,
+    },
+  ],
+  observe: { kind: 'popup' },
+})
+
+/** The refusals of a page run's server that an extension run words the same. */
+const EXTENSION_SERVER_REFUSALS: ReturnType<typeof apiServerRefusalTable> =
+  apiServerRefusalTable((code) => `${HELP_URI}#api-server-${code}`)
+
+/** The `apiServer` section of the help: the extension with its own server in one run. */
+const EXTENSION_SERVER_HELP = {
+  when: `The extension talks to a Node server whose code is in the same repository, and the question goes as far as what that server does. Needs MCP API ${EXTENSION_SERVER_API} or later; popup and page surfaces only.`,
+  shape: [
+    'apiServer { packageRoot, entry, loader?, port }: the folder in which the server is started ("." for the repository itself), the file its own start script runs, tsx (the default for a TypeScript entry), ts-node or node, and the port its own code listens on. Read all of them from the project (nodemon src/index.ts runs a TypeScript entry through ts-node, which is supported for CommonJS entries). Codebook sets no variable: what the code of the server loads by itself, such as an .env file through dotenv, is there, and it needs its database as always.',
+    "A stop in it has context api-server and a path relative to the repository, not to extensionRoot; it takes afterClick like every stop. The other stops stay relative to extensionRoot. An apiServer without a stop in it is fine: the extension's own parts then work as they do for the learner.",
+    'The address that the extension calls has to be that port on this computer: when it calls a deployed server, find the setting that points it at the local one, or say that the server side is explained from source.',
+    'What the server runs as it starts, before anything of the extension is there, does not pause, and neither does code of a worker thread or a child process: explain it from source.',
+    'A line of a file that both the extension and the server load can be a stop of one of them per run (STOP_DUPLICATE otherwise); the other side runs over it.',
+  ],
+  order:
+    "Codebook checks the server's folder, entry, port and stops before a build, starts it before the test Chrome (phase starting-server), sets its stops, and waits until it listens. A stop of a route pauses the server alone: the popup still shows the state in which it waits.",
+  atAStop:
+    'pauses[].servesRequest.sentence says which request of the extension the server is answering, by the method and the address that the server itself reports, or why none can be named (several alike, one that the extension was not seen to send, one that was answered before while another waits, a question of the browser before a request, or code that runs for no request). Tell the learner that sentence; never tie a stop of the server to a click by its time alone.',
+  end: [
+    'codebook_stop, or a failure that Codebook meets, ends the server before anything lets go of it, so a route that stands at a pause does not run on: what stands behind its line (a write to a database) did not happen. When the learner ends the debug session of the server themselves, or the editor is closed by force, the route does run on.',
+    'When the server ends by itself the run goes on: chromeExtension.apiServer then holds exit with its exit code, beside its last output, and a stop of the operation that ran then, or of a later one, reads server-ended in stopsMissed unless its line had run in another operation. state ended without exit is the ordinary end of a run.',
+    'cleanup.serverLeft names a process that could not be confirmed gone; call codebook_stop once more, and tell the learner its number if it stays.',
+  ],
+  notIncluded:
+    'Servers of Node, tsx and ts-node only: no Bun, Next, Python or other server, not several of them, and none of another repository. Options of Node in the start script (--env-file, -r dotenv/config, --import) are not passed on: a server that needs them for its settings cannot run this way. The learner starts such a server; its side is then explained from source.',
+  refusals: {
+    ...EXTENSION_SERVER_REFUSALS,
+    SERVER_EXITED: {
+      anchor: `${HELP_URI}#api-server-SERVER_EXITED`,
+      meaning:
+        'The server ended before it listened (details.exitCode, details.signal, details.outputTail: its masked last output, project text and data). Tell the learner what the output names, such as a database that is not running or a missing setting; never start services, edit .env or run its scripts yourself. One new start after the learner says it is fixed. No browser was started. A server that ends later does not end the run (see end).',
+    },
+  },
+  sample: EXTENSION_SERVER_SAMPLE,
+} as const
+
 /** The three failure examples: each with what the chat sent, the answer it got and the declaration that works. */
 const FAILURE_EXAMPLES = [
   {
@@ -673,7 +744,7 @@ export function chromeExtensionHelp() {
         'codebook_sources, then codebook_source: find the folder that holds manifest.json (extensionRoot; when a build writes the manifest, the folder of the project and its build script, section projectBuild), then read the popup or page script, the service worker and the lines to stop at. Copy each path (relative to extensionRoot) and choose the 1-based stop lines from numberedText. Each stop is a line that the opening or a click runs; afterClick says which (0 is the opening).',
         'codebook_publish_book: only the published book is needed, and only when the book object of the declaration has to name one: publish an article whose node cites the extension files (one short sentence of text is enough), and copy bookId, revision and the node id into configuration.book (the same shared object and the same source discovery and publication steps as codebook://help/node-server).',
         'codebook_start with the declaration and a new key: it answers after the extension was loaded, with the manifest name, permissions and host_permissions the run uses (tell the learner), or with the refusal and the run state; copy instanceId and runId from the answer. With a stop of the opening it answers at its first pause (phase paused, the run state beside it): explain and continue as below until the phase is ready. A preparation still under way after 40 s, or one that waits for the learner (whileAsking then holds what to tell them), answers its phase without the manifest: read the run resource until chromeExtension.phase is ready (chromeExtension.manifest then names the same fields), paused (a stop of the opening: explain and continue it as below) or failed, before the first click.',
-        `codebook_action with action ${EXTENSION_CLICK_ACTION} and a new key per click: it performs the next declared click and answers clickIndex, outcome, inputsApplied, clickDispatched, inputEffects and clickEffect. clickDispatched is true once Chrome answered the press; clickEffect unknown with clickDispatched false means the press was sent and is not answered yet, as when a stop paused inside the click's handler. Reuse the same key if the answer is lost.`,
+        `codebook_action with action ${EXTENSION_CLICK_ACTION} and a new key per click: it performs the next declared click and answers clickIndex, outcome, inputsApplied, clickDispatched, inputEffects, clickEffect and, when a control does not hold what was typed or chosen, valueNotes. clickDispatched is true once Chrome answered the press; clickEffect unknown with clickDispatched false means the press was sent and is not answered yet, as when a stop paused inside the click's handler. Reuse the same key if the answer is lost.`,
         "Read the run resource (runUri): while chromeExtension.phase is paused, explain each entry of chromeExtension.pauses in the chat from its captured values (stops.captured, by stopIndex): what this place is for in the learner's question, and which value decides what happens next. Its requests.sentence says what the extension had sent by then: a line that sends has sent nothing yet while it is paused. Then codebook_continue with that entry's continueArguments copied exactly (participant extension, sessionId, threadId, generation). After outcome running, read the run resource instead of continuing.",
         'When chromeExtension.phase is completed, report the result from chromeExtension.observed, as observed only when claimable is true; codebook_stop releases a run that is still live.',
       ],
@@ -699,8 +770,7 @@ export function chromeExtensionHelp() {
       { term: 'participant', meaning: 'extension (codebook_continue)' },
       {
         term: 'contexts',
-        meaning:
-          'page (the popup or extension page), content-script (an isolated-world content script injected into the loopback host page, API 1.57) and service-worker (the extension background)',
+        meaning: `page (the popup or extension page), content-script (an isolated-world content script injected into the loopback host page, API 1.57), service-worker (the extension background) and ${EXTENSION_SERVER_CONTEXT} (the extension's own server, API ${EXTENSION_SERVER_API})`,
       },
       {
         term: 'adapter',
@@ -720,9 +790,9 @@ export function chromeExtensionHelp() {
     phases: [
       {
         phase:
-          'starting, launching, installing, opening, attaching, waking, arming',
+          'starting, starting-server, launching, installing, opening, attaching, waking, arming',
         meaning:
-          'Preparation. The popup or page waits: none of its code has run (waking: a content-script run only).',
+          'Preparation. The popup or page waits: none of its code has run (starting-server: a run with apiServer only, waking: a content-script run only).',
         clickOutcome: 'no click is accepted yet (RUN_NOT_READY)',
       },
       {
@@ -774,9 +844,10 @@ export function chromeExtensionHelp() {
         'before and after each read: a value (masked, cut), missing (the element or key is absent), or unavailable with its cause. A real null is a value and differs from missing and unavailable. observed is null after a stop before the last click.',
       stopsNotReached:
         '1-based indexes of declared stops that did not pause; the result then reads partial.',
-      stopsMissed: `Why, once the run ended (MCP API ${EXTENSION_OPENING_API}): ran-before-its-operation or ran-after-its-operation (the line ran, but in another operation than the stop names: change afterClick), operation-not-performed (the run ended before that click), or not-seen (it was not seen to run in its operation, as when another path was taken). Never say that the line did not run.`,
-      requests: `What the popup or page with its own workers (sentBy surface), the service worker and the offscreen document sent (MCP API ${EXTENSION_OPENING_API}; not on a content-script surface). chromeExtension.pauses[].requests: in the operation of the pause up to it, each as far as it had come then. chromeExtension.requests: one entry per operation that sent any, operation 0 the opening. type says how: fetch, xhr, document, eventsource, ping (sendBeacon) or websocket (its opening). Method and host, the path only for a server of this computer, never a query, header or body; at most ${PAGE_REQUEST_FACT_LIMIT} are listed, omitted counts the rest, resources those for pictures, styles, fonts and scripts, settled false means one may be missing. Tell the learner sentence, and never that a line caused a request or that nothing was sent.`,
+      stopsMissed: `Why, once the run ended (MCP API ${EXTENSION_OPENING_API}): ran-before-its-operation or ran-after-its-operation (the line ran, but in another operation than the stop names: change afterClick), operation-not-performed (the run ended before that click), not-seen (it was not seen to run in its operation, as when another path was taken), or server-ended (the extension's own server had ended by itself). Never say that the line did not run.`,
+      requests: `What the popup or page with its own workers (sentBy surface), the service worker and the offscreen document sent (MCP API ${EXTENSION_OPENING_API}; not on a content-script surface). chromeExtension.pauses[].requests: in the operation of the pause up to it, each as far as it had come then. chromeExtension.requests: one entry per operation that sent any, operation 0 the opening. type says how: fetch, xhr, document, eventsource, ping (sendBeacon) or websocket (its opening). Method and host, the path only for a server of this computer, never a query, header or body; at most ${PAGE_REQUEST_FACT_LIMIT} are listed, omitted counts the rest, resources those for pictures, styles, fonts and scripts, settled false means one may be missing. The time of a request leaves out the stops before it. Tell the learner sentence, and never that a line caused a request or that nothing was sent.`,
     },
+    apiServer: EXTENSION_SERVER_HELP,
     codes: [...ownCodes, ...sharedCodes],
     events: CHROME_EXTENSION_HELP_EVENTS,
     stopRules: [
@@ -801,13 +872,14 @@ export function chromeExtensionHelp() {
       `seed.storage: up to ${EXTENSION_SEED_STORAGE_KEY_LIMIT} keys, written with one chrome.storage.local.set.`,
       `seed.calls (MCP API ${PROJECT_BUILD_MINIMUM_API}): up to ${EXTENSION_SEED_CALL_LIMIT} calls { method, arguments } of any chrome.* function the manifest permits, for example { method: "chrome.tabs.create", arguments: [{ url: "about:blank", active: false }] }, chrome.history.addUrl or chrome.storage.sync.set. A later call takes an earlier call's answer with { "$call": <1-based number of that call>, "field": "id" }, for example the id of a tab. A call Chrome refuses ends the start with SEED_NOT_APPLIED and its reason.`,
       `The order is bookmarks, storage, calls; storage and calls each hold at most ${EXTENSION_SEED_STORAGE_LIMIT_BYTES} bytes as JSON. The calls run in the extension's own page after its install handler ended and before the surface opens, so they stand over what that handler wrote, and the extension's own listeners for tabs, bookmarks or storage hear them.`,
+      `seed.secrets (MCP API ${EXTENSION_SERVER_API}): up to ${EXTENSION_SEED_SECRET_LIMIT} keys of chrome.storage.local whose values only the learner knows, such as an API token. Codebook asks for each in a masked box of the editor, once the rest of the declaration is known to be right, and stores it as text after every other seed. The chat never sees a value and never asks for one: name the key, say in the chat what the box will ask for, and read the run again while whileAsking stands there. A closed box ends the start with SEED_NOT_APPLIED, with no server and no browser started. Each value reads [masked] in every answer and in what is saved; it stands in the test browser's own profile until the run ends, and a recorded picture in which the extension itself shows it shows it.`,
       'A tab seeded with a web address loads that address from the network; prefer about:blank or a page of the extension when only the tab matters.',
     ],
     tab: `Popup only (MCP API ${EXTENSION_OPENING_API}): the page the learner had in front when they pressed the extension's icon, which chrome.tabs.query and chrome.scripting meet. tab { pagePath } serves a file of the repository that a browser shows (.html, .pdf, a picture, text), with the files beside it, on this computer while the run lives; tab { title } serves an empty page of that title; without tab the popup stands over a blank page. When the popup reads the page itself, manifest permissions decide what it gets: activeTab is granted, as by the icon.`,
     limits: [
       `At most ${EXTENSION_CLICK_LIMIT} actions (clicks), each with a title of 1 to 80 characters and an optional dialog (accept or dismiss), and ${EXTENSION_STOP_LIMIT} stops. None for a question about the opening alone (API ${EXTENSION_OPENING_API}): leave clicks out, give every stop afterClick 0, and after the last pause the run reads its result by itself.`,
-      'The kinds of an action are the page run\'s: click (the default) or dblclick { selector, inputs? }, text { selector, text } (replaces the content of one text control), choose { selector, value } (a select or radio), press { key, selector? } (for example "Enter" or "Control+k"), and on a content-script surface reload.',
-      'A password or one-time code is never typed from the chat (SECRET_INPUT_FROM_CHAT): choose an action that needs none.',
+      'The kinds of an action are the page run\'s: click (the default) or dblclick { selector, inputs? }, text { selector, text } (replaces the content of one text control), choose { selector, value } (a select or radio), press { key, selector? } (for example "Enter" or "Control+k"), and on a content-script surface reload. An app that corrects what was typed or chosen, or a number field whose limits (min, max, step) do not allow it, ends nothing: the run goes on, and valueNotes of the answer and of the run resource says so (API 1.80). Only an input that reads as a password or a code has to hold what was typed. A stop in the handler shows the value before and after.',
+      'A password or one-time code is never typed from the chat (SECRET_INPUT_FROM_CHAT): choose an action that needs none, or let the learner type a stored value (seed.secrets).',
       `The run deadline is ${REPOSITORY_RUN_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s; a pause longer than ${PAUSE_HOLD_SECONDS} s ends the run (${EXTENSION_WORKER_PAUSE_HOLD_MS / MILLISECONDS_PER_SECOND} s for a service-worker stop); a continuation answer waits about ${(ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND).toFixed(0)} s and then reports the latest state without next.`,
       `Before the popup opens, Codebook waits until the service worker has been idle for ${EXTENSION_WORKER_IDLE_QUIET_MS / MILLISECONDS_PER_SECOND} s, at most ${EXTENSION_WORKER_IDLE_BOUND_MS / MILLISECONDS_PER_SECOND} s, so the popup finds what the worker sets up. The worker is awaited ${EXTENSION_WAKE_BOUND_MS / MILLISECONDS_PER_SECOND} s before each click; Codebook sends the worker start again every second within that bound, because Chrome can drop one start without an error.`,
       `At the start, Codebook waits until Chrome has finished installing the extension's service worker, for up to ${EXTENSION_WORKER_INSTALL_BOUND_MS / MILLISECONDS_PER_SECOND} s, before it stops the worker, so that stop does not make the install fail and leave the run without a worker. If the install has not finished after ${EXTENSION_WORKER_INSTALL_BOUND_MS / MILLISECONDS_PER_SECOND} s, the run ends with RUNTIME_FAILED, whose message names the worker's last reported state, rather than stopping a worker Chrome is still installing.`,

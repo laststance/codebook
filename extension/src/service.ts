@@ -40,6 +40,7 @@ import {
   CHROME_EXTENSION_EXPLAIN_REDIRECT,
   EXTENSION_HISTORY_EMPTY_MESSAGE,
   EXTENSION_HISTORY_STILL_RECORDING_TEXT,
+  EXTENSION_NOT_READY_RECOVERY,
   CHROME_EXTENSION_START_ANSWER_MS,
   CONTINUE_ANSWER_CALL_BUDGET_MS,
   CONTINUE_ANSWER_GRACE_MS,
@@ -170,6 +171,7 @@ import type {
 } from './presentationSchemas'
 import type { RecordingSeal } from './recordingSchemas'
 import type { RecordingStore, RecordingWriter } from './recordingStore'
+import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import { drawnFigureOf } from './replayFigures/drawnFigureOf'
 import { figuresOfSummary } from './replayFigures/figuresOfSummary'
 import { keepInspectedNames } from './replayFigures/keepInspectedNames'
@@ -339,6 +341,7 @@ import type { NodeLearningCapturePart } from './utils/listMissingNodeLearning'
 import { listSavedSessionOperations } from './utils/listSavedSessionOperations'
 import type { RetryRunnerListingRelease } from './utils/listWithTestRunner'
 import type { LldbRunFailureCode } from './utils/lldbRunWords'
+import { maskExplanation } from './utils/maskExplanation'
 import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
 import { maskLearnerSecretJsonText } from './utils/maskLearnerSecretJsonText'
 import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
@@ -355,6 +358,10 @@ import { outputTextOf } from './utils/nodeTestEventDetail'
 import { nodeTestResultKind } from './utils/nodeTestResultKind'
 import { numberSourceLines } from './utils/numberSourceLines'
 import { parseChromeExtensionConfiguration } from './utils/parseChromeExtensionConfiguration'
+import {
+  explanationRefusalOf,
+  parseExplanation,
+} from './utils/parseExplanation'
 import { pauseLabelOf } from './utils/pauseLabelOf'
 import type { NodeTestRunPlan } from './utils/planNodeTestExecution'
 import { pointRootStartToPackages } from './utils/pointRootStartToPackages'
@@ -428,6 +435,7 @@ import {
 } from './utils/secretWriteGate'
 import { settledWithin } from './utils/settledWithin'
 import { sleepUntilAborted } from './utils/sleepUntilAborted'
+import { variablesAt } from './utils/snapshotPaths'
 import { snapshotSourceHashes } from './utils/snapshotSourceHashes'
 import { sourceRangeOf } from './utils/sourceRangeOf'
 import { startBashScriptHistory } from './utils/startBashScriptHistory'
@@ -453,6 +461,7 @@ import { withKnownNodeHistory } from './utils/withKnownNodeHistory'
 import { withoutStopIndexes } from './utils/withoutStopIndexes'
 import { withRunStartRefusalDetails } from './utils/withRunStartRefusalDetails'
 import { withSetupDeadlineSideEffects } from './utils/withSetupDeadlineSideEffects'
+import { withTrimmedForm } from './utils/withTrimmedForm'
 
 /** Names the end of a completed run for the chat that continued it: `result` says that Codebook saw the declared result, so a run that ended without it says that instead. @example completedStateOf({ ...view, operations: [{ ...record, state: 'done', afterNotMet: '…' }] }) // => 'result-not-seen' */
 function completedStateOf(
@@ -689,6 +698,8 @@ interface ChromeExtensionRecordState {
   >
   /** Whether the run waits for its editor window to come to the front, where alone the editor shows the extension. */
   awaitsWindow?: boolean
+  /** Whether an input box asks the learner for a value of the extension's storage. */
+  isAsking?: boolean
   /** Let each `codebook_start` that waits answer when that wait begins, or at a stop of the opening: the run waits only a minute, and the chat has to tell the learner in time. A start that is sent again waits beside the first one. */
   answerStart: Set<() => void>
   /** Stops listening to the run's changes once the run is released. */
@@ -1246,7 +1257,7 @@ function isEndClosedHistory(
  * @param content - The authored content, not yet parsed.
  * @param profile - The history's profile, which names it in the refusal.
  * @returns The parsed content.
- * @throws `INVALID_REFERENCE` for a foreign reference ({@link foreignReferenceRefusal}); the parse error for any other issue.
+ * @throws `INVALID_REFERENCE` for a foreign reference ({@link foreignReferenceRefusal}) and for any other issue ({@link explanationRefusalOf}).
  * @example parseEndClosedContent(content, 'rust-test').steps.length // => 4
  */
 function parseEndClosedContent(
@@ -1257,7 +1268,7 @@ function parseEndClosedContent(
   if (parsed.success) return parsed.data
   throw (
     foreignReferenceRefusal(parsed.error, END_CLOSED_SUBJECTS[profile]) ??
-    parsed.error
+    explanationRefusalOf(parsed.error)
   )
 }
 
@@ -1665,6 +1676,7 @@ type ExtensionClickReceipt = ActionReceipt & {
   clickDispatched: boolean
   inputEffects: ChromeExtensionClickAnswer['inputEffects']
   clickEffect: ChromeExtensionClickAnswer['clickEffect']
+  valueNotes?: ChromeExtensionClickAnswer['valueNotes']
 }
 
 /** What `codebook_continue` answers: the acknowledgement alone, or with `answer: "next"` also the word that ended the wait (absent at the bound) and the run's state. */
@@ -3261,7 +3273,7 @@ export class StudyService {
       this.chromeExtensionStartAnswerMs,
     )
     extension?.answerStart.delete(answer)
-    return hasNews && !extension?.awaitsWindow
+    return hasNews && !extension?.awaitsWindow && !extension?.isAsking
   }
 
   /** Whether a chrome-extension run stands at a stop of its opening whose values are read, so that the chat can explain it. @example this.standsAtOpeningStop(record) // => false once the run was ready */
@@ -4786,14 +4798,21 @@ export class StudyService {
         const extensionMaterial = await withKnownNodeHistory(
           extensionStore,
           studyId,
-          () =>
+          async () =>
             extensionStore.saveLearningMaterial(
               studyId,
               expectedRevision,
-              chromeExtensionLearningMaterialContentSchema.parse(
-                withoutStopIndexes(content),
+              parseExplanation(
+                chromeExtensionLearningMaterialContentSchema,
+                // The chat can have read a typed value on the page itself.
+                maskExplanation(withoutStopIndexes(content), (value) =>
+                  this.maskLearnerSecretsInData(value),
+                ),
               ),
-              explainers,
+              await this.maskedFigures(explainers, async () => {
+                const { entries } = await extensionStore.read(studyId)
+                return entries.filter((entry) => entry.type === 'capture')
+              }),
             ),
         )
         await this.refreshExtensionSummary(studyId)
@@ -4813,11 +4832,17 @@ export class StudyService {
             serverStore.saveLearningMaterial(
               studyId,
               expectedRevision,
-              nodeServerLearningMaterialContentSchema.parse(
+              parseExplanation(
+                nodeServerLearningMaterialContentSchema,
                 // The chat may have read a carried value at the stop that made it, before the answer said what it is.
-                this.maskLearnerSecretsInData(content),
+                maskExplanation(content, (value) =>
+                  this.maskLearnerSecretsInData(value),
+                ),
               ),
-              await this.maskedServerFigures(serverStore, studyId, explainers),
+              await this.maskedFigures(explainers, async () => {
+                const { entries } = await serverStore.read(studyId)
+                return entries.filter((entry) => entry.type === 'stop')
+              }),
             ),
         )
         await this.refreshNodeServerSummary(studyId)
@@ -4833,7 +4858,8 @@ export class StudyService {
         store.saveLearningMaterial(
           studyId,
           expectedRevision,
-          nodeTestLearningMaterialContentSchema.parse(
+          parseExplanation(
+            nodeTestLearningMaterialContentSchema,
             withoutStopIndexes(content),
           ),
           explainers,
@@ -4847,30 +4873,38 @@ export class StudyService {
   }
 
   /**
-   * Hides what the learner typed in secret in the figures of a server's replay, but not in the name of a value the recording holds ({@link keepInspectedNames}).
-   * Called by {@link StudyService.explainNodeHistory}; the recording is read only when something is hidden.
+   * Hides what the learner typed in secret in the figures of a server's or an extension's replay, but not in the name of a value the recording holds ({@link keepInspectedNames}).
+   * Called by {@link StudyService.explainNodeHistory}.
+   * @param offered - The figures as the chat sent them.
+   * @param readStops - Reads what the recording holds of its stops, the inspected values by `<mode>:<path>`; called only when something was hidden.
    */
-  private async maskedServerFigures(
-    store: NodeHistoryRepository['serverHistories'],
-    studyId: StudyId,
+  private async maskedFigures(
     offered: ExplainNodeHistoryInput['explainers'],
+    readStops: () => Promise<
+      readonly {
+        facts: Readonly<Record<string, unknown>>
+        debuggerSnapshot: ReplayDebugSnapshot
+      }[]
+    >,
   ): Promise<ExplainNodeHistoryInput['explainers']> {
     const masked = this.maskLearnerSecretsInData(offered)
     if (!offered || !masked || masked === offered) return masked
-    const { entries } = await store.read(studyId)
+    const stops = await readStops()
+    const inspected = new Set(
+      stops.flatMap(({ facts }) =>
+        // A mode holds no colon.
+        Object.keys(facts).map((key) => key.slice(key.indexOf(':') + 1)),
+      ),
+    )
     return keepInspectedNames(
       masked,
       offered,
-      new Set(
-        entries.flatMap((entry) =>
-          // Kept by `<mode>:<path>`; a mode holds no colon.
-          entry.type === 'stop'
-            ? Object.keys(entry.facts).map((key) =>
-                key.slice(key.indexOf(':') + 1),
-              )
-            : [],
+      (name) =>
+        inspected.has(name) ||
+        stops.some(
+          ({ debuggerSnapshot }) =>
+            variablesAt(debuggerSnapshot, name).length > 0,
         ),
-      ),
     )
   }
 
@@ -6312,7 +6346,11 @@ export class StudyService {
   ): { whileAsking?: string } {
     const { record } = reading
     // The dialog of Review again has no pending call.
-    const dialogs = [record.operationsConfirmation, record.nodeServer]
+    const dialogs = [
+      record.operationsConfirmation,
+      record.nodeServer,
+      record.chromeExtension,
+    ]
     const isAsking =
       [state, libraryPhase, laravel?.state].includes('confirming') ||
       record.operationAsk !== undefined ||
@@ -7744,6 +7782,8 @@ export class StudyService {
    */
   private expireAtDeadline(record: StudyRecord): void {
     if (this.now() < record.deadlineAt) return
+    // The learner types a value for the run right now: the box has a limit of its own, and its time is given back once it closes.
+    if (record.chromeExtension?.isAsking) return
     // The deadline bounds a run that is still on its way; a result that was observed is not turned into a failure while the run waits for its release.
     if (this.hasRunEnded(record)) return
     // A server whose request was answered or failed reaches the deadline as a normal stop: its request was observed, so no error is added.
@@ -8748,9 +8788,15 @@ export class StudyService {
       record.historyExcluded = 'stopped-before-history'
   }
 
+  /** Tries once more to end the server of an extension run whose first stop could not confirm that its process is gone; nothing to do for every other stopped run. Called by {@link StudyService.stopRecord}. */
+  private async endServerLeftBehind(record: StudyRecord): Promise<void> {
+    const run = record.chromeExtension?.run
+    if (run?.view().cleanup?.serverLeft !== undefined) await run.stop()
+  }
+
   /** Serializes release after acquisitions and accepted explanation writes settle. @example await this.stopRecord(record) */
   private async stopRecord(record: StudyRecord): Promise<void> {
-    if (record.stopped) return
+    if (record.stopped) return this.endServerLeftBehind(record)
     record.stopping = true
     record.cancellation.abort()
     const attempt = (record.stopPromise ??= this.releaseRun(record))
@@ -9985,7 +10031,7 @@ export class StudyService {
    * @param ask - The environment's input box hook.
    * @param title - What the box is titled after the repository's name.
    * @param onFault - Decides what a throw of the box means when the wait was not aborted: it throws, or returns the answer to use.
-   * @param length - `takesAnyLength` for a secret that no picture can show, so the box asks for no least length.
+   * @param kind - `takesAnyLength` for a secret that no picture can show, so the box asks for no least length; `purpose` for a value of an extension's storage, which the box names.
    * @returns The typed secret, or `undefined` when the box was dismissed, the wait ended, or `onFault` gave none.
    * @example await this.promptLearnerSecret(record, ask, 'Password', () => undefined) // => 'typed secret'
    */
@@ -9994,7 +10040,7 @@ export class StudyService {
     ask: NonNullable<StudyEnvironment['askLearnerSecret']>,
     title: string,
     onFault: (error: unknown) => undefined,
-    length: { takesAnyLength?: true } = {},
+    kind: { takesAnyLength?: true; purpose?: { storageKey: string } } = {},
   ): Promise<string | undefined> {
     const signal = AbortSignal.any([
       AbortSignal.timeout(this.confirmationTimeoutMs),
@@ -10007,7 +10053,7 @@ export class StudyService {
           runId: record.id,
           repository: basename(this.environment.workspace),
           title,
-          ...length,
+          ...kind,
         },
         signal,
       )
@@ -10369,6 +10415,8 @@ export class StudyService {
       throw new StudyError(
         'RUN_NOT_READY',
         'The extension run is not ready for a click. Read the run resource until its phase is ready.',
+        undefined,
+        EXTENSION_NOT_READY_RECOVERY,
       )
     const result = this.performExtensionClick(record, run, input.key)
     // The key is bound in the same turn the click starts, so no second call can slip between them.
@@ -10401,6 +10449,7 @@ export class StudyService {
       clickDispatched: answer.clickDispatched,
       inputEffects: answer.inputEffects,
       clickEffect: answer.clickEffect,
+      ...(answer.valueNotes && { valueNotes: answer.valueNotes }),
     }
   }
 
@@ -10662,6 +10711,7 @@ export class StudyService {
       beginHistory: (identity) =>
         this.beginChromeExtensionHistory(record, identity),
       historyUnavailable: () => record.chromeExtension?.historyUnavailable,
+      askStoredValues: (keys) => this.askExtensionValues(record, keys),
       onWindowAwaited: (isAwaited) => {
         state.awaitsWindow = isAwaited
         if (isAwaited) for (const answer of state.answerStart) answer()
@@ -10677,6 +10727,47 @@ export class StudyService {
     if (this.stopping || record.stopping) return
     await run.prepare()
     record.prepared = true
+  }
+
+  /**
+   * Asks the learner for the values of `seed.secrets`, one masked box each. Each is registered as a secret before the run gets it, so nothing the service says or saves shows it, also after the run.
+   * @param record - The run, whose cancellation closes the box.
+   * @param keys - The storage keys, in the order of the declaration.
+   * @returns The values by key; `undefined` when a box was closed, or not answered in time.
+   * @example await this.askExtensionValues(record, ['token']) // => Map { 'token' => … }
+   */
+  private async askExtensionValues(
+    record: ChromeExtensionStudyRecord,
+    keys: readonly string[],
+  ): Promise<ReadonlyMap<string, string> | undefined> {
+    const ask = this.environment.askLearnerSecret
+    if (!ask) return undefined
+    const state = record.chromeExtension
+    state.isAsking = true
+    // The start answers now, so that the chat tells the learner of the box.
+    for (const answer of state.answerStart) answer()
+    try {
+      const values = new Map<string, string>()
+      for (const storageKey of keys) {
+        const askedAtMs = this.now()
+        const value = await this.promptLearnerSecret(
+          record,
+          ask,
+          storageKey,
+          () => undefined,
+          { purpose: { storageKey } },
+        )
+        // How long the learner looked for the value is no time of the run.
+        record.deadlineAt += this.now() - askedAtMs
+        if (!value) return undefined
+        // An extension often trims a value that was pasted with a space at its end.
+        await this.registerLearnerSecrets(withTrimmedForm(value))
+        values.set(storageKey, value)
+      }
+      return values
+    } finally {
+      state.isAsking = false
+    }
   }
 
   /**
@@ -10734,6 +10825,7 @@ export class StudyService {
         observed: view?.observed,
         requests: view?.requests,
         stopsMissed: view?.stopsMissed,
+        serverEnded: view?.apiServer?.exit,
       },
       this.chromeExtensionHistorySealBoundMs,
     )

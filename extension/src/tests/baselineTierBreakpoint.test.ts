@@ -648,11 +648,12 @@ test('a CommonJS program a debugged Next server starts keeps Node’s start orde
   )
 })
 
-/** The compiled files the node launch's baseline switch loads from `dist/runtimeSupport/`: the switch and the two modules it requires. */
+/** The compiled files the node launch's baseline switch loads from `dist/runtimeSupport/`: the switch and the three modules it requires. */
 const SWITCH_MODULE_FILES = [
   'baselineTierOff.js',
   'constants.js',
   'forgetOwnPreloadEntries.js',
+  'letWorkerThreadsStart.js',
 ] as const
 
 // Value: protects=a learner's code that starts a child Node with NODE_OPTIONS built from its own process.execArgv (minus the inspector option) keeps running under the node launch's baseline switch when the extension's folder path holds a space, and no require.cache key or resolved path of Module._pathCache names the extension's folder, so the switch's absolute path cannot reach the output journal or a saved replay through them; fails_when=the switch leaves its --require pair in process.execArgv (the child splits the path at the space and stops with MODULE_NOT_FOUND, the ship review's pass 2 finding), its modules in require.cache (the pass 2 finding on the module cache) or their resolutions in Module._pathCache (pass 3); no_claim=an inspector option the learner forwards, or the launch's other preloads (the request-context preload is a file URL, which holds no space); real Node runs here with the compiled switch copied into such a folder

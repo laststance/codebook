@@ -1448,6 +1448,55 @@ async function check(page, options, collected) {
               unverified: 'Recorded source unavailable for this stop.',
             }),
       })
+      /** Reads the lines about the extension's requests, its server and its missed stops as they are drawn, `null` for a line that takes no room. */
+      const serverRunLines = () =>
+        page.evaluate(() =>
+          ['requests', 'server-end', 'missed-stops'].map((name) => {
+            const line = document.getElementById(`node-history-${name}`)
+            return line && line.getBoundingClientRect().height > 0
+              ? line.innerText
+              : null
+          }),
+        )
+      await publish({
+        ...replay,
+        nodeHistorySection: {
+          ...nodeSection,
+          requests:
+            'Requests: The server is answering POST /links, which the service worker sent.\nCodebook observed 1 request of the extension.',
+        },
+        nodeHistoryPosition: nodeStop,
+      })
+      const atServerStop = await serverRunLines()
+      await publish({
+        ...replay,
+        nodeHistorySection: {
+          ...nodeSection,
+          serverEnd: 'The API server had ended by itself (exit code 1).',
+          missedStops:
+            'Stop 4 (server/server.js:3) was not reached: the server had ended by itself before.',
+        },
+        nodeHistoryPosition: nodeStop,
+      })
+      const atServerRunResult = await serverRunLines()
+      // Value: protects=a learner reads at a stop of the extension's own server which request it was answering, above what the extension had sent, and at the result that the server had ended, above the stops it missed; fails_when=a line is not drawn, takes room where it says nothing, or runs the two sentences of a stop together; seam=none; no_claim=what the host says there (chromeExtensionServerHistory.test.ts)
+      cases.push({
+        name: 'an Extension replay draws the request that its server was answering on a line above what the extension had sent, and at the result the end of the server above the stops it missed',
+        actual: { atServerStop, atServerRunResult },
+        passed:
+          JSON.stringify(atServerStop) ===
+            JSON.stringify([
+              'Requests: The server is answering POST /links, which the service worker sent.\nCodebook observed 1 request of the extension.',
+              null,
+              null,
+            ]) &&
+          JSON.stringify(atServerRunResult) ===
+            JSON.stringify([
+              null,
+              'The API server had ended by itself (exit code 1).',
+              'Stop 4 (server/server.js:3) was not reached: the server had ended by itself before.',
+            ]),
+      })
       // Arrange: the Node history reader alone, with its selected stop shown by the native session.
       // The host shows a selected test replay in the summary composition and names its family (Cycle 0051, DS-A).
       const nodeReader = {

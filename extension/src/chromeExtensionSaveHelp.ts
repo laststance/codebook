@@ -84,7 +84,7 @@ const EXTENSION_SAVE_CODE_HELP: Record<
     meaning: 'A declared stop never paused.',
     evidenceKept: 'The other stops and the result.',
     action:
-      'chromeExtension.stopsMissed says why; name the operation in which the line runs (afterClick, 0 for the opening) in a new run.',
+      'chromeExtension.stopsMissed says why; where the line ran in another operation, name that one (afterClick, 0 for the opening) in a new run.',
     retryHelps: false,
     listedIn: 'captureMissing',
   },
@@ -145,7 +145,7 @@ export function chromeExtensionSaveHelp() {
       {
         type: 'stop',
         shape:
-          '{ type: "stop", sequence, sourceHash, context, targetUrl?, workerGeneration? } (sequence of the capture entry; sourceHash of the executed source that entry lists, 64 hex characters; context page, content-script or service-worker, required because two contexts may share one source location)',
+          '{ type: "stop", sequence, sourceHash, context, targetUrl?, workerGeneration? } (sequence of the capture entry; sourceHash of the executed source that entry lists, 64 hex characters; context page, content-script, service-worker or api-server, required because two contexts may share one source location)',
       },
       {
         type: 'pause',

@@ -140,8 +140,8 @@ export interface OperationSendHooks {
   typing?(progress: TypingProgress): void
   /** Called once the page acknowledged the input. */
   acknowledged(): void
-  /** Called once the control's value was checked after the input (never for a click): `true` when it holds the declared value, `undefined` when a field that was typed into key by key could not be read again. */
-  valueChecked(passed: boolean | undefined): void
+  /** Called once the control's value was checked after the input (never for a click): `passed` is `true` when it holds the declared value, `false` when it holds another one, `undefined` when it could not be read again; `isAllowed` is `false` for a number field whose own limits do not allow what it holds. */
+  valueChecked(passed: boolean | undefined, isAllowed?: boolean): void
 }
 
 /** An operation resolved against the page and ready to send exactly once. */
@@ -150,7 +150,7 @@ export interface PreparedOperation {
   readonly isSecret: boolean
   /**
    * Sends the operation's input once.
-   * @throws {@link OperationRefusal} when the page refuses the value or the input is uncertain; never retried.
+   * @throws {@link OperationRefusal} when nothing reached the control or the input is uncertain; never retried. A value that the app changed is no failure: `valueChecked` tells it.
    */
   send(hooks: OperationSendHooks): Promise<void>
   /** Releases what the preparation holds in the page without sending anything; the run calls it for a preparation it replaces. Harmless after `send`. */
@@ -173,16 +173,8 @@ const descriptionSchema = z.object({
 const applySchema = z.object({
   applied: z.boolean(),
   reason: z.string().optional(),
-  valueMatches: z.boolean().optional(),
-  isValid: z.boolean().optional(),
-  rule: z
-    .object({
-      min: z.string().optional(),
-      max: z.string().optional(),
-      step: z.string().optional(),
-      pattern: z.string().optional(),
-    })
-    .optional(),
+  holdsValue: z.boolean().optional(),
+  isAllowed: z.boolean().optional(),
 })
 const optionSchema = z.object({
   state: z.enum(['available', 'missing', 'disabled']),
@@ -425,8 +417,8 @@ export async function readOperationConfirmationFacts(
  * The element's native value setter bypasses a framework's value tracking, and the `input` and `change` events it dispatches make a React-controlled control see the value; a handler that pauses in the debugger keeps this call pending until the pause is continued.
  * Sent by {@link sendNativeValue}; exported so a Node test runs it against a fake page.
  * @param input - The selector and origins that identify the control, the kind, the value, and the attributes the control had when it was classified.
- * @returns `applied: false` with a reason when nothing was changed (another origin, a control that is not the one classified, a missing or disabled option); otherwise whether the control then holds the value (`valueMatches`), whether the browser calls it valid (`isValid`) and, for a number input, its `min`, `max`, `step` and `pattern` rules.
- * @example applyNativeValue.call(input, { kind: 'number', value: '120', … }) // => { applied: true, valueMatches: true, isValid: true, rule: { min: '1' } }
+ * @returns `applied: false` with a reason when nothing was changed (another origin, a control that is not the one classified, a missing or disabled option); otherwise whether the control then holds the value (`holdsValue`) and whether its own limits allow what it holds (`isAllowed`), both left out for a control that is gone.
+ * @example applyNativeValue.call(input, { kind: 'number', value: '120', … }) // => { applied: true, holdsValue: true, isAllowed: true }
  */
 export function applyNativeValue(
   this: Element,
@@ -501,12 +493,6 @@ export function applyNativeValue(
   setter.call(control, input.value)
   control.dispatchEvent(new Event('input', { bubbles: true }))
   control.dispatchEvent(new Event('change', { bubbles: true }))
-  const rules = (entry: HTMLInputElement) => ({
-    min: entry.getAttribute('min') ?? undefined,
-    max: entry.getAttribute('max') ?? undefined,
-    step: entry.getAttribute('step') ?? undefined,
-    pattern: entry.getAttribute('pattern') ?? undefined,
-  })
   // The handlers may have re-rendered the control: the value is read from the control the selector resolves to now, which must be one connected select or input.
   const readBack = () => {
     const matches = document.querySelectorAll(input.selector)
@@ -517,32 +503,17 @@ export function applyNativeValue(
       current instanceof HTMLInputElement
         ? current
         : undefined
-    return {
-      valueMatches: resolved !== undefined && resolved.value === input.value,
-      isValid:
-        resolved instanceof HTMLInputElement
-          ? resolved.validity.valid
-          : resolved !== undefined,
-      rule: resolved instanceof HTMLInputElement ? rules(resolved) : undefined,
-    }
+    // A choice can lead to another page, or take its own field away: nobody can say then what the control holds.
+    return resolved === undefined
+      ? {}
+      : {
+          holdsValue: resolved.value === input.value,
+          // A select has no limits that a number can pass.
+          isAllowed:
+            resolved instanceof HTMLSelectElement || resolved.validity.valid,
+        }
   }
   return { applied: true, ...readBack() }
-}
-
-/**
- * Words which of an input's rules a number input refused a value by, when the page can read them.
- * @param rule - The `min`, `max`, `step` and `pattern` attributes the page reported.
- * @returns A parenthesised list such as `(min 1, max 100, step 1)`, or an empty text when the control declares none.
- * @example describeNumberRule({ min: '1', max: '100' }) // => ' (min 1, max 100)'
- */
-function describeNumberRule(rule: z.infer<typeof applySchema>['rule']): string {
-  const parts = [
-    rule?.min === undefined ? undefined : `min ${rule.min}`,
-    rule?.max === undefined ? undefined : `max ${rule.max}`,
-    rule?.step === undefined ? undefined : `step ${rule.step}`,
-    rule?.pattern === undefined ? undefined : `pattern ${rule.pattern}`,
-  ].filter((part) => part !== undefined)
-  return parts.length ? ` (${parts.join(', ')})` : ''
 }
 
 /**
@@ -996,6 +967,7 @@ function prepareTextOperation(
     )
   }
   assertNumberTakesNoTyping(context, operation)
+  if (isNumber) assertNumberText(text, context, operation)
   return {
     isSecret: isAskLearner,
     send: (hooks): Promise<void> =>
@@ -1005,6 +977,31 @@ function prepareTextOperation(
           )
         : sendTextLike(port, context, text, hooks),
   }
+}
+
+/** The texts that a number field holds, as HTML writes them down: `-1.5`, `.5` and `1e3`, but not `+1`, `1.` or `1,5`; an empty text clears the field. */
+const NUMBER_FIELD_TEXT = /^(?:-?(?:\d+|\d*\.\d+)(?:[eE][-+]?\d+)?)?$/
+
+/**
+ * Refuses a text that a number field cannot hold: the browser would empty the field, and the app would get a value nobody typed.
+ * @param text - The text to type.
+ * @param context - The resolved control.
+ * @param operation - The `text` operation.
+ * @throws {@link OperationRefusal} `INPUT_NOT_ACCEPTED`; nothing was sent.
+ * @example assertNumberText('a dozen', context, operation)
+ */
+function assertNumberText(
+  text: string,
+  context: ControlOperationContext,
+  operation: Extract<RepositoryOperation, { kind: 'text' }>,
+): void {
+  if (NUMBER_FIELD_TEXT.test(text) && Number.isFinite(Number(text))) return
+  const { index, configPath } = context
+  throw new OperationRefusal(
+    'INPUT_NOT_ACCEPTED',
+    `Operation ${index} (${operation.title}) was not sent: ${operation.selector} is a number field, which holds no such text. Write the number with a point and without signs of grouping.`,
+    { operationIndex: index, path: configPath('text') },
+  )
 }
 
 /**
@@ -1182,20 +1179,8 @@ function sendNativeValue(
     // An unapplied value reached no control: the operation is refused unsent and nothing is acknowledged.
     if (!parsed.applied) throw refusalOfUnapplied(parsed.reason, label, context)
     hooks.acknowledged()
-    const passed = parsed.valueMatches === true && parsed.isValid === true
-    hooks.valueChecked(passed)
-    if (!passed)
-      throw new OperationRefusal(
-        'INPUT_NOT_ACCEPTED',
-        `${label} was sent, but the control refused the value by the app's own rules${describeNumberRule(parsed.rule)}. Changes the app made are not undone.`,
-        {
-          operationIndex: index,
-          path: context.configPath(
-            operation.kind === 'choose' ? 'value' : 'text',
-          ),
-          sent: 'sent',
-        },
-      )
+    // The app has had the value. What it makes of it (a limit, a correction, a message) is what somebody who types it sees too, so the run goes on and says so.
+    hooks.valueChecked(parsed.holdsValue, parsed.isAllowed)
   }
 }
 
@@ -1302,21 +1287,23 @@ function textFailureOf(
 
 /**
  * Reports a value check that did not pass after the page took the whole text, for {@link sendTextLike}, and says whether the operation goes on.
- * An app may rewrite, cover or leave the field while somebody types (a phone mask, suggestions, a result page): every key arrived, so the run goes on and says what it read, or that it could not.
+ * An app may rewrite, cover or leave the field once somebody typed (a phone mask, suggestions, a result page): the whole text arrived, so the run goes on and says what it read, or that it could not.
  * @param error - What the check threw.
  * @param isTyped - Whether the text was typed key by key.
+ * @param isSecret - Whether the text is the learner's secret, which the field has to read as it was typed: what an app makes of it could be shown, and Codebook hides the typed value alone.
  * @param hooks - The run's moments of the input.
- * @returns `false` for a text that was put in at once, and for a failure of the check nobody expects: both end the operation.
- * @example goesOnAfterCheck(new Error('CDP disconnected'), true, hooks) // => false, with the value reported as not read
+ * @returns `false` for the learner's secret, for a text that may have gone to another field, and for a failure of the check nobody expects: each ends the operation.
+ * @example goesOnAfterCheck(new Error('CDP disconnected'), false, false, hooks) // => false, with the value reported as not read
  */
 function goesOnAfterCheck(
   error: unknown,
   isTyped: boolean,
+  isSecret: boolean,
   hooks: OperationSendHooks,
 ): boolean {
-  const check = isTyped ? typedFieldCheckOf(error) : { passed: false }
+  const check = isSecret ? { passed: false } : typedFieldCheckOf(error, isTyped)
   hooks.valueChecked(check?.passed)
-  return isTyped && check !== undefined
+  return !isSecret && check !== undefined
 }
 
 /**
@@ -1325,7 +1312,7 @@ function goesOnAfterCheck(
  * @param context - The page channel, the control's description, the operation and its path builder.
  * @param text - The text to type: the declared text, or the learner's secret.
  * @param hooks - The run's moments of the input.
- * @throws {@link OperationRefusal} when the control changed since it was classified, did not take the focus, or did not read the text afterwards; once the control was given the focus every refusal reports `sideEffects: 'unknown'`, because the app's focus handlers ran.
+ * @throws {@link OperationRefusal} when the control changed since it was classified, did not take the focus, or does not read the learner's secret afterwards; once the control was given the focus every refusal reports `sideEffects: 'unknown'`, because the app's focus handlers ran.
  * @example await sendTextLike(port, context, 'a@b.c', hooks)
  */
 async function sendTextLike(
@@ -1424,7 +1411,12 @@ async function sendTextLike(
   } catch (error) {
     port.assertCurrent()
     if (error === hookError) throw error
-    if (acknowledged && goesOnAfterCheck(error, typing !== undefined, hooks))
+    const isSecret =
+      operation.kind === 'text' && operation.secret === ASK_LEARNER_SECRET
+    if (
+      acknowledged &&
+      goesOnAfterCheck(error, typing !== undefined, isSecret, hooks)
+    )
       return
     throw textFailureOf(error, context, {
       acknowledged,

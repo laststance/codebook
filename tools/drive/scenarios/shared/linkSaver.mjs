@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 
 /**
- * The made-up extension that saves links, with its server, which a drive starts by itself: Codebook does not start it yet.
+ * The made-up extension that saves links, with its server, which the drive starts by itself.
  * @example export default { ...linkSaver, name: 'Opening', stops: [...], pauses: [...] }
  */
 export const linkSaver = {
@@ -31,3 +31,20 @@ export const linkSaver = {
     throw new Error('The server of the link saver did not start')
   },
 }
+
+/** The same extension in a run that starts its server by itself. */
+export const linkSaverWithServer = {
+  ...linkSaver,
+  serve: undefined,
+  extra: {
+    ...linkSaver.extra,
+    apiServer: { packageRoot: '.', entry: 'server/server.js', port: 4230 },
+  },
+}
+
+/** Whether anything listens where the server of the link saver would. */
+export const isServerThere = () =>
+  fetch('http://127.0.0.1:4230/links?title=x').then(
+    () => true,
+    () => false,
+  )

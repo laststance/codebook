@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import { relative, resolve, sep } from 'node:path'
 
-import type { ChromeExtensionConfiguration } from '../chromeExtensionConfigSchemas'
+import type { DeclaredBrowserStop } from '../chromeExtensionConfigSchemas'
 import type { ResolvedExtensionStop } from '../chromeExtensionContracts'
 import { StudyError } from '../errors'
 
@@ -23,7 +23,7 @@ import { splitSourceLines } from './splitSourceLines'
  * await resolveBuiltExtensionStop({ stop, position: 0, repositoryRoot: '/repo', mapped }) // => { index: 1, path: 'ext/src/App.tsx', … }
  */
 export async function resolveBuiltExtensionStop(options: {
-  stop: ChromeExtensionConfiguration['stops'][number]
+  stop: DeclaredBrowserStop
   position: number
   repositoryRoot: string
   mapped: MappedSources
@@ -36,10 +36,11 @@ export async function resolveBuiltExtensionStop(options: {
   const repositoryPath = (path: string): string =>
     relative(repositoryRoot, path).split(sep).join('/')
   if (absolutePath !== undefined && mapped.unmappedFiles.has(absolutePath)) {
+    // A file that no build touches can lie above the folder that is built, as a worker beside the manifest does while the popup has a package of its own.
     const plain = await resolveUnpackedExtensionStop({
-      stop,
+      stop: { ...stop, path: repositoryPath(absolutePath) },
       position,
-      extensionRoot: mapped.projectRoot,
+      extensionRoot: repositoryRoot,
       loads: async () => ({
         reachable: mapped.unmappedFiles,
         unfollowed: mapped.unfollowed,

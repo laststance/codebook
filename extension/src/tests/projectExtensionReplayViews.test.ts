@@ -434,7 +434,7 @@ test('a stop of an Extension replay shows the requests sent up to it, and the re
   assert.equal(atResult?.requests, atFirst?.requests)
   assert.equal(
     atResult?.missedStops,
-    'Stop 2 (worker.js:2) was not reached: its line ran only while the extension opened, before operation 1.',
+    'Stop 2 (worker.js:2) was not reached: its line ran only before operation 1.',
   )
   assert.equal(onTheWay?.requests, undefined)
 })

@@ -2,6 +2,7 @@
 # run.sh <scenario> [Code|Cursor|Devin]: drives one scenario of scenarios/ with the build that the QA machine's editor has installed.
 # run.sh --prepare [Code|Cursor|Devin]: once per editor, trusts ~/trials/drive, which holds these made-up applications alone.
 #
+# TYPE=<text> types that into the box with which a scenario of typed values asks the learner.
 # It copies the client, the scenario and the made-up applications into the machine, makes the application when it is missing or renews its files, opens
 # it in the editor and runs. The last line and the exit code say whether the run went as the scenario is written. RELOAD=1 reloads
 # the window first, which a newly installed build needs. PRINT, EXPLAIN and HOLD_MS go to drive.mjs or drive-extension.mjs. Install a build with tools/qa-vm/install-build.sh; read a run's journal there with ~/qa/scripts/read-run.py.
@@ -22,10 +23,16 @@ fi
 # A scenario of the chrome-extension profile takes its words from scenarios/shared/linkSaver.mjs and has a drive of its own.
 drive=drive.mjs; case $scenario in extension-*) drive=drive-extension.mjs;; esac
 application=$(sed -n "s/^  application: '\(.*\)',$/\1/p" "$here/scenarios/$scenario.mjs")
-bundle=$(mktemp -t codebook-drive); trap 'rm -f "$bundle"' EXIT
+bundle=$(mktemp -t codebook-drive); typist=; trap 'rm -f "$bundle"; [ -z "$typist" ] || { kill $typist; wait $typist; } 2>/dev/null || :' EXIT
 COPYFILE_DISABLE=1 tar --exclude '.env*' --exclude node_modules --exclude .next -czf "$bundle" -C "$here" client.mjs drive.mjs drive-extension.mjs make-app.sh apps scenarios
 cua sb cp "$bundle" "$vm:/tmp/codebook-drive.tgz" >/dev/null
 cua sb exec --timeout 280 "$vm" -- "mkdir -p ~/qa/drive && tar -xzf /tmp/codebook-drive.tgz -C ~/qa/drive && rm /tmp/codebook-drive.tgz && bash ~/qa/drive/make-app.sh $application"
 # A run waits until the learner's window stands in front. Starting the server again where it runs changes nothing.
 "$here/../qa-vm/vm.sh" "sh:zsh -lic \"$open ~/trials/drive/$application\" >/dev/null 2>&1; sleep 3" "app:$app" wait:3 ${RELOAD:+"pal:Developer: Reload Window" wait:9} "pal:Codebook: Start Agent Server" wait:4
-cua sb exec --timeout 285 "$vm" -- "set -o pipefail; export PATH=~/tools/node/bin:\$PATH; cd ~/trials/drive/$application; PRINT=${PRINT:-} EXPLAIN=${EXPLAIN:-} HOLD_MS=${HOLD_MS:-} node ~/qa/drive/$drive ~/qa/drive/scenarios/$scenario.mjs $editor 2>&1 | cut -c1-1800"
+# The value is typed once the run says that the box stands there, and never into whatever else is in front.
+if [ -n "${TYPE:-}" ]; then
+  # The sign is this run's own, and whoever waits for it ends with the run: a value never goes into the box of the next one.
+  asks=/tmp/codebook-drive-asks-$(uuidgen)
+  (while ! cua sb exec "$vm" -- "test -f $asks" >/dev/null 2>&1; do sleep 1; done; "$here/../qa-vm/vm.sh" wait:2 "type:$TYPE" key:enter >/dev/null 2>&1) & typist=$!
+fi
+cua sb exec --timeout 285 "$vm" -- "set -o pipefail; export PATH=~/tools/node/bin:\$PATH; cd ~/trials/drive/$application; PRINT=${PRINT:-} EXPLAIN=${EXPLAIN:-} HOLD_MS=${HOLD_MS:-} ASKS=${asks:-} node ~/qa/drive/$drive ~/qa/drive/scenarios/$scenario.mjs $editor 2>&1 | cut -c1-1800"

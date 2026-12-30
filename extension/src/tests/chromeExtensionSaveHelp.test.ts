@@ -3,10 +3,16 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { z } from 'zod'
+
 import { chromeExtensionHelp } from '../chromeExtensionHelp'
-import { chromeExtensionLearningMaterialSchema } from '../chromeExtensionLearningSchemas'
+import {
+  chromeExtensionLearningMaterialContentSchema,
+  chromeExtensionLearningMaterialSchema,
+} from '../chromeExtensionLearningSchemas'
 import { chromeExtensionSaveHelp } from '../chromeExtensionSaveHelp'
 import { EXTENSION_HISTORY_REASON_CODES } from '../constants'
+import { nodeHistoryLearningMaterialContentSchema } from '../nodeHistoryLearningSchemas'
 
 import {
   BUNDLED_SKILL_FILES,
@@ -97,6 +103,33 @@ test('the extension save help states the API 1.13 gate and the refusal rows', ()
     help.historyByteLimit.startsWith('8388608 bytes of events'),
     true,
   )
+})
+
+// protects=a chat that explains a stop of the extension's own server finds the context it has to name, whichever text it reads before it saves; fails_when=one of the four texts lists the contexts without the server; no_claim=that the save accepts it (chromeExtensionServerHistory.test.ts)
+test('the help, the tool and both schemas of a saved explanation name the context of a stop in the server', () => {
+  // Arrange
+  const texts = {
+    help: JSON.stringify(chromeExtensionSaveHelp().references),
+    tool: readPackageFile('src', 'protocol.ts'),
+    historySchema: JSON.stringify(
+      z.toJSONSchema(nodeHistoryLearningMaterialContentSchema, { io: 'input' }),
+    ),
+    extensionSchema: JSON.stringify(
+      z.toJSONSchema(chromeExtensionLearningMaterialContentSchema, {
+        io: 'input',
+      }),
+    ),
+  }
+
+  // Act
+  const silent = Object.entries(texts).flatMap(([name, text]) =>
+    text.includes('page, content-script, service-worker or api-server')
+      ? []
+      : [name],
+  )
+
+  // Assert
+  assert.deepEqual(silent, [])
 })
 
 // protects=the codebook://help/chrome-extension resource carries the save section; fails_when=chromeExtensionHelp drops it; no_claim=the section's content (other tests)

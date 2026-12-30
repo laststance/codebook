@@ -24,6 +24,7 @@ import { generatedPositionOfOriginal } from './generatedPositionOfOriginal'
 /**
  * A test stand-in for the editor's debugger: it drives the server's inspector directly over CDP, as the Part A spike did, behind the same {@link NodeServerDebugger} seam.
  * Real-process tests use it to run the product's run, launcher and request path against a real child process (evidence ladder level 3); `no_claim`: the DAP binding and `pwa-node` attach.
+ * A run that asks an expression at its stops (`expressionAtStop`, the server of a Chrome extension) hears of each stop at its arrival and gets the answer with a declared one, as from the editor's debugger.
  * Like the editor's debugger ({@link createVscodeNodeServerDebugger}), it reports every pause of a server run with the request window as the run's last {@link NodeServerDebugger.setRequestWindow} left it when the pause arrived, and reads a declared hit's request context only when that window was open, so the run classifies the stop by the branch it takes in the editor; it has no Pause of the learner, so the window is the run's alone.
  * @param input - The run's debugger input (stops, journal).
  * @returns The stand-in debugger.
@@ -37,6 +38,8 @@ export function createCdpNodeServerDebugger(
   let nextToken = 0
   const entry = defer<void>()
   let entryPaused = false
+  /** The context in which the program runs. */
+  let mainContext: number | undefined
   let released = false
   const breakpoints = new Map<number, string>()
   /** The 0-based generated line each armed stop's breakpoint sits on (the raw line for JavaScript, the mapped line for TypeScript). */
@@ -92,6 +95,32 @@ export function createCdpNodeServerDebugger(
       if (!livePauses.has(pause.token)) return
       handlers?.onPause(requestContext ? { ...pause, requestContext } : pause)
     })
+    pendingReports.add(report)
+  }
+  /** Reports a declared hit once its frame answered the run's expression ({@link NodeServerDebuggerInput.expressionAtStop}); a refused read is no answer. */
+  const reportWithAnswer = (
+    pause: NodeServerDebuggerPause,
+    frame: Protocol.Debugger.CallFrame,
+    expression: string,
+  ): void => {
+    const report = connection()
+      .request('Debugger.evaluateOnCallFrame', {
+        callFrameId: frame.callFrameId,
+        expression,
+        returnByValue: true,
+      })
+      .then(
+        ({ result }) => result.value as unknown,
+        () => undefined,
+      )
+      .then((answer) => {
+        pendingReports.delete(report)
+        if (!livePauses.has(pause.token)) return
+        handlers?.onPause({
+          ...pause,
+          ...(typeof answer === 'string' ? { answerAtStop: answer } : {}),
+        })
+      })
     pendingReports.add(report)
   }
   /** Tells which armed stop a pause is: its breakpoint id was hit and the top frame is on its line. */
@@ -170,6 +199,11 @@ export function createCdpNodeServerDebugger(
       // The window as it stood when the pause arrived: the run judges the stop by it, however long the context read below takes.
       ...windowAtArrival(),
     }
+    if (input.expressionAtStop !== undefined) {
+      handlers?.onArrival?.(token)
+      if (target && frame)
+        return reportWithAnswer(pause, frame, input.expressionAtStop)
+    }
     // Only a declared hit that arrived inside the request window is reported with what its request context answered on the paused frame, as the editor's debugger reports it; any other pause is reported at once.
     if (target && frame && pause.inRequestWindowAtStop === true) {
       reportWithRequestContext(pause, frame)
@@ -193,6 +227,13 @@ export function createCdpNodeServerDebugger(
           livePauses.delete(token)
           handlers?.onResume(token)
         }
+      })
+      // js-debug lets a process go whose main context is gone: Node waits for that before it exits.
+      cdp.on('Runtime.executionContextCreated', ({ context }) => {
+        if (context.auxData?.isDefault === true) mainContext = context.id
+      })
+      cdp.on('Runtime.executionContextDestroyed', (destroyed) => {
+        if (destroyed.executionContextId === mainContext) cdp?.close()
       })
       await cdp.request('Debugger.enable', undefined)
       await cdp.request('Runtime.enable', undefined)

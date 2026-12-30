@@ -60,6 +60,14 @@ function partAt(
   return undefined
 }
 
+/** What an `export` exports, where that is a declaration: the word before it makes no statement of its own. Called by {@link surroundingsOf}. @example declarationOf(node).type // => 'VariableDeclaration' of `export const a = 1` */
+function declarationOf(statement: SyntaxNode): SyntaxNode {
+  const { declaration } = statement
+  return isNode(declaration) && isStatement('declaration', declaration)
+    ? declaration
+    : statement
+}
+
 /** Finds the innermost function and statement around a place. Called by {@link createStatementLineRule}. @example surroundingsOf(program, 4).statement?.type // => 'ReturnStatement' */
 function surroundingsOf(program: SyntaxNode, offset: number): Surroundings {
   const found: Surroundings = { within: undefined, statement: undefined }
@@ -70,7 +78,7 @@ function surroundingsOf(program: SyntaxNode, offset: number): Surroundings {
   ) {
     const [part, node] = held
     if (FUNCTIONS.has(node.type)) found.within = node
-    if (isStatement(part, node)) found.statement = node
+    if (isStatement(part, node)) found.statement = declarationOf(node)
   }
   return found
 }

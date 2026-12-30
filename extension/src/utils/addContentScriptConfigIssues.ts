@@ -1,13 +1,16 @@
 import type { z } from 'zod'
 
-import type { ExtensionActionKind } from '../chromeExtensionContracts'
+import type {
+  ExtensionActionKind,
+  ExtensionStopContext,
+} from '../chromeExtensionContracts'
 
 /** Minimal declaration shape inspected by {@link addContentScriptConfigIssues}. */
 interface ContentScriptDeclarationCheck {
   surface: { kind: 'popup' | 'page' | 'content-script' }
   clicks: readonly { kind: ExtensionActionKind }[]
   stops: readonly {
-    context: 'page' | 'service-worker' | 'content-script'
+    context: ExtensionStopContext
     afterClick?: number
   }[]
   observe: { kind: 'text' | 'storage' | 'popup' }

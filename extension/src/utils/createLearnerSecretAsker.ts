@@ -11,6 +11,23 @@ type LearnerSecretBoxOptions = {
   validateInput: (value: string) => string | undefined
 }
 
+/** What a value is asked for: something typed into the page, or a value of the extension's storage in a Chrome extension run. */
+type SecretPurpose = { storageKey: string }
+
+/** Tells the learner where a typed value goes, and what Codebook cannot hide of it. */
+function promptOf(purpose: SecretPurpose | undefined): string {
+  return purpose === undefined
+    ? 'Codebook types this into the page for the operation your AI chat sent. The chat never sees it.'
+    : `Codebook stores this as chrome.storage.local "${purpose.storageKey}" in the test browser, and deletes it with that browser when the run ends. The chat never sees it. A recorded picture in which the extension itself shows it will show it.`
+}
+
+/** Says why a value is too short to be hidden. */
+function shortValueText(purpose: SecretPurpose | undefined): string {
+  return purpose === undefined
+    ? `Codebook needs at least ${SECRET_FRAME_VALUE_COPY_MIN_CHARS} characters to keep a typed secret out of the recording. Use a test account password of ${SECRET_FRAME_VALUE_COPY_MIN_CHARS} or more characters.`
+    : `Codebook needs at least ${SECRET_FRAME_VALUE_COPY_MIN_CHARS} characters to hide the value wherever it comes up again. Press Escape to start nothing.`
+}
+
 /** The editor's input box (`vscode.window.showInputBox`), with the cancellation token it closes on. */
 type ShowSecretBox<Token> = (
   options: LearnerSecretBoxOptions,
@@ -46,6 +63,8 @@ export function createLearnerSecretAsker<Token>(
       repository: string
       title: string
       takesAnyLength?: true
+      /** Set for a value of an extension's storage; the box then says where it goes. */
+      purpose?: SecretPurpose
     },
     signal: AbortSignal,
   ): Promise<string | undefined> => {
@@ -58,8 +77,7 @@ export function createLearnerSecretAsker<Token>(
         {
           password: true,
           title: `${question.repository} · ${question.title}`,
-          prompt:
-            'Codebook types this into the page for the operation your AI chat sent. The chat never sees it.',
+          prompt: promptOf(question.purpose),
           ignoreFocusOut: true,
           // A secret shorter than the frame gate can verify would fail every later image of the recording.
           validateInput: (value) => {
@@ -68,8 +86,10 @@ export function createLearnerSecretAsker<Token>(
               return value === ''
                 ? 'Type the password of the account, or press Escape to send nothing.'
                 : undefined
-            return value.length < SECRET_FRAME_VALUE_COPY_MIN_CHARS
-              ? `Codebook needs at least ${SECRET_FRAME_VALUE_COPY_MIN_CHARS} characters to keep a typed secret out of the recording. Use a test account password of ${SECRET_FRAME_VALUE_COPY_MIN_CHARS} or more characters.`
+            // The space around a value of the storage hides nothing.
+            const typed = question.purpose ? value.trim() : value
+            return typed.length < SECRET_FRAME_VALUE_COPY_MIN_CHARS
+              ? shortValueText(question.purpose)
               : undefined
           },
         },

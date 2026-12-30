@@ -18,7 +18,7 @@ Codebook contributes `debug.focusEditorOnBreak: false` as the native debugger de
 
 This is a preview, not a Marketplace or Open VSX release. [VERSION](VERSION) names the current development version, the [change history](CHANGELOG.md) says what each version changes, and the active cycle Issue (the open Issue with the label `cycle`) says where the delivery stands. The records of the cycles before Cycle 0048, with their tests, trials and limits, are kept under the tag [`docs-archive-2026-10-20`](https://github.com/laststance/codebook/tree/docs-archive-2026-10-20/docs/cycles); from Cycle 0048 on, the cycle's Issue holds its tasks and state, and its pull requests the results.
 
-The specification is [goal version 22](PRODUCT_GOAL.md), and the implementation targets external repositories. Historical fixture or coupled-Wiki success is not proof of that destination.
+The specification is [goal version 23](PRODUCT_GOAL.md), and the implementation targets external repositories. Historical fixture or coupled-Wiki success is not proof of that destination.
 
 Until final acceptance begins, development tries Codebook on open-source repositories that [a script draws at random](AGENTS.md#development-target), each used once. What the AI writes is judged by whether it is true and makes the code understood, never by [a fixed question, answer, subject or count](PRODUCT_GOAL.md#no-fixed-answers). Final acceptance is where the candidate meets [the twenty-five designated projects](PRODUCT_GOAL.md#final-acceptance-protocol), in two stages, both editors and every applicable runtime use case. No Stage 1 or Stage 2 PASS is claimed under goal version 21 or any earlier version.
 

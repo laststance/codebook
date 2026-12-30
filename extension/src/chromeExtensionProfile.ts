@@ -32,7 +32,7 @@ export function describeChromeExtensionProfile(prerequisites: {
   return {
     id: CHROME_EXTENSION_PROFILE,
     title: 'Repository Chrome extension (Manifest V3)',
-    description: `Load the repository's own Manifest V3 extension (chrome-mv3-unpacked as it is, wxt-build for a WXT project, or project-build for the project's own build script, any bundler) into a fresh test Chrome with seeded data, perform up to ${EXTENSION_CLICK_LIMIT} declared actions in its popup, extension page, or local content-script host page, and stop in the extension's page, content-script, or service-worker source with native debugger stops.`,
+    description: `Load the repository's own Manifest V3 extension (chrome-mv3-unpacked as it is, wxt-build for a WXT project, or project-build for the project's own build script, any bundler) into a fresh test Chrome with seeded data, perform up to ${EXTENSION_CLICK_LIMIT} declared actions in its popup, extension page, or local content-script host page, and stop in the extension's page, content-script, or service-worker source, or in the routes of its own Node server from the same repository, with native debugger stops.`,
     requiresConfiguration: true,
     configurationVersions: [1],
     minimumExtensionVersion: CHROME_EXTENSION_MINIMUM_EXTENSION_VERSION,

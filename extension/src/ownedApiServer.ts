@@ -24,13 +24,13 @@ import {
   confirmLaunchedGroup,
   type LaunchedGroupVerdict,
 } from './utils/confirmLaunchedGroup'
+import { knownFormsOf } from './utils/createKnownValueMask'
 import { createNoticeLineDetector } from './utils/createNoticeLineDetector'
 import {
   hidePrivatePaths,
   serverExitedError,
   serverNotListeningError,
 } from './utils/describeNodeServerRunFailure'
-import { expandLearnerSecretForms } from './utils/expandLearnerSecretForms'
 import { findPortOccupant } from './utils/findPortOccupant'
 import { isProcessGone } from './utils/isProcessGone'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
@@ -61,11 +61,11 @@ import { readInspectorThreadIdentity } from './utils/verifyServerInspectorOwners
 import { waitForServerReadiness } from './utils/waitForServerReadiness'
 import { withoutInspectorBanner } from './utils/withoutInspectorBanner'
 
-/** The declaration fields an owned API server needs: where it runs, what it runs, how it is loaded (Node only: the `apiServer` declaration never accepts `bun`) and the port its own code listens on. */
+/** The declaration fields an owned API server needs: where it runs, what it runs, how it is loaded (Node only: no `apiServer` declaration accepts `bun`, and only an extension's own server `ts-node`) and the port its own code listens on. */
 type OwnedApiServerDeclaration = Pick<
   NodeServerConfiguration,
   'packageRoot' | 'entry' | 'port'
-> & { loader?: 'tsx' | 'node' }
+> & { loader?: 'tsx' | 'ts-node' | 'node' }
 
 /** What {@link OwnedApiServer.check} is given. */
 export type OwnedApiServerInput = {
@@ -102,6 +102,10 @@ export type OwnedApiServerInput = {
   confirmGroup?: () => Promise<LaunchedGroupVerdict>
   /** How long the listener may take to appear, in running time; {@link NODE_SERVER_READY_TIMEOUT_MS} unless a test names its own. */
   readyTimeoutMs?: number
+  /** The clock that time is measured with, in milliseconds; `performance.now()` unless the run has one that stands still while its server is paused. */
+  now?: () => number
+  /** The file URL of a preload that Node imports before the loader and the entry; absent for a server that is followed by its page alone. */
+  preload?: string
 }
 
 /** How the API process ended: the leader's exit and the masked last output. */
@@ -143,21 +147,7 @@ function buildLiveMask(
   secrets: () => ReadonlySet<string>,
   onWithheld: (bytes: number) => void,
 ) {
-  let cached: { key: string; forms: Set<string>; longest: number } | undefined
-  // The forms are rebuilt only when the secret set changed since the last chunk.
-  const current = (): NonNullable<typeof cached> => {
-    const values = secrets()
-    const key = [...values].join('\u0000')
-    if (cached?.key !== key) {
-      const forms = expandLearnerSecretForms(values, true)
-      cached = {
-        key,
-        forms,
-        longest: Math.max(0, ...[...forms].map((form) => form.length)),
-      }
-    }
-    return cached
-  }
+  const current = knownFormsOf(secrets)
   return {
     mask: (text: string): string =>
       secrets().size === 0 ? text : maskRunSecrets(text, current().forms),
@@ -227,14 +217,19 @@ export class OwnedApiServer {
    */
   static async check(input: OwnedApiServerInput): Promise<CheckedApiServer> {
     const { declaration } = input
-    const resolved = await resolveNodeServerLaunch(
-      input.workspace,
-      withDefaultNodeLoader({
-        packageRoot: declaration.packageRoot,
-        entry: declaration.entry,
-        loader: declaration.loader,
-      }),
-    )
+    const resolved: ResolvedNodeServerLaunch = {
+      ...(await resolveNodeServerLaunch(
+        input.workspace,
+        withDefaultNodeLoader({
+          packageRoot: declaration.packageRoot,
+          entry: declaration.entry,
+          loader: declaration.loader,
+        }),
+      )),
+      ...(input.preload === undefined
+        ? {}
+        : { requestContextPreload: input.preload }),
+    }
     await assertNodeServerPortFree({
       port: declaration.port,
       signal: input.signal,
@@ -258,6 +253,8 @@ export class OwnedApiServer {
               ...resolved,
               workspace: input.workspace,
               node: input.node,
+              // Both channels wait for a value that is still arriving; without this their lines would change places.
+              keepsArrivalOrder: true,
               ...(input.privateRoots
                 ? { privateRoots: input.privateRoots }
                 : {}),
@@ -369,14 +366,14 @@ export class OwnedApiServer {
   async waitForListener(signal: AbortSignal): Promise<OwnedApiServerListener> {
     const stopProbing = new AbortController()
     const probeSignal = AbortSignal.any([signal, stopProbing.signal])
+    const now = this.input.now ?? ((): number => performance.now())
     const deadline =
-      performance.now() +
-      (this.input.readyTimeoutMs ?? NODE_SERVER_READY_TIMEOUT_MS)
+      now() + (this.input.readyTimeoutMs ?? NODE_SERVER_READY_TIMEOUT_MS)
     try {
       const outcome = await Promise.race([
         waitForServerReadiness({
           port: this.port,
-          hasTimeLeft: () => performance.now() < deadline,
+          hasTimeLeft: () => now() < deadline,
           signal: probeSignal,
         }),
         this.launched.whenExitEvent().then(() => 'exited' as const),

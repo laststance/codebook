@@ -36,7 +36,7 @@ export type RecordedStop = {
   column: OneBasedColumn
   /** The executed text of the stopped file, where the recording holds it. */
   sourceText?: string
-  /** The page, content script or worker an extension's stop ran in, told apart from the same one loaded or started again; absent for a run of one program. */
+  /** The page, content script, worker or server an extension's stop ran in, told apart from the same one loaded or started again; absent for a run of one program. */
   context?: string
   /** The page of the application the stop belongs to; absent for a run that names no pages. */
   page?: PagePlace
