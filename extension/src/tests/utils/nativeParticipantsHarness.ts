@@ -630,7 +630,9 @@ export async function nativeParticipantsHarness(
     },
     async subscribe(): Promise<void> {},
     aggregateScreencastTelemetry(): void {},
-    async leaveWorkerThreads(): Promise<void> {},
+    async leaveWorkerThreads(): Promise<void> {
+      commands.push({ participant: name, method: 'NodeWorker.disable' })
+    },
     close(): void {
       if (this.closed) return
       this.closed = true
