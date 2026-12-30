@@ -2,7 +2,8 @@ import { taskBoard } from './shared/taskBoard.mjs'
 
 /**
  * Three drags of rows that Chrome itself drags: to a place that takes nothing, of a row whose page prevents the drag, and to its new place,
- * with a pause as a drag begins, as one is prevented and as one is dropped. The first two change nothing, and a sentence says why.
+ * with a pause as a drag begins, as one is prevented and as one is dropped. The first two change nothing, and a sentence says why; a third
+ * sentence says what the pause in drop did to the end of the last drag.
  */
 export default {
   ...taskBoard,
@@ -60,8 +61,9 @@ export default {
     { stop: 4, after: 3 },
   ],
   notes: [
-    'Operation 1 (Drag Cook to the finished tasks)',
-    'Operation 2 (Drag the fixed Sweep before Water)',
+    'Operation 1 (Drag Cook to the finished tasks): the drag was let go at its target, but Codebook saw no drop event on the page: a page gets none where it does not accept the drop.',
+    'Operation 2 (Drag the fixed Sweep before Water): the page did not let the browser drag (it prevented dragstart), so Codebook went on with the pointer alone, as a hand does.',
+    'Operation 3 (Drag Cook before Water): a stop stood in drop, so the page got dragend only afterwards, and with dropEffect none, as if nothing had been dropped.',
   ],
   sent: [],
   operations: [

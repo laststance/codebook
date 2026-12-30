@@ -280,7 +280,7 @@ writeFileSync(
   JSON.stringify({ receipt, pauses, run, kept, events }, null, 1),
 )
 // `missed` names the stops that were not reached, with the reason. `pauses` of a scenario names each pause it expects: the stop, how many operations had been performed, and what the extension had sent in that operation. `serves` names there which request the server answered. `sent` names what each operation sent, 0 for the opening. `isLeftAsWritten` looks at what the run left behind.
-// `notes` names the inputs whose control did not simply hold what was typed or chosen, and the gestures that the page did not get as they were meant, by the start of their sentence.
+// `notes` holds what the run said of the inputs whose control did not simply hold what was typed or chosen, and of the gestures that the page did not get as they were meant: every sentence whole, since its end names the reason.
 // `operations` names what stands on the timeline of the kept replay: each operation's kind, title and outcome, and the stops that paused in it.
 // `kept` names what else the replay holds: what it lacks, and the kinds of its events in their order. It opens on the first `stop` among them, else on the first `operation`: LOOK=1 of run.sh shows that on the screen.
 // `before` and `after` are what the run observed; Chrome's storage gives the members of an object back in the order of the alphabet, so the order is not compared.
@@ -302,11 +302,7 @@ const isSame = {
     isDeepStrictEqual(written, scenario.pauses),
   sent: scenario.sent === undefined || isDeepStrictEqual(sent, scenario.sent),
   missed: isDeepStrictEqual(stopsMissed ?? [], scenario.missed ?? []),
-  notes:
-    (end.valueNotes ?? []).length === (scenario.notes ?? []).length &&
-    (scenario.notes ?? []).every((start, index) =>
-      end.valueNotes[index].startsWith(start),
-    ),
+  notes: isDeepStrictEqual(end.valueNotes ?? [], scenario.notes ?? []),
   before:
     scenario.before === undefined ||
     isDeepStrictEqual(observed?.before?.value, scenario.before),

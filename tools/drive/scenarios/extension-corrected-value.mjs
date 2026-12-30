@@ -25,7 +25,10 @@ export default {
     { stop: 1, after: 1 },
     { stop: 2, after: 2 },
   ],
-  notes: ['Operation 1 (Too many days)', 'Input 1 of operation 2 (Keep)'],
+  notes: [
+    'Operation 1 (Too many days) was sent, but its control does not hold what was sent: the app changed it.',
+    'Input 1 of operation 2 (Keep) was sent, but its control does not hold what was sent: the app changed it.',
+  ],
   observe: { kind: 'text', selector: '#state' },
   after: 'Kept BREAD for 30 days',
   application: 'day-keeper',
