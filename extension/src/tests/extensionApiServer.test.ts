@@ -480,6 +480,30 @@ test('a continue that comes twice, or for a pause that is over, is refused', asy
   )
 })
 
+// Value: protects=a stop that nobody continues does not keep a server and a browser for hours; fails_when=the run waits without an end, or a stop that was continued still ends it later; seam=a clock that the test moves; no_claim=the length of the limit
+test('a stop of the server that is held past its limit ends the run, and a continued one does not', async (t) => {
+  // Arrange
+  const held = await serverAfterFirstPress()
+  const continued = await serverAfterFirstPress()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const run of [held, continued]) {
+    run.fake.report(run.fake.arrive(), { declaredStopIndex: 0 })
+    await untilRead(run)
+  }
+  await continued.server.resume(
+    continueArgumentsOf(continued),
+    new AbortController().signal,
+  )
+  // Act
+  t.mock.timers.tick(3_600_000)
+  // Assert
+  assert.deepEqual(
+    held.failures.map(({ code }) => code),
+    ['PAUSE_HOLD_EXPIRED'],
+  )
+  assert.deepEqual(continued.failures, [])
+})
+
 // Value: protects=only the learner continues what the learner paused; fails_when=the chat's continue reaches the thread; seam=the run's pauses; no_claim=nothing
 test('a continue for a pause of the learner in the server is refused', async () => {
   // Arrange

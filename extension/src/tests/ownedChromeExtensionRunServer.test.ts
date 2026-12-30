@@ -405,6 +405,37 @@ test('the opening does not end while a stop of the server is still being read', 
   await run.run.stop()
 })
 
+// Value: protects=a stop of the opening in a slow route pauses in the opening; fails_when=the run is ready while the popup's first request is on its way, and the route then runs over its stop; seam=the popup's request and the fake server, slower than the quiet time of an opening; no_claim=nothing
+test('the opening waits for the stop of a slow route', async (t) => {
+  // Arrange
+  const run = await runWithServer(t, {
+    stops: [{ ...SAVE_STOP, afterClick: 0 }],
+    surfaceAnswers: {
+      'Page.navigate': () => {
+        run.ask('1')
+        // Longer than the opening waits for a stop without a request.
+        setTimeout(() => run.pauseInRoute(), 700)
+        return {}
+      },
+    },
+  })
+  // Act
+  const preparing = run.run.prepare()
+  await waitUntil(
+    () => run.run.view().phase === 'paused',
+    'the pause of the opening',
+  )
+  const pauses = run.run.view().pauses.map(({ stopIndex }) => stopIndex)
+  await run.run.continue(continueArgumentsOf(run, 'api-server'))
+  run.answer('1')
+  await preparing
+  // Assert
+  assert.deepEqual(pauses, [1])
+  assert.deepEqual(run.run.view().stopsNotReached, [])
+  assert.equal(run.run.view().phase, 'ready')
+  await run.run.stop()
+})
+
 // Value: protects=the result is read after the server went on; fails_when=the run ends, and kills the server, at a stop that nobody has read; seam=the harness's document; no_claim=nothing
 test('the result is not taken while a stop of the server is still being read', async (t) => {
   // Arrange
