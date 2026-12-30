@@ -34,6 +34,7 @@ const UNSERVED_ENDINGS: Record<
  * - named: `The server is answering POST /links, which the service worker sent.`
  * - several, unseen: `The server is answering GET /links. The extension was not seen to send it.`
  * - a question before a request: `The browser asks the server first whether a request to /links may be sent; the request itself has not come yet.`
+ * - a server that said nothing: `The server did not say in time which request it is answering, so who sent it cannot be told.`
  * - no request: `This code of the server runs for no request that can be named, such as its start, a timer or work left over from a request.`
  * @example
  * describeServedRequest({ state: 'cannot-tell', reason: 'not-seen', method: 'GET', path: '/health' }, 'popup') // => 'The server is answering GET /health. The extension was not seen to send it.'
@@ -51,6 +52,9 @@ export function describeServedRequest(
     return 'This code of the server runs for no request that can be named, such as its start, a timer or work left over from a request.'
   if (reason === 'browser-asks-first')
     return `The browser asks the server first whether a request to ${path ?? 'this address'} may be sent; the request itself has not come yet.`
+  // Without an address it is the server that said nothing, not a part of the extension.
+  if (reason === 'not-observed' && path === undefined)
+    return 'The server did not say in time which request it is answering, so who sent it cannot be told.'
   const start =
     method === undefined || path === undefined
       ? 'The server is answering a request.'

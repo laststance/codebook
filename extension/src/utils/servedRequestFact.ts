@@ -15,7 +15,7 @@ const UNSERVED_REASONS = [
   'several',
   /** The server answers a request that the extension was not seen to send. */
   'not-seen',
-  /** A part of the extension did not say in time what it had sent. */
+  /** A part of the extension did not say in time what it had sent, or the server did not say which request it answers. */
   'not-observed',
   /** The browser asks whether a request may be sent; the request itself has not come. */
   'browser-asks-first',

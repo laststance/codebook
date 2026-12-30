@@ -288,9 +288,12 @@ export class ExtensionRequestLog {
     if (answer.kind === 'none') return this.unserved('outside-a-request')
     if (answer.kind === 'unknown') return this.unserved('not-observed')
     const { method, path, hash, origin, asksFirst } = answer.request
+    const address = new URL(`http://127.0.0.1:${port}`)
+    // Set as a path: resolved as an address, one that begins with two slashes would name a host.
+    address.pathname = path
     const said = {
       ...(isKeepableRequestMethod(method) ? { method } : {}),
-      path: this.maskedPathOf(new URL(path, `http://127.0.0.1:${port}`)),
+      path: this.maskedPathOf(address),
     }
     if (asksFirst) return this.unserved('browser-asks-first', said)
     if (origin !== undefined && origin !== extensionOrigin)

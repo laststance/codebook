@@ -1,0 +1,314 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { test } from 'node:test'
+
+import {
+  ExtensionRequestLog,
+  type LeavingRequest,
+} from '../utils/extensionRequestLog'
+import type { ServedRequestAnswer } from '../utils/servedRequestAnswerOf'
+import { servedRequestFactSchema } from '../utils/servedRequestFact'
+
+/** The wall time of the opening in every test, in milliseconds. */
+const OPENING_MS = 1_000_000
+const EXTENSION_ORIGIN = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop'
+
+/** A request that leaves `afterMs` milliseconds after the opening; Chrome's own clock stands 999,500 s behind. */
+function sent(
+  requestId: string,
+  url: string,
+  afterMs: number,
+  method = 'GET',
+): LeavingRequest {
+  return {
+    requestId,
+    type: 'Fetch',
+    request: { url, method },
+    wallTime: (OPENING_MS + afterMs) / 1_000,
+    timestamp: 500 + afterMs / 1_000,
+  }
+}
+
+/** The answer of a request `afterMs` milliseconds after the opening. */
+function answeredAt(requestId: string, afterMs: number) {
+  return {
+    requestId,
+    timestamp: 500 + afterMs / 1_000,
+    response: { status: 200 },
+  }
+}
+
+/** A log of a popup whose opening has begun. */
+function openedLog(
+  options: Partial<ConstructorParameters<typeof ExtensionRequestLog>[0]> = {},
+): ExtensionRequestLog {
+  const log = new ExtensionRequestLog({
+    surface: 'popup',
+    maskers: [],
+    ...options,
+  })
+  log.noteOperation(0, OPENING_MS)
+  return log
+}
+
+/** What a paused route says of its request. */
+function answering(
+  method: string,
+  target: string,
+  more: { origin?: string; asksFirst?: boolean } = {},
+): ServedRequestAnswer {
+  return {
+    kind: 'request',
+    request: {
+      method,
+      path: target.replace(/\?.*$/, ''),
+      hash: createHash('sha256').update(target).digest('hex'),
+      origin: EXTENSION_ORIGIN,
+      asksFirst: false,
+      ...more,
+    },
+  }
+}
+
+/** Asks the log at a pause of the server on port 4230, `afterMs` milliseconds after the opening. */
+function servedAt(
+  log: ExtensionRequestLog,
+  answer: ServedRequestAnswer,
+  afterMs: number,
+  settled = true,
+) {
+  const fact = log.servedBy({
+    answer,
+    port: 4230,
+    extensionOrigin: EXTENSION_ORIGIN,
+    pausedAtMs: OPENING_MS + afterMs,
+    settled,
+  })
+  // What the log says can be saved.
+  assert.deepEqual(servedRequestFactSchema.parse(fact), fact)
+  return fact
+}
+
+// Value: protects=a learner at a paused route reads who asked, the popup or the worker, and in which operation; fails_when=the sender is taken from the request that happens to be open, such as a popup that asks for the list again and again; seam=the log that a run feeds; no_claim=what the server says of its request (servedRequestPreload.test.ts)
+test('a paused route names the one request of its method and address, whatever else is open', () => {
+  // Arrange
+  const log = openedLog()
+  log.noteOperation(1, OPENING_MS + 1_000)
+  log.start('surface', 'popup', sent('1', 'http://localhost:4230/links', 1_010))
+  log.start(
+    'service-worker',
+    'worker',
+    sent('1', 'http://127.0.0.1:4230/links?from=menu', 1_020, 'POST'),
+  )
+  // Act
+  const fact = servedAt(log, answering('POST', '/links?from=menu'), 1_030)
+  // Assert
+  assert.deepEqual(fact, {
+    state: 'named',
+    sentBy: 'service-worker',
+    operation: 1,
+    method: 'POST',
+    path: '/links',
+    sentence:
+      'The server is answering POST /links, which the service worker sent.',
+  })
+})
+
+// Value: protects=a request that an earlier operation sent, and that the server answers late, stays that operation's; fails_when=the fact takes the operation of the pause, and the stop pauses in the wrong one; seam=the log; no_claim=what a run does with the operation (extensionApiServer.test.ts)
+test('a request of the opening keeps its operation when its route pauses after the first press', () => {
+  // Arrange
+  const log = openedLog()
+  log.start('surface', 'popup', sent('1', 'http://localhost:4230/links', 10))
+  log.noteOperation(1, OPENING_MS + 1_000)
+  // Act
+  const fact = servedAt(log, answering('GET', '/links'), 1_500)
+  // Assert
+  assert.deepEqual(
+    [fact.state, 'operation' in fact && fact.operation],
+    ['named', 0],
+  )
+})
+
+// Value: protects=of two equal requests the one without an answer is what the route works for; fails_when=the answered one is named, with its earlier operation, or none although one alone is left; seam=the log, whose answers carry Chrome's own clock; no_claim=an answer that Chrome tells late
+test('of two equal requests the one without an answer at the pause is named', () => {
+  // Arrange
+  const log = openedLog()
+  log.start('surface', 'popup', sent('1', 'http://localhost:4230/links', 10))
+  log.answered('popup', answeredAt('1', 40))
+  log.noteOperation(1, OPENING_MS + 1_000)
+  log.start(
+    'service-worker',
+    'worker',
+    sent('9', 'http://localhost:4230/links', 1_010),
+  )
+  // It is answered as well once the learner goes on.
+  log.answered('worker', answeredAt('9', 9_000))
+  // Act
+  const fact = servedAt(log, answering('GET', '/links'), 1_020)
+  // Assert
+  assert.deepEqual(
+    [
+      fact.state,
+      'sentBy' in fact && fact.sentBy,
+      'operation' in fact && fact.operation,
+    ],
+    ['named', 'service-worker', 1],
+  )
+})
+
+for (const { label, answeredMs } of [
+  { label: 'both are open', answeredMs: undefined },
+  { label: 'both are answered', answeredMs: 40 },
+])
+  // Value: protects=Codebook says that it cannot tell, where naming one would be a guess; fails_when=the first or the last of them is named; seam=the log; no_claim=nothing
+  test(`of two equal requests none is named while ${label}`, () => {
+    // Arrange
+    const log = openedLog()
+    log.start('surface', 'popup', sent('1', 'http://localhost:4230/links', 10))
+    log.start('surface', 'popup', sent('2', 'http://localhost:4230/links', 20))
+    if (answeredMs !== undefined) {
+      log.answered('popup', answeredAt('1', answeredMs))
+      log.answered('popup', answeredAt('2', answeredMs))
+    }
+    // Act
+    const fact = servedAt(log, answering('GET', '/links'), 100)
+    // Assert
+    assert.deepEqual(fact, {
+      state: 'cannot-tell',
+      reason: 'several',
+      method: 'GET',
+      path: '/links',
+      sentence:
+        'The server is answering GET /links. The extension sent that more than once, so which of them it is cannot be told.',
+    })
+  })
+
+// Value: protects=a request of a website, a terminal or another port is never told as the extension's; fails_when=the origin or the port is not compared, so an equal address of another program names the popup; seam=the log; no_claim=a program that writes the extension's own origin
+test('a request that the extension did not send is told as not seen', () => {
+  // Arrange
+  const log = openedLog()
+  log.start('surface', 'popup', sent('1', 'http://localhost:4230/links', 10))
+  log.start('surface', 'popup', sent('2', 'http://localhost:9999/health', 20))
+  // Act
+  const ofWebsite = servedAt(
+    log,
+    answering('GET', '/links', { origin: 'http://localhost:3000' }),
+    50,
+  )
+  const ofOtherPort = servedAt(log, answering('GET', '/health'), 50)
+  const ofOtherQuery = servedAt(log, answering('GET', '/links?page=2'), 50)
+  // Assert
+  assert.deepEqual(ofWebsite, {
+    state: 'cannot-tell',
+    reason: 'not-seen',
+    method: 'GET',
+    path: '/links',
+    sentence:
+      'The server is answering GET /links. The extension was not seen to send it.',
+  })
+  assert.deepEqual(
+    [ofOtherPort, ofOtherQuery].map((fact) => 'reason' in fact && fact.reason),
+    ['not-seen', 'not-seen'],
+  )
+})
+
+// Value: protects=a part of the extension that did not say in time what it sent leaves the question open; fails_when=the request reads as not sent by the extension, which is untrue; seam=the log; no_claim=which part did not answer
+test('a request is told as not observed while a part of the extension has not answered', () => {
+  // Arrange
+  const log = openedLog()
+  // Act
+  const fact = servedAt(log, answering('POST', '/links'), 50, false)
+  // Assert
+  assert.deepEqual(fact, {
+    state: 'cannot-tell',
+    reason: 'not-observed',
+    method: 'POST',
+    path: '/links',
+    sentence:
+      'The server is answering POST /links. A part of the extension did not say in time what it had sent, so who sent it cannot be told.',
+  })
+})
+
+// Value: protects=a stop in shared middleware that pauses at the browser's own question says that the request is still to come; fails_when=the question is told as the request, so the learner waits for a second pause that they were told was the first; seam=the log; no_claim=when Chrome asks
+test('the browser’s question before a request is told as that', () => {
+  // Arrange
+  const log = openedLog()
+  log.start(
+    'service-worker',
+    'worker',
+    sent('1', 'http://localhost:4230/links', 10, 'POST'),
+  )
+  // Act
+  const fact = servedAt(
+    log,
+    answering('OPTIONS', '/links', { asksFirst: true }),
+    20,
+  )
+  // Assert
+  assert.deepEqual(fact, {
+    state: 'cannot-tell',
+    reason: 'browser-asks-first',
+    method: 'OPTIONS',
+    path: '/links',
+    sentence:
+      'The browser asks the server first whether a request to /links may be sent; the request itself has not come yet.',
+  })
+})
+
+// Value: protects=code of the server that runs for nobody, and a server that said nothing, are told as that; fails_when=the only open request is named for them, or the extension is blamed for a silent server; seam=the log; no_claim=nothing
+test('a pause outside a request and a pause without an answer name no request', () => {
+  // Arrange
+  const log = openedLog()
+  log.start('surface', 'popup', sent('1', 'http://localhost:4230/links', 10))
+  // Act
+  const ofTimer = servedAt(log, { kind: 'none' }, 20)
+  const unread = servedAt(log, { kind: 'unknown' }, 20)
+  // Assert
+  assert.deepEqual(ofTimer, {
+    state: 'cannot-tell',
+    reason: 'outside-a-request',
+    sentence:
+      'This code of the server runs for no request that can be named, such as its start, a timer or work left over from a request.',
+  })
+  assert.deepEqual(unread, {
+    state: 'cannot-tell',
+    reason: 'not-observed',
+    sentence:
+      'The server did not say in time which request it is answering, so who sent it cannot be told.',
+  })
+})
+
+// Value: protects=a value that nobody may read stays hidden in the name of the request, and the request is still found by its address; fails_when=the path is told as the server received it, or a masked path is what the two are compared by; seam=the log with a run's mask; no_claim=which values a run masks
+test('a path that a mask changes stays masked, whether the request is named or not', () => {
+  // Arrange
+  const log = openedLog({
+    maskers: [(text) => text.replaceAll('hunter2', '[masked]')],
+  })
+  log.start(
+    'surface',
+    'popup',
+    sent('1', 'http://localhost:4230/invite/hunter2', 10),
+  )
+  // Act
+  const named = servedAt(log, answering('GET', '/invite/hunter2'), 20)
+  const unseen = servedAt(log, answering('GET', '/reset/hunter2'), 20)
+  // Assert
+  assert.deepEqual(
+    [named.state, named.path, unseen.state, unseen.path],
+    ['named', '/[masked]', 'cannot-tell', '/[masked]'],
+  )
+  assert.equal(JSON.stringify([named, unseen]).includes('hunter2'), false)
+})
+
+// Value: protects=an address with two slashes, which `${base}/` + '/links' makes in many extensions, pauses like any other; fails_when=the path is read as the name of a host: '//' alone throws, so the stop is lost as a pause of the learner's, and '//links' is told as '/'; seam=the log; no_claim=what the application answers there
+test('an address that begins with two slashes is told as it was sent', () => {
+  // Arrange
+  const log = openedLog()
+  log.start('surface', 'popup', sent('1', 'http://localhost:4230//', 10))
+  // Act
+  const root = servedAt(log, answering('GET', '//'), 20)
+  const unseen = servedAt(log, answering('GET', '//links'), 20)
+  // Assert
+  assert.deepEqual([root.state, root.path], ['named', '//'])
+  assert.deepEqual([unseen.state, unseen.path], ['cannot-tell', '//links'])
+})
