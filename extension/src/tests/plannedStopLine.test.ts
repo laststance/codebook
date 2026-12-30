@@ -81,3 +81,34 @@ test('the planned line of a stop armed after its declared line and requested a s
   // Assert
   assert.equal(planned, 2)
 })
+
+// Value: protects=the Study pane's highlight before the first pause standing on the line of the first declared stop, although the breakpoints of all stops of the press stand by then; fails_when=the line of the stop that was armed last is taken, which can lie in another file; no_claim=which stop pauses first
+test('the planned line is the first declared stop’s, whatever else is armed with it', () => {
+  // Arrange
+  const journal = [
+    journalEntry(1, 'breakpoint.bound', {
+      verified: true,
+      line: 12,
+      column: 3,
+      declaredIndex: 0,
+    }),
+    journalEntry(2, 'breakpoint.armed-after-declared-line', {
+      participant: 'browser',
+      declared: { line: 40, column: 1 },
+      armed: { line: 41, column: 1 },
+      declaredIndex: 1,
+    }),
+    journalEntry(3, 'breakpoint.bound', {
+      verified: true,
+      line: 41,
+      column: 5,
+      declaredIndex: 1,
+    }),
+  ]
+
+  // Act
+  const planned = plannedStopLine(journal)
+
+  // Assert
+  assert.equal(planned, 12)
+})
