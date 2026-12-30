@@ -324,6 +324,33 @@ test('the help limits say a run whose worker Chrome has not installed within 10 
 })
 
 // protects=a chat learns from the help how to stop in the opening, which page stands behind a popup, what the requests of a stop say and why a stop was missed; fails_when=a rule leaves the help, or its correction of a stop on startup code would not parse; no_claim=that a run behaves so (chromeExtensionOpening, chromeExtensionRequests and the drives)
+test('the help explains a run with the extension’s own server and a value that the learner types', () => {
+  // Arrange, Act
+  const { apiServer, seedRules } = chromeExtensionHelp()
+  // Assert
+  assert.match(
+    apiServer.when,
+    /^The extension talks to a Node server whose code is in the same repository/,
+  )
+  assert.deepEqual(
+    chromeExtensionConfigSchema.parse(apiServer.sample.configuration).stops[1],
+    {
+      path: '<file of the server, relative to the repository>',
+      line: 34,
+      context: 'api-server',
+      afterClick: 1,
+    },
+  )
+  assert.equal(
+    apiServer.refusals.PORT_UNAVAILABLE?.anchor,
+    'codebook://help/chrome-extension#api-server-PORT_UNAVAILABLE',
+  )
+  assert.match(
+    seedRules.join('\n'),
+    /seed\.secrets \(MCP API 1\.80\): up to 5 keys of chrome\.storage\.local .* The chat never sees a value and never asks for one/,
+  )
+})
+
 test('the help explains the opening, the page behind the popup, the requests and the stops missed', () => {
   // Arrange, Act
   const help = chromeExtensionHelp()
@@ -337,7 +364,7 @@ test('the help explains the opening, the page behind the popup, the requests and
   assert.match(help.tab, /^Popup only \(MCP API 1\.79\)/)
   assert.match(
     help.resultFields.stopsMissed,
-    /ran-before-its-operation or ran-after-its-operation .* or not-seen/,
+    /ran-before-its-operation or ran-after-its-operation .* not-seen .* or server-ended/,
   )
   assert.match(
     help.resultFields.requests,
