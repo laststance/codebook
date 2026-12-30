@@ -8,6 +8,7 @@ import { nodeServerHelp } from '../nodeServerHelp'
 import type { NodeServerHistorySink } from '../nodeServerHistorySink'
 import { NodeServerHistorySinkImpl } from '../nodeServerHistorySink'
 import { buildServerReplayModel } from '../utils/buildServerReplayModel'
+import { describeServerEventRow } from '../utils/describeNodeServerReplay'
 
 import { editorRun, RUN_STOP_FILE } from './utils/nodeServerEditorRunHarness'
 import {
@@ -243,7 +244,7 @@ test(
   },
 )
 
-// Value: protects=the replay of a moved stop: it opens after a reload, is complete, and shows the line the server stood on; fails_when=the journal, the seal or the replay compares the line with the declared one; why_new=no saved stop stood on another line; seam=the sink over a real store, read again
+// Value: protects=the replay of a moved stop: it opens after a reload, is complete, and shows the line the server stood on beside the declared one; fails_when=the journal, the seal or the replay compares the line with the declared one; why_new=no saved stop stood on another line; seam=the sink over a real store, read again
 test('a history whose stop stands on a later line than declared opens complete at that line', async (t: TestContext) => {
   // Arrange
   const { repository, learningDirectory } = await openServerRepository(t)
@@ -272,9 +273,14 @@ test('a history whose stop stands on a later line than declared opens complete a
   assert.equal(header.declaredStops[0]?.line, 2)
   assert.equal(history.status, 'complete')
   assert.deepEqual(history.seal?.reasons, [])
-  const { events } = buildServerReplayModel(history, VERDICTS)
-  const stop = events.find((event) => event.type === 'stop')
-  assert.equal(stop?.source.line, 3)
+  const model = buildServerReplayModel(history, VERDICTS)
+  const stop = model.events.find((event) => event.type === 'stop')
+  assert.ok(stop)
+  assert.equal(stop.source.line, 3)
+  assert.match(
+    describeServerEventRow(stop, model).heading,
+    /:3:\d+ \(declared on line 2\)/,
+  )
 })
 
 // Value: protects=the chat that names a line to the learner: the help of a server and of a script, and the README, say which of the two lines is the stop's; fails_when=one of them loses the rule or the field that tells it; why_new=nothing told of moved stops; seam=the served help and the packaged README
@@ -306,3 +312,89 @@ test('the help of server and script runs and the README tell what a moved stop i
     /the run ends before anything is sent, with `RUNTIME_FAILED` and the place to declare/,
   )
 })
+
+// Value: protects=a hit that reaches the run ahead of the debugger's news that it moved the stop: js-debug reads its source map between the two; fails_when=such a hit is taken for the learner's, so the run records nothing and stands; why_new=the line of a stop without a place was the declared one alone; seam=the editor's real debugger, a pause before the news
+test(
+  'a stop that is hit before the debugger tells that it moved it is recorded where it stands',
+  { timeout: TEST_TIMEOUT_MS },
+  async () => {
+    // Arrange
+    const { harness, load, hit, continues } = await runWithLateModule({
+      recording: [true],
+    })
+    await harness.run.sendRequest('key-1')
+
+    // Act
+    hit(15)
+    load(15, 6)
+    const recorded = await until(
+      harness,
+      (view) => view.captures[0]?.heldMs !== undefined,
+    )
+    await harness.run.stop()
+
+    // Assert
+    assert.deepEqual(
+      [recorded.captures[0]?.line, recorded.captures[0]?.declaredLine],
+      [15, 14],
+    )
+    assert.equal(continues(), 1)
+  },
+)
+
+// Value: protects=the learner's own breakpoint on the line a Bun stop was declared on, which the debugger moves with the stop: a pause that names no breakpoint stays theirs; fails_when=only the paused line is compared with their breakpoints, so a recorded stop continues their pause; why_new=a moved stop was compared on its new line alone; seam=the editor's real debugger behind a Bun launch and the editor's own list
+test(
+  'a pause of a Bun server where a stop was moved to stays the learner’s while their breakpoint stands on the declared line',
+  { timeout: TEST_TIMEOUT_MS },
+  async () => {
+    // Arrange
+    const { editor, harness } = await editorRun({
+      editor: {
+        noAutomaticStop: true,
+        breakpointReply: (_requested, id) => ({
+          id,
+          verified: true,
+          line: 15,
+          column: 6,
+        }),
+      },
+      run: {
+        launchLoader: {
+          kind: 'bun',
+          executable: '/bin/bun',
+          version: '1.5.0',
+          bootstrap: '/extension/dist/bunInspectorBootstrap.js',
+        },
+        citedSources: [
+          {
+            path: 'src/routes/users.ts',
+            hash: 'a'.repeat(64),
+            text: SOURCE,
+            lineCount: 17,
+          },
+        ],
+      },
+    })
+    const { SourceBreakpoint, Location, Position } = editor.editor
+    editor.editorBreakpoints.push(
+      new SourceBreakpoint(
+        new Location({ fsPath: RUN_STOP_FILE }, new Position(13, 0)),
+        true,
+      ),
+    )
+    await harness.run.sendRequest('key-1')
+
+    // Act
+    editor.adapter.stop('breakpoint', undefined, {
+      file: RUN_STOP_FILE,
+      line: 15,
+      column: 6,
+    })
+    const held = await until(harness, (view) => view.heldPause !== undefined)
+    await harness.run.stop()
+
+    // Assert
+    assert.equal(held.state, 'learner-paused')
+    assert.deepEqual(held.captures, [])
+  },
+)

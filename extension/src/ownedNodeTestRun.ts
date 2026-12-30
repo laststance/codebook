@@ -111,6 +111,9 @@ import { bunTestWindowOf } from './utils/bunTestWindowOf'
 import { canonicalFsPath } from './utils/canonicalFsPath'
 import { captureReplayDebugSnapshot } from './utils/captureReplayDebugSnapshot'
 import { causeRootsFor } from './utils/causeRootsFor'
+import { citedStatementLineRule } from './utils/citedStatementLineRule'
+import type { StatementLineRule } from './utils/createStatementLineRule'
+import { declaredLineIfMoved } from './utils/declaredLineIfMoved'
 import {
   inspectNodeTestVariables,
   type NodeTestFact,
@@ -208,6 +211,12 @@ import { withoutBunTestBootstrapFrames } from './utils/withoutBunTestBootstrapFr
 /** The place of one source breakpoint the learner set: its file as the editor names it, resolved (compared with the declared source in one path form, {@link canonicalFsPath}), and the one-based line. */
 type LearnerBreakpointPlace = { file: string; line: OneBasedLine }
 
+/** A place in a source, both counted from 1. */
+type SourcePlace = { line: OneBasedLine; column: OneBasedColumn }
+
+/** A declared stop as a pause is compared with it: its real file and its place. */
+type DeclaredStopPlace = { file: string; source: SourcePlace }
+
 /** One DAP `stopped` event observed on an owned session, in arrival order; `hitBreakpointIds` names the breakpoints the adapter says caused it. */
 type NativePause = {
   sessionId: DebugSessionId
@@ -217,7 +226,7 @@ type NativePause = {
   hitBreakpointIds?: number[]
   /** Whether it follows the learner's step ({@link OwnedNodeTestRun.followsLearnerStep}): the newest request to run on (by sequence number) that the adapter accepted before it was a step (any but a plain Continue, the only one Codebook sends), or a step sent after that request still waited for the adapter's answer; the adapter names the breakpoint a step lands on as its reason, so the reason does not tell. */
   afterLearnerStep: boolean
-  /** A test-window run (`bun-test` or `node-native`): the learner's enabled source breakpoints that can pause (none of the run's own, no logpoint) on a declared stop's line, as the editor listed them when the pause arrived, so a pause that names no hit id is not taken for the declared stop where one of them could have made it, also after the learner removed it while the stack was read. */
+  /** A test-window run (`bun-test` or `node-native`): the learner's enabled source breakpoints that can pause (none of the run's own, no logpoint) in a declared stop's statement, as the editor listed them when the pause arrived, so a pause that names no hit id is not taken for the declared stop where one of them could have made it, also after the learner removed it while the stack was read. */
   learnerBreakpoints?: LearnerBreakpointPlace[]
 }
 
@@ -247,7 +256,9 @@ export type NodeTestSourceStop = {
   threadId: DebugThreadId
   elapsedMs: number
   worker: BoundNodeTestSession['identity']
+  /** The stop as it was declared. */
   source: NodeTestConfiguration['source']
+  /** Where it stood: at the declared line, or on a later one of the same statement. */
   frame: DebugProtocol.StackFrame
   variables: DebugProtocol.Variable[]
   facts: NodeTestFact[]
@@ -725,6 +736,8 @@ export class OwnedNodeTestRun {
   private readonly termination: vscode.Disposable
   private owned?: Awaited<ReturnType<typeof launchNodeTest>>
   private breakpoint?: OwnedRepositoryBreakpoint
+  /** The rule for the lines the debugger may put {@link breakpoint}'s stop on: the declared line, or a later one of its statement. */
+  private stopLineRule?: StatementLineRule
   private outputTerminal?: NodeTestOutputSurface
   private releaseOutputTerminalPlace?: (
     bound?: OutputTerminalCloseBound,
@@ -1142,24 +1155,26 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Reads the learner's enabled source breakpoints that are not the run's own and can pause, on a line a stop is declared at, at the moment a Bun pause arrives, as the Bun server route does: a logpoint (a breakpoint with a log message) logs its message instead of pausing, so no pause is ever its, and a pause is judged by its place only on a declared stop's line ({@link learnerHeldBreakpointAt}), so no other breakpoint is kept.
-   * Why it exists: the pause is judged after its stack was read, and the learner may remove the breakpoint that made it meanwhile; a hook that pauses at a declared stop again and again keeps a copy of those few breakpoints with each pause, not of every breakpoint the learner set. Called by {@link onStopped} for a Bun run.
-   * @returns The place of each enabled source breakpoint of the learner that can pause on a declared stop's line.
+   * Reads the learner's enabled source breakpoints that are not the run's own and can pause, on a line a stop is declared at or on a later line of the current stop's statement, at the moment a pause arrives, as the Bun server route does: a logpoint (a breakpoint with a log message) logs its message instead of pausing, so no pause is ever its, and a pause is judged by its place only in a declared stop's statement ({@link learnerHeldBreakpointAt}), so no other breakpoint is kept.
+   * Why it exists: the pause is judged after its stack was read, and the learner may remove the breakpoint that made it meanwhile; a hook that pauses at a declared stop again and again keeps a copy of those few breakpoints with each pause, not of every breakpoint the learner set. Called by {@link onStopped} for every pause.
+   * @returns The place of each enabled source breakpoint of the learner that can pause where a declared stop stands.
    * @example this.learnerBreakpointsNow() // => [{ file: '/repo/packages/app/src/slug.ts', line: 3 }] for a stop declared on line 3, without the learner's logpoint there or their breakpoint on line 9
    */
   private learnerBreakpointsNow(): LearnerBreakpointPlace[] {
     const ownedId = this.breakpoint?.breakpoint?.id
-    // Only a breakpoint on a declared stop's line can be compared with a pause's place (p3/outside-voice#9).
+    // Only a breakpoint in a declared stop's statement can be compared with a pause's place (p3/outside-voice#9).
     const declaredLines = new Set(
       this.launch?.stops.map((stop) => stop.source.line),
     )
     // A logpoint never pauses, so it cannot have made a pause that names no hit id (p3/adversarial-native#5).
+    const isStopLine = (line: OneBasedLine): boolean =>
+      declaredLines.has(line) || this.stopLineRule?.accepts(line) === true
     return vscode.debug.breakpoints.flatMap((candidate) =>
       candidate instanceof vscode.SourceBreakpoint &&
       candidate.enabled &&
       !candidate.logMessage &&
       candidate.id !== ownedId &&
-      declaredLines.has(candidate.location.range.start.line + 1)
+      isStopLine(candidate.location.range.start.line + 1)
         ? [
             {
               file: resolve(candidate.location.uri.fsPath),
@@ -1279,11 +1294,7 @@ export class OwnedNodeTestRun {
       return this.prepareFirstBunStop(launch)
     }
     // Vitest, Node's own runner, Jest and Mocha all wait at their --inspect-brk entry pause, so the first stop is armed before any module loads.
-    this.breakpoint = new OwnedRepositoryBreakpoint(
-      launch.stops[0]!.file,
-      launch.stops[0]!.source.line,
-      launch.stops[0]!.source.column,
-    )
+    this.addStopBreakpoint(launch.stops[0]!)
     await ('windowToken' in launch
       ? this.attachOwned(launch, endpoint, signal)
       : this.attachWithTimeoutsOff(launch, endpoint, signal))
@@ -2156,7 +2167,7 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Tells apart one pause of a Bun test once it reached the hold and before its release. A pause at the first declared stop's place ({@link checkFrameAtBoundColumn}) is outside the cited test, since the hold keeps every test waiting, and is handled as such a pause in a `beforeAll` hook is ({@link stopInsideCitedTest}): kept as a stop that paused only outside the cited test for the early-exit explanation ({@link bunEarlyExitText}), and, when a breakpoint or step of the learner can have made it too ({@link isOwnedBreakpointPauseAlone}), journaled as `node-test.stop-outside-test` with no test entered and not resumed, and left to the learner as `node-test.learner-paused`. One the run's own breakpoint alone made waits for its record ({@link unrecordedOwnPause}): journaled once Codebook resumes it after the release ({@link resumeReleasedAtPause}), or once it no longer holds the test without that Continue ({@link settleOwnHoldPause}); the test file's hash, the stop's binding and the editor's text are compared after this look, and a refusal there sends no Continue. Any other pause is the learner's, reported as `node-test.learner-paused` ({@link recordLearnerPause}). Only a stack answer that came while the pause still held its session as read ({@link isCurrentPause}) tells it apart: one that came once the learner continued it may describe a later pause on its thread, so it records and counts nothing, and the next look examines the current pause, or this one again once the adapter refused a resume of it that waited for its answer.
+   * Tells apart one pause of a Bun test once it reached the hold and before its release. A pause at the first declared stop's place ({@link checkFrameAtBoundPlace}) is outside the cited test, since the hold keeps every test waiting, and is handled as such a pause in a `beforeAll` hook is ({@link stopInsideCitedTest}): kept as a stop that paused only outside the cited test for the early-exit explanation ({@link bunEarlyExitText}), and, when a breakpoint or step of the learner can have made it too ({@link isOwnedBreakpointPauseAlone}), journaled as `node-test.stop-outside-test` with no test entered and not resumed, and left to the learner as `node-test.learner-paused`. One the run's own breakpoint alone made waits for its record ({@link unrecordedOwnPause}): journaled once Codebook resumes it after the release ({@link resumeReleasedAtPause}), or once it no longer holds the test without that Continue ({@link settleOwnHoldPause}); the test file's hash, the stop's binding and the editor's text are compared after this look, and a refusal there sends no Continue. Any other pause is the learner's, reported as `node-test.learner-paused` ({@link recordLearnerPause}). Only a stack answer that came while the pause still held its session as read ({@link isCurrentPause}) tells it apart: one that came once the learner continued it may describe a later pause on its thread, so it records and counts nothing, and the next look examines the current pause, or this one again once the adapter refused a resume of it that waited for its answer.
    *
    * Why it exists: the first stop is armed while the hold keeps the tests waiting, not the program, so a timer or callback the loaded file set can run the stop's line before the release; taken for the learner's, such a pause held the run for good while it waited for a Continue, also with no breakpoint of the learner at all (Cycle 0156 /gstack-ship pass 2, outside voice). Journaled as resumed at this look, such a pause read `resumed: true` in a run whose release a changed test file then refused, with no Continue sent, and a second record when the learner continued it first (Cycle 0157 /gstack-ship pass 1); journaled only where the stop's wait looked at it, it had no record at all when the learner continued it before that look (pass 2). Judged by an answer that came once the learner had continued it and its thread had paused again, a pause took that later pause's place: journaled as `node-test.stop-outside-test` or `node-test.learner-paused` there, and counted as a stop that paused outside the cited test, which changed the early-exit sentence (pass 3).
    * Called by {@link ownHoldPause} for each pause, until a read of its stack tells it apart.
@@ -2173,7 +2184,7 @@ export class OwnedNodeTestRun {
     // A stack that could not be read tells the pause apart from nothing yet, nor does an answer that came once the pause no longer held its session as read: the learner continued it, and the answer may describe a later pause on its thread.
     if (!trace || !this.isCurrentPause(pause)) return undefined
     const selected = this.launch!.stops[0]!
-    const checkedFrame = this.checkFrameAtBoundColumn(
+    const checkedFrame = this.checkFrameAtBoundPlace(
       trace.stackFrames,
       selected,
       pause,
@@ -2183,7 +2194,11 @@ export class OwnedNodeTestRun {
       this.recordLearnerPause(0, pause, trace.stackFrames[0])
       return false
     }
-    const isOwn = this.isOwnedBreakpointPauseAlone(pause, selected)
+    const isOwn = this.isOwnedBreakpointPauseAlone(
+      pause,
+      selected,
+      checkedFrame.frame.line,
+    )
     // The hold keeps every test waiting, so the pause is outside the cited test and Bun has entered no test yet.
     this.stopsPausedOutsideTest.add(0)
     // A pause the run's own breakpoint alone made is journaled once Codebook resumes it, after the checks before the release, which can still refuse the run, or once it no longer holds the test; an earlier such pause that no longer holds it is journaled first.
@@ -2306,25 +2321,41 @@ export class OwnedNodeTestRun {
     signal: AbortSignal,
   ): Promise<Awaited<ReturnType<OwnedRepositoryBreakpoint['registered']>>> {
     const stop = this.launch!.stops[index]!
-    this.breakpoint = new OwnedRepositoryBreakpoint(
-      stop.file,
-      stop.source.line,
-      stop.source.column,
-    )
+    const breakpoint = this.addStopBreakpoint(stop)
     const registered = await this.registeredAsDeclared(stop.source, signal)
     this.ownedBreakpointId = registered.breakpointId
     if (this.runsOnBun) await this.waitForBunBinding(index, signal)
     // A pending reply names no position, so the adapter is asked once more while the test is still paused.
     else if (registered.status === 'pending')
-      await this.breakpoint.assertBoundAsDeclared(this.bound!.session, signal)
+      await breakpoint.assertBoundAsDeclared(this.bound!.session, signal)
     return registered
   }
 
   /**
-   * Waits until the debugger verified the owned breakpoint of a Bun test's declared stop on its declared line, as the Bun server route's late arming does; a stop still unverified when the arming deadline passes never binds, and is refused before the test runs on.
+   * Adds the editor's breakpoint of a declared stop, with the rule for the lines the debugger may put it on ({@link citedStatementLineRule}): a stop on `return (` stands on the line below, where its element begins, and is that stop there.
+   * Called by {@link prepareOwned} for the first stop of a test that waits at its entry pause, and by {@link armDeclaredStop} for every other stop.
+   * @param stop - The declared stop: its file and its place in the cited source.
+   * @returns The breakpoint, which is the run's owned one from now on.
+   * @example this.addStopBreakpoint(launch.stops[0]!)
+   */
+  private addStopBreakpoint(
+    stop: Pick<PreparedOwnedTestLaunch['stops'][number], 'file' | 'source'>,
+  ): OwnedRepositoryBreakpoint {
+    this.stopLineRule = citedStatementLineRule(this.citedSources, stop.source)
+    this.breakpoint = new OwnedRepositoryBreakpoint(
+      stop.file,
+      stop.source.line,
+      stop.source.column,
+      this.stopLineRule.accepts,
+    )
+    return this.breakpoint
+  }
+
+  /**
+   * Waits until the debugger verified the owned breakpoint of a Bun test's declared stop in its statement, as the Bun server route's late arming does; a stop still unverified when the arming deadline passes never binds, and is refused before the test runs on.
    * @param index - The declared stop's index.
    * @param signal - The caller's budget and the run's cancellation.
-   * @throws The refusal of {@link unboundBunStopText} at the deadline; the refusal of news that put the breakpoint on another line; the session's end or the run's cancellation.
+   * @throws The refusal of {@link unboundBunStopText} at the deadline; the refusal of news that put the breakpoint in another statement; the session's end or the run's cancellation.
    * @example await this.waitForBunBinding(0, signal) // resolves once the breakpoint verified at 3:3
    */
   private async waitForBunBinding(
@@ -2337,7 +2368,7 @@ export class OwnedNodeTestRun {
       await waitUntil(
         () => {
           this.assertActive(bound.session.id)
-          // News that put the breakpoint away from the declared position refuses the stop at once.
+          // News that put the breakpoint in another statement refuses the stop at once.
           this.assertNotMovedByNews(stop.source)
           return this.breakpoint?.boundPlace(bound.session)
         },
@@ -2374,7 +2405,7 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Refuses the next declared stop right before the test is released or resumed to it when the adapter's news since its arming put its breakpoint away from the declared position, or, on Bun, withdrew its binding: a Bun test never binds it again, while a pending Vitest stop still binds when its module loads.
+   * Refuses the next declared stop right before the test is released or resumed to it when the adapter's news since its arming put its breakpoint in another statement, or, on Bun, withdrew its binding: a Bun test never binds it again, while a pending Vitest stop still binds when its module loads.
    * Called by {@link placeDeclaredStop} after its last wait (the accepted pause's check reads the paused frame of a refreshed pause again), so news that arrived meanwhile is refused before the continuation and not one resume later, and by {@link prepareFirstBunStop} for a Bun test's first stop right before the hold's release, after its wait for a pause that held the test.
    * @param index - The next declared stop's index.
    * @throws The refusal of {@link boundElsewhereRefusalText} for a breakpoint the news put elsewhere; on Bun, the refusal of {@link unboundBunStopRefusal} for one it left unverified.
@@ -2466,11 +2497,11 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Waits for the adapter's acknowledgement of the current stop's owned breakpoint, for {@link prepareOwned} and {@link advance}; news that put the breakpoint away from the declared position before the receipt was read is refused with the sentence of every such binding.
+   * Waits for the adapter's acknowledgement of the current stop's owned breakpoint, for {@link prepareOwned} and {@link advance}; news that put the breakpoint in another statement before the receipt was read is refused with the sentence of every such binding.
    * @param declared - The position the stop was declared at.
    * @param signal - The caller's cancellation and budget.
    * @returns The adapter's receipt, `pending` or `bound`.
-   * @throws The refusal of {@link boundElsewhereRefusalText} when the adapter's reply or news names another place; every other failure of the registration unchanged.
+   * @throws The refusal of {@link boundElsewhereRefusalText} when the adapter's reply or news names a place in another statement; every other failure of the registration unchanged.
    * @example
    * ```ts
    * const registered = await this.registeredAsDeclared(next.source, signal) // { status: 'pending', breakpointId: 4, ... }
@@ -2494,7 +2525,7 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Refuses a stop whose owned breakpoint the adapter's news put away from the declared position, at the moment that news arrives; {@link placeDeclaredStop} asks it right before the test is resumed ({@link assertNextStopArmed}), {@link waitForBunBinding} while a Bun stop is armed and {@link captureStop} at every look while the test runs, so the stop does not end one resume later or at its budget.
+   * Refuses a stop whose owned breakpoint the adapter's news put in another statement, at the moment that news arrives; {@link placeDeclaredStop} asks it right before the test is resumed ({@link assertNextStopArmed}), {@link waitForBunBinding} while a Bun stop is armed and {@link captureStop} at every look while the test runs, so the stop does not end one resume later or at its budget.
    * @param declared - The position the stop was declared at.
    * @throws The refusal of {@link boundElsewhereRefusalText}, naming both positions.
    * @example
@@ -2512,60 +2543,97 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Classifies the paused stack against the declared stop, at the column the debugger bound the owned breakpoint at on the declared line; called by {@link captureStop} once for each pause, and by {@link classifyHoldPause} for a pause before a Bun test's release.
-   * The debugger may bind a breakpoint requested at one column to another column of the same line, and the stop is then captured there (F155). The bound column is the verified place of the owned breakpoint, or, while its registration is still pending and names no place, the column of a pause that the owned breakpoint itself hit on the declared line. A pause on another line, and a learner's breakpoint on the declared line, keep the declared column; a Bun pause that names no hit id is judged by its place ({@link isAtBoundPlace}).
+   * Classifies the paused stack against the declared stop, at the place where the debugger has it; called by {@link examinePause} once for each pause, and by {@link classifyHoldPause} for a pause before a Bun test's release.
+   * The debugger may put a breakpoint on another column of its line (F155) or on a later line of its statement, and the stop is then captured there ({@link standsAtStop}); a pause anywhere else keeps the declared position.
    * @param frames - The paused thread's frames, top first.
    * @param selected - The declared stop: its file and position.
    * @param pause - The stopped event being examined.
-   * @returns The classification of {@link selectCheckedNodeFrame}, matched at the bound column when the owned breakpoint is bound there.
+   * @returns The classification of {@link selectCheckedNodeFrame}, matched at the paused place when the stop stands there.
    * @example
-   * this.checkFrameAtBoundColumn(frames, selected, pause).status // 'matched' for a stop declared at 16:5 and bound at 16:29
+   * this.checkFrameAtBoundPlace(frames, selected, pause).status // 'matched' for a stop declared at 16:5 and bound at 16:29, or at 17:7 in the same statement
    */
-  private checkFrameAtBoundColumn(
+  private checkFrameAtBoundPlace(
     frames: DebugProtocol.StackFrame[],
-    selected: {
-      file: string
-      source: { line: OneBasedLine; column: OneBasedColumn }
-    },
+    selected: DeclaredStopPlace,
     pause: Pick<
       NativePause,
       'reason' | 'hitBreakpointIds' | 'learnerBreakpoints'
     >,
   ): ReturnType<typeof selectCheckedNodeFrame> {
-    const { line, column } = selected.source
-    const verified = this.breakpoint?.verifiedPlace(this.bound!.session)
-    const check = (atColumn: number) =>
+    const check = (place: SourcePlace) =>
       selectCheckedNodeFrame(
         frames,
         selected.file,
-        line,
-        atColumn,
+        place.line,
+        place.column,
         pause.reason,
       )
-    // The declared column first: a pause there is the declared stop whoever set the breakpoint that paused (F220).
-    const atDeclared = check(column)
+    // The declared place first: a pause there is the declared stop whoever set the breakpoint that paused (F220).
+    const atDeclared = check(selected.source)
+    if (atDeclared.status !== 'wrong-position') return atDeclared
+    const { line, column } = atDeclared.observedFrame
+    return this.standsAtStop({ line, column }, selected, pause)
+      ? check({ line, column })
+      : atDeclared
+  }
+
+  /**
+   * Tells whether a pause of a breakpoint away from the declared position is the declared stop all the same, because the debugger put the stop there: on another column of its line, or on a later line of its statement.
+   * The place is the verified one of the owned breakpoint. While the debugger has named none on that line (its news can come after the pause), the pause that the owned breakpoint itself hit shows it. A learner's own breakpoint at that place stays the learner's, but for the one case of {@link learnerStandsInForStop}; a Bun pause that names no hit id is judged by its place ({@link isAtBoundPlace}).
+   * Called by {@link checkFrameAtBoundPlace}.
+   * @param paused - Where the top frame stands.
+   * @param selected - The declared stop.
+   * @param pause - The stopped event being examined.
+   * @returns `false` for every place in another statement, also when the owned breakpoint was hit there.
+   * @example
+   * this.standsAtStop({ line: 47, column: 5 }, stopAtReturnOnLine46, { reason: 'breakpoint', hitBreakpointIds: [7] }) // => true while 7 is the run's own breakpoint
+   */
+  private standsAtStop(
+    paused: SourcePlace,
+    selected: DeclaredStopPlace,
+    pause: Pick<NativePause, 'hitBreakpointIds' | 'learnerBreakpoints'>,
+  ): boolean {
     if (
-      atDeclared.status !== 'wrong-position' ||
-      atDeclared.observedFrame.line !== line
+      paused.line !== selected.source.line &&
+      !this.stopLineRule?.accepts(paused.line, paused.column)
     )
-      return atDeclared
-    const observedColumn = atDeclared.observedFrame.column
+      return false
     // A Bun pause that names no hit id is judged by its place alone (js-debug drops a Bun pause's hit ids in some modules, Cycle 0152 N0).
     if (this.isPlaceJudgedPause(pause))
-      return this.isAtBoundPlace(selected.file, observedColumn, line, pause)
-        ? check(observedColumn)
-        : atDeclared
+      return this.isAtBoundPlace(selected, paused, pause)
     const isOwnedHit =
       this.ownedBreakpointId !== undefined &&
       pause.hitBreakpointIds?.includes(this.ownedBreakpointId) === true
-    const isLearnerHit = pause.hitBreakpointIds !== undefined && !isOwnedHit
-    const boundColumn = verified?.line === line ? verified.column : undefined
-    // The owned breakpoint's bound column: the pause is there and is not a learner's own breakpoint.
-    if (!isLearnerHit && boundColumn === observedColumn)
-      return check(boundColumn)
-    // A registration that names no place yet: the pause the owned breakpoint itself hit shows where it is bound.
-    if (isOwnedHit && boundColumn === undefined) return check(observedColumn)
-    return atDeclared
+    const verified = this.breakpoint?.verifiedPlace(this.bound!.session)
+    // The place the debugger named on this line: the pause is there and is not a learner's own breakpoint.
+    if (verified?.line === paused.line)
+      return (
+        verified.column === paused.column &&
+        (isOwnedHit || pause.hitBreakpointIds === undefined)
+      )
+    return (
+      isOwnedHit ||
+      (verified === undefined && this.learnerStandsInForStop(selected, pause))
+    )
+  }
+
+  /**
+   * Tells whether a breakpoint of the learner on the declared line pauses in place of the run's own, which the debugger never set.
+   * Why it exists: Node keeps one breakpoint for each place in the running code, so where the learner's `return (` was set first, the run's own on the same line stays without a place and is never hit. The pause is the declared stop, as a learner's pause at the declared position is (F220); taken for the learner's alone, the test ran past its stop.
+   * Called by {@link standsAtStop} for a pause in the stop's statement while the debugger has no place for the owned breakpoint.
+   * @param selected - The declared stop.
+   * @param pause - The pause, which names the breakpoints that were hit.
+   * @returns `true` when the pause names a breakpoint, and the learner had one on the declared line as it arrived.
+   * @example this.learnerStandsInForStop(stopAtReturnOnLine46, { hitBreakpointIds: [12], learnerBreakpoints: [{ file, line: 46 }] }) // => true
+   */
+  private learnerStandsInForStop(
+    { file, source }: DeclaredStopPlace,
+    pause: Pick<NativePause, 'hitBreakpointIds' | 'learnerBreakpoints'>,
+  ): boolean {
+    return (
+      Boolean(pause.hitBreakpointIds?.length) &&
+      this.learnerHeldBreakpointAt(pause, file, source.line)
+    )
   }
 
   /**
@@ -2579,28 +2647,26 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Tells whether a paused column of the declared line is where the debugger bound the owned breakpoint, for a pause that names no hit id: its bound column when the adapter named one; when it named none, any column of the line, unless a breakpoint of the learner lay on that line when the pause arrived, which could have made it. Such a pause is not told apart and stays the learner's (fail closed), as the Bun server route judges an id-less pause.
+   * Tells whether a paused place in the stop's statement is where the debugger bound the owned breakpoint, for a pause that names no hit id: its bound place when the adapter named a column; when it named none, any column of the bound line, unless a breakpoint of the learner lay on a line from the declared to the bound one when the pause arrived, which could have made it. Such a pause is not told apart and stays the learner's (fail closed), as the Bun server route judges an id-less pause.
    * The learner's breakpoint and the declared source are compared as one form of their paths ({@link canonicalFsPath}: the real path, without letter case on macOS and Windows), because the editor names a breakpoint's file as the learner opened the folder (through a symbolic link, `/tmp` for `/private/tmp`, or in other letter case) while the declared source is the real file the run resolved.
-   * @param file - The declared source, in which the pause is.
-   * @param observedColumn - The paused frame's column.
-   * @param line - The declared line, on which the pause is.
+   * @param selected - The declared stop, in whose source the pause is.
+   * @param paused - The paused frame's place.
    * @param pause - The pause, with the learner's breakpoints as they stood when it arrived.
-   * @returns `true` when the owned breakpoint is bound on that line at that column, or at no named column while no breakpoint of the learner lay on the line.
+   * @returns `true` when the owned breakpoint is bound on that line at that column, or at no named column while no breakpoint of the learner could have paused there.
    * @example
-   * this.isAtBoundPlace('/repo/src/slug.ts', 3, 3, pause) // => true for a breakpoint bound at 3:3
-   * this.isAtBoundPlace('/private/tmp/repo/src/slug.ts', 7, 3, pause) // => false for a binding that named no column while the learner's breakpoint on /tmp/repo/src/slug.ts:3 was enabled
+   * this.isAtBoundPlace(stopAtLine3, { line: 3, column: 3 }, pause) // => true for a breakpoint bound at 3:3
+   * this.isAtBoundPlace(stopAtLine3, { line: 3, column: 7 }, pause) // => false for a binding that named no column while the learner's breakpoint on /tmp/repo/src/slug.ts:3 was enabled
    */
   private isAtBoundPlace(
-    file: string,
-    observedColumn: number,
-    line: OneBasedLine,
+    { file, source }: DeclaredStopPlace,
+    paused: SourcePlace,
     pause: Pick<NativePause, 'learnerBreakpoints'>,
   ): boolean {
     const bound = this.breakpoint?.boundPlace(this.bound!.session)
-    if (bound?.line !== line) return false
+    if (bound?.line !== paused.line) return false
     // A named column is the owned breakpoint's own place.
-    if (bound.column !== undefined) return bound.column === observedColumn
-    return !this.learnerHeldBreakpointAt(pause, file, line)
+    if (bound.column !== undefined) return bound.column === paused.column
+    return !this.learnerHeldBreakpointAt(pause, file, source.line, paused.line)
   }
 
   /** Reports whether another declared checked source stop must be captured before the test may finish. @example while (run.hasNextStop()) await run.advance() */
@@ -2939,6 +3005,7 @@ export class OwnedNodeTestRun {
       path: stop.source.path,
       line: stop.frame.line,
       column: stop.frame.column,
+      ...declaredLineIfMoved(stop.source, stop.frame),
       variableNames: stop.variables.map((value) => value.name),
       ...timingAttributionOf(stop),
     })
@@ -2965,7 +3032,7 @@ export class OwnedNodeTestRun {
       this.settleOwnHoldPause()
       // A test process that ended can never reach this stop; fail now instead of at the budget.
       this.assertActive(sessionId)
-      // Neither can a stop whose breakpoint the adapter's news put away from the declared position.
+      // Neither can a stop whose breakpoint the adapter's news put in another statement.
       this.assertNotMovedByNews(wait.selected.source)
       const latest = this.stops
         .slice(wait.fromIndex)
@@ -3050,7 +3117,7 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Examines a pause of the owned session at its first look, the only look that captures: reads its paused frame, checks it against the declared stop at the column the debugger bound it at ({@link checkFrameAtBoundColumn}) and journals `node-test.frame-checked` (on Bun with the pause's other records, once it is told apart: {@link recordOfPause}), whose observed frame, for a pause whose top frame lies outside the declared source, is the declared source's frame among its callers ({@link checkedWithCallers}). A pause at the stop's place is the stop unless it is a Bun pause outside the cited test ({@link stopInsideCitedTest}); any other pause is the learner's, journaled once as `node-test.learner-paused` and never resumed here.
+   * Examines a pause of the owned session at its first look, the only look that captures: reads its paused frame, checks it against the declared stop at the place the debugger bound it at ({@link checkFrameAtBoundPlace}) and journals `node-test.frame-checked` (on Bun with the pause's other records, once it is told apart: {@link recordOfPause}), whose observed frame, for a pause whose top frame lies outside the declared source, is the declared source's frame among its callers ({@link checkedWithCallers}). A pause at the stop's place is the stop unless it is a Bun pause outside the cited test ({@link stopInsideCitedTest}); any other pause is the learner's, journaled once as `node-test.learner-paused` and never resumed here.
    * Called by {@link lookForStop} each time a new pause holds the test while it waits for a declared stop.
    * @param index - The declared stop being awaited.
    * @param selected - The declared stop.
@@ -3072,7 +3139,7 @@ export class OwnedNodeTestRun {
     const trace = await this.currentPauseTop(pause)
     // The learner continued the pause while its stack was read: the next look examines the current pause, or this one again once the adapter refused a resume of it that waited for its answer.
     if (!trace) return this.lookAgainWhileResumeAwaited(pause)
-    const atTop = this.checkFrameAtBoundColumn(
+    const atTop = this.checkFrameAtBoundPlace(
       trace.stackFrames,
       selected,
       pause,
@@ -3169,7 +3236,7 @@ export class OwnedNodeTestRun {
     if (!this.isCurrentPause(pause)) return undefined
     // A failed read of a pause that still holds the test keeps the top frame's check.
     return stack
-      ? this.checkFrameAtBoundColumn(stack.stackFrames, selected, pause)
+      ? this.checkFrameAtBoundPlace(stack.stackFrames, selected, pause)
       : atTop
   }
 
@@ -3520,7 +3587,12 @@ export class OwnedNodeTestRun {
     // Read with nothing awaited before the Continue: the learner may have continued this pause, and reached another on its thread, while its stack and window were read.
     const isCurrent = this.isCurrentPause(candidate.stop)
     const resumed =
-      isCurrent && this.isOwnedBreakpointPauseAlone(candidate.stop, stop)
+      isCurrent &&
+      this.isOwnedBreakpointPauseAlone(
+        candidate.stop,
+        stop,
+        candidate.frame.line,
+      )
     const journaled = this.recordStopOutsideTest({
       index,
       testsEntered,
@@ -3817,54 +3889,61 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Tells whether the run's own breakpoint alone can have made a pause at the declared stop's place, so Codebook may resume it: a `breakpoint` pause that no step of the learner led to ({@link NativePause.afterLearnerStep}) and that names only the owned breakpoint's id, or names none (a Bun module's pause, Cycle 0152 N0) while no breakpoint of the learner lay on the declared line when it arrived ({@link learnerHeldBreakpointAt}, which compares the paths in one form).
+   * Tells whether the run's own breakpoint alone can have made a pause at the declared stop's place, so Codebook may resume it: a `breakpoint` pause that no step of the learner led to ({@link NativePause.afterLearnerStep}) and that names only the owned breakpoint's id, or names none (a Bun module's pause, Cycle 0152 N0) while no breakpoint of the learner lay on a line from the declared to the paused one when it arrived ({@link learnerHeldBreakpointAt}, which compares the paths in one form).
    * Called by {@link stopInsideCitedTest} for a Bun pause outside the cited test, and by {@link classifyHoldPause} for a pause at the first stop's place before the hold's release; a pause it refuses stays the learner's (fail closed).
    * @param pause - The pause, with the learner's breakpoints as they stood when it arrived.
    * @param selected - The declared stop: its file and line.
+   * @param pausedLine - The line the pause stands on, in the stop's statement.
    * @returns `true` when no breakpoint or step of the learner can have made the pause.
    * @example
-   * this.isOwnedBreakpointPauseAlone({ reason: 'breakpoint', hitBreakpointIds: [7, 12], … }, stop) // => false while 12 is the learner's
-   * this.isOwnedBreakpointPauseAlone({ reason: 'breakpoint', learnerBreakpoints: [{ file: '/tmp/repo/src/slug.ts', line: 3 }], … }, { file: '/private/tmp/repo/src/slug.ts', source: { line: 3 } }) // => false: the learner's breakpoint lay on the line
+   * this.isOwnedBreakpointPauseAlone({ reason: 'breakpoint', hitBreakpointIds: [7, 12], … }, stop, 3) // => false while 12 is the learner's
+   * this.isOwnedBreakpointPauseAlone({ reason: 'breakpoint', learnerBreakpoints: [{ file: '/tmp/repo/src/slug.ts', line: 3 }], … }, { file: '/private/tmp/repo/src/slug.ts', source: { line: 3 } }, 3) // => false: the learner's breakpoint lay on the line
    */
   private isOwnedBreakpointPauseAlone(
     pause: NativePause,
     selected: { file: string; source: { line: OneBasedLine } },
+    pausedLine: OneBasedLine,
   ): boolean {
     // The adapter names the breakpoint that a step lands on, so the learner's step shows only in the request before the pause.
     if (pause.reason !== 'breakpoint' || pause.afterLearnerStep) return false
     const hitIds = pause.hitBreakpointIds ?? []
-    // An id-less pause is the owned breakpoint's alone only when learner breakpoints were snapshotted and none lay on the line (fail closed).
+    // An id-less pause is the owned breakpoint's alone only when learner breakpoints were snapshotted and none could have paused there (fail closed).
     if (hitIds.length === 0) {
       if (pause.learnerBreakpoints === undefined) return false
       return !this.learnerHeldBreakpointAt(
         pause,
         selected.file,
         selected.source.line,
+        pausedLine,
       )
     }
     return hitIds.every((id) => id === this.ownedBreakpointId)
   }
 
   /**
-   * Tells whether an enabled source breakpoint of the learner lay on a line of a file when a Bun pause arrived, the evidence that an id-less pause there may be the learner's.
+   * Tells whether an enabled source breakpoint of the learner lay on a line of a file, or on one of several lines, when a pause arrived, the evidence that an id-less pause there may be the learner's.
    * The breakpoint's file and the given one are compared as one form of their paths ({@link canonicalFsPath}: the real path, without letter case on macOS and Windows), because the editor names a breakpoint's file as the learner opened the folder (through a symbolic link, `/tmp` for `/private/tmp`, or in other letter case) while the declared source is the real file the run resolved.
-   * Called by {@link isAtBoundPlace} for an id-less pause on the declared line, and by {@link isOwnedBreakpointPauseAlone} for an id-less pause outside the cited test.
+   * Called by {@link isAtBoundPlace} and {@link isOwnedBreakpointPauseAlone} for an id-less pause, with the lines from the declared to the paused one, since the debugger moves a breakpoint of the learner on the declared line as it moved the stop; and by {@link learnerStandsInForStop}.
    * @param pause - The pause, with the learner's breakpoints as they stood when it arrived.
    * @param file - The declared source.
    * @param line - The declared one-based line.
-   * @returns `true` when one of the learner's breakpoints lay on that line of that file.
+   * @param lastLine - The last line that counts; the declared one when left out.
+   * @returns `true` when one of the learner's breakpoints lay on such a line of that file.
    * @example this.learnerHeldBreakpointAt(pause, '/private/tmp/repo/src/slug.ts', 3) // => true while the learner's breakpoint on /tmp/repo/src/slug.ts:3 was enabled as the pause arrived
    */
   private learnerHeldBreakpointAt(
     pause: Pick<NativePause, 'learnerBreakpoints'>,
     file: string,
     line: OneBasedLine,
+    lastLine: OneBasedLine = line,
   ): boolean {
     const declaredFile = canonicalFsPath(file)
-    // Only a breakpoint on the line is resolved: the line is compared first.
+    // Only a breakpoint on such a line is resolved: the line is compared first.
     return (pause.learnerBreakpoints ?? []).some(
       (place) =>
-        place.line === line && canonicalFsPath(place.file) === declaredFile,
+        place.line >= line &&
+        place.line <= lastLine &&
+        canonicalFsPath(place.file) === declaredFile,
     )
   }
 

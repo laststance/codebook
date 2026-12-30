@@ -39,6 +39,7 @@ import type {
 import { SERVED_REQUEST_PRELOAD } from './runtimeSupport/servedRequestPath'
 import { CHROME_EXTENSION_RECOVERY } from './utils/chromeExtensionRecovery'
 import type { ExtensionRequestsFact } from './utils/extensionRequestsFact'
+import { extensionStopPlace } from './utils/extensionStopPlace'
 import {
   isExtensionStopDue,
   sideOfOperation,
@@ -604,7 +605,7 @@ export class ExtensionApiServer {
   ): Promise<CapturedExtensionStop> {
     await this.input.assertSourcesUnchanged()
     if (!this.debug) throw new Error('The debugger of the server is gone.')
-    const { snapshot } = await this.debug.capture(
+    const { line, snapshot } = await this.debug.capture(
       reported,
       this.debuggerAbort.signal,
     )
@@ -612,7 +613,7 @@ export class ExtensionApiServer {
     return {
       stopIndex: stop.index,
       path: stop.path,
-      line: stop.line,
+      ...extensionStopPlace(stop, line),
       context: EXTENSION_SERVER_CONTEXT,
       workerGeneration: 0,
       targetUrl: this.address,

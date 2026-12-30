@@ -22,6 +22,7 @@ import {
   REPOSITORY_LITERAL_LIMIT_CHARS,
   NODE_TEST_PROFILE,
 } from './constants'
+import type { OneBasedLine } from './domainTypes'
 import {
   learningParticipantsSchema,
   learningStepsSchema,
@@ -305,8 +306,18 @@ export type NodeTestHistoryEntry = z.infer<typeof nodeTestHistoryEntrySchema>
 export type NodeTestHistoryStop = Extract<
   NodeTestHistoryEntry,
   { type: 'stop' }
->
-export type NodeTestHistoryIndex = z.infer<typeof nodeTestHistoryIndexSchema>
+> & {
+  /** The line it was declared on, where the debugger put it on a later line of its statement. No journal holds it: an opened replay takes it from its header ({@link testReplayHistoryOf}). */
+  declaredLine?: OneBasedLine
+}
+export type NodeTestHistoryIndex = Omit<
+  z.infer<typeof nodeTestHistoryIndexSchema>,
+  'entries'
+> & {
+  entries: (
+    Exclude<NodeTestHistoryEntry, { type: 'stop' }> | NodeTestHistoryStop
+  )[]
+}
 export type NodeTestHistoryReaderPosition = z.infer<
   typeof nodeTestHistoryReaderPositionSchema
 >

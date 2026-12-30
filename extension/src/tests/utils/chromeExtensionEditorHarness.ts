@@ -43,7 +43,7 @@ export type ConstantOverrides = {
 
 /** One declared stop of a test, by its file and line. */
 export type TestStop = {
-  file: 'popup.js' | 'service-worker.js' | 'content.js'
+  file: 'popup.js' | 'service-worker.js' | 'content.js' | 'row.js'
   line: number
   context: ExtensionBrowserContext
   /** The operation the stop names; left out, any. */
@@ -75,6 +75,8 @@ export async function extensionEditorHarness(
     'popup.js': 'one\ntwo\nthree\nfour\n',
     'service-worker.js': 'alpha\nbeta\ngamma\ndelta\n',
     'content.js': 'first\nsecond\nthird\nfourth\n',
+    // A statement whose value begins on the line below its first word.
+    'row.js': 'function row(name) {\n  return (\n    name.trim()\n  )\n}\n',
   }
   for (const [name, text] of Object.entries(contents))
     await writeFile(join(folder, name), text)
@@ -753,6 +755,7 @@ export async function extensionEditorHarness(
                 ? {}
                 : { afterClick: stop.afterClick }),
               sha256: hashOf(stop.file),
+              text: contents[stop.file]!,
             })),
           },
           port: 9333,

@@ -125,7 +125,7 @@ test('a test replay without two of its four stops opens after a window reload, c
   })
   const page = readTestEventsPage(
     `codebook://node-history/${header.studyId}`,
-    history.entries,
+    history,
     undefined,
     readJsonPage,
   )

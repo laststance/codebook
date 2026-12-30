@@ -948,6 +948,7 @@ test('OwnedChromeExtensionRun closes the content-script host server even when br
           line: 2,
           context: 'content-script',
           sha256: 'aa',
+          text: '',
         },
       ],
       clicks: [
@@ -1013,6 +1014,7 @@ test('OwnedChromeExtensionRun treats navigation away from the content-script hos
           line: 2,
           context: 'content-script',
           sha256: 'aa',
+          text: '',
         },
       ],
     }),
@@ -1984,6 +1986,7 @@ test('OwnedChromeExtensionRun handles setup surface/helper loss and post-reload 
           line: 2,
           context: 'content-script' as const,
           sha256: 'aa',
+          text: '',
         },
         {
           index: 2,
@@ -1992,6 +1995,7 @@ test('OwnedChromeExtensionRun handles setup surface/helper loss and post-reload 
           line: 5,
           context: 'service-worker' as const,
           sha256: 'bb',
+          text: '',
         },
       ],
       clicks: [
@@ -2951,6 +2955,7 @@ test('content-script executor and OwnedChromeExtensionRun handle pointer reload 
           line: 2,
           context: 'content-script' as const,
           sha256: 'aa',
+          text: '',
         },
       ],
       clicks: [
@@ -3014,6 +3019,7 @@ test('content-script executor and OwnedChromeExtensionRun handle pointer reload 
         line: 5,
         context: 'service-worker' as const,
         sha256: 'bb',
+        text: '',
       },
     ],
   }
@@ -3671,6 +3677,7 @@ test('CodeRabbit PR #471 regressions: resolver, host fallback, reload sync, repl
           absolutePath: '/repo/ext/content.js',
           line: 2,
           sha256: sha256('const x = 1\nconsole.log(x)\n'),
+          text: 'const x = 1\nconsole.log(x)\n',
           context: 'content-script',
         },
       ],

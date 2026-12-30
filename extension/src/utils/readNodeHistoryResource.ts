@@ -190,8 +190,7 @@ async function readTestHistory(
   const baseUri = `codebook://node-history/${studyId}`
   // The events list is lean (a stop's source text and snapshot stay out); one entry's whole detail is its own resource.
   const events = /^events(?:\/(pages\/[a-f0-9]{64}\/\d+))?$/.exec(route)
-  if (events)
-    return readTestEventsPage(baseUri, history.entries, events[1], pageJson)
+  if (events) return readTestEventsPage(baseUri, history, events[1], pageJson)
   if (route.startsWith('events/')) {
     // Only the canonical sequence (no leading zero) names an entry, so `events/007` cannot alias `events/7`; any other events route answers as an unknown resource.
     const detail =

@@ -585,7 +585,7 @@ test('a saved history names the stop that counts by its timing and takes header 
   )
   const page = readTestEventsPage(
     'codebook://node-history/a_b',
-    history.entries,
+    history,
     undefined,
     readJsonPage,
   )

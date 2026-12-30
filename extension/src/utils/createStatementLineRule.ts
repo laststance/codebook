@@ -14,8 +14,8 @@ type Surroundings = {
 /** Where the debugger put a stop, seen from the statement it was declared in. */
 type StopMove = 'same-statement' | 'elsewhere' | 'unreadable'
 
-/** A server or script run's rule for the line the debugger may bind a declared stop on: {@link createBindingLineRule} is that of a page's run. */
-type StatementLineRule = {
+/** The rule of a server, a script, a test or an extension run for the line the debugger may bind a declared stop on: {@link createBindingLineRule} is that of a page's run. */
+export type StatementLineRule = {
   /** Tells whether a later place the debugger chose is still this stop. */
   accepts(line: OneBasedLine, column?: OneBasedColumn): boolean
   /** Names what a place is to the stop. */
@@ -94,12 +94,12 @@ function offsetOf(text: string, { line, column = 1 }: Place): number {
 }
 
 /**
- * Decides on which later lines the debugger may bind a declared stop of a server or a script, by the syntax of the source the article cites.
+ * Decides on which later lines the debugger may bind a declared stop of a server, a script, a test or an extension, by the syntax of the stop's source.
  *
- * Why it exists: a debugger that cannot stop at a place takes the next one that can. In a chain of calls behind `await` that is a later line of the same statement, and the hit there is the stop the chat declared; in another statement or another function it is something else. The lines alone cannot tell the two apart.
- * Called by {@link VscodeNodeServerDebugger} for each stop it arms; the source is parsed at the first place that is another line.
+ * Why it exists: a debugger that cannot stop at a place takes the next one that can. In a chain of calls behind `await`, or behind `return (`, that is a later line of the same statement, and the hit there is the stop the chat declared; in another statement or another function it is something else. The lines alone cannot tell the two apart.
+ * Called through {@link citedStatementLineRule} for each stop of a server, a script or a test, by {@link ExtensionStopRegistry} for those of an extension, and by {@link isLineOfStop}; the source is parsed at the first place that is another line.
  *
- * @param source - The cited source of the stop's file, with the hash the run checked; `undefined` when the run has none.
+ * @param source - The source of the stop's file, whose hash the run checked; `undefined` when the run has none.
  * @param declared - Where the stop was declared.
  * @returns The rule. A source the parser cannot read without a guess accepts no other line.
  * @example

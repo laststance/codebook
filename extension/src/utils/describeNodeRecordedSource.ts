@@ -48,6 +48,8 @@ export type NodeRecordedSourceMessage =
       kind: 'label'
       path: string
       line: OneBasedLine
+      /** The line the stop was declared on, only where the debugger put it on a later line of its statement. */
+      declaredLine?: OneBasedLine
       elapsedMs: number
     }
   | {
@@ -119,6 +121,7 @@ function describeRecordedThread(
  * @returns The catalog's sentence with the values filled in.
  * @example
  * describeNodeRecordedSource({ kind: 'label', path: 'src/jobs.ts', line: 12, elapsedMs: 1234 }) // => 'Recorded: src/jobs.ts:12 · 1.23 s'
+ * describeNodeRecordedSource({ kind: 'label', path: 'src/row.tsx', line: 47, declaredLine: 46, elapsedMs: 1234 }) // => 'Recorded: src/row.tsx:47 · 1.23 s · declared 46'
  * describeNodeRecordedSource({ kind: 'thread', stop: 2, path: 'src/jobs.ts', line: 12 }) // => 'Recorded test stop 2 · src/jobs.ts:12'
  * describeNodeRecordedSource({ kind: 'tab-title', path: 'src/jobs.ts' }) // => 'Captured-jobs.ts'
  * describeNodeRecordedSource({ kind: 'close-failed', cause: 'The editor kept a tab' }) // => 'Codebook could not close an earlier recorded-source tab: The editor kept a tab.'
@@ -128,7 +131,7 @@ export function describeNodeRecordedSource(
 ): string {
   switch (message.kind) {
     case 'label':
-      return `Recorded: ${stripTerminalControls(message.path)}:${message.line} · ${formatEventSeconds(message.elapsedMs)} s`
+      return `Recorded: ${stripTerminalControls(message.path)}:${message.line} · ${formatEventSeconds(message.elapsedMs)} s${message.declaredLine === undefined ? '' : ` · declared ${message.declaredLine}`}`
     case 'thread':
       return describeRecordedThread(message)
     case 'open-failed':

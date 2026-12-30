@@ -130,3 +130,30 @@ test('a stop on an exported declaration may stand on the later lines of its valu
     [],
   )
 })
+
+// Value: protects=the most usual stop of a component, its `return (`: the element below it is that stop, and what the element's callbacks and the next function return is not; fails_when=a component's file is not read, or a callback inside the element counts as the component; why_new=tests and extensions follow the rule now, and their components stop there; seam=the rule over the text of a component
+test('a stop on the `return (` of a component may stand on the lines of its element, but not in a callback inside it', () => {
+  // Arrange
+  const component = [
+    'export function Table({ rows }: { rows: string[] }) {',
+    '  return (',
+    '    <table>',
+    '      {rows.map((row) => (',
+    '        <Row key={row}>{row}</Row>',
+    '      ))}',
+    '    </table>',
+    '  )',
+    '}',
+    'const Row = (props: object) => <tr {...props} />',
+  ]
+
+  // Act
+  const accepted = acceptedLines(
+    component,
+    { line: 2, column: 3 },
+    'src/table.tsx',
+  )
+
+  // Assert
+  assert.deepEqual(accepted, [3, 4, 7, 8])
+})

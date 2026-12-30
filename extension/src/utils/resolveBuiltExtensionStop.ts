@@ -75,7 +75,7 @@ export async function resolveBuiltExtensionStop(options: {
     context: stop.context,
     ...(stop.afterClick === undefined ? {} : { afterClick: stop.afterClick }),
     sha256: outcome.sha256,
-    executedText: outcome.executedText,
+    text: outcome.executedText,
     ...(outcome.mapSource === undefined
       ? {}
       : { mapSource: outcome.mapSource }),

@@ -2708,3 +2708,49 @@ test('a release whose session would not stop journals the failure, rethrows it a
   )
   await editor.dispose()
 })
+
+/** A stop on the `return (` of `row.js`, whose value begins on line 3. */
+const RETURN_STOP: TestStop = { file: 'row.js', line: 2, context: 'page' }
+
+for (const when of ['as it is set', 'as its script loads'] as const)
+  // protects=a stop on `return (` of an extension's component pauses where its value begins, and its capture names that line, whose source and values it holds, beside the declared one; fails_when=the run ends with STOP_NOT_BOUND, sets the stop anew again and again, or captures the declared line, for which the replay finds no source; no_claim=where js-debug puts a given breakpoint
+  test(`a page stop that the debugger moves to the next line of its statement ${when} is captured there`, async () => {
+    // Arrange
+    const editor = await extensionEditorHarness()
+    const { debug, events } = editor.createDebugger([RETURN_STOP])
+    const attaching = debug.attach(SIGNAL())
+    await until(() => editor.started.length > 0)
+    const page = await editor.addChild({ kind: 'page', id: 'page-session' })
+    await attaching
+    if (when === 'as it is set') editor.setBoundLine(page, 3)
+    else editor.setVerified(page, false)
+    const arming = debug.armStops(SIGNAL())
+    await until(() => editor.editorBreakpoints.length === 1)
+    await new Promise((resolve) => setImmediate(resolve))
+    const id = editor.adapterIdAt(page, 'row.js', 2)
+    if (when === 'as its script loads')
+      editor.adapter.breakpointNews(page, id, true, 3)
+    await arming
+    debug.markReady()
+
+    // Act
+    editor.adapter.stop(page, 'breakpoint', [id], {
+      file: editor.path('row.js'),
+      line: 3,
+    })
+    await until(() => debug.pauses()[0]?.status === 'captured')
+
+    // Assert
+    const [pause] = debug.pauses()
+    assert.equal(pause?.kind, 'declared')
+    assert.deepEqual(
+      [pause?.captured?.line, pause?.captured?.declaredLine],
+      [3, 2],
+    )
+    assert.equal(
+      events.some(({ type }) => type === 'chrome-extension.stop-replaced'),
+      false,
+    )
+    await debug.release()
+    await editor.dispose()
+  })

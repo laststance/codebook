@@ -71,7 +71,8 @@ import {
 } from './utils/bunScriptEntryGate'
 import { canonicalFsPath } from './utils/canonicalFsPath'
 import { captureReplayDebugSnapshot } from './utils/captureReplayDebugSnapshot'
-import { createStatementLineRule } from './utils/createStatementLineRule'
+import { citedStatementLineRule } from './utils/citedStatementLineRule'
+import type { StatementLineRule } from './utils/createStatementLineRule'
 import { fileWriteStampOf } from './utils/fileWriteStampOf'
 import { inspectNodeTestVariables } from './utils/inspectNodeTestVariables'
 import { isArmingDeadline } from './utils/isArmingDeadline'
@@ -144,6 +145,8 @@ type OwnedHit = {
   declaredStopIndex: StopIndex
   file: string
   line: OneBasedLine
+  /** The stop's rule for a later line of its statement, while the debugger had named no place for it: the hit then comes ahead of the news that the stop was moved. */
+  mayStandOn?: StatementLineRule['accepts']
   /** Why the hit holds and is not recorded, when the debugger put the stop elsewhere ({@link misplacedStopReason}). */
   heldBecause?: string
 }
@@ -154,6 +157,8 @@ type OwnedStopPlace = {
   file: string
   line: OneBasedLine
   column?: OneBasedColumn
+  /** The line it was declared on: a breakpoint of the learner there was moved to the same place. */
+  declaredLine: OneBasedLine
   declaredColumn?: OneBasedColumn
 }
 
@@ -205,7 +210,7 @@ function keepPausedFileClosed(body: DebugProtocol.StoppedEvent['body']): void {
 type ArmedStop = {
   target: NodeServerStopTarget
   breakpoint: OwnedRepositoryBreakpoint
-  lineRule: ReturnType<typeof createStatementLineRule>
+  lineRule: StatementLineRule
 }
 
 /**
@@ -1275,12 +1280,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     const session = this.boundSession()
     // Every stop is requested before any acknowledgement is awaited.
     this.armed = stops.map((target) => {
-      const lineRule = createStatementLineRule(
-        this.input.citedSources.find(
-          ({ path, hash }) => path === target.path && hash === target.hash,
-        ),
-        target,
-      )
+      const lineRule = citedStatementLineRule(this.input.citedSources, target)
       const breakpoint = new OwnedRepositoryBreakpoint(
         target.file,
         target.line,
@@ -2256,7 +2256,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   }
 
   /**
-   * Finds the armed declared stop a stop is the hit of: its reason is `breakpoint`, the adapter names the owned breakpoint's id, and the top frame stands in the stop's file on its verified line (on the declared line while the registration is pending), also where the debugger put the stop elsewhere.
+   * Finds the armed declared stop a stop is the hit of: its reason is `breakpoint`, the adapter names the owned breakpoint's id, and the top frame stands in the stop's file on its verified line (on the declared line, or a later one of its statement, while the registration is pending), also where the debugger put the stop elsewhere.
    * A Bun target's stop that names no id is judged by its place alone: js-debug handles a Bun module's first pause as that module's entry pause (Bun has no instrumentation breakpoint), rewrites it as a plain breakpoint and drops the hit ids (Cycle 0152 N0), so an armed stop's own hit arrives without them.
    * @param stop - The adapter's stop, which carries the owned breakpoints it named when it arrived.
    * @param frame - The paused top frame.
@@ -2277,13 +2277,16 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     if (!hitIds) return undefined
     // The owned breakpoints the adapter named when the stop arrived, never the registrations now.
     return stop.ownedHits?.find(
-      (hit) => frame.source?.path === hit.file && frame.line === hit.line,
+      (hit) =>
+        frame.source?.path === hit.file &&
+        (frame.line === hit.line ||
+          hit.mayStandOn?.(frame.line, frame.column) === true),
     )
   }
 
   /**
    * Reads which owned breakpoints a stop's hit ids name, and the line each is accepted on, at the moment the stop arrives.
-   * Why it exists: the classification finishes after the stack read, and an editor change meanwhile (a breakpoint removed or moved) must not change which breakpoint fired. An unbound breakpoint (no acknowledged id) is never hit; the line is the verified one, the declared line while the registration is pending. Called by {@link onStopped} for every stop.
+   * Why it exists: the classification finishes after the stack read, and an editor change meanwhile (a breakpoint removed or moved) must not change which breakpoint fired. An unbound breakpoint (no acknowledged id) is never hit; the line is the verified one, and while the registration is pending the declared line or a later one of its statement ({@link OwnedHit.mayStandOn}). Called by {@link onStopped} for every stop.
    * @param session - The session that stopped.
    * @param hitIds - The `hitBreakpointIds` of the adapter's `stopped` event.
    * One the debugger put elsewhere is named all the same, with the reason to hold it: its hit is Codebook's own stop and no pause of the learner's.
@@ -2313,7 +2316,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     session: vscode.DebugSession,
     hitIds: readonly number[],
   ): { id: number; hit: OwnedHit } | undefined {
-    const { target, breakpoint } = armed
+    const { target, breakpoint, lineRule } = armed
     const isRefused = breakpoint.refusedPlace(session) !== undefined
     const id = hitIds.find(
       (hitId) =>
@@ -2322,12 +2325,14 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     )
     if (id === undefined) return undefined
     const { heldBecause } = this.placeNow(armed, session)
+    const place = breakpoint.reportedPlace(session)
     return {
       id,
       hit: {
         declaredStopIndex: target.declaredStopIndex,
         file: target.file,
-        line: breakpoint.reportedPlace(session)?.line ?? target.line,
+        line: place?.line ?? target.line,
+        ...(place ? {} : { mayStandOn: lineRule.accepts }),
         ...(heldBecause ? { heldBecause } : {}),
       },
     }
@@ -2358,7 +2363,14 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         frame.source?.path === place.file &&
         frame.line === place.line &&
         // A verified place without a column matches any column of its line.
-        (place.column === undefined || frame.column === place.column),
+        (place.column === undefined || frame.column === place.column) &&
+        // The debugger moves a breakpoint of the learner on the declared line to the same place, so the pause can be theirs.
+        !this.learnerHeldBreakpointAt(
+          stop,
+          place.file,
+          place.declaredLine,
+          place.line,
+        ),
     )
     return matches.length === 1 ? matches[0]?.declaredStopIndex : undefined
   }
@@ -2367,8 +2379,8 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
    * Reads where each of the run's own declared stops stood verified at the moment a Bun stop arrives.
    * Why it exists: the classification finishes after the stack read, and an owned breakpoint the adapter verified meanwhile cannot have caused the earlier pause, while one it withdrew meanwhile still could have. Called by {@link onStopped} for a Bun run, beside {@link learnerBreakpointsNow}.
    * @param session - The session that stopped.
-   * @returns The verified place of each armed stop that has one, with its declared stop index and file.
-   * @example this.ownedPlacesNow(session) // => [{ declaredStopIndex: 0, file: '/repo/src/a.ts', line: 14, column: 3 }]
+   * @returns The verified place of each armed stop that has one, with its declared stop index, file and declared line.
+   * @example this.ownedPlacesNow(session) // => [{ declaredStopIndex: 0, file: '/repo/src/a.ts', line: 14, column: 3, declaredLine: 14, declaredColumn: 3 }]
    */
   private ownedPlacesNow(session: vscode.DebugSession): OwnedStopPlace[] {
     return this.armed.flatMap(({ target, breakpoint }) => {
@@ -2380,6 +2392,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
               file: target.file,
               line: place.line,
               column: place.column,
+              declaredLine: target.line,
               declaredColumn: target.column,
             },
           ]
@@ -2388,23 +2401,27 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   }
 
   /**
-   * Tells whether the learner held an enabled breakpoint that is none of this run's own on a file and line when the stop arrived.
+   * Tells whether the learner held an enabled breakpoint that is none of this run's own on a line of a file, or on one of several lines, when the stop arrived.
    * Why it exists: an ID-less Bun pause on a line could be the learner's own breakpoint; the copy taken at arrival is the evidence that tells them apart, and it stays whole when the learner removes the breakpoint while the stack is read. A disabled breakpoint cannot pause, and the run's own breakpoints (every declared stop's, not only the one being matched) are not the learner's. Called by {@link armedStopAtFrame}.
    * @param stop - The stop being classified.
    * @param file - The pause's file.
-   * @param line - The one-based line of the pause.
-   * @returns `true` when an enabled source breakpoint of the learner lay on that file and line at arrival.
+   * @param line - The one-based line of the pause, or the first of the lines.
+   * @param lastLine - The last of the lines; the first when left out.
+   * @returns `true` when an enabled source breakpoint of the learner lay there at arrival.
    * @example this.learnerHeldBreakpointAt(stop, '/repo/src/a.ts', 14) // => true when the learner's breakpoint on line 14 was enabled as the stop arrived
    */
   private learnerHeldBreakpointAt(
     stop: NativeStop,
     file: string,
     line: OneBasedLine,
+    lastLine: OneBasedLine = line,
   ): boolean {
     const canonicalFile = canonicalFsPath(file)
     return (stop.learnerBreakpoints ?? []).some(
       (place) =>
-        place.line === line && canonicalFsPath(place.file) === canonicalFile,
+        place.line >= line &&
+        place.line <= lastLine &&
+        canonicalFsPath(place.file) === canonicalFile,
     )
   }
 

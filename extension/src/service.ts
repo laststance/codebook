@@ -284,6 +284,7 @@ import { cutCauseForDisplay } from './utils/cutCauseForDisplay'
 import { cutTextToFit } from './utils/cutTextToFit'
 import { cutTextToLength } from './utils/cutTextToLength'
 import { declaredInspectionsByStop } from './utils/declaredInspectionsByStop'
+import { declaredLineIfMoved } from './utils/declaredLineIfMoved'
 import { declaredOperationsOf } from './utils/declaredOperationsOf'
 import { declaredStopOfSnapshot } from './utils/declaredStopOfSnapshot'
 import { describeBoundPlace, type BoundPlace } from './utils/describeBoundPlace'
@@ -6896,6 +6897,7 @@ export class StudyService {
           hash: stop.source.hash,
           line: stop.frame.line,
           column: stop.frame.column,
+          ...declaredLineIfMoved(stop.source, stop.frame),
           ...testStopNotesOf(stop),
         }
       }),

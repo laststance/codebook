@@ -6,6 +6,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { StudyRecord, StudyService } from '../service'
 
 import { declaredInspectionsByStop } from './declaredInspectionsByStop'
+import { declaredLineIfMoved } from './declaredLineIfMoved'
 import { maskFactString } from './maskFactString'
 import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
 import { maskSavedFacts } from './maskSavedFacts'
@@ -105,12 +106,19 @@ export function readNodeStopResource(
             reason: `The run paused at ${place} before the code at this position ran. Codebook attributes this pause to no test, so do not explain it as the cited test's.`,
             unattributed: { reason: withdrawal },
           }),
-      source: { ...stop.source, uri: `${stopUri}/source/typescript` },
+      // The line on which the test stood, as in the run's `nodeTest.stops`.
+      source: {
+        ...stop.source,
+        line: stop.frame.line,
+        column: stop.frame.column,
+        uri: `${stopUri}/source/typescript`,
+      },
       frame: {
         name: stop.frame.name,
         line: stop.frame.line,
         column: stop.frame.column,
       },
+      ...declaredLineIfMoved(stop.source, stop.frame),
       ...testStopNotesOf(stop),
       facts,
       unavailable: unreadNodeTestFacts(configuration, {

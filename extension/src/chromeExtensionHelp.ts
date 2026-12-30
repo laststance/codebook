@@ -51,6 +51,7 @@ import {
 } from './constants'
 import { ERROR_RECOVERY } from './errors'
 import { PROJECT_BUILD_LIMIT_HELP } from './libraryBuildHelp'
+import { MOVED_EXTENSION_STOP_HELP } from './movedStopHelp'
 import {
   CHROME_EXTENSION_EVENT_TYPES,
   chromeExtensionEventFieldNames,
@@ -916,6 +917,7 @@ export function chromeExtensionHelp() {
       "Static loads are followed through <script src>, import, export … from and literal importScripts, resolving relative and root-absolute specifiers, chrome-extension:// URLs of the run's own id and a <base href> inside the extension.",
       'Not followed: import.meta.url paths, import maps, conditional or computed imports, dynamic imports and bare package specifiers. A stop reached only through them is refused with STOP_FILE_NOT_LOADED naming the form.',
       'A stop in an inline <script> is refused with STOP_FILE_NOT_LOADED; declare it in a script file.',
+      MOVED_EXTENSION_STOP_HELP,
       `afterClick (MCP API ${EXTENSION_OPENING_API}): the operation in which a stop pauses: 0 the opening, n click n; without it, the first time the line is reached once the run is ready. Reached in another operation, the line runs on and the stop stays set. Name it whenever the line runs in the opening too, or in several clicks. One line can be a stop of one operation per run (two of them are STOP_DUPLICATE): a second run shows it in the other.`,
       'The opening is how the popup or page and the service worker start, once: top-level code, DOMContentLoaded and load handlers, and what they do next. A content-script surface has none: use a reload action.',
       'chrome.runtime.onInstalled cannot pause: Chrome runs it at the install, before any page of the extension exists to which a debugger could attach. Explain it from source; what it stored stands when the popup or page opens.',

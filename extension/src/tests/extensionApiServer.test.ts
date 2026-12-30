@@ -1070,3 +1070,28 @@ for (const { place, text, learnersLine, isStanding } of [
     // Assert
     assert.equal(run.fake.isStanding(token), isStanding)
   })
+
+// Value: protects=a stop of the server that the debugger put on a later line of its statement: the capture names the line whose source and values it holds, and the declared one beside it; fails_when=the capture names the declared line, for which the replay finds no source; seam=the fake debugger, which stands on line 4; no_claim=where js-debug puts a given breakpoint
+test('a stop of the server that stands on a later line of its statement is captured with both lines', async () => {
+  // Arrange
+  const run = await serverAfterFirstPress({
+    stops: [
+      {
+        ...SAVE_STOP,
+        line: 3,
+        text: 'one\ntwo\nconst saved =\n  links.push(link)\n',
+      },
+    ],
+  })
+  const token = run.fake.arrive()
+
+  // Act
+  run.fake.report(token, { declaredStopIndex: 0 })
+  await untilRead(run)
+  const [pause] = run.pauses.list()
+  assert.ok(pause)
+  await pause.captureDone
+
+  // Assert
+  assert.deepEqual([pause.captured?.line, pause.captured?.declaredLine], [4, 3])
+})

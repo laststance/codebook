@@ -14,6 +14,7 @@ import type {
 } from '../domainTypes'
 import type { HistorySummaryStatus } from '../historyStorageDescriptor'
 
+import { declaredLineIfMoved } from './declaredLineIfMoved'
 import { extensionCaptureHasSource } from './extensionCaptureHasSource'
 import type { ExtensionRequestsFact } from './extensionRequestsFact'
 import type { ServedRequestFact } from './servedRequestFact'
@@ -47,6 +48,8 @@ export type ExtensionReplayPause = {
   /** Where the stop executed: the capture's, else the declared stop's, else a marker for a stop the header does not declare. */
   path: string
   line: OneBasedLine
+  /** The line it was declared on, only where the debugger put it on a later line of its statement. */
+  declaredLine?: OneBasedLine
   /** The pause's capture, absent when the run never completed it. */
   capture?: ExtensionHistoryEntryOf<'capture'>
   /** The screenshot taken at this pause, when the live run pinned one. */
@@ -193,6 +196,9 @@ function captureExtensionPause(
   if (!pause || pause.capture) return
   pause.capture = entry
   pause.path = entry.path
+  // Until now the pause held the declared line, which stays known where the debugger moved the stop.
+  const { declaredLine } = declaredLineIfMoved(pause, entry)
+  if (declaredLine !== undefined) pause.declaredLine = declaredLine
   pause.line = entry.line
   pause.hasSnapshot = entry.debuggerSnapshot.frames.length > 0
   pause.hasSource = extensionCaptureHasSource(entry)

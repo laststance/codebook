@@ -217,6 +217,7 @@ test(
           line: 12,
           context: 'content-script',
           sha256: '0'.repeat(64),
+          text: '',
         },
         {
           index: 2,
@@ -225,6 +226,7 @@ test(
           line: 3,
           context: 'service-worker',
           sha256: '0'.repeat(64),
+          text: '',
         },
       ],
       clicks: [

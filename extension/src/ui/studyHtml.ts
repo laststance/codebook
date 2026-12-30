@@ -6148,7 +6148,7 @@ function studyClient(
       }
     if (entry.type === 'stop')
       return {
-        heading: `${words.eventStop} ${entry.index + 1} · ${entry.source.path}:${entry.source.line}:${entry.source.column} · ${time}`,
+        heading: `${words.eventStop} ${entry.index + 1} · ${entry.source.path}:${entry.source.line}:${entry.source.column}${entry.declaredLine === undefined ? '' : ` (declared on line ${entry.declaredLine})`} · ${time}`,
         body: [
           entry.frame.name,
           // A stop that counts by its timing says so in its row too.
