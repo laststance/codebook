@@ -619,6 +619,56 @@ test('a child that the server forks runs its own code', async (t) => {
   await waitUntil(() => printed.includes('CHILD RAN'), 'the child’s message')
 })
 
+// Value: protects=a server whose logger, image or other work runs in a worker thread answers under Codebook as it does without it; fails_when=the thread waits before its first line for a debugger that attaches to the main thread alone, and the server never answers; seam=a real Node with the whole launch, a debugger that is there, threads of a file, of a text and of another thread, and a main thread that waits for one without letting go; no_claim=a stop in a worker thread, which does not pause
+test('the worker threads that the server starts run their own code', async (t) => {
+  // Arrange
+  const repository = await apiRepository(t, {})
+  await writeFile(
+    join(repository.packageRoot, 'thread.cjs'),
+    [
+      "const { Worker, parentPort, workerData } = require('node:worker_threads')",
+      "if (workerData === 'outer')",
+      "  new Worker(__filename).on('message', (said) => parentPort.postMessage('INNER ' + said))",
+      "else parentPort.postMessage('RAN')",
+    ].join('\n'),
+  )
+  await writeFile(
+    join(repository.packageRoot, 'server.cjs'),
+    [
+      "const { Worker } = require('node:worker_threads')",
+      "const { join } = require('node:path')",
+      "const file = join(__dirname, 'thread.cjs')",
+      "new Worker(file).on('message', (said) => console.log('FILE ' + said))",
+      "new Worker(file, { workerData: 'outer' }).on('message', (said) => console.log(said))",
+      'const flag = new Int32Array(new SharedArrayBuffer(4))',
+      'const text = "const { workerData } = require(\'node:worker_threads\'); Atomics.store(workerData, 0, 1); Atomics.notify(workerData, 0)"',
+      'new Worker(text, { eval: true, workerData: flag })',
+      "console.log('WAITED ' + Atomics.wait(flag, 0, 0, 5000))",
+    ].join('\n'),
+  )
+  let printed = ''
+  const { api } = await launchApi(t, repository, {
+    onOutput: ({ channel, text }) => {
+      if (channel === 'stdout') printed += text
+    },
+  })
+  const cdp = await connectInspector(t, api)
+  // Act
+  void cdp
+    .request('Runtime.runIfWaitingForDebugger', undefined)
+    .catch(() => undefined)
+  // Assert
+  await waitUntil(
+    () => printed.trim().split('\n').length === 3,
+    'a line of each worker thread',
+  )
+  assert.deepEqual(printed.trim().split('\n').toSorted(), [
+    'FILE RAN',
+    'INNER RAN',
+    'WAITED ok',
+  ])
+})
+
 // Value: protects=the notice is application-controlled text: a line that repeats it while the API still listens on its declared port does not detach the debugger; fails_when=any stderr line equal to the notice detaches a healthy API; no_claim=a real process.exit under the debugger (the native check)
 test('an application line that repeats the debugger-disconnect notice while the API still listens does not detach', async (t) => {
   // Arrange

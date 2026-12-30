@@ -562,7 +562,8 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   savedSession: 'an app behind sign-in (saved session)',
   scriptSelection: 'which script can run',
   startHere: 'how to choose the adapter, the app and the right section',
-  seedRules: "the state the extension's browser starts with",
+  seedRules:
+    "the state the extension's browser starts with, and values the learner types",
   sequence: 'the run in detail',
   servers:
     'the two servers Codebook starts for the page, their addresses and variables',

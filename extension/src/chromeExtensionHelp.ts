@@ -620,7 +620,7 @@ const EXTENSION_SERVER_HELP = {
     'apiServer { packageRoot, entry, loader?, port }: the folder in which the server is started ("." for the repository itself), the file its own start script runs, tsx (the default for a TypeScript entry), ts-node or node, and the port its own code listens on. Read all of them from the project (nodemon src/index.ts runs a TypeScript entry through ts-node). Codebook sets no variable: what the code of the server loads by itself, such as an .env file through dotenv, is there, and it needs its database as always.',
     "A stop in it has context api-server and a path relative to the repository, not to extensionRoot; it takes afterClick like every stop. The other stops stay relative to extensionRoot. An apiServer without a stop in it is fine: the extension's own parts then work as they do for the learner.",
     'The address that the extension calls has to be that port on this computer: when it calls a deployed server, find the setting that points it at the local one, or say that the server side is explained from source.',
-    'What the server runs as it starts, before anything of the extension is there, does not pause: explain it from source.',
+    'What the server runs as it starts, before anything of the extension is there, does not pause, and neither does code of a worker thread or a child process: explain it from source.',
     'A line of a file that both the extension and the server load can be a stop of one of them per run (STOP_DUPLICATE otherwise); the other side runs over it.',
   ],
   order:
