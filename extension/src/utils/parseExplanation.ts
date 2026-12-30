@@ -5,8 +5,9 @@ import { StudyError } from '../errors'
 /** How many places of an explanation one refusal names; the rest are counted. */
 const NAMED_ISSUE_LIMIT = 6
 
-/** Writes one issue of a parse: the field's place in the explanation, and what is wrong there. @example wordsOf({ path: ['steps', 0, 'reference', 'context'], code: 'invalid_type', message: 'Invalid input: expected string, received undefined' }) // => 'steps[0].reference.context is missing' */
+/** Writes one issue of a parse: the field's place in the explanation, and what is wrong there; a sentence that a schema wrote itself names its place already. @example wordsOf({ path: ['steps', 0, 'reference', 'context'], code: 'invalid_type', message: 'Invalid input: expected string, received undefined' }) // => 'steps[0].reference.context is missing' */
 function wordsOf({ code, message, path }: z.core.$ZodIssue): string {
+  if (code === 'custom') return message.replace(/\.$/, '')
   const place = path
     .map((part) =>
       typeof part === 'number' ? `[${part}]` : `.${String(part)}`,
