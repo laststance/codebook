@@ -19,3 +19,31 @@ export function isLineOfStop(
     createStatementLineRule(source, { line, column: 1 }).accepts(paused)
   )
 }
+
+/** Whether a line holds nothing that runs. */
+const BLANK_OR_COMMENT = /^\s*(?:$|\/\/|\/?\*)/
+
+/**
+ * Tells whether a thread can stand on a line for a breakpoint of the learner: one on it, one on an earlier line of the same statement, or one on a blank or comment line right above.
+ * Why: a debugger moves a breakpoint that stands where nothing runs, and one that Codebook set can move to the same place. Such a pause is the learner's, and nobody else may let it go.
+ * Called by {@link ExtensionApiServer} and by the debugger of an extension run before either lets a pause go by itself.
+ * @param source - The file's text.
+ * @param paused - The line on which the thread stands.
+ * @param hasBreakpointOn - Whether the learner has a breakpoint on a line of the file.
+ * @example isLineOfLearner({ path: 'a.js', text: 'const link =\n  // data\n  read()\n' }, 3, (line) => line === 2) // => true
+ */
+export function isLineOfLearner(
+  source: { path: string; text: string },
+  paused: OneBasedLine,
+  hasBreakpointOn: (line: OneBasedLine) => boolean,
+): boolean {
+  const lines = source.text.split('\n')
+  let isRightAbove = true
+  for (let line = paused; line >= 1; line--) {
+    isRightAbove &&=
+      line === paused || BLANK_OR_COMMENT.test(lines[line - 1] ?? '')
+    if (!hasBreakpointOn(line)) continue
+    if (isRightAbove || isLineOfStop({ ...source, line }, paused)) return true
+  }
+  return false
+}

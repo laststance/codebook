@@ -18,6 +18,7 @@ import {
   EXTENSION_SERVER_CONTEXT,
   MILLISECONDS_PER_SECOND,
   OWNED_API_SERVER_LOSS_ARBITER_MS,
+  NODE_TEST_EXIT_GRACE_MS,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   SERVED_REQUEST_EXPRESSION,
 } from './constants'
@@ -43,7 +44,7 @@ import {
   sideOfOperation,
   type ExtensionRunMoment,
 } from './utils/isExtensionStopDue'
-import { isLineOfStop } from './utils/isLineOfStop'
+import { isLineOfLearner, isLineOfStop } from './utils/isLineOfStop'
 import { isSameFileInAnyCase } from './utils/isSameFileInAnyCase'
 import type { NodeServerOrphanRecord } from './utils/nodeServerOrphanRecords'
 import { NodeServerResumeRefusedError } from './utils/nodeServerResumeRefusedError'
@@ -52,6 +53,7 @@ import {
   type ServedRequestAnswer,
 } from './utils/servedRequestAnswerOf'
 import type { ServedRequestFact } from './utils/servedRequestFact'
+import { settledWithin } from './utils/settledWithin'
 import { splitSourceLines } from './utils/splitSourceLines'
 import { startUnpausedClock } from './utils/unpausedClock'
 
@@ -451,13 +453,13 @@ export class ExtensionApiServer {
       .filter(({ absolutePath }) => isSameFileInAnyCase(path, absolutePath))
     if (inThisFile.length === 0) return false
     const text = await readFile(path, 'utf8').catch(() => '')
-    return inThisFile.some(
-      ({ absolutePath, line }) =>
-        isLineOfStop({ path, text, line }, location.line) &&
-        !parts.hasLearnerBreakpointOn({
-          path: absolutePath,
-          line: location.line,
-        }),
+    return (
+      inThisFile.some(({ line }) =>
+        isLineOfStop({ path, text, line }, location.line),
+      ) &&
+      !isLineOfLearner({ path, text }, location.line, (line) =>
+        parts.hasLearnerBreakpointOn({ path, line }),
+      )
     )
   }
 
@@ -777,11 +779,20 @@ export class ExtensionApiServer {
       this.onResume(token)
     // The process is gone: what fails from here on leaves nothing running.
     this.isGone = true
-    await this.debug
-      ?.release()
-      .catch((error: unknown) => this.recordFault(error))
+    await this.releaseDebugger()
     if (process)
       await this.forget().catch((error: unknown) => this.recordFault(error))
+  }
+
+  /** Lets go of the debugger of a process that is gone. One that never answers holds nobody up: the run would else name a process as left that has ended. */
+  private async releaseDebugger(): Promise<void> {
+    const release = this.debug
+      ?.release()
+      .catch((error: unknown) => this.recordFault(error))
+    if (!(await settledWithin(release, NODE_TEST_EXIT_GRACE_MS)))
+      this.recordFault(
+        new Error('The debugger of the ended server did not let go in time.'),
+      )
   }
 
   /** Ends the process and its group; also those of a server that ended by itself, since what it had started can live on in the group, and the port is this run's until then. */

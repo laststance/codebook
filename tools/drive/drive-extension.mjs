@@ -65,6 +65,7 @@ console.log(
 let run
 let performed = 0
 let hasAsked = false
+let isBoxTold = false
 /** One request in short: who sent it where, and how far it had come. */
 const inShort = ({ sentBy, method, host, path = '', state }) =>
   `${sentBy} ${method} ${host}${path} ${state}`
@@ -78,9 +79,12 @@ try {
     const { phase, pauses: open = [] } = run.chromeExtension ?? {}
     if (run.whileAsking && !hasAsked) {
       hasAsked = true
-      // tools/drive/run.sh types the value of TYPE once this stands there: before the box, it would go into a file.
-      writeFileSync('/tmp/codebook-drive-asks', '')
       console.log(at(), 'ASKING', phase)
+    }
+    if (run.chromeExtension?.asksForValue && !isBoxTold) {
+      isBoxTold = true
+      // tools/drive/run.sh types the value of TYPE once this stands there: without the box, it would go into a file.
+      writeFileSync('/tmp/codebook-drive-asks', '')
     }
     const pause = open.find(({ continueArguments }) => continueArguments)
     if (pause?.status === 'capturing') continue

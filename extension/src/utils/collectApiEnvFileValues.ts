@@ -1,5 +1,10 @@
-import { VITE_MASKED_VALUE_MIN_CHARS, VITE_MODE_ENV_NAMES } from '../constants'
+import {
+  SECRET_FRAME_VALUE_COPY_MIN_CHARS,
+  VITE_MASKED_VALUE_MIN_CHARS,
+  VITE_MODE_ENV_NAMES,
+} from '../constants'
 
+import { isSecretName } from './isSecretName'
 import { loadExpoEnvFiles } from './loadExpoEnvFiles'
 import { parseExpoEnvText } from './parseExpoEnvText'
 import {
@@ -19,7 +24,7 @@ function envFilesOfMode(mode: string): string[] {
  * Each file is read on its own (raw, unexpanded values included) and the folder's expanded values are added when they settle, so one oversized, irregular or over-expanding file skips only itself, never the readable files beside it. The server's own reading of a skipped file is not Codebook's to refuse here. A variable that only names the mode ({@link VITE_MODE_ENV_NAMES}) is no secret and is left out.
  * @param roots - Folders to read the files of (the package root of the API or the app, and the repository root); duplicates read once.
  * @param mode - The mode the run's script names (`--mode staging`), whose files are read beside those of development.
- * @returns The distinct values at least {@link VITE_MASKED_VALUE_MIN_CHARS} characters long, so a short word is not blanked everywhere.
+ * @returns The distinct values at least {@link VITE_MASKED_VALUE_MIN_CHARS} characters long, so a short word is not blanked everywhere; of a variable whose name says that it is a credential, from {@link SECRET_FRAME_VALUE_COPY_MIN_CHARS} on.
  * @example await collectApiEnvFileValues(['/repo/server', '/repo']) // => ['s3cr3t-db-pass'] for server/.env: DB_PASSWORD=s3cr3t-db-pass
  */
 export async function collectApiEnvFileValues(
@@ -74,8 +79,13 @@ async function addFolderValues(
   addLongValues(target, environment)
 }
 
+/** Whether a variable's name says that its value lets somebody in: a password, a token, a key or a PIN. @example isCredential('DB_PASSWORD') // => true */
+function isCredential(name: string): boolean {
+  return isSecretName(name) || /(?:^|_)PIN$/i.test(name)
+}
+
 /**
- * Adds the values long enough to mask to the set, without those that only name the mode.
+ * Adds the values long enough to mask to the set, without those that only name the mode. A credential is hidden when it is short, too.
  *
  * Called by {@link addFolderValues} for raw and expanded values alike.
  * @param target - The set collecting values.
@@ -86,10 +96,11 @@ function addLongValues(
   target: Set<string>,
   found: Iterable<[string, string]>,
 ): void {
-  for (const [name, value] of found)
-    if (
-      value.length >= VITE_MASKED_VALUE_MIN_CHARS &&
-      !VITE_MODE_ENV_NAMES.includes(name)
-    )
+  for (const [name, value] of found) {
+    const shortest = isCredential(name)
+      ? SECRET_FRAME_VALUE_COPY_MIN_CHARS
+      : VITE_MASKED_VALUE_MIN_CHARS
+    if (value.length >= shortest && !VITE_MODE_ENV_NAMES.includes(name))
       target.add(value)
+  }
 }

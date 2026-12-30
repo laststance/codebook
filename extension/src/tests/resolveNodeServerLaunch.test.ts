@@ -318,3 +318,26 @@ test('a server runs through the ts-node that its own package installed, and is r
     path: join(hook, 'index.js'),
   })
 })
+
+// Value: protects=a server that is an ES module is refused with the reason before anything starts; fails_when=it is started with ts-node's CommonJS hook, which Node never asks for such a file, and ends with an error about its first import; seam=real folders; no_claim=ts-node's own loader for ES modules
+test('a server that is an ES module is refused with ts-node', async (t) => {
+  // Arrange
+  const { repository } = await temporaryFolders(t)
+  await writeServerEntry(repository)
+  await writeFile(
+    join(repository, 'apps/api/package.json'),
+    '{"name":"api","type":"module"}',
+  )
+  // Act
+  const resolving = resolveNodeServerLaunch(repository, {
+    packageRoot: 'apps/api',
+    entry: 'src/server.ts',
+    loader: 'ts-node',
+  })
+  // Assert
+  await assert.rejects(resolving, {
+    code: 'NODE_SERVER_SOURCE_REFUSED',
+    message:
+      'The entry is an ES module, and ts-node is supported for CommonJS entries only. Where the repository has tsx, declare loader tsx; otherwise the learner starts this server, and its side is explained from source.',
+  })
+})

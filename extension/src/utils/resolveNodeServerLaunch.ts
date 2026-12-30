@@ -47,8 +47,9 @@ type LaunchDeclaration = Pick<
   'packageRoot' | 'entry' | 'nodeOptions'
 > & { loader: NodeServerConfiguration['loader'] | 'ts-node' }
 
-/** The one field of a package manifest the loader lookup reads. */
+/** The fields of a package manifest that the loader lookup reads. */
 const packageManifestSchema = z.looseObject({ exports: z.unknown() })
+const packageKindSchema = z.looseObject({ type: z.unknown() })
 
 /** The export conditions node's ESM loader matches when `--import` loads a package's `.` export. */
 const IMPORT_CONDITIONS = new Set(['node', 'import', 'default'])
@@ -218,19 +219,52 @@ async function resolveTsxLoader(
 }
 
 /**
+ * Tells whether Node loads a TypeScript file as an ES module: by its name, else by the `type` of the package it lies in.
+ * Called by {@link resolveTsNodeLoader}, whose hook such a module never reaches.
+ * @param workspace - The opened repository's real root, where the search for a manifest ends.
+ * @param file - The file's real path.
+ * @example await isModuleFile('/repo', '/repo/api/src/index.mts') // => true
+ */
+async function isModuleFile(workspace: string, file: string): Promise<boolean> {
+  if (/\.[cm]ts$/.test(file)) return file.endsWith('.mts')
+  for (let folder = dirname(file); ; folder = dirname(folder)) {
+    const text = await readFile(join(folder, 'package.json'), 'utf8').catch(
+      () => undefined,
+    )
+    if (text !== undefined) return packageKindOf(text) === 'module'
+    if (folder === workspace || dirname(folder) === folder) return false
+  }
+}
+
+/** Reads the `type` of a package manifest; a text that is none has none. @example packageKindOf('{"type":"module"}') // => 'module' */
+function packageKindOf(text: string): unknown {
+  try {
+    return packageKindSchema.parse(JSON.parse(text)).type
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Resolves the repository's own ts-node for a TypeScript entry: the file behind `ts-node/register`, by its real path inside the repository.
  * Why: many servers of the kind `nodemon src/index.ts` run through ts-node, whose modules carry the same inline source maps as tsx's.
  * @param workspace - The opened repository's real root.
  * @param packageRoot - The package root's real path.
  * @param declaredPackageRoot - `packageRoot` as the declaration wrote it, for the refusal's words.
- * @throws `NODE_SERVER_SOURCE_REFUSED` when no ts-node is installed in the repository, or its hook lies outside by its real path.
- * @example await resolveTsNodeLoader('/repo', '/repo/api', 'api') // => { kind: 'ts-node', path: '/repo/api/node_modules/ts-node/register/index.js' }
+ * @param entry - The entry's real path.
+ * @throws `NODE_SERVER_SOURCE_REFUSED` when no ts-node is installed in the repository, its hook lies outside by its real path, or the entry is an ES module, which the hook never sees.
+ * @example await resolveTsNodeLoader('/repo', '/repo/api', 'api', '/repo/api/src/index.ts') // => { kind: 'ts-node', path: '/repo/api/node_modules/ts-node/register/index.js' }
  */
 async function resolveTsNodeLoader(
   workspace: string,
   packageRoot: string,
   declaredPackageRoot: string,
+  entry: string,
 ): Promise<NodeServerLoader> {
+  if (await isModuleFile(workspace, entry))
+    throw refusal(
+      'The entry is an ES module, and ts-node is supported for CommonJS entries only. Where the repository has tsx, declare loader tsx; otherwise the learner starts this server, and its side is explained from source.',
+    )
   const installed = await findInstalledLoader(workspace, packageRoot, 'ts-node')
   const hook =
     installed &&
@@ -254,12 +288,13 @@ async function resolveTsNodeLoader(
  * - `{ kind: 'bun', … }` for `bun`, the checked Bun and the bootstrap to preload
  * - `{ kind: 'node' }` for `node`
  * @throws `NODE_SERVER_SOURCE_REFUSED` when the tsx or the Bun is missing or unusable.
- * @example await resolveLoader('/repo', '/repo/apps/api', { packageRoot: 'apps/api', loader: 'bun' }, resolveBunRuntime) // => { kind: 'bun', executable: '/Users/learner/.bun/bin/bun', version: '1.4.5', bootstrap: '…/dist/bunInspectorBootstrap.js' }
+ * @example await resolveLoader('/repo', '/repo/apps/api', { packageRoot: 'apps/api', loader: 'bun' }, '/repo/apps/api/src/server.ts', resolveBunRuntime) // => { kind: 'bun', executable: '/Users/learner/.bun/bin/bun', version: '1.4.5', bootstrap: '…/dist/bunInspectorBootstrap.js' }
  */
 async function resolveLoader(
   workspace: string,
   packageRoot: string,
   configuration: Pick<LaunchDeclaration, 'packageRoot' | 'loader'>,
+  entry: string,
   resolveBun: () => Promise<ResolvedBunRuntime>,
   bunBootstrap: string,
 ): Promise<NodeServerLoader> {
@@ -270,6 +305,7 @@ async function resolveLoader(
       workspace,
       packageRoot,
       configuration.packageRoot,
+      entry,
     )
   // Bun is the learner's own installation, so it is found and checked before anything is launched.
   if (configuration.loader === 'bun')
@@ -326,6 +362,7 @@ export async function resolveNodeServerLaunch(
     workspace,
     packageRoot,
     configuration,
+    entry,
     resolveBun,
     bunBootstrap,
   )

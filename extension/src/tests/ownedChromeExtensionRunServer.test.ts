@@ -125,17 +125,21 @@ async function runWithServer(
         },
         'surface-session',
       ),
-    /** The server's answer reaches the popup. */
-    answer: (requestId: string): void =>
+    /** The server's answer reaches the popup, whole unless its body is still to come. */
+    answer: (requestId: string, isWhole = true): void => {
+      const timestamp = performance.now() / 1_000
       harness.surface.emit(
         'Network.responseReceived',
-        {
-          requestId,
-          timestamp: performance.now() / 1_000,
-          response: { status: 201 },
-        },
+        { requestId, timestamp, response: { status: 201 } },
         'surface-session',
-      ),
+      )
+      if (isWhole)
+        harness.surface.emit(
+          'Network.loadingFinished',
+          { requestId, timestamp },
+          'surface-session',
+        )
+    },
     /** The server pauses at the stop of the route that saves a link. @returns The stop's number. */
     pauseInRoute: (): number => {
       const token = server.arrive()
@@ -936,4 +940,38 @@ test('a request behind a stop is told without the time of that stop', async (t) 
     ?.requests.map(({ sentAfterMs }) => sentAfterMs)
   assert.equal(times?.length, 2)
   assert.equal((times?.[1] ?? 400) < 300, true)
+})
+
+// Value: protects=the result is what the extension makes of the whole answer; fails_when=the run reads the popup once the answer's first line is there, while `await response.json()` still waits for the body; seam=an answer whose body comes 300 ms later, against a quiet time of 50 ms; no_claim=a body that never ends
+test('the result is read after the body of the answer has arrived', async (t) => {
+  // Arrange
+  let text = 'Saving…'
+  const run = await runWithServer(t, {
+    timings: { settleMs: 50 },
+    readText: () => ({ text }),
+    onPress: () => run.ask('1'),
+  })
+  await run.run.prepare()
+  await run.run.click()
+  // Act
+  run.answer('1', false)
+  await delay(300)
+  text = 'Saved'
+  run.answer('1')
+  await run.untilEnded()
+  // Assert
+  assert.deepEqual(run.run.view().observed?.after, { value: 'Saved' })
+})
+
+// Value: protects=a run whose server is gone ends and names no process, also when the server's debug session never closes; fails_when=the end waits for that session without a bound: the run names a process that has ended, and a second Stop hangs; seam=a release that never settles; no_claim=why js-debug would not answer
+test('a debug session that never closes holds up no Stop once the server is gone', async (t) => {
+  // Arrange
+  const run = await runWithServer(t, {
+    fake: { releaseGate: new Promise(() => undefined) },
+  })
+  await run.run.prepare()
+  // Act
+  await within(run.run.stop(), 8_000)
+  // Assert
+  assert.equal(run.run.view().cleanup?.serverLeft, undefined)
 })

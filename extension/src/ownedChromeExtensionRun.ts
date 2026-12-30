@@ -114,6 +114,7 @@ import { untilAborted } from './utils/untilAborted'
 import { waitUntilPausesCaptured } from './utils/waitUntilPausesCaptured'
 import { withoutFragment } from './utils/withoutFragment'
 import { withPausableDeadline } from './utils/withPausableDeadline'
+import { withTrimmedForm } from './utils/withTrimmedForm'
 
 /** What the run's own timings default to; a test names shorter ones. */
 export type ChromeExtensionRunTimings = {
@@ -490,12 +491,9 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 
   /** The values that nobody may read: what the learner typed, and what the server's `.env` files hold. */
   private hiddenValues(): ReadonlySet<string> {
-    const typed = [...this.typedValues.values()]
-    // A value pasted with a space at its end is often used without it.
     return new Set([
       ...this.serverValues,
-      ...typed,
-      ...typed.map((value) => value.trim()),
+      ...[...this.typedValues.values()].flatMap(withTrimmedForm),
     ])
   }
 

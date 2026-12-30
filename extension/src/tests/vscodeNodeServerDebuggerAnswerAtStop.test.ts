@@ -251,3 +251,35 @@ test('a stop of an extension’s server saves every local before the members of 
   assert.equal(localsFirst.link, "'https://links.test/a'")
   assert.equal(asBefore.link, undefined)
 })
+
+// Value: protects=no line of a server runs once its run was stopped, also when the Stop comes in the moment before the entry is let go; fails_when=the continue goes out although the run's signal is aborted, so the server's first lines run before its process is ended; seam=a Stop one microtask after the call; no_claim=how long the process then lives
+test('an entry is not let go when the run is stopped in that moment', async () => {
+  // Arrange
+  const editor = await editorHarness({})
+  const debug = editor.createDebuggerFor({
+    runId: 'run-9',
+    workspace: EDITOR_WORKSPACE,
+    citedSources: [],
+    stops: [ROUTE_STOP],
+    record: () => undefined,
+  })
+  await debug.attach({
+    endpoint: 'ws://127.0.0.1:9229/abc',
+    packageRoot: EDITOR_WORKSPACE,
+    pid: 4242,
+    processGroup: 4242,
+    signal: SIGNAL(),
+  })
+  await debug.armStops([ROUTE_STOP], SIGNAL())
+  const run = new AbortController()
+  // Act
+  const releasing = debug.releaseEntry(run.signal)
+  queueMicrotask(() => run.abort())
+  // Assert
+  await assert.rejects(releasing)
+  assert.deepEqual(
+    editor.requests.filter(({ command }) => command === 'continue'),
+    [],
+  )
+  await debug.release()
+})

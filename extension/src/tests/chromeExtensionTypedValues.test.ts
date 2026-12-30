@@ -87,7 +87,11 @@ test('the box for a stored value names its key, where the value goes and what a 
   const ask = createLearnerSecretAsker(
     async (options) => {
       shown.push(options)
-      refusals.push(options.validateInput('abc'), options.validateInput('abcd'))
+      refusals.push(
+        options.validateInput('abc'),
+        options.validateInput('a   '),
+        options.validateInput('abcd'),
+      )
       return 'typed'
     },
     () => ({ token: null, cancel: () => undefined, dispose: () => undefined }),
@@ -111,6 +115,7 @@ test('the box for a stored value names its key, where the value goes and what a 
     'Codebook stores this as chrome.storage.local "token" in the test browser, and deletes it with that browser when the run ends. The chat never sees it. A recorded picture in which the extension itself shows it will show it.',
   )
   assert.deepEqual(refusals, [
+    'Codebook needs at least 4 characters to hide the value wherever it comes up again. Press Escape to start nothing.',
     'Codebook needs at least 4 characters to hide the value wherever it comes up again. Press Escape to start nothing.',
     undefined,
   ])

@@ -413,3 +413,54 @@ test('the time of a request leaves out the stops between its operation and it', 
     "Between operation 1's input and this pause, Codebook observed 1 request of the extension: the service worker sent POST localhost:4230/links (20 ms after the input, no answer yet).",
   )
 })
+
+// Value: protects=of two equal requests an answered one is not told as the one that still waits; fails_when=the server's word that its request is answered is not used to tell them apart, so code behind an old request names the new one; seam=the log, with the case of the outside check of Cycle 0214; no_claim=nothing
+test('code behind an answered request does not name an equal one that still waits', () => {
+  // Arrange
+  const log = openedLog()
+  log.start('surface', 'popup', sent('1', 'http://localhost:4230/links', 10))
+  log.answered('popup', answeredAt('1', 40))
+  log.noteOperation(1, OPENING_MS + 1_000)
+  log.start(
+    'service-worker',
+    'worker',
+    sent('1', 'http://localhost:4230/links', 1_010),
+  )
+  // Act
+  const fact = servedAt(
+    log,
+    answering('GET', '/links', { isAnswered: true }),
+    1_500,
+  )
+  // Assert
+  assert.deepEqual(
+    [fact.state, 'reason' in fact && fact.reason],
+    ['cannot-tell', 'answered-already'],
+  )
+})
+
+// Value: protects=a pause is told with what had been sent by then; fails_when=a request that leaves while the pause is still being read counts as well, so the right one can no longer be told, or one of the future is named; seam=the log; no_claim=nothing
+test('a request that leaves after the pause changes nothing about what the server answers', () => {
+  // Arrange
+  const log = openedLog()
+  log.start('surface', 'popup', sent('1', 'http://localhost:4230/links', 1_000))
+  log.start(
+    'service-worker',
+    'worker',
+    sent('1', 'http://localhost:4230/links', 1_550),
+  )
+  log.start('surface', 'popup', sent('2', 'http://localhost:4230/later', 1_560))
+  // Act
+  const facts = [
+    servedAt(log, answering('GET', '/links'), 1_500),
+    servedAt(log, answering('GET', '/later'), 1_500),
+  ]
+  // Assert
+  assert.deepEqual(
+    facts.map(({ sentence }) => sentence),
+    [
+      'The server is answering GET /links, which the popup sent.',
+      'The server is answering GET /later. The extension was not seen to send it.',
+    ],
+  )
+})

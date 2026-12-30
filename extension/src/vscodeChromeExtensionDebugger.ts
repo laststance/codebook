@@ -68,7 +68,7 @@ import { hasLearnerBreakpointOn } from './utils/hasLearnerBreakpointOn'
 import { isDebugSessionOfRun } from './utils/isDebugSessionOfRun'
 import { isExtensionStopDue, sideOfOperation } from './utils/isExtensionStopDue'
 import { isFrameInStopSource } from './utils/isFrameInStopSource'
-import { isLineOfStop } from './utils/isLineOfStop'
+import { isLineOfLearner, isLineOfStop } from './utils/isLineOfStop'
 import { PendingResumeRequests } from './utils/pendingResumeRequests'
 import { SharedAttempt } from './utils/sharedAttempt'
 import { stopRunDebugSessions } from './utils/stopRunDebugSessions'
@@ -714,10 +714,12 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
         // The value of a statement can begin on a later line, where the debugger then puts the stop.
         isAt: (paused: OneBasedLine): boolean =>
           isLineOfStop({ path, text, line }, paused) &&
-          !hasLearnerBreakpointOn(vscode.debug.breakpoints, {
-            path,
-            line: paused,
-          }),
+          !isLineOfLearner({ path, text }, paused, (one) =>
+            hasLearnerBreakpointOn(vscode.debug.breakpoints, {
+              path,
+              line: one,
+            }),
+          ),
         kind: 'server-stop' as const,
       }),
     )

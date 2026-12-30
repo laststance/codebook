@@ -86,7 +86,9 @@ export function createLearnerSecretAsker<Token>(
               return value === ''
                 ? 'Type the password of the account, or press Escape to send nothing.'
                 : undefined
-            return value.length < SECRET_FRAME_VALUE_COPY_MIN_CHARS
+            // The space around a value of the storage hides nothing.
+            const typed = question.purpose ? value.trim() : value
+            return typed.length < SECRET_FRAME_VALUE_COPY_MIN_CHARS
               ? shortValueText(question.purpose)
               : undefined
           },

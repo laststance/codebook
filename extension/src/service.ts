@@ -455,6 +455,7 @@ import { withKnownNodeHistory } from './utils/withKnownNodeHistory'
 import { withoutStopIndexes } from './utils/withoutStopIndexes'
 import { withRunStartRefusalDetails } from './utils/withRunStartRefusalDetails'
 import { withSetupDeadlineSideEffects } from './utils/withSetupDeadlineSideEffects'
+import { withTrimmedForm } from './utils/withTrimmedForm'
 
 /** Names the end of a completed run for the chat that continued it: `result` says that Codebook saw the declared result, so a run that ended without it says that instead. @example completedStateOf({ ...view, operations: [{ ...record, state: 'done', afterNotMet: '…' }] }) // => 'result-not-seen' */
 function completedStateOf(
@@ -10741,7 +10742,7 @@ export class StudyService {
         record.deadlineAt += this.now() - askedAtMs
         if (!value) return undefined
         // An extension often trims a value that was pasted with a space at its end.
-        await this.registerLearnerSecrets([value, value.trim()])
+        await this.registerLearnerSecrets(withTrimmedForm(value))
         values.set(storageKey, value)
       }
       return values

@@ -58,6 +58,9 @@ export class ExtensionRequestWatch {
     this.hear('Network.requestServedFromCache', (event, sessionId) =>
       log.servedFromCache(sessionId, event.requestId),
     )
+    this.hear('Network.loadingFinished', (event, sessionId) =>
+      log.finished(sessionId, event.requestId),
+    )
     this.hear('Network.loadingFailed', (event, sessionId) =>
       log.failed(sessionId, event),
     )
@@ -292,6 +295,7 @@ type NetworkEvents = {
   'Network.requestWillBeSent': Protocol.Network.RequestWillBeSentEvent
   'Network.responseReceived': Protocol.Network.ResponseReceivedEvent
   'Network.requestServedFromCache': Protocol.Network.RequestServedFromCacheEvent
+  'Network.loadingFinished': Protocol.Network.LoadingFinishedEvent
   'Network.loadingFailed': Protocol.Network.LoadingFailedEvent
   'Network.webSocketCreated': Protocol.Network.WebSocketCreatedEvent
   'Network.webSocketWillSendHandshakeRequest': Protocol.Network.WebSocketWillSendHandshakeRequestEvent

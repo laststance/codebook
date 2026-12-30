@@ -83,6 +83,7 @@ type SentRequest = {
   /** The hash of the path and the query; the address itself is kept nowhere. */
   hash: string
   path: string
+  sentAtMs: number
   /** How far Chrome's own clock stands behind the wall clock. */
   clockOffsetMs: number
   /** When its answer or its failure came. */
@@ -135,8 +136,11 @@ export class ExtensionRequestLog {
   private readonly operations = new Map<number, OperationRequests>()
   /** The kept request behind each request of a session, so its answer reaches it. */
   private readonly keptByKey = new Map<string, KeptRequest>()
-  /** The operation of each request without an answer that its code could wait for, also of one that is only counted. */
-  private readonly awaited = new Map<string, number>()
+  /** The operation of each request whose answer its code could still wait for, also of one that is only counted, and whether that answer is over with its first line, as that of an event stream. */
+  private readonly awaited = new Map<
+    string,
+    { operation: number; isStream: boolean }
+  >()
   /** Every request to a server of this computer, also one that is only counted, oldest first. */
   private readonly sent = new Map<string, SentRequest>()
 
@@ -207,12 +211,12 @@ export class ExtensionRequestLog {
       method,
       url,
       address: event.request.url,
+      sentAtMs,
       clockOffsetMs: sentAtMs - event.timestamp * MILLISECONDS_PER_SECOND,
     })
     const requests = this.requestsOf(operation)
     if (type === undefined) return void requests.resourcesAtMs.push(sentAtMs)
-    // A beacon's answer reaches no code.
-    if (type !== 'ping') this.awaited.set(key, operation)
+    this.noteAwaited(key, operation, type)
     // The first requests of an operation are the ones listed; later ones are only counted.
     if (requests.kept.length >= PAGE_REQUEST_FACT_LIMIT)
       return void requests.countedAtMs.push(sentAtMs)
@@ -234,12 +238,30 @@ export class ExtensionRequestLog {
     this.keptByKey.set(key, kept)
   }
 
-  /** Whether a request of an operation, listed or only counted, has no answer yet that its code could wait for. @example log.hasUnanswered(0) // => true */
-  hasUnanswered(operation: number): boolean {
-    return [...this.awaited.values()].includes(operation)
+  /** Notes that code can wait for the answer of a request; that of a beacon reaches none. */
+  private noteAwaited(
+    key: string,
+    operation: number,
+    type: ExtensionRequest['type'],
+  ): void {
+    if (type === 'ping') return
+    const isStream = type === 'eventsource' || type === 'websocket'
+    this.awaited.set(key, { operation, isStream })
   }
 
-  /** Notes that a request's status line arrived. */
+  /** Whether the code of an operation could still wait for an answer, also for the rest of one whose first line is there: `await response.json()` goes on only behind the whole body. @example log.hasUnanswered(0) // => true */
+  hasUnanswered(operation: number): boolean {
+    return [...this.awaited.values()].some(
+      (request) => request.operation === operation,
+    )
+  }
+
+  /** Notes that the whole answer of a request has arrived. */
+  finished(sessionId: CdpSessionId, requestId: string): void {
+    this.awaited.delete(keyOf(sessionId, requestId))
+  }
+
+  /** Notes that a request's status line arrived; its body can still be on its way. */
   answered(
     sessionId: CdpSessionId,
     event: Pick<
@@ -248,6 +270,8 @@ export class ExtensionRequestLog {
     > & { response: AnswerFacts },
   ): void {
     this.noteEnd(sessionId, event)
+    if (this.awaited.get(keyOf(sessionId, event.requestId))?.isStream)
+      this.finished(sessionId, event.requestId)
     const request = this.openRequestOf(sessionId, event.requestId)
     if (request === undefined) return
     const { response } = event
@@ -271,6 +295,7 @@ export class ExtensionRequestLog {
     event: Pick<Protocol.Network.LoadingFailedEvent, 'requestId' | 'timestamp'>,
   ): void {
     this.noteEnd(sessionId, event)
+    this.finished(sessionId, event.requestId)
     const request = this.openRequestOf(sessionId, event.requestId)
     if (request === undefined) return
     request.state = 'failed'
@@ -371,34 +396,36 @@ export class ExtensionRequestLog {
       : served
   }
 
-  /** Finds the request of the extension that a server names by method and address, or why it cannot be told; of several alike it is the one without an answer. */
+  /** What had been sent to a server up to a time; what came later has nothing to do with a pause at that time. */
+  private sentUpTo(port: string, atMs: number): SentRequest[] {
+    return [...this.sent.values()].filter(
+      (request) =>
+        request.port === port && Math.floor(request.sentAtMs) <= atMs,
+    )
+  }
+
+  /** Finds the request of the extension that a server names by method and address, or why it cannot be told; of several alike it is the one that is answered as far as the server says it is. */
   private sentAs(
-    { method, hash }: Pick<SentRequest, 'method' | 'hash'>,
+    { method, hash, isAnswered }: AnsweredRequest,
     port: string,
     pausedAtMs: number,
   ): SentRequest | 'not-seen' | 'several' {
-    const alike = [...this.sent.values()].filter(
-      (request) =>
-        request.port === port &&
-        request.method === method &&
-        request.hash === hash,
+    const alike = this.sentUpTo(port, pausedAtMs).filter(
+      (request) => request.method === method && request.hash === hash,
     )
     const [first] = alike
     if (first === undefined) return 'not-seen'
     if (alike.length === 1) return first
-    const [open, ...others] = alike.filter((request) =>
-      isUnansweredAt(request, pausedAtMs),
+    const [fitting, ...others] = alike.filter(
+      (request) => isUnansweredAt(request, pausedAtMs) !== isAnswered,
     )
-    return open === undefined || others.length > 0 ? 'several' : open
+    return fitting === undefined || others.length > 0 ? 'several' : fitting
   }
 
   /** Whether the same server still owed the extension the answer to another request. */
   private isAnotherWaiting(served: SentRequest, atMs: number): boolean {
-    return [...this.sent.values()].some(
-      (request) =>
-        request !== served &&
-        request.port === served.port &&
-        isUnansweredAt(request, atMs),
+    return this.sentUpTo(served.port, atMs).some(
+      (request) => request !== served && isUnansweredAt(request, atMs),
     )
   }
 
@@ -423,7 +450,7 @@ export class ExtensionRequestLog {
       ...request
     }: Pick<
       SentRequest,
-      'sentBy' | 'operation' | 'method' | 'clockOffsetMs'
+      'sentBy' | 'operation' | 'method' | 'sentAtMs' | 'clockOffsetMs'
     > & { url: URL; address: string },
   ): void {
     if (!OWN_COMPUTER.has(url.hostname)) return
@@ -446,9 +473,7 @@ export class ExtensionRequestLog {
     sessionId: CdpSessionId,
     event: { requestId: string; timestamp: number },
   ): void {
-    const key = keyOf(sessionId, event.requestId)
-    this.awaited.delete(key)
-    const sent = this.sent.get(key)
+    const sent = this.sent.get(keyOf(sessionId, event.requestId))
     if (sent) sent.endedAtMs ??= endOf(sent, event.timestamp)
   }
 

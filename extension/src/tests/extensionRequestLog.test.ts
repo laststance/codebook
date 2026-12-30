@@ -312,7 +312,7 @@ test('a pause behind a loaded picture alone says that no request of the code was
 })
 
 // protects=the run waits for an answer that code can wait for, and for no other; fails_when=an answered request or a beacon keeps the opening open, or an open one does not; no_claim=how long the run waits (chromeExtensionOpening.test.ts)
-test('an operation waits for its open request until it is answered, and never for a beacon', () => {
+test('an operation waits for its open request until the whole answer is there, and never for a beacon', () => {
   // Arrange
   const log = openedLog()
   log.start(
@@ -330,11 +330,13 @@ test('an operation waits for its open request until it is answered, and never fo
     timestamp: 500.03,
     response: { status: 200 },
   })
+  const whileBodyComes = log.hasUnanswered(0)
+  log.finished('popup', '2')
 
   // Assert
   assert.deepEqual(
-    [besideBeacon, whileOpen, log.hasUnanswered(0)],
-    [false, true, false],
+    [besideBeacon, whileOpen, whileBodyComes, log.hasUnanswered(0)],
+    [false, true, true, false],
   )
 })
 
@@ -348,12 +350,14 @@ test('an operation waits for a request that is only counted too', () => {
       'popup',
       sent(String(index), `http://localhost:4230/${index}`, index),
     )
-  const answer = (requestId: string): void =>
+  const answer = (requestId: string): void => {
     log.answered('popup', {
       requestId,
       timestamp: 500.03,
       response: { status: 200 },
     })
+    log.finished('popup', requestId)
+  }
   for (let index = 1; index <= 8; index += 1) answer(String(index))
 
   // Act
@@ -413,4 +417,26 @@ test('a list without a request that left some out does not say that none was obs
     sentence,
     'No request of the extension is listed before any operation. 2 more requests are not listed.',
   )
+})
+
+// protects=an extension that listens to an event stream comes to its result; fails_when=a stream, whose answer has no end, is waited for like an ordinary answer; no_claim=a fetch that reads a stream, which costs the wait its bound
+test('an operation does not wait for the end of an event stream', () => {
+  // Arrange
+  const log = openedLog()
+  log.start(
+    'surface',
+    'popup',
+    sent('1', 'http://localhost:4230/news', 10, { type: 'EventSource' }),
+  )
+
+  // Act
+  const beforeItsStart = log.hasUnanswered(0)
+  log.answered('popup', {
+    requestId: '1',
+    timestamp: 500.03,
+    response: { status: 200 },
+  })
+
+  // Assert
+  assert.deepEqual([beforeItsStart, log.hasUnanswered(0)], [true, false])
 })

@@ -42,6 +42,8 @@ export type FakeServerBehaviour = {
   processStartGate?: Promise<void>
   /** What the end of the debug session, and the store of the processes, fail with once the process is gone. */
   releaseFailure?: Error
+  /** Holds the end of the debug session. */
+  releaseGate?: Promise<void>
   forgetFailure?: Error
   /** Runs while the port that answers is still looked at. */
   onListenerFound?: () => void
@@ -179,6 +181,7 @@ export function createFakeExtensionServer(
     hasUnreportedPause: () => false,
     release: async () => {
       log.push('serverDebugger.release')
+      await behaviour.releaseGate
       if (behaviour.releaseFailure) throw behaviour.releaseFailure
     },
   }

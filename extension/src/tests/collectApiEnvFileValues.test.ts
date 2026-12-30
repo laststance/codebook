@@ -54,3 +54,26 @@ test('the mode an env file names is no secret and is not collected', async (cont
   // Assert
   assert.deepEqual(values, ['placeholder-db-value'])
 })
+
+// Value: protects=a short password or PIN of the server's settings is hidden like a long one; fails_when=the bound for ordinary words also holds for a variable that names a credential; no_claim=a credential under a name that does not say so
+test('a short value is collected when its name says that it is a credential', async (context) => {
+  // Arrange
+  const root = await mkdtemp(join(tmpdir(), 'api-env-'))
+  context.after(() => removeTestFolder(root))
+  await writeFile(
+    join(root, '.env'),
+    [
+      ['DB_PASSWORD', 'p4ss!'],
+      ['LOGIN_PIN', '7631'],
+      ['LOG_LEVEL', 'info'],
+      ['PORT', '4100'],
+      ['API_TOKEN', 'abc'],
+    ]
+      .map((entry) => entry.join('='))
+      .join('\n'),
+  )
+  // Act
+  const values = await collectApiEnvFileValues([root])
+  // Assert
+  assert.deepEqual(values, ['p4ss!', '7631'])
+})

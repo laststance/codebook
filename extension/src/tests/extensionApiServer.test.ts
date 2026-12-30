@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 
 import type { ResolvedExtensionServerStop } from '../chromeExtensionContracts'
@@ -20,6 +23,7 @@ import {
   createFakeExtensionServer,
   type FakeServerBehaviour,
 } from './utils/fakeExtensionServer'
+import { removeTestFolder } from './utils/removeTestFolder'
 
 /** A stop in the route that saves a link, of the first press. */
 const SAVE_STOP: ResolvedExtensionServerStop = {
@@ -998,3 +1002,51 @@ test('a failure after the process is gone leaves no process behind', async () =>
     2,
   )
 })
+
+/** Makes a server whose shared file is real, since where a debugger puts a stop follows from its text. */
+async function serverBesideSharedFile(
+  t: TestContext,
+  text: string,
+  learnersLine?: number,
+) {
+  const workspace = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-shared-')),
+  )
+  t.after(() => removeTestFolder(workspace))
+  const absolutePath = join(workspace, 'names.js')
+  await writeFile(absolutePath, text)
+  return serverAfterFirstPress({
+    input: {
+      workspace,
+      extensionStops: () => [{ absolutePath, line: 1 }],
+    },
+    fake: { hasLearnerBreakpointOn: ({ line }) => line === learnersLine },
+  })
+}
+
+for (const { place, text, learnersLine, isStanding } of [
+  {
+    place: 'of the extension that the debugger put on a later line',
+    text: 'export const link =\n  String(1)\n',
+    learnersLine: undefined,
+    isStanding: false,
+  },
+  {
+    place: 'of the learner that moved to the same line from a comment',
+    text: 'const link = [\n  // data\n  String(1)]\n',
+    learnersLine: 2,
+    isStanding: true,
+  },
+])
+  // Value: protects=a stop of the extension in a file that both sides load holds the server nowhere, and a breakpoint of the learner always does; fails_when=only the declared line counts on either side, while a debugger moves both to where code runs (outside check of Cycle 0214, seen with Node's inspector); seam=a real file and the fake debugger; no_claim=where V8 puts a stop
+  test(`the server ${isStanding ? 'stands at' : 'runs over'} a stop ${place}`, async (t) => {
+    // Arrange
+    const run = await serverBesideSharedFile(t, text, learnersLine)
+    const line = text.split('\n').findIndex((one) => one.includes('String')) + 1
+    // Act
+    const token = run.fake.arrive()
+    run.fake.report(token, { location: { path: 'names.js', line } })
+    await untilRead(run)
+    // Assert
+    assert.equal(run.fake.isStanding(token), isStanding)
+  })

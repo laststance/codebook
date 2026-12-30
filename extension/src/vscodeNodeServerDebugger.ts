@@ -1515,12 +1515,14 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       if (stop.token !== this.entryToken && this.isNewestPausedStop(stop))
         this.enqueueClassification(stop)
     // The entry pause is continued exactly once, and only while it is still its thread's newest pause: a learner who continued it first, with the thread stopped again since, leaves nothing Codebook may resume.
-    if (isEntry && this.isNewestPausedStop(first))
-      await awaitResponse(
-        session.customRequest('continue', { threadId: first.threadId }),
-        'the entry continuation',
-        signal,
-      )
+    if (!isEntry || !this.isNewestPausedStop(first)) return
+    // A Stop can come between the wait and this line: nothing is sent then, since the process is about to be ended.
+    signal.throwIfAborted()
+    await awaitResponse(
+      session.customRequest('continue', { threadId: first.threadId }),
+      'the entry continuation',
+      signal,
+    )
   }
 
   /** Evaluates one expression quietly over the bound CDP proxy, returning its primitive value or `undefined` when it threw. */
