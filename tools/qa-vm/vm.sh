@@ -46,8 +46,14 @@ for step in "$@"; do
     sh) cua sb exec "$vm" -- "$value";;
     evid) cua sb exec "$vm" -- "mkdir -p ~/qa/evidence-${EV:?set EV to the cycle, for example c204} && screencapture -x ~/qa/evidence-$EV/$value.png" >/dev/null 2>&1;;
     shot) width=${value%%:*}; region=${value#*:}; [ "$region" = "$value" ] && region=; name=shot-$(date +%H%M%S)
-      cua sb exec "$vm" -- "screencapture -x ${region:+-R$region} /tmp/$name.png && sips -s format jpeg -s formatOptions 70 -Z $width /tmp/$name.png --out /tmp/$name.jpg >/dev/null; rm /tmp/$name.png" >/dev/null 2>&1
-      cua sb cp "$vm:/tmp/$name.jpg" "$state/shots/$name.jpg" >/dev/null 2>&1; cua sb exec "$vm" -- "rm /tmp/$name.jpg" >/dev/null 2>&1; echo "$state/shots/$name.jpg";;
+      # A busy machine can lose the picture or its copy: one more try, and never the path of a picture that is not there.
+      for try in 1 2; do
+        cua sb exec "$vm" -- "screencapture -x ${region:+-R$region} /tmp/$name.png && sips -s format jpeg -s formatOptions 70 -Z $width /tmp/$name.png --out /tmp/$name.jpg >/dev/null; rm /tmp/$name.png" >/dev/null 2>&1
+        cua sb cp "$vm:/tmp/$name.jpg" "$state/shots/$name.jpg" >/dev/null 2>&1; cua sb exec "$vm" -- "rm /tmp/$name.jpg" >/dev/null 2>&1
+        [ ! -s "$state/shots/$name.jpg" ] || break
+      done
+      [ -s "$state/shots/$name.jpg" ] || { echo "STOP: no picture came from the machine"; exit 3; }
+      echo "$state/shots/$name.jpg";;
     *) echo "unknown step: $step"; exit 2;;
   esac
 done
