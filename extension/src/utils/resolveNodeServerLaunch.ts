@@ -16,10 +16,12 @@ import {
   type ResolvedNodeOptions,
 } from './resolveNodeOptions'
 
-/** How the server's entry runs: directly on node, through the repository's own tsx loader (named by its real path and the file URL `--import` receives), or on the learner's Bun with Codebook's inspector bootstrap preloaded. */
+/** How the server's entry runs: directly on node, through the repository's own tsx loader (named by its real path and the file URL `--import` receives) or its own ts-node (which `--require` receives), or on the learner's Bun with Codebook's inspector bootstrap preloaded. */
 export type NodeServerLoader =
   | { kind: 'node' }
   | { kind: 'tsx'; path: string; url: string }
+  /** The repository's own ts-node, by the real path of its `register` hook. */
+  | { kind: 'ts-node'; path: string }
   | ({ kind: 'bun'; bootstrap: string } & ResolvedBunRuntime)
 
 /** The real paths a node-server launch runs: the folder it starts in, its entry and its loader. */
@@ -38,6 +40,12 @@ export type ResolvedNodeServerLaunch = {
   /** `node-script` only: bounded CLI arguments appended verbatim after the verified entry file (`shell: false`). Never written to disk or the start journal. */
   scriptArgs?: readonly string[]
 }
+
+/** What a declaration says of the process to start; only an extension's own server names `ts-node`. */
+type LaunchDeclaration = Pick<
+  NodeServerConfiguration,
+  'packageRoot' | 'entry' | 'nodeOptions'
+> & { loader: NodeServerConfiguration['loader'] | 'ts-node' }
 
 /** The one field of a package manifest the loader lookup reads. */
 const packageManifestSchema = z.looseObject({ exports: z.unknown() })
@@ -134,19 +142,21 @@ function firstImportTarget(candidates: Iterable<unknown>): string | undefined {
 }
 
 /**
- * Finds the `node_modules/tsx` node would resolve from the package root, folder by folder up to the repository's root and no further.
+ * Finds the installed package node would resolve from the package root (`node_modules/tsx`), folder by folder up to the repository's root and no further.
  * @param workspace - The opened repository's real root.
  * @param packageRoot - The package root's real path, inside the workspace.
- * @returns The `node_modules/tsx` folder as reached from its folder (a pnpm link is not yet followed), or `undefined` when none is installed in the repository.
- * @example await findInstalledTsx('/repo', '/repo/apps/api') // => '/repo/node_modules/tsx'
+ * @param name - The package.
+ * @returns Its `node_modules` folder as reached from its folder (a pnpm link is not yet followed), or `undefined` when none is installed in the repository.
+ * @example await findInstalledLoader('/repo', '/repo/apps/api', 'tsx') // => '/repo/node_modules/tsx'
  */
-async function findInstalledTsx(
+async function findInstalledLoader(
   workspace: string,
   packageRoot: string,
+  name: 'tsx' | 'ts-node',
 ): Promise<string | undefined> {
   // Walk from the package root up to the repository root, as node's own lookup would before it leaves the repository.
   for (let folder = packageRoot; ; folder = dirname(folder)) {
-    const candidate = join(folder, 'node_modules', 'tsx')
+    const candidate = join(folder, 'node_modules', name)
     if (await realPathOrNothing(join(candidate, 'package.json')))
       return candidate
     if (folder === workspace || !isInsideFolder(workspace, folder))
@@ -168,7 +178,7 @@ async function resolveTsxLoader(
   packageRoot: string,
   declaredPackageRoot: string,
 ): Promise<NodeServerLoader> {
-  const installed = await findInstalledTsx(workspace, packageRoot)
+  const installed = await findInstalledLoader(workspace, packageRoot, 'tsx')
   if (!installed)
     throw refusal(
       `node-server's TypeScript entry runs through the repository's own tsx, and none is installed for ${declaredPackageRoot} (${declaredPackageRoot === '.' ? 'searched node_modules/tsx at the repository root' : `searched node_modules/tsx from ${declaredPackageRoot} up to the repository root`}); install the repository's dependencies.`,
@@ -208,6 +218,31 @@ async function resolveTsxLoader(
 }
 
 /**
+ * Resolves the repository's own ts-node for a TypeScript entry: the file behind `ts-node/register`, by its real path inside the repository.
+ * Why: many servers of the kind `nodemon src/index.ts` run through ts-node, whose modules carry the same inline source maps as tsx's.
+ * @param workspace - The opened repository's real root.
+ * @param packageRoot - The package root's real path.
+ * @param declaredPackageRoot - `packageRoot` as the declaration wrote it, for the refusal's words.
+ * @throws `NODE_SERVER_SOURCE_REFUSED` when no ts-node is installed in the repository, or its hook lies outside by its real path.
+ * @example await resolveTsNodeLoader('/repo', '/repo/api', 'api') // => { kind: 'ts-node', path: '/repo/api/node_modules/ts-node/register/index.js' }
+ */
+async function resolveTsNodeLoader(
+  workspace: string,
+  packageRoot: string,
+  declaredPackageRoot: string,
+): Promise<NodeServerLoader> {
+  const installed = await findInstalledLoader(workspace, packageRoot, 'ts-node')
+  const hook =
+    installed &&
+    (await realPathOrNothing(join(installed, 'register', 'index.js')))
+  if (!hook || !isInsideFolder(workspace, hook))
+    throw refusal(
+      `The entry is to run through the repository's own ts-node, and none is installed for ${declaredPackageRoot} inside the repository; install the repository's dependencies.`,
+    )
+  return { kind: 'ts-node', path: hook }
+}
+
+/**
  * Resolves the declared loader into what the launch runs; called by {@link resolveNodeServerLaunch} once the folder and the entry are checked.
  * @param workspace - The opened repository's real root.
  * @param packageRoot - The package folder's real path.
@@ -215,6 +250,7 @@ async function resolveTsxLoader(
  * @param resolveBun - Finds and checks the learner's Bun ({@link resolveBunRuntime}).
  * @returns
  * - `{ kind: 'tsx', … }` for `tsx`, the repository's own tsx
+ * - `{ kind: 'ts-node', … }` for `ts-node`, the repository's own ts-node
  * - `{ kind: 'bun', … }` for `bun`, the checked Bun and the bootstrap to preload
  * - `{ kind: 'node' }` for `node`
  * @throws `NODE_SERVER_SOURCE_REFUSED` when the tsx or the Bun is missing or unusable.
@@ -223,12 +259,18 @@ async function resolveTsxLoader(
 async function resolveLoader(
   workspace: string,
   packageRoot: string,
-  configuration: Pick<NodeServerConfiguration, 'packageRoot' | 'loader'>,
+  configuration: Pick<LaunchDeclaration, 'packageRoot' | 'loader'>,
   resolveBun: () => Promise<ResolvedBunRuntime>,
   bunBootstrap: string,
 ): Promise<NodeServerLoader> {
   if (configuration.loader === 'tsx')
     return resolveTsxLoader(workspace, packageRoot, configuration.packageRoot)
+  if (configuration.loader === 'ts-node')
+    return resolveTsNodeLoader(
+      workspace,
+      packageRoot,
+      configuration.packageRoot,
+    )
   // Bun is the learner's own installation, so it is found and checked before anything is launched.
   if (configuration.loader === 'bun')
     return {
@@ -255,10 +297,7 @@ async function resolveLoader(
  */
 export async function resolveNodeServerLaunch(
   workspace: string,
-  configuration: Pick<
-    NodeServerConfiguration,
-    'packageRoot' | 'entry' | 'loader' | 'nodeOptions'
-  >,
+  configuration: LaunchDeclaration,
   resolveBun: () => Promise<ResolvedBunRuntime> = () => resolveBunRuntime(),
   bunBootstrap: string = BUN_INSPECTOR_BOOTSTRAP,
   node?: string,

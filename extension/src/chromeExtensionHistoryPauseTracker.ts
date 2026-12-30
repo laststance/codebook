@@ -62,17 +62,23 @@ export class ExtensionHistoryPauseTracker {
     for (const pause of pauses) {
       if (pause.kind !== 'declared' || pause.stopIndex === undefined) continue
       open.add(pause.generation)
-      const recorded = this.open(pause, workerGeneration, history)
-      if (pause.requests)
-        history.requestsRead?.(recorded.pauseId, pause.requests)
-      if (pause.servesRequest)
-        history.servedRequestRead?.(recorded.pauseId, pause.servesRequest)
-      if (pause.captured && !this.captured.has(recorded.pauseId)) {
-        this.captured.add(recorded.pauseId)
-        history.captured(recorded.pauseId, pause.captured)
-      }
+      const { pauseId } = this.open(pause, workerGeneration, history)
+      this.tellReads(pauseId, pause, history)
     }
     this.closeGone(open, workerGeneration, history)
+  }
+
+  /** Tells the history what was read at an open pause: the requests, the one that a server works for, and the values once. */
+  private tellReads(
+    pauseId: ExtensionHistoryPause['pauseId'],
+    { requests, servesRequest, captured }: ExtensionPauseView,
+    history: ChromeExtensionHistorySink,
+  ): void {
+    if (requests) history.requestsRead?.(pauseId, requests)
+    if (servesRequest) history.servedRequestRead?.(pauseId, servesRequest)
+    if (!captured || this.captured.has(pauseId)) return
+    this.captured.add(pauseId)
+    history.captured(pauseId, captured)
   }
 
   /** The history's record of a pause, opened on first sight. */
@@ -137,22 +143,26 @@ export class ExtensionHistoryPauseTracker {
     for (const [generation, recorded] of [...this.opened]) {
       if (open.has(generation)) continue
       this.opened.delete(generation)
-      if (this.continued.has(generation)) {
-        history.pauseClosed(recorded.pauseId, 'continue')
-        continue
-      }
-      // Without an observed continue only a replaced worker and an ended server are known ends; anything else needs the liveness decision.
-      if (
-        recorded.context === EXTENSION_WORKER_CONTEXT &&
-        workerGeneration !== recorded.workerGeneration
-      )
-        history.pauseClosed(recorded.pauseId, 'worker-lost')
-      else if (
-        recorded.context === EXTENSION_SERVER_CONTEXT &&
-        this.server?.hasEnded
-      )
-        history.pauseClosed(recorded.pauseId, 'server-ended')
+      const end = this.continued.has(generation)
+        ? 'continue'
+        : this.lossOf(recorded, workerGeneration)
+      if (end) history.pauseClosed(recorded.pauseId, end)
       else this.undecided.push({ recorded, vanishedAtMs: history.nowMs() })
     }
+  }
+
+  /** Names what a pause that nobody continued went with: only a replaced worker and an ended server are known ends; anything else needs the liveness decision. */
+  private lossOf(
+    recorded: ExtensionHistoryPause,
+    workerGeneration: number,
+  ): 'worker-lost' | 'server-ended' | undefined {
+    if (recorded.context === EXTENSION_WORKER_CONTEXT)
+      return workerGeneration === recorded.workerGeneration
+        ? undefined
+        : 'worker-lost'
+    return recorded.context === EXTENSION_SERVER_CONTEXT &&
+      this.server?.hasEnded
+      ? 'server-ended'
+      : undefined
   }
 }

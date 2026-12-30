@@ -109,7 +109,7 @@ test('the bundled skill lets Codebook start the extension’s own server and the
 
   // Assert
   for (const rule of [
-    'declare the server in the same run from API 1.80 on (`apiServer`, a popup or a page only, Node or `tsx` only)',
+    'declare the server in the same run from API 1.80 on (`apiServer`, a popup or a page only, Node, `tsx` or `ts-node` only)',
     'give each stop in it `context: "api-server"` with a path relative to the repository and `afterClick`',
     'Never start the server yourself',
     'name its storage key in `seed.secrets` from API 1.80 on, say what the box in the editor will ask for, and never ask for the value in the chat',

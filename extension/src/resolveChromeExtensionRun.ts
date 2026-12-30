@@ -749,6 +749,16 @@ type ExtensionToResolve = {
   source?: ExtensionSource
 }
 
+/** The id that Chrome gives the extension: its manifest's key decides it, otherwise the folder's canonical path. @example extensionIdOf({ ...manifest, key: undefined }, '/repo/ext') // => 'abcdefghijklmnopabcdefghijklmnop' */
+function extensionIdOf(
+  { key }: Awaited<ReturnType<typeof readExtensionManifest>>,
+  root: string,
+): string {
+  return key === undefined
+    ? chromeExtensionIdFromPath(root)
+    : chromeExtensionIdFromKey(key)
+}
+
 /** Checks everything of a declaration that belongs to the extension; its server is checked by itself. Called by {@link resolveChromeExtensionRun}. */
 async function resolveExtensionItself(
   options: ExtensionToResolve,
@@ -766,11 +776,7 @@ async function resolveExtensionItself(
   const manifest = await readExtensionManifest(root)
   assertManifestDeclaresSurfaces(configuration, manifest)
   assertPermissionsAcknowledged(manifest, configuration.acknowledgedPermissions)
-  // A manifest key decides the id; otherwise Chrome derives it from the canonical path.
-  const extensionId =
-    manifest.key === undefined
-      ? chromeExtensionIdFromPath(root)
-      : chromeExtensionIdFromKey(manifest.key)
+  const extensionId = extensionIdOf(manifest, root)
   if (configuration.surface.kind === 'content-script') {
     return resolveContentScriptDeclaration({
       repositoryRoot,

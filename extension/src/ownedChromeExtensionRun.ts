@@ -1129,35 +1129,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         this.server,
       )
       this.history = await beginHistory({
-        extension: {
-          id: resolved.extensionId,
-          name: resolved.manifestName,
-          version: resolved.manifestVersion,
-        },
-        surface: resolved.surface,
-        declaredStops: declaredStopsOf(resolved).map((stop) => ({
-          index: stop.index,
-          path: stop.path,
-          line: stop.line,
-          context: stop.context,
-          ...(stop.afterClick === undefined
-            ? {}
-            : { afterClick: stop.afterClick }),
-        })),
-        ...(resolved.tab === undefined
-          ? {}
-          : { tab: { title: resolved.tab.title, path: resolved.tab.path } }),
-        ...(resolved.server && {
-          apiServer: {
-            packageRoot: resolved.server.declaration.packageRoot,
-            entry: resolved.server.declaration.entry,
-            port: resolved.server.declaration.port,
-          },
-        }),
+        ...recordedDeclarationOf(resolved),
         chromeVersion: this.input.chromeVersion ?? 'unknown',
-        ...(resolved.build === undefined
-          ? {}
-          : { build: builtWith(resolved.build) }),
       })
       if (this.history) this.historyPauses = pauses
     } catch {
@@ -2395,18 +2368,21 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 
   // ------------------------------------------------------------------ continue
 
+  /** The extension's debugger of a run that stands at a declared stop, of the extension or of its server. @throws `NO_PAUSE` for any other run. */
+  private debugAtDeclaredStop(): ChromeExtensionDebugger {
+    const isAtStop =
+      this.ending === undefined &&
+      this.openPauses().some(({ kind }) => kind === 'declared')
+    if (this.debug === undefined || !isAtStop)
+      throw new StudyError(
+        'NO_PAUSE',
+        'The extension run is not paused at a declared stop.',
+      )
+    return this.debug
+  }
+
   async continue(args: ExtensionContinueArguments): Promise<void> {
-    const debug = this.debug
-    if (debug === undefined || this.ending !== undefined)
-      throw new StudyError(
-        'NO_PAUSE',
-        'The extension run is not paused at a declared stop.',
-      )
-    if (!this.openPauses().some((pause) => pause.kind === 'declared'))
-      throw new StudyError(
-        'NO_PAUSE',
-        'The extension run is not paused at a declared stop.',
-      )
+    const debug = this.debugAtDeclaredStop()
     this.historyPauses?.noteContinue(args.generation)
     try {
       await (this.server?.owns(args) ? this.server : debug).resume(
@@ -3067,6 +3043,41 @@ function declaredStopsOf({
   return [...stops, ...(server?.stops ?? [])].toSorted(
     (left, right) => left.index - right.index,
   )
+}
+
+/**
+ * Picks what a run's history keeps of its declaration: the extension, its surface, the stops, the page below the popup, the server and the build.
+ * Called by {@link OwnedChromeExtensionRun.startHistory}.
+ * @example recordedDeclarationOf(resolved).surface // => { kind: 'popup', path: 'popup.html' }
+ */
+function recordedDeclarationOf(resolved: ResolvedExtensionRun) {
+  const { tab, server, build } = resolved
+  return {
+    extension: {
+      id: resolved.extensionId,
+      name: resolved.manifestName,
+      version: resolved.manifestVersion,
+    },
+    surface: resolved.surface,
+    declaredStops: declaredStopsOf(resolved).map(
+      ({ index, path, line, context, afterClick }) => ({
+        index,
+        path,
+        line,
+        context,
+        ...(afterClick === undefined ? {} : { afterClick }),
+      }),
+    ),
+    ...(tab && { tab: { title: tab.title, path: tab.path } }),
+    ...(server && {
+      apiServer: {
+        packageRoot: server.declaration.packageRoot,
+        entry: server.declaration.entry,
+        port: server.declaration.port,
+      },
+    }),
+    ...(build && { build: builtWith(build) }),
+  }
 }
 
 /** Whether a stop names the opening. @example resolved.stops.filter(isOpeningStop) */

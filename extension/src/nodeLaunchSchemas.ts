@@ -65,8 +65,8 @@ export const nodeScriptLoaderSchema = z
     `How the script runs its entry: "tsx" through the repository's own tsx (default for .ts/.mts/.cts), "node" (default for .js/.mjs/.cjs; explicitly runs erasable TypeScript .ts/.mts/.cts natively on Node 24+ without tsx), or "bun" on the Bun runtime (API ${NODE_SCRIPT_BUN_MINIMUM_API}; Bun ${NODE_SCRIPT_BUN_MINIMUM_VERSION} or later on the PATH or in ~/.bun/bin; never defaulted, only declared, cannot be combined with library).`,
   )
 
-/** Every loader a Node run's declaration can name: the shared `tsx` and `node`, plus `bun` accepted by `node-server` ({@link nodeServerLoaderSchema}) and `node-script` ({@link nodeScriptLoaderSchema}). */
-type NodeRunLoader = 'tsx' | 'node' | 'bun'
+/** Every loader a Node run's declaration can name: the shared `tsx` and `node`, `bun` accepted by `node-server` ({@link nodeServerLoaderSchema}) and `node-script` ({@link nodeScriptLoaderSchema}), and `ts-node` of an extension's own server ({@link extensionServerSchema}). */
+type NodeRunLoader = 'tsx' | 'ts-node' | 'node' | 'bun'
 
 /**
  * How a node-server runs its entry: the shared `tsx` and `node` loaders, or `bun`, which runs the entry on the Bun runtime (Cycle 0152).

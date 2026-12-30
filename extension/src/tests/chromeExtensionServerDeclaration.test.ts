@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { StudyError } from '../errors'
+import { prepareExtensionSource } from '../extensionSource'
 import { resolveChromeExtensionRun } from '../resolveChromeExtensionRun'
 import { parseChromeExtensionConfiguration } from '../utils/parseChromeExtensionConfiguration'
 import { resolveExtensionServer } from '../utils/resolveExtensionServer'
@@ -312,4 +313,64 @@ test('a stop in a folder whose name begins like the server’s is refused', asyn
   const resolving = resolveExtensionServer(repositoryRoot, configuration)
   // Assert
   await assert.rejects(resolving, { code: 'INVALID_CONFIGURATION' })
+})
+
+// Value: protects=a stop in the plain service worker beside the manifest is accepted when the popup alone is built, from a folder of its own; fails_when=the worker is refused for lying above the built folder, as in every extension whose popup has its own package.json; seam=real files and the run's resolver, with the folder as the last build left it; no_claim=the build itself
+test('a stop in a plain worker above the folder that is built is accepted', async (context) => {
+  // Arrange
+  const repositoryRoot = await createRepositoryFixture(context, {
+    'manifest.json': JSON.stringify(BASELINE_MANIFEST),
+    'popup/popup.html': '<!doctype html><script src="popup.js"></script>\n',
+    'popup/popup.js': 'const first = 1\nconsole.log(first)\n',
+    'popup/package.json': '{"name":"popup"}',
+    'background/worker.js': 'const second = 2\nself.second = second\n',
+  })
+  const configuration = parsedBaseline({
+    adapter: 'project-build',
+    extensionRoot: 'popup',
+    build: { folder: '..' },
+    stops: [
+      {
+        path: '../background/worker.js',
+        line: 2,
+        context: 'service-worker',
+      },
+    ],
+  })
+  const source = await prepareExtensionSource({ repositoryRoot, configuration })
+  // Act
+  const run = await resolveChromeExtensionRun({
+    repositoryRoot,
+    configuration,
+    source,
+  })
+  // Assert
+  assert.deepEqual(
+    run.stops.map(({ path, line }) => [path, line]),
+    [['background/worker.js', 2]],
+  )
+})
+
+// Value: protects=one line of the server that is declared twice is refused as that, also through a link; fails_when=both are accepted and one of them can never be shown; seam=real files with a link; no_claim=nothing
+test('one line of the server that is declared by two paths is refused', async (context) => {
+  // Arrange
+  const repositoryRoot = await createRepositoryFixture(context, {
+    ...baselineExtensionFiles(),
+    ...SERVER_FILES,
+  })
+  await symlink('routes.js', join(repositoryRoot, 'server/link.js'))
+  const configuration = parsedBaseline({
+    apiServer: SERVER,
+    stops: [
+      { path: 'server/routes.js', line: 2, context: 'api-server' },
+      { path: 'server/link.js', line: 2, context: 'api-server' },
+    ],
+  })
+  // Act
+  const resolving = resolveExtensionServer(repositoryRoot, configuration)
+  // Assert
+  await assert.rejects(resolving, {
+    code: 'STOP_DUPLICATE',
+    message: 'Stops 1 and 2 are the same.',
+  })
 })

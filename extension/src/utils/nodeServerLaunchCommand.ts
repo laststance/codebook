@@ -1,4 +1,5 @@
 import { basename } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { BASELINE_TIER_OFF_PRELOAD } from '../runtimeSupport/baselineTierOffPath'
 import { BUN_SCRIPT_BOOTSTRAP_FILE_NAME } from '../runtimeSupport/bunScriptHold'
@@ -35,6 +36,44 @@ function journalPath(workspace: string, path: string): string {
 }
 
 /**
+ * Gives the options that load Codebook's request-context preload and then the repository's own loader, so that the loader and the code already run with the preload.
+ * With ts-node both go by `--require`: an `--import` lets Node load the entry by its own ESM loader, which never asks ts-node's hook.
+ * Called by {@link launchCommandOf}.
+ */
+function loaderArgumentsOf({
+  requestContextPreload,
+  loader,
+}: NodeServerLaunchCommandInput): string[] {
+  if (loader.kind === 'ts-node')
+    return [
+      ...(requestContextPreload
+        ? ['--require', fileURLToPath(requestContextPreload)]
+        : []),
+      '--require',
+      loader.path,
+    ]
+  return [
+    ...(requestContextPreload ? ['--import', requestContextPreload] : []),
+    ...(loader.kind === 'tsx' ? ['--import', loader.url] : []),
+  ]
+}
+
+/** The options of {@link loaderArgumentsOf} as the start journal names them: the preload, which lies in the extension's folder, by its role, the loader by its place in the workspace. */
+function journaledLoaderArgumentsOf({
+  workspace,
+  requestContextPreload,
+  loader,
+}: NodeServerLaunchCommandInput): string[] {
+  const option = loader.kind === 'ts-node' ? '--require' : '--import'
+  return [
+    ...(requestContextPreload ? [option, '<request-context-preload>'] : []),
+    ...(loader.kind === 'tsx' || loader.kind === 'ts-node'
+      ? [option, journalPath(workspace, loader.path)]
+      : []),
+  ]
+}
+
+/**
  * Builds the program and arguments one owned server or script process runs; called by `launchNodeServer` before the spawn (`shell: false`).
  * @param launch - The resolved launch.
  * @returns
@@ -66,11 +105,7 @@ export function launchCommandOf(launch: NodeServerLaunchCommandInput): {
       '--require',
       BASELINE_TIER_OFF_PRELOAD,
       ...(launch.nodeOptions?.flags ?? []),
-      // Codebook's request-context preload loads before the repository's own loader and code, so they already run with it.
-      ...(launch.requestContextPreload
-        ? ['--import', launch.requestContextPreload]
-        : []),
-      ...(launch.loader.kind === 'tsx' ? ['--import', launch.loader.url] : []),
+      ...loaderArgumentsOf(launch),
       // The library's resolve hook loads after the tsx loader, which stays first.
       ...(launch.libraryArguments ?? []),
       // A script run with a library declares none of these (nodeScriptConfigSchema refuses the combination).
@@ -116,13 +151,7 @@ export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
       '--require',
       BASELINE_TIER_OFF_JOURNAL_NAME,
       ...(launch.nodeOptions?.flags ?? []),
-      // The preload lies in the extension's folder, outside the workspace: the journal names it by its role.
-      ...(launch.requestContextPreload
-        ? ['--import', '<request-context-preload>']
-        : []),
-      ...(launch.loader.kind === 'tsx'
-        ? ['--import', journalPath(launch.workspace, launch.loader.path)]
-        : []),
+      ...journaledLoaderArgumentsOf(launch),
       ...(launch.libraryArguments ? ['--import', '<library-hook>'] : []),
       ...(launch.nodeOptions?.imports ?? []).flatMap(({ path }) => [
         '--import',
@@ -135,9 +164,9 @@ export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
     ...(launch.nodeOptions ? { nodeOptions: launch.nodeOptions.words } : {}),
     cwd,
     loader:
-      launch.loader.kind === 'tsx'
-        ? journalPath(launch.workspace, launch.loader.path)
-        : 'node',
+      launch.loader.kind === 'node'
+        ? 'node'
+        : journalPath(launch.workspace, launch.loader.path),
     nodeVersion: launch.node.version,
   }
 }

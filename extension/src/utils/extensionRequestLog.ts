@@ -89,6 +89,12 @@ type SentRequest = {
   endedAtMs?: number
 }
 
+/** A request as the server that handles it names it. */
+type AnsweredRequest = Extract<
+  ServedRequestAnswer,
+  { kind: 'request' }
+>['request']
+
 /** What {@link ExtensionRequestLog.servedBy} is asked. */
 type ServedQuestion = {
   answer: ServedRequestAnswer
@@ -288,7 +294,7 @@ export class ExtensionRequestLog {
   }: ServedQuestion): ServedRequestFact {
     if (answer.kind === 'none') return this.unserved('outside-a-request')
     if (answer.kind === 'unknown') return this.unserved('not-observed')
-    const { method, path, hash, origin, asksFirst, isAnswered } = answer.request
+    const { method, path, isAnswered } = answer.request
     const address = new URL(`http://127.0.0.1:${port}`)
     // Set as a path: resolved as an address, one that begins with two slashes would name a host.
     address.pathname = path
@@ -296,30 +302,13 @@ export class ExtensionRequestLog {
       ...(isKeepableRequestMethod(method) ? { method } : {}),
       path: this.maskedPathOf(address),
     }
-    if (asksFirst) return this.unserved('browser-asks-first', said)
-    if (origin !== undefined && origin !== extensionOrigin)
-      return this.unserved('not-seen', said)
-    if (!settled) return this.unserved('not-observed', said)
-    const alike = [...this.sent.values()].filter(
-      (request) =>
-        request.port === String(port) &&
-        request.method === method &&
-        request.hash === hash,
-    )
-    const isOpen = ({
-      endedAtMs = Number.POSITIVE_INFINITY,
-    }: SentRequest): boolean => endedAtMs > pausedAtMs
-    const open = alike.filter(isOpen)
-    const served = alike.length === 1 ? alike[0] : open[0]
-    if (served === undefined || (alike.length > 1 && open.length > 1))
-      return this.unserved(alike.length === 0 ? 'not-seen' : 'several', said)
-    // A callback of a kept database connection runs under the request that opened it: while another request waits, the answered one is no proof.
-    const isAnotherWaiting = [...this.sent.values()].some(
-      (request) =>
-        request !== served && request.port === String(port) && isOpen(request),
-    )
-    if (isAnswered && isAnotherWaiting)
-      return this.unserved('answered-already', said)
+    const served = this.requestBehind(answer.request, {
+      port: String(port),
+      extensionOrigin,
+      pausedAtMs,
+      settled,
+    })
+    if (typeof served === 'string') return this.unserved(served, said)
     const fact = {
       state: 'named' as const,
       sentBy: served.sentBy,
@@ -332,6 +321,59 @@ export class ExtensionRequestLog {
       ...fact,
       sentence: describeServedRequest(fact, this.options.surface),
     }
+  }
+
+  /** Finds the request of the extension behind what a server said, or why none can be named; {@link ExtensionRequestLog.servedBy} words either. */
+  private requestBehind(
+    request: AnsweredRequest,
+    {
+      port,
+      extensionOrigin,
+      pausedAtMs,
+      settled,
+    }: Omit<ServedQuestion, 'answer' | 'port'> & { port: string },
+  ): SentRequest | UnservedReason {
+    if (request.asksFirst) return 'browser-asks-first'
+    if ((request.origin ?? extensionOrigin) !== extensionOrigin)
+      return 'not-seen'
+    if (!settled) return 'not-observed'
+    const served = this.sentAs(request, port, pausedAtMs)
+    if (typeof served === 'string') return served
+    // A callback of a kept database connection runs under the request that opened it: while another request waits, the answered one is no proof.
+    return request.isAnswered && this.isAnotherWaiting(served, pausedAtMs)
+      ? 'answered-already'
+      : served
+  }
+
+  /** Finds the request of the extension that a server names by method and address, or why it cannot be told; of several alike it is the one without an answer. */
+  private sentAs(
+    { method, hash }: Pick<SentRequest, 'method' | 'hash'>,
+    port: string,
+    pausedAtMs: number,
+  ): SentRequest | 'not-seen' | 'several' {
+    const alike = [...this.sent.values()].filter(
+      (request) =>
+        request.port === port &&
+        request.method === method &&
+        request.hash === hash,
+    )
+    const [first] = alike
+    if (first === undefined) return 'not-seen'
+    if (alike.length === 1) return first
+    const [open, ...others] = alike.filter((request) =>
+      isUnansweredAt(request, pausedAtMs),
+    )
+    return open === undefined || others.length > 0 ? 'several' : open
+  }
+
+  /** Whether the same server still owed the extension the answer to another request. */
+  private isAnotherWaiting(served: SentRequest, atMs: number): boolean {
+    return [...this.sent.values()].some(
+      (request) =>
+        request !== served &&
+        request.port === served.port &&
+        isUnansweredAt(request, atMs),
+    )
   }
 
   /** Says why no request of the extension is named for a pause of its server. */
@@ -482,6 +524,14 @@ export class ExtensionRequestLog {
   private typedSecrets(): readonly string[] {
     return this.options.typedSecrets?.() ?? []
   }
+}
+
+/** Whether a request had no answer yet at a time. @example isUnansweredAt({ ...request, endedAtMs: 40 }, 30) // => true */
+function isUnansweredAt(
+  { endedAtMs = Number.POSITIVE_INFINITY }: SentRequest,
+  atMs: number,
+): boolean {
+  return endedAtMs > atMs
 }
 
 /** What a server receives as a request's address: all behind the origin, as the browser sent it, an empty query (`/links?`) included. @example targetOf('http://localhost:4100/links?#top') // => '/links?' */

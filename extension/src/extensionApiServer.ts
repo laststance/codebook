@@ -388,14 +388,7 @@ export class ExtensionApiServer {
   /** Decides whose pause a hit is, and what becomes of it. */
   private async judge(reported: NodeServerDebuggerPause): Promise<void> {
     const stop = this.declaredStopOf(reported)
-    if (stop === undefined) {
-      const isOfExtension =
-        !reported.learnerRequested && (await this.isStopOfExtension(reported))
-      if (!this.isStanding(reported.token)) return
-      return isOfExtension
-        ? this.letGo(reported)
-        : this.keepLearnerPause(reported)
-    }
+    if (stop === undefined) return this.judgeUndeclared(reported)
     const { token, answerAtStop, heldBecause } = reported
     const { moment, atMs } = this.arrivalOf(token)
     const served = await this.input.readServed(
@@ -414,6 +407,18 @@ export class ExtensionApiServer {
       this.noteHitOutside(stop, at)
     }
     return this.letGo(reported)
+  }
+
+  /** Decides on a pause at no stop of the server: one of the extension's in a file that both load runs on, any other is the learner's. */
+  private async judgeUndeclared(
+    reported: NodeServerDebuggerPause,
+  ): Promise<void> {
+    const isOfExtension =
+      !reported.learnerRequested && (await this.isStopOfExtension(reported))
+    if (!this.isStanding(reported.token)) return
+    return isOfExtension
+      ? this.letGo(reported)
+      : this.keepLearnerPause(reported)
   }
 
   /** When a hit came, and where the run stood then; now for one whose arrival nobody told. */

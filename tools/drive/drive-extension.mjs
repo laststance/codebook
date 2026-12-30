@@ -211,12 +211,20 @@ writeFileSync(
   JSON.stringify({ receipt, pauses, run, events }, null, 1),
 )
 // `missed` names the stops that were not reached, with the reason. `pauses` of a scenario names each pause it expects: the stop, how many operations had been performed, and what the extension had sent in that operation. `serves` names there which request the server answered. `sent` names what each operation sent, 0 for the opening. `isLeftAsWritten` looks at what the run left behind.
+// A member that a scenario leaves out is not compared, as what a popup sends that asks its server every second.
+const written = scenario.pauses.map((expected, index) =>
+  Object.fromEntries(
+    Object.keys(expected).map((member) => [member, pauses[index]?.[member]]),
+  ),
+)
 const isAsWritten =
   !hasExplanationFailed &&
   isLeftAsWritten &&
   end.phase === 'completed' &&
-  JSON.stringify(pauses) === JSON.stringify(scenario.pauses) &&
-  JSON.stringify(sent) === JSON.stringify(scenario.sent) &&
+  pauses.length === scenario.pauses.length &&
+  JSON.stringify(written) === JSON.stringify(scenario.pauses) &&
+  (scenario.sent === undefined ||
+    JSON.stringify(sent) === JSON.stringify(scenario.sent)) &&
   JSON.stringify(stopsMissed ?? []) === JSON.stringify(scenario.missed ?? []) &&
   (scenario.after === undefined || observed?.after?.value === scenario.after)
 console.log(isAsWritten ? 'AS WRITTEN' : 'NOT AS WRITTEN')

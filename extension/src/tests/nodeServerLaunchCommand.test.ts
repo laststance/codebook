@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 
 import {
   journaledLaunchOf,
   launchCommandOf,
 } from '../utils/nodeServerLaunchCommand'
+
+import { removeTestFolder } from './utils/removeTestFolder'
 
 /** The fields every launch below shares: the repository, its package folder, the entry and the external Node. */
 const SHARED = {
@@ -216,4 +223,50 @@ test('scriptArgs follow the verified entry verbatim in launchCommandOf and are o
   assert.equal(serializedJournal.includes('arg-sentinel-5501'), false)
   assert.equal(serializedJournal.includes('evil.js'), false)
   assert.equal(serializedJournal.includes('a b'), false)
+})
+
+// Value: protects=a TypeScript server that its project runs through ts-node starts with its entry in ts-node's hands; fails_when=a preload goes by --import, by which Node loads the entry with its own loader and an extensionless import of a neighbour fails; seam=a real Node with a stand-in for ts-node's hook that says what it was asked for; no_claim=what the real ts-node compiles (tools/drive and the native row)
+test('a ts-node launch hands the entry to the hook, with the preload before it', async (t) => {
+  // Arrange
+  const folder = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-ts-node-')),
+  )
+  t.after(() => removeTestFolder(folder))
+  const hook = join(folder, 'hook.js')
+  const preload = join(folder, 'preload.js')
+  const entry = join(folder, 'index.ts')
+  await writeFile(preload, "console.log('preload')\n")
+  await writeFile(
+    hook,
+    "require.extensions['.ts'] = (module, file) => module._compile(\"console.log('through the hook')\", file)\n",
+  )
+  await writeFile(entry, "import './neighbour'\n")
+  const launch = {
+    workspace: folder,
+    packageRoot: folder,
+    entry,
+    node: { executable: process.execPath, version: process.versions.node },
+    loader: { kind: 'ts-node', path: hook },
+    requestContextPreload: pathToFileURL(preload).href,
+  } as const
+  // Act
+  const { program, args } = launchCommandOf(launch)
+  const journal = journaledLaunchOf(launch)
+  const { stdout } = await promisify(execFile)(
+    program,
+    // Without the wait for a debugger that the launch begins with.
+    args.slice(1),
+  )
+  // Assert
+  assert.equal(stdout, 'preload\nthrough the hook\n')
+  assert.deepEqual(journal.args, [
+    '--inspect-brk=127.0.0.1:0',
+    '--require',
+    '<baseline-tier-off>',
+    '--require',
+    '<request-context-preload>',
+    '--require',
+    '<workspace>/hook.js',
+    '<workspace>/index.ts',
+  ])
 })

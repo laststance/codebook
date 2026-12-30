@@ -61,11 +61,11 @@ import { readInspectorThreadIdentity } from './utils/verifyServerInspectorOwners
 import { waitForServerReadiness } from './utils/waitForServerReadiness'
 import { withoutInspectorBanner } from './utils/withoutInspectorBanner'
 
-/** The declaration fields an owned API server needs: where it runs, what it runs, how it is loaded (Node only: the `apiServer` declaration never accepts `bun`) and the port its own code listens on. */
+/** The declaration fields an owned API server needs: where it runs, what it runs, how it is loaded (Node only: no `apiServer` declaration accepts `bun`, and only an extension's own server `ts-node`) and the port its own code listens on. */
 type OwnedApiServerDeclaration = Pick<
   NodeServerConfiguration,
   'packageRoot' | 'entry' | 'port'
-> & { loader?: 'tsx' | 'node' }
+> & { loader?: 'tsx' | 'ts-node' | 'node' }
 
 /** What {@link OwnedApiServer.check} is given. */
 export type OwnedApiServerInput = {

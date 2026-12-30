@@ -365,7 +365,7 @@ export const ERROR_RECOVERY = {
   SERVICE_WORKER_RESTARTED:
     'Stop this run; start one new run only if the learner asks: the worker restarted during a click, so its first event may have run before its stops. Recovery: new run, at most one. Side effects: unknown. See codebook://help/chrome-extension#SERVICE_WORKER_RESTARTED.',
   STOP_NOT_BOUND:
-    "Move the stop to a line that runs in its declared context, then start one new run. Recovery: new run, at most one. The run's browser was closed. See codebook://help/chrome-extension#STOP_NOT_BOUND.",
+    'Move the stop to a line that runs in its declared context, then start one new run. Recovery: new run, at most one. Nothing of the run is left running. See codebook://help/chrome-extension#STOP_NOT_BOUND.',
   RUN_PAUSED:
     "Continue the paused stop with the run resource's continueArguments, then send the next click with a new key. Recovery: retry after continue. Nothing was clicked. See codebook://help/chrome-extension#RUN_PAUSED.",
   ACTION_IN_PROGRESS:

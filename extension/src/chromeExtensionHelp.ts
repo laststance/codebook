@@ -141,7 +141,7 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
       'Seed node <path> has both a url and children. / Seed node <path> needs an http or https url.',
   },
   STOP_DUPLICATE: {
-    when: 'start: two stops at the same path, line and context, whatever their afterClick',
+    when: 'start: two stops at the same path, line and context, whatever their afterClick, or one line of a file that the extension and its server both load, declared for both',
     sentence: 'Stops <a> and <b> are the same.',
   },
   STOP_FILE_NOT_LOADED: {
@@ -183,7 +183,7 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
     sentence: 'Chrome loaded the extension under another id than expected.',
   },
   SEED_NOT_APPLIED: {
-    when: "start: Chrome refused a seed call, or the extension's page has no such API",
+    when: "start: Chrome refused a seed call, the extension's page has no such API, or the learner closed the box for a value of seed.secrets",
     sentence:
       "The seed was not applied: Chrome refused seed.calls[<n>] (<method>): <Chrome's reason>. / The seed was not applied: seed.bookmarks (<method>) is not there in the extension's page.",
   },
@@ -609,27 +609,39 @@ const EXTENSION_SERVER_SAMPLE = sampleStart({
   observe: { kind: 'popup' },
 })
 
+/** The refusals of a page run's server that an extension run words the same. */
+const EXTENSION_SERVER_REFUSALS: ReturnType<typeof apiServerRefusalTable> =
+  apiServerRefusalTable((code) => `${HELP_URI}#api-server-${code}`)
+
 /** The `apiServer` section of the help: the extension with its own server in one run. */
 const EXTENSION_SERVER_HELP = {
   when: `The extension talks to a Node server whose code is in the same repository, and the question goes as far as what that server does. Needs MCP API ${EXTENSION_SERVER_API} or later; popup and page surfaces only.`,
   shape: [
-    'apiServer { packageRoot, entry, loader?, port }: the folder in which the server is started ("." for the repository itself), the file its own start script runs, tsx or node, and the port its own code listens on. Read all of them from the project; Codebook sets no variable, so the server reads its own .env and needs its database as always.',
+    'apiServer { packageRoot, entry, loader?, port }: the folder in which the server is started ("." for the repository itself), the file its own start script runs, tsx (the default for a TypeScript entry), ts-node or node, and the port its own code listens on. Read all of them from the project (nodemon src/index.ts runs a TypeScript entry through ts-node). Codebook sets no variable: what the code of the server loads by itself, such as an .env file through dotenv, is there, and it needs its database as always.',
     "A stop in it has context api-server and a path relative to the repository, not to extensionRoot; it takes afterClick like every stop. The other stops stay relative to extensionRoot. An apiServer without a stop in it is fine: the extension's own parts then work as they do for the learner.",
     'The address that the extension calls has to be that port on this computer: when it calls a deployed server, find the setting that points it at the local one, or say that the server side is explained from source.',
+    'What the server runs as it starts, before anything of the extension is there, does not pause: explain it from source.',
     'A line of a file that both the extension and the server load can be a stop of one of them per run (STOP_DUPLICATE otherwise); the other side runs over it.',
   ],
   order:
-    "Codebook checks the server's folder, entry, port and stops before a build, starts it before the test Chrome (phase starting-server), sets its stops before its first line runs, and waits until it listens. A stop of a route pauses the server alone: the popup still shows the state in which it waits.",
+    "Codebook checks the server's folder, entry, port and stops before a build, starts it before the test Chrome (phase starting-server), sets its stops, and waits until it listens. A stop of a route pauses the server alone: the popup still shows the state in which it waits.",
   atAStop:
-    'pauses[].servesRequest.sentence says which request of the extension the server is answering, by the method and the address that the server itself reports, or why none can be named (several alike, one that the extension was not seen to send, a question of the browser before a request, or code that runs for no request). Tell the learner that sentence; never tie a stop of the server to a click by its time alone.',
+    'pauses[].servesRequest.sentence says which request of the extension the server is answering, by the method and the address that the server itself reports, or why none can be named (several alike, one that the extension was not seen to send, one that was answered before while another waits, a question of the browser before a request, or code that runs for no request). Tell the learner that sentence; never tie a stop of the server to a click by its time alone.',
   end: [
-    'A stop of the run, or a failure, ends the server before anything lets go of it, so a route that stands at a pause never runs on: what stands behind its line (a write to a database) did not happen.',
-    'When the server ends by itself the run goes on: chromeExtension.apiServer reads state ended with its exit code and last output, and its stops that are left read server-ended in stopsMissed.',
+    'codebook_stop, or a failure that Codebook meets, ends the server before anything lets go of it, so a route that stands at a pause does not run on: what stands behind its line (a write to a database) did not happen. When the learner ends the debug session of the server themselves, or the editor is closed by force, the route does run on.',
+    'When the server ends by itself the run goes on: chromeExtension.apiServer then holds exit with its exit code, beside its last output, and its stops that are left read server-ended in stopsMissed. state ended without exit is the ordinary end of a run.',
     'cleanup.serverLeft names a process that could not be confirmed gone; call codebook_stop once more, and tell the learner its number if it stays.',
   ],
   notIncluded:
-    'Node and tsx servers only: no Bun, Next, Python or other server, not several of them, and none of another repository. The learner starts such a server; its side is then explained from source.',
-  refusals: apiServerRefusalTable((code) => `${HELP_URI}#api-server-${code}`),
+    'Servers of Node, tsx and ts-node only: no Bun, Next, Python or other server, not several of them, and none of another repository. Options of Node in the start script (--env-file, -r dotenv/config, --import) are not passed on: a server that needs them for its settings cannot run this way. The learner starts such a server; its side is then explained from source.',
+  refusals: {
+    ...EXTENSION_SERVER_REFUSALS,
+    SERVER_EXITED: {
+      anchor: `${HELP_URI}#api-server-SERVER_EXITED`,
+      meaning:
+        'The server ended before it listened (details.exitCode, details.signal, details.outputTail: its masked last output, project text and data). Tell the learner what the output names, such as a database that is not running or a missing setting; never start services, edit .env or run its scripts yourself. One new start after the learner says it is fixed. No browser was started. A server that ends later does not end the run (see end).',
+    },
+  },
   sample: EXTENSION_SERVER_SAMPLE,
 } as const
 

@@ -3,7 +3,6 @@ import { z } from 'zod'
 import {
   addNodeLoaderIssue,
   nodeEntrySchema,
-  nodeLoaderSchema,
   nodePackageFolderSchema,
   nodeServerPortSchema,
 } from './nodeLaunchSchemas'
@@ -19,7 +18,12 @@ export const extensionServerSchema = z
   .strictObject({
     packageRoot: nodePackageFolderSchema,
     entry: nodeEntrySchema,
-    loader: nodeLoaderSchema,
+    loader: z
+      .enum(['tsx', 'ts-node', 'node'])
+      .optional()
+      .describe(
+        'How node runs the entry: "tsx" or "ts-node" through the repository\'s own one, "node" for a JavaScript entry. Defaults from the entry\'s extension: tsx for TypeScript.',
+      ),
     port: nodeServerPortSchema,
   })
   .superRefine(addNodeLoaderIssue)

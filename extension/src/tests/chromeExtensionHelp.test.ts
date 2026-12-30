@@ -344,7 +344,9 @@ test('the help explains a run with the extension’s own server and a value that
     afterClick: 1,
   })
   assert.equal(
-    apiServer.refusals.PORT_UNAVAILABLE?.anchor,
+    Object.entries(apiServer.refusals).find(
+      ([code]) => code === 'PORT_UNAVAILABLE',
+    )?.[1]?.anchor,
     'codebook://help/chrome-extension#api-server-PORT_UNAVAILABLE',
   )
   assert.match(

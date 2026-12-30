@@ -36,10 +36,11 @@ export async function resolveBuiltExtensionStop(options: {
   const repositoryPath = (path: string): string =>
     relative(repositoryRoot, path).split(sep).join('/')
   if (absolutePath !== undefined && mapped.unmappedFiles.has(absolutePath)) {
+    // A file that no build touches can lie above the folder that is built, as a worker beside the manifest does while the popup has a package of its own.
     const plain = await resolveUnpackedExtensionStop({
-      stop,
+      stop: { ...stop, path: repositoryPath(absolutePath) },
       position,
-      extensionRoot: mapped.projectRoot,
+      extensionRoot: repositoryRoot,
       loads: async () => ({
         reachable: mapped.unmappedFiles,
         unfollowed: mapped.unfollowed,
