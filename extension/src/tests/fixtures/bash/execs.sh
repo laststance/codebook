@@ -1,8 +1,8 @@
 #!/bin/bash
-exec 9> >(cat)
+written="${BASH_SOURCE[0]}.written"; rm -f "$written"; exec 9> >(cat; : > "$written")
 echo "to nine" >&9 # @stop
 exec 9>&-
-sleep 0.2
+until [ -e "$written" ]; do sleep 0.02; done
 exec 3<<< "here string"
 read -r line <&3 # @stop
 echo "got [$line]"
