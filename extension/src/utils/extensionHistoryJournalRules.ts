@@ -5,6 +5,8 @@ import type {
 import { CHROME_EXTENSION_HISTORY_HEADER_FORMATS } from '../constants'
 import type { StopNumber } from '../domainTypes'
 
+import { extensionHistoryHolds } from './extensionHistoryHolds'
+
 /** One pause as the rules track it: its declared stop, whether it is still open, and whether it has its capture and its pin. */
 type ExtensionJournalPause = {
   stopIndex: StopNumber
@@ -106,14 +108,14 @@ function checkDocumentGeneration(
     )
 }
 
-/** Refuses what only format 5 holds in an earlier one, whose readers would refuse the whole history. */
+/** Refuses in formats 1 to 4 what format 5 added, whose readers would refuse the whole history. */
 function checkOperationFields(
   { formatVersion }: ExtensionRuleHeader,
   entry: ExtensionHistoryEntry,
 ): void {
   if (
     formatVersion !== undefined &&
-    formatVersion < CHROME_EXTENSION_HISTORY_HEADER_FORMATS.operations &&
+    !extensionHistoryHolds('operations', formatVersion) &&
     ('requests' in entry || 'stopsMissed' in entry)
   )
     throw new Error(
@@ -121,23 +123,28 @@ function checkOperationFields(
     )
 }
 
-/** Refuses what only format 6 holds in an earlier one: what is said of the extension's own server. */
+/** Whether an entry says something of the extension's own server. */
+function tellsOfServer(entry: ExtensionHistoryEntry): boolean {
+  if (entry.type === 'pause-close')
+    return entry.servesRequest !== undefined || entry.reason === 'server-ended'
+  return (
+    entry.type === 'result' &&
+    (entry.serverEnded !== undefined ||
+      entry.stopsMissed?.some(({ reason }) => reason === 'server-ended') ===
+        true)
+  )
+}
+
+/** Refuses in formats 1 to 5 what format 6 added: what is said of the extension's own server. */
 function checkServerFields(
   { formatVersion }: ExtensionRuleHeader,
   entry: ExtensionHistoryEntry,
 ): void {
   if (
-    formatVersion === undefined ||
-    formatVersion >= CHROME_EXTENSION_HISTORY_HEADER_FORMATS.server
+    formatVersion !== undefined &&
+    !extensionHistoryHolds('server', formatVersion) &&
+    tellsOfServer(entry)
   )
-    return
-  const isOfServer =
-    (entry.type === 'pause-close' &&
-      (entry.servesRequest !== undefined || entry.reason === 'server-ended')) ||
-    (entry.type === 'result' &&
-      (entry.serverEnded !== undefined ||
-        entry.stopsMissed?.some(({ reason }) => reason === 'server-ended')))
-  if (isOfServer)
     throw new Error(
       "Chrome extension history tells of the extension's own server in a format that has none.",
     )
