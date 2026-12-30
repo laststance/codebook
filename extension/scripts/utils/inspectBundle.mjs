@@ -34,8 +34,8 @@ function mergeCapturedInputs(capturedInputs) {
 export async function inspectBundle(metafile, repository, capturedInputs) {
   const verifiedInputs = mergeCapturedInputs(capturedInputs)
   const outputs = Object.values(metafile.outputs)
-  // Seventeen entries: the extension host bundle, the Cursor, Devin and Claude Code MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun script ESM bootstrap, the Bun test bootstrap, the Node-native test bootstrap and NDJSON reporter, the Jest and Mocha test bootstraps and the Mocha command probe, the node request-context preload, the baseline switch and the reading of source files the Wiki publisher loads.
-  if (outputs.length < 1 || outputs.length > 17)
+  // Eighteen entries: the extension host bundle, the Cursor, Devin and Claude Code MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun script ESM bootstrap, the Bun test bootstrap, the Node-native test bootstrap and NDJSON reporter, the Jest and Mocha test bootstraps and the Mocha command probe, the node request-context preload, the served-request preload, the baseline switch and the reading of source files the Wiki publisher loads.
+  if (outputs.length < 1 || outputs.length > 18)
     throw new Error('Unexpected JavaScript bundle count.')
   const imports = outputs.flatMap((output) => output.imports)
   const externals = [...new Set(imports.map((value) => value.path))].sort()
