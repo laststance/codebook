@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import type { ChromeExtensionConfiguration } from '../chromeExtensionConfigSchemas'
 import { StudyService } from '../service'
+import { hideInputTexts } from '../utils/hideInputTexts'
 import { isSecretControl } from '../utils/isSecretControl'
 import { redactExtensionInputs } from '../utils/redactExtensionInputs'
 import { redactPreparedTexts } from '../utils/redactPreparedTexts'
@@ -151,6 +152,15 @@ test('the title of an extension action repeats only what its field is known to s
     )
 
   // Act, Assert
+  assert.equal(
+    hideInputTexts(
+      'Sign in with  river \n lantern',
+      signingInWith('river lantern').clicks,
+      [['plain', 'secret']],
+      1,
+    ),
+    'Sign in with [masked]',
+  )
   assert.deepEqual(titlesOf('river lantern', [], 'view'), [
     'Sign in as [masked] with [masked]',
     'Find [masked]',

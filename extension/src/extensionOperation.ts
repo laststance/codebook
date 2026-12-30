@@ -100,6 +100,13 @@ export async function prepareExtensionOperation(
   )
 }
 
+/** Tells whether the engine refused a text because its field takes a secret, also when the field became one only as it got the focus. Called by the action executor. @example isSecretInputRefusal(refusal) // => true for a password field */
+export function isSecretInputRefusal(error: unknown): boolean {
+  return (
+    error instanceof OperationRefusal && error.code.startsWith('SECRET_INPUT')
+  )
+}
+
 /**
  * Turns the engine's refusal into the extension run's error: a refusal that sent nothing keeps its code and leaves the run ready, any later one is a partial action.
  * Called by the extension's action executor; any other error passes unchanged and is classified as every step's is.

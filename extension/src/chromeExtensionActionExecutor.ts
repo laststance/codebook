@@ -26,6 +26,7 @@ import { isExtensionGesture, prepareExtensionGesture } from './extensionGesture'
 import type { ExtensionGestureSurface } from './extensionGesturePage'
 import {
   isExtensionOperation,
+  isSecretInputRefusal,
   operationFailureOf,
   prepareExtensionOperation,
   REFUSED_OPERATION_CODES,
@@ -619,10 +620,16 @@ class ClickExecution {
       if (error instanceof StudyError) throw error
       throw this.inputPartial(index + 1)
     }
+    const isSecretNow = Boolean(
+      verified.data?.control && isSecretControl(verified.data.control),
+    )
+    if (isSecretNow && !isSecret)
+      this.input.onInputClassified?.(this.click.index, index + 1, true)
     if (verified.success && verified.data.ready) return
     const check = fieldCheckOf(verified.data?.reason, false)
     // The text was typed: a failed verification can never be a refusal that consumed nothing. What an app makes of a secret could be shown, and Codebook hides the typed text alone.
-    if (isSecret || check === undefined) throw this.inputPartial(index + 1)
+    if (isSecret || isSecretNow || check === undefined)
+      throw this.inputPartial(index + 1)
     this.noteValue(
       `Input ${index + 1} of operation ${this.click.index} (${this.click.title})`,
       check.passed,
@@ -725,7 +732,7 @@ class ClickExecution {
     waiter.clickAnswered()
   }
 
-  /** Performs a `text`, `choose` or `press` action through the page run's engine; its text is told secret or plain before it is typed, as an input's is. */
+  /** Performs a `text`, `choose` or `press` action through the page run's engine; its text is told plain by the last look at the field, right before the first character. */
   private async performOperation(
     operation: ResolvedExtensionOperation,
     waiter: ClickOutcomeWaiter,
@@ -746,12 +753,12 @@ class ClickExecution {
         assertCurrent: () => this.input.assertActionCurrent(),
         sleep: (delayMs) => Promise.race([delay(delayMs), this.dialogFailed]),
       })
-      // The engine prepares no text for a control that reads as secret.
-      classify(false)
       // The engine focuses the control before it types or presses, which the extension's code can answer already.
       this.tellFirstEffect()
       await prepared.send({
         beforeInput: () => {
+          // The engine types nothing into a control that reads as secret, and has just looked at it again.
+          classify(false)
           this.progressState.clickEffect = 'unknown'
           waiter.clickSent()
         },
@@ -768,11 +775,7 @@ class ClickExecution {
       })
     } catch (error) {
       const failure = operationFailureOf(error, operation.title)
-      if (
-        failure instanceof StudyError &&
-        failure.code === 'SECRET_INPUT_FROM_CHAT'
-      )
-        classify(true)
+      if (isSecretInputRefusal(error)) classify(true)
       throw failure
     } finally {
       this.effectfulInFlight -= 1
@@ -899,9 +902,11 @@ class ClickExecution {
     isInFront: () => Promise<boolean>,
   ): Promise<boolean> {
     let isOver = false
+    // Asked again behind a stop, also after the time was over: then it asks nothing more.
+    const look = async (): Promise<boolean> => !isOver && isInFront()
     const looks = async (): Promise<boolean> => {
       while (!isOver) {
-        if (await this.askBetweenStops(isInFront)) return true
+        if (await this.askBetweenStops(look)) return true
         await delay(EXTENSION_BROWSER_POLL_MS)
       }
       return false

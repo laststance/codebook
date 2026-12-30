@@ -180,7 +180,7 @@ export function buildReadExtensionTextExpression(
 /**
  * Builds a self-contained `Runtime.callFunctionOn` `functionDeclaration` inspecting a retained text control in light DOM or an open shadow root.
  * Called by {@link ChromeExtensionActionExecutor} during pre-typing and post-typing verification.
- * @returns Function declaration string accepting `{ selector, text, origins, phase }` and returning `{ ready: boolean, reason?: string }`.
+ * @returns Function declaration string accepting `{ selector, text, origins, phase }` and returning `{ ready: boolean, reason?: string, control?: ControlIdentity }`.
  * @example
  * const functionDeclaration = buildInspectExtensionInputDeclaration()
  * // Pass to CDP Runtime.callFunctionOn({ objectId, functionDeclaration, arguments: [{ value: { selector: '#note', text: 'hi', origins: ['http://127.0.0.1:41234'], phase: 'before' } }], returnByValue: true }) -> { result: { value: { ready: true } } }
@@ -202,16 +202,18 @@ export function buildInspectExtensionInputDeclaration(): string {
       return { ready: false, reason: 'input-changed-and-left' };
     const failure = checkControl(element, hitAt, isVisible);
     if (failure) return { ready: false, reason: failure };
+    const describe = () => ({ type: element.type, name: element.name, id: element.id, autocomplete: element.autocomplete });
+    // The page can make a password field of it as it gets the focus, a moment after the first look.
     if (input.phase === 'verify')
       return element.value === input.text
-        ? { ready: activeEl() === element, reason: 'input-focus-changed' }
-        : { ready: false, reason: activeEl() === element ? 'input-result-changed' : 'input-changed-and-left' };
+        ? { control: describe(), ready: activeEl() === element, reason: 'input-focus-changed' }
+        : { control: describe(), ready: false, reason: activeEl() === element ? 'input-result-changed' : 'input-changed-and-left' };
     element.focus();
     element.select();
     return {
       ready: activeEl() === element,
       reason: 'input-focus-changed',
-      control: { type: element.type, name: element.name, id: element.id, autocomplete: element.autocomplete },
+      control: describe(),
     };
   }`
 }

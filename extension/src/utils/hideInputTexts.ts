@@ -27,7 +27,7 @@ function typedTextsOf(action: ExtensionAction): string[] {
  * @param actions - Every declared action of the run.
  * @param states - The state of each action's texts, by action and then by text, as the run's view tells them.
  * @param operation - The operation that the line is about.
- * @returns The line, with the mask in place of each such text.
+ * @returns The line with single spaces, and with the mask in place of each such text.
  * @example hideInputTexts('Unlock with hunter2', actions, [['secret']], 1) // => 'Unlock with [masked]'
  */
 export function hideInputTexts(
@@ -46,5 +46,9 @@ export function hideInputTexts(
       )
     }),
   )
-  return createKnownValueMask(() => new Set(hidden))(line)
+  // A title shows its spaces as one, so a text that differs from it in them alone would be read there all the same.
+  const inOneLine = (text: string): string => text.replace(/\s+/g, ' ')
+  return createKnownValueMask(() => new Set(hidden.map(inOneLine)))(
+    inOneLine(line),
+  )
 }

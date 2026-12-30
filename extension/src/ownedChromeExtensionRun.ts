@@ -583,11 +583,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         ? {}
         : {
             valueNotes: progress.valueNotes.map((note) =>
-              this.shownLine(
-                note,
-                EXTENSION_HISTORY_TEXT_LIMIT_CHARS,
-                receipt.clickIndex,
-              ),
+              this.shownSentence(note, receipt.clickIndex),
             ),
           }),
     }
@@ -1592,13 +1588,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         toolbarButton: () => browser.toolbarButton!(),
       }),
       onValueNote: (note) => {
-        this.valueNotes.push(
-          this.shownLine(
-            note,
-            EXTENSION_HISTORY_TEXT_LIMIT_CHARS,
-            this.operationBegun,
-          ),
-        )
+        this.valueNotes.push(this.shownSentence(note, this.operationBegun))
         this.changed()
       },
       onFirstEffect: (clickIndex) => {
@@ -1627,31 +1617,40 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     })
   }
 
-  /** Gives a title, or a sentence about an operation, as one line that may be kept and shown: without what the operation types unless its field shows it, the values that nobody may read, credential shapes, private folders and signs that a reader's screen would act on. */
+  /** Gives a declared title, or the rest of a sentence about an operation, as one line that may be kept and shown: without what the operation types unless its field shows it, the values that nobody may read, credential shapes, private folders and signs that a reader's screen would act on. */
   private shownLine(
     text: string,
     limitChars: number,
     operation: OperationNumber,
   ): string {
     // The signs go first: a value that they cut in two would not be found.
-    const plain = stripTerminalControls(text)
-    // A sentence begins with the number of its operation, by which the replay finds it: a typed text of one digit is no reason to hide that.
-    const [number = ''] =
-      /^(?:Input \d+ of o|O)peration \d+ (?=\()/.exec(plain) ?? []
     const readable = this.maskKnown(
       hideInputTexts(
-        plain.slice(number.length),
+        stripTerminalControls(text),
         this.actions(),
         this.inputStates,
         operation,
       ),
     )
     return cutTextToLength(
-      number +
-        hidePrivateRoots(maskFactString(readable), this.roots)
-          .replace(/\s+/g, ' ')
-          .trim(),
+      hidePrivateRoots(maskFactString(readable), this.roots)
+        .replace(/\s+/g, ' ')
+        .trim(),
       limitChars,
+    )
+  }
+
+  /** Gives a sentence that Codebook worded about an operation, as {@link shownLine} gives a title. It begins with the number of its operation, by which the replay finds it, so a typed text of one digit hides nothing there. */
+  private shownSentence(sentence: string, operation: OperationNumber): string {
+    const [number = ''] =
+      /^(?:Input \d+ of o|O)peration \d+ (?=\()/.exec(sentence) ?? []
+    return (
+      number +
+      this.shownLine(
+        sentence.slice(number.length),
+        EXTENSION_HISTORY_TEXT_LIMIT_CHARS,
+        operation,
+      )
     )
   }
 
@@ -2600,6 +2599,9 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     try {
       const after = await this.readSettledResult(reader, debug)
       if (this.ending !== undefined || this.surfaceGone) return
+      // A timer of the page can open a dialog while the result is read, and nobody declared which answer it gets.
+      const late = this.executor?.lateDialogRefusal()
+      if (late !== undefined) throw late
       this.setObserved(after)
       const word = this.observed
         ? extensionObservationResult(this.observed)
@@ -2613,7 +2615,11 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     } catch (error) {
       // An accepted ending or a lost surface already decided the run; any other failure ends it.
       if (this.ending === undefined && !this.surfaceGone)
-        await this.endRun({ kind: 'failed', error: asStudyError(error) })
+        await this.endRun({
+          kind: 'failed',
+          // A page that stands at a dialog answers no question: the dialog is the reason.
+          error: this.executor?.lateDialogRefusal() ?? asStudyError(error),
+        })
     }
   }
 

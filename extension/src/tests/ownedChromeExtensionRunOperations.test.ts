@@ -504,6 +504,33 @@ test('a title that names the password of a later action is kept without it', asy
   assert.deepEqual(endedTitles, [title])
 })
 
+// Value: protects=a password of digits stays hidden in a title that is worded like one of Codebook's own sentences; fails_when=the number that such a sentence begins with is left out of the hiding for declared titles too; no_claim=the sentences themselves
+test('a declared title that begins like a sentence of Codebook hides its password', async (context) => {
+  // Arrange
+  const { harness, told } = recordingHarness({
+    resolved: resolvedHarnessRun({
+      clicks: [
+        {
+          index: 1,
+          title: 'Operation 7391 (Unlock)',
+          selector: '#go',
+          kind: 'click',
+          inputs: [{ selector: '#pw', text: '7391' }],
+        },
+      ],
+    }),
+  })
+  context.after(() => harness.run.stop())
+  await harness.run.prepare()
+
+  // Act
+  await harness.run.click()
+  await waitUntil(() => told.length > 0, 'the operation')
+
+  // Assert
+  assert.equal(told[0], 'began 1 click Operation [masked] (Unlock)')
+})
+
 // Value: protects=an action that a stop held, and that is refused only once the learner continued, does not tell the password that its title repeats; fails_when=the refusal behind the stop goes to the run as it was worded; no_claim=a refusal before the call answered (the test above)
 test('a refusal behind a stop leaves out the password in the title', async (context) => {
   // Arrange

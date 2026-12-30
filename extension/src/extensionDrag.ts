@@ -265,7 +265,13 @@ class ExtensionDrag implements PreparedExtensionGesture {
         if (events === undefined) return false
         if (events.some(({ name }) => name === 'dragend')) return hasCancelled
         // The browser's own event stands right behind the drop, so one that a second look misses is lost.
-        if (hasDropped && hasStopped && !hasCancelled) {
+        // Never into a stop: one that came during this look is waited for, and the page is looked at again.
+        if (
+          hasDropped &&
+          hasStopped &&
+          !hasCancelled &&
+          !pauseState.isPaused()
+        ) {
           hasCancelled = true
           await cancel()
         }

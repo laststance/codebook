@@ -621,9 +621,10 @@ export class RepositoryReader {
     store: RepositoryBookStore,
     input: RepositorySelection | undefined,
   ) {
+    // Noted before anything is read, so that a publication which reads the list meanwhile lists the book as well.
+    if (input) this.openedBookIds.add(input.bookId)
     const learner = await readLearnerProgress(store.library)
     const requested = input ?? this.rememberedSelection(learner.progress)
-    // Noted before the list is read, so that a publication which reads it meanwhile lists the book as well.
     if (requested) this.openedBookIds.add(requested.bookId)
     const list = await store.list(this.openedBookIds)
     return { learner, requested, list }

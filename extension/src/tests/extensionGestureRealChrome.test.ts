@@ -245,6 +245,54 @@ test('a drag through stops that the run hears of late loses nothing', async (con
   ])
 })
 
+// Value: protects=a text that goes into a field which the page turns into a password field at the focus, as many sign-in forms do against autofill, counts as a secret in the end; fails_when=the look at the focus, a moment too early, is the last one, or the refusal of a typed text leaves it told as plain; no_claim=how a title hides it (ownedChromeExtensionRunOperations.test.ts)
+test('a field that becomes a password field as it gets the focus counts as a secret', async (context) => {
+  // Arrange
+  const told: string[] = []
+  const page = await openGesturePage(
+    context,
+    shelf(
+      `for (const id of ['code', 'pin']) {
+    const field = document.querySelector('#' + id)
+    field.addEventListener('focus', () => queueMicrotask(() => { field.type = 'password' }))
+  }`,
+      '<input id="code"><input id="pin">',
+    ),
+    {
+      onInputClassified: (index, input, isSecret) =>
+        void told.push(`${index}.${input} ${isSecret ? 'secret' : 'plain'}`),
+    },
+  )
+  if (!page) return
+
+  // Act
+  await page.perform({
+    index: 1,
+    title: 'Send',
+    kind: 'click',
+    selector: '#milk',
+    inputs: [{ selector: '#code', text: 'river lantern' }],
+  })
+  const refusal = await failureOf(
+    page.perform({
+      index: 2,
+      title: 'Type the pin',
+      kind: 'text',
+      selector: '#pin',
+      text: 'garden gate',
+      inputs: [],
+    }),
+  )
+
+  // Assert
+  assert.equal(await page.read("document.querySelector('#pin').value"), '')
+  assert.match(refusal.message, /was not sent/)
+  assert.deepEqual(
+    [told.filter((line) => line.startsWith('1')).at(-1), told.at(-1)],
+    ['1.1 secret', '2.1 secret'],
+  )
+})
+
 // Value: protects=the learner is told that nobody saw the end of a drag which the page hides, and the page is sent one end more at most; fails_when=nothing is said of it, or Codebook ends the drag at each look; no_claim=what the page does with the event
 test('an end of a drag that the page hides from others is told as not seen', async (context) => {
   // Arrange: the page's own listener at the window comes first and keeps the event from every later one.
