@@ -1,7 +1,7 @@
 import {
   HTTP_REDIRECT_STATUS_END,
   HTTP_REDIRECT_STATUS_MIN,
-  REVERSE_PROXY_OWN_REDIRECT_HOP_LIMIT,
+  OWN_REDIRECT_HOP_LIMIT,
 } from '../constants'
 
 /**
@@ -53,7 +53,7 @@ export async function followOwnRedirects(
   const ownOrigin = new URL(startUrl).origin
   let url = startUrl
   let response = await send(url)
-  for (let hop = 0; hop < REVERSE_PROXY_OWN_REDIRECT_HOP_LIMIT; hop += 1) {
+  for (let hop = 0; hop < OWN_REDIRECT_HOP_LIMIT; hop += 1) {
     const target = redirectTargetOf(response, url)
     // Not a redirect: this is the final answer.
     if (target === undefined) return response

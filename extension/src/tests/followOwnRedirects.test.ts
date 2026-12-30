@@ -76,7 +76,7 @@ test('a redirect to another origin is returned as the failed answer and never as
 })
 
 // Value: protects=a redirect loop ending at the hop limit; fails_when=the walk never stops; why_new=redirects are followed by hand now; seam=stand-in send; no_claim=none
-test('a redirect loop on the dev server origin stops after five hops with the redirect answer', async () => {
+test('a redirect loop on the dev server origin stops after 20 hops with the redirect answer', async () => {
   // Arrange
   const { asked, send } = answers({ [`${OWN}/`]: redirect(307, '/') })
 
@@ -85,7 +85,29 @@ test('a redirect loop on the dev server origin stops after five hops with the re
 
   // Assert
   assert.equal(response.status, 307)
-  assert.equal(asked.length, 6)
+  assert.equal(asked.length, 21)
+})
+
+// Value: protects=a root page that leads over several redirects (a language, a sign-in, a start page), which a browser follows as well; fails_when=the start is refused after fewer redirects than `fetch` follows; no_claim=a real server
+test('a root page behind seven redirects is read to its end', async () => {
+  // Arrange
+  const { asked, send } = answers({
+    [`${OWN}/`]: redirect(307, '/1'),
+    [`${OWN}/1`]: redirect(307, '/2'),
+    [`${OWN}/2`]: redirect(307, '/3'),
+    [`${OWN}/3`]: redirect(307, '/4'),
+    [`${OWN}/4`]: redirect(307, '/5'),
+    [`${OWN}/5`]: redirect(307, '/6'),
+    [`${OWN}/6`]: redirect(307, '/7'),
+    [`${OWN}/7`]: new Response('page', { status: 200 }),
+  })
+
+  // Act
+  const response = await followOwnRedirects(`${OWN}/`, undefined, send)
+
+  // Assert
+  assert.equal(response.status, 200)
+  assert.equal(asked.length, 8)
 })
 
 // Value: protects=a root that redirects to the public host being ready instead of failing or being resolved outside the pin; fails_when=ready follows the redirect with the global fetch or reads the 3xx as a failed root; why_new=D24 rootAnswer follows redirects by hand for a declared origin; seam=launchDevelopmentServer with a stand-in executable; no_claim=a real Next; the declared origin in readyEntry's redirect rules is covered by lane F's entry-response cases

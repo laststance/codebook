@@ -324,8 +324,8 @@ export const REVERSE_PROXY_PROBE_PROFILE_REMOVE_RETRIES = 20
 export const REVERSE_PROXY_PROBE_PROFILE_REMOVE_RETRY_DELAY_MS = 100
 /** How long the `ps` query that binds the proof's answering process to the spawned process group may take. */
 export const REVERSE_PROXY_PROCESS_QUERY_TIMEOUT_MS = 5_000
-/** How many redirects the readiness request of a reverse proxy run follows by hand before it gives up. */
-export const REVERSE_PROXY_OWN_REDIRECT_HOP_LIMIT = 5
+/** How many redirects of the root page {@link followOwnRedirects} follows by hand before it gives up: as many as `fetch` follows by itself. */
+export const OWN_REDIRECT_HOP_LIMIT = 20
 /** The room the child that prints the operating system's trust store gets for its output (a few hundred certificates are well under it). */
 export const REVERSE_PROXY_SYSTEM_CERTIFICATES_MAX_BUFFER_BYTES =
   16 * 1024 * 1024
