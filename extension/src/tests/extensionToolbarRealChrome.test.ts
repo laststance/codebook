@@ -438,7 +438,11 @@ test(
     if (!chrome) return
     // Arrange
     const run = await openSurface(context, chrome, {
-      manifest: { action: { default_popup: 'shelf.html' } },
+      // Without a worker: its start is no part of a drag, and a busy machine can hold it up.
+      manifest: {
+        action: { default_popup: 'shelf.html' },
+        background: undefined,
+      },
       files: {
         'shelf.html': `<style>div { width: 200px; height: 40px }</style>
 <div id="tea" draggable="true">Tea</div><div id="bread">Bread</div><script src="shelf.js"></script>\n`,
