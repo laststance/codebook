@@ -18,8 +18,8 @@ export type GestureTargetPlace = 'there' | 'moved' | 'gone'
 interface GestureWatch {
   /** What was noted until now. */
   read(): GestureEvent[]
-  /** Looks at the target by the very element that was found before the gesture, never by its selector. */
-  targetPlace(x: number, y: number): GestureTargetPlace
+  /** Looks at the target by the very element that was found before the gesture, never by its selector; or at the one that the caller found in its place. */
+  targetPlace(x: number, y: number, standIn?: Element): GestureTargetPlace
   /** Takes the listeners away and tells what was noted. */
   end(): GestureEvent[]
 }
@@ -110,9 +110,9 @@ export function watchGestureInPage(
     }))
   return {
     read,
-    targetPlace(x, y) {
-      if (!to?.isConnected) return 'gone'
-      const isThere = Array.from(to.getClientRects()).some(
+    targetPlace(x, y, target = to) {
+      if (!target?.isConnected) return 'gone'
+      const isThere = Array.from(target.getClientRects()).some(
         (box) =>
           box.left <= x && x <= box.right && box.top <= y && y <= box.bottom,
       )

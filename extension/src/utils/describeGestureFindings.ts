@@ -8,6 +8,8 @@ export type GestureFindings = {
   endsWith?: 'drop' | 'pointerup'
   /** For a drag: where the target lay right before the drag was let go, by its own box and not by what stands topmost there. */
   targetPlace?: GestureTargetPlace
+  /** For a drag: whether the page had put another element in the target's place by then, which the target's selector names now. */
+  isTargetDrawnAnew?: boolean
   /** For a drag of the browser: whether the page got its `dragend` only after a stop in `drop` was continued. */
   isDragendLate?: boolean
 }
@@ -47,25 +49,43 @@ function dragHoldFinding(
   )
 }
 
+/** Said of a target that is still on the page, but no longer where the drag ends. */
+const MADE_ROOM =
+  'the target had moved away from there while the page answered the drag'
+
+/** Says that nobody saw the page get the end of a drag, and what that can mean. */
+function unseenEndFinding({
+  endsWith,
+  targetPlace,
+  isTargetDrawnAnew,
+}: GestureFindings): string {
+  if (endsWith === 'pointerup')
+    return `the drag was let go at its target, but Codebook saw no pointerup event on the page. ${MAY_BE_STOPPED}`
+  const unseenDrop =
+    'the drag was let go at its target, but Codebook saw no drop event on the page: a page gets none where it does not accept the drop'
+  // A page that draws anew at each move takes the target away once more as the browser asks it right before the drop.
+  if (isTargetDrawnAnew)
+    return `${unseenDrop}, or where it takes the target away in that moment, which alone gets the event then.`
+  return targetPlace === 'moved'
+    ? `${unseenDrop}, and ${MADE_ROOM}.`
+    : `${unseenDrop}.`
+}
+
 /** Says where a drag ended, when it did not end on its target. */
 function dragEndFinding(
-  { events, endsWith, targetPlace }: GestureFindings,
+  findings: GestureFindings,
   shown: ShownElement,
 ): string | undefined {
+  const { events, endsWith, targetPlace } = findings
   const event = events.findLast(({ name }) => name === endsWith)
   const hasMoved = targetPlace === 'moved'
-  const madeRoom =
-    'the target had moved away from there while the page answered the drag'
-  if (event === undefined)
-    return endsWith === 'drop'
-      ? `the drag was let go at its target, but Codebook saw no drop event on the page: a page gets none where it does not accept the drop${hasMoved ? `, and ${madeRoom}` : ''}.`
-      : `the drag was let go at its target, but Codebook saw no pointerup event on the page. ${MAY_BE_STOPPED}`
+  if (event === undefined) return unseenEndFinding(findings)
   if (event.isOnTarget) return undefined
   // A pointer drag is judged by where the target lies: the dragged element holds the pointer in many lists, or a preview goes with it, and either gets the release by the page's own wish.
   if (endsWith === 'pointerup' && !hasMoved) return undefined
   const got = `the page got its ${event.name} on ${shown(event)}, not on the target`
   return hasMoved
-    ? `the drag was let go where its target had stood, and ${got}: ${madeRoom}.`
+    ? `the drag was let go where its target had stood, and ${got}: ${MADE_ROOM}.`
     : `the drag was let go over its target, and ${got}.`
 }
 
@@ -102,6 +122,9 @@ export function describeGestureFindings(
       : [
           dragHoldFinding(findings.events, shown),
           dragWayFinding(findings.events),
+          findings.isTargetDrawnAnew
+            ? 'the page drew the target anew while it answered the drag, so Codebook let go on the element that its selector names now.'
+            : undefined,
           dragEndFinding(findings, shown),
           findings.isDragendLate
             ? 'a stop stood in drop, so the page got dragend only afterwards, and with dropEffect none, as if nothing had been dropped.'

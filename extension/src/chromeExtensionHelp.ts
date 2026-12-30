@@ -598,6 +598,7 @@ const GESTURES_HELP = {
     '{ kind: "drag", selector, to }: takes hold of the middle of selector and lets it go on the middle of to. Both have to be on the screen at once, reached by the pointer, and not at one place.',
     'The page decides the way. Where it lets the browser drag (draggable, dragstart), it gets dragenter, dragover and drop with its own data, and no mouseup, as by hand. Where it follows the pointer itself, or prevents dragstart, it gets pointermove and pointerup. A stop can stand in any of these handlers; after one in drop the page gets its dragend with dropEffect none, and valueNotes says so.',
     'A list that makes room while an entry is dragged over it moves the target away: the drag is let go at the place all the same, as by hand, and valueNotes says so.',
+    'A page that draws its list anew meanwhile puts another element in the place of the target: where the selector of to names one element again and that stands at the place, the drag is let go on it, and valueNotes says so.',
     'Between two inputs Codebook waits until no stop is open in any part of the run, so a stop shows the state of that moment.',
   ],
   toolbar: [
@@ -628,7 +629,7 @@ const GESTURES_HELP = {
     code: 'INPUT_PARTIAL with details.reason: the page got a part, and the run has ended without another input.',
     reasons: {
       'drag-target-gone':
-        'the page took the target away while it was dragged over',
+        'the page took the target away while it was dragged over, and no single element of the same selector stands at the place',
       'drag-data-missing':
         'the page began a drag of the browser, which did not hand over what is dragged',
       'drag-began-late':

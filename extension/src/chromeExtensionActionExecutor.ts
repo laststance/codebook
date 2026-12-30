@@ -861,12 +861,8 @@ class ClickExecution {
     const { cdp, pauseState, surfaceSessionId } = this.input
     return {
       send: (method, params) => this.send(method, params),
-      select: async (selector, contextId) => {
-        const objectId = await this.select(selector, contextId)
-        if (objectId === undefined)
-          throw this.selectorFailure(selector, 'click')
-        return objectId
-      },
+      select: (selector, contextId) => this.select(selector, contextId),
+      notFound: (selector) => this.selectorFailure(selector, 'click'),
       untilRunning: (): Promise<void> => this.untilRunning(),
       pauseState,
       sleep: (delayMs): Promise<void> =>

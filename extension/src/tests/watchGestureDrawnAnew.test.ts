@@ -149,3 +149,24 @@ test('a row that goes with the handle that was pressed counts as dragged from th
     ],
   )
 })
+
+// Value: protects=a drag is let go on what was put in the target's place only where that stands: the caller learns of the new element what it learns of the old one; fails_when=the old element answers for the new one; no_claim=how the new one is found (extensionGesture)
+test('the element in the place of the target is asked for by itself', (context) => {
+  // Arrange
+  fakeWindow(context)
+  const bread = new FakeElement('li', 'bread', 100)
+  const watch = watchDrag(new FakeElement('li', 'tea'), bread)
+  const placeOf = (element: FakeElement) =>
+    watch.targetPlace(120, 120, element as unknown as Element)
+
+  // Act
+  bread.isConnected = false
+  const places = [
+    watch.targetPlace(120, 120),
+    placeOf(new FakeElement('li', 'bread', 100)),
+    placeOf(new FakeElement('li', 'bread', 300)),
+  ]
+
+  // Assert
+  assert.deepEqual(places, ['gone', 'there', 'moved'])
+})

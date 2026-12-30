@@ -21,8 +21,10 @@ export type ExtensionGestureSurface = {
     method: string,
     params: Record<string, unknown>,
   ): Promise<Record<string, unknown>>
-  /** Finds the one element of a selector in the given world of the page. @throws The run's refusal when there is not exactly one. */
-  select(selector: string, contextId: number): Promise<string>
+  /** Finds the one element of a selector in the given world of the page; `undefined` when there is not exactly one. */
+  select(selector: string, contextId: number): Promise<string | undefined>
+  /** The run's refusal of a selector that names no element, or more than one. */
+  notFound(selector: string): StudyError
   /** Waits until no part of the run is paused. @throws Once the run goes on no more. */
   untilRunning(): Promise<void>
   pauseState: Pick<ExtensionPauseState, 'isPaused' | 'onChange'>
@@ -140,7 +142,15 @@ export class GesturePage {
     return new GesturePage(surface, executionContextId)
   }
 
-  find(selector: string): Promise<string> {
+  /** Finds the element of a declared end. @throws The run's refusal when there is not exactly one. */
+  async find(selector: string): Promise<string> {
+    const elementId = await this.findNow(selector)
+    if (elementId === undefined) throw this.surface.notFound(selector)
+    return elementId
+  }
+
+  /** Looks what a selector names at this moment; `undefined` when it is not exactly one element. */
+  findNow(selector: string): Promise<string | undefined> {
     return this.surface.select(selector, this.contextId)
   }
 

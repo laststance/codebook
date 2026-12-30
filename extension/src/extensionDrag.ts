@@ -179,18 +179,34 @@ class ExtensionDrag implements PreparedExtensionGesture {
     return true
   }
 
-  /** Looks where the target stands now. @throws The partial failure when the page took it away: what stands there instead is not what was declared. */
-  private async targetPlace(): Promise<'there' | 'moved'> {
-    await this.surface.untilRunning()
-    const place = targetPlaceSchema.parse(
+  /** Asks where the target stands against the end of the drag, or the element that was found in its place. */
+  private async placeOfTarget(standInId?: string) {
+    return targetPlaceSchema.parse(
       await this.page.ask(
         this.watchId,
-        'function(x, y) { return this.targetPlace(x, y) }',
-        [{ value: this.end.x }, { value: this.end.y }],
+        'function(x, y, standIn) { return this.targetPlace(x, y, standIn) }',
+        [
+          { value: this.end.x },
+          { value: this.end.y },
+          standInId === undefined ? {} : { objectId: standInId },
+        ],
       ),
     )
+  }
+
+  /** Looks what the drag is let go on. @throws The partial failure when the page took the target away: what stands there instead is not what was declared. */
+  private async lookAtEnd(): Promise<DragEnding> {
+    await this.surface.untilRunning()
+    const place = await this.placeOfTarget()
     // A target that only moved made room, as a list does under a dragged entry: a hand lets go there too.
-    if (place !== 'gone') return place
+    if (place !== 'gone') return { targetPlace: place }
+    // A list that draws its rows anew has another element there under the same selector: a hand does not see the difference.
+    const standInId = await this.page.findNow(this.gesture.to)
+    if (
+      standInId !== undefined &&
+      (await this.placeOfTarget(standInId)) === 'there'
+    )
+      return { targetPlace: 'there', isTargetDrawnAnew: true }
     throw partialGesture(
       this.gesture,
       `the page took the target (${this.gesture.to}) away while it was dragged over, so nothing was let go.`,
@@ -206,13 +222,13 @@ class ExtensionDrag implements PreparedExtensionGesture {
     // Over the target twice, as a hand that comes to rest: a page can prepare its place at the first.
     for (const type of ['dragEnter', 'dragOver', 'dragOver'] as const)
       await this.input(() => dispatch(type))
-    const place = await this.targetPlace()
+    const ending = await this.lookAtEnd()
     await surface.untilRunning()
     this.hasSentAll = true
     await dispatch('drop')
     return {
+      ...ending,
       endsWith: 'drop',
-      targetPlace: place,
       isDragendLate: await this.giveLostDragend(() => dispatch('dragCancel')),
     }
   }
@@ -262,12 +278,12 @@ class ExtensionDrag implements PreparedExtensionGesture {
     }
     // Once more at the end: a page that reads the pointer's way sees it at rest.
     await this.move(end)
-    const place = await this.targetPlace()
+    const ending = await this.lookAtEnd()
     await surface.untilRunning()
     this.assertPointerAlone()
     this.hasSentAll = true
     await sendMouse(surface, 'mouseReleased', end, 'left')
-    return { endsWith: 'pointerup', targetPlace: place }
+    return { ...ending, endsWith: 'pointerup' }
   }
 }
 

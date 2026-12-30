@@ -431,37 +431,129 @@ test('a drag is made where both ends fit on the screen once the page is scrolled
   assert.equal(await page.read('state.textContent'), 'Bread got a cup')
 })
 
-// Value: protects=a drop never goes to something that only looks like the declared target: the run ends before the button is let go; fails_when=the new element gets the drop; no_claim=whether the page would have taken it
-test('a target that the page replaces while it is dragged over ends the drag before the drop', async (context) => {
+for (const { name, script } of [
+  {
+    name: 'puts another element in its place',
+    script: `const jam = document.createElement('div')
+    jam.id = 'jam'
+    jam.className = 'box'
+    bread.replaceWith(jam)`,
+  },
+  {
+    name: 'draws it anew somewhere else',
+    script: `const moved = bread.cloneNode(true)
+    moved.style.marginTop = '200px'
+    bread.replaceWith(moved)`,
+  },
+  {
+    name: 'draws it anew twice',
+    script: 'bread.replaceWith(bread.cloneNode(true), bread.cloneNode(true))',
+  },
+]) {
+  // Value: protects=a drop never goes to something that is not the declared target, or where nobody can say which one it is: the run ends before the button is let go; fails_when=another element gets the drop; no_claim=whether the page would have taken it
+  test(`a page that takes the target away and ${name} ends the drag before the drop`, async (context) => {
+    // Arrange
+    const page = await openGesturePage(
+      context,
+      shelf(`tea.draggable = true
+  document.addEventListener('dragover', (event) => event.preventDefault())
+  document.addEventListener('dragover', () => {
+    ${script}
+  }, { once: true })`),
+    )
+    if (!page) return
+
+    // Act
+    const failure = await failureOf(page.perform(dragOf('#tea', '#bread')))
+
+    // Assert
+    assert.equal(failure.code, 'INPUT_PARTIAL')
+    assert.equal(
+      failure.message,
+      'Operation 1 (Move Tea) did not end: the page took the target (#bread) away while it was dragged over, so nothing was let go.',
+    )
+    assert.deepEqual(failure.details, {
+      clickIndex: 1,
+      sent: 'partly',
+      reason: 'drag-target-gone',
+    })
+    assert.equal(page.told.inputs.includes('drop'), false)
+    assert.deepEqual(page.told.notes, [
+      'Operation 1 (Move Tea) did not end: the page got only the first part of it.',
+    ])
+  })
+}
+
+/** A list that is drawn anew from its data, as pages without a library do; `script` says when. */
+const redrawnList = (script: string): string => `<!doctype html>
+<style>li { height: 30px; margin: 6px 0 }</style>
+<ul id="list"></ul><p id="state"></p>
+<script>
+  let rows = ['tea', 'bread', 'milk'], held
+  const list = document.querySelector('#list'), state = document.querySelector('#state')
+  const put = (over) => {
+    rows = rows.filter((id) => id !== held)
+    rows.splice(rows.indexOf(over) + 1, 0, held)
+    draw()
+    state.textContent = rows.join(' ')
+  }
+  const draw = () => list.replaceChildren(...rows.map((id) => {
+    const row = Object.assign(document.createElement('li'), { id, textContent: id, draggable: true })
+    row.addEventListener('dragover', (event) => event.preventDefault())
+    row.addEventListener('drop', () => put(id))
+    return row
+  }))
+  list.addEventListener('dragstart', (event) => { held = event.target.id })
+  draw()
+  ${script}
+</script>`
+
+for (const { name, script, more } of [
+  {
+    name: 'once the drag has begun',
+    script: "list.addEventListener('dragstart', () => setTimeout(draw))",
+    more: '',
+  },
+  {
+    // The browser asks the page once more right before the drop, and lets go on the row that it asked, which is on the page no more.
+    name: 'at each move over it',
+    script: "list.addEventListener('dragover', draw)",
+    more: ' Then the drag was let go at its target, but Codebook saw no drop event on the page: a page gets none where it does not accept the drop, or where it takes the target away in that moment, which alone gets the event then.',
+  },
+]) {
+  // Value: protects=a list that draws its rows anew during a drag is dragged as by hand, and the learner reads that its target is a new element; fails_when=the run ends because the first element is gone, or the drop is told as one on another element; no_claim=lists that show the row at its new place meanwhile
+  test(`a list that draws its rows anew ${name} gets the drop on the row of that name`, async (context) => {
+    // Arrange
+    const page = await openGesturePage(context, redrawnList(script))
+    if (!page) return
+
+    // Act
+    await page.perform(dragOf('#tea', '#milk'))
+
+    // Assert
+    assert.equal(await page.read('state.textContent'), 'bread milk tea')
+    assert.deepEqual(page.told.notes, [
+      `Operation 1 (Move Tea): the page drew the target anew while it answered the drag, so Codebook let go on the element that its selector names now.${more}`,
+    ])
+  })
+}
+
+// Value: protects=a list that draws its rows anew as the button goes down, to mark the row, is not told as if another row had been dragged; fails_when=a sentence says so; no_claim=a page that puts another row there
+test('a list that draws its rows anew at the press is dragged without a sentence about another row', async (context) => {
   // Arrange
   const page = await openGesturePage(
     context,
-    shelf(`tea.draggable = true
-  document.addEventListener('dragover', (event) => {
-    event.preventDefault()
-    const old = document.querySelector('#bread')
-    old.replaceWith(old.cloneNode(true))
-  })`),
+    redrawnList("list.addEventListener('pointerdown', draw)"),
   )
   if (!page) return
 
   // Act
-  const failure = await failureOf(page.perform(dragOf('#tea', '#bread')))
+  await page.perform(dragOf('#tea', '#milk'))
 
   // Assert
-  assert.equal(failure.code, 'INPUT_PARTIAL')
-  assert.equal(
-    failure.message,
-    'Operation 1 (Move Tea) did not end: the page took the target (#bread) away while it was dragged over, so nothing was let go.',
-  )
-  assert.deepEqual(failure.details, {
-    clickIndex: 1,
-    sent: 'partly',
-    reason: 'drag-target-gone',
-  })
-  assert.equal(page.told.inputs.includes('drop'), false)
+  assert.equal(await page.read('state.textContent'), 'bread milk tea')
   assert.deepEqual(page.told.notes, [
-    'Operation 1 (Move Tea) did not end: the page got only the first part of it.',
+    'Operation 1 (Move Tea): the page drew the target anew while it answered the drag, so Codebook let go on the element that its selector names now.',
   ])
 })
 
