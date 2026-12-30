@@ -32,8 +32,12 @@ export function operationsOf(events) {
   for (const { type, index, kind, title, outcome, stopIndex } of events) {
     if (type === 'operation')
       operations.push({ kind, title, outcome: 'did not end', stops: [] })
+    // The end's title counts, as in the replay: at the start a typed text is still hidden in it, since nobody has looked at its field yet.
     if (type === 'operation-end' && operations[index - 1])
-      operations[index - 1].outcome = outcome
+      Object.assign(operations[index - 1], {
+        outcome,
+        title: title ?? operations[index - 1].title,
+      })
     // A stop of the opening pauses before there is an operation.
     if (type === 'pause-open') operations.at(-1)?.stops.push(stopIndex)
   }
