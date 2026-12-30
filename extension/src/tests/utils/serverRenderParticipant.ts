@@ -500,6 +500,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
     },
     async subscribe(): Promise<void> {},
     aggregateScreencastTelemetry(): void {},
+    async leaveWorkerThreads(): Promise<void> {},
     close(): void {
       if (this.closed) return
       this.closed = true

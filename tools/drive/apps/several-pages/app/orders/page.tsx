@@ -1,12 +1,13 @@
 import Link from 'next/link'
 
 import { listOrders } from '../../lib/orders'
+import { totalInThread } from '../../lib/total-in-thread'
 
 export const dynamic = 'force-dynamic'
 
 export default async function OrdersPage() {
   const orders = listOrders()
-  const total = orders.reduce((sum, { count }) => sum + count, 0)
+  const total = await totalInThread(orders)
   return (
     <main>
       <h1>Orders</h1>

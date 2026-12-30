@@ -59,6 +59,7 @@ import type {
 } from './constants'
 import {
   ACTIVE_TIMEOUT_MS,
+  DEBUG_PROXY_ANSWER_TIMEOUT_MS,
   API_PROCESS_PROBE_MS,
   LARAVEL_ADAPTER,
   NEXT_LIBRARY_WRAPPED_WAIT_MS,
@@ -13203,6 +13204,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
               )
               this.alive()
               const identity = await target.verify(candidate, this.abort.signal)
+              this.alive()
+              await candidate.leaveWorkerThreads(DEBUG_PROXY_ANSWER_TIMEOUT_MS)
               this.alive()
               this.recordVerifiedServerCandidate(session, identity)
               matches.push({ session, cdp: candidate, identity })

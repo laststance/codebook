@@ -1877,6 +1877,7 @@ export async function configuredRuntimeHarness(
       pageSubscriptions.push(...events)
     },
     aggregateScreencastTelemetry(): void {},
+    async leaveWorkerThreads(): Promise<void> {},
     close(): void {
       if (this.closed) return
       this.closed = true
