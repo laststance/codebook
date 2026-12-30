@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.2.210.0] - 2026-12-30 (development candidate)
+
+Cycle 0214 ([Issue #518](https://github.com/laststance/codebook/issues/518)), a feature cycle, first of three parts. **Ask what your extension does the moment it opens, and what it sends.** The run follows the popup or page and the service worker from their first statement on, and tells at each stop what had been sent. MCP API 1.79, skill 1.1.25.
+
+### Added
+
+- **A stop can stand on what an extension does as it opens:** the first statement of the popup, of an extension page or of the service worker, a `DOMContentLoaded` handler, or what they do next. Until now that code had run before the debugger came. `afterClick` on a stop names the operation in which it pauses, 0 for the opening; in another operation the line runs on and the stop stays set.
+- **A question about the opening alone needs no click.** With every stop at the opening, the run reads its result by itself and compares it with the state before the opening.
+- **Each stop tells what the extension had sent up to it,** which part sent it (the popup or page with its own workers, the service worker or the offscreen document), and whether an answer had come: requests of its code, `navigator.sendBeacon`, event streams and WebSockets. What is loaded for pictures, styles, fonts and scripts is only counted. The run lists the requests of every operation too, so one that no stop met is not lost. The replay shows both.
+- **A page behind the popup.** `tab` puts a file of the repository that a browser shows (a web page, a PDF, a picture, text), or an empty page with a title, where the popup finds the page it was opened over.
+- **A popup that the extension sets itself,** by the page in front for example, can be followed too: `surface.path` names it. A start that meets another popup than the declared one names both.
+- **A stop that was not reached says why:** its line ran before or after the operation it names, the run ended before that operation, or the line was not seen to run in it.
+
+### Changed
+
+- The popup or page and the service worker start once, under the debugger. An extension page that connects to its service worker again and again was opened twice before, and a popup of that kind was refused.
+- A popup whose picture never comes goes on without it after 5 s, and a dialog that the extension opens as it starts ends the run with that reason.
+- A stop that the editor or its debugger moves off its line while the run goes on is set anew there. A run once stood at such a place, took it for a breakpoint of the learner's, and could not go on.
+- `codebook_start` answers with the first stop of the opening, and the answers of a start, a continuation and a click name a stop only once its values are read.
+- A popup or page run is saved in a new form (history format 5). An older Codebook does not list such a replay and leaves it on disk; replays saved before open as they did.
+
+### Fixed
+
+- An extension whose script in the page connects to its service worker again each time the worker ends can be started. Such a start ended with "The extension’s service worker did not stop in time."
+
+### Security
+
+- A request is told by its method and host, with its path only for a server on this computer, never with a query, a header or a body. A path or host that holds a credential or a text typed into a password field reads `[masked]`.
+
 ## [0.2.209.0] - 2026-12-29 (development candidate)
 
 Cycle 0204 ([Issue #520](https://github.com/laststance/codebook/issues/520)), a feature cycle, last of three parts. **Ask what happens when you sign in with another service.** The run follows the way over that service's site and back, pauses in the code your application takes you back with and goes on to the page behind it, in one run and one replay. MCP API 1.78, skill 1.1.24.
