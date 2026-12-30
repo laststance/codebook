@@ -539,6 +539,20 @@
       "drawnAt": "2026-12-30",
       "cycle": "0214",
       "use": "what becomes of a number that is too large on the settings page of the popup, VS Code, Claude Code extension: asked without the word extension, the chat chose the run of the extension at once (the choice repaired after the trial before); every statement true, but both runs ended at the moment the extension set the number back to its limit, which Codebook took for a failed input, and one start said that there is no Node on a busy machine (both repaired)"
+    },
+    {
+      "repository": "doshidak/showdex",
+      "revision": "165abdb05ad08c5b286f71e21cc1907852efd76f",
+      "drawnAt": "2026-12-30",
+      "cycle": "0214",
+      "use": "drawn for an extension that is operated by a drag or a right click and not tried: it has no popup and no page of its own, all of it runs inside one foreign website, which Codebook does not open (named in Issue 518 as not in this cycle)"
+    },
+    {
+      "repository": "mengxi-ream/read-frog",
+      "revision": "22cfec9248984e9da1bfafb29ba0e1efeb63109c",
+      "drawnAt": "2026-12-30",
+      "cycle": "0214",
+      "use": "drawn for an extension that is operated by a drag or a right click, Cursor, Agent, Grok 4.6 High"
     }
   ]
 }
