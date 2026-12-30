@@ -918,7 +918,7 @@ export function createProtocol(service: StudyService): McpServer {
     [
       'repository',
       'codebook://{instance}/repository',
-      'Retained books/revisions and validation failures in the selected workspace.',
+      'The latest retained books with their revisions and validation failures in the selected workspace, and the ids of older ones, which stay readable.',
     ],
     [
       'book',

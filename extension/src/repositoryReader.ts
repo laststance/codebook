@@ -6,6 +6,7 @@ import * as vscode from 'vscode'
 import type { z } from 'zod'
 
 import {
+  OLDER_BOOKS_ROUTE,
   REPOSITORY_FIXED_READING_SECTIONS,
   REPOSITORY_READER_DEBOUNCE_MS,
   REPOSITORY_READER_READY_TIMEOUT_MS,
@@ -24,7 +25,11 @@ import {
   type RepositorySelection,
 } from './learnerSchemas'
 import type { LearningLibrary } from './learningLibrary'
-import { RepositoryBookStore } from './repositoryBook'
+import {
+  RepositoryBookStore,
+  type ListedBook,
+  type RepositoryBookList,
+} from './repositoryBook'
 import type { BookObservationBinding, OpenBookInput } from './repositorySchemas'
 import { RepositorySourceService } from './repositorySource'
 import {
@@ -96,9 +101,6 @@ function tellAgentWikiKeyboardOnce(sentence: string): void {
   void showPlainNotice(vscode.window, 'information', sentence)
 }
 
-/** One Wiki of the library's list, as {@link RepositoryBookStore.list} answers it. */
-type CatalogEntry = RepositoryViewMessage['catalog'][number]
-
 /**
  * Names the first article of a listed Wiki, for {@link firstSelection} and for the entry's command in the editor's Repository Wiki view.
  * @param entry - The listed Wiki, if there is one.
@@ -106,7 +108,7 @@ type CatalogEntry = RepositoryViewMessage['catalog'][number]
  * @example firstArticleOf({ bookId: 'book-1', status: 'unavailable' }) // => undefined
  */
 function firstArticleOf(
-  entry: CatalogEntry | undefined,
+  entry: ListedBook | undefined,
 ): RepositorySelection | undefined {
   if (!entry?.revision || !entry.firstNodeId) return undefined
   return {
@@ -118,7 +120,7 @@ function firstArticleOf(
 }
 
 /** Words what the editor's Repository Wiki view shows beside a listed Wiki's title. @example catalogEntryNote({ bookId: 'book-1', status: 'unavailable' }) // => 'Unavailable' */
-function catalogEntryNote(entry: CatalogEntry): string | undefined {
+function catalogEntryNote(entry: ListedBook): string | undefined {
   if (entry.status === 'unavailable') return 'Unavailable'
   return entry.revision ? `Revision ${entry.revision}` : undefined
 }
@@ -127,10 +129,10 @@ function catalogEntryNote(entry: CatalogEntry): string | undefined {
  * Names the first article of the first Wiki the library can open; {@link RepositoryReader.open} shows it when neither the caller, the saved progress nor the reader names one.
  * @param catalog - The library's Wikis in their listed order.
  * @returns The article's selection, or `undefined` when no Wiki is available or the first available one names no article.
- * @example firstSelection(await store.list()) // => { bookId: 'book-1', revision: '…', nodeId: 'overview', anchorIndex: 0 }
+ * @example firstSelection((await store.list()).books) // => { bookId: 'book-1', revision: '…', nodeId: 'overview', anchorIndex: 0 }
  */
 function firstSelection(
-  catalog: RepositoryViewMessage['catalog'],
+  catalog: readonly ListedBook[],
 ): RepositorySelection | undefined {
   return firstArticleOf(catalog.find((entry) => entry.status === 'available'))
 }
@@ -343,7 +345,9 @@ export class RepositoryReader {
   private readonly disposables: vscode.Disposable[] = []
   private readonly watchers: vscode.Disposable[] = []
   private readonly changes = new vscode.EventEmitter<void>()
-  private catalog: RepositoryViewMessage['catalog'] = []
+  private catalog: ListedBook[] = []
+  /** How many older books the library keeps that {@link catalog} leaves out. */
+  private unlistedBooks = 0
   private book?: Awaited<ReturnType<RepositoryBookStore['read']>>
   private selection?: RepositorySelection
   private progress?: LearnerProgress
@@ -395,16 +399,7 @@ export class RepositoryReader {
       ),
       vscode.window.registerTreeDataProvider('codebook.repositoryWiki', {
         onDidChangeTreeData: this.changes.event,
-        getChildren: () =>
-          this.catalog.length
-            ? this.catalog
-            : [
-                {
-                  bookId: '',
-                  title: 'Open Repository Wiki',
-                  status: 'available' as const,
-                },
-              ],
+        getChildren: () => this.wikiViewEntries(),
         getTreeItem: (entry) => ({
           label: entry.title ?? entry.bookId,
           description: catalogEntryNote(entry),
@@ -432,6 +427,28 @@ export class RepositoryReader {
     )
     // A reader made after a change of the folders or a restart of the extension host retires the copies the reader before it left (row 652).
     this.retireCopiesOfEarlierReaders()
+  }
+
+  /**
+   * Gives the rows of the editor's Repository Wiki view; asked by the editor whenever the library's list changed.
+   * @returns The listed books, and behind them a row that tells of older ones; one row that opens the Wiki for an empty library. A row without a book opens the Wiki as it was left.
+   * @example this.wikiViewEntries().at(-1)?.title // => '7 older books'
+   */
+  private wikiViewEntries(): ListedBook[] {
+    if (!this.catalog.length)
+      return [
+        { bookId: '', title: 'Open Repository Wiki', status: 'available' },
+      ]
+    if (!this.unlistedBooks) return this.catalog
+    return [
+      ...this.catalog,
+      {
+        bookId: '',
+        title: `${this.unlistedBooks} older ${this.unlistedBooks === 1 ? 'book' : 'books'}`,
+        status: 'available',
+        reason: OLDER_BOOKS_ROUTE,
+      },
+    ]
   }
 
   /** Lazily shares the existing ledger without starting Chrome, a debugger, or a study run. @example service.repository = await reader.storage() */
@@ -493,13 +510,10 @@ export class RepositoryReader {
     try {
       const store = await this.storage()
       this.assertCurrent(generation)
-      const [catalog, learner] = await Promise.all([
-        store.list(),
-        readLearnerProgress(store.library),
-      ])
+      const library = await this.readLibrary(store, input)
       this.assertCurrent(generation)
       initialFocus.assertRetained()
-      const selection = this.takeCatalog(catalog, learner, input)
+      const selection = this.takeCatalog(library)
       const book =
         selection && (await store.read(selection.bookId, selection.revision))
       this.assertCurrent(generation)
@@ -595,28 +609,46 @@ export class RepositoryReader {
   }
 
   /**
-   * Takes in the library's Wikis and the learner's progress, and names the article to open; called by {@link open} once both were read.
-   * @param catalog - The library's Wikis.
-   * @param learner - The learner's progress, or why it could not be read.
+   * Reads the learner's progress and the library's list; called by {@link open}. The progress comes first: the list has to hold the book that is opened also when it is older than every other one there.
+   * @param store - The library.
    * @param input - The article the caller asked for.
-   * @returns That article, else the learner's saved one, the one shown last or the library's first; `undefined` for an empty library.
-   * @throws When the selection has no valid form.
-   * @example this.takeCatalog(catalog, { progress: undefined, error: undefined }, undefined)?.nodeId // => 'overview'
+   * @returns The list, the progress or why it could not be read, and the article to open: the one asked for, else the learner's saved one or the one shown last.
+   * @example (await this.readLibrary(store, undefined)).requested?.nodeId // => 'checkout', where the learner left the Wiki
    */
-  private takeCatalog(
-    catalog: RepositoryViewMessage['catalog'],
-    learner: Awaited<ReturnType<typeof readLearnerProgress>>,
+  private async readLibrary(
+    store: RepositoryBookStore,
     input: RepositorySelection | undefined,
-  ): RepositorySelection | undefined {
-    this.catalog = catalog
+  ) {
+    const learner = await readLearnerProgress(store.library)
+    const requested = input ?? this.rememberedSelection(learner.progress)
+    return { learner, requested, list: await store.list(requested?.bookId) }
+  }
+
+  /**
+   * Takes in what {@link readLibrary} read, and names the article to open; called by {@link open} once it is still the current navigation.
+   * @param library - The library's list, the learner's progress and the article asked for.
+   * @returns That article, else the first one listed; `undefined` for an empty library.
+   * @throws When the selection has no valid form.
+   * @example this.takeCatalog({ list, learner: { progress: undefined, error: undefined }, requested: undefined })?.nodeId // => 'overview'
+   */
+  private takeCatalog({
+    list,
+    learner,
+    requested,
+  }: Awaited<ReturnType<RepositoryReader['readLibrary']>>):
+    RepositorySelection | undefined {
+    this.takeBookList(list)
     this.progress = learner.progress
     this.error = learner.error
+    const selection = requested ?? firstSelection(list.books)
+    return selection && repositorySelectionSchema.parse(selection)
+  }
+
+  /** Keeps the library's list for the pane and for the editor's Repository Wiki view, which it asks to draw again; called when an article opens and after a publication. @example this.takeBookList(await store.list()) */
+  private takeBookList({ books, unlistedBookIds }: RepositoryBookList): void {
+    this.catalog = books
+    this.unlistedBooks = unlistedBookIds.length
     this.changes.fire()
-    const requested =
-      input ??
-      this.rememberedSelection(learner.progress) ??
-      firstSelection(catalog)
-    return requested && repositorySelectionSchema.parse(requested)
   }
 
   /**
@@ -1102,15 +1134,14 @@ export class RepositoryReader {
   async published(): Promise<void> {
     const generation = this.generation,
       store = await this.storage(),
-      catalog = await store.list()
+      list = await store.list(this.book?.bookId)
     if (generation !== this.generation || this.disposed) return
-    this.catalog = catalog
-    this.changes.fire()
+    this.takeBookList(list)
     if (this.book)
       this.book = {
         ...this.book,
         latestRevision:
-          catalog.find((entry) => entry.bookId === this.book!.bookId)
+          list.books.find((entry) => entry.bookId === this.book!.bookId)
             ?.revision ?? this.book.latestRevision,
       }
     this.publish()
@@ -2447,6 +2478,7 @@ export class RepositoryReader {
               .map((entry) => `${entry.bookId}: ${entry.reason}`)
               .join('\n')),
       catalog: this.catalog,
+      unlistedBooks: this.unlistedBooks,
       selection,
       book: this.book
         ? { ...this.book, revision: this.withoutSources(this.book.revision) }

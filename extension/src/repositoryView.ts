@@ -5,7 +5,7 @@ import {
   repositorySelectionSchema,
   type RepositorySelection,
 } from './learnerSchemas'
-import type { RepositoryBookStore } from './repositoryBook'
+import type { ListedBook, RepositoryBookStore } from './repositoryBook'
 import type { RepositorySourceService } from './repositorySource'
 import type { citationLearningState } from './utils/citationLearningState'
 
@@ -64,7 +64,10 @@ export interface RepositoryViewMessage {
   loading: boolean
   saving: boolean
   error?: string
-  catalog: Awaited<ReturnType<RepositoryBookStore['list']>>
+  /** The books that the pane offers: the latest ones, and the one it shows ({@link RepositoryBookStore.list}). */
+  catalog: ListedBook[]
+  /** How many older books the library keeps that `catalog` leaves out. */
+  unlistedBooks: number
   selection?: RepositorySelection
   book?: Omit<Awaited<ReturnType<RepositoryBookStore['read']>>, 'revision'> & {
     revision: Omit<

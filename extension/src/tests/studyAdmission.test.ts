@@ -10,6 +10,7 @@ import { StudyError } from '../errors'
 import { LearningLibrary } from '../learningLibrary'
 import { RecordingStore } from '../recordingStore'
 import { RepositoryBookStore } from '../repositoryBook'
+import type { BookPublishIntent } from '../repositorySchemas'
 import { readResource } from '../resources'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { StudyService } from '../service'
@@ -17,6 +18,7 @@ import { createRecordingObserver } from '../utils/createRecordingObserver'
 import { systemTrashName } from '../utils/systemTrashName'
 
 import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
+import { copyBook } from './utils/copyBook'
 import { createConfiguredStudy } from './utils/createConfiguredStudy'
 import {
   REPLAY_READER_REFUSAL,
@@ -33,6 +35,7 @@ const TRASH = systemTrashName()
  * @param fill - Which store already holds one entry before the run starts.
  * @param arrangeBeforeStart - Arranges a condition that holds only once the run starts, after the stores are filled: it may replace the limit setting or act on the service and its store.
  * @param remoteName - `vscode.env.remoteName` of the window the service runs in; `wsl` models a WSL remote window, which has no Trash.
+ * @param earlierBooks - The ids of the books that earlier questions left in the library, before the run's own book `interface` is published.
  * @example const started = await startRunWithStorage(context, 1, 'study')
  * @example const started = await startRunWithStorage(context, 1, 'study', ({ changeLimitSetting }) => changeLimitSetting(0))
  */
@@ -46,6 +49,7 @@ async function startRunWithStorage(
     changeLimitSetting(value: unknown): void
   }) => void = () => {},
   remoteName?: string,
+  earlierBooks: readonly string[] = [],
 ) {
   let service: StudyService | undefined, books: RepositoryBookStore | undefined
   context.after(async () => {
@@ -89,7 +93,7 @@ async function startRunWithStorage(
       )
     ).finish(1)
   books = new RepositoryBookStore(harness.sources, library)
-  await books.publish({
+  const intent: BookPublishIntent = {
     bookId: 'interface',
     expectedRevision: 0,
     key: 'article',
@@ -107,7 +111,13 @@ async function startRunWithStorage(
       ],
       edges: [],
     },
-  })
+  }
+  const [firstBook, ...laterBooks] = earlierBooks
+  if (firstBook) {
+    await books.publish({ ...intent, bookId: firstBook })
+    await copyBook(directory, firstBook, laterBooks)
+  }
+  await books.publish(intent)
   let runtimeAcquisitions = 0
   service = new StudyService(
     {
@@ -265,6 +275,60 @@ test('a run on a study library below its limit prepares and its click reaches th
     started.service.state(started.record).recording.status,
     'recording',
   )
+})
+
+// Value: protects=a learner who asks the 65th question about one repository: its run starts as the first one did; fails_when=the book of the question is refused or the run does not find it, so no run starts in that repository any more (Issue 558); no_claim=a real application
+test('the run of the sixty-fifth question about a repository prepares and its click reaches the application', async (context) => {
+  // Arrange: 64 earlier questions left their books, so this run's book is the 65th.
+  const started = await startRunWithStorage(
+    context,
+    64,
+    'nothing',
+    undefined,
+    undefined,
+    Array.from({ length: 64 }, (_, index) => `question-${index + 1}`),
+  )
+  assert.deepEqual(await readdir(join(started.directory, 'books')), [
+    'interface.book.v2.json',
+  ])
+
+  // Act
+  started.service.action({
+    ...started.receipt,
+    key: 'one',
+    action: 'repository-click',
+  })
+  await waitUntil(
+    () => started.harness.mouse.length > 0,
+    'the click on the application',
+  )
+
+  // Assert
+  assert.equal(started.record.error, undefined)
+  assert.equal(started.record.prepared, true)
+})
+
+// Value: protects=a learner whose saved studies are at their limit and who has 64 books: the refusal names the limit that they can lift, the one of saved studies; fails_when=the refusal speaks of books, or the question's book is not kept
+test('a run on a full study library with sixty-four earlier books is refused for the saved studies, and its book stays', async (context) => {
+  // Arrange / Act: one saved study under a limit of one, and 64 books before this one.
+  const started = await startRunWithStorage(
+    context,
+    1,
+    'study',
+    undefined,
+    undefined,
+    Array.from({ length: 64 }, (_, index) => `question-${index + 1}`),
+  )
+
+  // Assert
+  assert.equal(started.record.error?.code, 'PREREQUISITE_MISSING')
+  assert.equal(
+    started.record.error?.message,
+    'Study library is full. Increase Codebook: Saved Study Limit (codebook.savedStudyLimit) in Settings, or delete a saved study in the Learning Library, before starting another run. Only the learner can do either; an editor agent cannot. Existing learning was kept.',
+  )
+  assert.deepEqual(await readdir(join(started.directory, 'books')), [
+    'interface.book.v2.json',
+  ])
 })
 
 test('a run whose recording slots alone are used up still prepares and reports its recording as failed', async (context) => {

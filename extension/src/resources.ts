@@ -9,6 +9,8 @@ import {
   CONFIGURED_MINIMUM_EXTENSION_VERSION,
   OPEN_SAVED_REPLAY_HELP,
   BOOK_INPUT_LIMIT_BYTES,
+  BOOK_LIST_LIMIT,
+  BOOK_MAX_REVISIONS,
   HTTP_BODY_LIMIT_BYTES,
   PAUSABLE_SOURCE_EXTENSIONS,
   REPOSITORY_SOURCE_LIMIT_BYTES,
@@ -278,6 +280,7 @@ function repositoryHelp() {
         'Trusted local selected Git root. Regular UTF-8 files, no symlinks. This is not a secret-content detector. Nothing runs and no remote repository is fetched.',
       stops: `A run pauses only in ${PAUSABLE_SOURCE_EXTENSIONS.join(', ')} files and in Bash scripts without an extension; codebook://help/<profile> says which of them its runs pause in. Every other source can be cited beside a stop.`,
     },
+    library: `Every published book is kept, however many there are; Codebook removes none. codebook://<instance>/repository describes the ${BOOK_LIST_LIMIT} written last and names older ones by their ids, which open by exact id and revision like any other. A book holds at most ${BOOK_MAX_REVISIONS} revisions: publish the next one under another book id, with expectedRevision 0.`,
     recovery:
       'Source mismatch: reread the exact path and update citations explicitly. Revision conflict: the answer names the current revision; publish the complete document again with that expectedRevision to replace the book, or under another book id to keep it. Lost response: reuse identical key/input to recover the original receipt even after source changes. Missing history: discover saved studies in the library; never run application input as recovery.',
     understanding:

@@ -26,7 +26,8 @@ import type {
 } from './configuredStudySchemas'
 import {
   BOOK_INPUT_LIMIT_BYTES,
-  BOOK_MAX_FILES,
+  BOOK_LIST_LIMIT,
+  BOOK_MAX_REVISIONS,
   BOOK_MAX_SOURCES,
   HTTP_BODY_LIMIT_BYTES,
   INVALID_SAVED_STUDY_LIMIT_MESSAGE,
@@ -2636,7 +2637,9 @@ export class StudyService {
           httpEnvelopeBytes: HTTP_BODY_LIMIT_BYTES,
           sourceBytes: REPOSITORY_SOURCE_LIMIT_BYTES,
           sourcesPerRevision: BOOK_MAX_SOURCES,
-          booksPerWorkspace: BOOK_MAX_FILES,
+          // The list names the latest books; the library keeps every one.
+          booksListed: BOOK_LIST_LIMIT,
+          revisionsPerBook: BOOK_MAX_REVISIONS,
         },
         authoring: [
           'codebook_sources',

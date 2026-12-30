@@ -2712,7 +2712,19 @@ export const BOOK_MAX_SOURCES = 32
 export const BOOK_SECTION_LIMIT_CHARS = 12_000
 export const BOOK_TITLE_LIMIT_CHARS = 160
 export const BOOK_MAX_REVISIONS = 20
-export const BOOK_MAX_FILES = 64
+/** How many books stand in a library's own folder; the ones published later go to {@link BOOK_LATER_FOLDER}. It stays at this number: a Codebook before 0.2.212 reads no library with more books in that folder. */
+export const BOOK_OWN_FOLDER_LIMIT = 64
+/** The folder below a library's own one for every book published once that one is full; {@link RepositoryBookStore} makes it. */
+export const BOOK_LATER_FOLDER = 'books'
+/** What a refusal calls {@link BOOK_LATER_FOLDER} when something else stands at its path ({@link describeNoStorageFolder}). */
+export const BOOK_LATER_FOLDER_SUBJECT = 'Folder for later books'
+/** How many books a library's list describes, the ones written last: each of them is read whole for it ({@link RepositoryBookStore.list}). */
+export const BOOK_LIST_LIMIT = 64
+/** How many ids of the books that the list leaves out one answer names to a chat, the ones written last ({@link readRepositoryResource}). */
+export const BOOK_UNLISTED_IDS_LIMIT = 256
+/** How a learner reaches a book that the lists leave out; the Repository Wiki pane and the editor's view of it say so. */
+export const OLDER_BOOKS_ROUTE =
+  'Every book is kept. To open an older one, press Open article in a browser replay that used it, or ask your agent for it.'
 export const BOOK_REVISION_LIMIT_BYTES = 4_194_304
 export const BOOK_FILE_LIMIT_BYTES = 8_388_608
 export const BOOK_PREPARE_TIMEOUT_MS = 20_000

@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import filesystem, { readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { test } from 'node:test'
 
-import { LearningLibrary } from '../learningLibrary'
+import { StudyError } from '../errors'
 import { RecordingStore } from '../recordingStore'
 import { RepositoryBookStore } from '../repositoryBook'
 import type * as RepositoryBookModule from '../repositoryBook'
@@ -18,55 +18,10 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { atomicPrivateWrite } from '../utils/atomicPrivateWrite'
 import { buildRecordingContext } from '../utils/buildRecordingContext'
 
+import { bookHarness, sourceHash, workspaceKey } from './utils/bookHarness'
 import { createConfiguredStudy } from './utils/createConfiguredStudy'
 import { loadModule } from './utils/loadModule'
 import { debuggerStateOf } from './utils/recordedStopEntry'
-import { repositoryHarness } from './utils/repositoryHarness'
-
-const workspaceKey = '1'.repeat(64),
-  sourceHash =
-    '5e707638ceba927d6f9dbef0ee9935ebc85198b1f6bc55531c8dc64a1e13846b'
-
-/** Builds real tracked source and independent shared storage for book publication regressions. @example const { books, intent } = await bookHarness(context) */
-async function bookHarness(context: TestContext) {
-  const source = await repositoryHarness(context)
-  await source.track('src/module.ts')
-  const library = new LearningLibrary(
-      join(source.directory, '.learning'),
-      workspaceKey,
-    ),
-    books = new RepositoryBookStore(source.sources, library)
-  context.after(() => books.dispose())
-  const document: BookDocument = {
-    title: 'Module architecture',
-    summary: 'Source-derived module state.',
-    nodes: [
-      {
-        id: 'module',
-        title: 'Module',
-        sections: [{ title: 'Price', text: 'The module exports price 24.' }],
-        anchors: [
-          { path: 'src/module.ts', hash: sourceHash, startLine: 1, endLine: 2 },
-        ],
-        observations: [],
-      },
-    ],
-    edges: [],
-  }
-  const intent: BookPublishIntent = {
-    bookId: 'architecture',
-    key: 'first',
-    expectedRevision: 0,
-    document,
-  }
-  return {
-    ...source,
-    library,
-    books,
-    intent,
-    path: join(library.directory, 'architecture.book.v2.json'),
-  }
-}
 
 /** Uses synthetic configured facts to test exact checkpoint links, without claiming a new native run. @example const study = await linkCheckpoint(harness) */
 async function linkCheckpoint(
@@ -156,7 +111,7 @@ test('lost publication responses recover the original receipt after source edits
     /already names different input/,
   )
   assert.deepEqual(await readFile(path), before)
-  assert.equal((await books.list())[0]?.revision, 1)
+  assert.equal((await books.list()).books[0]?.revision, 1)
 })
 
 test('same-key recovery survives unavailable checkpoints while public reads label the exact linked destination unavailable', async (context) => {
@@ -384,7 +339,7 @@ test('a cancelled or expired preparation never starts an atomic write or publish
     books.publish(intent, controller.signal),
     /expired or was cancelled/,
   )
-  assert.equal((await books.list()).length, 0)
+  assert.equal((await books.list()).total, 0)
   assert.equal(
     (await readdir(library.directory)).includes('writer.lock'),
     false,
@@ -491,7 +446,7 @@ test('corrupt or future book formats never fall back to older revisions and othe
     await assert.rejects(
       books.publish({ ...intent, key: 'next', expectedRevision: 1 }),
     )
-    const catalog = await books.list()
+    const { books: catalog } = await books.list()
     assert.equal(
       catalog.find((entry) => entry.bookId === 'another')?.status,
       'available',
@@ -560,7 +515,7 @@ test('a stray X.book.v1.json in the book directory leaves the books listed and a
 
   // Act
   const receipt = await books.publish({ ...intent, bookId: 'another' })
-  const catalog = await books.list()
+  const { books: catalog } = await books.list()
 
   // Assert
   assert.equal(receipt.bookId, 'another')
@@ -585,31 +540,11 @@ test('a stray X.book.v1.json in the book directory leaves the books listed and a
   )
 })
 
-test('a seventeenth distinct book is saved and a sixty-fifth is rejected without evicting retained history', async (context) => {
+// Value: protects=an author whose book has 20 revisions: every one stays, and the chat reads a way on; fails_when=a revision is lost, or the refusal names no way on; no_claim=how the chat words it to the learner
+test('a twenty-first revision is refused, keeps the twenty before it and sends the chat to another book', async (context) => {
   // Arrange
-  const { books, intent, path, library } = await bookHarness(context)
+  const { books, intent, path } = await bookHarness(context)
   await books.publish(intent)
-  const original = JSON.parse(await readFile(path, 'utf8'))
-  await writeFile(
-    join(library.directory, 'architecture.book.v1.json'),
-    JSON.stringify({ ...original, version: 1 }),
-  )
-  for (let index = 1; index < 16; index++)
-    await books.publish({ ...intent, bookId: `book-${index}` })
-  // Act / Assert
-  await books.publish({ ...intent, bookId: 'book-16' })
-  assert.equal(
-    (await books.list()).length,
-    17,
-    'the former cap cannot prevent a new current-source article',
-  )
-  for (let index = 17; index < 64; index++)
-    await books.publish({ ...intent, bookId: `book-${index}` })
-  await assert.rejects(
-    books.publish({ ...intent, bookId: 'overflow' }),
-    /64 books/,
-  )
-  assert.equal((await books.list()).length, 64)
   for (let revision = 1; revision < 20; revision++)
     await books.publish({
       ...intent,
@@ -617,13 +552,19 @@ test('a seventeenth distinct book is saved and a sixty-fifth is rejected without
       expectedRevision: revision,
     })
   const before = await readFile(path)
-  await assert.rejects(
-    books.publish({
-      ...intent,
-      key: 'overflow-revision',
-      expectedRevision: 20,
-    }),
-    /20 revisions/,
+
+  // Act
+  const refusal: unknown = await books
+    .publish({ ...intent, key: 'overflow', expectedRevision: 20 })
+    .catch((error: unknown) => error)
+
+  // Assert
+  assert.ok(refusal instanceof StudyError)
+  const told = refusal.describe()
+  assert.equal(told.code, 'LIMIT_EXCEEDED')
+  assert.equal(
+    told.message,
+    'Book already retains 20 revisions; no revision was removed. Write the next one as a second book.',
   )
   assert.deepEqual(await readFile(path), before)
   assert.equal((await books.read('architecture', 1)).latestRevision, 20)
@@ -725,7 +666,7 @@ test('reading a version 1 book preserves its exact revision hash and retry recei
   assert.equal(next.revision, 2)
   assert.equal(current.version, 2)
   assert.deepEqual(current.revisions[0], legacy.revisions[0])
-  assert.equal((await books.list()).length, 1)
+  assert.equal((await books.list()).total, 1)
   assert.deepEqual(await books.publish(intent), retry)
   assert.deepEqual(await readFile(legacyPath), bytes)
 })
@@ -752,7 +693,7 @@ test('a corrupt preferred version 2 book cannot revive valid version 1 articles 
     books.publish(intent),
     /no older revision was substituted/,
   )
-  const catalog = await books.list()
+  const { books: catalog } = await books.list()
   assert.equal(catalog.length, 1)
   assert.equal(catalog[0]?.status, 'unavailable')
   assert.deepEqual(await readFile(legacyPath), bytes)
@@ -997,7 +938,7 @@ test('a configured observation cannot be attached as another repository learning
     }),
     /another learning item/,
   )
-  assert.equal((await books.list()).length, 0)
+  assert.equal((await books.list()).total, 0)
   assert.equal((await library.readCheckpoint(study.id)).status, 'saved')
 })
 
@@ -1015,7 +956,7 @@ test('a stored book that cannot be read is listed unavailable with a reason that
   )
 
   // Act
-  const catalog = await books.list()
+  const { books: catalog } = await books.list()
 
   // Assert
   const entry = catalog.find((book) => book.bookId === intent.bookId)

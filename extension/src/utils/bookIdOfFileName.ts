@@ -2,8 +2,8 @@ import { BOOK_STORAGE_FORMATS } from '../constants'
 import { bookIdSchema } from '../identitySchemas'
 
 /**
- * Reads the book id from the name of a file of the learning directory, so that only a file a book owns is listed and counted; called by `entries()` of {@link RepositoryBookStore} for every file of the directory.
- * @param fileName - The name of a file in the learning directory.
+ * Reads the book id from the name of a file of the learning directory, so that only a file a book owns is listed and counted; called by {@link bookFilesIn} for every file of a folder that holds books.
+ * @param fileName - The name of a file in such a folder.
  * @returns
  * - The book id, for a book id followed by the suffix of a book storage format ({@link BOOK_STORAGE_FORMATS})
  * - `undefined` for any other name, also one with a book suffix whose prefix is no book id (a stray `X.book.v1.json`)

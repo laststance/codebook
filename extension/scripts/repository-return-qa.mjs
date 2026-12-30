@@ -921,6 +921,50 @@ async function check(page, options, collected) {
     { before: beforeOldRestore, after: await focusedId() },
   )
 
+  // Issue 558. Arrange: the library keeps more books than the list holds, and the learner reads one of them.
+  const olderBooks = () =>
+    page.evaluate(() => {
+      const note = document.getElementById('older'),
+        list = document.getElementById('books')
+      return {
+        note: note.checkVisibility() ? note.innerText : '',
+        described: list.getAttribute('aria-describedby') === note.id,
+        chosen: list.selectedOptions[0]?.textContent,
+        revision: document.getElementById('versions').value,
+      }
+    })
+  await openPane(undefined)
+  // Act
+  await publish(options.message)
+  const withEveryBook = await olderBooks()
+  await publish({ ...options.message, unlistedBooks: 7 })
+  const withOlderBooks = await olderBooks()
+  await page.screenshot({ path: `${options.output}/older-books.png` })
+  await publish({ ...options.message, unlistedBooks: 1 })
+  const withOneOlderBook = await olderBooks()
+  // Assert
+  const olderRoute =
+    'Every book is kept. To open an older one, press Open article in a browser replay that used it, or ask your agent for it.'
+  addCase(
+    'the book list says how many older books it leaves out and how one opens, and nothing while it holds every book',
+    [
+      { note: '', described: true, chosen: 'Checkout', revision: '1' },
+      {
+        note: `The Book list leaves out 7 older books. ${olderRoute}`,
+        described: true,
+        chosen: 'Checkout',
+        revision: '1',
+      },
+      {
+        note: `The Book list leaves out 1 older book. ${olderRoute}`,
+        described: true,
+        chosen: 'Checkout',
+        revision: '1',
+      },
+    ],
+    [withEveryBook, withOlderBooks, withOneOlderBook],
+  )
+
   // Cycle 0046 row 332. Arrange: the keyboard stands on View recording.
   await openPane(undefined)
   await publish(options.message)
