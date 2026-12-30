@@ -87,7 +87,7 @@ test('requests of the popup and the service worker are told by sender, place and
       resources: 0,
       settled: true,
       sentence:
-        'Before operation 1, Codebook observed 1 request of the extension: the popup sent GET 127.0.0.1:4230/links (12 ms after the start of the opening, status 200 received).',
+        'Before any operation, Codebook observed 1 request of the extension: the popup sent GET 127.0.0.1:4230/links (12 ms after the start of the opening, status 200 received).',
     },
     {
       operation: 1,
@@ -284,7 +284,7 @@ test('beacons and event streams are listed, and pictures, styles and scripts are
   // Assert
   assert.equal(
     whole?.sentence,
-    'Before operation 1, Codebook observed 2 requests of the extension: the popup sent GET localhost:4230/Ping (10 ms after the start of the opening, no answer yet); the popup sent GET localhost:4230/EventSource (11 ms after the start of the opening, no answer yet). 3 requests for pictures, styles, fonts or scripts are only counted.',
+    'Before any operation, Codebook observed 2 requests of the extension: the popup sent GET localhost:4230/Ping (10 ms after the start of the opening, no answer yet); the popup sent GET localhost:4230/EventSource (11 ms after the start of the opening, no answer yet). 3 requests for pictures, styles, fonts or scripts are only counted.',
   )
   assert.equal(early.resources, 1)
   assert.deepEqual(extensionRequestsFactSchema.parse(whole), whole)

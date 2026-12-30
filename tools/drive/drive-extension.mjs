@@ -4,7 +4,8 @@
  *   node drive-extension.mjs <scenario.mjs> [Code|Cursor|Devin]      in the folder of the application, which the editor has open
  *
  * tools/drive/run.sh starts it for a scenario that says `profile: 'chrome-extension'`. It performs each declared operation, continues
- * each pause and prints what stood there. PRINT=1 prints the configuration, HOLD_MS=<ms> waits at each pause.
+ * each pause and prints what stood there. PRINT=1 prints the configuration, HOLD_MS=<ms> waits at each pause, EXPLAIN=1 saves
+ * the run with a step for each recorded event, so that its replay can be looked at.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -122,6 +123,39 @@ try {
 }
 endServer?.()
 const { chromeExtension: end = {} } = run ?? {}
+if (process.env.EXPLAIN) {
+  const { content } = await read(end.historyUri)
+  const { citableEvents } = JSON.parse(content)
+  try {
+    await tool('codebook_explain_node_history', {
+      studyId: run.studyId,
+      expectedRevision: 0,
+      content: {
+        question: scenario.name,
+        title: scenario.name,
+        summary: `${scenario.name}, step by step.`,
+        participants: [
+          { id: 'surface', label: 'Popup' },
+          { id: 'worker', label: 'Service worker' },
+        ],
+        steps: citableEvents.map(
+          ({ type, sequence, context, sourceHash }, index) => ({
+            id: `s${index + 1}`,
+            from: 'surface',
+            to: context === 'service-worker' ? 'worker' : 'surface',
+            label: `Step ${index + 1}`,
+            explanation: `What stood here: ${type}.`,
+            evidence: 'observed',
+            reference: { type, sequence, context, sourceHash },
+          }),
+        ),
+      },
+    })
+    console.log('explanation saved')
+  } catch (error) {
+    console.log('explain:', error.message.slice(0, 900))
+  }
+}
 const { observed, stopsNotReached, stopsMissed, interventions, failure } = end
 const sent = end.requests?.map(({ operation, requests }) => [
   operation,
@@ -156,11 +190,12 @@ writeFileSync(
   join(homedir(), `qa/drive/${bookId}.json`),
   JSON.stringify({ receipt, pauses, run, events }, null, 1),
 )
-// `pauses` of a scenario names each pause it expects: the stop, how many operations had been performed, and what the extension had sent in that operation. `sent` names what each operation sent, 0 for the opening.
+// `missed` names the stops that were not reached, with the reason. `pauses` of a scenario names each pause it expects: the stop, how many operations had been performed, and what the extension had sent in that operation. `sent` names what each operation sent, 0 for the opening.
 const isAsWritten =
   end.phase === 'completed' &&
   JSON.stringify(pauses) === JSON.stringify(scenario.pauses) &&
   JSON.stringify(sent) === JSON.stringify(scenario.sent) &&
+  JSON.stringify(stopsMissed ?? []) === JSON.stringify(scenario.missed ?? []) &&
   (scenario.after === undefined ||
     JSON.stringify(observed).includes(scenario.after))
 console.log(isAsWritten ? 'AS WRITTEN' : 'NOT AS WRITTEN')

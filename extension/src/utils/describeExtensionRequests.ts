@@ -44,7 +44,7 @@ function describeRequest(
  * @param input - The operation, its requests and whether the list ends at a pause.
  * @returns
  * - at a pause: `Between operation 1's input and this pause, Codebook observed 1 request of the extension: the popup sent GET 127.0.0.1:4230/links (12 ms after the input, no answer yet).`
- * - of a whole operation: `In operation 1, Codebook observed …`; of the opening: `Before operation 1, Codebook observed …`, since a request that leaves after the page has loaded, while the run waits for its first click, belongs to it too
+ * - of a whole operation: `In operation 1, Codebook observed …`; of the opening: `Before any operation, Codebook observed …`, since a request that leaves after the page has loaded, while the run waits for its first click, belongs to it too, and a run about the opening alone has no operation
  * - without one: `No request of the extension was observed between operation 1's input and this pause.`; where pictures, styles, fonts or scripts were loaded, `No request of the extension's code was observed …`, with their number
  * @example
  * describeExtensionRequests({ operation: 1, requests: [], omitted: 0, resources: 0, settled: true, surface: 'popup', until: 'end' })
@@ -58,7 +58,7 @@ export function describeExtensionRequests(
   const start = isOpening
     ? 'the start of the opening'
     : `operation ${operation}'s input`
-  const whole = isOpening ? 'before operation 1' : `in operation ${operation}`
+  const whole = isOpening ? 'before any operation' : `in operation ${operation}`
   const span = until === 'pause' ? `between ${start} and this pause` : whole
   const listed =
     requests.length === 0

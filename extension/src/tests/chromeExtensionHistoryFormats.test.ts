@@ -72,7 +72,7 @@ const OPENING_REQUESTS: ExtensionRequestsFact = {
   resources: 0,
   settled: true,
   sentence:
-    'Before operation 1, Codebook observed 1 request of the extension: the popup sent GET 127.0.0.1:4230/links (12 ms after the start of the opening, status 200 received).',
+    'Before any operation, Codebook observed 1 request of the extension: the popup sent GET 127.0.0.1:4230/links (12 ms after the start of the opening, status 200 received).',
 }
 const NO_REQUESTS: ExtensionRequestsFact = {
   operation: 1,

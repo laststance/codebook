@@ -241,7 +241,7 @@ test('the opening of a WebSocket is a request, with its answer or its failure', 
   // Assert
   assert.equal(
     fact?.sentence,
-    'Before operation 1, Codebook observed 2 requests of the extension: the popup asked localhost:4230/open for a WebSocket (10 ms after the start of the opening, status 101 received); the popup asked localhost:4230/refused for a WebSocket (10 ms after the start of the opening, failed or cancelled).',
+    'Before any operation, Codebook observed 2 requests of the extension: the popup asked localhost:4230/open for a WebSocket (10 ms after the start of the opening, status 101 received); the popup asked localhost:4230/refused for a WebSocket (10 ms after the start of the opening, failed or cancelled).',
   )
 })
 
