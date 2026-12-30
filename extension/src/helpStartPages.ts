@@ -437,7 +437,7 @@ export const BROWSER_ADAPTER_PAGES = {
   'vite-dev': {
     section: 'viteQuickStart',
     sectionPrefixes: ['vite'],
-    when: 'a Vite app, or vite-plus (vp dev)',
+    when: 'a Vite app, or vite-plus (vp dev); the popup or page of a Chrome extension that Vite builds runs in the profile chrome-extension',
     tellTheLearnerFirst: [
       ...BROWSER_DUTIES,
       LIBRARY_BUILD_DUTY,

@@ -200,6 +200,12 @@ test('the run kinds of SKILL.md send each kind of question to its profile and re
     "**Run kinds.** For a new run, choose the profile from the question and `codebook_status`, then read its start page, the `helpUri` there (for `repository-browser` that of the ready adapter): a complete configuration, the rules and the calls to the first stop. Before `codebook_start`, tell the learner what its `tellTheLearnerFirst` holds; read only sections it lists for points left open. A section's address: `codebook://help/repository-browser/nextReverseProxy`; an error's recovery: `codebook://help/errors/<code>`. Read the reference of the run's kind once it has started, before you inspect, continue, save or replay it, or answer without a run. For a run in progress, take the `profile` from its run resource; for a saved study, from the run it saved. A question of two kinds: read both. Several pages of a Next app are one run. Stopping needs no reference: call `codebook_stop` when the learner asks, or when a reference cannot be read.",
   )
   assert.deepEqual(rows, [
+    // First, since a popup that a web framework builds reads like a web app too.
+    [
+      "The repository's own Chrome extension: its popup, a page of it, its service worker or a content script, whatever builds them (Vite, React, WXT), and its own server behind them",
+      '`chrome-extension`',
+      '`references/test-extension-script-runs.md`',
+    ],
     [
       "The repository's own web app (a page, a form, signing in) or what its server does for it, or a Node HTTP server or API route asked on its own",
       '`repository-browser`, or `node-server` for a server with no screen',
@@ -218,11 +224,6 @@ test('the run kinds of SKILL.md send each kind of question to its profile and re
     [
       'A JavaScript or TypeScript test, or library behavior it exercises',
       '`node-test`',
-      '`references/test-extension-script-runs.md`',
-    ],
-    [
-      "The repository's own Chrome extension",
-      '`chrome-extension`',
       '`references/test-extension-script-runs.md`',
     ],
     [
