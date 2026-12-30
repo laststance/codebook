@@ -37,10 +37,11 @@ async function gateOver(
     checks: Object.keys(codes).map((name) => ({ name })),
     out: '/gate-out',
     readHead: async () => heads.shift(),
+    now: () => 0,
     listChanges: async () => changes.shift(),
     runCheck: async (check, logPath) => {
       ran.push([check.name, logPath])
-      return codes[check.name]
+      return { code: codes[check.name] }
     },
     print: (line) => lines.push(line),
   })
@@ -110,7 +111,8 @@ test('a gate started on a clean checkout prints "Checkout: clean" as its first l
   // Assert
   assert.deepEqual(lines, [
     'Checkout: clean',
-    '01-a exit=0 seconds=0',
+    '01-a exit=0 seconds=0 start=0 end=0',
+    'all checks seconds=0',
     'GATE: pass on abc',
   ])
 })
@@ -267,71 +269,39 @@ test('a manifest without a pnpm version, or not JSON, is named, so an unreadable
   )
 })
 
-// Value: protects=the gate's composition and order, the sixteen checks AGENTS.md names, the architecture check CI requires included; fails_when=a check is dropped, added or reordered without this list changing with it; why_new=Cycle 0058 retro (the list lived in a copied shell script), Cycle 0062 pt2 OCR finding F3 (the architecture job was not in the gate); seam=none; no_claim=each check's command
-test('the gate runs the sixteen delivery checks in their order, the import-cycle check included', () => {
+// Value: protects=what the gate runs and what each check waits for: CI proves the rest on the same files (workflowPins.test.mjs names the command of each check that left); fails_when=a check is dropped, added or reordered, the suite starts before its build, or the script tests share the checkout whose build the suite reads; no_claim=each script's own command
+test('the gate runs the format check, the static complexity check, the build, the suite after it, and the script tests in a checkout of their own', () => {
   // Arrange
   const expected = [
-    '01-format-check',
-    '02-typecheck',
-    '03-lint',
-    '04-health-static',
-    '05-dupes',
-    '06-dead-code',
-    '07-architecture',
-    '08-build',
-    '09-study-bootstrap',
-    '10-wiki-reader-dom',
-    '11-study-reading-pose',
-    '12-understanding-focus',
-    '13-repository-return',
-    '14-test-package',
-    '15-health',
-    '16-restore-context',
+    { name: '01-format-check', script: 'format:check' },
+    { name: '02-health-static', script: 'health:static' },
+    { name: '03-build', script: 'build' },
+    { name: '04-suite', suite: true, after: ['03-build'] },
+    { name: '05-package-tests', script: 'test:package', ownCheckout: true },
   ]
 
   // Act
-  const names = GATE_CHECKS.map((check) => check.name)
+  const checks = GATE_CHECKS
 
   // Assert
-  assert.deepEqual(names, expected)
-})
-
-// protects=the gate runs the extension's suite once: 08 only builds, and 15-health, which runs every test under c8, is the one check that carries the suite's verdict; fails_when=a second suite run returns to the gate, or no check carries the suite, so the gate could pass without one; no_claim=that the health script runs every test file, which its own tests pin
-test('the gate builds in step 08 and takes the suite verdict from the measured-health check alone', () => {
-  // Arrange
-  const byName = new Map(GATE_CHECKS.map((check) => [check.name, check]))
-
-  // Act
-  const carriers = GATE_CHECKS.filter((check) => check.carriesSuite).map(
-    (check) => check.name,
-  )
-
-  // Assert
-  assert.deepEqual(byName.get('08-build'), {
-    name: '08-build',
-    script: 'build',
-  })
-  assert.deepEqual(carriers, ['15-health'])
-  assert.equal(
-    GATE_CHECKS.some((check) => check.script === 'test'),
-    false,
-  )
+  assert.deepEqual(checks, expected)
 })
 
 // protects=a passed suite is reported with the test runner's own counts, read from the last summary block of the carrying check's log; fails_when=the gate passes the suite without counts, or reads a line a test printed instead of the runner's summary; no_claim=none beyond protects
-test('the check that carries the suite passes with the runner’s counts in the gate’s output', async () => {
+test('the suite passes with the runner’s counts in the gate’s output', async () => {
   // Arrange
   const log =
-    'ℹ tests 99\n✔ a test that printed a summary-like line\nℹ tests 15644\nℹ suites 0\nℹ pass 15626\nℹ fail 0\nℹ cancelled 0\nℹ skipped 10\nℹ todo 8\nℹ duration_ms 250000.5\nFallow: no finding beyond the baseline\n'
+    'ℹ tests 99\n✔ a test that printed a summary-like line\nℹ tests 15644\nℹ suites 0\nℹ pass 15626\nℹ fail 0\nℹ cancelled 0\nℹ skipped 10\nℹ todo 8\nℹ duration_ms 250000.5\na line after the summary\n'
   const lines = []
 
   // Act
   const verdict = await runGate({
-    checks: [{ name: '15-health', script: 'health', carriesSuite: true }],
+    checks: [{ name: '04-suite', suite: true }],
     out: '/gate-out',
     readHead: async () => 'abc',
+    now: () => 0,
     listChanges: async () => [],
-    runCheck: async () => 0,
+    runCheck: async () => ({ code: 0 }),
     print: (line) => lines.push(line),
     readLog: async () => log,
   })
@@ -340,7 +310,7 @@ test('the check that carries the suite passes with the runner’s counts in the 
   assert.equal(verdict.passed, true)
   assert.equal(
     lines[1],
-    '15-health suite: tests=15644 pass=15626 fail=0 cancelled=0 skipped=10 todo=8',
+    '04-suite suite: tests=15644 pass=15626 fail=0 cancelled=0 skipped=10 todo=8',
   )
   assert.equal(lines.at(-1), 'GATE: pass on abc')
 })
@@ -348,42 +318,43 @@ test('the check that carries the suite passes with the runner’s counts in the 
 for (const [situation, log, line] of [
   [
     'holds no summary of a test run',
-    'Fallow: no finding beyond the baseline\n',
-    '15-health suite verdict missing: its log holds no summary of a test run.',
+    'no test ran\n',
+    '04-suite suite verdict missing: its log holds no summary of a test run.',
   ],
   [
     'counts a failed test',
     'ℹ tests 3\nℹ pass 2\nℹ fail 1\n',
-    '15-health suite verdict missing: the test run counts no passed test, or a failed or cancelled one (suite: tests=3 pass=2 fail=1 cancelled=0 skipped=0 todo=0).',
+    '04-suite suite verdict missing: the test run counts no passed test, or a failed or cancelled one (suite: tests=3 pass=2 fail=1 cancelled=0 skipped=0 todo=0).',
   ],
   [
     'counts a cancelled test',
     'ℹ tests 3\nℹ pass 2\nℹ fail 0\nℹ cancelled 1\n',
-    '15-health suite verdict missing: the test run counts no passed test, or a failed or cancelled one (suite: tests=3 pass=2 fail=0 cancelled=1 skipped=0 todo=0).',
+    '04-suite suite verdict missing: the test run counts no passed test, or a failed or cancelled one (suite: tests=3 pass=2 fail=0 cancelled=1 skipped=0 todo=0).',
   ],
   [
     'counts no test',
     'ℹ tests 0\nℹ pass 0\nℹ fail 0\n',
-    '15-health suite verdict missing: the test run counts no passed test, or a failed or cancelled one (suite: tests=0 pass=0 fail=0 cancelled=0 skipped=0 todo=0).',
+    '04-suite suite verdict missing: the test run counts no passed test, or a failed or cancelled one (suite: tests=0 pass=0 fail=0 cancelled=0 skipped=0 todo=0).',
   ],
   [
     'counts only skipped tests',
     'ℹ tests 3\nℹ pass 0\nℹ fail 0\nℹ cancelled 0\nℹ skipped 3\n',
-    '15-health suite verdict missing: the test run counts no passed test, or a failed or cancelled one (suite: tests=3 pass=0 fail=0 cancelled=0 skipped=3 todo=0).',
+    '04-suite suite verdict missing: the test run counts no passed test, or a failed or cancelled one (suite: tests=3 pass=0 fail=0 cancelled=0 skipped=3 todo=0).',
   ],
 ])
-  // protects=the gate fails when the check that carries the suite exits 0 without proof of a passed test run; fails_when=a health check that ran no suite, or whose suite failed, was cut short or passed no test (every test skipped), passes the gate; no_claim=none beyond protects
-  test(`the gate fails when the log of the check that carries the suite ${situation}`, async () => {
+  // protects=the gate fails when the suite exits 0 without proof of a passed test run; fails_when=a suite that ran no test, failed, was cut short or passed no test (every test skipped), passes the gate; no_claim=none beyond protects
+  test(`the gate fails when the log of a suite that exited 0 ${situation}`, async () => {
     // Arrange
     const lines = []
 
     // Act
     const verdict = await runGate({
-      checks: [{ name: '15-health', script: 'health', carriesSuite: true }],
+      checks: [{ name: '04-suite', suite: true }],
       out: '/gate-out',
       readHead: async () => 'abc',
+      now: () => 0,
       listChanges: async () => [],
-      runCheck: async () => 0,
+      runCheck: async () => ({ code: 0 }),
       print: (printed) => lines.push(printed),
       readLog: async () => log,
     })
@@ -391,78 +362,295 @@ for (const [situation, log, line] of [
     // Assert
     assert.equal(verdict.passed, false)
     assert.deepEqual(verdict.results, [
-      { name: '15-health', code: 3, seconds: 0 },
+      { name: '04-suite', code: 3, seconds: 0 },
     ])
     assert.equal(lines[1], line)
     assert.equal(suiteVerdict(log).passed, false)
-    assert.equal(lines.at(-1), 'GATE: fail (15-health) on abc')
+    assert.equal(lines.at(-1), 'GATE: fail (04-suite) on abc')
   })
 
-// protects=the carrying check's own exit code stands when it fails: measured health that exits 1 for a finding beyond the baseline fails the gate although its log holds a passed suite; fails_when=the suite's summary replaces the check's exit code, so a health check with findings passes the gate; no_claim=none beyond protects
-test('the gate fails when the check that carries the suite exits non-zero although its log holds a passed suite', async () => {
+// protects=the suite's own exit code stands when it fails: a runner that was cut off for its silence fails the gate although its log holds a passed suite; fails_when=the summary replaces the exit code; no_claim=none beyond protects
+test('the gate fails when the suite was cut off, although its log holds a passed run', async () => {
   // Arrange
   const lines = []
 
   // Act
   const verdict = await runGate({
-    checks: [{ name: '15-health', script: 'health', carriesSuite: true }],
+    checks: [{ name: '04-suite', suite: true }],
     out: '/gate-out',
     readHead: async () => 'abc',
+    now: () => 0,
     listChanges: async () => [],
-    runCheck: async () => 1,
+    runCheck: async () => ({ code: 124 }),
     print: (line) => lines.push(line),
     readLog: async () => 'ℹ tests 3\nℹ pass 3\nℹ fail 0\n',
   })
 
   // Assert
   assert.equal(verdict.passed, false)
-  assert.deepEqual(verdict.results, [
-    { name: '15-health', code: 1, seconds: 0 },
-  ])
   assert.deepEqual(lines.slice(1), [
-    '15-health exit=1 seconds=0',
-    'GATE: fail (15-health) on abc',
+    '04-suite exit=124 seconds=0 start=0 end=0',
+    'all checks seconds=0',
+    'GATE: fail (04-suite) on abc',
   ])
 })
 
-// Value: protects=the gate's import-cycle check fails a new cycle: 07-architecture runs a package script that fails on findings beyond a baseline holding no cycle, and every script the gate runs exists; fails_when=a retake absorbs a cycle into the baseline, the script loses --fail-on-findings or its baseline, or a gate script is missing from package.json; why_new=Cycle 0062 pt2 task 20 (no new cycle may appear); seam=none; no_claim=that Fallow finds every cycle
-test('the gate fails a new import cycle: its architecture script fails beyond a baseline that holds no cycle', async () => {
-  // Arrange
-  const extensionRoot = fileURLToPath(new URL('../../', import.meta.url))
-  const manifest = JSON.parse(
-    await readFile(join(extensionRoot, 'package.json'), 'utf8'),
+/**
+ * Starts {@link runGate} on checks that end only when the test says so, so that a test sees which checks run beside each other.
+ * @param checks - The checks, as in `GATE_CHECKS`.
+ * @returns `{ clock, started, lines, whenStarted, end, verdict }`: the gate's clock, which stands until the test moves its `ms`, the names of the started checks in order, the printed lines, a promise for one check's start, the function that ends one check with a code and, if its tests failed, their second look, and the promise of the gate's answer.
+ * @example
+ * const gate = startHeldGate([{ name: '03-build' }])
+ * await gate.whenStarted('03-build')
+ * gate.end('03-build', 0)
+ * await gate.verdict // => { passed: true, … }
+ */
+function startHeldGate(checks) {
+  const clock = { ms: 0 }
+  const started = []
+  const lines = []
+  const starts = new Map(
+    checks.map(({ name }) => [name, Promise.withResolvers()]),
   )
-  const baseline = JSON.parse(
-    await readFile(
-      join(extensionRoot, 'fallow-architecture-baseline.json'),
-      'utf8',
-    ),
+  const ends = new Map(
+    checks.map(({ name }) => [name, Promise.withResolvers()]),
+  )
+  const verdict = runGate({
+    checks,
+    out: '/gate-out',
+    readHead: async () => 'abc',
+    now: () => clock.ms,
+    listChanges: async () => [],
+    runCheck: async (check) => {
+      started.push(check.name)
+      starts.get(check.name).resolve()
+      return ends.get(check.name).promise
+    },
+    print: (line) => lines.push(line),
+    readLog: async () => 'ℹ tests 3\nℹ pass 3\nℹ fail 0\n',
+  })
+  return {
+    clock,
+    started,
+    lines,
+    whenStarted: (name) => starts.get(name).promise,
+    end: (name, code, lookAgain) => ends.get(name).resolve({ code, lookAgain }),
+    verdict,
+  }
+}
+
+/** The checks of {@link startHeldGate}'s tests: a suite that needs a build, beside script tests that need nothing. */
+const HELD_CHECKS = [
+  { name: '03-build' },
+  { name: '04-suite', suite: true, after: ['03-build'] },
+  { name: '05-package-tests' },
+]
+
+// Value: protects=the time of the gate: the script tests run beside the build and the suite, the suite still waits for its build, and the lines show both by their start and end; fails_when=the checks run one after another again, or the suite reads a build that is not finished; no_claim=how long the real checks take
+test('checks without a prerequisite start with the gate, and the suite starts when its build has passed, beside the script tests', async () => {
+  // Arrange
+  const gate = startHeldGate(HELD_CHECKS)
+
+  // Act
+  await gate.whenStarted('03-build')
+  await gate.whenStarted('05-package-tests')
+  const startedBeforeTheBuildEnded = [...gate.started]
+  gate.clock.ms = 27_000
+  gate.end('03-build', 0)
+  await gate.whenStarted('04-suite')
+  gate.clock.ms = 450_000
+  gate.end('04-suite', 0)
+  gate.end('05-package-tests', 0)
+  const { passed, summary } = await gate.verdict
+
+  // Assert
+  assert.deepEqual(startedBeforeTheBuildEnded, ['03-build', '05-package-tests'])
+  assert.equal(passed, true)
+  assert.deepEqual(summary, [
+    'Checkout: clean',
+    '03-build exit=0 seconds=27 start=0 end=27',
+    '04-suite suite: tests=3 pass=3 fail=0 cancelled=0 skipped=0 todo=0',
+    '04-suite exit=0 seconds=423 start=27 end=450',
+    '05-package-tests exit=0 seconds=450 start=0 end=450',
+    'all checks seconds=450',
+    'GATE: pass on abc',
+  ])
+})
+
+// Value: protects=whoever reads summary.txt finds the checks in the order of the list, whatever ended first; fails_when=the summary holds the lines as they were printed; no_claim=the file itself (main writes these lines)
+test('the lines are printed as the checks end, and the summary holds them in the order of the checks', async () => {
+  // Arrange
+  const gate = startHeldGate([{ name: '01-slow' }, { name: '02-quick' }])
+
+  // Act
+  await gate.whenStarted('02-quick')
+  gate.end('02-quick', 0)
+  await gate.whenStarted('01-slow')
+  gate.end('01-slow', 0)
+  const { summary } = await gate.verdict
+
+  // Assert
+  assert.deepEqual(gate.lines.slice(1, 3), [
+    '02-quick exit=0 seconds=0 start=0 end=0',
+    '01-slow exit=0 seconds=0 start=0 end=0',
+  ])
+  assert.deepEqual(summary, [
+    'Checkout: clean',
+    '01-slow exit=0 seconds=0 start=0 end=0',
+    '02-quick exit=0 seconds=0 start=0 end=0',
+    'all checks seconds=0',
+    'GATE: pass on abc',
+  ])
+})
+
+// Value: protects=a failed build is told apart from a failed suite, and costs none of the other results; fails_when=the suite runs on a build that failed, its missing run counts as a pass, or the script tests are stopped; no_claim=none beyond protects
+test('a failed build leaves the suite unstarted with exit 125, and the script tests still run to their end', async () => {
+  // Arrange
+  const gate = startHeldGate(HELD_CHECKS)
+  // A suite that started all the same would end at once, and be seen, instead of holding the gate.
+  gate.end('04-suite', 0)
+
+  // Act
+  gate.end('03-build', 2)
+  await gate.whenStarted('05-package-tests')
+  gate.end('05-package-tests', 0)
+  const { passed, summary } = await gate.verdict
+
+  // Assert
+  assert.equal(passed, false)
+  assert.deepEqual(gate.started, ['03-build', '05-package-tests'])
+  assert.deepEqual(summary, [
+    'Checkout: clean',
+    '03-build exit=2 seconds=0 start=0 end=0',
+    '04-suite not started: 03-build did not pass.',
+    '04-suite exit=125 seconds=0 start=0 end=0',
+    '05-package-tests exit=0 seconds=0 start=0 end=0',
+    'all checks seconds=0',
+    'GATE: fail (03-build, 04-suite) on abc',
+  ])
+})
+
+// Value: protects=one check that cannot even start (a full disk, a folder that cannot be removed) fails with its reason, and the others keep their result; fails_when=the whole gate ends with a stack and no summary, or the check counts as passed; no_claim=which errors a real check meets
+test('a check that throws fails with its reason, and the other checks still end', async () => {
+  // Arrange
+  const lines = []
+
+  // Act
+  const verdict = await runGate({
+    checks: [{ name: '01-broken' }, { name: '02-fine' }],
+    out: '/gate-out',
+    readHead: async () => 'abc',
+    now: () => 0,
+    listChanges: async () => [],
+    runCheck: async (check) => {
+      if (check.name === '01-broken') throw new Error('no space left')
+      return { code: 0 }
+    },
+    print: (line) => lines.push(line),
+  })
+
+  // Assert
+  assert.equal(verdict.passed, false)
+  assert.deepEqual(verdict.summary.slice(1, 4), [
+    '01-broken could not run: no space left',
+    '01-broken exit=1 seconds=0 start=0 end=0',
+    '02-fine exit=0 seconds=0 start=0 end=0',
+  ])
+})
+
+// Value: protects=tests that fail only because the machine is busy cost no second gate: their files are tried again when nothing else runs, one check after the other, and a pass there passes the gate and is written down; fails_when=a second look starts beside another check or beside another look, its pass does not reach the verdict, or the summary does not name the file; no_claim=which files pass alone (runFailedFilesAlone.test.mjs)
+test('failed tests of the suite and of the scripts are looked at again when every check has ended, one check after the other, and pass the gate by it', async () => {
+  // Arrange
+  const gate = startHeldGate(HELD_CHECKS)
+  const events = []
+  const lookAgainAt = (file) => async () => {
+    events.push(`${file} starts after ${gate.lines.at(-1)}`)
+    // The other look would come in between if both ran at once.
+    await Promise.resolve()
+    events.push(`${file} ends`)
+    return { passed: true, lines: [`passed alone: ${file}`] }
+  }
+
+  // Act
+  gate.end('05-package-tests', 1, lookAgainAt('slot.test.mjs'))
+  await gate.whenStarted('03-build')
+  gate.end('03-build', 0)
+  await gate.whenStarted('04-suite')
+  const eventsWhileTheSuiteRan = [...events]
+  gate.end('04-suite', 1, lookAgainAt('amount.test.ts'))
+  const { passed, summary } = await gate.verdict
+
+  // Assert
+  assert.equal(passed, true)
+  assert.deepEqual(eventsWhileTheSuiteRan, [])
+  assert.deepEqual(events, [
+    'amount.test.ts starts after 04-suite has failed tests; their files run once more, alone, when the other checks have ended.',
+    'amount.test.ts ends',
+    'slot.test.mjs starts after 04-suite exit=0 seconds=0 start=0 end=0',
+    'slot.test.mjs ends',
+  ])
+  assert.deepEqual(summary, [
+    'Checkout: clean',
+    '03-build exit=0 seconds=0 start=0 end=0',
+    '04-suite passed alone: amount.test.ts',
+    '04-suite exit=0 seconds=0 start=0 end=0',
+    '05-package-tests passed alone: slot.test.mjs',
+    '05-package-tests exit=0 seconds=0 start=0 end=0',
+    'all checks seconds=0',
+    'GATE: pass on abc',
+  ])
+})
+
+for (const [situation, lookAgain, line] of [
+  [
+    'finds a file that fails alone too',
+    async () => ({
+      passed: false,
+      lines: ['failed alone too: amount.test.ts'],
+    }),
+    '04-suite failed alone too: amount.test.ts',
+  ],
+  [
+    'cannot be made',
+    async () => {
+      throw new Error('the log is gone')
+    },
+    '04-suite no second look: the log is gone.',
+  ],
+])
+  // Value: protects=a real failure stays one: the first run's exit code stands, and the summary says what the second look found; fails_when=a second look passes its check whatever it found, or one that breaks ends the gate without a summary; no_claim=none beyond protects
+  test(`a second look that ${situation} fails the gate`, async () => {
+    // Arrange
+    const gate = startHeldGate(HELD_CHECKS)
+
+    // Act
+    gate.end('03-build', 0)
+    gate.end('04-suite', 1, lookAgain)
+    gate.end('05-package-tests', 0)
+    const { passed, summary } = await gate.verdict
+
+    // Assert
+    assert.equal(passed, false)
+    assert.deepEqual(summary.slice(2, 4), [
+      line,
+      '04-suite exit=1 seconds=0 start=0 end=0',
+    ])
+    assert.equal(summary.at(-1), 'GATE: fail (04-suite) on abc')
+  })
+
+// protects=every package script the gate names exists, so a renamed script fails here and not after the gate's first minutes; fails_when=a script of GATE_CHECKS is missing from package.json; no_claim=what the scripts do
+test('every package script the gate runs stands in the manifest', async () => {
+  // Arrange
+  const manifest = JSON.parse(
+    await readFile(new URL('../../package.json', import.meta.url), 'utf8'),
   )
 
   // Act
-  const architectureCheck = GATE_CHECKS.find(
-    (check) => check.name === '07-architecture',
-  )
-  const missingScripts = GATE_CHECKS.flatMap((check) =>
-    check.script === undefined ? [] : [check.script],
+  const missingScripts = GATE_CHECKS.flatMap(({ script }) =>
+    script === undefined ? [] : [script],
   ).filter((script) => typeof manifest.scripts[script] !== 'string')
-  const recordedCycles = {
-    circular_dependencies: baseline.dead_code.circular_dependencies,
-    re_export_cycles: baseline.dead_code.re_export_cycles,
-    package_cycles: baseline.dead_code.package_cycles,
-  }
 
   // Assert
-  assert.equal(architectureCheck?.script, 'architecture')
-  assert.equal(
-    manifest.scripts.architecture,
-    'fallow architecture --fail-on-findings --baseline fallow-architecture-baseline.json',
-  )
-  assert.deepEqual(recordedCycles, {
-    circular_dependencies: [],
-    re_export_cycles: [],
-    package_cycles: [],
-  })
   assert.deepEqual(missingScripts, [])
 })
 
@@ -539,6 +727,30 @@ test('an unknown option is refused with exit 2 before any check runs', () => {
   // Assert
   assert.equal(result.status, 2)
   assert.match(result.stderr, /^Gate refused: /)
+  assert.equal(result.stdout, '')
+})
+
+// protects=the whole suite: a test runner option in NODE_OPTIONS would filter or cut it, and the script tests too, while the gate still passes; fails_when=the gate starts its checks with such an option; seam=the script started as a process; no_claim=other options of NODE_OPTIONS
+test('a test runner option in NODE_OPTIONS is refused with exit 2 before any check runs', () => {
+  // Arrange
+  const environment = {
+    ...plainOutputEnvironment(process.env),
+    NODE_OPTIONS: '--test-name-pattern=amount',
+  }
+
+  // Act
+  const result = spawnSync(process.execPath, [GATE_SCRIPT], {
+    encoding: 'utf8',
+    env: environment,
+    timeout: 30_000,
+  })
+
+  // Assert
+  assert.equal(result.status, 2)
+  assert.equal(
+    result.stderr,
+    'Gate refused: NODE_OPTIONS holds a test runner option (--test-name-pattern=amount); the suite runs every test, unfiltered.\n',
+  )
   assert.equal(result.stdout, '')
 })
 

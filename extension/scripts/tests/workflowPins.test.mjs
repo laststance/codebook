@@ -16,6 +16,8 @@ import { fileURLToPath } from 'node:url'
 
 import ts from 'typescript'
 
+import { runsOnEveryPullRequest } from '../merge-pr.mjs'
+
 import { runCommandsOf } from './utils/runCommandsOf.mjs'
 
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url))
@@ -1993,6 +1995,92 @@ test('the Fallow workflow runs measured health, dupes, dead-code, architecture a
   assert.deepEqual(scriptsOf(jobs.mutation), ['mutation'])
   for (const job of Object.values(jobs))
     assert.match(job, /uses: \.\/\.github\/actions\/prepare\n/)
+})
+
+/** What the exact-HEAD gate does not run because a workflow proves it for the same pull request: the check, its workflow and the command there. */
+const PROVEN_BY_CI = [
+  ['types', 'typecheck.yml', 'pnpm --dir extension typecheck'],
+  ['lint', 'lint.yml', 'pnpm --dir extension lint'],
+  ['duplicated code', 'fallow.yml', 'pnpm --dir extension dupes'],
+  ['dead code', 'fallow.yml', 'pnpm --dir extension dead-code'],
+  ['import cycles', 'fallow.yml', 'pnpm --dir extension architecture'],
+  [
+    'the Study reader in Chrome',
+    'reader-dom.yml',
+    'node extension/scripts/study-bootstrap-qa.mjs verify artifacts/reader-dom',
+  ],
+  [
+    'the Wiki reader in Chrome',
+    'reader-dom.yml',
+    'node extension/scripts/wiki-reader-dom-qa.mjs verify artifacts/wiki-reader-dom',
+  ],
+  [
+    'the reading pose of the Study reader',
+    'reader-dom.yml',
+    'node extension/scripts/study-reading-pose-qa.mjs verify artifacts/reading-pose-dom',
+  ],
+  [
+    'the understanding checkbox of both panes',
+    'reader-dom.yml',
+    'node extension/scripts/understanding-focus-qa.mjs verify artifacts/understanding-dom',
+  ],
+  [
+    'the Repository Wiki pane',
+    'reader-dom.yml',
+    'node extension/scripts/repository-return-qa.mjs verify artifacts/repository-pane-dom',
+  ],
+  [
+    'the score of the measured health',
+    'fallow.yml',
+    'pnpm --dir extension health --merge "$RUNNER_TEMP/health-shards"',
+  ],
+  [
+    'the compaction hook',
+    'package.yml',
+    'node --test .claude/restore-product-context.test.mjs',
+  ],
+]
+
+for (const [check, workflowName, command] of PROVEN_BY_CI)
+  // protects=a check that the exact-HEAD gate leaves to CI (Issue 562) stays there, on every pull request, so merge-pr.mjs asks for its run; fails_when=its command leaves the workflow or changes, or the workflow gets a path filter or loses its pull_request trigger; no_claim=a condition or continue-on-error added to its job or step, and that the command passes
+  test(`every pull request runs ${check} in ${workflowName}, which the exact-HEAD gate no longer does`, async () => {
+    // Arrange
+    const workflow = await repositoryText(`.github/workflows/${workflowName}`)
+
+    // Act
+    const commands = runCommandsOf(workflow)
+    const runsAlways = runsOnEveryPullRequest(workflow)
+
+    // Assert
+    assert.ok(commands.includes(command), `${workflowName} lacks: ${command}`)
+    assert.equal(runsAlways, true)
+  })
+
+// Value: protects=the import-cycle check fails a new cycle: the script the Fallow workflow runs fails on findings beyond a baseline that holds no cycle; fails_when=a retake absorbs a cycle into the baseline, or the script loses --fail-on-findings or its baseline; why_new=Cycle 0062 pt2 task 20 (no new cycle may appear); seam=none; no_claim=that Fallow finds every cycle
+test('a new import cycle fails the architecture script: its baseline holds no cycle', async () => {
+  // Arrange
+  const manifest = JSON.parse(await repositoryText('extension/package.json'))
+  const baseline = JSON.parse(
+    await repositoryText('extension/fallow-architecture-baseline.json'),
+  )
+
+  // Act
+  const recordedCycles = {
+    circular_dependencies: baseline.dead_code.circular_dependencies,
+    re_export_cycles: baseline.dead_code.re_export_cycles,
+    package_cycles: baseline.dead_code.package_cycles,
+  }
+
+  // Assert
+  assert.equal(
+    manifest.scripts.architecture,
+    'fallow architecture --fail-on-findings --baseline fallow-architecture-baseline.json',
+  )
+  assert.deepEqual(recordedCycles, {
+    circular_dependencies: [],
+    re_export_cycles: [],
+    package_cycles: [],
+  })
 })
 
 // Value: protects=the sharded measured health run (Cycle 0094 task 11, decision D16; twelve shards since Issue 550): twelve shard jobs each run one share of the test files and upload their dumps, one merge job downloads every shard result and scores health, also after a failed shard; fails_when=a shard leaves the matrix, the command names a total of its own instead of the size of the matrix (the two can then differ), a shard job uploads under another name than the merge downloads, the merge is skipped after a failed shard (a skipped job reads as passing), or an artifact action is pinned by a tag instead of a full commit; why_new=Cycle 0094 task 11 (Discussion 185 step 2, eng review R7); seam=the text of .github/workflows/fallow.yml; no_claim=that GitHub runs the matrix or that the two coverage maps are equal (the merge job's own exit shows that)

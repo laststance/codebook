@@ -5,7 +5,7 @@
 //
 // A fixer or the driving agent runs it after `pnpm --dir extension build` on the files it suspects. Every file is run
 // --runs times, with at most --concurrency `node --test` processes alive at once, so the tests meet the processor
-// contention of the gate's measured-health run; each run is made only when a slot is free, so memory follows the runs
+// contention of the gate's suite; each run is made only when a slot is free, so memory follows the runs
 // alive, not the runs asked for. --runs takes at most 100000 and --concurrency at most 1000. --name
 // passes a `--test-name-pattern` to every run; a run of a file in which no test matched the pattern counts as failed. A
 // run that takes longer than --timeout seconds (600 by default, at most 2147483, the longest timer Node keeps) has its
