@@ -1311,6 +1311,9 @@ export const AWAITED_REPLAY_STATUS = {
 /** Why a chat's open ended when the learner closed {@link CHAT_OPEN_WAITS_MESSAGE}; the chat reads it. */
 export const CHAT_OPEN_DECLINED_REASON =
   'The learner closed the notice that asks before the replay takes the keyboard, so it was not opened. They can open it from the Learning Library.'
+/** Why a chat's open that waited for the press ended when the same chat, or another one, opened a replay that has to ask too; the chat reads it, and the panes of a replay that had begun to load show it. */
+export const CHAT_OPEN_REPLACED_REASON =
+  'The chat opened another replay while this one waited for Open Replay, so this one was not opened. The learner can open it from the Learning Library.'
 /** The one button of {@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}, {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} and {@link LEARNING_SUMMARY_KEPT_BEHIND_DEVIN_LOCAL_MESSAGE}: it brings the Learning summary to the front where it stands, as the learner's own Show Learning Summary does. */
 export const SHOW_LEARNING_SUMMARY_ACTION = 'Show Learning Summary'
 /** The command id of the learner's own Show Learning Summary (the title `Codebook: Show Learning Summary` in `package.json`): the extension registers it, and {@link SHOW_LEARNING_SUMMARY_ACTION} runs it, so a press reaches the reader the extension holds when it is pressed. */

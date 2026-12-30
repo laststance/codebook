@@ -1,6 +1,8 @@
 import * as vscode from 'vscode'
 
+import { CHAT_OPEN_REPLACED_REASON } from '../constants'
 import type { StudyId } from '../domainTypes'
+import { StudyError } from '../errors'
 import { showAwaitedReplayStatus } from '../utils/showAwaitedReplayStatus'
 import { untilAborted } from '../utils/untilAborted'
 
@@ -12,6 +14,8 @@ interface Wait {
   /** The open's cancellation: something newer took over, and the panes do not ask any more. */
   readonly signal: AbortSignal
   press(): void
+  /** Ends the wait for a newer one, which has the surfaces from now on. */
+  replace(): void
 }
 
 /**
@@ -73,12 +77,12 @@ export class AwaitedReplay {
   }
 
   /**
-   * Waits for the press, on the notice or on one of Codebook's own buttons, and shows those buttons meanwhile; called by {@link askToPlaceReplay}.
+   * Waits for the press, on the notice or on one of Codebook's own buttons, and shows those buttons meanwhile; called by {@link askToPlaceReplay}. One replay asks at a time: an older wait ends here.
    * @param studyId - The study whose replay waits.
    * @param notice - Settles with the learner's answer to the notice: `true` for its button, `false` when they closed it.
    * @param signal - The open's cancellation.
    * @returns Whether the learner pressed; `false` when they closed the notice.
-   * @throws The cancellation's reason.
+   * @throws The cancellation's reason; {@link CHAT_OPEN_REPLACED_REASON} once a newer wait began.
    * @example await awaitedReplay.isPressed(studyId, notice, signal) // => true
    */
   async isPressed(
@@ -86,18 +90,25 @@ export class AwaitedReplay {
     notice: Promise<boolean>,
     signal: AbortSignal,
   ): Promise<boolean> {
-    let settle = (): void => {}
-    const pressed = new Promise<boolean>((resolve) => {
+    let settle = (): void => {},
+      refuse = (_error: Error): void => {}
+    const pressed = new Promise<boolean>((resolve, reject) => {
       settle = (): void => resolve(true)
+      refuse = reject
     })
     const wait: Wait = {
       studyId,
       signal,
       press: (): void => {
-        this.end(wait)
         settle()
+        this.end(wait)
       },
+      replace: (): void =>
+        refuse(
+          new StudyError('PRESENTATION_UNAVAILABLE', CHAT_OPEN_REPLACED_REASON),
+        ),
     }
+    this.wait?.replace()
     this.wait = wait
     this.draw()
     try {
@@ -118,10 +129,14 @@ export class AwaitedReplay {
 
   /** Brings every surface to the state of the wait; called as one begins and as it ends. @example this.draw() */
   private draw(): void {
-    this.drawStatus()
-    this.drawApplication()
-    this.host.summarySurfaces.followAwaitedReplay()
-    this.host.publish()
+    try {
+      this.drawStatus()
+      this.drawApplication()
+      this.host.summarySurfaces.followAwaitedReplay()
+      this.host.publish()
+    } catch {
+      // A surface that cannot be drawn takes no answer away: the others, and the notice, still ask, and a press counts.
+    }
   }
 
   /** Shows the status bar's entry while a replay waits. @example this.drawStatus() */
