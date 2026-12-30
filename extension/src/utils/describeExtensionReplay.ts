@@ -141,7 +141,7 @@ function describeExtensionCloseReason(
  * Words an event's locator for the Study section and the event list heading.
  * @param event - The event.
  * @param model - The replay model, for a stop's number and the result.
- * @returns `<Context> stop <n> · <t> s`, `<Context> stop <n> continued · <t> s` (or `run ended while paused`, `service worker lost`, `surface closed`), `Frame · <t> s` or `Result · <outcome> · <t> s`.
+ * @returns `<Context> stop <n> · <t> s`, `<Context> stop <n> continued · <t> s` (or `run ended while paused`, `service worker lost`, `surface closed`, `API server ended`), `Frame · <t> s` or `Result · <outcome> · <t> s`.
  * @example describeExtensionPosition(event, model) // => 'Page stop 1 · 0.42 s'
  */
 export function describeExtensionPosition(
