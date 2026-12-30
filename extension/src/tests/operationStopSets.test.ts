@@ -224,7 +224,7 @@ test('a declared stop whose line never runs costs no other stop of the same pres
     failures: [],
     pauses: [1],
     notReached: [
-      '0 Declared stop src/theme.ts:1 was not reached in the 20 s after the pause at src/theme.ts:3 was continued, nor before it.',
+      '0 Declared stop src/theme.ts:1 was not reached in the 20 s after the pause at src/theme.ts:3 was continued, nor earlier in operation 1.',
     ],
   })
 })
@@ -518,7 +518,7 @@ test('of a line that is declared twice and never runs, the second stop is named 
     failures: [],
     pauses: [0],
     notReached: [
-      '1 Declared stop src/theme.ts:3 (stop 2 of 3) was not reached in the 20 s after the pause at src/theme.ts:1 was continued, nor before it.',
+      '1 Declared stop src/theme.ts:3 (stop 2 of 3) was not reached in the 20 s after the pause at src/theme.ts:1 was continued, nor earlier in operation 1.',
       '2 Declared stop src/theme.ts:3 (stop 3 of 3) was not watched: declared stop src/theme.ts:3 (stop 2 of 3) on the same line comes first, and it was not reached.',
     ],
   })
@@ -642,6 +642,81 @@ test('a stop in a file that the press loads is watched after the first pause and
   assert.deepEqual(plain([...harness.moduleWaitBudgetsMs]), [])
   assert.deepEqual([watchedAtFirst, watchedAfterPause], [1, 2])
   assert.deepEqual(plain(harness.run.view().failures), [])
+})
+
+// Value: protects=a learner whose press draws a component from a new file: the component ran before a breakpoint could stand there, and the run says only from when on it watched; fails_when=the chat and the saved study read that the line did not run before the pause, which the run cannot know; no_claim=none beyond protects
+test('a stop in a file that the press loads is not said to have been missed before it was watched', async (context) => {
+  // Arrange
+  const harness = await openRunWithFileOfPress(context)
+  await press(harness, 1)
+
+  // Act: the file comes and its line runs with no breakpoint there, before the first pause.
+  harness.loadStopFile('dialog')
+  pageRunsLine(harness, 1)
+  await nextPause(harness, 0)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual(end, {
+    failures: [],
+    pauses: [0],
+    notReached: [
+      '1 Declared stop src/dialog.tsx:1 was not reached in the 20 s after the pause at src/theme.ts:1 was continued. Its breakpoint stood only once the pause at src/theme.ts:1 was continued, so this says nothing of an earlier run of its line.',
+    ],
+  })
+})
+
+// Value: protects=a line that is declared twice and runs once: the second stop is named with what is known, right after the learner stood on that line; fails_when=the run says that the line did not run before the pause that it has just shown on that line; no_claim=none beyond protects
+test('of a line that is declared twice and runs once, the second stop is not said to have been missed before', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { line: 1 },
+    { line: 3 },
+    { line: 3 },
+  ])
+  await press(harness, 1)
+
+  // Act
+  pageRunsLine(harness, 3)
+  await nextPause(harness, 0)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual(end, {
+    failures: [],
+    pauses: [1],
+    notReached: [
+      '0 Declared stop src/theme.ts:1 was not reached in the 20 s after the pause at src/theme.ts:3 (stop 2 of 3) was continued, nor earlier in operation 1.',
+      '2 Declared stop src/theme.ts:3 (stop 3 of 3) was not reached in the 20 s after the pause at src/theme.ts:3 (stop 2 of 3) was continued. Its breakpoint stood only once the pause at src/theme.ts:3 (stop 2 of 3) was continued, so this says nothing of an earlier run of its line.',
+    ],
+  })
+})
+
+// Value: protects=the same for a line of a server render, whose sentence names what the render may have done; fails_when=the learner reads that the render did not reach a line on which it has just paused, and is told to declare it elsewhere and start again; no_claim=none beyond protects
+test('of a server line that is declared twice and runs once, the second stop is not said to lie outside the render', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { side: 'server', line: 1 },
+    { side: 'server', line: 1 },
+  ])
+  await press(harness, 1)
+
+  // Act
+  serverRunsLine(harness, 1)
+  await nextPause(harness, 0)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual(end, {
+    failures: [],
+    pauses: [0],
+    notReached: [
+      '1 Declared stop src/theme.ts:1 (stop 2 of 2) was not reached in the 20 s after the last Continue. Its breakpoint stood only once the pause at src/theme.ts:1 (stop 1 of 2) was continued, so this says nothing of an earlier run of its line.',
+    ],
+  })
 })
 
 // Value: protects=two stops on one line are both watched where the debugger can pause at two places of it, so the second one is shown when only its call runs; fails_when=stops of one line wait for each other although each has a place of its own; no_claim=where a real debugger can pause on such a line

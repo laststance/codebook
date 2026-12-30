@@ -329,6 +329,8 @@ export type ModuleStop = DeclaredStop & {
   unusableInstances: Map<CdpScriptId, { url: string; reason: string }>
   sealedLayer?: DevelopmentServerLayer
   breakpoint?: OwnedRepositoryBreakpoint
+  /** The place of the stop at whose Continue this one was armed, for a stop that could not be armed with its operation: the page had not loaded its file, or another stop had its place. Nothing is known of its line before that. */
+  armedAtContinueOf?: string
   scan: MappedPositionsScan
   armed: { line: OneBasedLine; column: OneBasedColumn }
   earliestRequestLine: number

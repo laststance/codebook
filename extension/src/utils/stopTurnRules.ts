@@ -10,6 +10,7 @@ import {
   isPhpStop,
   type domResultSchema,
   type EventReceipt,
+  type ModuleStop,
   type PreparedStop,
 } from './configuredBrowserRunHelpers'
 import type { ConfiguredStop } from './configuredStops'
@@ -76,13 +77,28 @@ export function stopNameOf(
  * Says from when on a stop is watched, for the sentence of a run that ends without its pause.
  * Called by {@link StopBinding} where a deadline passed after a continuation.
  * @param stop - A declared stop.
- * @returns The input of its operation in version 3; the continuation before it in versions 1 and 2, which arm one stop at a time.
+ * @returns The input of its operation in version 3, or the pause at whose Continue it could only be armed; the continuation before it in versions 1 and 2, which arm one stop at a time.
  * @example turnWordsOf({ ...stop, afterOperation: 2 }) // => 'after the input of operation 2'
  */
-export function turnWordsOf(stop: PreparedStop): string {
+export function turnWordsOf(stop: ModuleStop): string {
+  if (stop.armedAtContinueOf !== undefined)
+    return `after the pause at ${stop.armedAtContinueOf} was continued`
   return isStopOfOperation(stop)
     ? `after the input of operation ${afterOperationOf(stop)}`
     : 'after the preceding continuation'
+}
+
+/**
+ * Says of a stop that was armed only at a Continue that nothing is known of its line before that, so that the sentence about a stop that was not reached claims no more than the run saw.
+ * Called by {@link ConfiguredBrowserRun} wherever it words such a sentence.
+ * @param stop - A declared stop that was armed.
+ * @returns One sentence with a leading space; nothing for a stop that was armed with its operation.
+ * @example lateArmingNote({ ...stop, armedAtContinueOf: 'src/cart.ts:9' }) // => ' Its breakpoint stood only once the pause at src/cart.ts:9 was continued, so this says nothing of an earlier run of its line.'
+ */
+export function lateArmingNote(stop: ModuleStop): string {
+  return stop.armedAtContinueOf === undefined
+    ? ''
+    : ` Its breakpoint stood only once the pause at ${stop.armedAtContinueOf} was continued, so this says nothing of an earlier run of its line.`
 }
 
 /**

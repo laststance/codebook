@@ -717,6 +717,7 @@ import {
   isStopOfOperation,
   isRenderStopAfterOperation,
   isEntryBrowserStop,
+  lateArmingNote,
   documentAtPauseOf,
   assertBrowserStopOutsideApi,
   clickPoint,
@@ -7669,7 +7670,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         other.participant === 'server' &&
         afterOperationOf(other) === operationIndex,
       place = this.stopBinding.declaredAt(stop),
-      isPages = this.isPagesServerStop(stop)
+      isPages = this.isPagesServerStop(stop),
+      lateNote = lateArmingNote(stop)
     this.operationFailure ??= {
       code: 'SERVER_STOP_NOT_REACHED',
       operationIndex,
@@ -7689,6 +7691,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         ...(isPages ? { pages: this.pagesFailureFacts(place) } : {}),
       },
     }
+    // What a render ran before the breakpoint stood is not known, so nothing is said of it.
+    if (lateNote && how === 'not-hit')
+      return formatRefusalFailure(
+        'SERVER_STOP_NOT_REACHED',
+        `Declared stop ${place} was not reached in the ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s after the last Continue.${lateNote}`,
+      )
     return formatRefusalFailure(
       'SERVER_STOP_NOT_REACHED',
       isPages
@@ -14946,6 +14954,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         await this.stopBinding.armStop(stop, beforeOperation)
         this.armedStops.add(stop)
         this.alive()
+        // Its line may have run while no breakpoint stood there.
+        if (!beforeOperation && isStopOfOperation(stop))
+          stop.armedAtContinueOf = this.stopBinding.declaredAt(
+            this.stops[this.stopIndex]!,
+          )
       } catch (error) {
         // The operations before this one were sent, or the learner stands at a stop: one that cannot be placed does not cost them.
         if (!(await this.giveUpUnplacedStop(stop, error))) throw error
@@ -20331,7 +20344,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
   }
   /**
-   * Says what the run knows about a stop its operation did not reach, for {@link stopsToGiveUp}; it claims only the time waited, never that the line cannot run.
+   * Says what the run knows about a stop its operation did not reach, for {@link stopsToGiveUp}; it claims only the time in which the stop was watched, never that the line cannot run.
    * @param stop - The stop.
    * @param index - The operation (1-based) the stop was declared after.
    * @returns One or two sentences.
@@ -20347,10 +20360,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       isAfterStop =
         previous !== undefined && afterOperationOf(previous) === index,
       seconds = ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND,
+      lateNote = lateArmingNote(stop),
       since = isAfterStop
-        ? `after the pause at ${this.stopBinding.declaredAt(previous)} was continued, nor before it`
+        ? `after the pause at ${this.stopBinding.declaredAt(previous)} was continued${lateNote ? '' : `, nor earlier in operation ${index}`}`
         : `after operation ${index} was accepted`,
-      opening = `Declared stop ${place} was not reached in the ${seconds} s ${since}.${otherPageCopyNote(stop, this.participants.browser.scriptUrls)}`,
+      opening = `Declared stop ${place} was not reached in the ${seconds} s ${since}.${lateNote}${otherPageCopyNote(stop, this.participants.browser.scriptUrls)}`,
       moved = this.stopBinding.movedPlace(stop)
     if (moved)
       return `${opening} Its breakpoint stood at ${moved.line}:${moved.column}.`
