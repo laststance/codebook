@@ -879,20 +879,20 @@ export class StopBinding {
   }
 
   /**
-   * Tells whether two stops would have their breakpoint at one place, which holds only one: the later one is then armed once the earlier one was continued, as for a line that runs twice.
-   * Called by {@link ConfiguredBrowserRun.stopsToArm}. Two columns of one line are two places only when the debugger can pause at both, and never with column 1, the whole line: the editor may write another column into that breakpoint as it opens the file, and only a breakpoint alone on its line is then still known.
+   * Tells whether two stops would have their breakpoint at one place, which holds only one: the other one is then armed once this one was continued, as for a line that runs twice.
+   * Called by {@link ConfiguredBrowserRun.waitsForPlace}. The editor sets each breakpoint in the page and in the server, so one line has one stop of the two sides at a time: a pause there could not be told to be the page's stop or the page's hit of the server's. Two columns of one line are two places only when the debugger can pause at both, and never with column 1, the whole line: the editor may write another column into that breakpoint as it opens the file, and only a breakpoint alone on its line is then still known.
    * @param stop - The stop to arm.
-   * @param other - A stop declared before it that is still ahead.
-   * @returns `false` for stops of two sides, two files or two lines, and for two later columns with a break location each or in a module that the server has not loaded; `true` otherwise, also when the page's debugger does not say in time.
+   * @param other - A stop that is armed.
+   * @returns `false` for stops of two files or two lines, and for two later columns of one side with a break location each or in a module that the server has not loaded; `true` otherwise, also when the page's debugger does not say in time.
    * @example await this.sharesPlace(stop, other) // true for two stops at src/cart.ts:9:3
    */
   async sharesPlace(stop: ModuleStop, other: ModuleStop): Promise<boolean> {
     if (
-      other.participant !== stop.participant ||
       other.bundle.sourcePath !== stop.bundle.sourcePath ||
       other.armed.line !== stop.armed.line
     )
       return false
+    if (other.participant !== stop.participant) return true
     const columns = [stop.armed.column, other.armed.column]
     if (columns[0] === columns[1] || columns.includes(1)) return true
     if (!stop.script) return stop.participant === 'browser'

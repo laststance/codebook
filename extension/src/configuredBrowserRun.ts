@@ -3987,6 +3987,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // Only what the first stop still ahead needs is armed: the chat sends the operation later, and another stop's line may run until then. {@link armStopsOfOperation} arms the others right before the input, {@link continue} those of versions 1 and 2.
     // A first stop declared after a later operation waits for that operation's dispatch.
     for (const stop of this.stopsArmedAtOpening()) {
+      if (await this.waitsForPlace(stop)) continue
       await this.stopBinding.armStop(stop, true)
       this.armedStops.add(stop)
       this.alive()
@@ -14923,7 +14924,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Arms the stops of a set that are not armed yet and can be ({@link stopsToArm}), and gives up those the debugger cannot place.
+   * Arms the stops of a set that are not armed yet and can be ({@link nextStopToArm}), and gives up those the debugger cannot place.
    * Called by {@link armStopsOfOperation} before an operation's input and by {@link armNextStop} for what a continuation leaves.
    * @param startIndex - The index in {@link stops} of the set's first stop.
    * @param beforeOperation - Whether the operation's input is still to be sent.
@@ -14936,8 +14937,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     beforeOperation = false,
     beforeEach?: () => void,
   ): Promise<void> {
-    for (const stop of await this.stopsToArm(startIndex)) {
+    const stops = this.stopSetFrom(startIndex)
+    for (;;) {
       beforeEach?.()
+      const stop = await this.nextStopToArm(stops)
+      if (!stop) return
       try {
         await this.stopBinding.armStop(stop, beforeOperation)
         this.armedStops.add(stop)
@@ -14950,47 +14954,48 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Chooses the stops of a set to arm now. Two kinds wait for a later continuation, where they are asked for again:
+   * Chooses the stop of a set to arm next. Two kinds wait for a later continuation, where they are asked for again:
    * - one whose file the page has not loaded, while another stop of the set can pause: the debugger places a breakpoint in a page module only once the module is there, and the first run of its code can pass it ({@link ModuleStarts}), so nothing is promised for it and nobody waits for it;
-   * - one at the place of a stop declared before it that is still ahead: one place holds one breakpoint, and the second pause of a line comes after the first.
-   * Called by {@link armStopsAhead}.
-   * @param startIndex - The index in {@link stops} of the set's first stop.
-   * @returns The stops, in the run's order.
-   * @example await this.stopsToArm(this.stopIndex) // both stops of one press, unless the page loads the file of the second one only then
+   * - one whose place another stop has ({@link waitsForPlace}).
+   * Called by {@link armStopsAhead} until none is left; a stop that was given up meanwhile holds nobody up.
+   * @param stops - The set.
+   * @returns The stop; `undefined` once every stop of the set is armed, waits, or was given up.
+   * @example await this.nextStopToArm(stops) // the second stop of a press, unless the page loads its file only then
    */
-  private async stopsToArm(startIndex: number): Promise<ModuleStop[]> {
-    const stops = this.stopSetFrom(startIndex)
+  private async nextStopToArm(
+    stops: readonly ModuleStop[],
+  ): Promise<ModuleStop | undefined> {
     const isAnyWatched = stops.some(
       (stop) => this.armedStops.has(stop) || this.isStopFileLoaded(stop),
     )
-    const chosen: ModuleStop[] = []
     for (const stop of stops) {
-      if (this.armedStops.has(stop)) continue
-      if (
-        this.operationsConfiguration &&
+      if (this.armedStops.has(stop) || this.wentOnWithout(stop)) continue
+      const waitsForFile =
+        this.operationsConfiguration !== undefined &&
         isAnyWatched &&
         !this.isStopFileLoaded(stop)
-      )
-        continue
-      const earlier = await this.stopAtSamePlace(stop, stops)
-      if (earlier) this.stopsBehindSamePlace.set(stop, earlier)
-      else chosen.push(stop)
+      if (!waitsForFile && !(await this.waitsForPlace(stop))) return stop
     }
-    return chosen
+    return undefined
   }
 
-  /** Finds the stop of a set that was declared before another one and has its breakpoint at the same place ({@link StopBinding.sharesPlace}). Called by {@link stopsToArm}. @example await this.stopAtSamePlace(stops[2]!, stops) // stops[0] for a line that is declared twice */
-  private async stopAtSamePlace(
-    stop: ModuleStop,
-    stops: readonly ModuleStop[],
-  ): Promise<ModuleStop | undefined> {
-    for (const other of stops)
+  /**
+   * Says whether a stop cannot be armed yet because the breakpoint of another one stands at its place ({@link StopBinding.sharesPlace}), and notes which one: one place holds one breakpoint, for the page and the server together. The stop is armed once the other one was continued.
+   * Called before each arming of a stop, by {@link openPreparedRun} and {@link nextStopToArm}.
+   * @param stop - The stop to arm.
+   * @returns `true` while an armed stop that has not paused holds the place.
+   * @example await this.waitsForPlace(stops[2]!) // true for a line that is declared twice, until its first pause was continued
+   */
+  private async waitsForPlace(stop: ModuleStop): Promise<boolean> {
+    for (const other of this.armedStops)
       if (
-        other.declaredIndex < stop.declaredIndex &&
+        other.breakpoint?.retired === false &&
         (await this.stopBinding.sharesPlace(stop, other))
-      )
-        return other
-    return undefined
+      ) {
+        this.stopsBehindSamePlace.set(stop, other)
+        return true
+      }
+    return false
   }
 
   /**
@@ -16559,7 +16564,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * The editor sends every breakpoint to every debug session, so a server stop's breakpoint is set in the browser session as well. The page holds a stub of a `"use server"` module (the client's reference to each exported action), and when the stub's source map maps the stop's line, the debugger pauses the page there when the stub is evaluated and reports a `stopped` whose breakpoint ids name that breakpoint. A pause that names no id, or also a breakpoint that is not a server stop's, is left to the run's own rules.
    * @param session - The browser session that sent the event.
    * @param body - The event's body: its thread and the adapter's ids of the breakpoints it hit.
-   * @returns The server stop whose breakpoint every hit id names, while the browser holds no pause, queued stop or unacknowledged continuation of its own; `undefined` otherwise.
+   * @returns The server stop whose breakpoint every hit id names, while the browser holds no pause, queued stop or unacknowledged continuation of its own; `undefined` otherwise, also for a pause that was admitted at the place of a page stop: the debugger may have put both breakpoints there and name only the one it set first.
    * @example
    * ```ts
    * this.serverStopOfBrowserPause(session, { reason: 'breakpoint', threadId: 1, hitBreakpointIds: [12] }) // the server stop declared at app/actions.ts:27 whose breakpoint the browser adapter calls 12
@@ -16570,7 +16575,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     body: DebugProtocol.StoppedEvent['body'],
   ): ServerStopPlace | undefined {
     // A pause of the browser's own, or one whose thread or breakpoints are unknown, is never resumed by the run.
-    if (!Number.isInteger(body.threadId) || this.browserHoldsOwnPause())
+    if (
+      !Number.isInteger(body.threadId) ||
+      this.browserHoldsOwnPause() ||
+      this.participants.browser.stopped ||
+      this.pendingCdpStops.has('browser')
+    )
       return undefined
     return this.serverStopOfEveryBreakpoint(
       session,
@@ -20351,7 +20361,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       : `${opening} The debugger had not verified its breakpoint (${registration.status}), so this does not show whether the line ran.`
   }
   /**
-   * Says why no breakpoint of a stop stood while its operation ran ({@link stopsToArm}), so that nothing is claimed about its line. Called by {@link notReachedReason}.
+   * Says why no breakpoint of a stop stood while its operation ran ({@link nextStopToArm}), so that nothing is claimed about its line. Called by {@link notReachedReason}.
    * @param stop - The stop, which was never armed.
    * @param index - The operation (1-based) the stop was declared after.
    * @returns One or two sentences.

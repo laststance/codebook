@@ -66,10 +66,10 @@ async function makeRun(
       mappings: FIVE_LINES_MAP,
       fixture: { source: FIVE_LINES, citationEndLine: 5 },
       operations: {
-        operations: stops.some(({ operation }) => operation === 2)
+        operations: stops.some((stop) => stop.operation === 2)
           ? [SUBMIT, SHOW]
           : [SUBMIT],
-        stopOperations: stops.map(({ operation }) => operation ?? 1),
+        stopOperations: stops.map((stop) => stop.operation ?? 1),
         stopParticipants: stops.map(({ side }) => side ?? 'browser'),
       },
       ...(hasServerStop
@@ -97,6 +97,27 @@ async function openRun(
   return harness
 }
 
+/** Opens a run whose second stop lies in a file that the page loads only with the press (`harness.loadStopFile('dialog')`). @example const harness = await openRunWithFileOfPress(context) */
+async function openRunWithFileOfPress(
+  context: TestContext,
+): Promise<ConfiguredRuntimeHarness> {
+  const harness = await configuredRuntimeHarness(
+    context,
+    undefined,
+    [{ line: 1, column: 1, inspections: [...ENABLED_STOP] }],
+    {
+      adapter: 'vite-dev',
+      additionalStopFile: 'src/dialog.tsx',
+      isStopFileUnloaded: true,
+      operations: { operations: [SUBMIT], stopOperations: [1, 1] },
+    },
+  )
+  harness.suppressInputPause()
+  harness.suppressNextPause()
+  await harness.run.prepare()
+  return harness
+}
+
 /** Sends the next operation and waits until the page answered it. @example await press(harness, 1) */
 async function press(
   { run }: ConfiguredRuntimeHarness,
@@ -109,12 +130,14 @@ async function press(
   )
 }
 
-/** The page runs a line that holds a breakpoint. @example pageRunsLine(harness, 3) */
+/** The page runs a line that holds a breakpoint; `hitBreakpointIds` are the ones the debugger names. @example pageRunsLine(harness, 3) */
 function pageRunsLine(
   harness: ConfiguredRuntimeHarness,
   line: number,
   column = 1,
+  hitBreakpointIds?: number[],
 ): void {
+  assert.equal(harness.isLineWatched(line), true)
   harness.emitCdpPauseAt({
     scriptId: 'actual',
     lineNumber: line - 1,
@@ -122,11 +145,12 @@ function pageRunsLine(
     functionName: 'press',
     hitBreakpoints: ['mapped-source'],
   })
-  harness.emitStopped({ source: { line, column } })
+  harness.emitStopped({ hitBreakpointIds, source: { line, column } })
 }
 
 /** The server runs a line that holds a breakpoint. @example serverRunsLine(harness, 3) */
 function serverRunsLine(harness: ConfiguredRuntimeHarness, line: number): void {
+  assert.equal(harness.isLineWatched(line), true)
   harness.server!.hit({
     generated: { line: line - 1, column: 0 },
     source: { line, column: 1 },
@@ -364,6 +388,115 @@ test('a line that is declared twice is watched once more after its first pause',
   assert.deepEqual(end.failures, [])
 })
 
+// Value: protects=a function that the page and then the server run for one press, with a stop for each side on the same line, shows both; fails_when=both breakpoints are set at once: the editor keeps one of them, so the page's pause is taken for the server's and let go, and the run ends without a pause; no_claim=a line that the server runs before the page although the page's stop is declared first
+test('a line that the page and the server both run shows a stop of each side', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { line: 1 },
+    { side: 'server', line: 1 },
+  ])
+
+  // Act
+  await press(harness, 1)
+  const idsInPage = harness.acknowledgeOwnedBreakpointsInPage()
+  pageRunsLine(harness, 1, 1, idsInPage)
+  const first = await nextPause(harness, 0)
+  await goOn(harness)
+  serverRunsLine(harness, 1)
+  const second = await nextPause(harness, 1)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual([first, second], [0, 1])
+  assert.deepEqual(end, { failures: [], pauses: [0, 1], notReached: [] })
+})
+
+// Value: protects=the same with the server's stop declared first: the press goes out at once, and the page's stop is shown after the server's; fails_when=the page's breakpoint is asked for while the server's stands there, so 20 s pass before the press and the run ends; no_claim=none beyond protects
+test('a stop of the page on the line of a server stop declared before it holds the press up for nothing', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { side: 'server', line: 1 },
+    { line: 1 },
+  ])
+
+  // Act
+  await press(harness, 1)
+  serverRunsLine(harness, 1)
+  const first = await nextPause(harness, 0)
+  await goOn(harness)
+  pageRunsLine(harness, 1)
+  const second = await nextPause(harness, 1)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual([first, second], [0, 1])
+  assert.deepEqual(end, { failures: [], pauses: [0, 1], notReached: [] })
+})
+
+// Value: protects=a stop of the page and one of the server on neighbouring lines whose breakpoints the page's debugger puts at one place: the page's pause there is the page's stop, whichever of the two breakpoints the debugger names; fails_when=the pause is taken for the page's hit of the server's breakpoint and let go, and the run ends without a pause; no_claim=which breakpoint a real debugger names there
+test("a page pause at the place of a page stop is that stop, also when the debugger names the server's breakpoint", async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { line: 1 },
+    { side: 'server', line: 2 },
+    { line: 3 },
+  ])
+  await press(harness, 1)
+  const [, idOfServerStop] = harness.acknowledgeOwnedBreakpointsInPage()
+
+  // Act
+  pageRunsLine(harness, 3, 1, [idOfServerStop!])
+  const shown = await nextPause(harness, 0)
+
+  // Assert
+  assert.equal(shown, 2)
+})
+
+// Value: protects=of two stops on one line, the server's is watched while the page has not loaded the file of the page's; fails_when=the server's stop waits for one that cannot be watched yet, so neither is and both are lost; no_claim=none beyond protects
+test('a server stop is watched although the page has not loaded its file for the stop declared before it', async (context) => {
+  // Arrange: the page's stop lies in a file that the press loads.
+  const harness = await makeRun(context, [
+    { line: 1 },
+    { side: 'server', line: 1 },
+  ])
+  harness.run['isStopFileLoaded'] = ({ participant }): boolean =>
+    participant === 'server'
+  await harness.run.prepare()
+
+  // Act
+  await press(harness, 1)
+  serverRunsLine(harness, 1)
+  const shown = await nextPause(harness, 0)
+
+  // Assert
+  assert.equal(shown, 1)
+})
+
+// Value: protects=a line of the server that is declared twice, with nothing before it, pauses twice as the help promises; fails_when=both breakpoints are set as the run opens: the editor keeps one, it goes with the first pause, and the run says of the second run of the line that it did not come; no_claim=none beyond protects
+test('a server line that is declared twice as the first stops of the press pauses twice', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { side: 'server', line: 1 },
+    { side: 'server', line: 1 },
+  ])
+
+  // Act
+  await press(harness, 1)
+  serverRunsLine(harness, 1)
+  const first = await nextPause(harness, 0)
+  await goOn(harness)
+  serverRunsLine(harness, 1)
+  const second = await nextPause(harness, 1)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual([first, second], [0, 1])
+  assert.deepEqual(end, { failures: [], pauses: [0, 1], notReached: [] })
+})
+
 // Value: protects=a line that is declared twice and never runs is named twice with what is known: the first stop was not reached, the second one was not watched; fails_when=the second one is said to be not reached although no breakpoint of its own ever stood; no_claim=none beyond protects
 test('of a line that is declared twice and never runs, the second stop is named as not watched', async (context) => {
   // Arrange
@@ -493,21 +626,8 @@ test('a pause that names its breakpoint belongs to that stop, also before the pa
 
 // Value: protects=a file that only the press loads costs the stops beside it nothing: they are watched at once, and it is watched from the next Continue on, as before; fails_when=the click waits 20 s for a file that the click itself loads, or that stop is given up before its file came; no_claim=that a real page loads the file before the first pause
 test('a stop in a file that the press loads is watched after the first pause and holds nobody up', async (context) => {
-  // Arrange: the second declared stop lies in a file the page has not loaded.
-  const harness = await configuredRuntimeHarness(
-    context,
-    undefined,
-    [{ line: 1, column: 1, inspections: [...ENABLED_STOP] }],
-    {
-      adapter: 'vite-dev',
-      additionalStopFile: 'src/dialog.tsx',
-      isStopFileUnloaded: true,
-      operations: { operations: [SUBMIT], stopOperations: [1, 1] },
-    },
-  )
-  harness.suppressInputPause()
-  harness.suppressNextPause()
-  await harness.run.prepare()
+  // Arrange
+  const harness = await openRunWithFileOfPress(context)
 
   // Act
   await press(harness, 1)
