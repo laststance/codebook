@@ -49,6 +49,8 @@ export class FakeChromeExtensionRuntime implements ChromeExtensionRuntime {
   builtFacts?: ChromeExtensionView['build']
   /** When set, the next `click()` rejects with it; a failed-state code also ends the run `failed`. */
   clickFailure?: StudyError
+  /** The process of the extension's server that the first stop could not confirm gone; a second stop ends it. */
+  serverLeft?: number
   /** When set, `click()` waits for it before it answers (a click in flight). */
   clickGate?: ReturnType<typeof defer<void>>
   private current: ChromeExtensionView = {
@@ -190,8 +192,10 @@ export class FakeChromeExtensionRuntime implements ChromeExtensionRuntime {
 
   async stop(): Promise<void> {
     this.calls.push('stop')
-    if (this.stopped) return
+    const cleanup = { profileLeft: false, exitConfirmed: true }
+    if (this.stopped) return this.change({ cleanup })
     this.stopped = true
+    this.change({ cleanup: { ...cleanup, serverLeft: this.serverLeft } })
     // A stop before the last click leaves a partial result and no observation (SR22).
     if (this.current.phase !== 'completed' && this.current.phase !== 'failed')
       this.change({

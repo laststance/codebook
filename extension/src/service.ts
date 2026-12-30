@@ -8771,9 +8771,15 @@ export class StudyService {
       record.historyExcluded = 'stopped-before-history'
   }
 
+  /** Tries once more to end the server of an extension run whose first stop could not confirm that its process is gone; nothing to do for every other stopped run. Called by {@link StudyService.stopRecord}. */
+  private async endServerLeftBehind(record: StudyRecord): Promise<void> {
+    const run = record.chromeExtension?.run
+    if (run?.view().cleanup?.serverLeft !== undefined) await run.stop()
+  }
+
   /** Serializes release after acquisitions and accepted explanation writes settle. @example await this.stopRecord(record) */
   private async stopRecord(record: StudyRecord): Promise<void> {
-    if (record.stopped) return
+    if (record.stopped) return this.endServerLeftBehind(record)
     record.stopping = true
     record.cancellation.abort()
     const attempt = (record.stopPromise ??= this.releaseRun(record))

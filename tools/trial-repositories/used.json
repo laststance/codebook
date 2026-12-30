@@ -504,6 +504,27 @@
       "drawnAt": "2026-12-29",
       "cycle": "0214",
       "use": "by what an extension shows one popup on some pages and another on the rest, Devin Desktop, Devin Local: two runs, every statement true, the unseen half named as read from the source; a page behind the popup whose script reconnects to the service worker kept the start from ending, and the popup that the extension sets itself could not be named (both repaired); replay after a restart"
+    },
+    {
+      "repository": "lastsunday/job-hunting",
+      "revision": "045f891354edc09e5b05be5b9aa955811ae90f8a",
+      "drawnAt": "2026-12-30",
+      "cycle": "0214",
+      "use": "drawn for an extension with its own server and not tried: that server is written in Rust, while one run holds a server of Node or tsx alone; the filter had met a file of the server's web page"
+    },
+    {
+      "repository": "apollographql/apollo-client-devtools",
+      "revision": "6d191a7df8623811dde182a3848493b18bcf5318",
+      "drawnAt": "2026-12-30",
+      "cycle": "0214",
+      "use": "drawn for an extension with its own server and not tried: the extension is a panel of the browser's developer tools without a popup or a page of its own, and the server beside it belongs to a sample page"
+    },
+    {
+      "repository": "memexgarden/memex",
+      "revision": "5c32b3332c19b86db235dd5f60773fb5b5e90d89",
+      "drawnAt": "2026-12-30",
+      "cycle": "0214",
+      "use": "drawn for an extension with its own server and not tried: its server is started by a launcher as several services (web app, workers, database, search), not as one entry that node or tsx runs"
     }
   ]
 }

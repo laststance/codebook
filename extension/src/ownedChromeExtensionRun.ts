@@ -1329,8 +1329,6 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.surfaceView = this.attachView(browser, sessionId)
     await this.waitInitialDocumentComplete(browser, sessionId, false)
     await this.waitForOpeningEnd(openingStops, pauseState)
-    // What the server's first answer draws is a part of the opening, and of the state before the first operation.
-    await this.untilAnswered(0)
   }
 
   /**
@@ -1386,6 +1384,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         this.isOpeningStopLeft(openingStops) &&
         clock.elapsedMs() < EXTENSION_OPENING_BOUND_MS
       )
+      // What the server's first answer draws is a part of the opening, and of the state before the first operation.
+      await this.untilAnswered(0, clock)
     } finally {
       clock.stop()
     }
