@@ -452,18 +452,19 @@ export class ExtensionApiServer {
     }
   }
 
+  /** Journals a hit beside the operation of its stop, once per stop and side; the stop stays set. */
   private noteHitOutside(
-    stop: ResolvedExtensionServerStop,
+    { index, path, line, context, afterClick }: ResolvedExtensionServerStop,
     at: ExtensionRunMoment | undefined,
   ): void {
-    const side = sideOfOperation(stop.afterClick, at?.operation)
-    if (this.hitsOutside.get(stop.index) === side) return
-    this.hitsOutside.set(stop.index, side)
+    const side = sideOfOperation(afterClick, at?.operation)
+    if (this.hitsOutside.get(index) === side) return
+    this.hitsOutside.set(index, side)
     this.input.record('chrome-extension.hit-outside', {
-      stopIndex: stop.index,
-      path: stop.path,
-      line: stop.line,
-      context: EXTENSION_SERVER_CONTEXT,
+      stopIndex: index,
+      path,
+      line,
+      context,
       ...(at === undefined ? {} : { operation: at.operation }),
     })
   }
