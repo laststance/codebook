@@ -165,6 +165,12 @@ export function projectChromeExtensionState(
       stopsNotReached: view.stopsNotReached,
       stopsMissed: view.stopsMissed,
       requests: view.requests,
+      apiServer: view.apiServer && {
+        ...view.apiServer,
+        ...(view.apiServer.outputTail === undefined
+          ? {}
+          : { outputTail: input.sanitize(view.apiServer.outputTail) }),
+      },
       observed: view.observed,
       procedure: view.procedure,
       stops: {
