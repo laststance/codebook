@@ -552,6 +552,13 @@
       "revision": "22cfec9248984e9da1bfafb29ba0e1efeb63109c",
       "drawnAt": "2026-12-30",
       "cycle": "0214",
+      "use": "what a drag in the list of API providers changes, where the order is kept and used, Cursor, Agent, Grok 4.6 High: the build without minifying was refused by the project's own limit on the size of a script (Issue 564), the project's own build needs values that its people alone have, and a test that the chat tried instead waited too long for Node on a busy machine; the chat explained it from the source and said so"
+    },
+    {
+      "repository": "locale-switcher/locale-switcher",
+      "revision": "e62b5abac8c9379eb5b74f15fcfe261e7403f7cf",
+      "drawnAt": "2026-12-30",
+      "cycle": "0214",
       "use": "drawn for an extension that is operated by a drag or a right click, Cursor, Agent, Grok 4.6 High"
     }
   ]
