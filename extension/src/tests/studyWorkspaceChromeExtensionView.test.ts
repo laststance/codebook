@@ -2939,7 +2939,7 @@ test('the status item names an action without the password that its title repeat
     // Assert
     assert.equal(
       harness.saveStatus.text,
-      'Performed "Unlock with [masked]" (1 of 1) · Learning replay unavailable: no history was started.',
+      'Performing "Unlock with [masked]" (1 of 1)… · Learning replay unavailable: no history was started.',
     )
   } finally {
     await harness.close()
