@@ -6304,7 +6304,7 @@ export class StudyService {
       return explainBeforeAnswering({
         studyId,
         materialRevision: record.nodeLearning.materialRevision,
-        hasStop: record.nodeLearning.needs.stopSequences.length > 0,
+        hasMoment: record.nodeLearning.needs.stopSequences.length > 0,
       })
     // A run has the block of its own kind only.
     const own = [
@@ -6323,7 +6323,10 @@ export class StudyService {
       explainBeforeAnswering({
         studyId,
         materialRevision: summary.materialRevision,
-        hasStop: summary.stopCount > 0,
+        // An extension's run in which nothing paused has its operations to step through.
+        hasMoment:
+          summary.stopCount > 0 ||
+          ('operationCount' in summary && summary.operationCount > 0),
       })
     )
   }

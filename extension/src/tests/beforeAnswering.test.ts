@@ -181,6 +181,23 @@ test('stopping a Chrome extension run asks the chat to save an explanation befor
   assert.equal(asked.explainArguments?.expectedRevision, 0)
 })
 
+// Protects: a run in which nothing paused is kept for its operations, and would stay without a word of the chat.
+test('stopping a Chrome extension run in which nothing paused asks for an explanation too, because its operations can be replayed', async (context) => {
+  // Arrange
+  const { service, record, run, studyId } =
+    await startRecordedExtensionRun(context)
+  run.history?.operationBegun?.({ index: 1, kind: 'click', title: 'Save' })
+  run.history?.operationEnded?.(1, 'done')
+
+  // Act
+  const asked = await askedAfterStop(service, record)
+
+  // Assert
+  assert.match(asked.beforeAnswering ?? '', /nothing explains it yet/)
+  assert.deepEqual(asked.explainArguments, { studyId, expectedRevision: 0 })
+  assert.equal(asked.canSave, true)
+})
+
 // Protects: a learner who stopped the run early is not told to wait for an explanation of stops there are none of.
 test('stopping a run before its first stop asks for no explanation, although its output could be saved', async (context) => {
   // Arrange
