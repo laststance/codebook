@@ -28,6 +28,7 @@ import {
   isExtensionOperation,
   operationFailureOf,
   prepareExtensionOperation,
+  REFUSED_OPERATION_CODES,
 } from './extensionOperation'
 import {
   tellOpenedPages,
@@ -36,6 +37,8 @@ import {
   unreadStateNote,
   type ExtensionToolbarAction,
 } from './extensionToolbarAction'
+import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
+import { waitUntil } from './runtimeSupport/utils/waitUntil'
 import { describeTextControl } from './utils/describeTextControl'
 import { frameDocumentOf } from './utils/frameDocumentOf'
 import {
@@ -177,6 +180,10 @@ const objectIdSchema = z.object({
 const describedFieldSchema = z.object({
   result: z.object({ value: controlIdentitySchema }),
 })
+/** What a page behind another tab of its window answers. */
+const hiddenPageSchema = z.object({
+  result: z.object({ value: z.literal('hidden') }),
+})
 const dialogSchema = z.object({
   type: z.string(),
   message: z.string().optional(),
@@ -256,6 +263,8 @@ class ClickExecution {
   private readonly dialogFailed: Promise<never>
   private effectfulInFlight = 0
   private hasToldEffect = false
+  /** Whether the page was brought to the front for this action, which the extension can hear. */
+  private isBroughtForward = false
   /** The refusal of an undeclared dialog, kept for the run when no step was waiting to fail with it. */
   refusedDialog?: StudyError
 
@@ -431,7 +440,7 @@ class ClickExecution {
    * @returns The {@link StudyError} itself when it already is one.
    */
   private classify(error: unknown, step: number | 'click'): StudyError {
-    if (error instanceof StudyError) return error
+    if (error instanceof StudyError) return this.endedOnceForward(error)
     if (this.progressState.clickEffect !== 'none') {
       return new StudyError(
         'CLICK_OUTCOME_UNKNOWN',
@@ -449,6 +458,24 @@ class ClickExecution {
       isReload
         ? 'The host page was not reloaded. Start a new run and retry once with a new key; if it fails again, tell the learner. Side effects: none.'
         : 'Nothing was typed or pressed. Retry once with a new key; if it fails again, stop the run and tell the learner. Side effects: none.',
+    )
+  }
+
+  /** Turns a refusal, which would leave the run ready, into the end of the run once the page was brought to the front for the action: that has begun it. */
+  private endedOnceForward(failure: StudyError): StudyError {
+    const refusals: readonly string[] = [
+      'SELECTOR_NOT_FOUND',
+      ...REFUSED_OPERATION_CODES,
+    ]
+    if (!this.isBroughtForward || !refusals.includes(failure.code))
+      return failure
+    return new StudyError(
+      'INPUT_PARTIAL',
+      failure.message,
+      failure.causeDetail,
+      "The action itself was not sent, but the run's page was brought to the front for it, which the extension can hear. The run has ended. Correct the action and start one new run. Recovery: new run, at most one. Side effects: partial. See codebook://help/chrome-extension#limits.",
+      undefined,
+      failure.details,
     )
   }
 
@@ -644,6 +671,61 @@ class ClickExecution {
   private addNote(note: string): void {
     this.progressState.valueNotes.push(note)
     this.input.onValueNote?.(note)
+  }
+
+  /** Whether another tab stands in front of the run's page. */
+  private async isPageBehind(): Promise<boolean> {
+    return hiddenPageSchema.safeParse(
+      await this.send('Runtime.evaluate', {
+        expression: 'document.visibilityState',
+        returnByValue: true,
+      }),
+    ).success
+  }
+
+  /**
+   * Brings the run's page to the front of its window. The extension can hear that, so a stop, a request or a dialog that follows belongs to the action.
+   * @returns Whether it stands there within {@link EXTENSION_BRING_FORWARD_BOUND_MS}, without the time at a stop.
+   */
+  private async bringSurfaceForward(): Promise<boolean> {
+    this.isBroughtForward = true
+    this.beginEffect()
+    const isShown = async (): Promise<boolean> => {
+      await this.untilRunning()
+      if (await this.isPageBehind()) return false
+      // The page hears that it is shown, and a stop can stand there.
+      await this.untilRunning()
+      return true
+    }
+    try {
+      await this.send('Page.bringToFront', {})
+      return await waitUntil(
+        isShown,
+        'the page of the run in front',
+        EXTENSION_BRING_FORWARD_BOUND_MS,
+        this.over,
+      )
+    } catch (error) {
+      if (error instanceof WaitTimeoutError) return false
+      throw error
+    } finally {
+      this.effectfulInFlight -= 1
+    }
+  }
+
+  /**
+   * Has the run's page in front before the action's first input, as a person who acts on it has.
+   *
+   * Why it exists: a button of the extension often opens another page in front. The run's page draws nothing behind it and hears each move of the pointer seconds late, so an action there shows something else than it does by hand.
+   */
+  private async comeForward(): Promise<void> {
+    // The press of the toolbar button looks at the button first and brings the page forward by itself.
+    if (this.click.kind === 'toolbar' || !(await this.isPageBehind())) return
+    await this.assertSourcesCurrent('click')
+    if (await this.bringSurfaceForward()) return
+    this.addNote(
+      `Operation ${this.click.index} (${this.click.title}): another page stood in front of the page of this run, which did not come forward. A page behind another one draws nothing, so it may have answered late or not at all.`,
+    )
   }
 
   /** Performs the action itself, each kind in its own way. */
@@ -1095,6 +1177,7 @@ class ClickExecution {
   async perform(waiter: ClickOutcomeWaiter): Promise<void> {
     await this.guarded(1, () => this.send('Page.enable', {}))
     await this.guarded(1, () => this.lookAtFieldsOfTitle())
+    await this.guarded('click', () => this.comeForward())
     for (const [index, input] of this.click.inputs.entries())
       await this.guarded(index + 1, () => this.typeInput(index, input))
     await this.guarded('click', () => this.act(waiter))

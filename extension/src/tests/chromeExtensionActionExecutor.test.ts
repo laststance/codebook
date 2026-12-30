@@ -122,8 +122,10 @@ test('a click with one input focuses, inserts, verifies and then presses the mou
   const receipt = await executor.run(click)
   await receipt.completed
   // Assert
+  // The first evaluate asks whether the page stands in front.
   assert.deepEqual(surface.methods(), [
     'Page.enable',
+    'Runtime.evaluate',
     'Runtime.evaluate',
     'Runtime.callFunctionOn',
     'Input.insertText',
@@ -135,8 +137,8 @@ test('a click with one input focuses, inserts, verifies and then presses the mou
     'Input.dispatchMouseEvent',
     'Input.dispatchMouseEvent',
   ])
-  assert.deepEqual(surface.sent[3]?.params, { text: 'New Folder' })
-  assert.deepEqual(surface.sent[9]?.params, {
+  assert.deepEqual(surface.sent[4]?.params, { text: 'New Folder' })
+  assert.deepEqual(surface.sent[10]?.params, {
     type: 'mousePressed',
     x: 120,
     y: 48,
@@ -276,7 +278,7 @@ test('a selector with quotes, backticks, template markers and a script end reach
   const receipt = await executor.run({ ...CLICK, selector })
   await receipt.completed
   // Assert
-  const expression = String(surface.sent[1]?.params.expression)
+  const expression = String(surface.sent[2]?.params.expression)
   assert.ok(
     expression.endsWith(
       `(${JSON.stringify(selector)},["chrome-extension://abcdefghijklmnopabcdefghijklmnop"])`,
@@ -390,8 +392,9 @@ test('a missing second input after the first was typed ends the click with INPUT
   // Arrange
   let evaluations = 0
   const { executor } = executorFor({
+    // The look at the page and the first input are answered, the second input is not there.
     'Runtime.evaluate': () =>
-      ++evaluations === 1
+      ++evaluations <= 2
         ? { result: { subtype: 'node', objectId: 'node-1' } }
         : { result: { subtype: 'null' } },
   })
@@ -757,7 +760,8 @@ test('a lost answer of the second input lookup after the first was typed ends th
   let evaluations = 0
   const { executor } = executorFor({
     'Runtime.evaluate': () => {
-      if (++evaluations === 2) throw new Error('socket closed')
+      // The look at the page, the first input, the second one.
+      if (++evaluations === 3) throw new Error('socket closed')
       return { result: { subtype: 'node', objectId: 'node-1' } }
     },
   })

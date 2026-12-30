@@ -10,6 +10,7 @@ import type {
 } from '../../chromeExtensionContracts'
 import { ExtensionPauseSet } from '../../chromeExtensionPauseSet'
 import type { StudyError } from '../../errors'
+import { waitUntil } from '../../runtimeSupport/utils/waitUntil'
 
 import { openRealChromePage } from './realChromePage'
 
@@ -156,6 +157,25 @@ export async function openGesturePage(
         })
       ).result.value,
     resume: (): Promise<void> => cdp.request('Debugger.resume', {}),
+    /** Opens an empty page in front of this one, as an extension does that shows a page of its own. */
+    async coverWithAnotherPage(): Promise<void> {
+      const { targetId } = await cdp.request('Target.createTarget', {
+        url: 'about:blank',
+      })
+      context.after(() =>
+        cdp.request('Target.closeTarget', { targetId }).catch(() => undefined),
+      )
+      await waitUntil(
+        async () =>
+          (
+            await cdp.request('Runtime.evaluate', {
+              expression: 'document.visibilityState',
+              returnByValue: true,
+            })
+          ).result.value === 'hidden',
+        'the other page to stand in front',
+      )
+    },
     /** Runs one action to the end of its work. */
     async perform(action: ResolvedExtensionClick): Promise<void> {
       await (

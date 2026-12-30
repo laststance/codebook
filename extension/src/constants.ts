@@ -5746,7 +5746,7 @@ export const EXTENSION_ELEMENT_NAME_LIMIT_CHARS = 80
 export const EXTENSION_OPENED_PAGE_LIMIT_CHARS = 200
 /** How many pages that one press of the toolbar button opened are told, one sentence each. */
 export const EXTENSION_OPENED_PAGE_NOTE_LIMIT = 3
-/** How long, without the time at stops, the run's page may take to come to the front before its toolbar button is pressed. */
+/** How long, without the time at stops, the run's page may take to come to the front before an action on it. */
 export const EXTENSION_BRING_FORWARD_BOUND_MS = 2_000
 /** Each CDP request of a click step may run this long in unpaused time before its answer counts as lost (ER14). */
 export const EXTENSION_STEP_REQUEST_TIMEOUT_MS = 20_000
