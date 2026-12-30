@@ -170,6 +170,7 @@ import type {
 } from './presentationSchemas'
 import type { RecordingSeal } from './recordingSchemas'
 import type { RecordingStore, RecordingWriter } from './recordingStore'
+import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import { drawnFigureOf } from './replayFigures/drawnFigureOf'
 import { figuresOfSummary } from './replayFigures/figuresOfSummary'
 import { keepInspectedNames } from './replayFigures/keepInspectedNames'
@@ -428,6 +429,7 @@ import {
 } from './utils/secretWriteGate'
 import { settledWithin } from './utils/settledWithin'
 import { sleepUntilAborted } from './utils/sleepUntilAborted'
+import { variablesAt } from './utils/snapshotPaths'
 import { snapshotSourceHashes } from './utils/snapshotSourceHashes'
 import { sourceRangeOf } from './utils/sourceRangeOf'
 import { startBashScriptHistory } from './utils/startBashScriptHistory'
@@ -4788,7 +4790,7 @@ export class StudyService {
         const extensionMaterial = await withKnownNodeHistory(
           extensionStore,
           studyId,
-          () =>
+          async () =>
             extensionStore.saveLearningMaterial(
               studyId,
               expectedRevision,
@@ -4796,7 +4798,10 @@ export class StudyService {
                 // The chat can have read a typed value on the page itself.
                 this.maskLearnerSecretsInData(withoutStopIndexes(content)),
               ),
-              this.maskLearnerSecretsInData(explainers),
+              await this.maskedFigures(explainers, async () => {
+                const { entries } = await extensionStore.read(studyId)
+                return entries.filter((entry) => entry.type === 'capture')
+              }),
             ),
         )
         await this.refreshExtensionSummary(studyId)
@@ -4820,7 +4825,10 @@ export class StudyService {
                 // The chat may have read a carried value at the stop that made it, before the answer said what it is.
                 this.maskLearnerSecretsInData(content),
               ),
-              await this.maskedServerFigures(serverStore, studyId, explainers),
+              await this.maskedFigures(explainers, async () => {
+                const { entries } = await serverStore.read(studyId)
+                return entries.filter((entry) => entry.type === 'stop')
+              }),
             ),
         )
         await this.refreshNodeServerSummary(studyId)
@@ -4850,30 +4858,38 @@ export class StudyService {
   }
 
   /**
-   * Hides what the learner typed in secret in the figures of a server's replay, but not in the name of a value the recording holds ({@link keepInspectedNames}).
-   * Called by {@link StudyService.explainNodeHistory}; the recording is read only when something is hidden.
+   * Hides what the learner typed in secret in the figures of a server's or an extension's replay, but not in the name of a value the recording holds ({@link keepInspectedNames}).
+   * Called by {@link StudyService.explainNodeHistory}.
+   * @param offered - The figures as the chat sent them.
+   * @param readStops - Reads what the recording holds of its stops, the inspected values by `<mode>:<path>`; called only when something was hidden.
    */
-  private async maskedServerFigures(
-    store: NodeHistoryRepository['serverHistories'],
-    studyId: StudyId,
+  private async maskedFigures(
     offered: ExplainNodeHistoryInput['explainers'],
+    readStops: () => Promise<
+      readonly {
+        facts: Readonly<Record<string, unknown>>
+        debuggerSnapshot: ReplayDebugSnapshot
+      }[]
+    >,
   ): Promise<ExplainNodeHistoryInput['explainers']> {
     const masked = this.maskLearnerSecretsInData(offered)
     if (!offered || !masked || masked === offered) return masked
-    const { entries } = await store.read(studyId)
+    const stops = await readStops()
+    const inspected = new Set(
+      stops.flatMap(({ facts }) =>
+        // A mode holds no colon.
+        Object.keys(facts).map((key) => key.slice(key.indexOf(':') + 1)),
+      ),
+    )
     return keepInspectedNames(
       masked,
       offered,
-      new Set(
-        entries.flatMap((entry) =>
-          // Kept by `<mode>:<path>`; a mode holds no colon.
-          entry.type === 'stop'
-            ? Object.keys(entry.facts).map((key) =>
-                key.slice(key.indexOf(':') + 1),
-              )
-            : [],
+      (name) =>
+        inspected.has(name) ||
+        stops.some(
+          ({ debuggerSnapshot }) =>
+            variablesAt(debuggerSnapshot, name).length > 0,
         ),
-      ),
     )
   }
 

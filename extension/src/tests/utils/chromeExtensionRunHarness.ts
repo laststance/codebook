@@ -119,6 +119,8 @@ export type TextRead = { text: string } | { missing: true }
 /** Behaviour a test changes in the fake parts. */
 export type HarnessBehaviour = {
   resolved?: ResolvedExtensionDeclaration
+  /** Answers the box in which the learner types the values of `seed.secrets`. */
+  askStoredValues?: ChromeExtensionRunInput['askStoredValues']
   resolveFailure?: StudyError
   launchFailure?: StudyError
   /** Holds the launch until released, to stop the run during a phase step. */
@@ -472,6 +474,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     dependencies,
     chromeVersion: 'Google Chrome 156.0.8078.74',
     ...(behaviour.beginHistory ? { beginHistory: behaviour.beginHistory } : {}),
+    askStoredValues: behaviour.askStoredValues,
     ...(behaviour.historyUnavailable
       ? { historyUnavailable: behaviour.historyUnavailable }
       : {}),

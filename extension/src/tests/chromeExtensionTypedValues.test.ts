@@ -1,0 +1,408 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, realpath } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+
+import { buildExtensionObserved } from '../chromeExtensionObservation'
+import { ExtensionOutputJournal } from '../chromeExtensionOutputJournal'
+import { StudyError } from '../errors'
+import { launchOwnedExtensionBrowser } from '../runtimeSupport/ownedExtensionBrowser'
+import { createKnownValueMask } from '../utils/createKnownValueMask'
+import { createLearnerSecretAsker } from '../utils/createLearnerSecretAsker'
+
+import { createHarness } from './helpers'
+import {
+  createRunHarness,
+  HARNESS_CONFIGURATION,
+} from './utils/chromeExtensionRunHarness'
+import { defer } from './utils/defer'
+import { FakeChromeExtensionRuntime } from './utils/fakeChromeExtensionRuntime'
+import {
+  fakeOwnedChrome,
+  type FakeOwnedChromeBehaviour,
+} from './utils/fakeOwnedChrome'
+import { removeTestFolder } from './utils/removeTestFolder'
+import { chromeExtensionConfigurationOf } from './utils/startFakeChromeExtensionRun'
+import {
+  extensionMaterial,
+  readExtensionEvents,
+  recordTwoStops,
+  startRecordedExtensionRun,
+} from './utils/startRecordedExtensionRun'
+
+const EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop'
+
+/** The declaration of the run harness with one value that the learner types. */
+const WITH_TOKEN = {
+  ...(HARNESS_CONFIGURATION as Record<string, unknown>),
+  seed: { secrets: ['token'] },
+} as never
+
+/** Launches the owned browser over a fake Chrome, with a value for the key `token`. */
+async function launchWithToken(
+  context: TestContext,
+  behaviour: Partial<FakeOwnedChromeBehaviour> = {},
+) {
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-typed-value-')),
+  )
+  context.after(() => removeTestFolder(root))
+  const chrome = fakeOwnedChrome({
+    loadedId: EXTENSION_ID,
+    popupOpens: true,
+    ...behaviour,
+  })
+  const launched = launchOwnedExtensionBrowser(
+    {
+      chromeExecutable: '/chrome/bin/chrome',
+      profileRoot: root,
+      owner: { hostname: 'workstation' },
+      typedValues: new Map([['token', 'hunter2-"quoted"']]),
+      run: {
+        root: '/repo/extension',
+        extensionId: EXTENSION_ID,
+        surface: { kind: 'popup', path: 'popup.html' },
+        surfaceUrl: `chrome-extension://${EXTENSION_ID}/popup.html`,
+        workerPath: 'worker.js',
+        seed: [
+          {
+            method: 'chrome.storage.local.set',
+            arguments: [{ viewMode: 'popup' }],
+            from: 'seed.storage',
+          },
+        ],
+      },
+    },
+    chrome.dependencies,
+  )
+  return { chrome, launched }
+}
+
+test('the box for a stored value names its key, where the value goes and what a picture can show', async () => {
+  // Arrange
+  const shown: { title: string; prompt: string; password: boolean }[] = []
+  const refusals: (string | undefined)[] = []
+  const ask = createLearnerSecretAsker(
+    async (options) => {
+      shown.push(options)
+      refusals.push(options.validateInput('abc'), options.validateInput('abcd'))
+      return 'typed'
+    },
+    () => ({ token: null, cancel: () => undefined, dispose: () => undefined }),
+  )
+  // Act
+  const answer = await ask(
+    {
+      runId: 'run-1',
+      repository: 'link-saver',
+      title: 'token',
+      purpose: { storageKey: 'token' },
+    },
+    new AbortController().signal,
+  )
+  // Assert
+  assert.equal(answer, 'typed')
+  assert.equal(shown[0]?.title, 'link-saver · token')
+  assert.equal(shown[0]?.password, true)
+  assert.equal(
+    shown[0]?.prompt,
+    'Codebook stores this as chrome.storage.local "token" in the test browser, and deletes it with that browser when the run ends. The chat never sees it. A recorded picture in which the extension itself shows it will show it.',
+  )
+  assert.deepEqual(refusals, [
+    'Codebook needs at least 4 characters to hide the value wherever it comes up again. Press Escape to start nothing.',
+    undefined,
+  ])
+})
+
+test('a typed value reaches the storage of the extension after its seed, and stands in no script text', async (context) => {
+  // Arrange, Act
+  const { chrome, launched } = await launchWithToken(context)
+  const browser = await launched
+  // Assert
+  assert.deepEqual(chrome.seedCalls, [
+    {
+      method: 'chrome.storage.local.set',
+      arguments: [{ viewMode: 'popup' }],
+    },
+    {
+      method: 'chrome.storage.local.set',
+      arguments: [{ token: 'hunter2-"quoted"' }],
+    },
+  ])
+  const scripts = chrome.commands.flatMap(({ params }) =>
+    [params.expression, params.functionDeclaration].filter(
+      (text) => text !== undefined,
+    ),
+  )
+  assert.equal(
+    scripts.some((text) => String(text).includes('hunter2')),
+    false,
+  )
+  await browser.close()
+})
+
+test('a typed value that Chrome does not store ends the start and names its key alone', async (context) => {
+  // Arrange
+  const { launched } = await launchWithToken(context, {
+    chromeApi: {
+      storage: {
+        local: {
+          set: async (values: Record<string, unknown>) => {
+            if ('token' in values)
+              throw new Error(`Quota exceeded for ${String(values.token)}`)
+          },
+        },
+      },
+    },
+  })
+  // Act
+  const error = await launched.then(
+    () => undefined,
+    (failure: unknown) => failure,
+  )
+  // Assert
+  assert.ok(error instanceof StudyError)
+  assert.equal(error.code, 'SEED_NOT_APPLIED')
+  assert.equal(
+    error.message,
+    'The typed values were not stored (seed.secrets: token). The manifest needs the permission storage, and chrome.storage.local has to take them.',
+  )
+})
+
+test('the learner is asked once the declaration is known to be right, and before the test browser starts', async (context) => {
+  // Arrange
+  const asked: string[] = []
+  const harness = createRunHarness({
+    configuration: WITH_TOKEN,
+    askStoredValues: async (keys) => {
+      asked.push(
+        `${keys.join()} · resolved ${harness.resolveInputs.length} · launched ${harness.log.includes('launch')}`,
+      )
+      return new Map([['token', 'hunter2-token']])
+    },
+  })
+  context.after(() => harness.run.stop())
+  // Act
+  await harness.run.prepare()
+  // Assert
+  assert.deepEqual(asked, ['token · resolved 1 · launched false'])
+  assert.equal(harness.run.view().phase, 'ready')
+})
+
+test('a box that the learner closes ends the start, and no browser was started', async () => {
+  // Arrange
+  const harness = createRunHarness({
+    configuration: WITH_TOKEN,
+    askStoredValues: async () => undefined,
+  })
+  // Act
+  const error = await harness.run.prepare().then(
+    () => undefined,
+    (failure: unknown) => failure,
+  )
+  // Assert
+  assert.ok(error instanceof StudyError)
+  assert.equal(error.code, 'SEED_NOT_APPLIED')
+  assert.equal(
+    error.message,
+    'The learner gave no value for seed.secrets (token), so no server and no browser was started.',
+  )
+  assert.equal(harness.log.includes('launch'), false)
+  assert.equal(harness.run.view().phase, 'failed')
+})
+
+test('the time in which the learner looks for a token does not use up the start of the run', async (context) => {
+  // Arrange
+  const harness = createRunHarness({
+    configuration: WITH_TOKEN,
+    timings: { setupMs: 300 },
+    askStoredValues: async () => {
+      // Longer than the whole start may take.
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      return new Map([['token', 'hunter2-token']])
+    },
+  })
+  context.after(() => harness.run.stop())
+  // Act
+  await harness.run.prepare()
+  // Assert
+  assert.equal(harness.run.view().phase, 'ready')
+})
+
+test('Stop while the box is open ends the run without a value and without a browser', async () => {
+  // Arrange
+  const isAsked = defer<void>()
+  const harness = createRunHarness({
+    configuration: WITH_TOKEN,
+    askStoredValues: async () => {
+      isAsked.resolve()
+      return new Promise(() => undefined)
+    },
+  })
+  const prepared = harness.run.prepare().catch((failure: unknown) => failure)
+  await isAsked.promise
+  // Act
+  await harness.run.stop()
+  // Assert
+  assert.ok((await prepared) instanceof StudyError)
+  assert.equal(harness.log.includes('launch'), false)
+})
+
+test('a start with a value to type answers while the box is open, says so, and hides the value from then on', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { service } = harness
+  const typed = defer<string | undefined>()
+  const questions: unknown[] = []
+  service.environment.askLearnerSecret = async (question) => {
+    questions.push(question)
+    return typed.promise
+  }
+  let received: ReadonlyMap<string, string> | undefined
+  service.environment.createChromeExtensionRun = async (input) => {
+    const run = new FakeChromeExtensionRuntime()
+    const prepare = run.prepare.bind(run)
+    run.prepare = async (): Promise<void> => {
+      received = await input.askStoredValues?.(['token'])
+      await prepare()
+    }
+    return run
+  }
+  // Act
+  const whileOpen = await service.startOnStoredBook({
+    instanceId: service.instanceId,
+    profile: 'chrome-extension',
+    key: 'typed',
+    configuration: {
+      ...chromeExtensionConfigurationOf(harness),
+      seed: { secrets: ['token'] },
+    },
+  })
+  const record = service.record(whileOpen)
+  typed.resolve('hunter2-token')
+  await record.preparation
+  // Assert
+  assert.equal(
+    'whileAsking' in whileOpen && whileOpen.whileAsking !== undefined,
+    true,
+  )
+  assert.deepEqual(questions, [
+    {
+      runId: record.id,
+      repository: harness.service.environment.workspace.split('/').at(-1),
+      title: 'token',
+      purpose: { storageKey: 'token' },
+    },
+  ])
+  assert.deepEqual([...(received ?? [])], [['token', 'hunter2-token']])
+  assert.deepEqual(
+    service.maskLearnerSecretsInData({ said: 'It sent hunter2-token.' }),
+    { said: 'It sent [masked].' },
+  )
+})
+
+test('an explanation that quotes a typed value is saved without it', async (context) => {
+  // Arrange
+  const started = await startRecordedExtensionRun(context)
+  const { service, record, run, studyId } = started
+  recordTwoStops(run, record)
+  await service.registerLearnerSecrets(['hunter2-token'])
+  await service.stop({ instanceId: service.instanceId, runId: record.id })
+  const content = extensionMaterial(await readExtensionEvents(service, studyId))
+  // Act
+  await service.explainNodeHistory({
+    studyId,
+    expectedRevision: 0,
+    content: {
+      ...content,
+      summary: 'The popup sends hunter2-token as its header.',
+    },
+  })
+  // Assert
+  const saved =
+    await started.repository.extensionHistories.readLearningMaterial(studyId)
+  assert.equal(
+    saved?.content.summary,
+    'The popup sends [masked] as its header.',
+  )
+})
+
+test('a figure of an extension replay still shows a recorded value whose name is what the learner typed', async (context) => {
+  // Arrange
+  const started = await startRecordedExtensionRun(context)
+  const { service, record, run, studyId } = started
+  recordTwoStops(run, record)
+  // The first stop recorded a local with this very name.
+  await service.registerLearnerSecrets(['type'])
+  await service.stop({ instanceId: service.instanceId, runId: record.id })
+  const events = await readExtensionEvents(service, studyId)
+  const [first, second] = events.filter(({ type }) => type === 'capture')
+  assert.ok(first && second)
+  // Act
+  const saved = await service.explainNodeHistory({
+    studyId,
+    expectedRevision: 0,
+    content: extensionMaterial(events),
+    explainers: [
+      {
+        id: 'travels',
+        kind: 'carry',
+        title: 'The type that travels',
+        point: 'It arrives as it was sent.',
+        steps: [
+          { stop: first.sequence, fact: 'type', label: 'Sent' },
+          { stop: second.sequence, fact: 'pong', label: 'Answered' },
+        ],
+      },
+    ],
+  })
+  // Assert
+  const [figure] =
+    (await started.repository.extensionHistories.readFigures(
+      studyId,
+      saved.revision,
+    )) ?? []
+  assert.ok(figure?.kind === 'carry')
+  assert.equal(figure.title, 'The [masked] that travels')
+  assert.deepEqual(
+    figure.steps.map(({ cell }) => 'text' in cell && cell.text),
+    ['"ping"', '"ping"'],
+  )
+})
+
+test('a console line loses a typed value before it is cut, so no part of one is left', () => {
+  // Arrange
+  const events: unknown[] = []
+  const journal = new ExtensionOutputJournal(
+    (_type, detail) => events.push(detail),
+    { storage: [] },
+    createKnownValueMask(() => new Set(['hunter2-token'])),
+  )
+  // Act
+  journal.add('service-worker', `${'x'.repeat(3_990)} sent hunter2-token`)
+  // Assert
+  assert.equal(JSON.stringify(events).includes('hunter2'), false)
+})
+
+test('an observed value loses a typed value in its text and in its keys, and still tells that it changed', () => {
+  // Arrange, Act
+  const observed = buildExtensionObserved({
+    kind: 'storage',
+    key: 'lastLinks',
+    before: { value: { 'hunter2-word': 1 } },
+    after: { value: { 'hunter2-word': 2, last: 'by hunter2-word' } },
+    observedAtMs: 10,
+    roots: { storage: [] },
+    maskKnown: createKnownValueMask(() => new Set(['hunter2-word'])),
+  })
+  // Assert
+  assert.deepEqual(observed, {
+    kind: 'storage',
+    before: { value: { '[masked]': 1 } },
+    after: { value: { '[masked]': 2, last: 'by [masked]' } },
+    changed: true,
+    observedAtMs: 10,
+  })
+})

@@ -398,6 +398,8 @@ export function fakeOwnedChrome(
         if (sitePageOf(sessionId))
           return { result: { value: behaviour.siteState ?? 'complete' } }
         assertExtensionPage(sessionId)
+        if (params.expression === 'globalThis')
+          return { result: { objectId: 'the-page' } }
         const isEmptyDocument = emptyDocumentLooksLeft > 0
         if (isEmptyDocument) emptyDocumentLooksLeft -= 1
         // The page runs the very text it was sent, with nothing of Codebook's beside it.
@@ -412,6 +414,19 @@ export function fakeOwnedChrome(
               },
         )
         return { result: { value: JSON.parse(JSON.stringify(value ?? null)) } }
+      }
+      case 'Runtime.callFunctionOn': {
+        assertExtensionPage(sessionId)
+        const call: unknown = runInNewContext(
+          `(${String(params.functionDeclaration)})`,
+          { chrome: chromeApi },
+        )
+        if (typeof call !== 'function' || !Array.isArray(params.arguments))
+          throw new Error('The fake calls a function with its arguments only.')
+        const answer: unknown = await call(
+          ...params.arguments.map(({ value }) => value),
+        )
+        return { result: { value: answer } }
       }
       case 'Runtime.getHeapUsage':
         return {
