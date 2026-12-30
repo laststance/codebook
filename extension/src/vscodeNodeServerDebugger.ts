@@ -2095,18 +2095,10 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       await this.untilWindowVerdictIsFinal(stop)
       if (!this.unreportedStops.has(stop.token)) return
     }
-    // Only a declared hit that arrived inside the request window is judged by its context: the run holds any other one outside the request whatever its context says.
-    const requestContext =
-      declaredStopIndex !== undefined &&
-      frame &&
-      stop.inRequestWindowAtStop === true
-        ? await this.requestContextAt(session, frame)
-        : undefined
-    const { expressionAtStop } = this.input
-    const answerAtStop =
-      declaredStopIndex !== undefined && frame && expressionAtStop !== undefined
-        ? await this.readAtFrame(session, frame, expressionAtStop)
-        : undefined
+    const { requestContext, answerAtStop } =
+      declaredStopIndex !== undefined && frame
+        ? await this.askAtDeclaredHit(session, stop, frame)
+        : {}
     // A stop whose thread ran on while its context was read is no pause any more.
     if (!this.unreportedStops.has(stop.token)) return
     const isCodebooksHit = this.isCodebooksHit(
@@ -2127,17 +2119,48 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       location: this.locationOf(frame),
       // The learner asked for this stop: the run holds it as the learner's before any other rule.
       ...(stop.learnerRequested ? { learnerRequested: true } : {}),
-      // The window and its sign-in phase as they stood when the stop arrived, the same state the ledger verdict above used; none for a run that does not judge by the arrival window.
-      ...(stop.inRequestWindowAtStop === undefined
-        ? {}
-        : {
-            inRequestWindowAtStop: stop.inRequestWindowAtStop,
-            inSignInAtStop: stop.inSignInAtStop,
-          }),
+      ...this.windowAtStop(stop),
       // What the request's own context answered on the paused frame; none when nothing answered.
       ...(requestContext ? { requestContext } : {}),
       ...(answerAtStop === undefined ? {} : { answerAtStop }),
     })
+  }
+
+  /**
+   * Asks the paused process, on the frame of a declared hit, what the run needs to judge or to tell it.
+   * Called by {@link classifyAndReport} once the hit's window verdict is final.
+   * @returns The request's own context for a hit that arrived inside the request window (the run holds any other one outside the request whatever its context says), and the answer to the run's `expressionAtStop`; each absent when it was not asked or not answered.
+   */
+  private async askAtDeclaredHit(
+    session: vscode.DebugSession,
+    stop: NativeStop,
+    frame: DebugProtocol.StackFrame,
+  ): Promise<{
+    requestContext?: NodeServerRequestContext
+    answerAtStop?: string
+  }> {
+    const { expressionAtStop } = this.input
+    return {
+      requestContext: stop.inRequestWindowAtStop
+        ? await this.requestContextAt(session, frame)
+        : undefined,
+      answerAtStop:
+        expressionAtStop === undefined
+          ? undefined
+          : await this.readAtFrame(session, frame, expressionAtStop),
+    }
+  }
+
+  /** Gives the request window and its sign-in phase as they stood when a stop arrived, the same state its ledger verdict used; nothing for a run that does not judge by the arrival window. Called by {@link classifyAndReport}. */
+  private windowAtStop(
+    stop: NativeStop,
+  ): Pick<NodeServerDebuggerPause, 'inRequestWindowAtStop' | 'inSignInAtStop'> {
+    return stop.inRequestWindowAtStop === undefined
+      ? {}
+      : {
+          inRequestWindowAtStop: stop.inRequestWindowAtStop,
+          inSignInAtStop: stop.inSignInAtStop,
+        }
   }
 
   /**

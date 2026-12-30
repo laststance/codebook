@@ -10779,6 +10779,7 @@ export class StudyService {
         observed: view?.observed,
         requests: view?.requests,
         stopsMissed: view?.stopsMissed,
+        serverEnded: view?.apiServer?.exit,
       },
       this.chromeExtensionHistorySealBoundMs,
     )

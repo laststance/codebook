@@ -325,22 +325,24 @@ test('the help limits say a run whose worker Chrome has not installed within 10 
 
 // protects=a chat learns from the help how to stop in the opening, which page stands behind a popup, what the requests of a stop say and why a stop was missed; fails_when=a rule leaves the help, or its correction of a stop on startup code would not parse; no_claim=that a run behaves so (chromeExtensionOpening, chromeExtensionRequests and the drives)
 test('the help explains a run with the extension’s own server and a value that the learner types', () => {
-  // Arrange, Act
+  // Arrange
   const { apiServer, seedRules } = chromeExtensionHelp()
+  // Act
+  const declared = chromeExtensionConfigSchema.parse({
+    ...apiServer.sample.configuration,
+    book: REAL_BOOK,
+  })
   // Assert
   assert.match(
     apiServer.when,
     /^The extension talks to a Node server whose code is in the same repository/,
   )
-  assert.deepEqual(
-    chromeExtensionConfigSchema.parse(apiServer.sample.configuration).stops[1],
-    {
-      path: '<file of the server, relative to the repository>',
-      line: 34,
-      context: 'api-server',
-      afterClick: 1,
-    },
-  )
+  assert.deepEqual(declared.stops[1], {
+    path: '<file of the server, relative to the repository>',
+    line: 34,
+    context: 'api-server',
+    afterClick: 1,
+  })
   assert.equal(
     apiServer.refusals.PORT_UNAVAILABLE?.anchor,
     'codebook://help/chrome-extension#api-server-PORT_UNAVAILABLE',
