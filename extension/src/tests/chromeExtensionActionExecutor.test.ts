@@ -180,10 +180,39 @@ test('an input that the app changes is told and its press still comes, and one t
     inputEffects: ['confirmed', 'confirmed'],
     clickEffect: 'confirmed',
     valueNotes: [
-      `Input 1 of operation 1 (${CLICK.title}) was sent, but its control does not hold what was sent: the app changed it, or the control's own limits (min, max, step, pattern) do not allow it.`,
+      `Input 1 of operation 1 (${CLICK.title}) was sent, but its control does not hold what was sent: the app changed it.`,
     ],
   })
   assert.ok(surface.methods().includes('Input.dispatchMouseEvent'))
+})
+
+// protects=an input whose text may have gone to another field, and a check that answers something nobody expects, still end the click; fails_when=the press follows a form that was never filled in; no_claim=when a real page gives each reason
+test('an input whose text may have gone elsewhere ends the click before its press', async () => {
+  for (const reason of ['input-changed-and-left', 'something-new']) {
+    // Arrange
+    const { executor, surface } = executorFor({
+      'Runtime.callFunctionOn': (params) => ({
+        result: {
+          value:
+            inspectionPhase(params) === 'verify'
+              ? { ready: false, reason }
+              : { ready: true, control: { type: 'text' } },
+        },
+      }),
+    })
+    // Act
+    const refusal = executor.run({
+      ...CLICK,
+      inputs: [{ selector: '#name', text: 'bread' }],
+    })
+    // Assert
+    await assert.rejects(
+      refusal,
+      (error: unknown) =>
+        error instanceof StudyError && error.code === 'INPUT_PARTIAL',
+    )
+    assert.equal(surface.methods().includes('Input.dispatchMouseEvent'), false)
+  }
 })
 
 // protects=a secret that the app changed, which Codebook could not hide, still ends the click; fails_when=the run goes on and records a form of the secret that nobody masks; no_claim=how a password field is drawn

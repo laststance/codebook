@@ -14195,11 +14195,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         this.evidence.record('input.acknowledged', { operationIndex: index })
         this.logOperation(index, 'info', 'acknowledged')
       },
-      valueChecked: (passed: boolean | undefined): void => {
+      valueChecked: (passed: boolean | undefined, isAllowed = true): void => {
         const valueCheck = valueCheckOf(passed)
         this.moveForward(record, { valueCheck })
         // The text or the choice arrived, whatever the app made of it: the learner reads that the control holds something else.
-        const note = fieldNoteOf(record)
+        const note = fieldNoteOf(record, isAllowed)
         if (note !== undefined) this.conditionNotes.add(note)
         this.logOperation(index, 'info', `value check ${valueCheck}`)
       },

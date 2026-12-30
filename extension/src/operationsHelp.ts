@@ -377,7 +377,7 @@ export function operationsHelp() {
           'not-run, sending, paused (a stop of the operation is open), done or failed. It only moves forward; done and failed are final.',
         ack: "pending or yes: the page took the input. It stays pending while a stop inside the control's input or change handler is paused.",
         valueCheck:
-          'pending, passed, failed or n/a. passed: the control holds what the operation set. failed: it holds something else, or its limits (min, max, step, pattern) do not allow it; the app has had the value, so the run goes on, and conditionNotes says so. n/a: a click has no value, or the control could not be read again.',
+          'pending, passed, failed or n/a. passed: the control holds what the operation set. failed: it holds something else; the app has had the value and changed it, so the run goes on, and conditionNotes says so. n/a: a click has no value, or the control could not be read again. conditionNotes also names a number field whose limits (min, max, step) do not allow the value it holds.',
         effect:
           "pending, dispatched or after-verified: after-verified once the operation's own after conditions held. A non-last operation without its own after reads dispatched when done: Codebook sent it and no condition checked its result. For the last operation, the run-level after decides, and observed.afterVerified reads true.",
         failure:

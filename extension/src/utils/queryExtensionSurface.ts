@@ -200,7 +200,9 @@ export function buildInspectExtensionInputDeclaration(): string {
     const failure = checkControl(element, hitAt, isVisible);
     if (failure) return { ready: false, reason: failure };
     if (input.phase === 'verify')
-      return { ready: element.value === input.text && activeEl() === element, reason: 'input-result-changed' };
+      return element.value === input.text
+        ? { ready: activeEl() === element, reason: 'input-focus-changed' }
+        : { ready: false, reason: activeEl() === element ? 'input-result-changed' : 'input-changed-and-left' };
     element.focus();
     element.select();
     return {

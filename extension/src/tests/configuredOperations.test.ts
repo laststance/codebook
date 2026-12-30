@@ -86,7 +86,10 @@ function recordingHooks(): { moments: string[]; hooks: OperationSendHooks } {
     hooks: {
       beforeInput: () => moments.push('before-input'),
       acknowledged: () => moments.push('acknowledged'),
-      valueChecked: (passed) => moments.push(`value-checked:${passed}`),
+      valueChecked: (passed, isAllowed = true) =>
+        moments.push(
+          `value-checked:${passed}${isAllowed ? '' : ', not allowed'}`,
+        ),
     },
   }
 }
@@ -240,7 +243,7 @@ test('text into a number input sets the value through the native setter and the 
   assert.deepEqual(await read(page, 'window.reactChanges'), ['amount'])
 })
 
-// Value: protects=the question "what happens when I type too much?": a number that the field's limits do not allow, or that the app sets back to its limit, was typed, so the operation is done and the check says that the control does not hold it; fails_when=the operation ends the run at the very moment the learner asked about; seam=none; real headless Chrome
+// Value: protects=the question "what happens when I type too much?": a number that the field's limits do not allow, or that the app sets back to its limit, was typed, so the operation is done, and the check says that the limits do not allow it, or that the control holds something else; fails_when=the operation ends the run at the very moment the learner asked about; seam=none; real headless Chrome
 test('a number that is too large goes on: once refused by the field’s limits, once set back by the app', async (context) => {
   // Arrange
   const page = await openRealChromePage(context, FIXTURE)
@@ -258,10 +261,17 @@ test('a number that is too large goes on: once refused by the field’s limits, 
   )
   const setBackByApp = await send(page, { ...amount, text: '7000' })
   // Assert
-  const goesOn = ['before-input', 'acknowledged', 'value-checked:false']
-  assert.deepEqual(refusedByLimits, goesOn)
+  assert.deepEqual(refusedByLimits, [
+    'before-input',
+    'acknowledged',
+    'value-checked:true, not allowed',
+  ])
   assert.equal(shownThen, '5000 false')
-  assert.deepEqual(setBackByApp, goesOn)
+  assert.deepEqual(setBackByApp, [
+    'before-input',
+    'acknowledged',
+    'value-checked:false',
+  ])
   assert.equal(
     await read(page, 'document.getElementById("amount").value'),
     '1000',
@@ -274,22 +284,85 @@ test('a text that is no number is refused at its text, and the number field keep
   const page = await openRealChromePage(context, FIXTURE)
   if (!page) return
   await read(page, 'document.getElementById("amount").value = "7"')
+  const amount = { kind: 'text', title: 'Amount', selector: '#amount' } as const
   // Act
-  const failure = await refusalOf(page, {
-    kind: 'text',
-    title: 'Amount',
-    selector: '#amount',
-    text: 'a dozen',
-  })
-  // Assert
-  assert.equal(failure.code, 'INPUT_NOT_ACCEPTED')
-  assert.equal(failure.path, 'operations[0].text')
-  assert.equal(
-    failure.message,
-    'Operation 1 (Amount) changed nothing: a number field holds no such text, so the app would get an empty one.',
+  const refusals = await Promise.all(
+    ['a dozen', '1,5', '+3', '7.', '1e999'].map((text) =>
+      refusalOf(page, { ...amount, text }),
+    ),
   )
+  // Assert
+  for (const { code, message, path, sent, sideEffects } of refusals)
+    assert.deepEqual(
+      { code, message, path, sent, sideEffects },
+      {
+        code: 'INPUT_NOT_ACCEPTED',
+        message:
+          'Operation 1 (Amount) was not sent: #amount is a number field, which holds no such text. Write the number with a point and without signs of grouping.',
+        path: 'operations[0].text',
+        sent: 'not-sent',
+        sideEffects: 'none',
+      },
+    )
   assert.equal(await read(page, 'document.getElementById("amount").value'), '7')
   assert.deepEqual(await read(page, 'window.reactChanges'), [])
+})
+
+// protects=every way to write a number that Chrome's number field takes is taken, and an empty text clears the field; fails_when=Codebook refuses a number that somebody can type; no_claim=none beyond protects; real headless Chrome
+test('the numbers that Chrome’s number field takes are sent as they are written', async (context) => {
+  // Arrange
+  const page = await openRealChromePage(context, FIXTURE)
+  if (!page) return
+  await read(page, 'document.getElementById("amount").step = "any"')
+  // Act
+  const shown: unknown[] = []
+  for (const text of ['-1.5', '.5', '007', '2e2', '']) {
+    await send(page, {
+      kind: 'text',
+      title: 'Amount',
+      selector: '#amount',
+      text,
+    })
+    shown.push(await read(page, 'document.getElementById("amount").value'))
+  }
+  // Assert
+  assert.deepEqual(shown, ['-1.5', '.5', '007', '2e2', ''])
+})
+
+// Value: protects=the learner from a run that says it typed into a field while the text went into another: an app that moves the keyboard at the last moment; fails_when=the operation is told as done; seam=the keyboard is moved right before Chrome inserts the text, which no test can time from the page; real headless Chrome
+test('a text that went to another field ends the operation, since its own field never had it', async (context) => {
+  // Arrange
+  const page = await openRealChromePage(context, FIXTURE)
+  if (!page) return
+  const port = portOf(page)
+  const movesKeyboard: OperationPort = {
+    ...port,
+    pageCdp: async () => ({
+      request: async (method, params, timeoutMs) => {
+        if (method === 'Input.insertText')
+          await read(page, 'document.getElementById("landing").focus()')
+        return page.cdp.request(method, params, timeoutMs)
+      },
+    }),
+  }
+  const prepared = await prepareOperation(movesKeyboard, {
+    index: 1,
+    total: 1,
+    operation: { kind: 'text', title: 'Memo', selector: '#memo', text: 'milk' },
+  })
+  // Act
+  const failure = await prepared.send(recordingHooks().hooks).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  // Assert
+  assert.ok(failure instanceof OperationRefusal)
+  assert.equal(failure.code, 'INPUT_NOT_ACCEPTED')
+  assert.equal(failure.sent, 'sent')
+  assert.equal(
+    await read(page, 'document.getElementById("landing").value'),
+    'milk',
+  )
 })
 
 // Value: protects=a text field whose app rewrites what somebody types (a mask, capitals) or takes itself away once it has the text: the run goes on, and says that the text changed or that nobody could read it; fails_when=such an app cannot be explained at all; seam=none; real headless Chrome

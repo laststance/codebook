@@ -29,44 +29,52 @@ export function valueCheckOf(
  * Why it exists: what an app makes of a value (a limit, a correction, a message) is often the very question, so the run goes on, and the learner must read that the control holds something else. Called by {@link fieldNoteOf}, and by the extension's run, which keeps no record of this kind.
  * @param what - Names the input, as `Operation 2 (Amount)`.
  * @param valueCheck - The word of {@link valueCheckOf}.
- * @returns The sentence, without any value; `undefined` for a control that holds what was sent.
+ * @param isAllowed - Whether the control's own limits allow the value; a saved record does not keep it.
+ * @returns The sentence, without any value; `undefined` for a control that holds what was sent and allows it.
  * @example sentValueNoteOf('Operation 2 (Amount)', 'failed') // => 'Operation 2 (Amount) was sent, but its control does not hold what was sent: …'
  */
 export function sentValueNoteOf(
   what: string,
   valueCheck: ReturnType<typeof valueCheckOf>,
+  isAllowed = true,
 ): string | undefined {
   const sent = `${what} was sent, but its control`
   if (valueCheck === 'failed')
-    return `${sent} does not hold what was sent: the app changed it, or the control's own limits (min, max, step, pattern) do not allow it.`
-  return valueCheck === 'n/a'
-    ? `${sent} could not be read again afterwards, so Codebook does not say what it holds.`
-    : undefined
+    return `${sent} does not hold what was sent: the app changed it.`
+  if (valueCheck === 'n/a')
+    return `${sent} could not be read again afterwards, so Codebook does not say what it holds.`
+  return isAllowed
+    ? undefined
+    : `${what} was sent, and its control holds it, but the field's own limits (min, max, step) do not allow it: the browser sends no form that holds such a value, unless the form or the app says otherwise.`
 }
 
 /**
  * Says what became of the field of a text or of a choice, when the check after it did not pass; it names no value, and says that the app changed the field only when something else was read there.
  * Why it exists: the run goes on after such a check, so the learner must read it. Called by {@link ConfiguredBrowserRun} for the run resource's `conditionNotes` and by {@link unmetNoteOf} for the saved record.
  * @param record - The operation's record.
+ * @param isAllowed - As {@link sentValueNoteOf} takes it.
  * @returns The sentence; `undefined` for a field that holds what was sent, for a check that did not come yet, for a click or a key, and for an operation that ended the run, whose failure says why.
  * @example fieldNoteOf({ index: 1, kind: 'text', title: 'Phone', state: 'done', typedCharacters: 4, valueCheck: 'failed' }) // => 'Operation 1 (Phone) typed its whole text, but …'
  */
-export function fieldNoteOf({
-  index,
-  kind,
-  title,
-  state,
-  typedCharacters,
-  valueCheck,
-}: Pick<
-  ConfiguredOperationRecord,
-  'index' | 'kind' | 'title' | 'state' | 'typedCharacters' | 'valueCheck'
->): string | undefined {
+export function fieldNoteOf(
+  {
+    index,
+    kind,
+    title,
+    state,
+    typedCharacters,
+    valueCheck,
+  }: Pick<
+    ConfiguredOperationRecord,
+    'index' | 'kind' | 'title' | 'state' | 'typedCharacters' | 'valueCheck'
+  >,
+  isAllowed = true,
+): string | undefined {
   if (typedCharacters === undefined)
     return operationHasValueCheck(kind) &&
       state !== 'failed' &&
       valueCheck !== 'pending'
-      ? sentValueNoteOf(`Operation ${index} (${title})`, valueCheck)
+      ? sentValueNoteOf(`Operation ${index} (${title})`, valueCheck, isAllowed)
       : undefined
   const typed = `Operation ${index} (${title}) typed its whole text, but its field`
   if (valueCheck === 'failed')

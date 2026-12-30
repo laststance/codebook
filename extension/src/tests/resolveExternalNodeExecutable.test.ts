@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 
+import { StudyError } from '../errors'
+import { nodeFailureSentenceOf } from '../utils/nodeFailureSentenceOf'
 import type * as ResolveExternalNodeExecutableModule from '../utils/resolveExternalNodeExecutable'
 
 import { loadModule } from './utils/loadModule'
@@ -111,7 +113,20 @@ test('a Node that answers late is asked again, and one that stays silent is told
   // Assert
   assert.equal(resolved.version, '24.24.0')
   const slow =
-    'Node.js is installed, but did not answer within 5 s: the machine is busy. No setting is wrong. Read codebook_status again in a moment, then start.'
+    'Node.js is installed, but did not answer within 5 s: the machine is busy. No setting is wrong. Try again in a moment.'
   assert.deepEqual(messages, [slow, slow, 'spawn node ENOENT'])
   assert.deepEqual(answers, [])
+  // The setup of a chat has a sentence of its own for a Node that is not there.
+  const missing = 'Codebook found no Node.js 24 or later.'
+  assert.equal(
+    nodeFailureSentenceOf(
+      new StudyError('PREREQUISITE_MISSING', slow),
+      missing,
+    ),
+    slow,
+  )
+  assert.equal(
+    nodeFailureSentenceOf(new Error('spawn node ENOENT'), missing),
+    missing,
+  )
 })

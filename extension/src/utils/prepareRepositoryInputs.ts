@@ -263,11 +263,13 @@ export function inspectInput(
     },
     verify: (control: TextControl) => ({
       ready: control.value === input.text && document.activeElement === control,
-      // This function runs in the page, so it spells {@link TEXT_CHANGED_REASON} and {@link FOCUS_CHANGED_REASON} out.
+      // This function runs in the page, so it spells {@link FOCUS_CHANGED_REASON}, {@link TEXT_CHANGED_REASON} and {@link TEXT_CHANGED_AND_LEFT_REASON} out.
       reason:
         control.value === input.text
           ? 'input-focus-changed'
-          : 'input-result-changed',
+          : document.activeElement === control
+            ? 'input-result-changed'
+            : 'input-changed-and-left',
     }),
   }
   if (!input.origins.includes(location.origin))

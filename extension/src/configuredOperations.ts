@@ -140,8 +140,8 @@ export interface OperationSendHooks {
   typing?(progress: TypingProgress): void
   /** Called once the page acknowledged the input. */
   acknowledged(): void
-  /** Called once the control's value was checked after the input (never for a click): `true` when it holds the declared value, `false` when it holds another one or one that its own limits do not allow, `undefined` when it could not be read again. */
-  valueChecked(passed: boolean | undefined): void
+  /** Called once the control's value was checked after the input (never for a click): `passed` is `true` when it holds the declared value, `false` when it holds another one, `undefined` when it could not be read again; `isAllowed` is `false` for a number field whose own limits do not allow what it holds. */
+  valueChecked(passed: boolean | undefined, isAllowed?: boolean): void
 }
 
 /** An operation resolved against the page and ready to send exactly once. */
@@ -174,6 +174,7 @@ const applySchema = z.object({
   applied: z.boolean(),
   reason: z.string().optional(),
   holdsValue: z.boolean().optional(),
+  isAllowed: z.boolean().optional(),
 })
 const optionSchema = z.object({
   state: z.enum(['available', 'missing', 'disabled']),
@@ -416,8 +417,8 @@ export async function readOperationConfirmationFacts(
  * The element's native value setter bypasses a framework's value tracking, and the `input` and `change` events it dispatches make a React-controlled control see the value; a handler that pauses in the debugger keeps this call pending until the pause is continued.
  * Sent by {@link sendNativeValue}; exported so a Node test runs it against a fake page.
  * @param input - The selector and origins that identify the control, the kind, the value, and the attributes the control had when it was classified.
- * @returns `applied: false` with a reason when nothing was changed (another origin, a control that is not the one classified, a missing or disabled option, a text that a number field cannot hold); otherwise whether the control then holds the value and the browser calls it valid (`holdsValue`), left out for a control that is gone.
- * @example applyNativeValue.call(input, { kind: 'number', value: '120', … }) // => { applied: true, holdsValue: true }
+ * @returns `applied: false` with a reason when nothing was changed (another origin, a control that is not the one classified, a missing or disabled option); otherwise whether the control then holds the value (`holdsValue`) and whether its own limits allow what it holds (`isAllowed`), both left out for a control that is gone.
+ * @example applyNativeValue.call(input, { kind: 'number', value: '120', … }) // => { applied: true, holdsValue: true, isAllowed: true }
  */
 export function applyNativeValue(
   this: Element,
@@ -489,13 +490,7 @@ export function applyNativeValue(
       : HTMLInputElement.prototype
   const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set
   if (!setter) return { applied: false, reason: 'setter-missing' }
-  const before = control.value
   setter.call(control, input.value)
-  // A number field empties itself for a text that is no number: the app gets nothing, and the field its value back.
-  if (control.value !== input.value) {
-    setter.call(control, before)
-    return { applied: false, reason: 'value-not-taken' }
-  }
   control.dispatchEvent(new Event('input', { bubbles: true }))
   control.dispatchEvent(new Event('change', { bubbles: true }))
   // The handlers may have re-rendered the control: the value is read from the control the selector resolves to now, which must be one connected select or input.
@@ -509,13 +504,16 @@ export function applyNativeValue(
         ? current
         : undefined
     // A choice can lead to another page, or take its own field away: nobody can say then what the control holds.
-    if (resolved === undefined) return undefined
-    return (
-      resolved.value === input.value &&
-      (resolved instanceof HTMLSelectElement || resolved.validity.valid)
-    )
+    return resolved === undefined
+      ? {}
+      : {
+          holdsValue: resolved.value === input.value,
+          // A select has no limits that a number can pass.
+          isAllowed:
+            resolved instanceof HTMLSelectElement || resolved.validity.valid,
+        }
   }
-  return { applied: true, holdsValue: readBack() }
+  return { applied: true, ...readBack() }
 }
 
 /**
@@ -969,6 +967,7 @@ function prepareTextOperation(
     )
   }
   assertNumberTakesNoTyping(context, operation)
+  if (isNumber) assertNumberText(text, context, operation)
   return {
     isSecret: isAskLearner,
     send: (hooks): Promise<void> =>
@@ -978,6 +977,31 @@ function prepareTextOperation(
           )
         : sendTextLike(port, context, text, hooks),
   }
+}
+
+/** The texts that a number field holds, as HTML writes them down: `-1.5`, `.5` and `1e3`, but not `+1`, `1.` or `1,5`; an empty text clears the field. */
+const NUMBER_FIELD_TEXT = /^(?:-?(?:\d+|\d*\.\d+)(?:[eE][-+]?\d+)?)?$/
+
+/**
+ * Refuses a text that a number field cannot hold: the browser would empty the field, and the app would get a value nobody typed.
+ * @param text - The text to type.
+ * @param context - The resolved control.
+ * @param operation - The `text` operation.
+ * @throws {@link OperationRefusal} `INPUT_NOT_ACCEPTED`; nothing was sent.
+ * @example assertNumberText('a dozen', context, operation)
+ */
+function assertNumberText(
+  text: string,
+  context: ControlOperationContext,
+  operation: Extract<RepositoryOperation, { kind: 'text' }>,
+): void {
+  if (NUMBER_FIELD_TEXT.test(text) && Number.isFinite(Number(text))) return
+  const { index, configPath } = context
+  throw new OperationRefusal(
+    'INPUT_NOT_ACCEPTED',
+    `Operation ${index} (${operation.title}) was not sent: ${operation.selector} is a number field, which holds no such text. Write the number with a point and without signs of grouping.`,
+    { operationIndex: index, path: configPath('text') },
+  )
 }
 
 /**
@@ -1156,7 +1180,7 @@ function sendNativeValue(
     if (!parsed.applied) throw refusalOfUnapplied(parsed.reason, label, context)
     hooks.acknowledged()
     // The app has had the value. What it makes of it (a limit, a correction, a message) is what somebody who types it sees too, so the run goes on and says so.
-    hooks.valueChecked(parsed.holdsValue)
+    hooks.valueChecked(parsed.holdsValue, parsed.isAllowed)
   }
 }
 
@@ -1186,12 +1210,6 @@ function refusalOfUnapplied(
       'OPTION_NOT_AVAILABLE',
       `${label} changed nothing: the select has ${reason === 'option-disabled' ? 'a disabled' : 'no'} option with that value.`,
       { ...where, path: context.configPath('value') },
-    )
-  if (reason === 'value-not-taken')
-    return new OperationRefusal(
-      'INPUT_NOT_ACCEPTED',
-      `${label} changed nothing: a number field holds no such text, so the app would get an empty one.`,
-      { ...where, path: context.configPath('text') },
     )
   if (reason === 'control-changed')
     return new OperationRefusal(
@@ -1271,17 +1289,19 @@ function textFailureOf(
  * Reports a value check that did not pass after the page took the whole text, for {@link sendTextLike}, and says whether the operation goes on.
  * An app may rewrite, cover or leave the field once somebody typed (a phone mask, suggestions, a result page): the whole text arrived, so the run goes on and says what it read, or that it could not.
  * @param error - What the check threw.
+ * @param isTyped - Whether the text was typed key by key.
  * @param isSecret - Whether the text is the learner's secret, which the field has to read as it was typed: what an app makes of it could be shown, and Codebook hides the typed value alone.
  * @param hooks - The run's moments of the input.
- * @returns `false` for the learner's secret, and for a failure of the check nobody expects: both end the operation.
- * @example goesOnAfterCheck(new Error('CDP disconnected'), false, hooks) // => false, with the value reported as not read
+ * @returns `false` for the learner's secret, for a text that may have gone to another field, and for a failure of the check nobody expects: each ends the operation.
+ * @example goesOnAfterCheck(new Error('CDP disconnected'), false, false, hooks) // => false, with the value reported as not read
  */
 function goesOnAfterCheck(
   error: unknown,
+  isTyped: boolean,
   isSecret: boolean,
   hooks: OperationSendHooks,
 ): boolean {
-  const check = isSecret ? { passed: false } : typedFieldCheckOf(error)
+  const check = isSecret ? { passed: false } : typedFieldCheckOf(error, isTyped)
   hooks.valueChecked(check?.passed)
   return !isSecret && check !== undefined
 }
@@ -1393,7 +1413,11 @@ async function sendTextLike(
     if (error === hookError) throw error
     const isSecret =
       operation.kind === 'text' && operation.secret === ASK_LEARNER_SECRET
-    if (acknowledged && goesOnAfterCheck(error, isSecret, hooks)) return
+    if (
+      acknowledged &&
+      goesOnAfterCheck(error, typing !== undefined, isSecret, hooks)
+    )
+      return
     throw textFailureOf(error, context, {
       acknowledged,
       insertStarted,

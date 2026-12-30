@@ -342,6 +342,28 @@ test('an operation waits for its open request until the whole answer is there, a
   assert.equal(log.hasUnanswered(0), false)
 })
 
+// Value: protects=a server that stands at a stop between its first line and its body: the time a learner reads there is not taken for the body's, so the run still waits for the answer once they go on; fails_when=the result is read before the resumed route has answered; seam=the clock is the caller's; no_claim=a real server
+test('the time at a stop does not use up the wait for the rest of an answer', () => {
+  // Arrange
+  const log = openedLog()
+  log.start('surface', 'popup', sent('1', 'http://localhost:4230/a', 20))
+  log.answered('popup', {
+    requestId: '1',
+    timestamp: 500.03,
+    response: { status: 200 },
+  })
+  const answeredAtMs = Date.now()
+
+  // Act
+  log.noteStop(true, answeredAtMs + 100)
+  log.noteStop(false, answeredAtMs + 6_100)
+  const rightAfterTheStop = log.hasUnanswered(0, answeredAtMs + 6_200)
+  const twoSecondsLater = log.hasUnanswered(0, answeredAtMs + 8_200)
+
+  // Assert
+  assert.deepEqual([rightAfterTheStop, twoSecondsLater], [true, false])
+})
+
 // protects=an extension that starts with many requests is followed to the answer of the last one; fails_when=a request behind the listed ones is forgotten, so the opening ends before its answer; no_claim=how many a popup sends
 test('an operation waits for a request that is only counted too', () => {
   // Arrange

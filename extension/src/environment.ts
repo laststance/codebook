@@ -360,8 +360,8 @@ function missingChromeText(platform: NodeJS.Platform): string {
     : 'codebook.chromeExecutable: configure an installed executable Chrome.'
 }
 
-/** How often the status asks a Chrome that does not answer in time: the chat reads the status again. */
-const CHROME_STATUS_ATTEMPTS = 1
+/** How often the status asks a Chrome or a Node that does not answer in time: the chat reads the status again. */
+const PROGRAM_STATUS_ATTEMPTS = 1
 /** How often a start does before it refuses: a first answer slowed by a cold disk comes at the second. */
 const CHROME_START_ATTEMPTS = 2
 
@@ -376,7 +376,7 @@ function isAccessible(path: string, mode: number): Promise<boolean> {
 /** Says how often a slow Chrome is asked by a caller of {@link StudyEnvironment.prerequisites}: only the status looks for packages. @example chromeAttemptsOf({ discoverPackages: true }) // => 1 */
 function chromeAttemptsOf(options?: { discoverPackages?: boolean }): number {
   return options?.discoverPackages
-    ? CHROME_STATUS_ATTEMPTS
+    ? PROGRAM_STATUS_ATTEMPTS
     : CHROME_START_ATTEMPTS
 }
 
@@ -849,6 +849,7 @@ export async function createEnvironment(
               vscode.workspace
                 .getConfiguration('codebook')
                 .get<string>('nodeExecutable', 'node'),
+              PROGRAM_STATUS_ATTEMPTS,
             )
           ).version,
       )

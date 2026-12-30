@@ -269,7 +269,7 @@ test('an app that sets the typed value back after the stop is continued leaves t
   const view = run.view()
   assert.deepEqual(plain(view.failures), [])
   assert.deepEqual(plain(view.conditionNotes), [
-    "Operation 1 (Amount) was sent, but its control does not hold what was sent: the app changed it, or the control's own limits (min, max, step, pattern) do not allow it.",
+    'Operation 1 (Amount) was sent, but its control does not hold what was sent: the app changed it.',
   ])
   assert.deepEqual(plain(view.operations?.[0]), {
     index: 1,

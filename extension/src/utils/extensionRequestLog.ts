@@ -259,12 +259,13 @@ export class ExtensionRequestLog {
     else if (awaited) awaited.answeredAtMs ??= Date.now()
   }
 
-  /** Whether the code of an operation could still wait for an answer, also for {@link EXTENSION_ANSWER_BODY_WAIT_MS} for the rest of one whose first line is there: `await response.json()` goes on only behind the whole body. @example log.hasUnanswered(0) // => true */
+  /** Whether the code of an operation could still wait for an answer, also for {@link EXTENSION_ANSWER_BODY_WAIT_MS}, without the time at stops, for the rest of one whose first line is there: `await response.json()` goes on only behind the whole body. @example log.hasUnanswered(0) // => true */
   hasUnanswered(operation: number, nowMs = Date.now()): boolean {
     return [...this.awaited.values()].some(
       ({ operation: sentIn, answeredAtMs = nowMs }) =>
         sentIn === operation &&
-        nowMs - answeredAtMs < EXTENSION_ANSWER_BODY_WAIT_MS,
+        this.runningMsBetween(answeredAtMs, nowMs) <
+          EXTENSION_ANSWER_BODY_WAIT_MS,
     )
   }
 

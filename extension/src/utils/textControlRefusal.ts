@@ -1,5 +1,16 @@
 /** What the check after a text answers for a control that reads another text. */
 export const TEXT_CHANGED_REASON = 'input-result-changed'
+/** What the check answers for a control that reads another text and has lost the focus: the app changed it and went on, or the text went to whatever took the focus. */
+export const TEXT_CHANGED_AND_LEFT_REASON = 'input-changed-and-left'
+/** What the check answers for a control nobody can read: gone or replaced, covered, disabled, or on another page. */
+export const UNREAD_REASONS: ReadonlySet<string> = new Set([
+  'wrong-origin',
+  'unique-text-control-required',
+  'unsupported-input-type',
+  'input-not-editable',
+  'input-obscured',
+  'input-outside-viewport',
+])
 /** What a step answers for a control that does not have the focus. */
 export const FOCUS_CHANGED_REASON = 'input-focus-changed'
 

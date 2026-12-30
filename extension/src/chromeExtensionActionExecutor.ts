@@ -40,10 +40,7 @@ import {
   sanitizeCause,
   type CauseRoots,
 } from './utils/sanitizeCause'
-import {
-  FOCUS_CHANGED_REASON,
-  TEXT_CHANGED_REASON,
-} from './utils/textControlRefusal'
+import { fieldCheckOf } from './utils/typedFieldCheckOf'
 import { sentValueNoteOf, valueCheckOf } from './utils/typedTextWords'
 import { withoutFragment } from './utils/withoutFragment'
 import { withPausableDeadline } from './utils/withPausableDeadline'
@@ -560,20 +557,22 @@ class ClickExecution {
       throw this.inputPartial(index + 1)
     }
     if (verified.success && verified.data.ready) return
-    const reason = verified.data?.reason
+    const check = fieldCheckOf(verified.data?.reason, false)
     // The text was typed: a failed verification can never be a refusal that consumed nothing. What an app makes of a secret could be shown, and Codebook hides the typed text alone.
-    if (isSecret || reason === undefined) throw this.inputPartial(index + 1)
-    // The control reads the text and only lost the focus, as a field that hands it on to the next one.
-    if (reason === FOCUS_CHANGED_REASON) return
+    if (isSecret || check === undefined) throw this.inputPartial(index + 1)
     this.noteValue(
       `Input ${index + 1} of operation ${this.click.index} (${this.click.title})`,
-      reason === TEXT_CHANGED_REASON ? false : undefined,
+      check.passed,
     )
   }
 
-  /** Keeps the sentence for a text or a choice that its control did not simply keep. @param passed - As {@link valueCheckOf} takes it. */
-  private noteValue(what: string, passed: boolean | undefined): void {
-    const note = sentValueNoteOf(what, valueCheckOf(passed))
+  /** Keeps the sentence for a text or a choice that its control did not simply keep. @param passed - As {@link valueCheckOf} takes it. @param isAllowed - Whether the control's own limits allow the value that it holds. */
+  private noteValue(
+    what: string,
+    passed: boolean | undefined,
+    isAllowed = true,
+  ): void {
+    const note = sentValueNoteOf(what, valueCheckOf(passed), isAllowed)
     if (note === undefined) return
     this.progressState.valueNotes.push(note)
     this.input.onValueNote?.(note)
@@ -647,10 +646,11 @@ class ClickExecution {
           this.progressState.clickEffect = 'confirmed'
           this.progressState.clickDispatched = true
         },
-        valueChecked: (passed) =>
+        valueChecked: (passed, isAllowed) =>
           this.noteValue(
             `Operation ${operation.index} (${operation.title})`,
             passed,
+            isAllowed,
           ),
       })
     } catch (error) {

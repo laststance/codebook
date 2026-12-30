@@ -47,7 +47,7 @@ async function printedIdentityOf(
     }
   throw new StudyError(
     'PREREQUISITE_MISSING',
-    `Node.js is installed, but did not answer within ${PREREQUISITE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s: the machine is busy. No setting is wrong. Read codebook_status again in a moment, then start.`,
+    `Node.js is installed, but did not answer within ${PREREQUISITE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s: the machine is busy. No setting is wrong. Try again in a moment.`,
   )
 }
 

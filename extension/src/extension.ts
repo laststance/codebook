@@ -312,6 +312,7 @@ import {
 } from './utils/makePrivateAgentFolder'
 import { mayWikiChatStillPublish } from './utils/mayWikiChatStillPublish'
 import { missingNodeSentence } from './utils/missingNodeSentence'
+import { nodeFailureSentenceOf } from './utils/nodeFailureSentenceOf'
 import { noticeWithSetupStep } from './utils/noticeWithSetupStep'
 import { offerAntigravityEntry } from './utils/offerAntigravityEntry'
 import { openMcpConfigDocument } from './utils/openMcpConfigDocument'
@@ -1504,8 +1505,10 @@ export function activate(
    * @example await resolveCursorNode() // => '/usr/local/bin/node'
    */
   const resolveCursorNode = (): Promise<string> =>
-    resolveConfiguredNode().catch(() => {
-      throw new Error(missingNodeSentence('Cursor', 'Cursor'))
+    resolveConfiguredNode().catch((error: unknown) => {
+      throw new Error(
+        nodeFailureSentenceOf(error, missingNodeSentence('Cursor', 'Cursor')),
+      )
     })
   /**
    * Registers this server's stdio bridge in Cursor under the server's instance name, replacing this window's earlier registration.
@@ -2532,8 +2535,10 @@ export function activate(
       vscode.workspace
         .getConfiguration('codebook')
         .get<string>('nodeExecutable', 'node'),
-    ).catch(() => {
-      throw new Error(DEVIN_SETUP_NODE_FAILURE_SENTENCE)
+    ).catch((error: unknown) => {
+      throw new Error(
+        nodeFailureSentenceOf(error, DEVIN_SETUP_NODE_FAILURE_SENTENCE),
+      )
     })
     assertDevinSetupAvailable()
     await runSetupStep(
@@ -2861,9 +2866,11 @@ export function activate(
           .getConfiguration('codebook')
           .get<string>('nodeExecutable', 'node'),
       )
-    } catch {
+    } catch (error) {
       // The failure's own text can carry paths and process output; the Output gets a fixed line.
-      diagnostics.info(DEVIN_REFRESH_NODE_FAILURE_LINE)
+      diagnostics.info(
+        nodeFailureSentenceOf(error, DEVIN_REFRESH_NODE_FAILURE_LINE),
+      )
       return { status: 'refused', disabled: false }
     }
     try {
