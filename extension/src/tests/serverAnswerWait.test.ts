@@ -15,6 +15,7 @@ function waitWithClock(context: TestContext) {
     moveDeadlines: (milliseconds) => {
       movedMs += milliseconds
     },
+    printedBytes: () => 0,
   })
   return {
     wait,
@@ -41,7 +42,7 @@ test('the time in which the server worked, and no more, is added to the limits o
   assert.equal(moved(), 400_000)
 })
 
-// Value: protects=the time a learner reads at a pause in the very request that is waited for; fails_when=it counts as the server's work, so the limit passes while the server stands still; no_claim=which pauses hold a request
+// Value: protects=the time a learner reads at a pause in the very request that is waited for, and the end of the run that they read there; fails_when=the pause counts as the server's work, so the limit passes while the server stands still, or the end stands later by time that the server has not used; no_claim=which pauses hold a request
 test('the time at a pause is no work of the server', (context) => {
   // Arrange
   const { wait, pass, moved } = waitWithClock(context)
@@ -52,15 +53,35 @@ test('the time at a pause is no work of the server', (context) => {
   wait.hold()
   pass(3_000)
   const leftAtPause = wait.leftMs()
+  const movedAtPause = moved()
   wait.release()
+  const movedAfterPause = moved()
   pass(50)
   const startedAtMs = wait.startedAtMs
   wait.end()
 
   // Assert
   assert.equal(leftAtPause, 800_000)
+  assert.equal(movedAtPause, 100_000)
+  assert.equal(movedAfterPause, 900_000)
   assert.equal(startedAtMs, 1_000_000 + 3_000_000)
   assert.equal(moved(), 150_000)
+})
+
+// Value: protects=an answer that comes while the learner reads at a stop of the page; fails_when=the time that the pause gave back is taken from the run a second time; no_claim=none
+test('an answer at a pause takes nothing more from the limits of the run', (context) => {
+  // Arrange
+  const { wait, pass, moved } = waitWithClock(context)
+  wait.begin()
+  pass(100)
+
+  // Act
+  wait.hold()
+  pass(60)
+  wait.end()
+
+  // Assert
+  assert.equal(moved(), 100_000)
 })
 
 // Value: protects=a page that the server still works on when a limit of the entry load passes; fails_when=the wait ends although the answer is owed, or goes on without end once it came; no_claim=what the run does then

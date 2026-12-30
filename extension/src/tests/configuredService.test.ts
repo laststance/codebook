@@ -696,7 +696,7 @@ test('the run resource says that the server compiles the page, for how long, and
       ...view(),
       preparationHeldMs: 900_000,
       preparationWait: {
-        text: 'The development server is compiling /shop.',
+        text: 'The development server has not answered /shop yet.',
         startedAtMs,
       },
     })
@@ -727,7 +727,10 @@ test('the run resource says that the server compiles the page, for how long, and
 
   // Assert
   assert.equal(after.state, 'preparing')
-  assert.equal(after.message, 'The development server is compiling /shop.')
+  assert.equal(
+    after.message,
+    'The development server has not answered /shop yet.',
+  )
   assert.equal(before.waitedSeconds, 0)
   assert.equal(after.waitedSeconds, 610)
   assert.equal(after.preparationRemainingMs, 590_000)

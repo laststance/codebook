@@ -6,6 +6,7 @@ import {
 } from '../constants'
 
 const SERVER_STARTS = 'The development server is starting.'
+const SERVES_PAGE = 'Codebook is serving the page.'
 const OPENS_BROWSER = 'Codebook is opening the browser.'
 const FINDS_STOPS = 'Codebook is finding the stops in the compiled code.'
 const READS_PROJECT = 'Codebook is checking the project.'
@@ -54,21 +55,25 @@ const STEP_WORDS: Record<
  * @param step - The setup step reached.
  * @param path - The entry page's path, masked and cut.
  * @param request - Whether the server owes the answer for that page, and whether its output says that it compiles; absent while it owes none.
- * @returns The sentence. A compile is only named when the server's output named it.
+ * @param isPlainPage - Whether the run opens a plain page, whose files Codebook serves itself.
+ * @returns The sentence. A compile is only named as what the server's output says: Next does not print when one ends.
  * @example
- * describePreparationStep('waiting for the server to answer the entry page', '/shop', { isCompiling: true }) // => 'The development server is compiling /shop.'
+ * describePreparationStep('waiting for the server to answer the entry page', '/shop', { isCompiling: true }) // => 'The development server has not answered /shop yet; its output says that it compiles.'
  */
 export function describePreparationStep(
   step: ViteSetupStep | NextSetupStep,
   path: string,
   request?: { isCompiling: boolean },
+  isPlainPage = false,
 ): string {
+  if (isPlainPage && step === VITE_SETUP_STEPS.waitingForServer)
+    return SERVES_PAGE
   const asksForPage =
     step === VITE_SETUP_STEPS.waitingForServer ||
     step === VITE_SETUP_STEPS.loadingEntryPage
   if (request && asksForPage)
     return request.isCompiling
-      ? `The development server is compiling ${path}.`
+      ? `The development server has not answered ${path} yet; its output says that it compiles.`
       : `The development server has not answered ${path} yet.`
   // The first compile of react-scripts belongs to its start.
   if (request?.isCompiling && step === VITE_SETUP_STEPS.startingReactScripts)

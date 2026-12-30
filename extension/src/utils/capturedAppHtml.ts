@@ -20,7 +20,7 @@ import { waitingAppHtml } from './waitingAppHtml'
  * Called by {@link capturedAppHtml}, and by {@link StudyWorkspace} to see whether the pane has to be written anew.
  * @param message - The Study message.
  * @returns The wait; `undefined` for every other selection.
- * @example shownWaitOf(message)?.text // => 'The development server is compiling /shop.'
+ * @example shownWaitOf(message)?.text // => 'The development server has not answered /shop yet.'
  */
 export function shownWaitOf(
   message: StudyViewMessage,

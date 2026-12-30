@@ -19,7 +19,7 @@ import { waitedTimeText } from './waitedTimeText'
  * @param wait - The words and since when ({@link waitOfRun}).
  * @param nowMs - The present moment.
  * @returns The page, which counts the seconds on by itself.
- * @example waitingAppHtml({ text: 'The development server is compiling /shop.', startedAtMs: Date.now() - 42_000 })
+ * @example waitingAppHtml({ text: 'The development server has not answered /shop yet.', startedAtMs: Date.now() - 42_000 })
  */
 export function waitingAppHtml(
   wait: PreparationWait,

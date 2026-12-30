@@ -4,20 +4,28 @@ import { PAGE_ANSWER_POLL_MS, SERVER_ANSWER_LIMIT_MS } from '../constants'
 type ServerAnswerWaitOptions = {
   /** Moves the ends of the preparation and of the whole run by a time, back for a negative one. */
   moveDeadlines(milliseconds: number): void
+  /** Tells how many bytes the server has printed so far. */
+  printedBytes(): number
 }
 
 /**
  * Follows how long the project's server works on what the run asked of it: the entry page, or the first bundle.
  *
  * Why it exists: a development server compiles a page before it answers, which takes seconds to minutes. The run's own limits are for the learner and for Codebook's work, so they stand still meanwhile, and one limit of its own ({@link SERVER_ANSWER_LIMIT_MS}) ends the wait for a server that never answers. A pause at which the learner reads counts for nothing here: the server stands still then.
+ * While the server works the run's limits stand later by the whole limit; at a pause and at the answer the part that was not needed is given back, so the end of the run that the learner reads at a pause is the true one.
  * Created once by {@link ConfiguredBrowserRun}, which begins a wait with each request and ends it with the answer; at most one is open.
  * @example
- * const wait = new ServerAnswerWait({ moveDeadlines })
+ * const wait = new ServerAnswerWait({ moveDeadlines, printedBytes })
  * wait.begin() // both deadlines move 900 s on
  * wait.end()   // after 40 s: they move back by the 860 s that were not needed
  */
 export class ServerAnswerWait {
-  private open?: { startedAtMs: number; heldSinceMs?: number }
+  private open?: {
+    startedAtMs: number
+    heldSinceMs?: number
+    /** How much the server had printed when it began this work, or went on with it after a pause. */
+    printedBefore: number
+  }
   private endedAtMs?: number
 
   constructor(private readonly options: ServerAnswerWaitOptions) {}
@@ -25,6 +33,16 @@ export class ServerAnswerWait {
   /** Whether the server owes an answer. */
   get isOpen(): boolean {
     return this.open !== undefined
+  }
+
+  /** Whether the server owes an answer and has used up its limit for it. */
+  get isOverdue(): boolean {
+    return this.open !== undefined && this.leftMs() <= 0
+  }
+
+  /** How many bytes the server had printed before the work it does now: what it said of a compile by then is over. */
+  get printedBefore(): number {
+    return this.open?.printedBefore ?? this.options.printedBytes()
   }
 
   /** The moment from which the seconds of the open wait count, moved on by the time at pauses; `undefined` while none is open. */
@@ -39,34 +57,51 @@ export class ServerAnswerWait {
   /** Begins the wait, right before the request; a request that follows from the same one (a redirect) changes nothing. @example wait.begin() */
   begin(): void {
     if (this.open) return
-    this.open = { startedAtMs: Date.now() }
+    this.open = {
+      startedAtMs: Date.now(),
+      printedBefore: this.options.printedBytes(),
+    }
     this.options.moveDeadlines(SERVER_ANSWER_LIMIT_MS)
   }
 
-  /** Stops the clock: the learner reads at a pause. A second call while it stands still does nothing. @example wait.hold() */
+  /** Stops the clock and gives back the time that was not needed so far: the learner reads at a pause. A second call while it stands still does nothing. @example wait.hold() */
   hold(): void {
-    if (this.open) this.open.heldSinceMs ??= Date.now()
+    if (!this.open || this.open.heldSinceMs !== undefined) return
+    const leftMs = this.leftMs()
+    this.open.heldSinceMs = Date.now()
+    this.options.moveDeadlines(-leftMs)
   }
 
-  /** Starts the clock again, when the pause is continued. @example wait.release() */
+  /** Starts the clock again with the time that was left, when the pause is continued. @example wait.release() */
   release(): void {
     if (this.open?.heldSinceMs === undefined) return
     this.open.startedAtMs += Date.now() - this.open.heldSinceMs
     this.open.heldSinceMs = undefined
+    // Code of the page ran up to the pause, so what was compiled for it is compiled.
+    this.open.printedBefore = this.options.printedBytes()
+    this.options.moveDeadlines(this.leftMs())
   }
 
-  /** Ends the wait and gives back the time that was not needed. @example wait.end() */
+  /** Ends the wait and gives back the time that was not needed, unless a pause did already. @example wait.end() */
   end(): void {
+    this.hold()
     if (!this.open) return
-    const leftMs = this.leftMs()
     this.open = undefined
     this.endedAtMs = Date.now()
-    this.options.moveDeadlines(-leftMs)
   }
 
-  /** Forgets that an answer came, so {@link restMs} speaks of the next request alone. Called when the browser is sent to the entry page. @example wait.forgetAnswer() */
+  /** Forgets that an answer came, so {@link restMs} and {@link wasAnsweredFor} speak of what follows alone. Called when the browser is sent to the entry page and when a stop is continued, whose time counts from there. @example wait.forgetAnswer() */
   forgetAnswer(): void {
     this.endedAtMs = undefined
+  }
+
+  /** Tells whether nothing is owed and the last answer came that long ago, for a failure that names what its time counted from. @example wait.wasAnsweredFor(20_000) // => true once the page had 20 s after its answer */
+  wasAnsweredFor(milliseconds: number): boolean {
+    return (
+      this.open === undefined &&
+      this.endedAtMs !== undefined &&
+      Date.now() - this.endedAtMs >= milliseconds
+    )
   }
 
   /** Gives what is left of the limit; below 0 once it has passed, and 0 while no wait is open. @example wait.leftMs() // => 860_000 after 40 s */

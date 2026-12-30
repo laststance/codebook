@@ -211,6 +211,7 @@ export function launchDevelopmentServer(
   })
   // The raw tail serves origin detection only and is never published; `publishedLog` is its redacted counterpart, the one the journal and failure messages carry.
   let log = Buffer.alloc(0),
+    printedBytes = 0,
     publishedLog = '',
     pendingLog = '',
     inspectorLog = Buffer.alloc(0),
@@ -227,6 +228,7 @@ export function launchDevelopmentServer(
     })
   })
   const receive = (chunk: Buffer): void => {
+    printedBytes += chunk.length
     log = Buffer.concat([log, chunk]).subarray(
       -REPOSITORY_APPLICATION_LOG_LIMIT_BYTES,
     )
@@ -493,14 +495,24 @@ export function launchDevelopmentServer(
     exitStatus: () => ({ exitCode: child.exitCode, signal: child.signalCode }),
     /** The output tail a refusal may quote: redacted and masked. @example app.outputTail() */
     outputTail: publishedTail,
+    /** How many bytes the process has printed so far, a place in its output that {@link judgeRawOutput} can start from. @example app.printedBytes() // => 1204 */
+    printedBytes: () => printedBytes,
     /**
      * Lets a caller judge the raw (unmasked) output without ever receiving it: a value the run masks may sit inside a line the judgment needs (a masked `EXPO_PUBLIC_*` URL in the listening line).
      * @param judge - Reads the raw tail and returns its verdict; the verdict must not carry the raw text (a thrown refusal names the port, never the output).
+     * @param fromByte - Leaves out what was printed before this many bytes ({@link printedBytes}); everything kept is read by default.
      * @returns What `judge` returned.
      * @example app.judgeRawOutput((raw) => raw.includes('ready'))
      */
-    judgeRawOutput: <Verdict>(judge: (rawOutput: string) => Verdict): Verdict =>
-      judge(log.toString('utf8')),
+    judgeRawOutput<Verdict>(
+      judge: (rawOutput: string) => Verdict,
+      fromByte = 0,
+    ): Verdict {
+      const firstKeptByte = printedBytes - log.length
+      return judge(
+        log.subarray(Math.max(0, fromByte - firstKeptByte)).toString('utf8'),
+      )
+    },
     /** Claims the port a launcher resolved, so no other run starts on it and the readiness check looks for it. @example app.declarePort(3010) */
     declarePort(resolved: number): void {
       declaredPort = resolved

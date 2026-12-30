@@ -1598,7 +1598,7 @@ function waitingMessageOf(reading: RunReading): string | undefined {
  * Called by {@link StudyService.state}: the words are the run's `message`, the seconds its `waitedSeconds`.
  * @param reading - The run as it was read ({@link StudyService.readRun}).
  * @returns The wait; `undefined` for a run that waits for nothing of this kind, has ended, or is of another profile.
- * @example preparationWaitOf(reading)?.text // => 'The development server is compiling /shop.'
+ * @example preparationWaitOf(reading)?.text // => 'The development server has not answered /shop yet.'
  */
 function preparationWaitOf({
   record,

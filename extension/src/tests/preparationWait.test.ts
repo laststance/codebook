@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 
+import { VITE_SETUP_STEPS } from '../constants'
+import { describePreparationStep } from '../utils/describePreparationStep'
 import { isServerCompiling } from '../utils/isServerCompiling'
 import { lastPrintedLineOf } from '../utils/lastPrintedLineOf'
 import { waitingAppHtml } from '../utils/waitingAppHtml'
@@ -10,7 +12,7 @@ import { waitingAppHtml } from '../utils/waitingAppHtml'
 test('the Application view says what the run waits for and for how long', () => {
   // Arrange
   const wait = {
-    text: 'The development server is compiling /<b>shop</b>.',
+    text: 'The development server has not answered /<b>shop</b> yet.',
     startedAtMs: 1_000_000,
   }
 
@@ -20,7 +22,7 @@ test('the Application view says what the run waits for and for how long', () => 
   // Assert
   assert.match(
     page,
-    /The development server is compiling \/&lt;b&gt;shop&lt;\/b&gt;\./,
+    /The development server has not answered \/&lt;b&gt;shop&lt;\/b&gt; yet\./,
   )
   assert.match(page, /Waiting for <span id="waited">1 min 42 s<\/span>\./)
   assert.doesNotMatch(page, /No application observation yet/)
@@ -67,6 +69,11 @@ for (const [output, expected] of [
     true,
   ],
   ['▲ Next.js 16.5.3\n✓ Ready in 2s', false],
+  [
+    '○ Compiling /shop/page ...\n GET /shop \u001b[32m200\u001b[39m in 42s (compile: 40s, render: 2s)',
+    false,
+  ],
+  ['Compiling...\nFailed to compile.', false],
 ] as const)
   // Value: protects=true words about a compile; fails_when=an ended compile reads as one under way, or the reverse; no_claim=every wording of every server
   test(`"${output.split('\n').at(-1)}" ${expected ? 'tells of' : 'does not tell of'} a compile under way`, () => {
@@ -76,6 +83,20 @@ for (const [output, expected] of [
     // Assert
     assert.equal(isCompiling, expected)
   })
+
+// Value: protects=the learner in front of a plain page, which no development server serves; fails_when=they read that one is starting; no_claim=how long that step takes
+test('a plain page is served by Codebook, not by a development server', () => {
+  // Act
+  const text = describePreparationStep(
+    VITE_SETUP_STEPS.waitingForServer,
+    '/',
+    undefined,
+    true,
+  )
+
+  // Assert
+  assert.equal(text, 'Codebook is serving the page.')
+})
 
 // Value: protects=the line of the project's server that a failure quotes; fails_when=colors, empty lines or a line without end reach the learner; no_claim=the masking, which comes before
 test('the last printed line is quoted without colors and cut to 200 characters', () => {

@@ -2951,8 +2951,12 @@ export async function configuredRuntimeHarness(
         )
     },
     outputTail: () => serverOutput(),
-    judgeRawOutput: <Verdict>(judge: (output: string) => Verdict): Verdict =>
-      judge(serverOutput()),
+    printedBytes: (): number => Buffer.byteLength(serverOutput()),
+    judgeRawOutput: <Verdict>(
+      judge: (output: string) => Verdict,
+      fromByte = 0,
+    ): Verdict =>
+      judge(Buffer.from(serverOutput()).subarray(fromByte).toString('utf8')),
     ...serverParticipant?.application,
     close: async (): Promise<void> => {
       // A server whose stop failed once is still running, as the run must assume.

@@ -176,8 +176,8 @@ test('the Application says what a run waits for as it changes, until the page is
     const pageAtStart = await pageWith('The development server is starting.')
     await harness.reader['refresh']()
     const pageAfterAnotherLook = applicationPage(harness)
-    text = 'The development server is compiling /shop.'
-    const pageAtCompile = await pageWith('compiling /shop.')
+    text = 'The development server has not answered /shop yet.'
+    const pageAtCompile = await pageWith('not answered /shop')
     letPrepare()
     await prepared
     await harness.reader['refresh']()
@@ -185,8 +185,11 @@ test('the Application says what a run waits for as it changes, until the page is
     // Assert
     assert.match(pageAtStart, /Waiting for <span id="waited">1 min \d+ s</)
     assert.equal(pageAfterAnotherLook, pageAtStart)
-    assert.match(pageAtCompile, /The development server is compiling \/shop\./)
-    assert.doesNotMatch(applicationPage(harness), /compiling \/shop/)
+    assert.match(
+      pageAtCompile,
+      /The development server has not answered \/shop yet\./,
+    )
+    assert.doesNotMatch(applicationPage(harness), /answered \/shop/)
   } finally {
     letPrepare()
     await harness.close()

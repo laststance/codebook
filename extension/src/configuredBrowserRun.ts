@@ -553,7 +553,10 @@ import {
 } from './utils/pagesDataFunctionHitVerdictOf'
 import { PagesHitLedger } from './utils/pagesHitLedger'
 import type { PagesHitReader, PagesManifest } from './utils/pagesHitReader'
-import { pagesNotReachedMessage } from './utils/pagesNotReachedMessage'
+import {
+  type EntryTimeStart,
+  pagesNotReachedMessage,
+} from './utils/pagesNotReachedMessage'
 import { pagesServerStopRefusal } from './utils/pagesServerStopRefusal'
 import { parsePagesPausedEvent } from './utils/parsePagesPausedEvent'
 import { pathnameLeftFromEntry } from './utils/pathnameLeftFromEntry'
@@ -923,6 +926,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /** Follows what the project's server owes the run; the run's own limits stand still meanwhile. */
   private readonly serverAnswer = new ServerAnswerWait({
     moveDeadlines: (milliseconds) => this.moveDeadlines(milliseconds),
+    printedBytes: () => this.app?.printedBytes() ?? 0,
   })
   /** Whether the entry page stands ready for the first operation; the server's answers are the operations' from then on ({@link PageWay}). */
   private isEntryShown = false
@@ -1076,10 +1080,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     awaiting: readonly PageBreakpointStop[]
     judged: Promise<void>
   }>()
-  /** The active bound as it was last set for a stop, so a resumed hit gives back the time the held pause took ({@link restoreActiveBound}). */
+  /** The active bound as it was last set for a stop, so a resumed hit gives back the time the held pause took ({@link restoreActiveBound}). `boundMs` is the length it began with, also after it was put off. */
   private activeBound?: {
     endsAtMs: number
     reason: string | (() => string)
+    boundMs: number
   }
   /** The URL the main frame is on: the last document it committed, moved by a client-side navigation in a run with a server stop or a sign-in path. Read by the unreadable-route rule and by {@link entryLoadedDeadlineText}. */
   private mainFrameUrl?: string
@@ -3391,6 +3396,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.beginServerAnswer()
    */
   private beginServerAnswer(): void {
+    // The files of a plain page come from Codebook, so no server of the project owes them.
+    if (this.isPlainPage) return
     this.serverAnswer.begin()
     this.armSetupDeadlineOfStep()
   }
@@ -3470,14 +3477,24 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
   }
 
-  /** Whether the server's output says that it compiles; asked only while the server owes an answer. @example this.isServerCompiling() // => true after '○ Compiling /shop ...' */
+  /** Whether the run opens a plain page, whose files Codebook serves itself. */
+  private get isPlainPage(): boolean {
+    return this.definition.configuration.adapter === 'static-page'
+  }
+
+  /** Whether the server's output says that it compiles, by what it printed since it began the work it does now; asked only while the server owes an answer. @example this.isServerCompiling() // => true after '○ Compiling /shop ...' */
   private isServerCompiling(): boolean {
-    return this.app?.judgeRawOutput(isServerCompiling) ?? false
+    return (
+      this.app?.judgeRawOutput(
+        isServerCompiling,
+        this.serverAnswer.printedBefore,
+      ) ?? false
+    )
   }
 
   /**
    * Words the end of the wait for a server that lived and did not answer.
-   * Called by {@link expireServerAnswer} and by the texts of the entry load ({@link withUnansweredServer}).
+   * Called by {@link expireServerAnswer} and by the texts of the entry load ({@link entryRenderNotReachedText}, {@link entryLoadTimeoutText}), once the limit has passed.
    * @returns The sentences of {@link unansweredServerText}.
    */
   private unansweredServerWords(): string {
@@ -3491,13 +3508,6 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     })
   }
 
-  /** Adds {@link unansweredServerWords} to a failure's text when the server still owes the entry page. @example this.withUnansweredServer('The entry page did not finish loading.') */
-  private withUnansweredServer(text: string): string {
-    return this.serverAnswer.isOpen
-      ? `${text} ${this.unansweredServerWords()}`
-      : text
-  }
-
   /**
    * Closes Codebook's readiness request with outcome `timeout` and words the failure of a run whose server lived for {@link SERVER_ANSWER_LIMIT_MS} without an answer.
    * Called at expiry of the limit that {@link armSetupDeadline} started. The text begins as that of an expired setup budget, so the service tells what the request may have changed ({@link withSetupDeadlineSideEffects}).
@@ -3505,9 +3515,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.expireServerAnswer() // => 'Repository setup deadline exceeded. The development server was still running and had not answered /shop after 15 minutes; …'
    */
   private expireServerAnswer(): string {
-    return this.withUnansweredServer(
-      withFinalPeriod(this.expireSetupBudget(SERVER_ANSWER_LIMIT_MS)),
-    )
+    const text = withFinalPeriod(this.expireSetupBudget(SERVER_ANSWER_LIMIT_MS))
+    return `${text} ${this.unansweredServerWords()}`
   }
 
   /** The Vite step reached; setting another one starts its seconds. Every adapter but Next's is told by it. */
@@ -3537,7 +3546,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * - While the server owes the page or the first bundle: that, counted from the request, the time at pauses left out
    * - While the run prepares otherwise: its setup step
    * - Nothing at a pause, and once the entry page stands there
-   * @example this.preparationWaitView() // => { preparationWait: { text: 'The development server is compiling /shop.', startedAtMs: 1767139200000 } }
+   * @example this.preparationWaitView() // => { preparationWait: { text: 'The development server has not answered /shop yet.', startedAtMs: 1767139200000 } }
    */
   private preparationWaitView(): Pick<
     ConfiguredRuntimeView,
@@ -3560,6 +3569,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           startedAtMs === undefined
             ? undefined
             : { isCompiling: this.isServerCompiling() },
+          this.isPlainPage,
         ),
         // A step that began after the request is not about the server any more.
         startedAtMs: Math.max(startedAtMs ?? 0, sinceMs),
@@ -7086,6 +7096,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.progressDeadline(
       Math.max(1, bound.endsAtMs - performance.now()),
       bound.reason,
+      bound.boundMs,
     )
   }
 
@@ -7921,6 +7932,32 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
+   * Tells what time a stop of the entry render had, and what it counted from: the limit of a server that has not answered the page, else the page's own time, which begins anew with a late answer.
+   * Called by {@link entryRenderNotReachedText} when that time is over.
+   * @returns The seconds, their start, and the sentences about the server, empty unless its limit has passed.
+   * @example this.entryTime() // => { seconds: 20, since: "the server's answer", serverWords: '' }
+   */
+  private entryTime(): {
+    seconds: number
+    since: EntryTimeStart
+    serverWords: string
+  } {
+    if (this.serverAnswer.isOverdue)
+      return {
+        seconds: SERVER_ANSWER_LIMIT_MS / MILLISECONDS_PER_SECOND,
+        since: 'the entry navigation',
+        serverWords: ` ${this.unansweredServerWords()}`,
+      }
+    return {
+      seconds: ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND,
+      since: this.serverAnswer.wasAnsweredFor(ACTIVE_TIMEOUT_MS)
+        ? "the server's answer"
+        : 'the entry navigation',
+      serverWords: '',
+    }
+  }
+
+  /**
    * Words and records the failure of an entry-render stop that was not reached: the page loaded without it, it was not hit within the active bound, or its resumed hits reached the limit.
    * Records the failure fields the run resource and the error carry (`SERVER_STOP_NOT_REACHED`, phase `entry-render`; no input was sent, so no side effects).
    * @param how - `load-first` when the page finished loading before the stop was hit; `not-hit` when the bound expired first; `hit-limit` when the resumed hits of a Pages stop reached {@link PAGES_STOP_RESUMED_HIT_LIMIT}.
@@ -7936,10 +7973,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       stop = limitedStop ?? remaining[0] ?? this.stops[this.stopIndex]!,
       place = this.stopBinding.declaredAt(stop),
       isPages = this.isPagesServerStop(stop),
-      seconds =
-        (this.serverAnswer.isOpen
-          ? SERVER_ANSWER_LIMIT_MS
-          : ACTIVE_TIMEOUT_MS) / MILLISECONDS_PER_SECOND
+      time = this.entryTime()
     this.operationFailure ??= {
       code: 'SERVER_STOP_NOT_REACHED',
       operationIndex: 0,
@@ -7958,9 +7992,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         ...(isPages ? { pages: this.pagesFailureFacts(place) } : {}),
       },
     }
-    // A limit that passed while the server owed the page says so; the other two endings are not about time.
+    // The endings but `not-hit` are not about time.
     const withServer = (text: string): string =>
-      how === 'not-hit' ? this.withUnansweredServer(text) : text
+      how === 'not-hit' ? `${text}${time.serverWords}` : text
     if (isPages)
       return formatRefusalFailure(
         'SERVER_STOP_NOT_REACHED',
@@ -7969,7 +8003,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
             place,
             phase: 'entry-render',
             how,
-            seconds,
+            seconds: time.seconds,
+            since: time.since,
             resumedHits: this.pagesLedger.resumedHitsOf(place),
           }),
         ),
@@ -7978,7 +8013,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       how === 'load-first'
         ? `The page finished without reaching declared stop ${place}.`
         : withServer(
-            `The page did not reach declared stop ${place} within ${seconds} s of the entry navigation.`,
+            `The page did not reach declared stop ${place} within ${time.seconds} s of ${time.since}.`,
           )
     // A stop the preparation window covered would have paused at its module's first evaluation, so module scope is no longer a cause of its own; the other candidates are named instead.
     const candidates = this.preparationCoveredStops.has(stop.declaredIndex)
@@ -7991,7 +8026,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Words and records `ENTRY_LOAD_TIMEOUT`: the entry page did not load within the active bound after the last entry-render stop was continued.
+   * Words and records `ENTRY_LOAD_TIMEOUT`: the entry page did not load within the active bound after the last entry-render stop was continued, or after the server's answer when that came later.
    * @returns The coded failure text.
    * @example this.entryLoadTimeoutText() // 'ENTRY_LOAD_TIMEOUT: The entry page did not finish loading within 20 s after its last entry-load pause. …'
    */
@@ -8018,11 +8053,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
     return formatRefusalFailure(
       'ENTRY_LOAD_TIMEOUT',
-      this.serverAnswer.isOpen
-        ? this.withUnansweredServer(
-            'The entry page did not finish loading after its last entry-load pause.',
-          )
-        : `The entry page did not finish loading within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s after its last entry-load pause. Start a new run; if it repeats, check the app's own output.`,
+      this.serverAnswer.isOverdue
+        ? `The entry page did not finish loading after its last entry-load pause. ${this.unansweredServerWords()}`
+        : `The entry page did not finish loading within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s ${
+            this.serverAnswer.wasAnsweredFor(ACTIVE_TIMEOUT_MS)
+              ? "of the server's answer"
+              : 'after its last entry-load pause'
+          }. Start a new run; if it repeats, check the app's own output.`,
     )
   }
 
@@ -12970,6 +13007,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const participant = this.participants[name]
     participant.pauseObservedAtMs = this.evidence.elapsedMs()
     participant.runtimePaused = true
+    participant.pausedSinceMs = Date.now()
     this.notePagePause(name)
     if (name === 'browser') this.lastBrowserPause = event
     const isInstrumentation = event.reason === 'instrumentation'
@@ -16104,7 +16142,6 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // The run's status stays what it was until inspect has committed the observation: a read in between must not answer a pause it can neither read nor continue.
     this.holdPauseDeadline()
     this.pageWay?.noteHold()
-    this.serverAnswer.hold()
     this.evidence.record('dap.stopped', {
       participant: name,
       ...pause,
@@ -17052,6 +17089,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     participant.pauseObservedAtMs = undefined
     participant.pauseJournaled = undefined
     participant.runtimePaused = undefined
+    participant.pausedSinceMs = undefined
     this.lastResumeAtMs = performance.now()
     this.notePageResume(name)
     // The runtime's own instrumentation pause ended; it never was a stop of this run. Its resume is journaled only when its pause was, so both stay under the cap.
@@ -17823,6 +17861,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.openCausalWindowOfStop(nextStop)
       this.evidence.record('continue.accepted', pause)
       this.serverAnswer.release()
+      // What follows has its time from this continue on.
+      this.serverAnswer.forgetAnswer()
       if (this.pageWay) {
         this.pageWay.noteResume()
         this.lastNavigationAtMs = performance.now()
@@ -20007,6 +20047,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.holdingPause = true
     // The hold of an entry-load pause does not run the setup budget; the first hold of a pause keeps its start across renewals.
     if (this.entryLoad) this.entryPauseHeldAtMs ??= Date.now()
+    // While the learner reads, nothing is waited for, so none of the server's time passes.
+    this.serverAnswer.hold()
     // The active bound stays until {@link inspect} decides the hit is the learner's pause: an automatic resume gives it back ({@link restoreActiveBound}).
   }
   /** Applies the current active/hold/setup budget independently from the pending input's whole-run protocol timeout; an expiry while a participant is paused with no announced stop also says where. A reason given as a function is read at expiry, for a text that depends on what is known only then. Every deadline started here is no pause hold; {@link holdPauseDeadline} marks the one that is. @example this.progressDeadline(ACTIVE_TIMEOUT_MS, 'after timed out') */
@@ -20021,7 +20063,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.apiProcessProbe?.abort()
     this.holdingPause = false
     if (milliseconds !== REPOSITORY_PAUSE_HOLD_TIMEOUT_MS)
-      this.activeBound = { endsAtMs: performance.now() + milliseconds, reason }
+      this.activeBound = {
+        endsAtMs: performance.now() + milliseconds,
+        reason,
+        boundMs,
+      }
     // The pause that explains an expiry arrives after the deadline's text was chosen, so the text is completed when it expires.
     this.progressTimer = setTimeout(
       // A deadline that was put off keeps the bound it began with.
@@ -20098,15 +20144,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Tells how much longer the entry load may take after a limit of it has passed: a server that still works on the entry page is late, not stuck.
    * Called by {@link expireProgressDeadline} during the entry load.
    * @param boundMs - The limit that has passed.
-   * @returns The milliseconds of {@link ServerAnswerWait.restMs}; `0` at a pause that the learner holds, while the debugger owes the receipt of a continue, and where something stands paused without a stop, since no server works then.
+   * @returns The milliseconds of {@link ServerAnswerWait.restMs}; `0` from a stop's pause until the debugger confirmed its continue, also while it refreshes the pause, and where a program stands paused without a stop, since no server works then.
    * @example this.entryAnswerRestMs(20_000) // => 1000 while the browser still waits for GET /shop
    */
   private entryAnswerRestMs(boundMs: number): number {
-    const doesServerWork =
-      !this.holdingPause &&
-      this.continuation === undefined &&
-      this.unannouncedPausePlaces().length === 0
-    return doesServerWork ? this.serverAnswer.restMs(boundMs) : 0
+    const isStanding = this.acceptedStop || this.standsPausedWithoutStop()
+    return isStanding ? 0 : this.serverAnswer.restMs(boundMs)
+  }
+  /** Tells whether the server or the page has stood paused for longer than the debugger's own pauses last ({@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS}), whether or not the debugger names the place. Called by {@link entryAnswerRestMs}. @example this.standsPausedWithoutStop() // => false at a pause that js-debug makes for a moment */
+  private standsPausedWithoutStop(): boolean {
+    const latestMs = Date.now() - REPOSITORY_ADAPTER_PAUSE_LIMIT_MS
+    return Object.values(this.participants).some(
+      ({ pausedSinceMs = Infinity }) => pausedSinceMs < latestMs,
+    )
   }
   /**
    * Tells whether the server stands at a hit of a request-handler stop that the run is still judging or resuming: a poll's, or the one it waits for.

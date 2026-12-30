@@ -452,6 +452,8 @@ export type DebugParticipant = {
   deferredRefresh?: PauseIdentity
   scriptUrls: Map<CdpScriptId, string>
   runtimePaused?: boolean
+  /** Since when it stands paused, on the clock of the waits for the server ({@link ServerAnswerWait}). */
+  pausedSinceMs?: number
   /** Whether its last pause came while another site stood: such a pause, and its end, are nobody's of the run. */
   isPausedElsewhere?: boolean
   pauseObservedAtMs?: number

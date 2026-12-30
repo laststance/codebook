@@ -4,12 +4,14 @@ import { test, type TestContext } from 'node:test'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import {
+  armedEntry,
   entryControl,
   entryRenderHarness,
   heldEntryPause,
 } from './utils/entryRenderHarness'
 
-const COMPILING = '✓ Ready in 7.6s\n○ Compiling /reception/page ...\n'
+const READY = '✓ Ready in 7.6s\n'
+const COMPILING = '○ Compiling /reception/page ...\n'
 
 /**
  * Opens a run with one stop in the render of its entry page, whose clock the test drives, with the limits that the service gives every run: 300 s to prepare and 600 s in all.
@@ -23,7 +25,7 @@ async function runWithClock(
 ) {
   let nowMs = Date.now()
   context.mock.method(Date, 'now', () => nowMs)
-  let output = COMPILING
+  let output = READY
   let movedMs = 0
   const harness = await entryRenderHarness(
     context,
@@ -53,8 +55,8 @@ async function runWithClock(
 
 type RunWithClock = Awaited<ReturnType<typeof runWithClock>>
 
-/** Starts the run and waits until Codebook's own request for the entry page is under way. @returns `prepared`, which settles with what the preparation failed with, if it did. */
-async function askForPage({ harness }: RunWithClock) {
+/** Starts the run and waits until Codebook's own request for the entry page is under way and its compile has begun. @returns `prepared`, which settles with what the preparation failed with, if it did. */
+async function askForPage({ harness, print }: RunWithClock) {
   const prepared = harness.run.prepare().then(
     () => undefined,
     (error: unknown) => error,
@@ -63,6 +65,7 @@ async function askForPage({ harness }: RunWithClock) {
     () => harness.readinessRequestHeld(),
     'the request for the entry page',
   )
+  print(COMPILING)
   return { prepared }
 }
 
@@ -153,7 +156,7 @@ test('a server that never answers the page ends the run after 15 minutes with wh
   assert.deepEqual(failuresBefore, [])
   assert.equal(
     failures[0],
-    'Repository setup deadline exceeded. The development server was still running and had not answered /reception after 15 minutes; its output said that it was still compiling. The last line it printed, in the project\'s own words: "○ Compiling /reception/page ...". The learner can close other programs that keep the computer busy and ask again; when it takes as long again, open the page with the project\'s own start command: if it does not show there either, the cause is the page or its compile.',
+    'Repository setup deadline exceeded. The development server was still running and had not answered /reception after 15 minutes; its output said that it was compiling. The last line it printed, in the project\'s own words: "○ Compiling /reception/page ...". The learner can close other programs that keep the computer busy and ask again; when it takes as long again, open the page with the project\'s own start command: if it does not show there either, the cause is the page or its compile.',
   )
   assert.equal(
     readinessRequest?.state === 'closed' &&
@@ -163,8 +166,8 @@ test('a server that never answers the page ends the run after 15 minutes with wh
   )
 })
 
-// Value: protects=the learner who waits in front of an empty Application view; fails_when=the run names no compile although the server did, names one that nobody saw, or counts from another moment than the request; no_claim=how the view draws it
-test('a run tells that the server compiles the page only while its output says so', async (context) => {
+// Value: protects=the learner who waits in front of an empty Application view; fails_when=the run names no compile although the server did, says of its own accord that one goes on, or counts from another moment than the request; no_claim=how the view draws it
+test('a run tells of a compile only while the output of the server says so', async (context) => {
   // Arrange
   const run = await runWithClock(context, { holdReadiness: true })
   await askForPage(run)
@@ -181,7 +184,7 @@ test('a run tells that the server compiles the page only while its output says s
     [{ ...whileCompiling }, { ...afterCompile }],
     [
       {
-        text: 'The development server is compiling /reception.',
+        text: 'The development server has not answered /reception yet; its output says that it compiles.',
         startedAtMs: askedAtMs,
       },
       {
@@ -200,8 +203,10 @@ test('after the last stop of the entry page a server that still works on the pag
   const prepared = harness.run.prepare()
   await waitUntil(() => harness.navigations.length > 0, 'the entry load')
   browserNetwork.asks(run)
+  run.print(COMPILING)
   const { pause } = await heldEntryPause(harness)
   run.pass(30)
+  const movedAtStopMs = run.movedMs()
   await harness.run.continue('server', pause)
 
   // Act
@@ -214,7 +219,9 @@ test('after the last stop of the entry page a server that still works on the pag
 
   // Assert
   assert.deepEqual(failuresWhileOwed, [])
-  assert.equal(wait, 'The development server is compiling /reception.')
+  // The stop stood in code of the page, so its compile was over.
+  assert.equal(wait, 'The development server has not answered /reception yet.')
+  assert.equal(movedAtStopMs, 0)
   assert.deepEqual([...harness.run.view().failures], [])
   assert.equal(run.movedMs(), 120_000)
 })
@@ -242,7 +249,7 @@ test('a page that is answered and does not finish loading still ends the run aft
   assert.deepEqual(failuresBefore, [])
   assert.equal(
     harness.run.view().failures[0],
-    "ENTRY_LOAD_TIMEOUT: The entry page did not finish loading within 20 s after its last entry-load pause. Start a new run; if it repeats, check the app's own output.",
+    "ENTRY_LOAD_TIMEOUT: The entry page did not finish loading within 20 s of the server's answer. Start a new run; if it repeats, check the app's own output.",
   )
 })
 
@@ -266,5 +273,187 @@ test('a server that never sends the page after its last stop ends the run with w
   assert.match(
     harness.run.view().failures[0]!,
     /^ENTRY_LOAD_TIMEOUT: The entry page did not finish loading after its last entry-load pause\. The development server was still running and had not answered \/reception after 15 minutes.*"GET \/reception"\./,
+  )
+})
+
+// Value: protects=the learner whose browser asks for the page after Codebook's own request was answered: Next 16 prints no end of a compile; fails_when=the compile of the first request is told of the second; no_claim=the words of other servers
+test('the compile of a request that was answered is not told of the next one', async (context) => {
+  // Arrange
+  const run = await runWithClock(context, { holdReadiness: true })
+  const { harness } = run
+  await askForPage(run)
+  run.pass(42)
+  run.harness.releaseReadiness()
+  await waitUntil(() => harness.navigations.length > 0, 'the entry load')
+
+  // Act
+  browserNetwork.asks(run)
+  const wait = harness.run.view().preparationWait?.text
+
+  // Assert
+  assert.equal(wait, 'The development server has not answered /reception yet.')
+})
+
+// Value: protects=a chat that reads why the page did not come: the program stood where no stop is, for 20 s; fails_when=the failure tells of the 15 minutes that a server has for its answer, and advises to close other programs; no_claim=what paused the server
+test('a server that stands paused without a stop ends the entry load with the time that passed', async (context) => {
+  // Arrange
+  const run = await runWithClock(context)
+  const { harness } = run
+  const prepared = harness.run.prepare()
+  await armedEntry(harness)
+  browserNetwork.asks(run)
+
+  // Act
+  harness.server!.announceScript(
+    'other',
+    'webpack-internal:///(rsc)/./src/other.ts',
+  )
+  harness.server!.hit({ scriptId: 'other' }, 'cdp-only')
+  run.pass(21)
+
+  // Assert
+  await assert.rejects(prepared)
+  const failure = harness.run.view().failures[0]!
+  assert.match(
+    failure,
+    /^SERVER_STOP_NOT_REACHED: The page did not reach declared stop src\/theme\.ts:1 within 20 s of the entry navigation\./,
+  )
+  assert.match(failure, /The server is paused at .* without a debugger stop\.$/)
+  assert.doesNotMatch(failure, /15 minutes/)
+})
+
+// Value: protects=the same after the last stop of the entry page; fails_when=the timeout of the page load tells of the 15 minutes; no_claim=none
+test('a server that stands paused without a stop after the last stop ends the page load with the time that passed', async (context) => {
+  // Arrange
+  const run = await runWithClock(context)
+  const { harness } = run
+  const prepared = harness.run.prepare()
+  await armedEntry(harness)
+  browserNetwork.asks(run)
+  const { pause } = await heldEntryPause(harness)
+  await harness.run.continue('server', pause)
+
+  // Act
+  harness.server!.announceScript(
+    'other',
+    'webpack-internal:///(rsc)/./src/other.ts',
+  )
+  harness.server!.hit({ scriptId: 'other' }, 'cdp-only')
+  run.pass(21)
+
+  // Assert
+  await assert.rejects(prepared)
+  const failure = harness.run.view().failures[0]!
+  assert.match(
+    failure,
+    /^ENTRY_LOAD_TIMEOUT: The entry page did not finish loading within 20 s after its last entry-load pause\./,
+  )
+  assert.doesNotMatch(failure, /15 minutes/)
+})
+
+// Value: protects=the learner at a stop of the entry page when the debugger refreshes its stack and does not report the pause again; fails_when=the run takes the server for one that works and waits without end, while it refuses every continue; no_claim=why js-debug leaves the event out
+test('a pause that the debugger does not confirm after a stack refresh ends the run after 20 s', async (context) => {
+  // Arrange
+  const run = await runWithClock(context)
+  const { harness } = run
+  const prepared = harness.run.prepare()
+  await armedEntry(harness)
+  browserNetwork.asks(run)
+  await heldEntryPause(harness)
+
+  // Act
+  harness.server!.emitContinued()
+  run.pass(21)
+
+  // Assert
+  await assert.rejects(prepared)
+  assert.equal(
+    harness.run.view().failures[0],
+    'Native stack refresh did not confirm the retained pause',
+  )
+})
+
+// Value: protects=the same learner when the debugger never reports the pause at all; fails_when=a program that stands still counts as a server that works, so the run holds an empty page for 15 minutes; no_claim=why js-debug leaves the event out
+test('a pause at the stop that the debugger never reports ends the entry load after 20 s', async (context) => {
+  // Arrange
+  const run = await runWithClock(context)
+  const { harness } = run
+  const prepared = harness.run.prepare()
+  await armedEntry(harness)
+  browserNetwork.asks(run)
+
+  // Act
+  harness.server!.hit({ route: '/reception' }, 'cdp-only')
+  run.pass(21)
+
+  // Assert
+  await assert.rejects(prepared)
+  assert.match(
+    harness.run.view().failures[0]!,
+    /^SERVER_STOP_NOT_REACHED: The page did not reach declared stop src\/theme\.ts:1 within 20 s of the entry navigation\./,
+  )
+})
+
+// Value: protects=a server on a busy computer that the debugger halts for a moment by itself; fails_when=the run ends because it looked in just that moment; no_claim=how long js-debug's own pauses last
+test('a pause that has just begun does not end the wait for the server', async (context) => {
+  // Arrange
+  const run = await runWithClock(context)
+  const { harness } = run
+  const prepared = harness.run.prepare()
+  await armedEntry(harness)
+  browserNetwork.asks(run)
+  run.pass(30)
+
+  // Act
+  harness.server!.hit({ route: '/reception' }, 'cdp-only')
+  run.pass(2)
+  const failuresInThePause = [...harness.run.view().failures]
+  harness.server!.stopDap()
+  const { pause } = await waitUntil(
+    () => harness.run.view().participants.server?.snapshot,
+    'the published pause',
+  )
+  await harness.run.continue('server', pause)
+  harness.setDocumentReadyState('complete')
+  await prepared
+
+  // Assert
+  assert.deepEqual(failuresInThePause, [])
+  assert.deepEqual([...harness.run.view().failures], [])
+})
+
+// Value: protects=a page on a busy computer whose layout another route draws meanwhile; fails_when=the hit that Codebook lets go on leaves the page less than its 20 s after a late answer; no_claim=which routes ask at once
+test('a hit of another route leaves the page its 20 s after a late answer', async (context) => {
+  // Arrange
+  const run = await runWithClock(context)
+  const { harness } = run
+  const prepared = harness.run.prepare()
+  await armedEntry(harness)
+  browserNetwork.asks(run)
+  run.pass(25)
+  harness.server!.hit({ route: '/other' })
+  await waitUntil(
+    () =>
+      harness.run
+        .view()
+        .events.some(({ type }) => type === 'breakpoint.other-route') &&
+      harness.server!.continues.length === 1 &&
+      harness.run.view().preparationWait !== undefined,
+    'the hit of the other route let go on',
+  )
+  run.pass(2)
+
+  // Act
+  browserNetwork.hasAnswer(run)
+  run.pass(19)
+  const failuresBefore = [...harness.run.view().failures]
+  run.pass(2)
+
+  // Assert
+  await assert.rejects(prepared)
+  assert.deepEqual(failuresBefore, [])
+  assert.match(
+    harness.run.view().failures[0]!,
+    /^SERVER_STOP_NOT_REACHED: The page did not reach declared stop src\/theme\.ts:1 within 20 s of the server's answer\./,
   )
 })
