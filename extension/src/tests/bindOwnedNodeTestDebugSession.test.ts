@@ -277,3 +277,23 @@ test('an earlier proxy request that js-debug answers while the next request wait
   assert.deepEqual(binding.connections, ['ws://127.0.0.1:9229/proxy-1'])
   assert.deepEqual(requests, ['requestCDPProxy', 'requestCDPProxy'])
 })
+
+// Value: protects=a server, script or test that starts worker threads runs on under Codebook in Cursor and Devin Desktop, whose js-debug attaches to each thread also when it is told not to, and then crashes Node now and then (SIGSEGV, 2 of 6 drives, Cycle 0214); fails_when=the binding hands the session on without cutting that attachment, or cuts it for a process that is not the run's; seam=the binding's own connection; no_claim=that js-debug forwards the request (tools/drive, extension-server-ts-node)
+test('a bound process has its worker threads left alone by the debugger', async () => {
+  // Arrange
+  const binding = await bindingWithStandIns(1_000)
+  const { session } = ownedSession(async (requestNumber) =>
+    proxyAnswer(requestNumber),
+  )
+  // Act
+  await binding.bindOwnedNodeTestDebugSession(
+    session,
+    RUN_ID,
+    '/repo/packages/app',
+    4343,
+    AbortSignal.timeout(5_000),
+    () => undefined,
+  )
+  // Assert
+  assert.deepEqual(binding.leftAlone, ['ws://127.0.0.1:9229/proxy-1'])
+})

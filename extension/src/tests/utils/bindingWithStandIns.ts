@@ -9,7 +9,7 @@ import { loadModule } from './loadModule'
  * Loads the real {@link BindModule.bindOwnedNodeTestDebugSession} with the bound of one attempt's wait for a proxy answer shortened, and stand-ins for the CDP connection and the inspector's identity read, so a test drives the binding's requests for js-debug's proxy without a real inspector.
  * Used by the binding's own tests and by the node-server editor harness's late proxy answers.
  * @param boundMs - The bound that stands for {@link constants.DEBUG_PROXY_ANSWER_TIMEOUT_MS}.
- * @returns The binding, and the address of every connection it opened, in order; each connection's `close` does nothing, and the identity read names the owned process group as the process (`pid` and `processGroup` alike) and the working directory as its folder.
+ * @returns The binding, the address of every connection it opened, in order, and those whose worker threads the debugger was told to leave alone; each connection's `close` does nothing, and the identity read names the owned process group as the process (`pid` and `processGroup` alike) and the working directory as its folder.
  * @example
  * const binding = await bindingWithStandIns(100)
  * await binding.bindOwnedNodeTestDebugSession(session, runId, '/repo', 4343, signal, () => undefined)
@@ -17,6 +17,7 @@ import { loadModule } from './loadModule'
  */
 export async function bindingWithStandIns(boundMs: number) {
   const connections: string[] = []
+  const leftAlone: string[] = []
   const { bindOwnedNodeTestDebugSession } = await loadModule<typeof BindModule>(
     resolve(__dirname, '../../utils/bindOwnedNodeTestDebugSession.js'),
     {
@@ -25,7 +26,12 @@ export async function bindingWithStandIns(boundMs: number) {
         Cdp: {
           connect: async (address: string) => {
             connections.push(address)
-            return { close: (): void => undefined }
+            return {
+              close: (): void => undefined,
+              leaveWorkerThreads: async (): Promise<void> => {
+                leftAlone.push(address)
+              },
+            }
           },
         },
       },
@@ -38,5 +44,5 @@ export async function bindingWithStandIns(boundMs: number) {
       },
     },
   )
-  return { bindOwnedNodeTestDebugSession, connections }
+  return { bindOwnedNodeTestDebugSession, connections, leftAlone }
 }

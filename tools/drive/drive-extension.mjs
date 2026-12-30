@@ -78,6 +78,8 @@ try {
     const { phase, pauses: open = [] } = run.chromeExtension ?? {}
     if (run.whileAsking && !hasAsked) {
       hasAsked = true
+      // tools/drive/run.sh types the value of TYPE once this stands there: before the box, it would go into a file.
+      writeFileSync('/tmp/codebook-drive-asks', '')
       console.log(at(), 'ASKING', phase)
     }
     const pause = open.find(({ continueArguments }) => continueArguments)

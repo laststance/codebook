@@ -4,8 +4,9 @@
  *
  *   const { tool, read, instanceId } = await connect('Code')
  */
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -21,6 +22,32 @@ export const lineOf = (path, needle) => {
   if (i < 0) throw new Error(`${path} has no ${needle}`)
   return { line: i + 1, column: lines[i].indexOf(needle) + 1 }
 }
+/** Where each editor keeps its installed extensions. */
+const EXTENSIONS_OF = { Code: '.vscode', Cursor: '.cursor', Devin: '.devin' }
+
+/**
+ * Refuses a window whose extension host started before the build was installed: it runs the build before, and its drive would say nothing about this one.
+ * @example assertInstalledBuildIsLoaded('Code', 90296)
+ */
+function assertInstalledBuildIsLoaded(editor, pid) {
+  const folder = join(homedir(), EXTENSIONS_OF[editor], 'extensions')
+  const installedAt = Math.max(
+    ...readdirSync(folder)
+      .filter((name) => name.startsWith('laststance.codebook-'))
+      .map((name) => statSync(join(folder, name, 'dist/build.json')).ctimeMs),
+  )
+  const startedAt = Date.parse(
+    execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf8',
+      env: { LC_ALL: 'C' },
+    }),
+  )
+  if (startedAt < installedAt)
+    throw new Error(
+      `This window of ${editor} still runs the build before: drive again with RELOAD=1`,
+    )
+}
+
 /** Connects to the window of the editor that has the folder open. */
 export async function connect(editor) {
   const agent = join(
@@ -121,6 +148,7 @@ export async function connect(editor) {
     throw new Error(
       `No running window of ${editor} has ${workspace} open (${descriptors.length} descriptors)`,
     )
+  assertInstalledBuildIsLoaded(editor, target.pid)
   const status = await tool('codebook_status')
   const { instanceId } = status
   console.log(

@@ -76,7 +76,7 @@ async function nextDebugProxyAnswer(
 }
 
 /**
- * Binds a tracked native JavaScript debug session to this run's live process (a Vitest worker, a Bun test, a Node server) before accepting its DAP state: the session must descend from the run's own attach, and its inspector, reached through js-debug's proxy, must belong to the owned launch.
+ * Binds a tracked native JavaScript debug session to this run's live process (a Vitest worker, a Bun test, a Node server) before accepting its DAP state: the session must descend from the run's own attach, and its inspector, reached through js-debug's proxy, must belong to the owned launch. The debugger then leaves the process's worker threads alone ({@link Cdp.leaveWorkerThreads}).
  * Called by {@link OwnedNodeTestRun}'s attach and by the node-server debugger's attach once per session on each round of their wait, after the owned attach started and its session was observed. A request for the proxy that is not answered within {@link DEBUG_PROXY_ANSWER_TIMEOUT_MS} ends the attempt, so the wait asks again; the request stays eligible, and its late answer binds the session at a later attempt ({@link nextDebugProxyAnswer}).
  * @param session - Tracker-observed root or descendant session.
  * @param runId - Current Codebook run identity.
@@ -136,6 +136,7 @@ export async function bindOwnedNodeTestDebugSession(
       signal,
       () => assertActive(session.id),
     )
+    await cdp.leaveWorkerThreads(DEBUG_PROXY_ANSWER_TIMEOUT_MS)
     return { session, cdp, identity }
   } catch (error) {
     cdp.close()

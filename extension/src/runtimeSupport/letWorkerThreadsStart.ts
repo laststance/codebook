@@ -4,7 +4,9 @@ import { isMainThread } from 'node:worker_threads'
 import type { CdpSessionId } from '../domainTypes'
 
 /** What Node tells an inspector session of the main thread when a worker thread has started. */
-type AttachedWorker = { params: { sessionId: CdpSessionId } }
+type AttachedWorker = {
+  params: { sessionId: CdpSessionId; waitingForDebugger: boolean }
+}
 
 /** The one message a held worker thread waits for. */
 const START_MESSAGE = JSON.stringify({
@@ -34,7 +36,9 @@ export function letWorkerThreadsStart(): void {
   const ignoreAnswer = (): void => undefined
   session.on(
     'NodeWorker.attachedToWorker',
-    ({ params: { sessionId } }: AttachedWorker) => {
+    ({ params: { sessionId, waitingForDebugger } }: AttachedWorker) => {
+      // Another debugger holds the thread by itself and is still at work in it: Node crashes when the thread starts meanwhile.
+      if (waitingForDebugger) return
       session.post(
         'NodeWorker.sendMessageToWorker',
         { sessionId, message: START_MESSAGE },
