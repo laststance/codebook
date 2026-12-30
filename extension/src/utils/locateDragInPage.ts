@@ -45,27 +45,32 @@ export function locateDragInPage(
     end: middleOf(to),
     view: { width: innerWidth, height: innerHeight },
   })
+  const bring = (element: Element, block: 'nearest' | 'center'): void =>
+    element.scrollIntoView({ block, inline: block, behavior: 'instant' })
   const taken = locate.call(from)
   if (!taken.ready) return refused(taken.reason, 'start')
-  let end = locate.call(to, true)
-  let isEndReached = end.ready
-  // The end is brought into sight by the shortest way first, which may leave it under a bar at the edge, then into the middle.
-  for (const block of ['nearest', 'center'] as const) {
-    if (end.ready) break
-    to.scrollIntoView({ block, inline: block, behavior: 'instant' })
-    end = locate.call(to, true)
+  let isEndReached = false
+  // The end is brought into sight by the shortest way first, which may leave it under a bar at the edge, then into the middle. Where that takes the start out of sight, the shortest way back to it may keep both.
+  for (const scroll of [
+    () => undefined,
+    (): void => bring(to, 'nearest'),
+    (): void => bring(to, 'center'),
+    (): void => bring(from, 'nearest'),
+  ]) {
+    scroll()
+    const start = locate.call(from, true)
+    const end = locate.call(to, true)
+    if (start.ready && end.ready)
+      return {
+        ready: true,
+        start: { x: start.x, y: start.y },
+        end: { x: end.x, y: end.y },
+      }
     isEndReached ||= end.ready
-    // The start went out of sight on the way: the other scroll may keep both.
-    if (end.ready && !locate.call(from, true).ready)
-      end = { ready: false, reason: 'not-seen-at-once' }
   }
-  const start = locate.call(from, true)
-  if (end.ready && start.ready)
-    return {
-      ready: true,
-      start: { x: start.x, y: start.y },
-      end: { x: end.x, y: end.y },
-    }
+  // The refusal tells both places with the end in sight.
+  bring(to, 'center')
+  const end = locate.call(to, true)
   return refused(
     isEndReached || end.ready ? 'not-seen-at-once' : end.reason,
     'end',

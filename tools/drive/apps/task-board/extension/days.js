@@ -36,9 +36,10 @@ days.addEventListener('pointermove', (event) => {
 })
 
 days.addEventListener('pointerup', async (event) => {
-  if (!held || preview.hidden) return
-  const moved = held.name
+  const moved = held?.name
   held = undefined
+  // A press that never became a drag moves nothing.
+  if (!moved || preview.hidden) return
   // The preview lies under the pointer and would be found in place of the row.
   preview.hidden = true
   const below = document.elementFromPoint(event.clientX, event.clientY)

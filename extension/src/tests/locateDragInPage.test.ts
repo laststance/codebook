@@ -124,6 +124,23 @@ test('a target that the short scroll leaves under a bar is brought into the midd
   })
 })
 
+// Value: protects=two elements that stand in sight together at one scroll alone, with a bar at the lower edge, can be dragged; fails_when=the drag is refused because the middle takes the start out of sight; no_claim=bars at the upper edge
+test('a scroll between the shortest one and the middle is found when only that keeps both in sight', () => {
+  // Act: at the shortest scroll the bar covers the target, in the middle the start is gone.
+  const places = dragOver({
+    tea: { top: 100 },
+    bread: { top: 260 },
+    barHeight: 40,
+  })
+
+  // Assert
+  assert.deepEqual(places, {
+    ready: true,
+    start: { x: 120, y: 20 },
+    end: { x: 120, y: 180 },
+  })
+})
+
 // Value: protects=a drag over more than a screen is refused with what the chat needs to choose nearer elements: both places and how much the page shows; fails_when=it is made from a place out of sight, or the refusal says that something covers the target; no_claim=the sentence (extensionGesture)
 test('two elements that no scroll shows at once are refused with both places and the size of the visible part', () => {
   // Act

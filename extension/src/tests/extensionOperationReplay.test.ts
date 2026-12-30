@@ -448,6 +448,41 @@ test('an operation after a reload shows no picture of the page before it', async
   )
 })
 
+// Value: protects=a learner at an operation of the old page is not shown the page that came after it; fails_when=a picture of the new document, which was drawn before the operation was written down, stands beside it; no_claim=how often a browser is that quick
+test('an operation shows no picture of a page that came after its own', async (context) => {
+  // Arrange
+  const replay = await presented(
+    context,
+    [
+      {
+        at: 100,
+        type: 'frame',
+        kind: 'stream',
+        salt: 'new',
+        documentGeneration: 2,
+      },
+      {
+        at: 200,
+        type: 'operation',
+        index: 1,
+        title: 'Save',
+        documentGeneration: 1,
+      },
+      { at: 210, type: 'operation-end', index: 1 },
+    ],
+    { surface: { kind: 'content-script', path: 'page.html' } },
+  )
+
+  // Act
+  const moment = momentAt(replay, 2)
+
+  // Assert
+  assert.equal(
+    describeExtensionFrameLabel(moment.frame),
+    'No recorded frame at this moment',
+  )
+})
+
 // Value: protects=the learner sees the operation first and then the pause it caused, also when both have one time, and a stop that still stood when the next operation was sent goes on to show what was recorded there; fails_when=equal times are ordered against the journal, or an operation hides the values of an open stop; no_claim=which pauses a run tells as over (ownedChromeExtensionRunOperations.test.ts)
 test('an operation stands before the pause it causes, and leaves a stop that is still open its source and values', async (context) => {
   // Arrange: the second stop opens while the worker is woken for operation 2.

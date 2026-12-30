@@ -48,6 +48,8 @@ async function prepareRightClick(
   return {
     isAllSent: () => isAllSent,
     async send() {
+      // A stop of another part may have opened while the element was looked for.
+      await surface.untilRunning()
       await sendMouse(surface, 'mousePressed', centre, 'right')
       // On macOS the menu's handler has run by now; another system may send contextmenu only after the release.
       await surface.untilRunning()

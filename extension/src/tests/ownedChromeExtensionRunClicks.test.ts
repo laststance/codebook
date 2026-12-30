@@ -224,6 +224,32 @@ test('refuses a click while a stop is paused with RUN_PAUSED and consumes nothin
   await harness.run.stop()
 })
 
+// Value: protects=a chat that sends one more click while the last one stands at a stop reads that a stop has to be continued; fails_when=it reads that every declared click was performed, and leaves the run at its stop; no_claim=the continue arguments (debugger tests)
+test('refuses a click while the last one stands at a stop with RUN_PAUSED', async () => {
+  // Arrange
+  const work = defer<void>()
+  const harness = createRunHarness({
+    readText: textScript(['a', 'b']),
+    receipts: {
+      2: async () => {
+        harness.openDeclaredPause(1, 'page')
+        return settledReceipt(2, work.promise, 'paused')
+      },
+    },
+  })
+  await harness.run.prepare()
+  await harness.run.click()
+  await harness.run.click()
+
+  // Act
+  const code = await codeOf(harness.run.click())
+
+  // Assert
+  assert.equal(code, 'RUN_PAUSED')
+  work.resolve()
+  await harness.run.stop()
+})
+
 // Value: protects=SR29: a second click call while the first still runs answers ACTION_IN_PROGRESS; fails_when=both reach the executor; no_claim=same-key joins (service)
 test('refuses a concurrent click with ACTION_IN_PROGRESS', async () => {
   // Arrange

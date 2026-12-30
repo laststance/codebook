@@ -24,7 +24,7 @@ fi
 # A scenario of the chrome-extension profile takes its words from scenarios/shared/linkSaver.mjs and has a drive of its own.
 drive=drive.mjs; case $scenario in extension-*) drive=drive-extension.mjs;; esac
 application=$(sed -n "s/^  application: '\(.*\)',$/\1/p" "$here/scenarios/$scenario.mjs")
-bundle=$(mktemp -t codebook-drive); typist=; trap 'rm -f "$bundle"; [ -z "$typist" ] || { kill $typist; wait $typist; } 2>/dev/null || :' EXIT
+bundle=$(mktemp -t codebook-drive); said=$(mktemp -t codebook-drive-said); typist=; trap 'rm -f "$bundle" "$said"; [ -z "$typist" ] || { kill $typist; wait $typist; } 2>/dev/null || :' EXIT
 COPYFILE_DISABLE=1 tar --exclude '.env*' --exclude node_modules --exclude .next -czf "$bundle" -C "$here" client.mjs history.mjs drive.mjs drive-extension.mjs make-app.sh apps scenarios
 cua sb cp "$bundle" "$vm:/tmp/codebook-drive.tgz" >/dev/null
 cua sb exec --timeout 280 "$vm" -- "mkdir -p ~/qa/drive && tar -xzf /tmp/codebook-drive.tgz -C ~/qa/drive && rm /tmp/codebook-drive.tgz && bash ~/qa/drive/make-app.sh $application"
@@ -36,8 +36,10 @@ if [ -n "${TYPE:-}" ]; then
   asks=/tmp/codebook-drive-asks-$(uuidgen)
   (while ! cua sb exec "$vm" -- "test -f $asks" >/dev/null 2>&1; do sleep 1; done; "$here/../qa-vm/vm.sh" wait:2 "type:$TYPE" key:enter >/dev/null 2>&1) & typist=$!
 fi
-result=0
-cua sb exec --timeout 285 "$vm" -- "set -o pipefail; export PATH=~/tools/node/bin:\$PATH; cd ~/trials/drive/$application; PRINT=${PRINT:-} EXPLAIN=${EXPLAIN:-} HOLD_MS=${HOLD_MS:-} ASKS=${asks:-} node ~/qa/drive/$drive ~/qa/drive/scenarios/$scenario.mjs $editor 2>&1 | cut -c1-1800" || result=$?
-# The newest replay stands first in the list, and that is this run's when it kept one.
+set +e
+cua sb exec --timeout 285 "$vm" -- "set -o pipefail; export PATH=~/tools/node/bin:\$PATH; cd ~/trials/drive/$application; PRINT=${PRINT:-} EXPLAIN=${EXPLAIN:-} HOLD_MS=${HOLD_MS:-} ASKS=${asks:-} node ~/qa/drive/$drive ~/qa/drive/scenarios/$scenario.mjs $editor 2>&1 | cut -c1-1800" | tee "$said"
+result=${PIPESTATUS[0]}; set -e
+# The newest replay stands first in the list, and that is this run's when it kept one. A drive of an extension says whether it did.
+if [ "$drive" = drive-extension.mjs ] && ! grep -q ' KEPT sealed ' "$said"; then LOOK=; fi
 [ -z "${LOOK:-}" ] || "$here/../qa-vm/vm.sh" "app:$app" "pal:Codebook: Open Saved Replay" wait:4 key:enter wait:5 shot:1200
 exit $result

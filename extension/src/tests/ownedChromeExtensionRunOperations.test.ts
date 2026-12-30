@@ -89,6 +89,7 @@ test('a run tells an operation before the pause it causes, and its end once its 
   const pause = harness.run.view().pauses[0]
   assert.ok(pause?.continueArguments)
   await harness.run.continue(pause.continueArguments)
+  const whileWorking = [...told]
   worked.resolve()
   await waitUntil(
     () => harness.run.view().procedure.clickWorkPending !== true,
@@ -104,6 +105,11 @@ test('a run tells an operation before the pause it causes, and its end once its 
   assert.deepEqual(whilePaused, [
     'began 1 click Open dialog',
     'paused at stop 1',
+  ])
+  assert.deepEqual(whileWorking, [
+    'began 1 click Open dialog',
+    'paused at stop 1',
+    'pause ended: continue',
   ])
   assert.deepEqual(told, [
     'began 1 click Open dialog',

@@ -2392,10 +2392,10 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         undefined,
         EXTENSION_NOT_READY_RECOVERY,
       )
-    // After the last declared click the run only observes; a completed run performed them all.
+    // After the last declared click the run only observes; a completed run performed them all. One whose work still goes on, as behind a stop, is not performed yet and is named below.
     if (
       resolved !== undefined &&
-      this.lastBegunClick >= resolved.clicks.length &&
+      this.clicksPerformed >= resolved.clicks.length &&
       (isAlive || this.stage === 'completed')
     )
       throw this.noMoreActions()

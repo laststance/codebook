@@ -4,6 +4,7 @@ import { setImmediate as turn } from 'node:timers/promises'
 
 import type { ExtensionExecutorInput } from '../chromeExtensionActionExecutor'
 import { StudyError } from '../errors'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { describeGestureFindings } from '../utils/describeGestureFindings'
 import type { GestureEvent } from '../utils/watchGestureInPage'
 
@@ -209,6 +210,39 @@ test('no input of a drag is sent while another part of the run is paused', async
     heldAt,
     BROWSER_DRAG_INPUTS.map(() => []),
   )
+})
+
+// Value: protects=the same for a right click: its press waits behind a stop of the worker that opened while the element was looked for; fails_when=the press is sent under the pause; no_claim=a stop that comes in the very moment of the press
+test('a right click presses nothing while another part of the run is paused', async () => {
+  // Arrange: the worker stops while the page is asked where the element stands.
+  const gesture = gestureOver()
+  const pause = openPause(gesture.pauses, 'worker-session')
+
+  // Act
+  const performed = gesture.executor.run({
+    index: 1,
+    title: 'Open the menu',
+    kind: 'contextmenu',
+    selector: '#tea',
+    inputs: [],
+  })
+  await waitUntil(
+    () =>
+      gesture.surface.sent.some(({ params }) =>
+        String(params.functionDeclaration).includes('composedPath'),
+      ),
+    'the watch to stand in the page',
+  )
+  for (let turns = 0; turns < 5; turns += 1) await turn()
+  const sentWhilePaused = [...gesture.told.inputs]
+  gesture.pauses.close(pause.sessionId)
+  await (
+    await performed
+  ).completed
+
+  // Assert
+  assert.deepEqual(sentWhilePaused, [])
+  assert.deepEqual(gesture.told.inputs, ['mousePressed', 'mouseReleased'])
 })
 
 for (const [index, type] of BROWSER_DRAG_INPUTS.slice(0, -1).entries()) {

@@ -447,22 +447,25 @@ class ClickExecution {
     }
     if (this.hadEffect()) return this.partialAt(step)
     const isReload = this.click.kind === 'reload'
-    return new StudyError(
-      'RUNTIME_FAILED',
-      isReload
-        ? `Reload ${this.click.index} could not start; the host page was not reloaded.`
-        : `Click ${this.click.index} could not start; nothing was typed or pressed.`,
-      sanitizeCause(error, this.input.roots),
-      isReload
-        ? 'The host page was not reloaded. Start a new run and retry once with a new key; if it fails again, tell the learner. Side effects: none.'
-        : 'Nothing was typed or pressed. Retry once with a new key; if it fails again, stop the run and tell the learner. Side effects: none.',
+    return this.endedOnceForward(
+      new StudyError(
+        'RUNTIME_FAILED',
+        isReload
+          ? `Reload ${this.click.index} could not start; the host page was not reloaded.`
+          : `Click ${this.click.index} could not start; nothing was typed or pressed.`,
+        sanitizeCause(error, this.input.roots),
+        isReload
+          ? 'The host page was not reloaded. Start a new run and retry once with a new key; if it fails again, tell the learner. Side effects: none.'
+          : 'Nothing was typed or pressed. Retry once with a new key; if it fails again, stop the run and tell the learner. Side effects: none.',
+      ),
     )
   }
 
-  /** Turns a refusal, which would leave the run ready, into the end of the run once the page was brought to the front for the action: that has begun it. */
+  /** Turns a refusal, or a start that failed with nothing sent, which would leave the run ready, into the end of the run once the page was brought to the front for the action: that has begun it. */
   private endedOnceForward(failure: StudyError): StudyError {
     const refusals: readonly string[] = [
       'SELECTOR_NOT_FOUND',
+      'RUNTIME_FAILED',
       ...REFUSED_OPERATION_CODES,
     ]
     if (!this.isBroughtForward || !refusals.includes(failure.code))

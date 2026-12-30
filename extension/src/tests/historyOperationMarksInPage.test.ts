@@ -133,3 +133,38 @@ test('no mark is the current one before the replay shows its first moment', asyn
   assert.equal(moment?.name, 'operation 1 · Open the list')
   assert.equal(current, 0)
 })
+
+// Value: protects=a learner who was asked to guess what a run stored does not read it before the guess; fails_when=the observed value or what the page made of an operation stands beside the open question, or stays hidden after it; no_claim=when a question is open (heldExplanation.test.ts)
+test('what was observed waits with the explanation until the question is answered', async (context) => {
+  // Arrange
+  const page = await openHelpPage(context, studyHtml('context'))
+  if (!page) return
+  await page.resize(900, 900)
+  const nodeHistorySection = {
+    ...atOperation.nodeHistorySection!,
+    observed: 'Observed after: 5',
+    valueNotes: 'The control holds 5.',
+  }
+  const shownLines = (): Promise<unknown> =>
+    page.read(
+      `['#node-history-observed', '#node-history-value-notes'].map((line) => document.querySelector(line).checkVisibility())`,
+    )
+
+  // Act
+  await page.receive({
+    ...atOperation,
+    nodeHistorySection,
+    explanationHeld: true,
+  })
+  const whileAsked = await shownLines()
+  await page.receive({
+    ...atOperation,
+    revision: atOperation.revision + 1,
+    nodeHistorySection,
+  })
+  const afterwards = await shownLines()
+
+  // Assert
+  assert.deepEqual(whileAsked, [false, false])
+  assert.deepEqual(afterwards, [true, true])
+})

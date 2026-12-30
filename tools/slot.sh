@@ -13,10 +13,13 @@ exec perl -MFcntl=:flock,F_SETFD -MTime::HiRes=time -e '
   my ($count, $folder, @command) = @ARGV;
   # A ticket sorts by its time; one of an urgent caller counts from much earlier.
   my $name = sprintf("ticket-%017.6f-%d-%d", time - ($ENV{SLOT_FIRST} ? 1e9 : 0), $$, $count);
-  open(my $ticket, ">", "$folder/$name") or die "cannot write $folder/$name: $!\n";
-  flock($ticket, LOCK_EX);
-  END { unlink "$folder/$name" }
+  # The ticket gets its name in the line only once its lock is held, or another caller would take it for one that nobody holds.
+  my $unnamed = "$folder/new-$$";
+  END { unlink "$folder/$name", $unnamed }
   $SIG{$_} = sub { exit 1 } for qw(INT TERM HUP);
+  open(my $ticket, ">", $unnamed) or die "cannot write $unnamed: $!\n";
+  flock($ticket, LOCK_EX);
+  rename($unnamed, "$folder/$name") or die "cannot write $folder/$name: $!\n";
   # Tells whether an older caller that is still there waits for this place; a ticket that nobody holds any more is taken away.
   my $isOlderWaiting = sub {
     my $number = shift;

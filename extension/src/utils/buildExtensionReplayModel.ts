@@ -465,15 +465,18 @@ function deriveExtensionMoments(
 /**
  * Chooses the frame an operation shows: the last one of its document that came before it, with the distance, else nothing.
  * @param event - The operation's event.
- * @param lastStream - The last stream frame of its document at or before it; {@link advanceDocumentStream} has let go of an earlier document's.
+ * @param lastStream - The last stream frame at or before it. {@link advanceDocumentStream} has let go of an earlier document's; one of a later document can be there when it was drawn before the operation of the old one was written down.
  * @returns The frame choice.
  * @example frameBeforeOperation({ timeMs: 900, … }, { capturedAtMs: 700, … }) // => { state: 'stream', frame, beforeOperationMs: 200 }
  */
 function frameBeforeOperation(
-  { timeMs }: ExtensionReplayEvent,
+  { timeMs, documentGeneration }: ExtensionReplayEvent,
   lastStream: ExtensionReplayFrame | undefined,
 ): ExtensionMomentFrame {
-  if (!lastStream) return { state: 'none' }
+  const isOfLaterDocument =
+    documentGeneration !== undefined &&
+    (lastStream?.documentGeneration ?? documentGeneration) > documentGeneration
+  if (!lastStream || isOfLaterDocument) return { state: 'none' }
   return {
     state: 'stream',
     frame: lastStream,

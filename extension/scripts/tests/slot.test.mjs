@@ -20,6 +20,8 @@ const inPlace = (folder, places, command, more = {}) =>
           ...process.env,
           XDG_STATE_HOME: folder,
           SLOTS: String(places),
+          // Not the one with which these tests themselves were put first.
+          SLOT_FIRST: '',
           ...more,
         },
         timeout: 50_000,
@@ -78,16 +80,21 @@ test(
   },
 )
 
-/** Waits until as many callers wait for a place as the test needs. */
-const untilWaiting = async (folder, count) => {
+/** Waits until something is so, and fails with its name when that does not come. */
+const until = async (isSo, what) => {
   for (let tries = 0; tries < 400; tries++) {
-    const names = await readdir(join(folder, 'codebook/slots')).catch(() => [])
-    if (names.filter((name) => name.startsWith('ticket-')).length === count)
-      return
+    if (await isSo()) return
     await new Promise((resolve) => setTimeout(resolve, 25))
   }
-  throw new Error(`never ${count} callers in the queue`)
+  throw new Error(`never ${what}`)
 }
+
+/** Waits until as many callers wait for a place as the test needs. */
+const untilWaiting = (folder, count) =>
+  until(async () => {
+    const names = await readdir(join(folder, 'codebook/slots')).catch(() => [])
+    return names.filter((name) => name.startsWith('ticket-')).length === count
+  }, `${count} callers in the queue`)
 
 // Value: protects=an agent that waited longest from being passed over by each later one, and the work that others wait for from standing behind them; fails_when=a later caller gets the place first, or an urgent one stands at the end; no_claim=that a short command goes before a long one
 test(
@@ -104,8 +111,10 @@ test(
       1,
       `touch '${go}.held'; until [ -e '${go}' ]; do sleep 0.05; done`,
     )
-    while (!(await readdir(folder)).includes('go.held'))
-      await new Promise((resolve) => setTimeout(resolve, 25))
+    await until(
+      async () => (await readdir(folder)).includes('go.held'),
+      'the first caller in its place',
+    )
 
     // Act
     const waiting = []

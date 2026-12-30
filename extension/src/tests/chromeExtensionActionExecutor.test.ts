@@ -1039,6 +1039,29 @@ test('a dialog that opens once the page came forward for an action is not answer
   assert.equal(surface.methods().includes('Page.handleJavaScriptDialog'), false)
 })
 
+// Value: protects=a chat does not press again in a run whose extension has heard already that its page came forward; fails_when=an action that breaks right behind it says "Side effects: none" and leaves the run ready; no_claim=what the extension did with it
+test('an action that breaks once the page came forward for it ends as a partial one', async () => {
+  // Arrange
+  const { executor, surface } = executorFor({
+    'Runtime.evaluate': () => {
+      if (surface.methods().includes('Page.bringToFront'))
+        throw new Error('Session with given id not found.')
+      return { result: { value: 'hidden' } }
+    },
+  })
+
+  // Act
+  const failure = await executor.run(CLICK).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.code, 'INPUT_PARTIAL')
+  assert.match(String(failure.recoveryOverride), /Side effects: partial/)
+})
+
 // protects=a dialog a timer opens after the click settled is still answered and journaled with a masked message; fails_when=the listener is gone after the steps ended (the page stays blocked) or the message shows the private root; no_claim=real dialogs
 test('a dialog opened after the click settled is answered as declared and journaled with the private root hidden', async () => {
   // Arrange
