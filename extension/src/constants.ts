@@ -5626,6 +5626,8 @@ export const EXTENSION_REQUEST_HOST_LIMIT_CHARS = 260
 export const EXTENSION_BRIDGE_PAYLOAD_LIMIT_BYTES = 256 * 1024 * 1024
 /** How long nothing has to be paused at the opening before the run takes it for ended, while a stop of the opening was not reached yet: a page's first effects come right after it loaded (ms). */
 export const EXTENSION_OPENING_QUIET_MS = 500
+/** How long a starting service worker waits for js-debug to set its stops, once js-debug has begun; only a debugger that stopped answering takes longer. */
+export const EXTENSION_WORKER_SETUP_BOUND_MS = 30_000
 /** How often a stop of an extension run is set anew at most when the editor or its debugger moved it off its line. */
 export const EXTENSION_STOP_REPLACE_LIMIT = 3
 /** How often the extension's action is pressed at most until its popup stays open: while another browser starts beside it, Chrome closes a popup now and then right after it opened. The page it waits on runs none of the extension's code, so another press changes nothing. */

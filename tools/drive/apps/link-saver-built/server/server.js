@@ -5,6 +5,7 @@ const links = []
 /** Reads a request's body as JSON. */
 async function bodyOf(request) {
   let text = ''
+  request.setEncoding('utf8')
   for await (const part of request) text += part
   return JSON.parse(text)
 }
@@ -19,7 +20,11 @@ const server = createServer(async (request, response) => {
     return response.end(JSON.stringify({ isSaved }))
   }
   if (request.method === 'POST' && pathname === '/links') {
-    const link = await bodyOf(request)
+    const link = await bodyOf(request).catch(() => undefined)
+    if (!link) {
+      response.statusCode = 400
+      return response.end('{}')
+    }
     links.push(link)
     return response.end(JSON.stringify({ count: links.length }))
   }

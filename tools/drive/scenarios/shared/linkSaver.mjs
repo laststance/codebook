@@ -24,9 +24,10 @@ export const linkSaver = {
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
       process.on(signal, () => process.exit(1))
     for (let look = 0; look < 50; look++) {
-      if (await isAnswering()) break
+      if (await isAnswering()) return () => server.kill()
       await new Promise((go) => setTimeout(go, 100))
     }
-    return () => server.kill()
+    server.kill()
+    throw new Error('The server of the link saver did not start')
   },
 }

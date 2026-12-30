@@ -110,7 +110,7 @@ test('the bundled skill follows a still-preparing start and a running click thro
   // Assert
   assert.match(
     paragraph,
-    /After it answers a preparation `phase` instead, or a click answers `outcome: "running"`, follow the run by reading its resource, not with `codebook_continue`/,
+    /After it answers a preparation `phase` instead, or a click answers `outcome: "running"`, follow the run by reading its resource; when it reads `paused` there, explain the stop and continue it as any other/,
   )
 })
 

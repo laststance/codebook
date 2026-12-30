@@ -1,4 +1,7 @@
-import { EXTENSION_WAKE_BOUND_MS } from '../constants'
+import {
+  EXTENSION_WAKE_BOUND_MS,
+  EXTENSION_WORKER_SETUP_BOUND_MS,
+} from '../constants'
 import type { CdpSessionId } from '../domainTypes'
 
 import type { CdpBridgeRules, CdpBridgeTarget, CdpMessage } from './cdpBridge'
@@ -14,7 +17,7 @@ type WaitingWorker = { hasDebugger: boolean; limit: NodeJS.Timeout }
  * Lets a starting service worker of the extension run only once js-debug set its stops in it.
  *
  * Why it exists: js-debug lets a service worker run as soon as it attached to it (its browserTargetManager.ts, for Chromium issue 1281013) and a second time once the editor's breakpoints are set (its binder.ts), so the first statements of a worker ran past every stop. These rules answer the first of the two themselves; a worker is known to have its debugger by the `Debugger.enable` between them.
- * Used by {@link CdpBridge} for each debugger connection of an extension run. A worker that never gets its debugger runs after {@link EXTENSION_WAKE_BOUND_MS}, so no page waits for it forever.
+ * Used by {@link CdpBridge} for each debugger connection of an extension run. A worker that never gets its debugger runs after {@link EXTENSION_WAKE_BOUND_MS}, and one whose debugger never finishes its setup after {@link EXTENSION_WORKER_SETUP_BOUND_MS} more, so no page waits for it forever.
  * @example
  * const rules = new WorkerStartRules('abcdefghijklmnopabcdefghijklmnop', toBrowser)
  * rules.fromDebugger({ id: 7, sessionId: 'worker', method: 'Runtime.runIfWaitingForDebugger' })
@@ -35,7 +38,15 @@ export class WorkerStartRules implements CdpBridgeRules {
     const { id, sessionId, method } = message
     const worker = sessionId && this.waiting.get(sessionId)
     if (!sessionId || !worker) return { toBrowser: message }
-    if (method === 'Debugger.enable') worker.hasDebugger = true
+    if (method === 'Debugger.enable') {
+      worker.hasDebugger = true
+      // From here on js-debug sets the stops; it lets the worker run itself.
+      clearTimeout(worker.limit)
+      worker.limit = this.letRunAfter(
+        EXTENSION_WORKER_SETUP_BOUND_MS,
+        sessionId,
+      )
+    }
     if (method === LET_RUN) {
       if (!worker.hasDebugger)
         return { toDebugger: { id, sessionId, result: {} } }
@@ -72,11 +83,18 @@ export class WorkerStartRules implements CdpBridgeRules {
   }
 
   private expectDebugger(sessionId: CdpSessionId): void {
-    const limit = setTimeout(() => {
+    const limit = this.letRunAfter(EXTENSION_WAKE_BOUND_MS, sessionId)
+    this.waiting.set(sessionId, { hasDebugger: false, limit })
+  }
+
+  private letRunAfter(
+    boundMs: number,
+    sessionId: CdpSessionId,
+  ): NodeJS.Timeout {
+    return setTimeout(() => {
       this.waiting.delete(sessionId)
       this.toBrowser({ id: OWN_MESSAGE_ID, sessionId, method: LET_RUN })
-    }, EXTENSION_WAKE_BOUND_MS)
-    this.waiting.set(sessionId, { hasDebugger: false, limit })
+    }, boundMs)
   }
 
   private forget(sessionId: CdpSessionId): void {

@@ -28,6 +28,7 @@ list.addEventListener('drop', async (event) => {
   event.preventDefault()
   const moved = event.dataTransfer.getData('text/plain')
   const before = event.target.textContent
+  if (moved === before) return
   const { order } = await chrome.storage.local.get('order')
   const rest = order.filter((name) => name !== moved)
   rest.splice(rest.indexOf(before), 0, moved)

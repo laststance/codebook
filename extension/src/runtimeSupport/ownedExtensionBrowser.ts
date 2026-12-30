@@ -1026,7 +1026,11 @@ function tabsToPress(
   if (tabTargetId !== undefined) {
     // A page can have changed its own address since it loaded, so its present one is read.
     const page = targets.find(({ targetId }) => targetId === tabTargetId)
-    return tabs.filter(({ url }) => url === page?.url)
+    const showing = tabs.filter(({ url }) => url === page?.url)
+    if (showing.length <= 1) return showing
+    // Chrome names no tab of a page. Codebook's page was brought to the front, so of several with its address it is the one there; two in front cannot be told apart, and no press is better than one on the wrong page.
+    const inFront = showing.filter(({ isInFront }) => isInFront)
+    return inFront.length === 1 ? inFront : []
   }
   const inFront = tabs.filter(({ isInFront }) => isInFront)
   return inFront.length > 0

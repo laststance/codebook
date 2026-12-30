@@ -2101,18 +2101,25 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       this.abort.signal,
       this.observationAbort.signal,
     ])
+    const { pauseState } = debug
     let after: ExtensionObservedRawRead
+    let hasPaused: boolean
     do {
       after = await observeAfterLastClick({
         ...this.timings,
         read: () => reader.read(),
-        pauseState: debug.pauseState,
+        pauseState,
         signal,
         onReading: () => this.enterPhase('observing'),
       })
+      hasPaused = false
+      const stopListening = pauseState.onChange(() => {
+        hasPaused = true
+      })
       await this.requests?.readOperations()
-      // A stop reached meanwhile is still to be explained, and the result can change behind it.
-    } while (debug.pauseState.isPaused() && this.ending === undefined)
+      stopListening()
+      // A stop reached meanwhile is still to be explained, or has let more of the extension run: the result can have changed behind it.
+    } while ((hasPaused || pauseState.isPaused()) && this.ending === undefined)
     return after
   }
 

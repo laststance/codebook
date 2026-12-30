@@ -37,6 +37,7 @@ import { extensionFileUrl } from './utils/extensionFileUrl'
 import { extensionPermissionsNeedingAcknowledgement } from './utils/extensionPermissionsNeedingAcknowledgement'
 import { extensionSeedCalls } from './utils/extensionSeedCalls'
 import { isInsideFolder } from './utils/isInsideFolder'
+import { pinHashes } from './utils/pinHashes'
 import {
   readExtensionManifest,
   type ExtensionContentScriptEntry,
@@ -501,29 +502,17 @@ async function findStopProviderEntries(options: {
   return groups
 }
 
-/** Builds the `pinnedHashes` map for a resolved candidate, refusing if a custom host page changed between reading its bytes and hashing an overlapping stop file. */
-function buildCandidatePinnedHashes(
-  root: string,
-  manifestSha256: string,
-  extraPinnedHashes: Readonly<Record<string, string>>,
+/** The real path and the hash of a served page of the repository, for {@link pinHashes}; nothing for Codebook's own page. */
+const pageHashes = (
+  page: { absolutePath: string; bytes: Buffer } | undefined,
+): (readonly [string, string])[] =>
+  page ? [[page.absolutePath, sha256(page.bytes)]] : []
+
+/** The real path and the hash of each stop's file, for {@link pinHashes}. */
+const stopHashes = (
   stops: readonly ResolvedExtensionStop[],
-): Record<string, string> {
-  const pinned: Record<string, string> = {
-    [join(root, 'manifest.json')]: manifestSha256,
-    ...extraPinnedHashes,
-  }
-  for (const stop of stops) {
-    const existing = pinned[stop.absolutePath]
-    if (existing !== undefined && existing !== stop.sha256) {
-      throw new StudyError(
-        'SOURCE_CHANGED',
-        'A file changed while preparing the extension run; start a new run so every pinned hash matches what is served.',
-      )
-    }
-    pinned[stop.absolutePath] = stop.sha256
-  }
-  return pinned
-}
+): (readonly [string, string])[] =>
+  stops.map(({ absolutePath, sha256: hash }) => [absolutePath, hash])
 
 /** Builds one resolved loopback host candidate (`hostPage`, `stops`, and `pinnedHashes`) for a validated loopback host. */
 function buildContentScriptHostCandidate(
@@ -552,15 +541,11 @@ function buildContentScriptHostCandidate(
       )
     )
   }
-  const extraPinnedHashes: Record<string, string> = custom
-    ? { [custom.absolutePath]: sha256(custom.bytes) }
-    : {}
-  const pinnedHashes = buildCandidatePinnedHashes(
-    root,
-    manifestSha256,
-    extraPinnedHashes,
-    stops,
-  )
+  const pinnedHashes = pinHashes([
+    [join(root, 'manifest.json'), manifestSha256],
+    ...pageHashes(custom),
+    ...stopHashes(stops),
+  ])
   const hostPage: ResolvedExtensionHostPage = custom
     ? {
         kind: 'file',
@@ -792,15 +777,11 @@ export async function resolveChromeExtensionRun(options: {
       surface.suffix,
       extensionFileUrl(surface.path, extensionId),
     ).href,
-    pinnedHashes: {
-      [join(root, 'manifest.json')]: manifest.sha256,
-      [surface.absolutePath]: sha256(surfaceBytes),
-      ...Object.fromEntries(
-        stops.map((stop) => [stop.absolutePath, stop.sha256]),
-      ),
-      ...(tab?.hostPage.kind === 'file'
-        ? { [tab.hostPage.absolutePath]: sha256(tab.hostPage.bytes) }
-        : {}),
-    },
+    pinnedHashes: pinHashes([
+      [join(root, 'manifest.json'), manifest.sha256],
+      [surface.absolutePath, sha256(surfaceBytes)],
+      ...stopHashes(stops),
+      ...(tab?.hostPage.kind === 'file' ? pageHashes(tab.hostPage) : []),
+    ]),
   }
 }

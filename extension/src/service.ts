@@ -689,8 +689,8 @@ interface ChromeExtensionRecordState {
   >
   /** Whether the run waits for its editor window to come to the front, where alone the editor shows the extension. */
   awaitsWindow?: boolean
-  /** Lets `codebook_start` answer when that wait begins: the run waits only a minute, and the chat has to tell the learner in time. */
-  answerStart?: () => void
+  /** Let each `codebook_start` that waits answer when that wait begins, or at a stop of the opening: the run waits only a minute, and the chat has to tell the learner in time. A start that is sent again waits beside the first one. */
+  answerStart: Set<() => void>
   /** Stops listening to the run's changes once the run is released. */
   subscription?: { dispose(): void }
   /** The run's history, from its resolved declaration to its seal; absent when none could start ({@link historyUnavailable}). */
@@ -1506,7 +1506,10 @@ function acquiredRunsOf(record: StudyRecord): { stop(): Promise<unknown> }[] {
  * @example chromeExtensionRecordFields('chrome-extension').nodeEvents // => []
  */
 function chromeExtensionRecordFields(profile: string) {
-  const chromeExtension: ChromeExtensionRecordState = { clicks: new Map() }
+  const chromeExtension: ChromeExtensionRecordState = {
+    clicks: new Map(),
+    answerStart: new Set(),
+  }
   return profile === CHROME_EXTENSION_PROFILE
     ? { nodeEvents: [], chromeExtension }
     : {}
@@ -3248,13 +3251,16 @@ export class StudyService {
     const extension = record.chromeExtension
     // A start that is sent again finds the stop that answered the first one.
     if (this.standsAtOpeningStop(record)) return true
+    let answer: () => void = () => undefined
     const isHeld = new Promise<void>((resolve) => {
-      if (extension) extension.answerStart = resolve
+      answer = resolve
     })
+    extension?.answerStart.add(answer)
     const hasNews = await settledWithin(
       Promise.race([record.preparation, isHeld]),
       this.chromeExtensionStartAnswerMs,
     )
+    extension?.answerStart.delete(answer)
     return hasNews && !extension?.awaitsWindow
   }
 
@@ -10658,14 +10664,15 @@ export class StudyService {
       historyUnavailable: () => record.chromeExtension?.historyUnavailable,
       onWindowAwaited: (isAwaited) => {
         state.awaitsWindow = isAwaited
-        if (isAwaited) state.answerStart?.()
+        if (isAwaited) for (const answer of state.answerStart) answer()
       },
     })
     state.run = run
     state.subscription = run.onDidChange(() => {
       this.adoptChromeExtensionEnd(record)
       // A stop at the opening holds the preparation: the chat gets its answer now, with the pause and its values.
-      if (this.standsAtOpeningStop(record)) state.answerStart?.()
+      if (this.standsAtOpeningStop(record))
+        for (const answer of state.answerStart) answer()
     })
     if (this.stopping || record.stopping) return
     await run.prepare()

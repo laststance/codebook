@@ -261,6 +261,33 @@ test('a worker that does not answer makes the list unsettled until it has ended'
   assert.deepEqual([before, during, after], [true, false, true])
 })
 
+// protects=a list that can miss a request says so, also for a part of the extension that comes while the others answer; fails_when=only the parts that stood there at first are asked, so the list reads as whole without the late one's requests; no_claim=how Chrome attaches a late worker
+test('a worker that comes while the list settles and does not answer leaves it unsettled', async () => {
+  // Arrange
+  let isSettling = false
+  const started = await startWatch(undefined, {
+    'Network.enable': (_params, sent) => {
+      const { sessionId } = sent.at(-1) ?? {}
+      if (sessionId === 'late') throw new Error('The session did not answer.')
+      if (isSettling && sessionId === 'popup') {
+        isSettling = false
+        started.surface.emit(
+          'Target.attachedToTarget',
+          workerOf(EXTENSION_ID, 'late'),
+        )
+      }
+      return {}
+    },
+  })
+  isSettling = true
+
+  // Act
+  const isSettled = await started.watch.settle()
+
+  // Assert
+  assert.equal(isSettled, false)
+})
+
 // protects=a list says so when a part of the extension could not be listened to at all; fails_when=the popup's own workers are out of reach and the list still reads as whole; no_claim=when Chrome refuses it
 test('a popup whose own workers cannot be heard leaves the list unsettled', async () => {
   // Arrange

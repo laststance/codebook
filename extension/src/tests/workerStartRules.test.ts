@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { EXTENSION_WAKE_BOUND_MS } from '../constants'
+import {
+  EXTENSION_WAKE_BOUND_MS,
+  EXTENSION_WORKER_SETUP_BOUND_MS,
+} from '../constants'
 import type { CdpMessage } from '../runtimeSupport/cdpBridge'
 import { WorkerStartRules } from '../runtimeSupport/workerStartRules'
 
@@ -93,6 +96,28 @@ test('a worker whose debugger never comes runs after the limit, without js-debug
   assert.equal(letRun?.method, LET_RUN)
   assert.equal(letRun?.sessionId, 'worker')
   assert.equal(answer, undefined)
+})
+
+// Value: protects=a worker whose stops take long to set still waits for them: its first statement is what a stop of the opening stands on; fails_when=the limit for a debugger that never comes lets it run while js-debug sets itself up, or a debugger that stopped answering holds it for ever; seam=mocked timers; no_claim=how long js-debug takes
+test('a worker waits on for its stops once its debugger has come, but not for ever', (context) => {
+  // Arrange
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  const sent: CdpMessage[] = []
+  const rules = new WorkerStartRules(EXTENSION_ID, (message) =>
+    sent.push(message),
+  )
+  rules.fromBrowser(startedWorker('worker'))
+  rules.fromDebugger({ id: 1, sessionId: 'worker', method: 'Debugger.enable' })
+  // Act
+  context.mock.timers.tick(EXTENSION_WAKE_BOUND_MS)
+  const sentWhileSettingUp = sent.length
+  context.mock.timers.tick(EXTENSION_WORKER_SETUP_BOUND_MS)
+  // Assert
+  assert.equal(sentWhileSettingUp, 0)
+  assert.deepEqual(
+    sent.map(({ method, sessionId }) => [method, sessionId]),
+    [[LET_RUN, 'worker']],
+  )
 })
 
 // Value: protects=a worker that ended is forgotten: no message goes to a session that is gone; fails_when=its limit still runs and sends one; seam=mocked timers; no_claim=Chrome's answer to such a message

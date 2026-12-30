@@ -196,7 +196,6 @@ const isAsWritten =
   JSON.stringify(pauses) === JSON.stringify(scenario.pauses) &&
   JSON.stringify(sent) === JSON.stringify(scenario.sent) &&
   JSON.stringify(stopsMissed ?? []) === JSON.stringify(scenario.missed ?? []) &&
-  (scenario.after === undefined ||
-    JSON.stringify(observed).includes(scenario.after))
+  (scenario.after === undefined || observed?.after?.value === scenario.after)
 console.log(isAsWritten ? 'AS WRITTEN' : 'NOT AS WRITTEN')
 process.exitCode = isAsWritten ? 0 : 1

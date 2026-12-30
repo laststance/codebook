@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { describeExtensionRequests } from '../utils/describeExtensionRequests'
 import {
   ExtensionRequestLog,
   type LeavingRequest,
@@ -386,5 +387,30 @@ test('a host that belongs to a typed address is masked, whatever its spelling', 
   assert.deepEqual(
     fact?.requests.map(({ host }) => host),
     ['[masked]', '[masked]', 'api.example'],
+  )
+})
+
+// protects=a list never denies requests that were observed; fails_when=a fact that lists none but left some out says that none was observed; no_claim=when a log lists none of them
+test('a list without a request that left some out does not say that none was observed', () => {
+  // Arrange
+  const fact = {
+    operation: 0,
+    requests: [],
+    omitted: 2,
+    resources: 0,
+    settled: true,
+  }
+
+  // Act
+  const sentence = describeExtensionRequests({
+    ...fact,
+    surface: 'popup',
+    until: 'end',
+  })
+
+  // Assert
+  assert.equal(
+    sentence,
+    'No request of the extension is listed before any operation. 2 more requests are not listed.',
   )
 })

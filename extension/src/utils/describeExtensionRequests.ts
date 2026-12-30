@@ -62,7 +62,7 @@ export function describeExtensionRequests(
   const span = until === 'pause' ? `between ${start} and this pause` : whole
   const listed =
     requests.length === 0
-      ? `No request of the extension${resources === 0 ? '' : "'s code"} was observed ${span}.`
+      ? `No request of the extension${resources === 0 ? '' : "'s code"} ${omitted === 0 ? 'was observed' : 'is listed'} ${span}.`
       : `${span[0]?.toUpperCase()}${span.slice(1)}, Codebook observed ${countRequests(requests.length)} of the extension: ${requests
           .map((request) => describeRequest(request, input))
           .join('; ')}.`

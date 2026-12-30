@@ -232,6 +232,82 @@ test('codebook_start answers with the stop of the opening, and continuing it ans
   assert.equal('next' in continued && continued.next, 'ready')
 })
 
+// Value: protects=a start that the chat sends again while the first one waits answers with the same stop at the same time; fails_when=only the last of them is told of the stop and the others wait for their time limit; seam=the run harness under the real service, whose capture the test ends; no_claim=an MCP client's own repeat
+test('two starts of one key both answer with the stop of the opening', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const runHarness = createRunHarness({
+    resolved: resolvedHarnessRun({ stops: [OPENING_STOP] }),
+    surfaceAnswers: {
+      'Page.navigate': () => {
+        runHarness.openDeclaredPause(1, 'page', 'capturing')
+        return {}
+      },
+    },
+  })
+  harness.service.environment.createChromeExtensionRun = async () =>
+    runHarness.run
+  const start = () =>
+    harness.service.startOnStoredBook({
+      instanceId: harness.service.instanceId,
+      profile: CHROME_EXTENSION_PROFILE,
+      key: 'start-twice',
+      configuration: chromeExtensionConfigurationOf(harness),
+    })
+  const answers: (string | undefined)[] = []
+  // Act
+  const starting = [start(), start()].map((answer) =>
+    answer.then(({ phase }) => answers.push(phase)),
+  )
+  await waitUntil(
+    () => runHarness.pauses.list()[0]?.status === 'capturing',
+    'the pause to be read',
+  )
+  // Both starts have to wait before the values arrive.
+  await new Promise((resolve) => setImmediate(resolve))
+  const [pause] = runHarness.pauses.list()
+  if (pause) pause.status = 'captured'
+  runHarness.pauses.notify()
+  await waitUntil(() => answers.length === 2, 'both starts to answer')
+  // Assert
+  assert.deepEqual(answers, ['paused', 'paused'])
+  await Promise.all(starting)
+})
+
+// Value: protects=the result is what the page showed at the end: a stop that came and went while the last requests were gathered let more of the extension run; fails_when=the value read before that stop stays the result; seam=the harness's debugger, connection and document; no_claim=how often a page does so
+test('a stop that comes and goes behind the reading of the result has it read again', async () => {
+  // Arrange
+  let shown = '0'
+  let hasPaused = false
+  const harness = createRunHarness({
+    resolved: resolvedHarnessRun({
+      clicks: resolvedHarnessRun().clicks.slice(0, 1),
+    }),
+    readText: () => ({ text: shown }),
+    surfaceAnswers: {
+      'Network.enable': () => {
+        if (hasPaused || harness.run.view().phase !== 'observing') return {}
+        hasPaused = true
+        harness.openDeclaredPause(1, 'page')
+        shown = '1'
+        harness.pauses.close('session-page', 1)
+        return {}
+      },
+    },
+  })
+  await harness.run.prepare()
+  // Act
+  await harness.run.click()
+  await waitUntil(
+    () => harness.run.view().phase === 'completed',
+    'the run to end',
+  )
+  // Assert
+  assert.equal(hasPaused, true)
+  assert.deepEqual(harness.run.view().observed?.after, { value: '1' })
+})
+
 // Value: protects=the chat gets a stop once, with its values: neither the start nor the press of a button answers while the values are still being read; fails_when=an answer names a pause that reads as capturing, so the chat explains it without values or reads it again; seam=the run harness under the real service, whose capture a test ends; no_claim=how long a real capture takes
 test('codebook_start and an operation answer a stop only once its values are read', async (context) => {
   // Arrange
@@ -393,29 +469,33 @@ test('a popup that is gone before the debugger attaches ends the start at once',
 // Value: protects=a stop behind a request is reached also when the request leaves a moment after the page has loaded; fails_when=only requests that were open as the wait began hold the opening, so the run counts as ready with one unanswered; seam=the harness's connection and debugger; no_claim=when a real popup sends
 test('a request that leaves while the opening is about to end holds it until it is answered', async () => {
   // Arrange
+  let hasSent = false
   const harness = createRunHarness({
     resolved: resolvedHarnessRun({ stops: [OPENING_STOP] }),
+    readyState: () => {
+      // The quiet time that ends an opening begins as the run reads that the page has loaded: the request leaves right behind that.
+      if (!hasSent)
+        setImmediate(() =>
+          harness.surface.emit(
+            'Network.requestWillBeSent',
+            {
+              requestId: '1',
+              type: 'Fetch',
+              request: { url: 'http://localhost:4230/links', method: 'GET' },
+              wallTime: Date.now() / 1_000,
+              timestamp: 5,
+            },
+            'surface-session',
+          ),
+        )
+      hasSent = true
+      return 'complete'
+    },
   })
   harness.debuggerState.notReached = [1]
   let isPrepared = false
   const preparing = harness.run.prepare().then(() => (isPrepared = true))
-  await waitUntil(
-    () => harness.surface.methods().includes('Page.navigate'),
-    'the page to be asked for',
-  )
-  // gstack-timing-ok: within the quiet time that ends an opening; a slow runner sends the request later, and the opening has then ended by itself, which the next check tells
-  await new Promise((resolve) => setTimeout(resolve, 150))
-  harness.surface.emit(
-    'Network.requestWillBeSent',
-    {
-      requestId: '1',
-      type: 'Fetch',
-      request: { url: 'http://localhost:4230/links', method: 'GET' },
-      wallTime: Date.now() / 1_000,
-      timestamp: 5,
-    },
-    'surface-session',
-  )
+  await waitUntil(() => hasSent, 'the page to have loaded')
   // Act
   // gstack-timing-ok: longer than the quiet time; a slow runner only waits longer
   await new Promise((resolve) => setTimeout(resolve, 900))

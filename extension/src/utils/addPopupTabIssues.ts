@@ -11,6 +11,7 @@ interface PopupTabDeclarationCheck {
  * Called as a `superRefine` of {@link chromeExtensionConfigSchema}.
  * @param declaration - The parsed chrome-extension declaration.
  * @param context - Zod refinement context receiving one issue per invalid field.
+ * @example addPopupTabIssues({ surface: { kind: 'popup' }, tab: { pagePath: 'pages/article.html' } }, context) // no issue; with surface.kind 'page' one at tab
  */
 export function addPopupTabIssues(
   declaration: PopupTabDeclarationCheck,

@@ -13,6 +13,7 @@ interface OpeningOnlyDeclarationCheck {
  * Why it exists: a stop that waits for a first action would never pause, and a content script's own opening is reached by a reload. Called as a `superRefine` of {@link chromeExtensionConfigSchema}.
  * @param declaration - The parsed chrome-extension declaration.
  * @param context - Zod refinement context receiving one issue per invalid field.
+ * @example addOpeningOnlyIssues({ surface: { kind: 'popup' }, clicks: [], stops: [{ afterClick: 0 }] }, context) // no issue; without the 0 one at stops[0].afterClick
  */
 export function addOpeningOnlyIssues(
   { surface, clicks, stops }: OpeningOnlyDeclarationCheck,

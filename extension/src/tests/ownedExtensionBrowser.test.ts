@@ -670,6 +670,49 @@ test('no tab is brought forward when two of them show one address', async (conte
   assert.equal(browser.surfaceTargetId, 'popup-1')
 })
 
+for (const { twinTab, pressed, outcome } of [
+  {
+    twinTab: 'behind',
+    pressed: ['tab-of-created-1-http://127.0.0.1:51234/article.html'],
+    outcome: undefined,
+  },
+  { twinTab: 'in-front', pressed: [], outcome: 'POPUP_NOT_OPENED' },
+] as const) {
+  // Value: protects=the popup stands over the declared page's own tab, also when another tab shows the same address: Chrome does not say which tab a page is in; fails_when=the action is pressed on the first tab of that address, so the extension works on another tab than the prepared one; seam=the stand-in Chrome's tabs; no_claim=how a second tab comes to that address
+  test(`with a tab of the same address ${twinTab} the action is pressed on ${pressed.length === 0 ? 'none' : 'the declared page’s'}`, async (context) => {
+    // Arrange
+    const root = await profileRoot(context)
+    const chrome = fakeOwnedChrome(healthy({ twinTab }))
+    const options = launchOptions(root, {
+      seed: [],
+      tab: {
+        hostPage: {
+          kind: 'built-in',
+          hostname: '127.0.0.1',
+          pathname: '/article.html',
+        },
+        url: 'http://127.0.0.1:51234/article.html',
+      },
+    })
+    // Act
+    const failure = await launchOwnedExtensionBrowser(
+      options,
+      chrome.dependencies,
+    ).then(
+      (browser) => browser.close().then(() => undefined),
+      (error: { code?: string }) => error.code,
+    )
+    // Assert
+    assert.equal(failure, outcome)
+    assert.deepEqual(
+      chrome.commands
+        .filter(({ method }) => method === 'Extensions.triggerAction')
+        .map(({ params }) => params.targetId),
+      pressed,
+    )
+  })
+}
+
 // Value: protects=a page behind the popup runs on although its hold failed halfway: Chrome can have taken the command and answered too late; fails_when=the session that holds the page is forgotten, so the page stands still for the whole run; seam=the stand-in Chrome's answers; no_claim=a hold that works (chromeExtensionOpeningRealChrome.test.ts)
 test('a page whose hold fails is let go at once', async (context) => {
   // Arrange

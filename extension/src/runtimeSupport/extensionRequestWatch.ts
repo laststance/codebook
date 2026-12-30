@@ -92,10 +92,16 @@ export class ExtensionRequestWatch {
    * @returns `false` when one did not answer in time or went away meanwhile, or when a part cannot be heard, so a request can be missing.
    */
   async settle(): Promise<boolean> {
-    const answers = await Promise.all(
-      [...this.senders.keys()].map((sessionId) => this.listenTo(sessionId)),
-    )
-    return answers.every(Boolean) && this.unheard.size === 0
+    const asked = new Set<CdpSessionId>()
+    let hasAnswered = true
+    // A part that comes while the others answer is asked as well.
+    for (;;) {
+      const next = [...this.senders.keys()].filter((id) => !asked.has(id))
+      if (next.length === 0) return hasAnswered && this.unheard.size === 0
+      for (const id of next) asked.add(id)
+      const answers = await Promise.all(next.map((id) => this.listenTo(id)))
+      hasAnswered &&= answers.every(Boolean)
+    }
   }
 
   /** Stops listening. A second call changes nothing. */
