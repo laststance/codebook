@@ -525,6 +525,13 @@
       "drawnAt": "2026-12-30",
       "cycle": "0214",
       "use": "drawn for an extension with its own server and not tried: its server is started by a launcher as several services (web app, workers, database, search), not as one entry that node or tsx runs"
+    },
+    {
+      "repository": "husamql3/leetpush",
+      "revision": "8eb473b832b49c73a9ef8a1cc76e5d745889c8a8",
+      "drawnAt": "2026-12-30",
+      "cycle": "0214",
+      "use": "a press in the extension answered by its own server in one run, VS Code, Claude Code extension"
     }
   ]
 }
