@@ -605,6 +605,7 @@ test('an operation waits its turn behind a pause whose page is still being ident
           absolutePath: '/repo/extension/content.js',
           line: 3,
           context: 'content-script',
+          text: '',
           sha256: 'aa',
         },
       ],
