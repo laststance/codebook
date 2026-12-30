@@ -64,6 +64,7 @@ console.log(
 )
 let run
 let performed = 0
+let hasAsked = false
 /** One request in short: who sent it where, and how far it had come. */
 const inShort = ({ sentBy, method, host, path = '', state }) =>
   `${sentBy} ${method} ${host}${path} ${state}`
@@ -75,6 +76,10 @@ try {
   while (Date.now() - started < LIMIT_MS) {
     run = await read(runUri, 5)
     const { phase, pauses: open = [] } = run.chromeExtension ?? {}
+    if (run.whileAsking && !hasAsked) {
+      hasAsked = true
+      console.log(at(), 'ASKING', phase)
+    }
     const pause = open.find(({ continueArguments }) => continueArguments)
     if (pause?.status === 'capturing') continue
     if (pause) {

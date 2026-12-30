@@ -287,13 +287,12 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private server: ExtensionApiServer | undefined
   /** The values of the server's `.env` files, which its code can hold and print. */
   private serverValues: readonly string[] = []
-  private readonly typedValues = new Set<string>()
+  /** What the learner typed for the extension's storage, by key. */
+  private typedValues: ReadonlyMap<string, string> = new Map()
   /** The process of a server that could not be confirmed gone. */
   private serverLeft: number | undefined
   /** Hides those values and the ones that the learner typed. */
-  private readonly maskKnown = createKnownValueMask(
-    () => new Set([...this.serverValues, ...this.learnerSecrets]),
-  )
+  private readonly maskKnown = createKnownValueMask(() => this.hiddenValues())
   private executor: ChromeExtensionActionExecutor | undefined
   private reader: ExtensionObservationReader | undefined
   private viewport: ChromeExtensionViewport | undefined
@@ -483,9 +482,9 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     }
   }
 
-  /** The values that the learner typed for this run; the service hides them in all it says and saves. */
-  get learnerSecrets(): ReadonlySet<string> {
-    return this.typedValues
+  /** The values that nobody may read: what the learner typed, and what the server's `.env` files hold. */
+  private hiddenValues(): ReadonlySet<string> {
+    return new Set([...this.serverValues, ...this.typedValues.values()])
   }
 
   /** Clicks performed of declared, and the click whose call has not settled. */
@@ -808,7 +807,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       readRequests: async (pausedAtMs) =>
         this.requests?.readAtPause(pausedAtMs),
       assertSourcesUnchanged: () => this.sourceCheck?.(),
-      secrets: () => new Set([...this.serverValues, ...this.learnerSecrets]),
+      secrets: () => this.hiddenValues(),
       maskKnown: this.maskKnown,
       maskText: (text) =>
         hidePrivateRoots(redactSecretText(this.maskKnown(text)), this.roots),
@@ -817,6 +816,31 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       onChange: () => this.onDebuggerChange(),
       onFailure: (error) => this.fail(error),
     })
+  }
+
+  /**
+   * Asks the learner for the values of `seed.secrets`, once everything else of the declaration is known to be right, so that nobody types a token for a run that cannot start.
+   * How long the learner looks for a token does not count against the start's limit.
+   * @throws `SEED_NOT_APPLIED` when a box was closed or not answered; no server and no browser was started then.
+   */
+  private async askTypedValues(): Promise<void> {
+    const keys = this.input.configuration.seed.secrets ?? []
+    if (keys.length === 0) return
+    this.cancelSetupTimer?.()
+    const values = await untilAborted(
+      this.input.askStoredValues?.(keys) ?? Promise.resolve(undefined),
+      this.abort.signal,
+    )
+    this.assertAccepting()
+    if (values === undefined)
+      throw new StudyError(
+        'SEED_NOT_APPLIED',
+        `The learner gave no value for seed.secrets (${keys.join(', ')}), so no server and no browser was started.`,
+        undefined,
+        "Tell the learner that the run waits for a value that only they know, and that they type it in the editor's box, never in the chat. Recovery: learner decision, at most one new start. See codebook://help/chrome-extension#SEED_NOT_APPLIED.",
+      )
+    this.typedValues = values
+    this.armSetupDeadline()
   }
 
   /** Starts the declared server and waits until it listens, before the test browser runs. */
@@ -1002,6 +1026,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       stopFiles: declaredStopsOf(resolved).map((stop) => stop.absolutePath),
     })
     this.changed()
+    await this.askTypedValues()
     await this.startServer()
     const launchStartedAtMs = performance.now()
     this.launchedAtMs = launchStartedAtMs
@@ -1011,6 +1036,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     const browser = await dependencies.launchBrowser({
       chromeExecutable: dependencies.chromeExecutable,
       run: { ...resolved, needsWorkerHost },
+      typedValues: this.typedValues,
       profileRoot: dependencies.profileRoot,
       owner: await dependencies.readOwner(),
       signal: this.abort.signal,
@@ -1379,7 +1405,10 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         this.maskKnown,
         (text) => hidePrivateRoots(text, this.roots),
       ],
-      typedSecrets: () => [...this.typedSecrets(), ...this.learnerSecrets],
+      typedSecrets: () => [
+        ...this.typedSecrets(),
+        ...this.typedValues.values(),
+      ],
     })
     await this.requests.start()
     this.assertAccepting()
@@ -2392,6 +2421,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         cause: 'no baseline was read',
       },
       after,
+      maskKnown: this.maskKnown,
       observedAtMs: this.elapsedMs(),
       roots: this.roots,
     })

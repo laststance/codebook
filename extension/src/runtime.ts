@@ -580,6 +580,13 @@ export type ChromeExtensionRunInput = {
   ) => Promise<ChromeExtensionHistorySink | undefined>
   /** Why no history started, once `beginHistory` resolved to `undefined`; the Application view's header words it as `Not recorded · <reason>`. */
   historyUnavailable?: () => string | undefined
+  /**
+   * Asks the learner for values of the extension's storage (`seed.secrets`), one box each; the service hides each value everywhere before the run gets it.
+   * @returns The values by key; `undefined` when a box was closed or not answered in time.
+   */
+  askStoredValues?: (
+    keys: readonly string[],
+  ) => Promise<ReadonlyMap<string, string> | undefined>
   /** Told `true` when the Application view starts to wait for the editor window to come to the front, and `false` when that wait is over; the run resource says so meanwhile. */
   onWindowAwaited?: (isAwaited: boolean) => void
 }
@@ -1288,6 +1295,8 @@ export interface StudyEnvironment {
       repository: string
       title: string
       takesAnyLength?: true
+      /** Set for a value of a Chrome extension's storage, which the box then names. */
+      purpose?: { storageKey: string }
     },
     signal: AbortSignal,
   ): Promise<string | undefined>

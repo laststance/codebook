@@ -196,7 +196,11 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
         ? undefined
         : `${this.name}${CHROME_EXTENSION_WORKER_HOST_SESSION_SUFFIX}`
     this.registry = new ExtensionStopRegistry(input.run.stops)
-    this.output = new ExtensionOutputJournal(input.record, input.roots)
+    this.output = new ExtensionOutputJournal(
+      input.record,
+      input.roots,
+      input.maskKnownText,
+    )
     this.reportPhase = createPhaseReporter(
       input.onPhase,
       input.phaseStartedAtMs,

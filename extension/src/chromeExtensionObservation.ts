@@ -537,13 +537,25 @@ export function buildExtensionObserved(input: {
   after: ExtensionObservedRawRead
   observedAtMs: number
   roots: CauseRoots
+  /** Hides the values that the learner typed for the run. */
+  maskKnown?: (text: string) => string
 }): ChromeExtensionObserved {
   const changed = extensionObservationChanged(input.before, input.after)
   const isSecretValue = input.key !== undefined && isSecretName(input.key)
   return {
     kind: input.kind,
-    before: maskExtensionObservedRead(input.before, input.roots, isSecretValue),
-    after: maskExtensionObservedRead(input.after, input.roots, isSecretValue),
+    before: maskExtensionObservedRead(
+      input.before,
+      input.roots,
+      isSecretValue,
+      input.maskKnown,
+    ),
+    after: maskExtensionObservedRead(
+      input.after,
+      input.roots,
+      isSecretValue,
+      input.maskKnown,
+    ),
     ...(changed === undefined ? {} : { changed }),
     observedAtMs: input.observedAtMs,
   }

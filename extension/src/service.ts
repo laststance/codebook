@@ -689,6 +689,8 @@ interface ChromeExtensionRecordState {
   >
   /** Whether the run waits for its editor window to come to the front, where alone the editor shows the extension. */
   awaitsWindow?: boolean
+  /** Whether an input box asks the learner for a value of the extension's storage. */
+  isAsking?: boolean
   /** Let each `codebook_start` that waits answer when that wait begins, or at a stop of the opening: the run waits only a minute, and the chat has to tell the learner in time. A start that is sent again waits beside the first one. */
   answerStart: Set<() => void>
   /** Stops listening to the run's changes once the run is released. */
@@ -3261,7 +3263,7 @@ export class StudyService {
       this.chromeExtensionStartAnswerMs,
     )
     extension?.answerStart.delete(answer)
-    return hasNews && !extension?.awaitsWindow
+    return hasNews && !extension?.awaitsWindow && !extension?.isAsking
   }
 
   /** Whether a chrome-extension run stands at a stop of its opening whose values are read, so that the chat can explain it. @example this.standsAtOpeningStop(record) // => false once the run was ready */
@@ -4791,9 +4793,10 @@ export class StudyService {
               studyId,
               expectedRevision,
               chromeExtensionLearningMaterialContentSchema.parse(
-                withoutStopIndexes(content),
+                // The chat can have read a typed value on the page itself.
+                this.maskLearnerSecretsInData(withoutStopIndexes(content)),
               ),
-              explainers,
+              this.maskLearnerSecretsInData(explainers),
             ),
         )
         await this.refreshExtensionSummary(studyId)
@@ -6312,7 +6315,11 @@ export class StudyService {
   ): { whileAsking?: string } {
     const { record } = reading
     // The dialog of Review again has no pending call.
-    const dialogs = [record.operationsConfirmation, record.nodeServer]
+    const dialogs = [
+      record.operationsConfirmation,
+      record.nodeServer,
+      record.chromeExtension,
+    ]
     const isAsking =
       [state, libraryPhase, laravel?.state].includes('confirming') ||
       record.operationAsk !== undefined ||
@@ -9985,7 +9992,7 @@ export class StudyService {
    * @param ask - The environment's input box hook.
    * @param title - What the box is titled after the repository's name.
    * @param onFault - Decides what a throw of the box means when the wait was not aborted: it throws, or returns the answer to use.
-   * @param length - `takesAnyLength` for a secret that no picture can show, so the box asks for no least length.
+   * @param kind - `takesAnyLength` for a secret that no picture can show, so the box asks for no least length; `purpose` for a value of an extension's storage, which the box names.
    * @returns The typed secret, or `undefined` when the box was dismissed, the wait ended, or `onFault` gave none.
    * @example await this.promptLearnerSecret(record, ask, 'Password', () => undefined) // => 'typed secret'
    */
@@ -9994,7 +10001,7 @@ export class StudyService {
     ask: NonNullable<StudyEnvironment['askLearnerSecret']>,
     title: string,
     onFault: (error: unknown) => undefined,
-    length: { takesAnyLength?: true } = {},
+    kind: { takesAnyLength?: true; purpose?: { storageKey: string } } = {},
   ): Promise<string | undefined> {
     const signal = AbortSignal.any([
       AbortSignal.timeout(this.confirmationTimeoutMs),
@@ -10007,7 +10014,7 @@ export class StudyService {
           runId: record.id,
           repository: basename(this.environment.workspace),
           title,
-          ...length,
+          ...kind,
         },
         signal,
       )
@@ -10662,6 +10669,7 @@ export class StudyService {
       beginHistory: (identity) =>
         this.beginChromeExtensionHistory(record, identity),
       historyUnavailable: () => record.chromeExtension?.historyUnavailable,
+      askStoredValues: (keys) => this.askExtensionValues(record, keys),
       onWindowAwaited: (isAwaited) => {
         state.awaitsWindow = isAwaited
         if (isAwaited) for (const answer of state.answerStart) answer()
@@ -10677,6 +10685,43 @@ export class StudyService {
     if (this.stopping || record.stopping) return
     await run.prepare()
     record.prepared = true
+  }
+
+  /**
+   * Asks the learner for the values of `seed.secrets`, one masked box each. Each is registered as a secret before the run gets it, so nothing the service says or saves shows it, also after the run.
+   * @param record - The run, whose cancellation closes the box.
+   * @param keys - The storage keys, in the order of the declaration.
+   * @returns The values by key; `undefined` when a box was closed, or not answered in time.
+   * @example await this.askExtensionValues(record, ['token']) // => Map { 'token' => … }
+   */
+  private async askExtensionValues(
+    record: ChromeExtensionStudyRecord,
+    keys: readonly string[],
+  ): Promise<ReadonlyMap<string, string> | undefined> {
+    const ask = this.environment.askLearnerSecret
+    if (!ask) return undefined
+    const state = record.chromeExtension
+    state.isAsking = true
+    // The start answers now, so that the chat tells the learner of the box.
+    for (const answer of state.answerStart) answer()
+    try {
+      const values = new Map<string, string>()
+      for (const storageKey of keys) {
+        const value = await this.promptLearnerSecret(
+          record,
+          ask,
+          storageKey,
+          () => undefined,
+          { purpose: { storageKey } },
+        )
+        if (!value) return undefined
+        await this.registerLearnerSecrets([value])
+        values.set(storageKey, value)
+      }
+      return values
+    } finally {
+      state.isAsking = false
+    }
   }
 
   /**

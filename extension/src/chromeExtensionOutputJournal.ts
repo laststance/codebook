@@ -30,14 +30,17 @@ export class ExtensionOutputJournal {
   constructor(
     private readonly record: (type: string, detail?: unknown) => unknown,
     private readonly roots: CauseRoots,
+    /** Hides the values that the learner typed, before a line is cut. */
+    private readonly maskKnown: (text: string) => string = (text) => text,
   ) {}
 
   /**
    * Journals one output event of a context, or counts it as dropped past the cap.
    * @param context - The context whose thread printed.
-   * @param text - The raw output text.
+   * @param raw - The raw output text.
    */
-  add(context: ExtensionBrowserContext, text: string): void {
+  add(context: ExtensionBrowserContext, raw: string): void {
+    const text = this.maskKnown(raw)
     // Past the cap only the count grows.
     if (this.journaled >= EXTENSION_OUTPUT_EVENT_LIMIT) {
       this.dropped += 1
