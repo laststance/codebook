@@ -751,6 +751,8 @@ export type RuntimeControl = Readonly<{
   signal: AbortSignal
   deadlineAt: number
   preparationDeadlineAt: number
+  /** Moves the service's own end of the run by the time in which the project's server works on what the run asked of it ({@link ServerAnswerWait}); negative to move it back. */
+  moveDeadline?: (milliseconds: number) => void
   /** The service's id of the run, which an operation's log id (`<runId>#<operationIndex>`) and Output > Codebook lines name; the run's own id when absent. */
   runId?: RunId
   /** Receives one plain Output > Codebook line per operation event of a version 3 run (dispatch, receipt, effect, refusal); the lines never hold a secret. */
@@ -816,6 +818,8 @@ export type LaravelRunView = {
  * @example 'saved' // the app opens signed in
  */
 export type BrowserSessionStart = 'fresh' | 'saved'
+/** What the learner waits for while a run is on its way to its entry page ({@link describePreparationStep}), and the moment its seconds count from (epoch milliseconds). */
+export type PreparationWait = { text: string; startedAtMs: number }
 export type ConfiguredRuntimeView = {
   runId: RuntimeId
   /** The origin the owned app listens on (the project's own port), once it is ready. */
@@ -844,6 +848,8 @@ export type ConfiguredRuntimeView = {
   libraryPhase?: 'confirming' | 'building'
   /** Set while the run waits for its editor window to come to the front, because the editor shows the application only there. */
   awaitsWindow?: true
+  /** What a run on its way to its entry page waits for, in one sentence, and since when; absent at a pause and once the page stands there. */
+  preparationWait?: PreparationWait
   /** The route a Next run in a workspace with a Pages folder resolved its entry path to, once known: the router that serves it, the manifest key, and for a Pages route its workspace-relative source. Absent for a Vite run and a Next run in a workspace without a Pages folder. */
   nextRoute?: { router: NextRouterName; route: string; source?: string }
   /** The `next` package version of a Pages run that declares server stops, once read. */
@@ -865,7 +871,7 @@ export type ConfiguredRuntimeView = {
   /** The Laravel application of a `laravel-dev` run: how far its start came, the versions and addresses once known, what the run adds to PHP's environment, PHP's last lines after a failure or for a stop that was not reached, and the process group whose end could not be confirmed. */
   laravel?: LaravelRunView
   status: string
-  /** The milliseconds preparation was held at continued preparation pauses and entry-load pauses, and by the learner's answer to a library build and that build: the setup deadline moved by that much, so the run resource's `preparationDeadlineAt` moves with it. Absent until there was such a time. */
+  /** The milliseconds preparation was held at continued preparation pauses and entry-load pauses, by the learner's answer to a library build and that build, and by the server's work on the entry page (its whole limit while that is under way, {@link SERVER_ANSWER_LIMIT_MS}): the setup deadline moved by that much, so the run resource's `preparationDeadlineAt` moves with it. Absent until there was such a time. */
   preparationHeldMs?: number
   /** Present as `false` when the configuration declares a server stop: Codebook loads the page once before it arms a render stop, so the render code of that load (a first cache fill included) is not observed; a module evaluation that paused in the preparation window is observed and has its own pause. */
   firstExecutionObserved?: false

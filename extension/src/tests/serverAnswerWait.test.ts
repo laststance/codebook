@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+
+import { ServerAnswerWait } from '../configuredBrowserRun/serverAnswerWait'
+
+/**
+ * Makes a wait whose clock the test drives.
+ * @param context - The test, which owns the clock.
+ * @returns The wait, `pass` to let time go by, and `moved`, by how much the run's limits stand later than at first.
+ */
+function waitWithClock(context: TestContext) {
+  context.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  let movedMs = 0
+  const wait = new ServerAnswerWait({
+    moveDeadlines: (milliseconds) => {
+      movedMs += milliseconds
+    },
+  })
+  return {
+    wait,
+    pass: (seconds: number): void => context.mock.timers.tick(seconds * 1_000),
+    moved: (): number => movedMs,
+  }
+}
+
+// Value: protects=the learner's time at the stops, which a slow compile must not shorten; fails_when=the run's limits do not move by exactly the time that the server took; no_claim=the timers of a run
+test('the time in which the server worked, and no more, is added to the limits of the run', (context) => {
+  // Arrange
+  const { wait, pass, moved } = waitWithClock(context)
+
+  // Act
+  wait.begin()
+  const movedDuringWait = moved()
+  pass(280)
+  wait.begin()
+  pass(120)
+  wait.end()
+
+  // Assert
+  assert.equal(movedDuringWait, 900_000)
+  assert.equal(moved(), 400_000)
+})
+
+// Value: protects=the time a learner reads at a pause in the very request that is waited for; fails_when=it counts as the server's work, so the limit passes while the server stands still; no_claim=which pauses hold a request
+test('the time at a pause is no work of the server', (context) => {
+  // Arrange
+  const { wait, pass, moved } = waitWithClock(context)
+  wait.begin()
+  pass(100)
+
+  // Act
+  wait.hold()
+  pass(3_000)
+  const leftAtPause = wait.leftMs()
+  wait.release()
+  pass(50)
+  const startedAtMs = wait.startedAtMs
+  wait.end()
+
+  // Assert
+  assert.equal(leftAtPause, 800_000)
+  assert.equal(startedAtMs, 1_000_000 + 3_000_000)
+  assert.equal(moved(), 150_000)
+})
+
+// Value: protects=a page that the server still works on when a limit of the entry load passes; fails_when=the wait ends although the answer is owed, or goes on without end once it came; no_claim=what the run does then
+test('a late answer is waited for, and the page then has its usual time', (context) => {
+  // Arrange
+  const { wait, pass } = waitWithClock(context)
+
+  // Act
+  const beforeAnyRequest = wait.restMs(20_000)
+  wait.begin()
+  pass(60)
+  const whileOwed = wait.restMs(20_000)
+  wait.end()
+  pass(5)
+  const afterAnswer = wait.restMs(20_000)
+  pass(15)
+  const onceOver = wait.restMs(20_000)
+  wait.begin()
+  pass(900)
+  const pastTheLimit = wait.restMs(20_000)
+
+  // Assert
+  assert.deepEqual(
+    { beforeAnyRequest, whileOwed, afterAnswer, onceOver, pastTheLimit },
+    {
+      beforeAnyRequest: 0,
+      whileOwed: 1_000,
+      afterAnswer: 15_000,
+      onceOver: 0,
+      pastTheLimit: 0,
+    },
+  )
+})

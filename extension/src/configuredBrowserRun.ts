@@ -37,6 +37,7 @@ import { PauseBinding } from './configuredBrowserRun/pauseBinding'
 import { createPauseBindingHost } from './configuredBrowserRun/pauseBindingHost'
 import type { PhpStops } from './configuredBrowserRun/phpStops'
 import { createPhpStopsHost } from './configuredBrowserRun/phpStopsHost'
+import { ServerAnswerWait } from './configuredBrowserRun/serverAnswerWait'
 import { SessionCookies } from './configuredBrowserRun/sessionCookies'
 import { StopBinding } from './configuredBrowserRun/stopBinding'
 import { createStopBindingHost } from './configuredBrowserRun/stopBindingHost'
@@ -123,6 +124,8 @@ import {
   SERVER_STOP_PAGE_NOT_DRAWN_TEXT,
   REPOSITORY_MAP_LIMIT_BYTES,
   REPOSITORY_SETUP_TIMEOUT_MS,
+  SERVER_ANSWER_LIMIT_MS,
+  SERVER_REQUEST_CEILING_MS,
   REPOSITORY_SOURCE_LIMIT_BYTES,
   VITE_PAGE_GENERATION_LIMIT,
   VITE_SETUP_STEPS,
@@ -416,6 +419,7 @@ import { declaresViteServerStop } from './utils/declaresViteServerStop'
 import { describeCdpPause, type CdpPausePlace } from './utils/describeCdpPause'
 import type { NextEntryResponse } from './utils/describeNextEntryResponse'
 import { describeNextLaunchFailure } from './utils/describeNextLaunchFailure'
+import { describePreparationStep } from './utils/describePreparationStep'
 import { describePressRefusal } from './utils/describePressRefusal'
 import { describeRenderRunMessage } from './utils/describeRenderRunMessage'
 import { detectPackedLibraryStop } from './utils/detectPackedLibraryStop'
@@ -472,9 +476,11 @@ import {
   type FrameDocument,
   isSameFrameDocument,
 } from './utils/isSameFrameDocument'
+import { isServerCompiling } from './utils/isServerCompiling'
 import { isUndrawnPaintRead } from './utils/isUndrawnPaintRead'
 import { isViteServedCopyOfSource } from './utils/isViteServedCopyOfSource'
 import type { TextMasker } from './utils/keptRequestPathOf'
+import { lastPrintedLineOf } from './utils/lastPrintedLineOf'
 import { lastSourceUrlOf } from './utils/lastSourceUrlOf'
 import type { launchDevelopmentServer } from './utils/launchDevelopmentServer'
 import {
@@ -567,7 +573,10 @@ import type { ApiProcessState } from './utils/readApiProcessState'
 import { readCappedBody } from './utils/readCappedBody'
 import { readDeclaredDevelopmentPort } from './utils/readDeclaredDevelopmentPort'
 import type { DevelopmentServerLayer } from './utils/readDevelopmentBundle'
-import { ReadinessEntryRecord } from './utils/readinessEntryRecord'
+import {
+  ReadinessEntryRecord,
+  type ReadinessObserver,
+} from './utils/readinessEntryRecord'
 import { readLibraryPackageName } from './utils/readLibraryPackageName'
 import {
   readNextPagesState,
@@ -711,6 +720,7 @@ import {
 import { takenStopPosition } from './utils/takenStopPosition'
 import { thrownMessage } from './utils/thrownMessage'
 import { fieldNoteOf, valueCheckOf } from './utils/typedTextWords'
+import { unansweredServerText } from './utils/unansweredServerText'
 import { unavailableImageReasonOf } from './utils/unavailableImageReasonOf'
 import { unreadRequiredInspections } from './utils/unreadRequiredInspections'
 import { tellsWindowFocus, untilWindowFocus } from './utils/untilWindowFocus'
@@ -778,6 +788,13 @@ const FIRST_BUNDLE_SETUP_STEPS: Partial<
   'expo-web-dev': VITE_SETUP_STEPS.bundlingExpo,
   'static-page': VITE_SETUP_STEPS.waitingForServer,
 }
+
+/** The steps in which the server owes the whole application, not one page of it. */
+const BUNDLE_SETUP_STEPS: ReadonlySet<ViteSetupStep> = new Set([
+  VITE_SETUP_STEPS.startingReactScripts,
+  VITE_SETUP_STEPS.waitingForFirstCompile,
+  VITE_SETUP_STEPS.bundlingExpo,
+])
 
 const DEVELOPMENT_SERVER_ADAPTERS: Record<
   DevelopmentServerAdapterName,
@@ -897,8 +914,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readonly libraryBudget = { readBytes: 0, spentMs: 0 }
   /** The adapter of the configuration, chosen at the start of preparation. */
   private adapter?: DevelopmentServerAdapter
-  /** The setup step reached, named when the setup deadline expires. */
-  private setupStep: ViteSetupStep = VITE_SETUP_STEPS.validatingProject
+  /** The setup step reached and since when, named when the setup deadline expires and while the learner waits; {@link setupStep} sets both. */
+  private viteStep: { step: ViteSetupStep; sinceMs: number } = {
+    step: VITE_SETUP_STEPS.validatingProject,
+    sinceMs: Date.now(),
+  }
+  /** Follows what the project's server owes the run; the run's own limits stand still meanwhile. */
+  private readonly serverAnswer = new ServerAnswerWait({
+    moveDeadlines: (milliseconds) => this.moveDeadlines(milliseconds),
+  })
+  /** Whether the entry page stands ready for the first operation; the server's answers are the operations' from then on ({@link PageWay}). */
+  private isEntryShown = false
+  /** When the whole run ends (epoch milliseconds); {@link moveDeadlines} moves it. */
+  private runDeadlineAt = 0
   /** When the setup budget ends (epoch milliseconds); bounds the wait for the Vite dependency optimizer. */
   private preparationDeadlineAt = 0
   /** The length of the setup budget (milliseconds), named by the setup-deadline refusal. */
@@ -1180,8 +1208,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private hasBrowserSessionEnded = false
   /** Settles the library finalization's wait for the browser participant's session to end, while it waits. */
   private browserSessionEnded?: () => void
-  /** The Next setup step reached; a Pages run's setup deadline names it ({@link setupDeadlineText}). The Vite step stays in {@link setupStep}. */
-  private nextSetupStep: NextSetupStep = NEXT_SETUP_STEPS.validatingProject
+  /** The Next setup step reached and since when; a Pages run's setup deadline names it ({@link setupDeadlineText}). {@link nextSetupStep} sets both; the Vite step stays in {@link viteStep}. */
+  private nextStep: { step: NextSetupStep; sinceMs: number } = {
+    step: NEXT_SETUP_STEPS.validatingProject,
+    sinceMs: Date.now(),
+  }
   /** The Pages route of a Next run on the Pages path, with the run's one discovery cache; set once the entry path resolved as a Pages route. The setup-deadline text, the seal and the Pages-only checks read it; every other run leaves it unset. */
   private pagesRun?: NextPagesEntry & { cache: NextPagesDiscoveryCache }
   /** The `next` package version of a Pages run, once its entry resolved: quoted by a not-reached failure and by the journal entry of a renderer text the patterns do not recognise. */
@@ -1214,10 +1245,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readonly unconfirmedReasonBySnapshot = new Map<string, string>()
   /** How many hits of the run ended `verdict-error`, which numbers the log ids of their Output lines. */
   private verdictErrorCount = 0
+  /** Lets the wait for the server run from each request of Codebook's own to its answer. */
+  private readonly serverAnswerFollower = {
+    sent: (): void => this.beginServerAnswer(),
+    closed: (): void => this.endServerAnswer(),
+  }
   /** Codebook's own readiness request for the entry (D14): open from its send, journaled once when it closes. */
   private readonly readiness = new ReadinessEntryRecord(
     (detail) => this.evidence.record('readiness.entry-request', detail),
     () => this.evidence.elapsedMs(),
+    this.serverAnswerFollower,
   )
   /** True once the workspace is known to have a Pages folder, before its entry resolved: a setup deadline then names `NEXT_SETUP_DEADLINE` unless the entry resolved as an App route ({@link setupDeadlineText}). */
   private pagesCapable = false
@@ -2837,6 +2874,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   ): Promise<Result> {
     clearTimeout(this.progressTimer)
     const startedAt = Date.now()
+    // The seconds that the learner reads are those of this step.
+    this.viteStep = { ...this.viteStep, sinceMs: startedAt }
+    this.nextStep = { ...this.nextStep, sinceMs: startedAt }
     let didSucceed = false
     try {
       const result = await work()
@@ -2848,11 +2888,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       // The run resource's setup deadline moves with the runtime's own.
       this.preparationHeldMs += pausedMs
       // A step that threw (decline, unsupported, build failure, stop) is not followed by a timer: a setup timeout must not overwrite the real error.
-      if (didSucceed && !this.cleaning)
-        this.progressDeadline(
-          Math.max(1, this.preparationDeadlineAt - Date.now()),
-          () => this.expireSetupBudget(this.preparationBudgetMs),
-        )
+      if (didSucceed && !this.cleaning) this.armSetupDeadline()
     }
   }
 
@@ -3267,11 +3303,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Starts the run's two deadlines, the preparation's and the whole run's, each from the service's own moment when it gave one.
    * Called first by {@link prepareOwned}.
-   * @returns When the whole run ends, which also bounds the preparation of the sources.
    * @throws When one of them has passed already.
-   * @example const deadlineAt = this.startDeadlines()
+   * @example this.startDeadlines()
    */
-  private startDeadlines(): number {
+  private startDeadlines(): void {
     const now = Date.now(),
       preparationDeadlineAt =
         this.options.control?.preparationDeadlineAt ??
@@ -3282,21 +3317,253 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       throw new Error('Repository preparation deadline already expired')
     this.preparationDeadlineAt = preparationDeadlineAt
     this.preparationBudgetMs = preparationDeadlineAt - now
-    // The text is read at expiry: a Next run learns only after its route manifests whether it is a Pages run.
-    this.progressDeadline(preparationDeadlineAt - now, () =>
-      this.expireSetupBudget(preparationDeadlineAt - now),
-    )
+    this.armSetupDeadline()
+    this.runDeadlineAt = deadlineAt
+    this.armRunDeadline()
+  }
+
+  /** Bounds the reads of the run's sources, also those before each continue, by the run's own end, which moves with the server's work ({@link moveDeadlines}). Called by {@link prepareOwned}. @example await this.sources.prepare(anchors, this.sourceControl()) */
+  private sourceControl(): { signal: AbortSignal; deadlineAt: number } {
+    const readDeadline = (): number => this.runDeadlineAt
+    return {
+      signal: this.abort.signal,
+      get deadlineAt(): number {
+        return readDeadline()
+      },
+    }
+  }
+
+  /** Starts the timer of the whole run anew for its present end. Called by {@link startDeadlines} and {@link moveDeadlines}. @example this.armRunDeadline() */
+  private armRunDeadline(): void {
+    clearTimeout(this.runTimer)
+    const leftMs = Math.max(1, this.runDeadlineAt - Date.now())
     this.runTimer = setTimeout(
       () =>
         this.fail(
           this.expiredDeadlineText(
             'Repository whole-run deadline exceeded',
-            deadlineAt - now,
+            leftMs,
           ),
         ),
-      deadlineAt - now,
+      leftMs,
     )
-    return deadlineAt
+  }
+
+  /**
+   * Moves the ends of the preparation and of the whole run, here and in the service, by a time in which the project's server works: it is neither Codebook's nor the learner's.
+   * Called by {@link ServerAnswerWait}, on when a wait begins and back when it ends.
+   * @param milliseconds - The time; negative to move them back.
+   * @example this.moveDeadlines(900_000)
+   */
+  private moveDeadlines(milliseconds: number): void {
+    this.preparationDeadlineAt += milliseconds
+    // The run resource's setup deadline moves with the runtime's own.
+    this.preparationHeldMs += milliseconds
+    this.runDeadlineAt += milliseconds
+    this.options.control?.moveDeadline?.(milliseconds)
+    // A run without its timer has ended, or has not started its limits.
+    if (this.runTimer !== undefined && !this.cleaning) this.armRunDeadline()
+  }
+
+  /**
+   * Starts the limit that bounds the preparation now: the one of the server's answer while the server owes one, else what is left of the setup budget.
+   * Called whenever a step or a pause that had a limit of its own is over.
+   * @example this.armSetupDeadline()
+   */
+  private armSetupDeadline(): void {
+    if (this.serverAnswer.isOpen) {
+      this.progressDeadline(Math.max(1, this.serverAnswer.leftMs()), () =>
+        this.expireServerAnswer(),
+      )
+      return
+    }
+    // The text is read at expiry: a Next run learns only after its route manifests whether it is a Pages run.
+    this.progressDeadline(
+      Math.max(1, this.preparationDeadlineAt - Date.now()),
+      () => this.expireSetupBudget(this.preparationBudgetMs),
+    )
+  }
+
+  /**
+   * Notes that the server got a request whose answer it works on, a page's or the first bundle's, and lets its own limit run in place of the setup budget.
+   * Called right before Codebook's own request ({@link ReadinessEntryRecord}), and for the browser's ({@link watchEntryRequest}).
+   * @example this.beginServerAnswer()
+   */
+  private beginServerAnswer(): void {
+    this.serverAnswer.begin()
+    this.armSetupDeadlineOfStep()
+  }
+
+  /** Notes that the server owes nothing any more; the setup budget goes on with what it had left. Called at the answer, and when what was asked for failed. @example this.endServerAnswer() */
+  private endServerAnswer(): void {
+    if (!this.serverAnswer.isOpen) return
+    this.serverAnswer.end()
+    this.armSetupDeadlineOfStep()
+  }
+
+  /** Starts {@link armSetupDeadline} unless another limit holds: that of a pause, of the entry load, whose own limits ask {@link ServerAnswerWait.restMs}, or none since the run is over. Called when a wait for the server begins or ends. */
+  private armSetupDeadlineOfStep(): void {
+    if (
+      this.status === 'preparing' &&
+      !this.cleaning &&
+      !this.holdingPause &&
+      !this.entryLoad
+    )
+      this.armSetupDeadline()
+  }
+
+  /**
+   * Runs one step in which the server works on the application, so that its time counts as the server's.
+   * Called by {@link prepareOwned} for the first bundle, and by {@link confirmAppEntry}.
+   * @param work - The step.
+   * @throws What the step threw.
+   * @example await this.whileServerWorks(() => this.waitForServerSettledWithinBudget(adapter))
+   */
+  private async whileServerWorks(work: () => Promise<void>): Promise<void> {
+    this.beginServerAnswer()
+    await work()
+    this.endServerAnswer()
+  }
+
+  /**
+   * Follows the browser's own request for the entry page, so that a server which has not answered it yet is waited for like one that compiles.
+   * Called by {@link trackBrowserRequests} for a version 3 run.
+   * @param cdp - The page's channel.
+   * @returns The event names to subscribe.
+   * @example events.push(...this.watchEntryRequest(cdp))
+   */
+  private watchEntryRequest(cdp: Cdp): string[] {
+    let entryRequestId: string | undefined
+    const noteEnd = ({ requestId }: { requestId: string }): void => {
+      if (requestId !== entryRequestId) return
+      entryRequestId = undefined
+      this.endServerAnswer()
+    }
+    cdp.on(
+      'Network.requestWillBeSent',
+      ({ type, frameId, requestId, request }) => {
+        // Before its first document the page has no frame but the main one.
+        const isMainFrame =
+          this.mainFrameId === undefined || frameId === this.mainFrameId
+        if (type !== 'Document' || !isMainFrame || this.isEntryShown) return
+        // What another site takes for its answer is no work of the project's server.
+        if (this.awaitedDocument.isOtherSite(request.url)) return
+        entryRequestId = requestId
+        this.beginServerAnswer()
+      },
+    )
+    // Next streams a page: its answer begins before a slow part of it is there, so only the whole answer ends the wait.
+    cdp.on('Network.loadingFinished', noteEnd)
+    cdp.on('Network.loadingFailed', noteEnd)
+    return [
+      'Network.requestWillBeSent',
+      'Network.loadingFinished',
+      'Network.loadingFailed',
+    ]
+  }
+
+  /** The entry page's path as a sentence may name it: masked, without the values of its query, and cut. @example this.shownEntryPath() // => '/shop?token=<redacted>' */
+  private shownEntryPath(): string {
+    return this.maskRunText(
+      redactNextEntryPath(this.definition.configuration.entryPath ?? '/'),
+    )
+  }
+
+  /** Whether the server's output says that it compiles; asked only while the server owes an answer. @example this.isServerCompiling() // => true after '○ Compiling /shop ...' */
+  private isServerCompiling(): boolean {
+    return this.app?.judgeRawOutput(isServerCompiling) ?? false
+  }
+
+  /**
+   * Words the end of the wait for a server that lived and did not answer.
+   * Called by {@link expireServerAnswer} and by the texts of the entry load ({@link withUnansweredServer}).
+   * @returns The sentences of {@link unansweredServerText}.
+   */
+  private unansweredServerWords(): string {
+    const line = lastPrintedLineOf(this.app?.outputTail() ?? '')
+    return unansweredServerText({
+      undone: BUNDLE_SETUP_STEPS.has(this.viteStep.step)
+        ? 'finished compiling the application'
+        : `answered ${this.shownEntryPath()}`,
+      isCompiling: this.isServerCompiling(),
+      lastLine: line === undefined ? undefined : this.maskRunText(line),
+    })
+  }
+
+  /** Adds {@link unansweredServerWords} to a failure's text when the server still owes the entry page. @example this.withUnansweredServer('The entry page did not finish loading.') */
+  private withUnansweredServer(text: string): string {
+    return this.serverAnswer.isOpen
+      ? `${text} ${this.unansweredServerWords()}`
+      : text
+  }
+
+  /**
+   * Closes Codebook's readiness request with outcome `timeout` and words the failure of a run whose server lived for {@link SERVER_ANSWER_LIMIT_MS} without an answer.
+   * Called at expiry of the limit that {@link armSetupDeadline} started. The text begins as that of an expired setup budget, so the service tells what the request may have changed ({@link withSetupDeadlineSideEffects}).
+   * @returns The failure text.
+   * @example this.expireServerAnswer() // => 'Repository setup deadline exceeded. The development server was still running and had not answered /shop after 15 minutes; …'
+   */
+  private expireServerAnswer(): string {
+    return this.withUnansweredServer(
+      withFinalPeriod(this.expireSetupBudget(SERVER_ANSWER_LIMIT_MS)),
+    )
+  }
+
+  /** The Vite step reached; setting another one starts its seconds. Every adapter but Next's is told by it. */
+  private get setupStep(): ViteSetupStep {
+    return this.viteStep.step
+  }
+
+  private set setupStep(step: ViteSetupStep) {
+    if (step !== this.viteStep.step)
+      this.viteStep = { step, sinceMs: Date.now() }
+  }
+
+  /** The Next step reached; setting another one starts its seconds. */
+  private get nextSetupStep(): NextSetupStep {
+    return this.nextStep.step
+  }
+
+  private set nextSetupStep(step: NextSetupStep) {
+    if (step !== this.nextStep.step)
+      this.nextStep = { step, sinceMs: Date.now() }
+  }
+
+  /**
+   * Tells what the run waits for while it is on its way to the entry page, and since when.
+   * Called by {@link view}.
+   * @returns
+   * - While the server owes the page or the first bundle: that, counted from the request, the time at pauses left out
+   * - While the run prepares otherwise: its setup step
+   * - Nothing at a pause, and once the entry page stands there
+   * @example this.preparationWaitView() // => { preparationWait: { text: 'The development server is compiling /shop.', startedAtMs: 1767139200000 } }
+   */
+  private preparationWaitView(): Pick<
+    ConfiguredRuntimeView,
+    'preparationWait'
+  > {
+    const isWaiting =
+      this.status === 'preparing' ||
+      (this.entryLoad !== undefined && this.status === 'resuming')
+    if (!isWaiting || this.acceptedStop) return {}
+    const { step, sinceMs } =
+      this.definition.configuration.adapter === 'next-dev-webpack'
+        ? this.nextStep
+        : this.viteStep
+    const startedAtMs = this.serverAnswer.startedAtMs
+    return {
+      preparationWait: {
+        text: describePreparationStep(
+          step,
+          this.shownEntryPath(),
+          startedAtMs === undefined
+            ? undefined
+            : { isCompiling: this.isServerCompiling() },
+        ),
+        // A step that began after the request is not about the server any more.
+        startedAtMs: Math.max(startedAtMs ?? 0, sinceMs),
+      },
+    }
   }
 
   /**
@@ -3342,6 +3609,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         this.assertAppPortFree(declared, refuse),
       onStep: (step): void => {
         this.setupStep = step
+        // react-scripts compiles the whole application before it listens, so its start is the server's work already.
+        if (step === VITE_SETUP_STEPS.startingReactScripts)
+          this.beginServerAnswer()
       },
       onDeclaredPort: (declared): void => {
         this.portSource = declared.source
@@ -3457,7 +3727,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /** Acquires source/build/browser in order while every returned resource remains owned across cancellation. @example await this.prepareOwned() */
   private async prepareOwned(): Promise<void> {
-    const deadlineAt = this.startDeadlines()
+    this.startDeadlines()
     await this.evidence.initialize()
     this.alive()
     // A run that declares reverseProxy resolves its host before anything starts or is leased (D20, D25).
@@ -3491,7 +3761,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.alive()
     this.preparedSources = await this.sources.prepare(
       this.definition.descriptor.anchors,
-      { signal: this.abort.signal, deadlineAt },
+      this.sourceControl(),
     )
     this.alive()
     await this.verifySources()
@@ -3566,7 +3836,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const firstBundleStep = FIRST_BUNDLE_SETUP_STEPS[adapter.name]
     if (firstBundleStep) {
       this.setupStep = firstBundleStep
-      await this.waitForServerSettledWithinBudget(adapter)
+      await (adapter.name === 'static-page'
+        ? this.waitForServerSettledWithinBudget(adapter)
+        : this.whileServerWorks(() =>
+            this.waitForServerSettledWithinBudget(adapter),
+          ))
       this.alive()
       // A react-scripts library run is refused here when the report does not show the packed library compiled (decision D13): the page would run the installed copy. The read waits, within the route's bound, for the preload's line written at emit.
       await this.reactScriptsLibraryRoute?.awaitRedirectApplied(
@@ -3715,6 +3989,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.alive()
     await this.capture('before')
     this.alive()
+    // The page shows what the run needs of it: a part that the server still sends is waited for no longer.
+    this.isEntryShown = true
+    this.serverAnswer.end()
     clearTimeout(this.progressTimer)
     // A cancelled deadline leaves no bound for {@link restoreActiveBound} to re-arm.
     this.activeBound = undefined
@@ -4008,11 +4285,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.evidence.record('run.saved-session-released')
   }
 
-  /** Returns the readiness observer when the server may execute project code during entry readiness (Next or custom Vite servers). */
-  private readinessObserverFor(adapter: DevelopmentServerAdapter) {
+  /** Returns who hears of Codebook's own request for the entry page: the run's record when the server may execute project code for it (Next or custom Vite servers), else the wait for its answer alone. */
+  private readinessObserverFor(
+    adapter: DevelopmentServerAdapter,
+  ): ReadinessObserver {
     return adapter.name === 'next-dev-webpack' || this.viteCustomAppType
       ? this.readiness.observer
-      : undefined
+      : this.serverAnswerFollower
   }
 
   /**
@@ -4184,14 +4463,31 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.holdEntryBehindSignIn(entry.redirectsToSignIn)
       return origin
     }
-    await this.app!.confirmAppEntry(
-      this.abort.signal,
-      entryPath,
-      entry,
-      this.readiness.observer,
-      this.declaredOrigin(),
-    )
+    await this.confirmAppEntry(entryPath, entry)
     return origin
+  }
+
+  /**
+   * Has the launcher judge the answer of an App route. A redirected root is asked again, which compiles the page it leads to, so the time counts as the server's.
+   * Called by {@link readyOperationsEntry} and {@link resolvePagesCapableRoute}.
+   * @param entryPath - The configured entry path.
+   * @param entry - The answer already read.
+   * @throws Today's App readiness failures.
+   * @example await this.confirmAppEntry('/', { status: 307, location: { sameOrigin: true, path: '/en' } })
+   */
+  private async confirmAppEntry(
+    entryPath: string,
+    entry: NextEntryResponse,
+  ): Promise<void> {
+    await this.whileServerWorks(() =>
+      this.app!.confirmAppEntry(
+        this.abort.signal,
+        entryPath,
+        entry,
+        this.readiness.observer,
+        this.declaredOrigin(),
+      ),
+    )
   }
 
   /**
@@ -4506,7 +4802,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     await this.selectServer({ pauseForSourceMap: true })
     this.serverSelectedEarly = true
     const session = this.participants.server.selected!
-    const timeout = createHoldAwareTimeout(REPOSITORY_SETUP_TIMEOUT_MS)
+    const timeout = createHoldAwareTimeout(SERVER_REQUEST_CEILING_MS)
     const window: PreparationWindow = {
       request: 'readiness',
       provisional: [],
@@ -5477,10 +5773,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     window.timeout.release()
     // The request goes on and may evaluate the next provisional module: that pause is Codebook's too.
     this.openCausalWindow('server')
-    this.progressDeadline(
-      Math.max(1, this.preparationDeadlineAt - Date.now()),
-      () => this.expireSetupBudget(this.preparationBudgetMs),
-    )
+    this.armSetupDeadline()
   }
 
   /**
@@ -5632,7 +5925,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           await waitUntil(
             () => window.heldAtMs === undefined,
             'the held preparation pause to be continued',
-            REPOSITORY_RUN_TIMEOUT_MS,
+            SERVER_REQUEST_CEILING_MS,
             this.abort.signal,
           )
           continue
@@ -5658,6 +5951,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.setupStep = VITE_SETUP_STEPS.loadingEntryPage
     this.nextSetupStep = NEXT_SETUP_STEPS.loadingEntryPage
     this.navigationRequested = true
+    // The answer to Codebook's own request says nothing about this load.
+    this.serverAnswer.forgetAnswer()
     // The entry load's requests are timed from here (window 0); the real load after a warm-up starts it again.
     this.pageRequestLog?.noteEntryRequested(Date.now())
     // Only the real entry load names the requested page's document; the warm-up's page is another one.
@@ -5671,8 +5966,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         {
           url: `${this.entryOrigin()}${this.definition.configuration.entryPath ?? '/'}`,
         },
-        // A pause before the shell flush holds the answer until the last continue: the entry-load rules, not the request's own timer, bound the wait (X17).
-        options.answerMayBeHeld ? REPOSITORY_RUN_TIMEOUT_MS : undefined,
+        // The server may still work on the page, and a pause before the shell flush holds the answer until the last continue: the run's own limits, not the request's timer, bound the wait (X17).
+        SERVER_REQUEST_CEILING_MS,
       )
       .then((answer: Partial<Protocol.Page.NavigateResponse> | undefined) => {
         // Chrome answers once the document commits: a pause the run received before the commit event is bound to this document ({@link documentAtPauseOf}).
@@ -5767,12 +6062,14 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         entry.done.promise,
         'entry page load',
         this.abort.signal,
-        REPOSITORY_RUN_TIMEOUT_MS,
+        SERVER_REQUEST_CEILING_MS,
       )
     } finally {
       clearInterval(entry.timer)
     }
     this.alive()
+    // The document is complete, so its answer is there, whether or not the browser has said so yet.
+    this.serverAnswer.end()
     this.entryLoad = undefined
     // The entry page loaded: the rest of the preparation no longer runs under the entry-load bound (its text would name a pause that is over).
     this.progressDeadline(ACTIVE_TIMEOUT_MS, () =>
@@ -5895,10 +6192,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.holdEntryBrowserLoadDeadline()
    */
   private holdEntryBrowserLoadDeadline(): void {
-    this.progressDeadline(
-      Math.max(1, this.preparationDeadlineAt - Date.now()),
-      () => this.expireSetupBudget(this.preparationBudgetMs),
-    )
+    this.armSetupDeadline()
   }
 
   /**
@@ -7303,6 +7597,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.entryPauseHeldAtMs = undefined
     // Before the resume: a hit that follows it holds the page's time anew.
     this.pageWay?.noteLetGo()
+    this.serverAnswer.release()
     await this.sendOwnedResume(
       participant.selected!,
       pause.threadId,
@@ -7635,7 +7930,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const remaining = this.entryRenderStops(),
       stop = limitedStop ?? remaining[0] ?? this.stops[this.stopIndex]!,
       place = this.stopBinding.declaredAt(stop),
-      isPages = this.isPagesServerStop(stop)
+      isPages = this.isPagesServerStop(stop),
+      seconds =
+        (this.serverAnswer.isOpen
+          ? SERVER_ANSWER_LIMIT_MS
+          : ACTIVE_TIMEOUT_MS) / MILLISECONDS_PER_SECOND
     this.operationFailure ??= {
       code: 'SERVER_STOP_NOT_REACHED',
       operationIndex: 0,
@@ -7654,21 +7953,28 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         ...(isPages ? { pages: this.pagesFailureFacts(place) } : {}),
       },
     }
+    // A limit that passed while the server owed the page says so; the other two endings are not about time.
+    const withServer = (text: string): string =>
+      how === 'not-hit' ? this.withUnansweredServer(text) : text
     if (isPages)
       return formatRefusalFailure(
         'SERVER_STOP_NOT_REACHED',
-        pagesNotReachedMessage({
-          place,
-          phase: 'entry-render',
-          how,
-          seconds: ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND,
-          resumedHits: this.pagesLedger.resumedHitsOf(place),
-        }),
+        withServer(
+          pagesNotReachedMessage({
+            place,
+            phase: 'entry-render',
+            how,
+            seconds,
+            resumedHits: this.pagesLedger.resumedHitsOf(place),
+          }),
+        ),
       )
     const opening =
       how === 'load-first'
         ? `The page finished without reaching declared stop ${place}.`
-        : `The page did not reach declared stop ${place} within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s of the entry navigation.`
+        : withServer(
+            `The page did not reach declared stop ${place} within ${seconds} s of the entry navigation.`,
+          )
     // A stop the preparation window covered would have paused at its module's first evaluation, so module scope is no longer a cause of its own; the other candidates are named instead.
     const candidates = this.preparationCoveredStops.has(stop.declaredIndex)
       ? 'It may have run only while Codebook prepared the page (a module Next evaluated before the stop could be armed, or a cached result), the entry route may not import its module, or this render did not reach it. Check that the entry route imports the module and that the line runs when the module loads, or declare the stop inside the component or function that runs on every render, then start a new run.'
@@ -7707,7 +8013,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
     return formatRefusalFailure(
       'ENTRY_LOAD_TIMEOUT',
-      `The entry page did not finish loading within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s after its last entry-load pause. Start a new run; if it repeats, check the app's own output.`,
+      this.serverAnswer.isOpen
+        ? this.withUnansweredServer(
+            'The entry page did not finish loading after its last entry-load pause.',
+          )
+        : `The entry page did not finish loading within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s after its last entry-load pause. Start a new run; if it repeats, check the app's own output.`,
     )
   }
 
@@ -8685,7 +8995,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Waits for the server to settle (Vite's dependency optimizer; react-scripts' first compile), bounded by what is left of the setup budget.
+   * Waits for the server to settle (Vite's dependency optimizer; react-scripts' first compile), bounded by what is left of the setup budget, or by the limit of the server's answer ({@link whileServerWorks}).
    *
    * Why it exists: the setup-deadline timer and the launcher's own wait both end at the deadline; bounding the wait by the remaining budget and turning its timeout into the coded refusal keeps the deadline from surfacing as the uncoded wait timeout. Called by {@link waitForStablePage} before each quiet window.
    * @param adapter - The run's development-server adapter.
@@ -8698,7 +9008,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private async waitForServerSettledWithinBudget(
     adapter: DevelopmentServerAdapter,
   ): Promise<void> {
-    const remainingMs = this.preparationDeadlineAt - Date.now()
+    // While the server owes the first bundle, the run's own limit ends the wait and says what it was for.
+    const remainingMs = this.serverAnswer.isOpen
+      ? SERVER_REQUEST_CEILING_MS
+      : this.preparationDeadlineAt - Date.now()
     const deadlineRefusal = (): StudyError => {
       if (adapter.name === 'react-scripts-dev')
         return reactScriptsSetupDeadlineRefusal(this.setupStep, 'partial')
@@ -8899,13 +9212,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.nextRoute = { router: 'app', route: manifests.route.key }
       // An App route keeps today's readiness verdict, judged on the answer already read; an entry behind sign-in was proven by the saved session's own load instead.
       if (entry.redirectsToSignIn === undefined)
-        await this.app!.confirmAppEntry(
-          this.abort.signal,
-          entryPath,
-          entry,
-          this.readiness.observer,
-          this.declaredOrigin(),
-        )
+        await this.confirmAppEntry(entryPath, entry)
       return
     }
     const answer =
@@ -11133,7 +11440,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private trackBrowserRequests(cdp: Cdp): string[] {
     // First of all: what another site sends the page back with is hidden before any other listener writes about the request.
     const events = this.operationsConfiguration
-      ? this.awaitedDocument.watch(cdp)
+      ? [...this.awaitedDocument.watch(cdp), ...this.watchEntryRequest(cdp)]
       : []
     // A Pages run that pauses its server follows the browser's page requests: they name the page of a hit whose stack cannot.
     if (this.mayPauseInPagesData())
@@ -15792,6 +16099,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // The run's status stays what it was until inspect has committed the observation: a read in between must not answer a pause it can neither read nor continue.
     this.holdPauseDeadline()
     this.pageWay?.noteHold()
+    this.serverAnswer.hold()
     this.evidence.record('dap.stopped', {
       participant: name,
       ...pause,
@@ -17509,6 +17817,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       // The continuation's next declared stop is the run's, so its window opens with the continuation.
       this.openCausalWindowOfStop(nextStop)
       this.evidence.record('continue.accepted', pause)
+      this.serverAnswer.release()
       if (this.pageWay) {
         this.pageWay.noteResume()
         this.lastNavigationAtMs = performance.now()
@@ -18154,7 +18463,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     return byAttribute.ready
   }
   /**
-   * Waits until the page shows something, longer when the application has not answered the page that the operation asked for ({@link PageWay.answerRestMs}).
+   * Waits until the page shows something, longer when the application has not answered the page that the operation asked for ({@link PageWay.answerRestMs}), or the entry page ({@link ServerAnswerWait.restMs}).
    * Called by the waits for the conditions of an operation and of the run.
    * @param read - Looks once.
    * @param description - What is waited for, named in the timeout.
@@ -18176,7 +18485,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         )
         return
       } catch (error) {
-        boundMs = this.pageWay?.answerRestMs(ACTIVE_TIMEOUT_MS) ?? 0
+        // Before the first operation the page is the entry page, which the server may still be sending.
+        boundMs = this.isEntryShown
+          ? (this.pageWay?.answerRestMs(ACTIVE_TIMEOUT_MS) ?? 0)
+          : this.serverAnswer.restMs(ACTIVE_TIMEOUT_MS)
         // Chrome answers no question to a page whose next document is under way.
         const isLate =
           error instanceof WaitTimeoutError ||
@@ -19136,6 +19448,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       status: this.status,
       awaitsWindow: this.awaitsWindow,
       ...this.preparationHeldView(),
+      ...this.preparationWaitView(),
       ...(configuredStops(this.definition.configuration).some(
         (stop) => stop.participant === 'server',
       )
@@ -19431,6 +19744,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       })
     // A readiness request still open when the run ends is closed, so the journal always holds its entry.
     this.readiness.closeIfOpen('aborted')
+    this.serverAnswer.end()
     this.evidence.record('cleanup.started')
     // Teardown frames are not history: the history ends at once and queued images get their verdict while the page still answers, later ones are discarded.
     const historyEnded = this.browser
@@ -19728,9 +20042,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       return
     }
     // The page the operation asked for is late, not missing.
-    const answerRestMs = this.pageWay?.answerRestMs(milliseconds) ?? 0
     const isWaiting = this.status === 'acting' || this.status === 'resuming'
-    if (isWaiting && answerRestMs > 0) {
+    const answerRestMs = this.entryLoad
+      ? this.entryAnswerRestMs(milliseconds)
+      : isWaiting
+        ? (this.pageWay?.answerRestMs(milliseconds) ?? 0)
+        : 0
+    if (answerRestMs > 0) {
       this.progressDeadline(answerRestMs, reason, milliseconds)
       return
     }
@@ -19770,6 +20088,20 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         stillUnreached,
       )
     })
+  }
+  /**
+   * Tells how much longer the entry load may take after a limit of it has passed: a server that still works on the entry page is late, not stuck.
+   * Called by {@link expireProgressDeadline} during the entry load.
+   * @param boundMs - The limit that has passed.
+   * @returns The milliseconds of {@link ServerAnswerWait.restMs}; `0` at a pause that the learner holds, while the debugger owes the receipt of a continue, and where something stands paused without a stop, since no server works then.
+   * @example this.entryAnswerRestMs(20_000) // => 1000 while the browser still waits for GET /shop
+   */
+  private entryAnswerRestMs(boundMs: number): number {
+    const doesServerWork =
+      !this.holdingPause &&
+      this.continuation === undefined &&
+      this.unannouncedPausePlaces().length === 0
+    return doesServerWork ? this.serverAnswer.restMs(boundMs) : 0
   }
   /**
    * Tells whether the server stands at a hit of a request-handler stop that the run is still judging or resuming: a poll's, or the one it waits for.

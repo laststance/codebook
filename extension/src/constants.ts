@@ -4486,6 +4486,19 @@ export const REPOSITORY_STORAGE_VALUE_LIMIT_CHARS = 2_048
 export const REPOSITORY_STORAGE_LIMIT_BYTES = 16_384
 /** The longest a run may take from its start until it is ready: the project's own server starts, compiles the first page and is checked. It keeps a server that never answers from holding the run; the run is ended, and the refusal names the step it was at. Five minutes, because a development server compiles for minutes without a line of output the first time it serves a large application, so its silence says nothing. */
 export const REPOSITORY_SETUP_TIMEOUT_MS = 300_000
+/**
+ * The longest a run waits for the development server to answer the entry page, or to finish the first bundle, while the server lives ({@link ServerAnswerWait}).
+ * That time counts neither as preparation ({@link REPOSITORY_SETUP_TIMEOUT_MS}) nor as the run's own ({@link REPOSITORY_RUN_TIMEOUT_MS}), so a slow compile leaves the learner as long at the stops as a quick one.
+ * Why 15 minutes: on a computer busy with other work the first compile of one page went on for more than 280 s and had not ended (2026-12-30). A server that never answers is ended all the same.
+ */
+export const SERVER_ANSWER_LIMIT_MS = 900_000
+/** What the help says of that time, wherever it names the limits of a browser run. */
+export const SERVER_ANSWER_HELP = `The time in which the project's development server works on the entry page counts neither as preparation nor as the run's own: a first compile can take minutes. It has a limit of its own, ${SERVER_ANSWER_LIMIT_MS / MS_PER_MINUTE} minutes without an answer from a server that lives, and the failure then names what was waited for and the last line the server printed.`
+/** How long a single request for a page of the project's server may stay open. It is no limit of its own: it lies past every limit of the run, so that the run ends the wait and says what it waited for. */
+export const SERVER_REQUEST_CEILING_MS =
+  2 * SERVER_ANSWER_LIMIT_MS + REPOSITORY_RUN_TIMEOUT_MS
+/** The most characters of the last line a project's server printed that a run's failure quotes. */
+export const SERVER_LAST_LINE_LIMIT_CHARS = 200
 /** The folder that Next makes in the server's working folder when it starts with `CI` set, for a telemetry store that is switched off ({@link noteNextCacheFolder}). */
 export const NEXT_TELEMETRY_FOLDER = 'cache'
 /** How long {@link readNextRouteManifests} waits, after the readiness GET of the entry path, for the route to appear in Next's route manifests. A cold first compile writes them shortly after it answers; the wait counts against {@link REPOSITORY_SETUP_TIMEOUT_MS}. */

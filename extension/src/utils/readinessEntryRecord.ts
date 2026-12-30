@@ -56,10 +56,12 @@ export class ReadinessEntryRecord {
   /**
    * @param journal - Receives the closed record's detail, once.
    * @param now - The run's journal clock in milliseconds.
+   * @param follower - Hears of each request and its end, as the launcher tells them, so the run waits for the server in between.
    */
   constructor(
     private readonly journal: (detail: Record<string, unknown>) => void,
     private readonly now: () => number,
+    private readonly follower?: { sent(): void; closed(): void },
   ) {}
 
   /** The observer the launcher calls around its request. */
@@ -67,8 +69,12 @@ export class ReadinessEntryRecord {
     sent: (): void => {
       // The first request is the record: a redirect chain of the same readiness check is one request.
       this.current ??= { state: 'open', sentAtMs: this.now() }
+      this.follower?.sent()
     },
-    closed: (ending): void => this.close(ending),
+    closed: (ending): void => {
+      this.close(ending)
+      this.follower?.closed()
+    },
   }
 
   /** Whether the request was sent, whatever became of it. @example record.wasSent // => true */

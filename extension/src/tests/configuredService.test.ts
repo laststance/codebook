@@ -676,6 +676,68 @@ test('repository preparation reports its remaining time without changing evidenc
   assert.equal(service.state(record).preparationRemainingMs, undefined)
 })
 
+// Value: protects=the chat, which else starts the run again while the server compiles; fails_when=the run resource does not say what is waited for and for how long, its limits do not move by the server's time, or the seconds change the evidence's identity; no_claim=what a chat does with it
+test('the run resource says that the server compiles the page, for how long, and moves the limits by that time', async (context) => {
+  // Arrange
+  let currentTimeMs = Date.now()
+  const { service, configuration, environment } =
+    await configuredServiceHarness(context, () => currentTimeMs)
+  const createRuntime = environment.createRuntime
+  let releasePreparation = (): void => {}
+  let enteredPreparation = (): void => {}
+  const preparationStarted = new Promise<void>((resolve) => {
+    enteredPreparation = resolve
+  })
+  environment.createRuntime = async (directory, definition, control) => {
+    const runtime = await createRuntime(directory, definition, control),
+      view = runtime.view.bind(runtime),
+      startedAtMs = currentTimeMs
+    runtime.view = () => ({
+      ...view(),
+      preparationHeldMs: 900_000,
+      preparationWait: {
+        text: 'The development server is compiling /shop.',
+        startedAtMs,
+      },
+    })
+    runtime.prepare = async (): Promise<void> => {
+      control?.moveDeadline?.(900_000)
+      enteredPreparation()
+      await new Promise<void>((resolve) => {
+        releasePreparation = resolve
+      })
+    }
+    return runtime
+  }
+  const receipt = service.start({
+    instanceId: service.instanceId,
+    profile: 'repository-browser',
+    key: 'compile',
+    configuration,
+  })
+  await preparationStarted
+  const record = service.record(receipt)
+  const before = service.state(record)
+
+  // Act
+  currentTimeMs += 610_000
+  const after = service.state(record)
+  releasePreparation()
+  await service.stop(receipt)
+
+  // Assert
+  assert.equal(after.state, 'preparing')
+  assert.equal(after.message, 'The development server is compiling /shop.')
+  assert.equal(before.waitedSeconds, 0)
+  assert.equal(after.waitedSeconds, 610)
+  assert.equal(after.preparationRemainingMs, 590_000)
+  assert.equal(
+    Date.parse(after.deadlineAt) - Date.parse(after.createdAt),
+    1_500_000,
+  )
+  assert.equal(before.materialSignature, after.materialSignature)
+})
+
 test('repository entry rejects missing configuration and unknown profiles without input', async (context) => {
   // Arrange
   const { service, configuration, runtimes } =

@@ -470,6 +470,8 @@ export async function configuredRuntimeHarness(
     entryHangs?: boolean
     /** Keeps the stand-in server's readiness request (`ready` and `readyEntry`) open after it was sent until a test calls `releaseReadiness`, as a request whose server code is paused at a module's first evaluation. */
     holdReadiness?: boolean
+    /** Gives what the stand-in server has printed so far, read at each look. */
+    serverOutput?: () => string
     /** Names the stop file by its real path (no symlink in it), as the preparation window and the seal of a real run do, so a macOS temporary folder under `/var` matches the `/private/var` path the run reads. */
     realSourceRoot?: boolean
     /** The HTTP status the stand-in server answers to the App readiness check (`ready`), 200 by default; any other status closes the readiness record with it and rejects with the launcher's own sentence, as `ready` does for an answer that is not OK. */
@@ -2853,6 +2855,8 @@ export async function configuredRuntimeHarness(
     }
   }
   let applicationRunning = true
+  const serverOutput = (): string =>
+    options.serverOutput?.() ?? options.nextPages?.outputTail ?? ''
   const fakeApplication = {
     // The spawned CLI's process id and liveness, which the reverse-proxy gate binds its proof to.
     pid: 5150,
@@ -2946,7 +2950,9 @@ export async function configuredRuntimeHarness(
           signal.addEventListener('abort', () => reject(signal.reason)),
         )
     },
-    outputTail: () => options.nextPages?.outputTail ?? '',
+    outputTail: () => serverOutput(),
+    judgeRawOutput: <Verdict>(judge: (output: string) => Verdict): Verdict =>
+      judge(serverOutput()),
     ...serverParticipant?.application,
     close: async (): Promise<void> => {
       // A server whose stop failed once is still running, as the run must assume.

@@ -29,19 +29,21 @@ function toResponse(message: IncomingMessage): Response {
 /**
  * GETs a page of the owned dev server, never following a redirect, optionally naming another `Host` than the address it connects to.
  *
- * Why it exists: Metro writes the request's `Host` into the `sourceMappingURL` line of its bundle, so the bytes Chrome executes (it asked at `localhost:<port>`) differ from the bytes read at `127.0.0.1:<port>`. The global `fetch` ignores a `Host` header, so a profile that needs the browser's bytes reads through `node:http`. Without a host the global `fetch` is used unchanged. Called by {@link findSingleBundleUrl} and {@link readSingleServedBundle}.
+ * Why it exists: Metro writes the request's `Host` into the `sourceMappingURL` line of its bundle, so the bytes Chrome executes (it asked at `localhost:<port>`) differ from the bytes read at `127.0.0.1:<port>`. The global `fetch` ignores a `Host` header, so a profile that needs the browser's bytes reads through `node:http`. That way also waits as long as `signal` lets it, where the global `fetch` gives up once 300 s passed without an answer, which a first compile can take. Without a host the global `fetch` is used unchanged. Called by {@link findSingleBundleUrl}, {@link readSingleServedBundle} and {@link askOwnedPage}.
  * The connection always goes to `url` (the owned origin); only the header differs.
  * @param url - The address on the owned origin.
  * @param host - The `Host` header to send (`localhost:4101`), or `undefined` for a plain `fetch`.
  * @param signal - Ends the request and its body.
+ * @param headers - Further headers of a request with a host.
  * @returns The answer as it came; a 3xx is returned, not followed.
- * @throws When the request fails, is aborted before the answer, or answers a status a `Response` cannot hold (outside 200-599).
+ * @throws The signal's reason when it is aborted before the answer, as `fetch` does; else when the request fails or answers a status a `Response` cannot hold (outside 200-599).
  * @example await fetchOwnedServer(new URL('http://127.0.0.1:4101/'), 'localhost:4101', signal) // => Response 200
  */
 export function fetchOwnedServer(
   url: URL | string,
   host: string | undefined,
   signal: AbortSignal,
+  headers: Record<string, string> = {},
 ): Promise<Response> {
   // No host to present: the global fetch, as before.
   if (host === undefined) return fetch(url, { redirect: 'manual', signal })
@@ -49,7 +51,7 @@ export function fetchOwnedServer(
   return new Promise<Response>((resolve, reject) => {
     const request = httpRequest(
       target,
-      { method: 'GET', headers: { host }, agent: false, signal },
+      { method: 'GET', headers: { ...headers, host }, agent: false, signal },
       (message) => {
         // `Response` refuses a status outside 200-599 (a server may send up to 999); reject instead of throwing in the listener.
         try {
@@ -60,7 +62,9 @@ export function fetchOwnedServer(
         }
       },
     )
-    request.on('error', reject)
+    request.on('error', (error) =>
+      reject(signal.aborted ? signal.reason : error),
+    )
     request.end()
   })
 }

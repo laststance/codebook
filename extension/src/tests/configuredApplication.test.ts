@@ -54,11 +54,14 @@ test('development readiness waits for a complete port across process output chun
       AbortSignal,
       Buffer,
       process: { env: {} },
-      fetch: async (origin: string) => {
-        requestedOrigins.push(origin)
-        return { ok: true }
-      },
       require(name: string) {
+        if (name.endsWith('/askOwnedPage'))
+          return {
+            askOwnedPage: async (origin: string) => {
+              requestedOrigins.push(origin)
+              return { ok: true, status: 200, headers: new Headers() }
+            },
+          }
         if (name === 'node:child_process') return { spawn: () => child }
         if (name.endsWith('/utils/waitUntil'))
           return {
@@ -125,11 +128,14 @@ test('readiness takes the declared port origin when the log prints another local
       AbortSignal,
       Buffer,
       process: { env: {} },
-      fetch: async (origin: string) => {
-        requestedOrigins.push(origin)
-        return { ok: true }
-      },
       require(name: string) {
+        if (name.endsWith('/askOwnedPage'))
+          return {
+            askOwnedPage: async (origin: string) => {
+              requestedOrigins.push(origin)
+              return { ok: true, status: 200, headers: new Headers() }
+            },
+          }
         if (name === 'node:child_process') return { spawn: () => child }
         if (name.endsWith('/utils/waitUntil'))
           return {
@@ -614,14 +620,17 @@ test('an application without a root page is ready through its selected entry pat
       AbortSignal,
       Buffer,
       process: { env: {} },
-      fetch: async (url: string) => {
-        requestedUrls.push(url)
-        return {
-          ok: url.endsWith('/login'),
-          status: url.endsWith('/login') ? 200 : 404,
-        }
-      },
       require(name: string) {
+        if (name.endsWith('/askOwnedPage'))
+          return {
+            askOwnedPage: async (url: string) => {
+              requestedUrls.push(url)
+              return {
+                ok: url.endsWith('/login'),
+                status: url.endsWith('/login') ? 200 : 404,
+              }
+            },
+          }
         if (name === 'node:child_process') return { spawn: () => child }
         if (name.endsWith('/utils/waitUntil'))
           return {
@@ -660,7 +669,7 @@ test('a selected entry path that redirects to sign-in does not count as a ready 
   const filename = join(__dirname, '../utils/launchDevelopmentServer.js'),
     nativeRequire = createRequire(filename)
   const exports: Partial<typeof ServerModule> = {},
-    requests: Array<{ url: string; redirect?: string }> = []
+    requests: string[] = []
   const child = Object.assign(new EventEmitter(), {
     pid: 42000,
     exitCode: null,
@@ -675,11 +684,14 @@ test('a selected entry path that redirects to sign-in does not count as a ready 
       AbortSignal,
       Buffer,
       process: { env: {} },
-      fetch: async (url: string, init: { redirect?: string }) => {
-        requests.push({ url, redirect: init.redirect })
-        return { ok: false, status: 307 }
-      },
       require(name: string) {
+        if (name.endsWith('/askOwnedPage'))
+          return {
+            askOwnedPage: async (url: string) => {
+              requests.push(url)
+              return { ok: false, status: 307 }
+            },
+          }
         if (name === 'node:child_process') return { spawn: () => child }
         if (name.endsWith('/utils/waitUntil'))
           return {
@@ -713,9 +725,7 @@ test('a selected entry path that redirects to sign-in does not count as a ready 
     ready,
     /Selected application page failed or redirected: 307/,
   )
-  assert.deepEqual(requests, [
-    { url: 'http://127.0.0.1:43217/reception', redirect: 'manual' },
-  ])
+  assert.deepEqual(requests, ['http://127.0.0.1:43217/reception'])
 })
 
 test('an application whose root page fails is not ready when the root is its entry', async () => {
@@ -737,8 +747,15 @@ test('an application whose root page fails is not ready when the root is its ent
       AbortSignal,
       Buffer,
       process: { env: {} },
-      fetch: async () => ({ ok: false, status: 500 }),
       require(name: string) {
+        if (name.endsWith('/askOwnedPage'))
+          return {
+            askOwnedPage: async () => ({
+              ok: false,
+              status: 500,
+              headers: new Headers(),
+            }),
+          }
         if (name === 'node:child_process') return { spawn: () => child }
         if (name.endsWith('/utils/waitUntil'))
           return {
@@ -761,7 +778,7 @@ test('an application whose root page fails is not ready when the root is its ent
     '/node',
     () => {},
     false,
-    3000,
+    43217,
   )
 
   // Act

@@ -136,6 +136,33 @@ test('a configured title containing quotes and markup stays literal in the captu
   )
 })
 
+// Value: protects=a study that is shown with its picture; fails_when=the picture gives way to what a run on its way waits for; no_claim=none
+test('a study that is shown with its picture keeps it while a run is on its way', () => {
+  // Arrange
+  const model = projectStudy(configuredProjectionInput())
+  // Act
+  const html = capturedAppHtml({
+    type: 'study',
+    revision: 1,
+    model,
+    busy: false,
+    saving: false,
+    loading: false,
+    errors: [],
+    canClick: false,
+    canRun: false,
+    profiles: [],
+    moments: [],
+    studies: [],
+    preparationWait: {
+      text: 'The development server is starting.',
+      startedAtMs: 0,
+    },
+  })
+  // Assert
+  assert.doesNotMatch(html, /The development server is starting/)
+})
+
 test('a configured study displays one declared browser item and actual false/null facts without inventing checkout progress', () => {
   // Arrange / Act
   const model = projectStudy(configuredProjectionInput())

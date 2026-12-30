@@ -22,6 +22,7 @@ import type {
 } from '../presentationSchemas'
 import type { ReplayFiguresView } from '../replayFigures/projectReplayFigures'
 import type { RetainedStudy } from '../retainedStudySchemas'
+import type { PreparationWait } from '../runtime'
 import { installWebviewFocus } from '../runtimeSupport/utils/installWebviewFocus'
 import type { RustBinHistorySummary } from '../rustBinHistoryTypes'
 import type { RustTestHistorySummary } from '../rustTestHistoryTypes'
@@ -127,6 +128,8 @@ export interface StudyViewMessage {
   /** Set while this window's run has no page (a test, a script, a server, a program, an extension): no pause of it can be inspected or continued here, and Stop acts only while it goes on. */
   liveRunHasNoPage?: true
   deadlineAt?: string
+  /** What the run waits for on its way to its entry page, and since when ({@link waitOfRun}): the Application view shows it until the page's first picture. */
+  preparationWait?: PreparationWait
   busy: boolean
   saving: boolean
   loading: boolean

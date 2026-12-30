@@ -4,7 +4,7 @@ import {
   REACT_SCRIPTS_COMPILER_LINE_MAX_CHARS,
   REACT_SCRIPTS_OUTPUT_DRAIN_MS,
   REACT_SCRIPTS_OUTPUT_POLL_MS,
-  REPOSITORY_SETUP_TIMEOUT_MS,
+  SERVER_REQUEST_CEILING_MS,
   VITE_SETUP_STEPS,
 } from '../constants'
 import type {
@@ -140,7 +140,8 @@ async function awaitReactScriptsListening(
         throw reactScriptsExitedRefusal({ exitCode, signal: exitSignal })
       },
       'the react-scripts first compile',
-      REPOSITORY_SETUP_TIMEOUT_MS,
+      // The run's own limit is shorter, and says what it waited for.
+      SERVER_REQUEST_CEILING_MS,
       signal,
       REACT_SCRIPTS_OUTPUT_POLL_MS,
     )

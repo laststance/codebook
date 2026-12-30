@@ -122,12 +122,76 @@ for (const [place, isArranged] of [
 
       // Assert
       assert.match(pageBefore, /<img /)
-      assert.match(pageDuringPreparation, /No application observation yet/)
+      assert.match(pageDuringPreparation, /Codebook is checking the project\./)
+      assert.match(pageDuringPreparation, /Waiting for <span id="waited">0 s</)
       assert.doesNotMatch(pageDuringPreparation, /<img /)
     } finally {
       await harness.close()
     }
   })
+
+// Value: protects=the learner who watches the Application while the development server starts and compiles the page; fails_when=the view keeps the words it had at the start, or is written anew at each look, which would flicker; no_claim=the seconds, which the page counts by itself
+test('the Application says what a run waits for as it changes, until the page is there', async () => {
+  // Arrange
+  const harness = await windowAfterARun()
+  let letPrepare = (): void => undefined
+  // Made before the run, which may prepare later than the page shows its first words.
+  const mayPrepare = new Promise<void>((resolve) => {
+    letPrepare = resolve
+  })
+  try {
+    await harness.reader.open()
+    const environment = harness.service.environment
+    const createRuntime = environment.createRuntime.bind(environment)
+    const startedAtMs = Date.now() - 65_000
+    let text = 'The development server is starting.'
+    environment.createRuntime = async (...arguments_) => {
+      const runtime = await createRuntime(...arguments_)
+      const view = runtime.view.bind(runtime),
+        prepare = runtime.prepare.bind(runtime)
+      let isPreparing = true
+      runtime.view = () => ({
+        ...view(),
+        ...(isPreparing && {
+          preparationWait: { text, startedAtMs },
+        }),
+      })
+      runtime.prepare = async (): Promise<void> => {
+        await mayPrepare
+        isPreparing = false
+        await prepare()
+      }
+      return runtime
+    }
+    const prepared = startBrowserRun(harness)
+    const pageWith = (words: string) =>
+      waitUntil(async () => {
+        // As the reader's own timer does.
+        await harness.reader['refresh']()
+        const page = applicationPage(harness)
+        return page.includes(words) ? page : undefined
+      }, `the words "${words}"`)
+
+    // Act
+    const pageAtStart = await pageWith('The development server is starting.')
+    await harness.reader['refresh']()
+    const pageAfterAnotherLook = applicationPage(harness)
+    text = 'The development server is compiling /shop.'
+    const pageAtCompile = await pageWith('compiling /shop.')
+    letPrepare()
+    await prepared
+    await harness.reader['refresh']()
+
+    // Assert
+    assert.match(pageAtStart, /Waiting for <span id="waited">1 min \d+ s</)
+    assert.equal(pageAfterAnotherLook, pageAtStart)
+    assert.match(pageAtCompile, /The development server is compiling \/shop\./)
+    assert.doesNotMatch(applicationPage(harness), /compiling \/shop/)
+  } finally {
+    letPrepare()
+    await harness.close()
+  }
+})
 
 // protects=the reader saves the new run while it leaves the replay, then the editor refuses its layout: the answer said that nothing was saved, while Saved studies kept a study that never ended.
 test('a browser run refused after the reader already saved it is told as saved, and its study ends', async () => {

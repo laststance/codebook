@@ -9,9 +9,28 @@ import { escapeHtml } from './escapeHtml'
 import type { NodeTestOutputReading } from './installNodeTestOutput'
 import { installPaneHeightReport } from './installPaneHeightReport'
 import { testOutputHtml } from './testOutputHtml'
+import { waitingAppHtml } from './waitingAppHtml'
 
 /**
- * Renders a labeled historical PNG, a test replay's recorded output, or explicit absence without granting a runtime paint receipt.
+ * Gives what the pane says a run waits for: only the reader that follows this run, and only until its first picture.
+ * Called by {@link capturedAppHtml}, and by {@link StudyWorkspace} to see whether the pane has to be written anew.
+ * @param message - The Study message.
+ * @returns The wait; `undefined` for every other selection.
+ * @example shownWaitOf(message)?.text // => 'The development server is compiling /shop.'
+ */
+export function shownWaitOf(
+  message: StudyViewMessage,
+): StudyViewMessage['preparationWait'] {
+  return message.model.selection.follow &&
+    !message.model.observation &&
+    !message.nodeHistoryApplication &&
+    !message.recording
+    ? message.preparationWait
+    : undefined
+}
+
+/**
+ * Renders a labeled historical PNG, a test replay's recorded output, what a run waits for before its first picture, or explicit absence without granting a runtime paint receipt.
  * @param message - The Study message whose selection the pane shows.
  * @param reading - For a test replay, the learner's follow choice and scroll anchor as the host keeps them (D22); the document follows the output without it.
  * @example capturedAppHtml(message)
@@ -20,6 +39,8 @@ export function capturedAppHtml(
   message: StudyViewMessage,
   reading?: NodeTestOutputReading,
 ): string {
+  const wait = shownWaitOf(message)
+  if (wait) return waitingAppHtml(wait)
   const nonce = randomUUID()
   // A test replay has no application to show; its pane is the recorded output, one document updated in place for each event (EN3).
   if (message.nodeHistoryApplication)

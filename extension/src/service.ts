@@ -52,6 +52,7 @@ import {
   MAX_RUNS,
   MAX_SECRET_EPOCH_RETRIES,
   MAX_UI_TEXT_CHARS,
+  MILLISECONDS_PER_SECOND,
   MS_PER_MINUTE,
   EXTENSION_CLICK_ACTION,
   NODE_SERVER_ACTION,
@@ -200,6 +201,7 @@ import type {
   NodeServerRuntime,
   NodeTestRuntime,
   OperationFailure,
+  PreparationWait,
   RunPrerequisites,
   RuntimeSnapshot,
   RuntimeView,
@@ -457,6 +459,7 @@ import { testStopNotesOf } from './utils/testStopNotesOf'
 import { thrownMessage } from './utils/thrownMessage'
 import { typedSoFarOf } from './utils/typedTextWords'
 import { waitForNextRunState } from './utils/waitForNextRunState'
+import { waitOfRun } from './utils/waitOfRun'
 import { waitWithin } from './utils/waitWithin'
 import { withApiOutputTail } from './utils/withApiOutputTail'
 import { withKnownNodeHistory } from './utils/withKnownNodeHistory'
@@ -1557,18 +1560,32 @@ function isWindowAwaited({ record, runtime }: RunReading): boolean {
 }
 
 /**
- * Words what a run waits for: a library's build, the editor window, or the next stop of a server render.
+ * Words what a run waits for: the editor window, the next stop of a server render, or what stands between a browser run and its entry page ({@link waitOfRun}).
  * Called by {@link StudyService.state} for the run's `message`.
  * @param reading - The run as it was read ({@link StudyService.readRun}).
  * @returns The sentence; `undefined` when the run waits for nothing it has a sentence for.
  * @example waitingMessageOf(reading) // => 'Building @demo/lib for the Example…'
  */
 function waitingMessageOf(reading: RunReading): string | undefined {
-  const { runtime } = reading
-  if (runtime?.libraryPhase === 'building' && runtime.library)
-    return `Building ${runtime.library.package} for the Example…`
   if (isWindowAwaited(reading)) return WINDOW_AWAITED_MESSAGE
-  return runtime?.renderMessage
+  return reading.runtime?.renderMessage ?? preparationWaitOf(reading)?.text
+}
+
+/**
+ * Tells what a browser run waits for on its way to its entry page, and since when.
+ * Called by {@link StudyService.state}: the words are the run's `message`, the seconds its `waitedSeconds`.
+ * @param reading - The run as it was read ({@link StudyService.readRun}).
+ * @returns The wait; `undefined` for a run that waits for nothing of this kind, has ended, or is of another profile.
+ * @example preparationWaitOf(reading)?.text // => 'The development server is compiling /shop.'
+ */
+function preparationWaitOf({
+  record,
+  runtime,
+  canControl,
+}: RunReading): PreparationWait | undefined {
+  if (record.profile !== REPOSITORY_BROWSER_PROFILE || !canControl)
+    return undefined
+  return waitOfRun(record.createdAt, !record.prepared, runtime)
 }
 
 /**
@@ -7035,7 +7052,7 @@ export class StudyService {
    * Tells the chat how long a browser run may still prepare, by Codebook's own clock; read by {@link StudyService.state}. A fresh clock reading guides preparation polling without changing durable evidence identity, so it is no part of the material.
    * @param reading - The run as it was read ({@link StudyService.readRun}).
    * @param isPreparing - Whether the resource reads `preparing`.
-   * @returns When the state was read and the time left; neither for a run that does not prepare, or of another profile.
+   * @returns When the state was read, the time left, and for how long the run has waited for what its `message` says; none for a run that does not prepare, or of another profile.
    * @example this.preparationClock(reading, false) // => { observedAt: undefined, preparationRemainingMs: undefined }
    */
   private preparationClock(
@@ -7044,16 +7061,26 @@ export class StudyService {
   ): {
     observedAt: string | undefined
     preparationRemainingMs: number | undefined
+    waitedSeconds?: number
   } {
     if (reading.record.profile !== REPOSITORY_BROWSER_PROFILE || !isPreparing)
       return { observedAt: undefined, preparationRemainingMs: undefined }
     const observedAtMs = this.now()
+    const wait = preparationWaitOf(reading)
     return {
       observedAt: new Date(observedAtMs).toISOString(),
       preparationRemainingMs: Math.max(
         0,
         this.preparationDeadlineMs(reading) - observedAtMs,
       ),
+      ...(wait && {
+        waitedSeconds: Math.max(
+          0,
+          Math.floor(
+            (observedAtMs - wait.startedAtMs) / MILLISECONDS_PER_SECOND,
+          ),
+        ),
+      }),
     }
   }
 
@@ -8236,6 +8263,9 @@ export class StudyService {
         signal: record.cancellation.signal,
         deadlineAt: record.deadlineAt,
         preparationDeadlineAt: record.createdAt + REPOSITORY_SETUP_TIMEOUT_MS,
+        moveDeadline: (milliseconds) => {
+          record.deadlineAt += milliseconds
+        },
         // A version 3 run names its operations by the service's run id in its log lines and failure fields.
         runId: record.id,
         privateRoots: this.causeRoots,

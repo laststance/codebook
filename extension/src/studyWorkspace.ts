@@ -355,7 +355,7 @@ import { answerShortcutListRequest } from './utils/answerShortcutListRequest'
 import { awaitDocumentSettled } from './utils/awaitDocumentSettled'
 import { bookObservationHash } from './utils/bookObservationHash'
 import { canonicalFsPath } from './utils/canonicalFsPath'
-import { capturedAppHtml } from './utils/capturedAppHtml'
+import { capturedAppHtml, shownWaitOf } from './utils/capturedAppHtml'
 import { captureStudy, type CapturedStudyRaw } from './utils/captureStudy'
 import { causeRootsFor } from './utils/causeRootsFor'
 import { columnsAfterChange } from './utils/columnsAfterChange'
@@ -10545,6 +10545,8 @@ export class StudyWorkspace {
       message.loading,
       image?.status,
       image?.status === 'captured' ? image.hash : image?.reason,
+      // The page counts the seconds by itself: it is written anew only when the run waits for something else.
+      shownWaitOf(message),
     ])
     if (key === this.lastApplicationKey) return
     this.lastApplicationKey = key

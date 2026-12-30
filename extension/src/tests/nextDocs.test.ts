@@ -232,6 +232,7 @@ test('the repository-browser help keeps its existing top keys and leads with sta
     'sourceBinding',
     'initialState',
     'sequence',
+    'serverAnswer',
     'recovery',
     'retainedFormats',
   ])

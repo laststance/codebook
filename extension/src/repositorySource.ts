@@ -364,8 +364,12 @@ export class RepositorySourceService {
     anchors: readonly Pick<BookAnchor, 'path' | 'hash'>[],
     options: Partial<AcquisitionControl> = {},
   ) {
-    const control = {
-      deadlineAt: options.deadlineAt ?? this.now() + BOOK_PREPARE_TIMEOUT_MS,
+    const ownDeadlineAt = this.now() + BOOK_PREPARE_TIMEOUT_MS
+    const control: AcquisitionControl = {
+      // Read at each check: the end of a run moves while its development server works.
+      get deadlineAt(): number {
+        return options.deadlineAt ?? ownDeadlineAt
+      },
       signal: options.signal,
     }
     this.assertActive(control)

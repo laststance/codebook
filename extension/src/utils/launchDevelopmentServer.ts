@@ -12,6 +12,7 @@ import {
   REPOSITORY_APPLICATION_LOG_LIMIT_BYTES,
   DEVELOPMENT_SERVER_MESSAGE_QUEUE_LIMIT,
   REPOSITORY_SETUP_TIMEOUT_MS,
+  SERVER_REQUEST_CEILING_MS,
 } from '../constants'
 import { repositoryEntryPathSchema } from '../repositoryConfigSchemas'
 import type { Cdp } from '../runtimeSupport/cdp'
@@ -19,6 +20,7 @@ import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 import { isEndpointClosed } from '../runtimeSupport/utils/isEndpointClosed'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
+import { askOwnedPage } from './askOwnedPage'
 import { createOutputRedactor } from './createOutputRedactor'
 import {
   describeNextEntryResponse,
@@ -96,7 +98,7 @@ function isSuccessStatus(status: number): boolean {
 }
 
 /**
- * Gives the time bound of a readiness request: the run's hold-aware one when the observer carries it, else the fixed setup bound.
+ * Gives the time bound of a readiness request: the run's hold-aware one when the observer carries it, else the fixed one. Both lie past the run's own limits, which end the wait first and say what it was for.
  * Called by `ready`, `readyEntry` and the root request for the signal they send.
  * @param observer - The run's record of the request, if any.
  * @returns The signal that aborts the request.
@@ -107,7 +109,7 @@ function requestTimeoutOf(
 ): AbortSignal {
   return (
     observer?.requestTimeout?.signal ??
-    AbortSignal.timeout(REPOSITORY_SETUP_TIMEOUT_MS)
+    AbortSignal.timeout(SERVER_REQUEST_CEILING_MS)
   )
 }
 
@@ -120,7 +122,7 @@ function requestTimeoutOf(
  * @param send - Sends the request.
  * @returns The response, unchanged.
  * @throws What the request rejected with, after the record closed `timeout`, `aborted` or `connection-lost`.
- * @example await observedReadinessRequest(observer, signal, () => fetch('http://127.0.0.1:3000/'))
+ * @example await observedReadinessRequest(observer, signal, () => askOwnedPage('http://127.0.0.1:3000/', signal))
  */
 async function observedReadinessRequest(
   observer: ReadinessObserver | undefined,
@@ -363,7 +365,7 @@ export function launchDevelopmentServer(
    * @param listening - The origin {@link waitForListener} returned.
    * @param signal - Ends the request when the run is cancelled.
    * @param observer - The run's readiness record, for its time bound.
-   * @param declaredOrigin - The origin a `reverseProxy` run declared: redirects are then followed by hand and only on the dev server's own origin ({@link followOwnRedirects}), so no request leaves its loopback address.
+   * @param declaredOrigin - The origin a `reverseProxy` run declared: redirects are then followed only on the dev server's own origin ({@link followOwnRedirects}), so no request leaves its loopback address.
    * @returns The final response.
    */
   const rootAnswer = async (
@@ -373,12 +375,21 @@ export function launchDevelopmentServer(
     declaredOrigin?: string,
   ): Promise<Response> => {
     const timeout = AbortSignal.any([signal, requestTimeoutOf(observer)])
-    const response =
+    const ask = (url: string): Promise<Response> => askOwnedPage(url, timeout)
+    const askElsewhere = (url: string): Promise<Response> =>
+      fetch(url, { signal: timeout })
+    const response = await followOwnRedirects(
+      listening,
+      declaredOrigin,
+      ask,
       declaredOrigin === undefined
-        ? await fetch(listening, { signal: timeout })
-        : await followOwnRedirects(listening, declaredOrigin, (url) =>
-            fetch(url, { redirect: 'manual', signal: timeout }),
-          )
+        ? (url) =>
+            // The server may name itself `localhost`, and the page it leads to is compiled as well.
+            new URL(url).host === `localhost:${declaredPort}`
+              ? followOwnRedirects(url, undefined, ask, askElsewhere)
+              : askElsewhere(url)
+        : undefined,
+    )
     await response.body?.cancel()
     return response
   }
@@ -608,8 +619,7 @@ export function launchDevelopmentServer(
           entryPath,
           AbortSignal.any([signal, requestTimeoutOf(observer)]),
           mask,
-          (url, init) =>
-            observedReadinessRequest(observer, signal, () => fetch(url, init)),
+          (ask) => observedReadinessRequest(observer, signal, ask),
         )
       } else if (entryPath === '/') {
         // A selected non-root entry proves readiness itself; an application without a root page is still usable through it.
@@ -622,10 +632,10 @@ export function launchDevelopmentServer(
           )
       } else {
         const entry = await observedReadinessRequest(observer, signal, () =>
-          fetch(`${listening}${entryPath}`, {
-            redirect: 'manual',
-            signal: AbortSignal.any([signal, requestTimeoutOf(observer)]),
-          }),
+          askOwnedPage(
+            `${listening}${entryPath}`,
+            AbortSignal.any([signal, requestTimeoutOf(observer)]),
+          ),
         )
         await entry.body?.cancel()
         if (!entry.ok) throw new Error(entryNotServedText(entry.status))
@@ -658,10 +668,10 @@ export function launchDevelopmentServer(
       const listening = await waitForListener(signal),
         requestUrl = `${listening}${entryPath}`
       const response = await observedReadinessRequest(observer, signal, () =>
-        fetch(requestUrl, {
-          redirect: 'manual',
-          signal: AbortSignal.any([signal, requestTimeoutOf(observer)]),
-        }),
+        askOwnedPage(
+          requestUrl,
+          AbortSignal.any([signal, requestTimeoutOf(observer)]),
+        ),
       )
       await response.body?.cancel()
       const entry = describeNextEntryResponse(

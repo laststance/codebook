@@ -781,7 +781,9 @@ test('the README and the help say a setup deadline after the readiness request r
     ),
   )
   assert.ok(
-    readiness.includes('timeout when the setup deadline came before an answer'),
+    readiness.includes(
+      "timeout when the server's time for an answer passed first",
+    ),
   )
   assert.ok(
     deadlineMeaning.includes(

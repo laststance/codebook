@@ -29,6 +29,7 @@ import {
 } from '../utils/projectPauseNames'
 import { projectPlaybackStudy } from '../utils/projectPlaybackStudy'
 import { stripTerminalControls } from '../utils/stripTerminalControls'
+import { waitOfRun } from '../utils/waitOfRun'
 import { withoutErrorName } from '../utils/withoutErrorName'
 
 import { replayMomentField, shownStepField } from './shownReplayMoment'
@@ -626,6 +627,7 @@ export class StudyMessages {
     | 'liveState'
     | 'liveRunHasNoPage'
     | 'deadlineAt'
+    | 'preparationWait'
     | 'nextAction'
     | 'liveProfile'
     | 'liveTitle'
@@ -639,6 +641,14 @@ export class StudyMessages {
       liveState: shownLiveState(record, live),
       ...runWithoutPageField(record),
       deadlineAt: live?.deadlineAt,
+      ...(record?.profile === REPOSITORY_BROWSER_PROFILE &&
+        live?.state === 'preparing' && {
+          preparationWait: waitOfRun(
+            record.createdAt,
+            !record.prepared,
+            record.runtime?.view(),
+          ),
+        }),
       nextAction,
       // A test, server, script, Rust test or extension run has no browser Study to show.
       liveProfile:
