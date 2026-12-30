@@ -663,7 +663,6 @@ test('a learner breakpoint sharing the line of a live declared stop keeps the pa
   // Arrange
   const run = await readyRun([PAGE_STOP])
   const ownedId = run.editor.adapterIdAt(run.page, 'popup.js', 2)
-  run.editor.learnerSetsBreakpoint('popup.js', 2)
   // Act
   run.editor.adapter.stop(run.page, 'breakpoint', [ownedId, 9_999], {
     file: run.editor.path('popup.js'),
@@ -907,6 +906,34 @@ test('a worker that ends while its place is read is told as lost', async (contex
     run.failures.map((error) => error.code),
     ['SERVICE_WORKER_LOST'],
   )
+  assert.deepEqual(run.debug.pauses(), [])
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
+// protects=a worker that the learner continued while Codebook read where it stands may end like any other; fails_when=its end fails the run although nothing waits in it any more; no_claim=why a worker ends
+test('a worker that the learner continues while its place is read can end', async (context) => {
+  // Arrange
+  const run = await readyRun([PAGE_STOP, WORKER_STOP])
+  run.editor.movesBreakpoint('popup.js', 2, 140)
+  await until(() =>
+    run.events.some(({ type }) => type === 'chrome-extension.stop-replaced'),
+  )
+  const reading = defer<void>()
+  context.after(() => reading.resolve())
+  run.editor.holdStackTrace(reading.promise)
+  // Act
+  run.editor.adapter.stop(run.worker, 'breakpoint', [9_999], {
+    file: run.editor.path('service-worker.js'),
+    line: 9,
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  run.editor.adapter.learnerContinues(run.worker)
+  run.editor.adapter.end(run.worker)
+  reading.resolve()
+  await new Promise((resolve) => setImmediate(resolve))
+  // Assert
+  assert.deepEqual(run.failures, [])
   assert.deepEqual(run.debug.pauses(), [])
   await run.debug.release()
   await run.editor.dispose()

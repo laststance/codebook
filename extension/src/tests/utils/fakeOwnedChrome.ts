@@ -51,8 +51,8 @@ export type FakeOwnedChromeBehaviour = {
   tabPopups?: Record<number, string>
   /** The address of a tab that the seed left in front of the empty first one. */
   tabInFront?: string
-  /** Another tab that shows the page opened for the popup, listed before that page's own one: in another window's front, or behind. */
-  twinTab?: 'in-front' | 'behind'
+  /** Another tab that shows the page opened for the popup, listed before that page's own one: in another window's front, behind, or in front of the same window until Codebook's page is brought forward. */
+  twinTab?: 'in-front' | 'behind' | 'in-front-at-first'
   /** The tabs of all windows; the popup stands over the last one. One tab, 11, when left out. */
   tabIds?: number[]
   /** Runs when a command arrives, before it is answered. */
@@ -312,6 +312,9 @@ export function fakeOwnedChrome(
     if (method === behaviour.missingMethod)
       throw new FlatCdpCommandError(method, -32601, `'${method}' wasn't found`)
     switch (method) {
+      case 'Target.activateTarget':
+        hasBroughtForward = true
+        return {}
       case 'Browser.getVersion':
         return { product: behaviour.browserProduct ?? 'Chrome/156.0.0.1' }
       case 'Target.getTargets':
@@ -462,6 +465,7 @@ export function fakeOwnedChrome(
       )
   }
 
+  let hasBroughtForward = false
   const listTargets = (params: Record<string, unknown>) => {
     if (Array.isArray(params.filter))
       return [
@@ -488,13 +492,21 @@ export function fakeOwnedChrome(
               targetId: 'twin-tab',
               type: 'tab',
               url,
-              embedderData: { tabActive: behaviour.twinTab === 'in-front' },
+              embedderData: {
+                tabActive:
+                  behaviour.twinTab === 'in-front' ||
+                  (behaviour.twinTab === 'in-front-at-first' &&
+                    !hasBroughtForward),
+              },
             }))),
         ...[...createdPages.entries()].map(([targetId, { url }]) => ({
           targetId: `tab-of-${targetId}`,
           type: 'tab',
           url,
-          embedderData: { tabActive: true },
+          embedderData: {
+            tabActive:
+              behaviour.twinTab !== 'in-front-at-first' || hasBroughtForward,
+          },
         })),
         ...[...createdPages.entries()].map(([targetId, { url }]) => ({
           targetId,

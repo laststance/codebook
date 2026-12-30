@@ -84,6 +84,9 @@ export class ExtensionStopRegistry {
   /** The lines that a stop was moved to, also after it was set anew: a hit there can still be on its way. One on which the learner has or had a breakpoint of their own stays theirs. */
   private readonly movedTo: (SourceLine & { isLearners: boolean })[] = []
 
+  /** The ids under which each session's debugger moved a stop: a hit that names one beside another stop is no breakpoint of the learner's. */
+  private readonly movedIds = new Map<string, Set<number>>()
+
   constructor(private readonly stops: readonly ResolvedExtensionStop[]) {}
 
   /** Adds one editor breakpoint per distinct place and the logical stops that share it. */
@@ -204,6 +207,7 @@ export class ExtensionStopRegistry {
       )
       const lines = live.length > 0 ? this.linesMovedTo(physical, session) : []
       if (lines.length === 0) return []
+      this.noteMovedId(physical, session)
       for (const line of lines) this.noteMovedTo({ path: physical.path, line })
       const replaced = this.replacements.get(key) ?? 0
       if (replaced >= EXTENSION_STOP_REPLACE_LIMIT) return []
@@ -211,6 +215,17 @@ export class ExtensionStopRegistry {
       this.replace(key, physical)
       return live.map(({ stop }) => stop.index)
     })
+  }
+
+  /** Keeps the id under which a session's debugger moved a stop, before the stop is set anew under another one. */
+  private noteMovedId(
+    physical: OwnedRepositoryBreakpoint,
+    { id: sessionId }: vscode.DebugSession,
+  ): void {
+    const id = this.lastIds.get(physical)?.get(sessionId)
+    if (id === undefined || !physical.refusedPlace({ id: sessionId })) return
+    const known = this.movedIds.get(sessionId) ?? new Set()
+    this.movedIds.set(sessionId, known.add(id))
   }
 
   /** Keeps a line that a stop was moved to, once: a debugger can speak of it again and again. */
@@ -313,18 +328,17 @@ export class ExtensionStopRegistry {
     )
   }
 
-  /** Whether a hit of a stop is a breakpoint of the learner's too: another id than Codebook's comes with it, and they have one on that line. Without theirs it is a stop that was moved there. */
-  isLearnersToo(
+  /** Whether a hit names a breakpoint that is neither one of Codebook's nor the place that one was moved to: the learner's, also when they have just taken it away. */
+  hasForeignId(
     session: vscode.DebugSession,
     hitBreakpointIds: readonly number[],
-    { stop }: LogicalExtensionStop,
   ): boolean {
     const owned = this.logical.map(({ physical }) =>
       this.idOf(physical, session),
     )
-    return (
-      hitBreakpointIds.some((id) => !owned.includes(id)) &&
-      hasLearnerBreakpointOn({ path: stop.absolutePath, line: stop.line })
+    const moved = this.movedIds.get(session.id)
+    return hitBreakpointIds.some(
+      (id) => !owned.includes(id) && moved?.has(id) !== true,
     )
   }
 

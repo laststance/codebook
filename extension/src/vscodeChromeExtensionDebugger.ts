@@ -620,10 +620,8 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   ): ExtensionHitVerdict | undefined {
     if (body.reason !== 'breakpoint') return undefined
     const ids = body.hitBreakpointIds ?? []
-    const verdict = this.registry.verdictOf(session, context, ids)
-    return verdict && this.registry.isLearnersToo(session, ids, verdict.logical)
-      ? undefined
-      : verdict
+    if (this.registry.hasForeignId(session, ids)) return undefined
+    return this.registry.verdictOf(session, context, ids)
   }
 
   /** The adapter reports a stop: classified by reason, owned breakpoint id and location, then kept or resumed. */
@@ -676,9 +674,9 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       (await this.isWhereStopWasMoved(entry, threadId))
     // The run, the session or the pause can have ended while the place was read.
     if (this.releaseBegun) return
+    if (this.resumeEpochOf(entry.session.id, threadId) !== epochAtStop) return
     if (this.entries.get(entry.session.id) !== entry)
       return this.reportUnexpectedWorkerEnd(entry.kind, 1)
-    if (this.resumeEpochOf(entry.session.id, threadId) !== epochAtStop) return
     if (!isWhereMoved) return this.keepLearnerPause(entry, threadId, reason)
     this.recordIntervention('resume-moved-stop')
     await this.autoResume(entry, threadId)

@@ -123,10 +123,11 @@ try {
 }
 endServer?.()
 const { chromeExtension: end = {} } = run ?? {}
+let hasExplanationFailed = false
 if (process.env.EXPLAIN) {
-  const { content } = await read(end.historyUri)
-  const { citableEvents } = JSON.parse(content)
   try {
+    const { content } = await read(end.historyUri)
+    const { citableEvents } = JSON.parse(content)
     await tool('codebook_explain_node_history', {
       studyId: run.studyId,
       expectedRevision: 0,
@@ -153,6 +154,7 @@ if (process.env.EXPLAIN) {
     })
     console.log('explanation saved')
   } catch (error) {
+    hasExplanationFailed = true
     console.log('explain:', error.message.slice(0, 900))
   }
 }
@@ -192,6 +194,7 @@ writeFileSync(
 )
 // `missed` names the stops that were not reached, with the reason. `pauses` of a scenario names each pause it expects: the stop, how many operations had been performed, and what the extension had sent in that operation. `sent` names what each operation sent, 0 for the opening.
 const isAsWritten =
+  !hasExplanationFailed &&
   end.phase === 'completed' &&
   JSON.stringify(pauses) === JSON.stringify(scenario.pauses) &&
   JSON.stringify(sent) === JSON.stringify(scenario.sent) &&

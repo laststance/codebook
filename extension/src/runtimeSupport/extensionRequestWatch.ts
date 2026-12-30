@@ -93,11 +93,13 @@ export class ExtensionRequestWatch {
    */
   async settle(): Promise<boolean> {
     const asked = new Set<CdpSessionId>()
+    const endAt = performance.now() + PAGE_REQUEST_FLUSH_TIMEOUT_MS
     let hasAnswered = true
-    // A part that comes while the others answer is asked as well.
+    // A part that comes while the others answer is asked as well, but an extension that starts one worker after another does not hold the run.
     for (;;) {
       const next = [...this.senders.keys()].filter((id) => !asked.has(id))
       if (next.length === 0) return hasAnswered && this.unheard.size === 0
+      if (asked.size > 0 && performance.now() >= endAt) return false
       for (const id of next) asked.add(id)
       const answers = await Promise.all(next.map((id) => this.listenTo(id)))
       hasAnswered &&= answers.every(Boolean)

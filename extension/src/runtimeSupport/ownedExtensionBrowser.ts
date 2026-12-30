@@ -1038,6 +1038,22 @@ function tabsToPress(
     : tabs.filter(({ url }) => url === BLANK_PAGE_URL)
 }
 
+/** Presses the extension's icon on one tab. @returns `false` for a tab that shows in no window. */
+function pressTab(session: Session, targetId: string): Promise<boolean> {
+  return extensionCommand(
+    session.cdp,
+    session.chromeVersion,
+    'Extensions.triggerAction',
+    { id: session.extensionId, targetId },
+  ).then(
+    () => true,
+    (error: unknown) => {
+      if (isWindowlessTab(error)) return false
+      throw error
+    },
+  )
+}
+
 /**
  * Triggers the extension's toolbar action on a tab, which opens the popup set for it. Called by {@link openWaitingPopup}.
  * @param tabTargetId - The page that Codebook opened for the popup; when left out, the tab in front, as a learner would press it.
@@ -1048,40 +1064,28 @@ async function triggerAction(
   tabTargetId: string | undefined,
 ): Promise<void> {
   const budget = new PollBudget(EXTENSION_OPEN_BOUND_MS)
+  /** Has a page before the learner who presses; Chrome 154 loses fewer popups then. The command takes the page, not its tab. */
+  const bringForward = (targetId: string): Promise<unknown> =>
+    session.cdp
+      .request('Target.activateTarget', { targetId })
+      .catch(() => undefined)
   // Try every tab with that page; the lists are read again after a pause, the last time when the bound has passed.
   for (;;) {
+    // Codebook's own page first: which tab is in front then tells its tab from another one of the same address.
+    if (tabTargetId !== undefined) await bringForward(tabTargetId)
     const targets = readCdpTargets(
       await requestWithin(session.cdp, budget, 'Target.getTargets', {
         filter: [{ type: 'tab' }, { type: 'page' }],
       }),
     )
     for (const { targetId, url } of tabsToPress(targets, tabTargetId)) {
-      // The learner who presses has the page before them, and Chrome 154 loses fewer popups then. The command takes the page, not its tab.
       const pages = targets.filter(
-        (target) =>
-          target.type === 'page' &&
-          (tabTargetId === undefined
-            ? target.url === url
-            : target.targetId === tabTargetId),
+        (target) => target.type === 'page' && target.url === url,
       )
       // Two pages of one address cannot be told apart, and the tab to press is in front already.
-      const page = pages.length === 1 ? pages[0] : undefined
-      if (page)
-        await session.cdp
-          .request('Target.activateTarget', { targetId: page.targetId })
-          .catch(() => undefined)
-      const isTriggered = await extensionCommand(
-        session.cdp,
-        session.chromeVersion,
-        'Extensions.triggerAction',
-        { id: session.extensionId, targetId },
-      ).then(
-        () => true,
-        (error: unknown) => {
-          if (isWindowlessTab(error)) return false
-          throw error
-        },
-      )
+      if (tabTargetId === undefined && pages[0] && pages.length === 1)
+        await bringForward(pages[0].targetId)
+      const isTriggered = await pressTab(session, targetId)
       if (isTriggered) return
     }
     if (budget.isSpent()) break

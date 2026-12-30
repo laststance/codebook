@@ -288,6 +288,34 @@ test('a worker that comes while the list settles and does not answer leaves it u
   assert.equal(isSettled, false)
 })
 
+// protects=a stop, the end of the opening and the result do not wait for an extension that starts one worker after another; fails_when=each new worker gives the list a new time limit; no_claim=how many workers an extension starts
+test('a list that never settles is told as unsettled after its time', async () => {
+  // Arrange
+  let workers = 0
+  let isSettling = false
+  const started = await startWatch(undefined, {
+    'Network.enable': async () => {
+      if (!isSettling) return {}
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      workers += 1
+      if (workers < 40)
+        started.surface.emit(
+          'Target.attachedToTarget',
+          workerOf(EXTENSION_ID, `worker-${workers}`),
+        )
+      return {}
+    },
+  })
+  isSettling = true
+
+  // Act
+  const isSettled = await started.watch.settle()
+
+  // Assert
+  assert.equal(isSettled, false)
+  assert.equal(workers < 40, true)
+})
+
 // protects=a list says so when a part of the extension could not be listened to at all; fails_when=the popup's own workers are out of reach and the list still reads as whole; no_claim=when Chrome refuses it
 test('a popup whose own workers cannot be heard leaves the list unsettled', async () => {
   // Arrange

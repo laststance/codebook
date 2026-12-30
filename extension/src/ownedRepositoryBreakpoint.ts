@@ -389,7 +389,11 @@ export class OwnedRepositoryBreakpoint {
         breakpoint.location.range.start.line === this.line - 1 &&
         isSameFileInAnyCase(breakpoint.location.uri.fsPath, this.path),
     )
-    return onLine.length === 1 && this.isEnabledInEditor()
+    return (
+      onLine.length === 1 &&
+      onLine[0]?.id === this.breakpoint.id &&
+      this.isEnabledInEditor()
+    )
   }
 
   /**

@@ -48,7 +48,7 @@ async function breakpointHarness(
   class SourceBreakpoint {
     readonly id = String(++nextId)
     enabled = true
-    constructor(readonly location: Location) {}
+    constructor(public location: Location) {}
   }
   const breakpoints: SourceBreakpoint[] = []
   const module = await loadModule<typeof OwnedRepositoryBreakpointModule>(
@@ -239,6 +239,35 @@ test('a stop on a whole line does not take the learner’s breakpoint at another
   breakpoint.onRequest(
     session,
     request(1, [{ line: 2 }, { line: 20, column: 7 }]),
+  )
+  breakpoint.onResponse(
+    session,
+    response(1, { id: 9, verified: true, line: 20, column: 7 }),
+  )
+  // Assert
+  assert.equal(breakpoint.acknowledgedId(session), undefined)
+})
+// protects=as above, also when the editor moved the stop to another line and left only the learner's breakpoint on the stop's own; fails_when=being alone on the line is enough, whoever's breakpoint it is; no_claim=what makes an editor move one
+test('a stop that was moved away does not take the learner’s breakpoint on its line for itself', async () => {
+  // Arrange
+  const {
+    breakpoint,
+    session,
+    request,
+    response,
+    setLearnerBreakpoint,
+    editorBreakpoints,
+  } = await breakpointHarness(undefined, 1)
+  setLearnerBreakpoint(19, 6)
+  const [stop, learners] = editorBreakpoints
+  stop!.location = {
+    ...learners!.location,
+    range: { start: { line: 30, character: 0 } },
+  }
+  // Act
+  breakpoint.onRequest(
+    session,
+    request(1, [{ line: 31 }, { line: 20, column: 7 }]),
   )
   breakpoint.onResponse(
     session,

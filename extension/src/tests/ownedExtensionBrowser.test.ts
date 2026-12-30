@@ -676,6 +676,11 @@ for (const { twinTab, pressed, outcome } of [
     pressed: ['tab-of-created-1-http://127.0.0.1:51234/article.html'],
     outcome: undefined,
   },
+  {
+    twinTab: 'in-front-at-first',
+    pressed: ['tab-of-created-1-http://127.0.0.1:51234/article.html'],
+    outcome: undefined,
+  },
   { twinTab: 'in-front', pressed: [], outcome: 'POPUP_NOT_OPENED' },
 ] as const) {
   // Value: protects=the popup stands over the declared page's own tab, also when another tab shows the same address: Chrome does not say which tab a page is in; fails_when=the action is pressed on the first tab of that address, so the extension works on another tab than the prepared one; seam=the stand-in Chrome's tabs; no_claim=how a second tab comes to that address
