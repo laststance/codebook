@@ -3,7 +3,6 @@ import {
   EXTENSION_HISTORY_REASON_CODES,
   EXTENSION_HISTORY_STILL_RECORDING_TEXT,
   EXTENSION_OPERATION_ENTRIES_API,
-  NODE_SERVER_MISSING_LIST_LIMIT,
   OPEN_SAVED_REPLAY_HELP,
 } from './constants'
 import { citableEventsHelp } from './utils/citableEventsHelp'
@@ -164,7 +163,7 @@ export function chromeExtensionSaveHelp() {
     verdicts: {
       saved:
         'The history is sealed: the Learning Library lists it and opens it as an Extension replay. That holds for a partial one too. Whether the replay is saved, whether its recording is complete and whether claimable is true are three things, and none says another.',
-      captureComplete: `captureMissing is an empty list: no partial reason holds. captureMissing lists {code, text, params} with the codes below, at most ${NODE_SERVER_MISSING_LIST_LIMIT} plus captureMissingCount.`,
+      captureComplete: `captureMissing is an empty list: no partial reason holds. captureMissing of the run resource lists the codes below, each by its name alone; what a code means, and what to do, stands there.`,
       explained:
         'learningCoverage reads saved: an explanation is saved. learningMissing lists the recorded entries without a step; it is information and makes the replay no worse.',
     },
@@ -187,18 +186,10 @@ export function chromeExtensionSaveHelp() {
       {
         code: 'EVIDENCE_UNAVAILABLE',
         meaning:
-          'The run has no history (storage unavailable or a refused or slow history start); the answer names the cause, also in chromeExtension.historyIssue.',
+          'The run has no history; the answer names the cause, also in chromeExtension.historyIssue: a full study library ("Study library is full…"), which never refuses the start of an extension run, storage that is not available, or a history that was refused or slow to start.',
         action:
-          'Keep the explanation in the chat and say nothing was saved; start a new run when the cause is fixed.',
+          'Keep the explanation in the chat and say nothing was saved; start a new run when the cause is fixed. Room in a full library makes only the learner, by raising Codebook: Saved Study Limit or deleting a saved study in the Learning Library; an editor agent cannot.',
         retryHelps: false,
-      },
-      {
-        code: 'PREREQUISITE_MISSING',
-        meaning:
-          'The study library is full ("Study library is full…"): a new run is refused at codebook_start, and a save into a full library is refused; existing learning is kept.',
-        action:
-          'Only the learner can raise Codebook: Saved Study Limit or delete a saved study in the Learning Library; an editor agent cannot. Retry after the learner made room.',
-        retryHelps: true,
       },
     ],
     example: {
