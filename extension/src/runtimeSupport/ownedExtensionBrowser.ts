@@ -1368,13 +1368,13 @@ async function putPageInFront(
  *
  * Why it exists: the press that opens a popup is tried until the popup stands; a press that tells the extension something may come once only, and on the run's own tab alone.
  * @param surfaceTargetId - The run's page.
- * @param isExtensionPage - Whether that page is one of the extension, which then answers for the button itself; else the extension's worker does, or a page that is closed again.
+ * @param extensionTargetId - A page of the extension that is open anyway and answers for the button; without one the extension's worker does, or a page that is closed again.
  * @returns The button; `undefined` when the page's tab is not found.
  */
 async function toolbarButtonOf(
   session: Session,
   surfaceTargetId: string,
-  isExtensionPage: boolean,
+  extensionTargetId: string | undefined,
 ): Promise<ExtensionToolbarButton | undefined> {
   const { cdp } = session
   const tabTargetId = await tabTargetOf(session, surfaceTargetId)
@@ -1392,12 +1392,16 @@ async function toolbarButtonOf(
           sessionId,
           `(${readToolbarStateInExtension.toString()})(${JSON.stringify(windowId)})`,
         )
-      const state = await (
-        isExtensionPage
-          ? withTargetSession(session, surfaceTargetId, ask)
-          : inExtension(session, ask)
-      ).catch(() => undefined)
-      return toolbarStateSchema.safeParse(state).data
+      const read = async () =>
+        toolbarStateSchema.safeParse(
+          await (
+            extensionTargetId === undefined
+              ? inExtension(session, ask)
+              : withTargetSession(session, extensionTargetId, ask)
+          ).catch(() => undefined),
+        ).data
+      // A worker that is just ending is still listed and answers nothing; the second look asks what is there then.
+      return (await read()) ?? (await read())
     },
     async press(): Promise<void> {
       // No second try, whatever it answers: the first may have reached the extension.
@@ -2419,7 +2423,9 @@ export async function launchOwnedExtensionBrowser(
         toolbarButtonOf(
           session,
           surfaceTargetId,
-          options.run.surface.kind !== 'content-script',
+          options.run.surface.kind === 'content-script'
+            ? workerHostTargetId
+            : surfaceTargetId,
         ),
       onLost: lost,
       close,

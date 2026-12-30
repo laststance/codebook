@@ -2509,3 +2509,79 @@ test('the toolbar button is found beside a tab that goes away while it is asked'
   )
   await browser.close()
 })
+
+// Value: protects=a button over a page with a content script is pressed although the extension's worker was just ending as it was asked; fails_when=the one unanswered question refuses the action (seen in 1 of 20 runs of the real Chrome); no_claim=when a real worker ends
+test('the state of the toolbar button is asked again when the ending worker does not answer', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const asked: string[] = []
+  const chrome = fakeOwnedChrome(
+    healthy({
+      chromeApi: {
+        tabs: { query: async () => [{ id: 11 }] },
+        action: { isEnabled: async () => true, getPopup: async () => '' },
+        storage: { local: { set: async () => undefined } },
+      },
+      neverAnswers: ({ method, params, sessionId }) => {
+        if (
+          method !== 'Runtime.evaluate' ||
+          !String(params.expression).includes('isEnabled')
+        )
+          return false
+        asked.push(sessionId === 'session-worker-1' ? 'the worker' : 'a page')
+        if (sessionId !== 'session-worker-1') return false
+        // The worker is gone when somebody looks for it again.
+        void connection.request('ServiceWorker.stopAllWorkers', {})
+        return true
+      },
+    }),
+  )
+  const connection = await chrome.dependencies.connect('ws://fake', 1_000)
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root, {
+      surface: {
+        kind: 'content-script',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+      },
+      surfaceUrl: 'http://127.0.0.1:41234/index.html',
+      seed: [],
+    }),
+    {
+      ...chrome.dependencies,
+      connect: async () => ({
+        ...connection,
+        request: async (method, params, sessionId, timeoutMs) => {
+          if (method === 'Target.setAutoAttach' && sessionId)
+            chrome.emitEvent(
+              'Target.attachedToTarget',
+              {
+                sessionId: 'page-of-tab',
+                targetInfo: {
+                  targetId: sessionId.replace('session-tab-of-', ''),
+                  type: 'page',
+                  url: 'http://127.0.0.1:41234/index.html',
+                },
+              },
+              sessionId,
+            )
+          return connection.request(method, params, sessionId, timeoutMs)
+        },
+      }),
+    },
+  )
+  await browser.startWorker(performance.now() + 1_000)
+
+  // Act
+  const button = await browser.toolbarButton?.()
+  const state = await button?.readState()
+
+  // Assert
+  assert.deepEqual(asked, ['the worker', 'a page'])
+  assert.deepEqual(state, {
+    isEnabled: true,
+    mayBeOnByRules: false,
+    popup: '',
+    opensPanel: false,
+  })
+  await browser.close()
+})
