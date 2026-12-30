@@ -379,41 +379,46 @@ export class ExtensionApiServer {
 
   /** Decides whose pause a hit is, and what becomes of it. */
   private async judge(reported: NodeServerDebuggerPause): Promise<void> {
-    const { token, declaredStopIndex, learnerRequested } = reported
-    const stop = this.input.server.stops.find(
-      ({ index }) => index - 1 === declaredStopIndex,
-    )
-    if (learnerRequested || stop === undefined)
-      return !learnerRequested && this.isStopOfExtension(reported)
+    const stop = this.declaredStopOf(reported)
+    if (stop === undefined)
+      return !reported.learnerRequested && this.isStopOfExtension(reported)
         ? this.letGo(reported)
         : this.keepLearnerPause(reported)
-    const { moment, atMs } = this.arrivals.get(token) ?? {
-      moment: this.moment,
-      atMs: Date.now(),
-    }
+    const { token, answerAtStop, heldBecause } = reported
+    const { moment, atMs } = this.arrivalOf(token)
     const served = await this.input.readServed(
-      servedRequestAnswerOf(reported.answerAtStop),
+      servedRequestAnswerOf(answerAtStop),
       atMs,
     )
     if (!this.isStanding(token)) return
-    // A request belongs to the operation that sent it, also when the next one has begun meanwhile.
-    const at = moment && {
-      ...moment,
-      ...(served?.state === 'named' ? { operation: served.operation } : {}),
+    // A hit at another statement says nothing about when the declared line ran.
+    if (!this.taken.has(stop.index) && heldBecause === undefined) {
+      const at = momentOfRequest(moment, served)
+      if (isExtensionStopDue(stop.afterClick, at)) {
+        // Taken at its hit: a second one while this is read is a repeat.
+        this.taken.add(stop.index)
+        return this.keepDeclaredPause(reported, stop, atMs, served)
+      }
+      this.noteHitOutside(stop, at)
     }
-    if (
-      this.taken.has(stop.index) ||
-      reported.heldBecause !== undefined ||
-      !isExtensionStopDue(stop.afterClick, at)
-    ) {
-      // A hit at another statement says nothing about when the declared line ran.
-      if (!this.taken.has(stop.index) && reported.heldBecause === undefined)
-        this.noteHitOutside(stop, at)
-      return this.letGo(reported)
-    }
-    // Taken at its hit: a second one while this is read is a repeat.
-    this.taken.add(stop.index)
-    this.keepDeclaredPause(reported, stop, atMs, served)
+    return this.letGo(reported)
+  }
+
+  /** When a hit came, and where the run stood then; now for one whose arrival nobody told. */
+  private arrivalOf(token: number): Arrival {
+    return this.arrivals.get(token) ?? { moment: this.moment, atMs: Date.now() }
+  }
+
+  /** The declared stop that a hit is; `undefined` for any other pause, and for one that the learner asked for. */
+  private declaredStopOf({
+    declaredStopIndex,
+    learnerRequested,
+  }: NodeServerDebuggerPause): ResolvedExtensionServerStop | undefined {
+    return learnerRequested
+      ? undefined
+      : this.input.server.stops.find(
+          ({ index }) => index - 1 === declaredStopIndex,
+        )
   }
 
   /** Whether the server stands at a stop of the extension, in a file that both load, and the learner has none there. */
@@ -478,7 +483,7 @@ export class ExtensionApiServer {
       reason,
       kind: 'learner',
       status: 'not-captured',
-      pausedAtMs: this.arrivals.get(token)?.atMs ?? Date.now(),
+      pausedAtMs: this.arrivalOf(token).atMs,
     })
     this.open.set(token, { reported, pause })
   }
@@ -596,24 +601,30 @@ export class ExtensionApiServer {
     )
   }
 
+  /** Finds the declared pause that continue arguments name. @throws `STALE_PAUSE`, also for one that is being continued already, and `LEARNER_PAUSED`. */
+  private continuable(args: ExtensionContinueArguments): {
+    pause: ExtensionPause
+    reported: NodeServerDebuggerPause
+  } {
+    const pause = this.input.pauses.find(args)
+    const entry = [...this.open.values()].find((open) => open.pause === pause)
+    if (!entry || entry.pause.resuming) throw stalePause()
+    if (entry.pause.kind === 'learner') throw learnerPaused()
+    return entry
+  }
+
   /** Continues one declared pause of the server. @throws `STALE_PAUSE`, `LEARNER_PAUSED`, `SOURCE_CHANGED`. */
   async resume(
     args: ExtensionContinueArguments,
     signal: AbortSignal,
   ): Promise<void> {
-    const { pauses } = this.input
-    const pause = pauses.find(args)
-    const reported = [...this.open.values()].find(
-      (entry) => entry.pause === pause,
-    )?.reported
-    if (!pause || !reported || pause.resuming) throw stalePause()
-    if (pause.kind === 'learner') throw learnerPaused()
+    const { pause, reported } = this.continuable(args)
     // Claimed before any await, so a second continue of the same pause is stale.
     pause.resuming = true
     try {
       await pause.captureDone
       await this.input.assertSourcesUnchanged()
-      if (!this.debug || this.isEnding || !pauses.isCurrent(pause))
+      if (!this.debug || this.isEnding || !this.input.pauses.isCurrent(pause))
         throw stalePause()
       await this.debug.resume(reported, signal)
       this.onResume(reported.token)
@@ -724,19 +735,24 @@ export class ExtensionApiServer {
     // A launch under way has a process soon, and it is this run's to end.
     const process =
       this.process ?? (await this.launching?.catch(() => undefined))
-    const { debug } = this
-    // Also for a server that ended by itself: what it had started can live on in its group, and the port is this run's until the close.
-    if (process) {
-      if (manner === 'kill' || this.isHeld()) await process.killIfPaused()
-      else await process.close(debug && ((): Promise<void> => debug.release()))
-    }
+    if (process) await this.endProcess(process, manner)
     this.debuggerAbort.abort()
     for (const timer of this.holdTimers.values()) clearTimeout(timer)
     for (const token of [...this.open.keys(), ...this.arrivals.keys()])
       this.onResume(token)
-    await debug?.release()
+    await this.debug?.release()
     if (process) await this.forget()
     this.isGone = true
+  }
+
+  /** Ends the process and its group; also those of a server that ended by itself, since what it had started can live on in the group, and the port is this run's until then. */
+  private async endProcess(
+    process: ExtensionServerProcess,
+    manner: 'kill' | 'finish',
+  ): Promise<void> {
+    const { debug } = this
+    if (manner === 'kill' || this.isHeld()) await process.killIfPaused()
+    else await process.close(debug && ((): Promise<void> => debug.release()))
   }
 
   /** The process that could still be running, for a run that could not confirm its end. */
@@ -764,6 +780,16 @@ export class ExtensionApiServer {
 /** Names a hit of the server among the arrivals of the run. */
 function keyOf(token: number): string {
   return `${EXTENSION_SERVER_CONTEXT}:${token}`
+}
+
+/** The moment to which a hit belongs: a request belongs to the operation that sent it, also when the next one has begun meanwhile. @example momentOfRequest({ operation: 2, isReady: true }, { state: 'named', operation: 1, … }) // => { operation: 1, isReady: true } */
+function momentOfRequest(
+  moment: ExtensionRunMoment | undefined,
+  served: ServedRequestFact | undefined,
+): ExtensionRunMoment | undefined {
+  return moment && served?.state === 'named'
+    ? { ...moment, operation: served.operation }
+    : moment
 }
 
 /** A stop as the server's debugger sets it: on its line, with no value of its own to read. */
