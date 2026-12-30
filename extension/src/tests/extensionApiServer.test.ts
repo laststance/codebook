@@ -141,7 +141,7 @@ function continueArgumentsOf({
 
 // ------------------------------------------------------------------ stops
 
-// Value: protects=a learner reads one pause of a route with its values, what the extension had sent and whose request it answers, and the same line does not hold every later request; fails_when=a value, the requests or the served request is missing in the finished pause, or a second hit pauses again; seam=the fake debugger and the run's pauses; no_claim=the values of a real frame (extensionApiServerProcess.test.ts)
+// Value: protects=a learner reads one pause of a route with its values, what the extension had sent and whose request it answers, and the same line does not hold every later request; fails_when=a value, the requests or the served request is missing in the finished pause, or a second hit pauses again; seam=the fake debugger and the run's pauses; no_claim=the values of a real frame (tools/drive, extension-server)
 test('a stop of the server pauses once with its values and the request it answers, and a second hit runs on', async () => {
   // Arrange
   const run = await serverAfterFirstPress()
@@ -283,21 +283,22 @@ test('a request of the first press pauses at its stop although the second press 
   )
 })
 
-// Value: protects=a hit counts for the operation in which it came, also when reading it takes longer than that; fails_when=the moment is taken once the request was looked up, so the stop of the first press is lost to the second; seam=a held look-up of the request; no_claim=nothing
+// Value: protects=a hit counts for the operation in which it came, also when reading it takes longer than that; fails_when=the moment is taken once the stack was read, so the stop of the first press is lost to the second; seam=a press between a stop's arrival and its report; no_claim=nothing
 test('a hit whose request cannot be told counts for the operation in which it came', async () => {
   // Arrange
-  const lookUp = defer<ServedRequestFact>()
   const run = await serverAfterFirstPress({
-    input: { readServed: () => lookUp.promise },
+    input: {
+      readServed: async () => ({
+        state: 'cannot-tell',
+        reason: 'outside-a-request',
+        sentence: 'This code of the server runs for no request.',
+      }),
+    },
   })
   // Act
-  run.fake.report(run.fake.arrive(), { declaredStopIndex: 0 })
+  const token = run.fake.arrive()
   run.server.noteMoment({ operation: 2, isReady: true })
-  lookUp.resolve({
-    state: 'cannot-tell',
-    reason: 'outside-a-request',
-    sentence: 'This code of the server runs for no request.',
-  })
+  run.fake.report(token, { declaredStopIndex: 0 })
   await untilRead(run)
   // Assert
   assert.deepEqual(

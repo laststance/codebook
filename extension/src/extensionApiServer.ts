@@ -724,7 +724,8 @@ export class ExtensionApiServer {
     const process =
       this.process ?? (await this.launching?.catch(() => undefined))
     const { debug } = this
-    if (process && !this.exit) {
+    // Also for a server that ended by itself: what it had started can live on in its group, and the port is this run's until the close.
+    if (process) {
       if (manner === 'kill' || this.isHeld()) await process.killIfPaused()
       else await process.close(debug && ((): Promise<void> => debug.release()))
     }
