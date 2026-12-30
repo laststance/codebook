@@ -38,16 +38,16 @@ an error's recovery: `codebook://help/errors/<code>`. Read the reference of the 
 
 | The question is about | Profile | Reference |
 | --- | --- | --- |
-| The repository's own Chrome extension: its popup, a page of it, its service worker or a content script, whatever builds them (Vite, React, WXT), and its own server behind them | `chrome-extension` | `references/test-extension-script-runs.md` |
+| The repository's own Chrome extension (popup, page, worker, content script; Vite-built too) and its server | `chrome-extension` | `references/test-extension-script-runs.md` |
 | The repository's own web app (a page, a form, signing in) or what its server does for it, or a Node HTTP server or API route asked on its own | `repository-browser`, or `node-server` for a server with no screen | `references/browser-and-server-runs.md` |
 | A page of a Laravel app, and the PHP behind it | `repository-browser` | `references/laravel-runs.md` |
 | An Example app in a library repository, run on the checked-out library (with a bundler: `library.packageRoot`) | `repository-browser` | `references/browser-and-server-runs.md` and `references/test-extension-script-runs.md` |
 | A JavaScript or TypeScript test, or library behavior it exercises | `node-test` | `references/test-extension-script-runs.md` |
-| What a Node or Bun script of the repository does | `node-script` | `references/test-extension-script-runs.md` |
-| A Rust test of a Cargo workspace, or what Rust code does when a test calls it | `rust-test` | `references/test-extension-script-runs.md` |
+| What a Node or Bun script does | `node-script` | `references/test-extension-script-runs.md` |
+| A Rust test, or what Rust code does when a test calls it | `rust-test` | `references/test-extension-script-runs.md` |
 | A Rust binary of a Cargo workspace (`cargo run`), or what a Cargo CLI does with arguments | `rust-bin` | `references/test-extension-script-runs.md` |
-| A Swift test of a package (`swift test`), or one that a script builds with `swiftc` | `swift-test` | `references/test-extension-script-runs.md` |
-| What a Bash script of the repository does | `bash-script` | `references/test-extension-script-runs.md` |
+| A Swift test (`swift test`), or one that a script builds with `swiftc` | `swift-test` | `references/test-extension-script-runs.md` |
+| What a Bash script does | `bash-script` | `references/test-extension-script-runs.md` |
 | What PHP code does, through one of its tests (PHPUnit or Pest) | `php-test` | `references/test-extension-script-runs.md` |
 
 Every run arranges its own panes when it starts: call neither `codebook_presentation` nor `codebook_open_book` for it.

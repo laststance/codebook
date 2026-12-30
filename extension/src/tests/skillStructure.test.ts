@@ -202,7 +202,7 @@ test('the run kinds of SKILL.md send each kind of question to its profile and re
   assert.deepEqual(rows, [
     // First, since a popup that a web framework builds reads like a web app too.
     [
-      "The repository's own Chrome extension: its popup, a page of it, its service worker or a content script, whatever builds them (Vite, React, WXT), and its own server behind them",
+      "The repository's own Chrome extension (popup, page, worker, content script; Vite-built too) and its server",
       '`chrome-extension`',
       '`references/test-extension-script-runs.md`',
     ],
@@ -227,12 +227,12 @@ test('the run kinds of SKILL.md send each kind of question to its profile and re
       '`references/test-extension-script-runs.md`',
     ],
     [
-      'What a Node or Bun script of the repository does',
+      'What a Node or Bun script does',
       '`node-script`',
       '`references/test-extension-script-runs.md`',
     ],
     [
-      'A Rust test of a Cargo workspace, or what Rust code does when a test calls it',
+      'A Rust test, or what Rust code does when a test calls it',
       '`rust-test`',
       '`references/test-extension-script-runs.md`',
     ],
@@ -242,12 +242,12 @@ test('the run kinds of SKILL.md send each kind of question to its profile and re
       '`references/test-extension-script-runs.md`',
     ],
     [
-      'A Swift test of a package (`swift test`), or one that a script builds with `swiftc`',
+      'A Swift test (`swift test`), or one that a script builds with `swiftc`',
       '`swift-test`',
       '`references/test-extension-script-runs.md`',
     ],
     [
-      'What a Bash script of the repository does',
+      'What a Bash script does',
       '`bash-script`',
       '`references/test-extension-script-runs.md`',
     ],
