@@ -206,6 +206,22 @@ export class GesturePage {
     )
   }
 
+  /**
+   * Reads the watch once the page has had a turn of its own.
+   *
+   * Why it exists: an editor's debugger tells of a stop later than the page stands in it, and a page that stands still answers a question. Its timers run only when it goes on, so this answer never comes from the middle of a handler.
+   */
+  async readWatchAfterTurn(watchId: string): Promise<GestureEvent[]> {
+    const answer = await this.surface.send('Runtime.callFunctionOn', {
+      objectId: watchId,
+      functionDeclaration:
+        'function() { return new Promise((resolve) => setTimeout(() => resolve(this.read()), 0)) }',
+      awaitPromise: true,
+      returnByValue: true,
+    })
+    return gestureEventsSchema.parse(valueSchema.parse(answer).result.value)
+  }
+
   /** Ends the watch and reads it a last time. @returns `undefined` when the page is gone or does not answer: what it got is not known then. */
   endWatch(watchId: string): Promise<GestureEvent[] | undefined> {
     return this.ask(watchId, 'function() { return this.end() }').then(

@@ -105,6 +105,7 @@ export function openPause(pauses: ExtensionPauseSet, sessionId: string) {
  * @param context - The test.
  * @param html - The page.
  * @param more - What the test sets itself for the executor.
+ * @param pauseToldAfterMs - How much later than the page stops the run hears of it, as through an editor's debugger.
  * @returns `undefined` when the test was skipped, as {@link openRealChromePage} answers.
  * @example const page = await openGesturePage(context, '<p id="tea">Tea</p>'); if (!page) return
  */
@@ -112,6 +113,7 @@ export async function openGesturePage(
   context: TestContext,
   html: string,
   more: Partial<ExtensionExecutorInput> = {},
+  pauseToldAfterMs = 0,
 ) {
   const page = await openRealChromePage(context, html)
   if (!page) return undefined
@@ -140,10 +142,11 @@ export async function openGesturePage(
     surfaceOrigin: origin,
     ...more,
   })
-  cdp.on(
-    'Debugger.paused',
-    () => void openPause(harness.pauses, SURFACE_SESSION),
-  )
+  cdp.on('Debugger.paused', () => {
+    const tell = () => void openPause(harness.pauses, SURFACE_SESSION)
+    if (pauseToldAfterMs === 0) tell()
+    else setTimeout(tell, pauseToldAfterMs)
+  })
   cdp.on('Debugger.resumed', () => void harness.pauses.close(SURFACE_SESSION))
   await cdp.request('Debugger.enable', {})
   context.after(() => harness.executor.dispose())

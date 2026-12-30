@@ -5738,6 +5738,8 @@ export const EXTENSION_DRAG_POINTER_MOVES = 12
 export const EXTENSION_DRAG_MOVE_INTERVAL_MS = 16
 /** How long, without the time at pauses, Chrome may take to hand over the data of a drag that the page began; it came within a few milliseconds of the move in every measured run. */
 export const EXTENSION_DRAG_DATA_BOUND_MS = 1_000
+/** How often Codebook looks whether the page got the end of a browser's drag, one {@link EXTENSION_DRAG_MOVE_INTERVAL_MS} apart: a third of a second for a page that hides the event. */
+export const EXTENSION_DRAG_END_LOOKS = 20
 /** Two ends of a drag nearer than this are one place: nothing would move. */
 export const EXTENSION_DRAG_SAME_PLACE_PX = 1
 /** The longest name of a page's element (`li#tea`) in a sentence for the learner. */

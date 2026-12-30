@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { ResolvedExtensionGesture } from './chromeExtensionContracts'
 import {
   EXTENSION_DRAG_DATA_BOUND_MS,
+  EXTENSION_DRAG_END_LOOKS,
   EXTENSION_DRAG_LIFT_MOVES,
   EXTENSION_DRAG_LIFT_PX,
   EXTENSION_DRAG_MOVE_INTERVAL_MS,
@@ -235,7 +236,8 @@ class ExtensionDrag implements PreparedExtensionGesture {
   }
 
   /**
-   * Has the page get its `dragend` when a stop in `drop` cost it that event: Chrome sends it at once behind the drop, and a paused page drops it (measured, 20 of 20).
+   * Has the page get its `dragend` when a stop in `drop` cost it that event: Chrome sends it at once behind the drop, and a page that a debugger holds there drops it (measured, 20 of 20); one that shows a dialog there gets it afterwards.
+   * It looks only between two turns of the page, since the run can hear of the stop later than the page stands in it, and an event sent into the stop is lost like the first one.
    * A page that got it hears nothing more: its drag has ended there.
    * @param cancel - Tells the browser that the drag is over.
    * @returns Whether the page got it only so, which has it read `dropEffect` none.
@@ -243,20 +245,28 @@ class ExtensionDrag implements PreparedExtensionGesture {
   private async giveLostDragend(
     cancel: () => Promise<unknown>,
   ): Promise<boolean> {
-    const hasDragend = async (): Promise<boolean | undefined> => {
+    let hasDropped = false
+    let hasCancelled = false
+    for (let look = 0; look < EXTENSION_DRAG_END_LOOKS; look += 1) {
       await this.surface.untilRunning()
       const events = await this.page
-        .readWatch(this.watchId)
+        .readWatchAfterTurn(this.watchId)
         .catch((error: unknown) => {
           if (error instanceof StudyError) throw error
           // The page is gone: the end of the watch says so.
           return undefined
         })
-      return events?.some(({ name }) => name === 'dragend')
+      if (events === undefined) return false
+      if (events.some(({ name }) => name === 'dragend')) return hasCancelled
+      // The browser's own event stands right behind the drop, so one that a second look misses is lost.
+      if (hasDropped) {
+        hasCancelled = true
+        await cancel()
+      }
+      hasDropped = events.some(({ name }) => name === 'drop')
+      await this.surface.sleep(EXTENSION_DRAG_MOVE_INTERVAL_MS)
     }
-    if ((await hasDragend()) !== false) return false
-    await cancel()
-    return (await hasDragend()) === true
+    return false
   }
 
   /** @throws The partial failure when the browser's own drag began after all: a release would be the end of two drags at once. */
