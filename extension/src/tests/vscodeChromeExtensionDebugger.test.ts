@@ -677,6 +677,30 @@ test('a learner breakpoint sharing the line of a live declared stop keeps the pa
   await run.editor.dispose()
 })
 
+// protects=the first run in a window reaches its second stop in a file: as VS Code opens the file at the first stop, it asks for the others at the column of their line's first character, under new ids; fails_when=the stop is refused as not set, or its pause is taken for the learner's; no_claim=when an editor writes that column
+test('a stop pauses when the editor asks for it at another column of its line', async () => {
+  // Arrange
+  const run = await readyRun([PAGE_STOP])
+  run.editor.movesBreakpoint('popup.js', 2, 2, 3)
+  await new Promise((resolve) => setImmediate(resolve))
+  // Act
+  run.editor.adapter.stop(
+    run.page,
+    'breakpoint',
+    [run.editor.adapterIdAt(run.page, 'popup.js', 2)],
+    { file: run.editor.path('popup.js'), line: 2 },
+  )
+  await until(() => run.debug.pauses()[0]?.status === 'captured')
+  // Assert
+  assert.equal(run.debug.pauses()[0]?.kind, 'declared')
+  assert.equal(
+    run.events.some(({ type }) => type === 'chrome-extension.stop-replaced'),
+    false,
+  )
+  await run.debug.release()
+  await run.editor.dispose()
+})
+
 // protects=a stop that the editor or its debugger moves off its line while the run goes on is set anew there, and pauses there: a run in Devin Desktop once stood at a line that nobody had declared, and nobody could continue it; fails_when=the moved stop stays where it is, or its next hit on the declared line counts for nobody; no_claim=what makes an editor move one
 test('a stop that was moved off its line is set anew and pauses at its line', async () => {
   // Arrange

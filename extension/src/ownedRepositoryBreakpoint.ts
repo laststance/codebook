@@ -326,12 +326,7 @@ export class OwnedRepositoryBreakpoint {
       return
     }
     if (!retirement) {
-      // An editor sends a breakpoint at character 0 without a column, so a position that names none is column 1.
-      const matches = parsed.data.breakpoints.flatMap((position, index) =>
-        position.line === this.line && (position.column ?? 1) === this.column
-          ? [index]
-          : [],
-      )
+      const matches = this.requestedIndexes(parsed.data.breakpoints)
       const position = parsed.data.breakpoints[matches[0] ?? -1]
       // A later replacement immediately revokes a prior ACK, including when it removes this position.
       const registration = {
@@ -364,6 +359,37 @@ export class OwnedRepositoryBreakpoint {
     }
     retirement.requestSequence = request.seq
     retirement.confirmed = false
+  }
+
+  /**
+   * Finds this breakpoint among the positions of an editor's request; called by {@link onRequest}.
+   *
+   * An editor sends a breakpoint at character 0 without a column, so a position that names none is column 1. As it opens the file for the first time, VS Code can write a column into such a breakpoint, the one of the line's first character, and ask for it there: it is still this one while the editor lists no other breakpoint on the line.
+   * @param positions - The breakpoints that the request names for this source.
+   * @returns The indexes of the positions that can be this breakpoint; one when it was found.
+   * @example this.requestedIndexes([{ line: 20, column: 3 }]) // => [0] for an owner requested on the whole line 20
+   */
+  private requestedIndexes(
+    positions: readonly { line: OneBasedLine; column?: OneBasedColumn }[],
+  ): number[] {
+    const onLine = positions.flatMap(({ line, column }, index) =>
+      line === this.line ? [{ index, column: column ?? 1 }] : [],
+    )
+    const exact = onLine.filter(({ column }) => column === this.column)
+    const canHaveAnotherColumn =
+      exact.length === 0 && this.column === 1 && this.isAloneOnLine()
+    return (canHaveAnotherColumn ? onLine : exact).map(({ index }) => index)
+  }
+
+  /** Whether the editor lists this breakpoint, enabled, and no other one on its line. @example this.isAloneOnLine() // => false beside a breakpoint of the learner's at another column */
+  private isAloneOnLine(): boolean {
+    const onLine = vscode.debug.breakpoints.filter(
+      (breakpoint) =>
+        breakpoint instanceof vscode.SourceBreakpoint &&
+        breakpoint.location.range.start.line === this.line - 1 &&
+        isSameFileInAnyCase(breakpoint.location.uri.fsPath, this.path),
+    )
+    return onLine.length === 1 && this.isEnabledInEditor()
   }
 
   /**

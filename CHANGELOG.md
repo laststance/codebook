@@ -23,6 +23,7 @@ Cycle 0214 ([Issue #518](https://github.com/laststance/codebook/issues/518)), a 
 
 ### Fixed
 
+- The first run in a window reaches every stop of a file. As the editor opened the file at its first stop, it could ask for the others at another column of their line, and Codebook no longer knew them: the run ended with `STOP_NOT_BOUND`, or stood at a stop that it took for a breakpoint of the learner's.
 - An extension whose script in the page connects to its service worker again each time the worker ends can be started. Such a start ended with "The extension’s service worker did not stop in time."
 
 ### Security

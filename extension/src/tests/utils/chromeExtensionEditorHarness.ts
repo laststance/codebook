@@ -140,7 +140,8 @@ export async function extensionEditorHarness(
   /** The adapter id one session gives one editor breakpoint; stable for the session. */
   const adapterIdOf = (sessionId: string, breakpoint: SourceBreakpoint) => {
     // An adapter gives a breakpoint that is asked for at another line another id.
-    const key = `${sessionId}:${breakpoint.id}:${breakpoint.location.range.start.line}`
+    const { line, character } = breakpoint.location.range.start
+    const key = `${sessionId}:${breakpoint.id}:${line}:${character}`
     if (!adapterIds.has(key)) {
       const id = nextAdapterId++
       adapterIds.set(key, id)
@@ -573,7 +574,7 @@ export async function extensionEditorHarness(
     stopped,
     editorBreakpoints,
     /** The editor moves a breakpoint to another line and asks the adapters for it there. */
-    movesBreakpoint(file: string, from: number, to: number): void {
+    movesBreakpoint(file: string, from: number, to: number, column = 1): void {
       const breakpoint = editorBreakpoints.find(
         (entry) =>
           entry.location.uri.fsPath === join(folder, file) &&
@@ -581,7 +582,7 @@ export async function extensionEditorHarness(
       )!
       breakpoint.location = new Location(
         breakpoint.location.uri,
-        new Position(to - 1, 0),
+        new Position(to - 1, column - 1),
       )
       sendBreakpointsToAll()
     },
