@@ -45,7 +45,12 @@ import {
   NODE_REPLAY_DEBUG_MAX_VARIABLES,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
 } from './constants'
-import type { DebugSessionId, DebugThreadId, StopNumber } from './domainTypes'
+import type {
+  DebugSessionId,
+  DebugThreadId,
+  OneBasedLine,
+  StopNumber,
+} from './domainTypes'
 import { StudyError } from './errors'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import { FlatCdpCommandError } from './runtimeSupport/flatCdpConnection'
@@ -69,6 +74,9 @@ import { stopRunDebugSessions } from './utils/stopRunDebugSessions'
 import { withoutFragment } from './utils/withoutFragment'
 
 type StackBody = DebugProtocol.StackTraceResponse['body']
+
+/** A place where a stop pauses the extension although nobody asked for it there: one that was moved, or one of the extension's server. */
+type StrayStop = 'moved-stop' | 'server-stop'
 
 /** The reason a pause of a built extension is kept without a capture: its top frame is not in the stop's own source. */
 const FRAME_SOURCE_MISMATCH = 'frame-source-mismatch'
@@ -668,57 +676,65 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     await this.actOnVerdict(entry, threadId, body.reason, verdict, epochAtStop)
   }
 
-  /** Continues a pause where a stop of the run was moved to, since nobody asked for one there; any other pause that no stop explains is the learner's. */
+  /** Continues a pause at a stray stop ({@link StrayStop}), since nobody asked for one there; any other pause that no stop explains is the learner's. */
   private async onUnexplainedStop(
     entry: SessionEntry,
     threadId: DebugThreadId,
     reason: string,
     epochAtStop: number,
   ): Promise<void> {
-    const isWhereMoved =
-      reason === 'breakpoint' &&
-      (await this.isWhereStopWasMoved(entry, threadId))
+    const strayStop =
+      reason === 'breakpoint'
+        ? await this.strayStopAt(entry, threadId)
+        : undefined
     // The run, the session or the pause can have ended while the place was read.
     if (this.releaseBegun) return
     if (this.resumeEpochOf(entry.session.id, threadId) !== epochAtStop) return
     if (this.entries.get(entry.session.id) !== entry)
       return this.reportUnexpectedWorkerEnd(entry.kind, 1)
-    if (!isWhereMoved) return this.keepLearnerPause(entry, threadId, reason)
-    this.recordIntervention('resume-moved-stop')
+    if (!strayStop) return this.keepLearnerPause(entry, threadId, reason)
+    this.recordIntervention(`resume-${strayStop}`)
     await this.autoResume(entry, threadId)
   }
 
-  /** The stops of the extension's own server that the learner has no breakpoint at: a file that both sides load pauses here too. */
-  private stopsOfServer(): { path: string; line: number }[] {
-    return (this.input.serverStops ?? [])
+  /** Where the extension can pause for a stop that is not its own: the lines that one was moved to, and the stops of its server in a file that both sides load. One on which the learner has a breakpoint is theirs. */
+  private strayPlaces(): {
+    path: string
+    line: OneBasedLine
+    kind: StrayStop
+  }[] {
+    const ofServer = (this.input.serverStops ?? [])
       .map(({ absolutePath, line }) => ({ path: absolutePath, line }))
       .filter(
         (place) => !hasLearnerBreakpointOn(vscode.debug.breakpoints, place),
       )
+    return [
+      ...this.registry
+        .linesOfMovedStops()
+        .map((place) => ({ ...place, kind: 'moved-stop' as const })),
+      ...ofServer.map((place) => ({ ...place, kind: 'server-stop' as const })),
+    ]
   }
 
-  /** Whether a thread stands on a line that a stop of the run was moved to, or on a stop of the extension's own server. */
-  private async isWhereStopWasMoved(
+  /** Tells whether a thread stands where nobody asked it to, and why. */
+  private async strayStopAt(
     entry: SessionEntry,
     threadId: DebugThreadId,
-  ): Promise<boolean> {
+  ): Promise<StrayStop | undefined> {
     // The move can have come to light with the pause itself.
     this.replaceMoved(entry)
-    const places = [
-      ...this.registry.linesOfMovedStops(),
-      ...this.stopsOfServer(),
-    ]
-    if (places.length === 0) return false
+    const places = this.strayPlaces()
+    if (places.length === 0) return undefined
     const frame = await this.readTopFrame(entry, threadId).catch(
       () => undefined,
     )
-    for (const { path, line } of places)
+    for (const { path, line, kind } of places)
       if (
         frame?.line === line &&
         (await isFrameInStopSource(frame.source?.path, path))
       )
-        return true
-    return false
+        return kind
+    return undefined
   }
 
   /** Whether a session is none of the run's: another tab, the hidden worker helper, or a worker that is not the extension's own. */
