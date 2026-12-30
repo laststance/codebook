@@ -59,6 +59,10 @@ function executorFor(
       inputIndex: number,
       secret: boolean,
     ) => void
+    /** Hears of the first request that can reach the extension's code. */
+    onFirstEffect?: (clickIndex: number) => void
+    /** Hears that the action's own steps have ended. */
+    onStepsEnded?: (clickIndex: number, failure?: unknown) => void
   } = {},
 ) {
   const surface = fakeExtensionSurface(answers)
@@ -80,6 +84,8 @@ function executorFor(
     ...(options.onInputClassified && {
       onInputClassified: options.onInputClassified,
     }),
+    onFirstEffect: options.onFirstEffect,
+    onStepsEnded: options.onStepsEnded,
     record:
       options.record ?? ((type, detail) => void events.push({ type, detail })),
     roots: { storage: [], workspace: '/Users/ada/secret-repo' },
@@ -1375,4 +1381,40 @@ test('an extension password input is classified secret before its text is typed 
   await receipt.completed
   // Assert
   assert.deepEqual(reported, ['1.1:plain@0', '1.2:secret@1'])
+})
+
+// Value: protects=the run knows that a press went through before the wait for a stop, in which the popup can close; fails_when=the end of the steps is told only with the answer of the call, or a lost answer is told as an end; no_claim=what the run tells of it (ownedChromeExtensionRunOperations.test.ts)
+test('the end of a click is told once its release is answered, while the call still waits for a stop', async () => {
+  // Arrange
+  const ended: unknown[] = []
+  const waiting = executorFor(
+    {},
+    { settleMs: 2_000, onStepsEnded: (...told) => void ended.push(told) },
+  )
+  const lost = executorFor(
+    {
+      'Input.dispatchMouseEvent': ({ type }) => {
+        if (type === 'mouseReleased') throw new Error('The target closed.')
+        return {}
+      },
+    },
+    {
+      onStepsEnded: (clickIndex, failure) =>
+        void ended.push([
+          clickIndex,
+          failure instanceof StudyError && failure.code,
+        ]),
+    },
+  )
+
+  // Act
+  const answer = waiting.executor.run(CLICK)
+  await waitUntil(() => ended.length > 0, 'the end of the steps')
+  openDeclaredPause(waiting.pauses)
+  const { outcome } = await answer
+  await assert.rejects(lost.executor.run(CLICK))
+
+  // Assert
+  assert.equal(outcome, 'paused')
+  assert.deepEqual(ended, [[1], [1, 'CLICK_OUTCOME_UNKNOWN']])
 })

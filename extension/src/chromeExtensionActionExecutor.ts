@@ -145,6 +145,8 @@ export type ExtensionExecutorInput = {
   onDialogBeforeAnyClick?: (refusal: StudyError) => void
   /** Told once per action, right before the first request that can reach the extension's code; an action refused before it (no such element) tells nothing. */
   onFirstEffect?: (clickIndex: number) => void
+  /** Told once per action, as soon as its own steps have ended and before the call waits for a stop that may still come: the surface can close in that time. A step that failed comes along. */
+  onStepsEnded?: (clickIndex: number, failure?: unknown) => void
 }
 
 /** What the failure of an unanswered action calls it. */
@@ -1365,10 +1367,14 @@ export function createChromeExtensionActionExecutor(
           reject,
         )
         waiter.start()
-        work = execution.perform(waiter).catch((error: unknown) => {
-          waiter.fail(error)
-          throw error
-        })
+        work = execution.perform(waiter).then(
+          () => input.onStepsEnded?.(click.index),
+          (error: unknown) => {
+            waiter.fail(error)
+            input.onStepsEnded?.(click.index, error)
+            throw error
+          },
+        )
         // The call's own rejection or the receipt's `completed` carries the failure; this copy only marks it handled.
         work.catch(() => {})
       })

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import type { ExtensionClickReceipt } from '../chromeExtensionActionExecutor'
+import {
+  createChromeExtensionActionExecutor,
+  type ExtensionClickReceipt,
+} from '../chromeExtensionActionExecutor'
 import type { ChromeExtensionConfiguration } from '../chromeExtensionConfigSchemas'
 import type { ChromeExtensionHistorySink } from '../chromeExtensionHistorySink'
 import { StudyError } from '../errors'
@@ -231,6 +234,85 @@ test('titles and sentences about controls reach the history without typed values
     'Operation 1 ([masked]): the field shows [masked] of <workspace>/extension.',
   ])
   assert.deepEqual(harness.run.view().valueNotes, results[0]?.valueNotes)
+})
+
+/** One declared click on a button that saves. */
+const SAVE = {
+  index: 1,
+  title: 'Save',
+  selector: '#save',
+  kind: 'click',
+  inputs: [],
+} as const
+
+/** What the storage of an extension answers in which `saved` holds a value. */
+const STORED_TEA: HarnessBehaviour['surfaceAnswers'] = {
+  'Extensions.getStorageItems': () => ({ data: { saved: 'Tea' } }),
+  'Target.createTarget': () => ({ targetId: 'host-page' }),
+  'Target.attachToTarget': () => ({ sessionId: 'host-session' }),
+}
+
+// Value: protects=a popup whose button saves and closes it is told as it was: the press went through, and what it stored is read; fails_when=the end of an operation is told only after the wait for a stop, in which the popup goes, or the result of such a run is left unread; no_claim=when Chrome tells of the closed popup (chromeExtensionRunReplayRealChrome.test.ts)
+test('a click whose own handler closes the popup is told as done, and what it stored is read', async (context) => {
+  // Arrange
+  let closePopup = (): void => undefined
+  const { harness, told } = recordingHarness({
+    createExecutor: createChromeExtensionActionExecutor,
+    resolved: resolvedHarnessRun({
+      clicks: [SAVE],
+      observe: { kind: 'storage', key: 'saved' },
+    }),
+    surfaceAnswers: {
+      ...STORED_TEA,
+      'Input.dispatchMouseEvent': ({ type }) => {
+        if (type === 'mouseReleased') setImmediate(() => closePopup())
+        return {}
+      },
+    },
+    timings: { settleMs: 300 },
+  })
+  closePopup = (): void =>
+    harness.surface.emit('Target.targetDestroyed', {
+      targetId: 'surface-target',
+    })
+  context.after(() => harness.run.stop())
+  await harness.run.prepare()
+
+  // Act
+  const answer = await harness.run.click()
+  await waitUntil(() => harness.run.view().phase === 'failed', 'the run to end')
+
+  // Assert
+  assert.deepEqual(told, ['began 1 click Save', 'ended 1 done', 'result'])
+  assert.deepEqual([answer.outcome, answer.clickDispatched], ['settled', true])
+  assert.equal(harness.run.view().runFailure?.code, 'SURFACE_LOST')
+  assert.deepEqual(harness.run.view().observed?.after, { value: 'Tea' })
+})
+
+// Value: protects=a press that went through reads as done also when the learner stops the run right after it; fails_when=its end is told only once no stop came for a second; no_claim=a press whose answer Stop cuts off (the test above of an operation that Stop cuts off)
+test('a click that went through is told as done when the run is stopped right behind it', async () => {
+  // Arrange
+  const { harness, told } = recordingHarness({
+    createExecutor: createChromeExtensionActionExecutor,
+    resolved: resolvedHarnessRun({ clicks: [SAVE] }),
+    timings: { settleMs: 300 },
+  })
+  await harness.run.prepare()
+
+  // Act
+  const answer = harness.run.click()
+  await waitUntil(
+    () =>
+      harness.surface.sent.some(
+        ({ params }) => params.type === 'mouseReleased',
+      ),
+    'the release to be sent',
+  )
+  await harness.run.stop()
+  await answer
+
+  // Assert
+  assert.deepEqual(told.slice(0, 2), ['began 1 click Save', 'ended 1 done'])
 })
 
 // Value: protects=a stop that the learner let go in the editor's own toolbar reads as over at the operation that followed, and one that still stood does not; fails_when=the end of the first is told behind the operation; no_claim=how the replay shows both (extensionOperationReplay.test.ts)

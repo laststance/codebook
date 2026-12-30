@@ -330,6 +330,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private clicksPerformed = 0
   /** The latest action whose call has answered; its work can still go on, and only its end counts it as performed. */
   private lastBegunClick = 0
+  /** The latest action whose own steps all went through, known up to a second before its call answers. */
+  private lastEndedClick = 0
   private clickInFlight: number | undefined
   private workPending = false
   private beforeRead: ExtensionObservedRawRead | undefined
@@ -1582,6 +1584,12 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         this.requests?.noteOperation(clickIndex)
         this.noteOperationBegun(resolved, clickIndex)
       },
+      onStepsEnded: (clickIndex, failure) => {
+        if (failure !== undefined)
+          return this.noteOperationFailure(clickIndex, failure)
+        this.lastEndedClick = clickIndex
+        this.noteOperationEnd(clickIndex, 'done')
+      },
       onInputClassified: (clickIndex, inputIndex, secret) => {
         // Fixed before the text is sent, so the manifest never holds a secret text.
         const states = (this.inputStates[clickIndex - 1] ??= [])
@@ -1887,11 +1895,12 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.record('chrome-extension.surface-lost', {
       surface: resolved.surface.kind,
     })
-    // Only a run whose last click was performed has an observation to read: a text or popup read finds no context, a storage read still completes.
+    // Only a run whose last click was performed has an observation to read: a text or popup read finds no context, a storage read still completes. A popup that its own handler closes is gone before the call of that click answers.
+    const lastClick = Math.max(this.lastBegunClick, this.lastEndedClick)
     if (
       this.reader === undefined ||
       this.beforeRead === undefined ||
-      this.lastBegunClick < resolved.clicks.length
+      lastClick < resolved.clicks.length
     )
       return false
     const observedAfterLoss = await this.reader.read()
@@ -2397,18 +2406,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         ? { selector: click.selector }
         : {}),
     })
-    try {
-      const receipt = await executor.run(click)
-      // Listened to before anything else of the run is, so that the end stands before what follows from it.
-      void receipt.completed.then(
-        () => this.noteOperationEnd(click.index, 'done'),
-        (error: unknown) => this.noteOperationFailure(click.index, error),
-      )
-      return receipt
-    } catch (error) {
-      this.noteOperationFailure(click.index, error)
-      throw error
-    }
+    return executor.run(click)
   }
 
   /** Decides what a failed click call does to the run: a refusal leaves it `ready`, anything else fails and cleans it up first. */
