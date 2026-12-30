@@ -335,20 +335,29 @@ test('an explanation that quotes a typed value is saved without it', async (cont
   )
 })
 
-// Value: protects=an explanation without a fault is saved whatever the learner typed; fails_when=a typed value that spells one of Codebook's own words for evidence hides that word, and the save refuses the step; seam=the service with a recorded run; no_claim=a server's history, which goes the same way
-test('an explanation is saved when a typed value spells the word for what a step stands on', async (context) => {
+// Value: protects=an explanation without a fault is saved whatever the learner typed; fails_when=a typed value that spells one of Codebook's own words for evidence hides that word, or one that stands in a participant's id makes it no id, and the save refuses the step; seam=the service with a recorded run; no_claim=a server's history, which goes the same way
+test('an explanation is saved when typed values spell the word for what a step stands on and the id of a participant', async (context) => {
   // Arrange
   const started = await startRecordedExtensionRun(context)
   const { service, record, run, studyId } = started
   recordTwoStops(run, record)
-  await service.registerLearnerSecrets(['observed'])
+  await service.registerLearnerSecrets(['observed', 'maple'])
   await service.stop({ instanceId: service.instanceId, runId: record.id })
   const content = extensionMaterial(await readExtensionEvents(service, studyId))
   // Act
   await service.explainNodeHistory({
     studyId,
     expectedRevision: 0,
-    content: { ...content, summary: 'What was observed at each stop.' },
+    content: {
+      ...content,
+      summary: 'What was observed at each stop.',
+      participants: [
+        ...content.participants,
+        { id: 'maple-popup', label: 'The maple popup' },
+        { id: 'hidden-1', label: 'Another one' },
+      ],
+      steps: content.steps.map((step) => ({ ...step, to: 'maple-popup' })),
+    },
   })
   // Assert
   const saved =
@@ -357,6 +366,15 @@ test('an explanation is saved when a typed value spells the word for what a step
   assert.deepEqual(
     saved?.content.steps.map(({ evidence }) => evidence),
     content.steps.map(({ evidence }) => evidence),
+  )
+  // The id that holds the typed value is another one, the same wherever it stands, and none that the chat gave to something else.
+  assert.deepEqual(saved?.content.participants.slice(-2), [
+    { id: 'hidden-2', label: 'The [masked] popup' },
+    { id: 'hidden-1', label: 'Another one' },
+  ])
+  assert.deepEqual(
+    saved?.content.steps.map(({ to }) => to),
+    content.steps.map(() => 'hidden-2'),
   )
 })
 

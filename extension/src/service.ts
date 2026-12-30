@@ -331,7 +331,6 @@ import { isReportAttributedNodeTestAdapter } from './utils/isReportAttributedNod
 import { isStudyRemovalExclusion } from './utils/isStudyRemovalExclusion'
 import { isTrackedFileBuildFailure } from './utils/isTrackedFileBuildFailure'
 import { journaledBindingOfSnapshot } from './utils/journaledBindingOfSnapshot'
-import { keepEvidenceWords } from './utils/keepEvidenceWords'
 import {
   listMissingNodeExplanations,
   type NodeLearningCoverage,
@@ -342,6 +341,7 @@ import type { NodeLearningCapturePart } from './utils/listMissingNodeLearning'
 import { listSavedSessionOperations } from './utils/listSavedSessionOperations'
 import type { RetryRunnerListingRelease } from './utils/listWithTestRunner'
 import type { LldbRunFailureCode } from './utils/lldbRunWords'
+import { maskExplanation } from './utils/maskExplanation'
 import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
 import { maskLearnerSecretJsonText } from './utils/maskLearnerSecretJsonText'
 import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
@@ -4805,9 +4805,8 @@ export class StudyService {
               parseExplanation(
                 chromeExtensionLearningMaterialContentSchema,
                 // The chat can have read a typed value on the page itself.
-                keepEvidenceWords(
-                  this.maskLearnerSecretsInData(withoutStopIndexes(content)),
-                  content,
+                maskExplanation(withoutStopIndexes(content), (value) =>
+                  this.maskLearnerSecretsInData(value),
                 ),
               ),
               await this.maskedFigures(explainers, async () => {
@@ -4836,9 +4835,8 @@ export class StudyService {
               parseExplanation(
                 nodeServerLearningMaterialContentSchema,
                 // The chat may have read a carried value at the stop that made it, before the answer said what it is.
-                keepEvidenceWords(
-                  this.maskLearnerSecretsInData(content),
-                  content,
+                maskExplanation(content, (value) =>
+                  this.maskLearnerSecretsInData(value),
                 ),
               ),
               await this.maskedFigures(explainers, async () => {

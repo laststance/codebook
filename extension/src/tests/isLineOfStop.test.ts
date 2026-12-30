@@ -6,6 +6,7 @@ import { isLineOfLearner } from '../utils/isLineOfStop'
 for (const { first, isLearners, what } of [
   { first: '/* note */ first()', isLearners: false, what: 'code' },
   { first: '/* a */ /* b */ first()', isLearners: false, what: 'code' },
+  { first: '/* note */ /x/.test(name)', isLearners: false, what: 'code' },
   { first: '/* note */', isLearners: true, what: 'nothing that runs' },
   { first: '/* note */ // more', isLearners: true, what: 'nothing that runs' },
   { first: '// first()', isLearners: true, what: 'nothing that runs' },
