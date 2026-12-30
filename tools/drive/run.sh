@@ -30,5 +30,9 @@ cua sb exec --timeout 280 "$vm" -- "mkdir -p ~/qa/drive && tar -xzf /tmp/codeboo
 # A run waits until the learner's window stands in front. Starting the server again where it runs changes nothing.
 "$here/../qa-vm/vm.sh" "sh:zsh -lic \"$open ~/trials/drive/$application\" >/dev/null 2>&1; sleep 3" "app:$app" wait:3 ${RELOAD:+"pal:Developer: Reload Window" wait:9} "pal:Codebook: Start Agent Server" wait:4
 # The value is typed once the run says that the box stands there, and never into whatever else is in front.
-[ -z "${TYPE:-}" ] || (cua sb exec --timeout 200 "$vm" -- 'rm -f /tmp/codebook-drive-asks; for i in $(seq 1 180); do [ -f /tmp/codebook-drive-asks ] && rm /tmp/codebook-drive-asks && exit 0; sleep 1; done; exit 1' >/dev/null 2>&1 && "$here/../qa-vm/vm.sh" wait:2 "type:$TYPE" key:enter >/dev/null 2>&1 &)
+if [ -n "${TYPE:-}" ]; then
+  # Taken away before the run starts: a watcher that did it at its own start could take away the sign of this run.
+  cua sb exec "$vm" -- 'rm -f /tmp/codebook-drive-asks' >/dev/null 2>&1
+  (cua sb exec --timeout 200 "$vm" -- 'for i in $(seq 1 180); do [ -f /tmp/codebook-drive-asks ] && exit 0; sleep 1; done; exit 1' >/dev/null 2>&1 && "$here/../qa-vm/vm.sh" wait:2 "type:$TYPE" key:enter >/dev/null 2>&1 &)
+fi
 cua sb exec --timeout 285 "$vm" -- "set -o pipefail; export PATH=~/tools/node/bin:\$PATH; cd ~/trials/drive/$application; PRINT=${PRINT:-} EXPLAIN=${EXPLAIN:-} HOLD_MS=${HOLD_MS:-} node ~/qa/drive/$drive ~/qa/drive/scenarios/$scenario.mjs $editor 2>&1 | cut -c1-1800"

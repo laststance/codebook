@@ -160,6 +160,7 @@ export function projectChromeExtensionState(
       extensionId: view.extension?.id,
       tab: view.extension?.tab,
       phase: view.phase,
+      asksForValue: view.asksForValue,
       build: view.build,
       result: view.result,
       stopsNotReached: view.stopsNotReached,
