@@ -184,7 +184,7 @@ test('the toolbar button beside a popup is refused with the way to go', () => {
   assert.equal(refusal.code, 'INVALID_CONFIGURATION')
   assert.equal(
     refusal.message,
-    'configuration.clicks[0].kind: action kind "toolbar" is for a button without a popup, on surface.kind "page" or "content-script"; the popup of a run is opened by the button already. See codebook://help/chrome-extension.',
+    'configuration.clicks[0].kind: action kind "toolbar" is for a button without a popup, on surface.kind "content-script" (a page of this computer) or "page" (a page of the extension); the popup of a run is opened by the button already. See codebook://help/chrome-extension.',
   )
 })
 

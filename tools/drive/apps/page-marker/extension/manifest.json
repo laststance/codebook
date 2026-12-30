@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Page marker",
+  "version": "1.0",
+  "permissions": ["activeTab", "scripting"],
+  "action": { "default_title": "Mark this page" },
+  "background": { "service_worker": "worker.js" }
+}

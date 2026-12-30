@@ -82,7 +82,7 @@ export function addContentScriptConfigIssues(
         code: 'custom',
         path: ['clicks', index, 'kind'],
         message:
-          'action kind "toolbar" is for a button without a popup, on surface.kind "page" or "content-script"; the popup of a run is opened by the button already',
+          'action kind "toolbar" is for a button without a popup, on surface.kind "content-script" (a page of this computer) or "page" (a page of the extension); the popup of a run is opened by the button already',
       })
     if (click.kind === 'reload') {
       context.addIssue({

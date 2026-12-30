@@ -15,7 +15,10 @@ import type {
 import { ExtensionPauseSet } from '../chromeExtensionPauseSet'
 import { resolveChromeExtensionRun } from '../resolveChromeExtensionRun'
 import { launchOwnedExtensionBrowser } from '../runtimeSupport/ownedExtensionBrowser'
-import { readCdpString } from '../runtimeSupport/utils/cdpFieldReaders'
+import {
+  readCdpString,
+  readCdpTargets,
+} from '../runtimeSupport/utils/cdpFieldReaders'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { startContentScriptHostServer } from '../utils/startContentScriptHostServer'
 
@@ -172,6 +175,76 @@ async function openSurface(
     )
     return sessionId
   }
+  /** Sets a stop in the worker, which the run's own page keeps awake. */
+  const stopInWorker = async (file: string, line: number) => {
+    let worker: string | undefined
+    await waitUntil(async () => {
+      await browser.startWorker(performance.now() + 1_000)
+      const { targetInfos } = await cdp.request('Target.getTargets', {})
+      worker = readCdpTargets({ targetInfos }).find(
+        ({ type, url }) =>
+          type === 'service_worker' && url.includes(browser.extensionId),
+      )?.targetId
+      return worker !== undefined
+    }, 'the worker to run')
+    const sessionId = readCdpString(
+      await cdp.request('Target.attachToTarget', {
+        targetId: worker,
+        flatten: true,
+      }),
+      'sessionId',
+    )
+    let isPaused = false
+    context.after(
+      cdp.on('Debugger.paused', (_params, pausedSessionId) => {
+        isPaused ||= pausedSessionId === sessionId
+      }),
+    )
+    await cdp.request('Debugger.enable', {}, sessionId)
+    await cdp.request(
+      'Debugger.setBreakpointByUrl',
+      {
+        lineNumber: line - 1,
+        url: `chrome-extension://${browser.extensionId}/${file}`,
+      },
+      sessionId,
+    )
+    return {
+      isPaused: () => isPaused,
+      resume: () => cdp.request('Debugger.resume', {}, sessionId),
+    }
+  }
+  /** Takes the pictures of the page as a run records them. */
+  const watchPictures = async () => {
+    let last = ''
+    context.after(
+      cdp.on('Page.screencastFrame', ({ data, sessionId }, ofSession) => {
+        if (ofSession !== surfaceSessionId) return
+        last = String(data)
+        void cdp
+          .request('Page.screencastFrameAck', { sessionId }, surfaceSessionId)
+          .catch(() => undefined)
+      }),
+    )
+    await cdp.request(
+      'Page.startScreencast',
+      { format: 'png', everyNthFrame: 1 },
+      surfaceSessionId,
+    )
+    return {
+      /** The color in the middle of the newest picture; the page itself reads the picture, which it cannot have drawn. */
+      colorOfTheLast: () =>
+        askIn(
+          surfaceSessionId,
+          `(async () => {
+  const picture = await createImageBitmap(await (await fetch('data:image/png;base64,${last}')).blob())
+  const canvas = new OffscreenCanvas(picture.width, picture.height).getContext('2d')
+  canvas.drawImage(picture, 0, 0)
+  return canvas.getImageData(picture.width / 2, picture.height / 2, 1, 1).data.slice(0, 3).join(',')
+})()`,
+        ),
+    }
+  }
   let askingPage: Promise<string> | undefined
   const ask = async (expression: string): Promise<unknown> =>
     askIn(await (askingPage ??= openAskingPage()), expression)
@@ -185,6 +258,8 @@ async function openSurface(
     ask,
     presses,
     askSurface: (expression: string) => askIn(surfaceSessionId, expression),
+    stopInWorker,
+    watchPictures,
     async press(): Promise<void> {
       await (
         await executor.run(PRESS)
@@ -251,6 +326,54 @@ test(
 
     // Assert
     assert.deepEqual(await run.presses(), ['index.html'])
+    assert.deepEqual(run.notes, [])
+  },
+)
+
+// Value: protects=the usual small extension, a button that changes the page in front and neither a popup nor a page nor a content script, is explained in one run: its press lets it into the page, a stop stands in onClicked before the page changes, and the picture shows the change; fails_when=the run does not open, the press grants nothing, or the picture shows another page; seam=a debugger of the test's own at the worker; no_claim=the editor's debugger (tools/drive, extension-toolbar-only)
+test(
+  'real Chrome: an extension that has only a button changes the page that it is pressed over',
+  { timeout: TEST_TIMEOUT_MS },
+  async (context) => {
+    const chrome = await requireChrome(context)
+    if (!chrome) return
+    // Arrange
+    const run = await openSurface(context, chrome, {
+      manifest: { permissions: ['activeTab', 'scripting'] },
+      files: {
+        'worker.js': `chrome.action.onClicked.addListener(async (tab) => {
+  const target = { tabId: tab.id }
+  await chrome.scripting.insertCSS({ target, css: 'body { background: rgb(0, 128, 0); min-height: 100vh }' })
+  await chrome.scripting.executeScript({ target, files: ['mark.js'] })
+})
+`,
+        'mark.js': "document.body.dataset.mark = 'here'\n",
+      },
+      declared: {
+        surface: { kind: 'content-script' },
+        observe: { kind: 'text', selector: 'body' },
+      },
+    })
+    const worker = await run.stopInWorker('worker.js', 2)
+    const pictures = await run.watchPictures()
+
+    // Act
+    await run.press()
+    await waitUntil(() => worker.isPaused(), 'the stop in onClicked')
+    const markAtTheStop = await run.askSurface('document.body.dataset.mark')
+    await worker.resume()
+    await waitUntil(
+      async () =>
+        (await run.askSurface('document.body.dataset.mark')) === 'here',
+      'the script that the worker brings into the page',
+    )
+    await waitUntil(
+      async () => (await pictures.colorOfTheLast()) === '0,128,0',
+      'a picture of the changed page',
+    )
+
+    // Assert
+    assert.equal(markAtTheStop, undefined)
     assert.deepEqual(run.notes, [])
   },
 )

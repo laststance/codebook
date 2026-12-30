@@ -399,6 +399,33 @@ function matchingLoopbackCandidates(
   return candidates
 }
 
+/**
+ * Lists the local hosts whose page the run can open: those where a content script of the manifest runs, and for a press of the extension's button {@link LOOPBACK_ADDRESS} also without one.
+ *
+ * Why it exists: an extension with a button and no popup often has no page and no content script at all; what the press does then comes from its worker, and the page is only what the button is pressed over.
+ * Called by {@link resolveContentScriptSurfaceAndStops}.
+ * @returns The hosts in the order in which they are tried; one without entries for a page that no content script runs in.
+ * @throws `MANIFEST_SURFACE_MISSING` when no content script runs in such a page and the declaration needs one: it presses no button, or has a stop in a content script.
+ * @example hostPageCandidates({ ...manifest, contentScripts: [] }, '/index.html', { clicks: [{ kind: 'toolbar', … }], … }) // => [{ hostname: '127.0.0.1', entries: [] }]
+ */
+function hostPageCandidates(
+  manifest: ExtensionManifest,
+  pathname: string,
+  { clicks, stops }: ChromeExtensionConfiguration,
+): ReturnType<typeof matchingLoopbackCandidates> {
+  const matching = matchingLoopbackCandidates(manifest, pathname)
+  if (matching.length > 0) return matching
+  const needsContentScript =
+    clicks.every(({ kind }) => kind !== 'toolbar') ||
+    stops.some(({ context }) => context === 'content-script')
+  if (needsContentScript)
+    throw new StudyError(
+      'MANIFEST_SURFACE_MISSING',
+      'The manifest declares no content script that matches a local loopback page (http://127.0.0.1/* or http://localhost/*) on an ephemeral port.',
+    )
+  return [{ hostname: LOOPBACK_ADDRESS, entries: [] }]
+}
+
 /** Resolves every declared stop against one candidate host's matching content-script entries and verifies each matched JS entry exists inside `loadRoot`. */
 async function resolveCandidateStops(options: {
   configuration: ChromeExtensionConfiguration
@@ -541,7 +568,8 @@ function buildContentScriptHostCandidate(
   const matchesBoundUrl = (url: URL): boolean => {
     const matched = matchingContentScriptEntries(allEntries, url, 'exact')
     return (
-      matched.length > 0 &&
+      // A page that is only there for the button has no script on any port.
+      matched.length > 0 === verifiedSet.size > 0 &&
       matched.every((entry) => verifiedSet.has(entry)) &&
       stopProviderGroups.every((providers) =>
         providers.some((entry) => matched.includes(entry)),
@@ -664,13 +692,7 @@ async function resolveContentScriptSurfaceAndStops(options: {
           'configuration.surface.pagePath',
         )
   const pathname = custom?.pathname ?? '/index.html'
-  const candidates = matchingLoopbackCandidates(manifest, pathname)
-  if (candidates.length === 0) {
-    throw new StudyError(
-      'MANIFEST_SURFACE_MISSING',
-      'The manifest declares no content script that matches a local loopback page (http://127.0.0.1/* or http://localhost/*) on an ephemeral port.',
-    )
-  }
+  const candidates = hostPageCandidates(manifest, pathname, configuration)
   return resolveLoopbackCandidates({
     candidates,
     pathname,

@@ -334,7 +334,10 @@ test('the help explains the right click, the drag and the toolbar button with ev
   // Act / Assert
   assert.match(gestures.contextmenu, /^\{ kind: "contextmenu", selector \}: /)
   assert.match(gestures.drag[0], /^\{ kind: "drag", selector, to \}: /)
-  assert.match(gestures.toolbar[0], /^\{ kind: "toolbar" \}: /)
+  assert.match(
+    gestures.toolbar[0],
+    /^\{ kind: "toolbar" \}: .* surface \{ kind: "content-script", pagePath\? \} opens a page of this computer for it, and needs no content script in the manifest then;/,
+  )
   assert.deepEqual(listedReasons.sort(), [
     'button-disabled',
     'drag-began-late',
