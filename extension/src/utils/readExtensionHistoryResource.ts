@@ -28,6 +28,8 @@ function maskExtensionText(
 ): ExtensionHistoryEntry {
   if (entry.type === 'operation')
     return { ...entry, title: maskSavedFacts(entry.title) }
+  if (entry.type === 'operation-end' && entry.title !== undefined)
+    return { ...entry, title: maskSavedFacts(entry.title) }
   return entry.type === 'result' ? maskExtensionResult(entry) : entry
 }
 

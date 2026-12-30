@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
 
 /** A name of its own for each request, as the tools ask for it. */
 export const keyOf = (name) => `${name}-${Date.now()}`
@@ -22,6 +23,8 @@ export const lineOf = (path, needle) => {
   if (i < 0) throw new Error(`${path} has no ${needle}`)
   return { line: i + 1, column: lines[i].indexOf(needle) + 1 }
 }
+/** How long a window may take until its extensions run. */
+const WINDOW_WAIT_MS = 90_000
 /** Where each editor keeps its installed extensions. */
 const EXTENSIONS_OF = { Code: '.vscode', Cursor: '.cursor', Devin: '.devin' }
 
@@ -57,16 +60,24 @@ export async function connect(editor) {
     'User/globalStorage/laststance.codebook/agent',
   )
   const workspace = process.cwd()
-  const descriptors = readdirSync(agent)
-    .filter((n) => n.endsWith('.connection.json'))
-    .map((n) => {
-      try {
-        return JSON.parse(readFileSync(join(agent, n), 'utf8'))
-      } catch {
-        return undefined
-      }
-    })
-    .filter((d) => d?.workspace === workspace)
+  const readDescriptors = () =>
+    readdirSync(agent)
+      .filter((n) => n.endsWith('.connection.json'))
+      .map((n) => {
+        try {
+          return JSON.parse(readFileSync(join(agent, n), 'utf8'))
+        } catch {
+          return undefined
+        }
+      })
+      .filter((d) => d?.workspace === workspace)
+  // A window that was just opened starts its extensions late on a busy machine.
+  const until = Date.now() + WINDOW_WAIT_MS
+  let descriptors = readDescriptors()
+  while (descriptors.length === 0 && Date.now() < until) {
+    await setTimeout(1_000)
+    descriptors = readDescriptors()
+  }
   let id = 0,
     session,
     target

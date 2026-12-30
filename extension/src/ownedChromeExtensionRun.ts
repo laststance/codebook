@@ -1634,18 +1634,23 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     operation: OperationNumber,
   ): string {
     // The signs go first: a value that they cut in two would not be found.
+    const plain = stripTerminalControls(text)
+    // A sentence begins with the number of its operation, by which the replay finds it: a typed text of one digit is no reason to hide that.
+    const [number = ''] =
+      /^(?:Input \d+ of o|O)peration \d+ (?=\()/.exec(plain) ?? []
     const readable = this.maskKnown(
       hideInputTexts(
-        stripTerminalControls(text),
+        plain.slice(number.length),
         this.actions(),
         this.inputStates,
         operation,
       ),
     )
     return cutTextToLength(
-      hidePrivateRoots(maskFactString(readable), this.roots)
-        .replace(/\s+/g, ' ')
-        .trim(),
+      number +
+        hidePrivateRoots(maskFactString(readable), this.roots)
+          .replace(/\s+/g, ' ')
+          .trim(),
       limitChars,
     )
   }
@@ -1663,6 +1668,15 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     })
   }
 
+  /** Gives the title of an operation as the history may keep it now. Called at its beginning and at its end. */
+  private keptTitle(title: string, index: OperationNumber): string {
+    return this.shownLine(
+      title,
+      EXTENSION_HISTORY_OPERATION_TITLE_LIMIT_CHARS,
+      index,
+    )
+  }
+
   /** Tells the history that an operation begins. Called in the turn before its first input is sent, so that it stands before every pause it causes. */
   private noteOperationBegun(
     { clicks }: ResolvedExtensionRun,
@@ -1670,11 +1684,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   ): void {
     const operation = clicks[index - 1]
     if (operation === undefined) return
-    const title = this.shownLine(
-      operation.title,
-      EXTENSION_HISTORY_OPERATION_TITLE_LIMIT_CHARS,
-      index,
-    )
+    const title = this.keptTitle(operation.title, index)
     this.inHistoryOrder(() => {
       // A stop that the learner let go in the editor's own toolbar ended before this operation; one that still stands goes on behind it.
       this.settleVanishedPauses()
@@ -1682,12 +1692,16 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     })
   }
 
-  /** Tells the history how an operation's own work ended. */
+  /** Tells the history how an operation's own work ended, and its title once more: the fields it typed into were looked at meanwhile, so a text that is no secret can stand in it now. */
   private noteOperationEnd(
     index: OperationNumber,
     outcome: 'done' | 'failed',
   ): void {
-    this.inHistoryOrder(() => this.history?.operationEnded?.(index, outcome))
+    const declared = this.actions()[index - 1]
+    const title = declared && this.keptTitle(declared.title, index)
+    this.inHistoryOrder(() =>
+      this.history?.operationEnded?.(index, outcome, title),
+    )
   }
 
   /** Tells the history of an operation that failed. One that the end of the run cut off, or whose last answer was lost, has no known end: nothing is told, and the replay says so. */
@@ -2506,7 +2520,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         this.workPending = false
         this.actionGuard?.end()
         this.actionGuard = undefined
-        this.fail(asStudyError(error))
+        this.fail(this.shownFailure(asStudyError(error), receipt.clickIndex))
       },
     )
   }

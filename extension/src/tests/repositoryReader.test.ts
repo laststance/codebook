@@ -4010,6 +4010,51 @@ test('an older book stays in the Book list after the learner chose another one, 
   assert.equal(offered().selected, 'architecture')
 })
 
+// Value: protects=the older book that a learner opens stays in the Book list although another chat publishes a book in that moment; fails_when=the list that the publication reads was asked for before the opened book was noted, comes last and takes the book out again; seam=the store's list, whose answer to the publication the test holds back; no_claim=how likely the two meet
+test('an older book that is opened while another one is published stays in the Book list', async (context) => {
+  // Arrange: 64 books are later than the one the learner opens.
+  const harness = await readerHarness(context)
+  const publication = { expectedRevision: 0, document: harness.document }
+  await harness.store.publish({ ...publication, bookId: 'login', key: 'one' })
+  const longAgo = new Date('2025-06-01')
+  await utimes(
+    join(harness.library.directory, 'architecture.book.v2.json'),
+    longAgo,
+    longAgo,
+  )
+  await copyBook(
+    harness.library.directory,
+    'login',
+    Array.from({ length: 63 }, (_, index) => `question-${index + 1}`),
+  )
+  await harness.reader.open({ ...harness.selection, bookId: 'login' })
+  const store = await harness.reader.storage()
+  const list = store.list.bind(store)
+  let publishing: Promise<void> | undefined
+  let hasOpened = false
+  store.list = async (openedBookIds) => {
+    // The publication begins while the opening reads the list, and gets its answer only once the book stands there.
+    const isOfOpening = publishing === undefined
+    if (isOfOpening) publishing = harness.reader.published()
+    const answer = await list(openedBookIds)
+    if (!isOfOpening) await waitUntil(() => hasOpened, 'the opened book')
+    return answer
+  }
+
+  // Act
+  await harness.reader.open(harness.selection)
+  hasOpened = true
+  await publishing
+
+  // Assert
+  const { catalog, selection } = harness.reader.inspect().view
+  assert.equal(selection?.bookId, 'architecture')
+  assert.equal(
+    catalog.some(({ bookId }) => bookId === 'architecture'),
+    true,
+  )
+})
+
 test('secondary citation edits and unsaved editor changes require review while historical understanding stays retained', async (context) => {
   // Arrange
   const harness = await readerHarness(context)

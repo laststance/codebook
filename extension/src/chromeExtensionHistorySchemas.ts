@@ -380,6 +380,12 @@ const extensionHistoryEntrySchema = z.discriminatedUnion('type', [
     ...base,
     index: operationIndex,
     outcome: z.enum(EXTENSION_OPERATION_OUTCOMES),
+    /** The title as it may be shown now, when it reads otherwise than at the beginning: a text that the operation typed is hidden there until its field was looked at. */
+    title: z
+      .string()
+      .min(1)
+      .max(EXTENSION_HISTORY_OPERATION_TITLE_LIMIT_CHARS)
+      .optional(),
   }),
   z.strictObject({
     type: z.literal('result'),

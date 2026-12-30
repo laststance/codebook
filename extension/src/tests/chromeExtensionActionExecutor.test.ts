@@ -977,6 +977,68 @@ test('a dialog opened during the second click press is accepted as the second cl
   assert.equal(executor.lateDialogRefusal(), undefined)
 })
 
+// Value: protects=a question that the page asks because it came to the front is not answered with the answer that the learner's earlier action declared; fails_when=a dismissing action has the page accept, since bringing the page forward does not count as reaching it; no_claim=which of the two is right
+test('a dialog that opens once the page came forward for an action is not answered by the action before', async () => {
+  // Arrange
+  const gate = defer<Record<string, unknown>>()
+  let isSecondClick = false
+  const { executor, surface } = executorFor({
+    'Runtime.evaluate': ({ expression }) => {
+      if (expression === 'document.visibilityState')
+        return {
+          result: {
+            value:
+              isSecondClick && !surface.methods().includes('Page.bringToFront')
+                ? 'hidden'
+                : 'visible',
+          },
+        }
+      // The page asks while the second action looks for its element: nothing is sent then.
+      if (isSecondClick) return gate.promise
+      return { result: { subtype: 'node', objectId: 'button' } }
+    },
+  })
+  const first = await executor.run({ ...CLICK, dialog: 'accept' })
+  await first.completed
+  isSecondClick = true
+
+  // Act
+  const second = executor
+    .run({
+      ...CLICK,
+      index: 2,
+      title: 'Leave the page',
+      selector: '#leave',
+      dialog: 'dismiss',
+    })
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+  await waitUntil(
+    () => surface.methods().includes('Page.bringToFront'),
+    'the page to come forward',
+  )
+  await waitUntil(
+    () =>
+      surface.sent.at(-1)?.method === 'Runtime.evaluate' &&
+      surface.sent.at(-1)?.params.expression !== 'document.visibilityState',
+    'the look for the element',
+  )
+  surface.emit(
+    'Page.javascriptDialogOpening',
+    { type: 'confirm', message: 'Leave without saving?' },
+    SURFACE_SESSION,
+  )
+  const failure = await second
+  gate.resolve({ result: { subtype: 'node', objectId: 'leave' } })
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.code, 'DIALOG_UNDECLARED')
+  assert.equal(surface.methods().includes('Page.handleJavaScriptDialog'), false)
+})
+
 // protects=a dialog a timer opens after the click settled is still answered and journaled with a masked message; fails_when=the listener is gone after the steps ended (the page stays blocked) or the message shows the private root; no_claim=real dialogs
 test('a dialog opened after the click settled is answered as declared and journaled with the private root hidden', async () => {
   // Arrange
@@ -1421,69 +1483,4 @@ test('the end of a click is told once its release is answered, while the call st
   // Assert
   assert.equal(outcome, 'paused')
   assert.deepEqual(ended, [[1], [1, 'CLICK_OUTCOME_UNKNOWN']])
-})
-
-// Value: protects=the title that is kept with the first input can name a plain text and never a password; fails_when=a field whose text the title repeats is looked at only when its turn comes, or one that is not there yet is told as plain; no_claim=how a line hides a text (preparedTextRedaction.test.ts)
-test('the fields whose text the title repeats are looked at before the first input', async () => {
-  // Arrange: the third field comes once the first one has its text.
-  const told: string[] = []
-  const { executor, surface } = executorFor(
-    {
-      'Runtime.evaluate': ({ expression }) => {
-        const selector = /"(#[a-z-]+)"/.exec(String(expression))?.[1]
-        const isThere =
-          selector !== '#later' ||
-          surface.methods().includes('Input.insertText')
-        return {
-          result: isThere
-            ? { subtype: 'node', objectId: selector }
-            : { type: 'undefined' },
-        }
-      },
-      'Runtime.callFunctionOn': (params) => {
-        const declaration = String(params.functionDeclaration)
-        if (declaration.includes('element-has-no-size'))
-          return { result: { value: { ready: true, x: 1, y: 1 } } }
-        const control = {
-          type: params.objectId === '#pw' ? 'password' : 'text',
-        }
-        return {
-          result: {
-            value: declaration.includes('describeTextControl')
-              ? control
-              : { ready: true, control },
-          },
-        }
-      },
-    },
-    {
-      onInputClassified: (_clickIndex, inputIndex, isSecret) =>
-        void told.push(`${inputIndex} ${isSecret ? 'secret' : 'plain'}`),
-      onFirstEffect: () => void told.push('first input'),
-    },
-  )
-
-  // Act
-  const receipt = await executor.run({
-    ...CLICK,
-    title: 'Sign in as anna with garden gate in Paris',
-    inputs: [
-      { selector: '#user', text: 'anna' },
-      { selector: '#pw', text: 'garden gate' },
-      { selector: '#later', text: 'Paris' },
-      { selector: '#note', text: 'milk' },
-    ],
-  })
-  await receipt.completed
-
-  // Assert
-  assert.deepEqual(told, [
-    '1 plain',
-    '2 secret',
-    'first input',
-    '1 plain',
-    '2 secret',
-    '3 plain',
-    '4 plain',
-  ])
 })

@@ -245,6 +245,33 @@ test('a drag through stops that the run hears of late loses nothing', async (con
   ])
 })
 
+// Value: protects=the learner is told that nobody saw the end of a drag which the page hides, and the page is sent one end more at most; fails_when=nothing is said of it, or Codebook ends the drag at each look; no_claim=what the page does with the event
+test('an end of a drag that the page hides from others is told as not seen', async (context) => {
+  // Arrange: the page's own listener at the window comes first and keeps the event from every later one.
+  const page = await openGesturePage(
+    context,
+    shelf(`${BROWSER_DRAG}
+  window.ends = 0
+  window.addEventListener('dragend', (event) => { window.ends += 1; event.stopImmediatePropagation() }, true)
+  bread.addEventListener('drop', () => { debugger })`),
+  )
+  if (!page) return
+  const { pauses, told } = page
+
+  // Act
+  const receipt = await page.executor.run(dragOf('#tea', '#bread'))
+  await waitUntil(() => pauses.isPaused(), 'the stop in drop')
+  await page.resume()
+  await receipt.completed
+
+  // Assert
+  assert.equal(await page.read('window.ends'), 1)
+  assert.equal(told.inputs.filter((type) => type === 'dragCancel').length, 1)
+  assert.deepEqual(told.notes, [
+    'Operation 1 (Move Tea): Codebook saw no dragend event on the page after the drop. The page may have stopped the event before others could see it.',
+  ])
+})
+
 // Value: protects=a page that asks in drop whether to move, a common question, hears the end of its drag once and as it went; fails_when=Codebook ends the drag a second time behind the question, or tells of a stop that was none; no_claim=a question that nobody answers
 test('a drag whose drop asks a question ends as it went', async (context) => {
   // Arrange

@@ -113,7 +113,7 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   /** Current document generation on a `content-script` surface; incremented on each reload commit. */
   private documentGeneration = 1
   /** The operation whose end is still to be told; an end without a beginning is no entry. */
-  private openOperation?: OperationNumber
+  private openOperation?: { index: OperationNumber; title: string }
   private didWriteResult = false
   /** Cleared in the turn the seal begins: what was told until then is written out, and nothing new comes behind the result. */
   private takesLiveEvents = true
@@ -226,7 +226,7 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     this.whileLive(() => {
       // A result closes the operations: one behind it would break the journal's order.
       if (this.didWriteResult) return
-      this.openOperation = index
+      this.openOperation = { index, title }
       this.write(
         this.writer.appendOperation({
           index,
@@ -244,11 +244,19 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   operationEnded(
     index: OperationNumber,
     outcome: ExtensionOperationOutcome,
+    title?: string,
   ): void {
     this.whileLive(() => {
-      if (this.didWriteResult || this.openOperation !== index) return
+      const begun = this.openOperation
+      if (this.didWriteResult || begun?.index !== index) return
       this.openOperation = undefined
-      this.write(this.writer.appendOperationEnd({ index, outcome }))
+      this.write(
+        this.writer.appendOperationEnd({
+          index,
+          outcome,
+          ...(title && title !== begun.title ? { title } : {}),
+        }),
+      )
     })
   }
 

@@ -38,11 +38,8 @@ import {
   type ExtensionToolbarAction,
 } from './extensionToolbarAction'
 import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
-import { waitUntil } from './runtimeSupport/utils/waitUntil'
-import { describeTextControl } from './utils/describeTextControl'
 import { frameDocumentOf } from './utils/frameDocumentOf'
 import {
-  controlIdentitySchema,
   controlReadinessSchema,
   isSecretControl,
   isUndrawnSecretControl,
@@ -176,10 +173,6 @@ const objectIdSchema = z.object({
   }),
   exceptionDetails: z.unknown().optional(),
 })
-/** The answer of {@link describeTextControl}; none for an element that takes no text. */
-const describedFieldSchema = z.object({
-  result: z.object({ value: controlIdentitySchema }),
-})
 /** What a page behind another tab of its window answers. */
 const hiddenPageSchema = z.object({
   result: z.object({ value: z.literal('hidden') }),
@@ -308,9 +301,13 @@ class ClickExecution {
     return this.effectfulInFlight > 0
   }
 
-  /** Whether any step of this click has reached the page: a focus, a typed text or a mouse press was sent. */
+  /** Whether any step of this click has reached the page: it was brought to the front, or a focus, a typed text or a mouse press was sent. */
   hasReachedPage(): boolean {
-    return this.hadEffect() || this.progressState.clickEffect !== 'none'
+    return (
+      this.isBroughtForward ||
+      this.hadEffect() ||
+      this.progressState.clickEffect !== 'none'
+    )
   }
 
   /** Fails the step that is waiting (or the next one) with a dialog refusal or a failed answer, and keeps a refusal for the run. */
@@ -516,31 +513,6 @@ class ClickExecution {
       .catch(() => {})
   }
 
-  /** Tells of each text that the title repeats whether its field takes a secret, before the first input is sent and the title is kept with it. One whose field is not there yet stays unknown, so the title hides it. */
-  private async lookAtFieldsOfTitle(): Promise<void> {
-    for (const [index, { selector, text }] of this.click.inputs.entries()) {
-      if (text === '' || !this.click.title.includes(text)) continue
-      const objectId = await this.select(selector)
-      if (!objectId) continue
-      try {
-        const answer = await this.send('Runtime.callFunctionOn', {
-          objectId,
-          functionDeclaration: describeTextControl.toString(),
-          returnByValue: true,
-        })
-        const field = describedFieldSchema.safeParse(answer)
-        if (field.success)
-          this.input.onInputClassified?.(
-            this.click.index,
-            index + 1,
-            isSecretControl(field.data.result.value),
-          )
-      } finally {
-        await this.releaseObject(objectId)
-      }
-    }
-  }
-
   /** Focuses, inserts and verifies one input; a lost answer after a sent request is a partial input. */
   private async typeInput(
     index: number,
@@ -683,31 +655,13 @@ class ClickExecution {
     ).success
   }
 
-  /**
-   * Brings the run's page to the front of its window. The extension can hear that, so a stop, a request or a dialog that follows belongs to the action.
-   * @returns Whether it stands there within {@link EXTENSION_BRING_FORWARD_BOUND_MS}, without the time at a stop.
-   */
+  /** Brings the run's page to the front of its window. The extension can hear that, so a stop, a request or a dialog that follows belongs to the action. @returns As {@link untilInFront}. */
   private async bringSurfaceForward(): Promise<boolean> {
     this.isBroughtForward = true
     this.beginEffect()
-    const isShown = async (): Promise<boolean> => {
-      await this.untilRunning()
-      if (await this.isPageBehind()) return false
-      // The page hears that it is shown, and a stop can stand there.
-      await this.untilRunning()
-      return true
-    }
     try {
       await this.send('Page.bringToFront', {})
-      return await waitUntil(
-        isShown,
-        'the page of the run in front',
-        EXTENSION_BRING_FORWARD_BOUND_MS,
-        this.over,
-      )
-    } catch (error) {
-      if (error instanceof WaitTimeoutError) return false
-      throw error
+      return await this.untilInFront(async () => !(await this.isPageBehind()))
     } finally {
       this.effectfulInFlight -= 1
     }
@@ -908,9 +862,9 @@ class ClickExecution {
   }
 
   /**
-   * Asks the page or the extension something that a stop leaves without an answer: once nothing of the run is paused, and again when a stop came in between.
+   * Asks the page or the extension something once nothing of the run is paused, and again when a stop came in between.
    *
-   * Why it exists: a page that is brought forward hears of it, and a stop in what it does then stands for as long as the learner reads.
+   * Why it exists: a page that is brought forward hears of it, and a stop in what it does then stands for as long as the learner reads. It leaves the question without an answer, or with one from before the code behind the stop ran.
    * @param ask - Asks once; it throws or gives nothing when no answer came.
    * @returns The answer; nothing when none came although nothing was paused.
    */
@@ -926,7 +880,7 @@ class ClickExecution {
       })
       try {
         const answer = await this.browserStep(ask())
-        if (answer !== undefined || !hasStopped) return answer
+        if (!hasStopped) return answer
       } catch (error) {
         if (error instanceof StudyError || !hasStopped) throw error
       } finally {
@@ -935,16 +889,35 @@ class ClickExecution {
     }
   }
 
-  /** Brings the run's page before the others, for a press of the button over it. @returns Whether it stands there within {@link EXTENSION_BRING_FORWARD_BOUND_MS}, which the time at stops is no part of. */
-  private async bringPageForward(
-    button: ExtensionToolbarButton,
+  /**
+   * Waits until the run's page stands before the others.
+   * Called once it was brought forward, by {@link bringSurfaceForward} and for a press of the button over it.
+   * @param isInFront - Looks once.
+   * @returns Whether it stands there within {@link EXTENSION_BRING_FORWARD_BOUND_MS}, all looks together; the time at stops is no part of it.
+   */
+  private async untilInFront(
+    isInFront: () => Promise<boolean>,
   ): Promise<boolean> {
-    await this.browserStep(button.bringForward())
-    // Look, wait; the last look comes after the last wait.
-    for (let waitedMs = 0; ; waitedMs += EXTENSION_BROWSER_POLL_MS) {
-      if (await this.askBetweenStops(() => button.isInFront())) return true
-      if (waitedMs >= EXTENSION_BRING_FORWARD_BOUND_MS) return false
-      await Promise.race([delay(EXTENSION_BROWSER_POLL_MS), this.dialogFailed])
+    let isOver = false
+    const looks = async (): Promise<boolean> => {
+      while (!isOver) {
+        if (await this.askBetweenStops(isInFront)) return true
+        await delay(EXTENSION_BROWSER_POLL_MS)
+      }
+      return false
+    }
+    try {
+      return await withPausableDeadline(
+        Promise.race([looks(), this.dialogFailed]),
+        this.input.pauseState,
+        EXTENSION_BRING_FORWARD_BOUND_MS,
+        'the page of the run in front',
+      )
+    } catch (error) {
+      if (error instanceof WaitTimeoutError) return false
+      throw error
+    } finally {
+      isOver = true
     }
   }
 
@@ -973,13 +946,18 @@ class ClickExecution {
       : undefined
     // The extension can hear that its page comes to the front, so this belongs to the action already.
     const stateBroughtForward = async (): Promise<ExtensionToolbarState> => {
-      if (!(await this.bringPageForward(button)))
+      this.isBroughtForward = true
+      await this.browserStep(button.bringForward())
+      if (!(await this.untilInFront(() => button.isInFront())))
         throw toolbarRefusal(action, 'tab-not-found', true)
       return stateForPress(true)
     }
     await this.asOneEffect(waiter, async () => {
-      const state = stateInFront ?? (await stateBroughtForward())
-      await this.untilRunning()
+      const lookedAt = stateInFront ?? (await stateBroughtForward())
+      // What ran behind a stop since that look can have changed the button.
+      const state = this.input.pauseState.isPaused()
+        ? await stateForPress(true)
+        : lookedAt
       const { cdp, extensionId } = this.input
       this.keepListening(
         tellOpenedPages({
@@ -1172,7 +1150,6 @@ class ClickExecution {
   /** Runs every step in order: the inputs, then the click. */
   async perform(waiter: ClickOutcomeWaiter): Promise<void> {
     await this.guarded(1, () => this.send('Page.enable', {}))
-    await this.guarded(1, () => this.lookAtFieldsOfTitle())
     await this.guarded('click', () => this.comeForward())
     for (const [index, input] of this.click.inputs.entries())
       await this.guarded(index + 1, () => this.typeInput(index, input))
@@ -1334,7 +1311,7 @@ class DialogResponder {
       .catch((error: unknown) => execution.failDialog(error))
   }
 
-  /** A late dialog the clicks that reached the page do not agree on stays unanswered and fails the run. */
+  /** A late dialog the clicks that reached the page do not agree on stays unanswered and fails the run, at once also when the latest of them is still under way: its page answers nothing more. */
   private refuseAmbiguous(
     executions: ClickExecution[],
     type: string,
@@ -1348,6 +1325,7 @@ class DialogResponder {
       `A ${type} dialog opened while no click was in progress and ${nameClicks(executions)} ${reason}; declare the same dialog answer for them.`,
     )
     this.journal(executions.at(-1), type, 'none', message)
+    executions.at(-1)?.failDialog(this.lateRefusal)
   }
 
   /** A dialog the extension opens before any click belongs to no declared click: it stays unanswered and fails the run. */

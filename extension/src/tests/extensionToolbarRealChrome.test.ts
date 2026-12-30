@@ -696,6 +696,68 @@ test('a stop in what the page does as it comes to the front holds the press back
   assert.deepEqual(did, ['brought forward', 'stopped', 'pressed'])
 })
 
+// Value: protects=a button that the extension switches off behind a stop is not pressed on an answer from before it; fails_when=the state that was read while the run stopped counts, so the press reaches nobody and reads as done; seam=a button of the test's own; no_claim=how an extension comes to that
+test('a state of the button that was read across a stop is read again', async () => {
+  // Arrange
+  const pauses = new ExtensionPauseSet()
+  const did: string[] = []
+  const button: ExtensionToolbarButton = {
+    isInFront: async () => true,
+    bringForward: async () => undefined,
+    readState: async () => {
+      did.push('read')
+      const isFirst = did.length === 1
+      if (isFirst) {
+        openPause(pauses, 'worker-session')
+        // The learner reads for a moment; the code behind the stop switches the button off.
+        setTimeout(() => pauses.close('worker-session'), 20)
+      }
+      return {
+        isEnabled: isFirst,
+        mayBeOnByRules: false,
+        popup: '',
+        opensPanel: false,
+      }
+    },
+    press: async () => void did.push('pressed'),
+  }
+
+  // Act
+  const receipt = await executorWith(button, pauses)
+    .run(PRESS)
+    .then(
+      (answer) => failureOf(answer.completed),
+      (error: unknown) => error as Awaited<ReturnType<typeof failureOf>>,
+    )
+
+  // Assert
+  assert.equal(receipt.details?.reason, 'button-disabled')
+  assert.deepEqual(did, ['read', 'read'])
+})
+
+// Value: protects=a page that never comes to the front costs the learner two seconds, not one limit for each look; fails_when=only the waits between the looks count, so slow answers add up to minutes; seam=a button of the test's own that answers after 700 ms; no_claim=what Chrome needs for an answer
+test('all looks for the page in front together keep to one limit', async () => {
+  // Arrange
+  let looks = 0
+  const button: ExtensionToolbarButton = {
+    isInFront: async () => {
+      looks += 1
+      if (looks > 1) await new Promise((resolve) => setTimeout(resolve, 700))
+      return false
+    },
+    bringForward: async () => undefined,
+    readState: async () => undefined,
+    press: async () => undefined,
+  }
+
+  // Act
+  const failure = await failureOf(executorWith(button).run(PRESS))
+
+  // Assert
+  assert.equal(failure.details?.reason, 'tab-not-found')
+  assert.ok(looks <= 5, `${looks} looks`)
+})
+
 // Value: protects=the button's own answer when it cannot be found or asked: the run goes on without a press, and the chat is told to try again, since no seed changes that; fails_when=the press is sent blindly, or the recovery sends the chat to the seed; no_claim=how that comes about
 test('a button whose tab is not found, or whose extension does not answer, is not pressed', async () => {
   // Arrange

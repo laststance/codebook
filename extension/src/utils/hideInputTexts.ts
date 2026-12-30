@@ -1,5 +1,6 @@
 import type { ChromeExtensionConfiguration } from '../chromeExtensionConfigSchemas'
 import type { ResolvedExtensionClick } from '../chromeExtensionContracts'
+import { EXTENSION_PENDING_TEXT_MIN_CHARS } from '../constants'
 import type { OperationNumber } from '../domainTypes'
 
 import { createKnownValueMask } from './createKnownValueMask'
@@ -20,13 +21,13 @@ function typedTextsOf(action: ExtensionAction): string[] {
 /**
  * Hides in a line about an operation what its action types, but for the texts whose field is known to show them.
  *
- * Why it exists: the chat words the title of an action itself and can repeat a password in it, while the text alone was masked. Whether a field takes a secret is known only once it was looked at, so a text that nobody looked at yet is hidden too.
+ * Why it exists: the chat words the title of an action itself and can repeat a password in it, also one that a later action types, while the text alone was masked. Whether a field takes a secret is known only once it was looked at right before the typing, so a text that nobody looked at yet is hidden too; one of another action from {@link EXTENSION_PENDING_TEXT_MIN_CHARS} on, since a shorter one stands in ordinary words.
  * Called by {@link OwnedChromeExtensionRun} for each line of an operation that it keeps or answers, and by {@link shownActionTitles}.
  * @param line - The title, or a sentence that names it.
  * @param actions - Every declared action of the run.
  * @param states - The state of each action's texts, by action and then by text, as the run's view tells them.
  * @param operation - The operation that the line is about.
- * @returns The line, with the mask in place of each such text; a text that another action typed as a secret is hidden too.
+ * @returns The line, with the mask in place of each such text.
  * @example hideInputTexts('Unlock with hunter2', actions, [['secret']], 1) // => 'Unlock with [masked]'
  */
 export function hideInputTexts(
@@ -36,10 +37,12 @@ export function hideInputTexts(
   operation: OperationNumber,
 ): string {
   const hidden = actions.flatMap((action, position) =>
-    typedTextsOf(action).filter((_text, input) => {
+    typedTextsOf(action).filter((text, input) => {
       const state = states[position]?.[input]
+      if (state === 'secret' || state === 'plain') return state === 'secret'
       return (
-        state === 'secret' || (position + 1 === operation && state !== 'plain')
+        position + 1 === operation ||
+        text.length >= EXTENSION_PENDING_TEXT_MIN_CHARS
       )
     }),
   )

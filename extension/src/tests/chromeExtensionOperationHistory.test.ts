@@ -10,6 +10,7 @@ import {
   type ExtensionHistoryEntryInput,
   type ExtensionHistoryHeader,
 } from '../chromeExtensionHistorySchemas'
+import { buildExtensionReplayModel } from '../utils/buildExtensionReplayModel'
 import {
   acceptExtensionHistoryEntry,
   newExtensionJournalProgress,
@@ -99,6 +100,34 @@ const popupHeader = (): ExtensionHistoryHeader =>
     ...extensionHistoryHeader(EXTENSION_WORKSPACE_KEY),
     formatVersion: 7,
   })
+
+// Value: protects=the learner reads at an operation of the replay what it typed into a plain field, although the title was kept before anybody had looked at that field; fails_when=the replay shows the title of the beginning, or an end repeats a title that did not change; no_claim=which texts are hidden (ownedChromeExtensionRunOperations.test.ts)
+test('an operation shows the title that its end gave it', async (context) => {
+  // Arrange
+  const { store, recorder, studyId } = await startHistory(context)
+
+  // Act
+  recorder.operationBegun({ index: 1, kind: 'text', title: 'Add [masked]' })
+  recorder.operationEnded(1, 'done', 'Add tea')
+  recorder.operationBegun({ index: 2, kind: 'click', title: 'Save' })
+  recorder.operationEnded(2, 'done', 'Save')
+  await recorder.seal({}, 5_000)
+  const history = await store.read(studyId)
+
+  // Assert
+  assert.deepEqual(
+    history.entries.flatMap((entry) =>
+      entry.type === 'operation-end' ? [entry.title] : [],
+    ),
+    ['Add tea', undefined],
+  )
+  assert.deepEqual(
+    buildExtensionReplayModel(history).operations.map(
+      ({ title, state }) => `${title}: ${state}`,
+    ),
+    ['Add tea: done', 'Save: done'],
+  )
+})
 
 // Value: protects=what was done in a run without a pause is still there to look at after the run; fails_when=the history of such a run is removed at its end, reads complete although its stops never paused, or loses an operation, its end or what a control made of the text; no_claim=how a run tells them (ownedChromeExtensionRunOperations.test.ts)
 test('a run that performed two operations and paused nowhere is kept as a partial history with both operations', async (context) => {

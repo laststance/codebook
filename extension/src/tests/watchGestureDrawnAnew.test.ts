@@ -15,8 +15,17 @@ class FakeElement {
     readonly top = 0,
   ) {}
 
+  /** How many elements of the page this one's selector names. */
+  sameNamed = 1
+
   matches(selector: string): boolean {
     return selector === `#${this.id}`
+  }
+
+  getRootNode() {
+    return {
+      querySelectorAll: () => Array.from({ length: this.sameNamed }),
+    }
   }
 
   /** 200 pixels wide and 40 high. */
@@ -95,6 +104,26 @@ test('an element that the page has drawn anew counts as the declared one', (cont
       { name: 'pointerdown', isOnStart: true, isOnTarget: false },
       { name: 'drop', isOnStart: false, isOnTarget: true },
     ],
+  )
+})
+
+// Value: protects=a row that the page replaced by two of the same selector is not told as the declared one: nobody can say which it was; fails_when=any element that the selector names counts once the declared one is gone; no_claim=a selector that names two elements at the start (refused, extensionGestureRealChrome)
+test('one of two elements that share the selector of the declared one does not count as it', (context) => {
+  // Arrange
+  const send = fakeWindow(context)
+  const tea = new FakeElement('li', 'tea')
+  const watch = watchDrag(tea, new FakeElement('li', 'bread'))
+  const cover = new FakeElement('div', 'tea')
+  cover.sameNamed = 2
+
+  // Act
+  tea.isConnected = false
+  send('pointerdown', [cover])
+
+  // Assert
+  assert.deepEqual(
+    watch.end().map(({ element, isOnStart }) => ({ element, isOnStart })),
+    [{ element: 'div#tea', isOnStart: false }],
   )
 })
 

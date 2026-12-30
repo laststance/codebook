@@ -99,6 +99,16 @@ function dragEndFinding(
     : `the drag was let go over its target, and ${got}.`
 }
 
+/** Says that a page which got the drop was not seen to get the end of its drag, by which many lists put themselves in order again. */
+function unseenDragendFinding(
+  events: readonly GestureEvent[],
+): string | undefined {
+  const names = events.map(({ name }) => name)
+  return names.includes('drop') && !names.includes('dragend')
+    ? `Codebook saw no dragend event on the page after the drop. ${MAY_BE_STOPPED}`
+    : undefined
+}
+
 /** Says why a drag that the browser could have made went by the pointer. */
 function dragWayFinding(events: readonly GestureEvent[]): string | undefined {
   return events.some(
@@ -136,6 +146,7 @@ export function describeGestureFindings(
             ? 'the page drew the target anew while it answered the drag, so Codebook let go on the element that its selector names now.'
             : undefined,
           dragEndFinding(findings, shown),
+          unseenDragendFinding(findings.events),
           findings.isDragendLate
             ? 'a stop stood in drop, so the page got dragend only afterwards, and with dropEffect none, as if nothing had been dropped.'
             : undefined,

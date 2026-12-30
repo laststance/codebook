@@ -330,7 +330,9 @@ function collectExtensionEntry(
     case 'operation-end': {
       // The journal's rules let an end follow its own beginning alone.
       const operation = collected.operations.at(-1)
-      if (operation) operation.state = entry.outcome
+      if (!operation) return
+      operation.state = entry.outcome
+      operation.title = entry.title ?? operation.title
       return
     }
     case 'result':

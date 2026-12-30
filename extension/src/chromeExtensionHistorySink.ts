@@ -81,10 +81,14 @@ export interface ChromeExtensionHistorySink {
   ): void
   /** An operation's first input is about to be sent; told in the same turn, so that it stands before every pause it causes. */
   operationBegun?(operation: ExtensionHistoryOperation): void
-  /** An operation's own work ended. One that nobody saw end is not told, and the replay says so. */
+  /**
+   * An operation's own work ended. One that nobody saw end is not told, and the replay says so.
+   * @param title - Its title as it may be shown now that the fields it typed into were looked at; the one of its beginning when left out.
+   */
   operationEnded?(
     index: OperationNumber,
     outcome: ExtensionOperationOutcome,
+    title?: string,
   ): void
   /** The run read its observation. */
   resultObserved(

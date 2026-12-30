@@ -22,6 +22,7 @@ import { defer } from './utils/defer'
 /** A run over fake parts, with everything it told its history in the order of telling. */
 function recordingHarness(behaviour: HarnessBehaviour = {}) {
   const told: string[] = []
+  const endedTitles: (string | undefined)[] = []
   const results: Parameters<ChromeExtensionHistorySink['resultObserved']>[1][] =
     []
   const history: ChromeExtensionHistorySink = {
@@ -38,7 +39,10 @@ function recordingHarness(behaviour: HarnessBehaviour = {}) {
     pauseClosed: (_pauseId, reason) => told.push(`pause ended: ${reason}`),
     operationBegun: ({ index, kind, title }) =>
       told.push(`began ${index} ${kind} ${title}`),
-    operationEnded: (index, outcome) => told.push(`ended ${index} ${outcome}`),
+    operationEnded: (index, outcome, title) => {
+      told.push(`ended ${index} ${outcome}`)
+      endedTitles.push(title)
+    },
     resultObserved: (_observed, facts) => {
       told.push('result')
       results.push(facts)
@@ -49,7 +53,7 @@ function recordingHarness(behaviour: HarnessBehaviour = {}) {
     ...behaviour,
     beginHistory: async () => history,
   })
-  return { harness, told, results }
+  return { harness, told, endedTitles, results }
 }
 
 /** Runs a click that is refused or fails, and gives the code of its error. */
@@ -342,8 +346,6 @@ const SIGN_IN_FORM: HarnessBehaviour['surfaceAnswers'] = {
     if (declaration.includes('element-has-no-size'))
       return { result: { value: { ready: true, x: 1, y: 1 } } }
     const control = { type: params.objectId === '#pw' ? 'password' : 'text' }
-    if (declaration.includes('describeTextControl'))
-      return { result: { value: control } }
     const isCorrected =
       params.objectId === '#user' &&
       JSON.stringify(params.arguments).includes('verify')
@@ -357,10 +359,10 @@ const SIGN_IN_FORM: HarnessBehaviour['surfaceAnswers'] = {
   },
 }
 
-// Value: protects=a password that the chat repeats in the title of its click is in no saved replay, no answer and no view of the run, and a name that its field shows stays readable; fails_when=the title is kept before the fields are looked at, or a line that names the title is left as it was written; no_claim=a password that the extension itself shows or stores
+// Value: protects=a password that the chat repeats in the title of its click is in no saved replay, no answer and no view of the run, and a name that its field shows stays readable; fails_when=the title is kept with a text whose field was not looked at yet, never gets back the name that is no secret, or a line that names the title is left as it was written; no_claim=a password that the extension itself shows or stores
 test('a title that repeats what the click types is kept and told without the password', async (context) => {
   // Arrange
-  const { harness, told, results } = recordingHarness({
+  const { harness, told, endedTitles, results } = recordingHarness({
     createExecutor: createChromeExtensionActionExecutor,
     resolved: resolvedHarnessRun({
       clicks: [
@@ -391,7 +393,8 @@ test('a title that repeats what the click types is kept and told without the pas
   // Assert
   const note =
     'Input 1 of operation 1 (Sign in as anna with [masked]) was sent, but its control does not hold what was sent: the app changed it.'
-  assert.equal(told[0], 'began 1 click Sign in as anna with [masked]')
+  assert.equal(told[0], 'began 1 click Sign in as [masked] with [masked]')
+  assert.deepEqual(endedTitles, ['Sign in as anna with [masked]'])
   assert.deepEqual(answer.valueNotes, [note])
   assert.deepEqual(results[0]?.valueNotes, [note])
   assert.deepEqual(harness.run.view().inputStates, [['plain', 'secret']])
@@ -460,6 +463,85 @@ test('a refusal that names its action leaves out the password in the title', asy
     ),
     false,
   )
+})
+
+// Value: protects=a password that a later action types is not kept in the title of an earlier one, which names it first; fails_when=only the action that types a text hides it, or a short text of another action hides letters of ordinary words; no_claim=a title that names a later text of fewer than four characters
+test('a title that names the password of a later action is kept without it', async (context) => {
+  // Arrange
+  const { harness, told, endedTitles } = recordingHarness({
+    resolved: resolvedHarnessRun({
+      clicks: [
+        {
+          index: 1,
+          title: 'Open the account of river lantern as a guest',
+          selector: '#open',
+          kind: 'click',
+          inputs: [],
+        },
+        {
+          index: 2,
+          title: 'Sign in',
+          selector: '#go',
+          kind: 'click',
+          inputs: [
+            { selector: '#initial', text: 'a' },
+            { selector: '#pw', text: 'river lantern' },
+          ],
+        },
+      ],
+    }),
+  })
+  context.after(() => harness.run.stop())
+  await harness.run.prepare()
+
+  // Act
+  await harness.run.click()
+  await waitUntil(() => endedTitles.length > 0, 'the end of the first action')
+
+  // Assert
+  const title = 'Open the account of [masked] as a guest'
+  assert.equal(told[0], `began 1 click ${title}`)
+  assert.deepEqual(endedTitles, [title])
+})
+
+// Value: protects=an action that a stop held, and that is refused only once the learner continued, does not tell the password that its title repeats; fails_when=the refusal behind the stop goes to the run as it was worded; no_claim=a refusal before the call answered (the test above)
+test('a refusal behind a stop leaves out the password in the title', async (context) => {
+  // Arrange
+  const worked = defer<void>()
+  const { harness } = recordingHarness({
+    resolved: resolvedHarnessRun({
+      clicks: [
+        {
+          index: 1,
+          title: 'Type river lantern',
+          kind: 'text',
+          selector: '#pw',
+          text: 'river lantern',
+          inputs: [],
+        },
+      ],
+    }),
+    receipts: {
+      1: async () => settledReceipt(1, worked.promise, 'paused'),
+    },
+  })
+  context.after(() => harness.run.stop())
+  await harness.run.prepare()
+  await harness.run.click()
+
+  // Act
+  worked.reject(
+    new StudyError(
+      'INPUT_PARTIAL',
+      'Operation 1 (Type river lantern) was not sent: its control reads as a secret.',
+    ),
+  )
+  await waitUntil(() => harness.run.view().phase === 'failed', 'the end')
+
+  // Assert
+  const told = JSON.stringify([harness.viewportCalls, harness.run.view()])
+  assert.match(told, /Operation 1 \(Type \[masked\]\) was not sent/)
+  assert.equal(told.includes('river lantern'), false)
 })
 
 // Value: protects=on a page that is loaded again the learner still sees each pause under the operation that caused it; fails_when=the next operation is told while a pause of the last one still waits for its page to be identified, and so stands before it; no_claim=how a page is identified (chromeExtensionContentScripts.test.ts)

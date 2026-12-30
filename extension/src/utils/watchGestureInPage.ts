@@ -60,9 +60,12 @@ export function watchGestureInPage(
     if (element === undefined) return false
     if (path.includes(element)) return true
     if (element.isConnected || selector === undefined) return false
-    return path.some(
-      (node) => node instanceof Element && node.matches(selector),
-    )
+    // As a declared element is looked for: a selector that names two of them names neither.
+    return path.some((node) => {
+      if (!(node instanceof Element) || !node.matches(selector)) return false
+      const scope = node.getRootNode() as Document | ShadowRoot
+      return scope.querySelectorAll(selector).length === 1
+    })
   }
   const note = (event: Event): void => {
     // An event that a script of the page made is none of the gesture's; one that passes the window and the dragged element is noted once.

@@ -1,4 +1,5 @@
 import type { ExtensionPauseState } from '../chromeExtensionDebugger'
+import { WaitTimeoutError } from '../runtimeSupport/utils/waitTimeoutError'
 
 /**
  * Bounds an operation by a deadline that only runs while no stop of the run is paused, so a click handler held at a declared stop is not mistaken for a lost answer (ER14).
@@ -8,7 +9,7 @@ import type { ExtensionPauseState } from '../chromeExtensionDebugger'
  * @param limitMs - The unpaused time the operation may take.
  * @param description - What is waited for, named in the timeout.
  * @returns The operation's value.
- * @throws An `Error` `Timed out waiting for <description>` after `limitMs` of unpaused time; whatever the operation rejects with.
+ * @throws A {@link WaitTimeoutError} `Timed out waiting for <description>` after `limitMs` of unpaused time; whatever the operation rejects with.
  * @example
  * await withPausableDeadline(cdp.request('Input.insertText', { text }), debug.pauseState, 20_000, 'the text insertion')
  */
@@ -34,7 +35,7 @@ export function withPausableDeadline<Value>(
       timer = setTimeout(
         () => {
           finish()
-          reject(new Error(`Timed out waiting for ${description}`))
+          reject(new WaitTimeoutError(`Timed out waiting for ${description}`))
         },
         Math.max(0, limitMs - spentMs),
       )
