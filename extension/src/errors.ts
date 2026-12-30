@@ -220,7 +220,7 @@ export const ERROR_RECOVERY = {
   UNSUPPORTED_PROFILE:
     'Use a profile returned by codebook_status. Arbitrary repository launch is not supported by this adapter.',
   LIMIT_EXCEEDED:
-    'Read the named capacity limit. Stop active work before deliberately starting a fresh server instance; history files persist.',
+    'The message names the limit: do what it says. A fresh server instance lifts only the number of runs that one instance keeps; for that one stop active work, then start it deliberately. It changes no other limit. History files and books persist.',
   INVALID_REFERENCE:
     'Use the exact snapshot URI, source hash and value paths returned by the selected run, and lines that the source has.',
   INVALID_CONFIGURATION:

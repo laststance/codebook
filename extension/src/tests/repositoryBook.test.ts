@@ -540,8 +540,8 @@ test('a stray X.book.v1.json in the book directory leaves the books listed and a
   )
 })
 
-// Value: protects=an author whose book has 20 revisions: every one stays, and the chat reads a way on; fails_when=a revision is lost, or the refusal names no way on; no_claim=how the chat words it to the learner
-test('a twenty-first revision is refused, keeps the twenty before it and sends the chat to another book', async (context) => {
+// Value: protects=an author whose book has 20 revisions: every one stays, and the chat reads a way on that works; fails_when=a revision is lost, or the refusal sends the chat to a new server instance, which changes nothing about a stored book; no_claim=how the chat words it to the learner
+test('a twenty-first revision is refused, keeps the twenty before it and sends the chat to another book id, not to a restart', async (context) => {
   // Arrange
   const { books, intent, path } = await bookHarness(context)
   await books.publish(intent)
@@ -565,6 +565,10 @@ test('a twenty-first revision is refused, keeps the twenty before it and sends t
   assert.equal(
     told.message,
     'Book already retains 20 revisions; no revision was removed. Write the next one as a second book.',
+  )
+  assert.equal(
+    told.recovery,
+    'The message names the limit: do what it says. A fresh server instance lifts only the number of runs that one instance keeps; for that one stop active work, then start it deliberately. It changes no other limit. History files and books persist.',
   )
   assert.deepEqual(await readFile(path), before)
   assert.equal((await books.read('architecture', 1)).latestRevision, 20)
