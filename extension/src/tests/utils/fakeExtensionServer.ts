@@ -34,6 +34,8 @@ export type FakeServerBehaviour = {
   /** Holds the reading of a stop's values, or fails it. */
   captureGate?: Promise<void>
   captureFailure?: Error
+  /** Holds the end of the process, as one that nobody can confirm gone. */
+  killGate?: Promise<void>
   /** What ending the process throws, asked at each call. */
   killFailure?: () => Error | undefined
   /** Holds the reading of the time at which the process started. */
@@ -106,6 +108,7 @@ export function createFakeExtensionServer(
     outputTailNow: () => 'listening on 4100',
     killIfPaused: async () => {
       log.push('server.kill')
+      await behaviour.killGate
       const failure = behaviour.killFailure?.()
       if (failure) throw failure
       return end({ signal: 'SIGKILL' })

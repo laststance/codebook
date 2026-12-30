@@ -108,7 +108,7 @@ import {
   startContentScriptHostServer,
   type ContentScriptHostServer,
 } from './utils/startContentScriptHostServer'
-import { startUnpausedClock } from './utils/unpausedClock'
+import { startUnpausedClock, type UnpausedClock } from './utils/unpausedClock'
 import { untilAborted } from './utils/untilAborted'
 import { waitUntilPausesCaptured } from './utils/waitUntilPausesCaptured'
 import { withoutFragment } from './utils/withoutFragment'
@@ -2132,8 +2132,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   // ------------------------------------------------------------------ clicks
 
   async click(): Promise<ChromeExtensionClickAnswer> {
-    // A stop that is let go on in a moment refuses no click.
-    await this.pauses.untilArrivalsAreRead(this.abort.signal)
+    // A stop of the server that is let go on in a moment refuses no click.
+    if (this.server) await this.pauses.untilArrivalsAreRead(this.abort.signal)
     const resolved = this.assertCanClick()
     const click = resolved.clicks[this.clicksPerformed]
     if (click === undefined) throw this.noMoreActions()
@@ -2167,35 +2167,52 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   }
 
   /**
-   * Waits, in a run with a server, for the answers to what an operation sent, so that a slow route is no missed one.
-   * Time at a pause does not count; a request that is never answered costs {@link EXTENSION_OPENING_BOUND_MS} at most.
-   * @returns At once for a run without a server.
+   * Whether a run with a server still waits for the answer to something that an operation sent.
+   * @param operation - The operation, 0 for the opening.
+   * @param clock - The time since the waiting began, without the time at pauses; a request that is never answered costs {@link EXTENSION_OPENING_BOUND_MS} at most.
+   * @returns `false` for a run without a server.
    */
-  private async untilAnswered(operation: number): Promise<void> {
-    const { server, requests, debug } = this
-    if (!server || !requests || !debug) return
-    const clock = startUnpausedClock(debug.pauseState)
-    const isWaiting = (): boolean =>
+  private isAnswerAwaited(operation: number, clock: UnpausedClock): boolean {
+    const { server, requests } = this
+    return (
       this.ending === undefined &&
-      !server.hasEnded &&
-      !debug.pauseState.hasDeclaredPause() &&
-      requests.hasUnanswered(operation) &&
+      server?.hasEnded === false &&
+      requests?.hasUnanswered(operation) === true &&
       clock.elapsedMs() < EXTENSION_OPENING_BOUND_MS
-    try {
-      while (isWaiting()) await delay(EXTENSION_ANSWER_POLL_MS)
-      await this.pauses.untilArrivalsAreRead(this.abort.signal)
-    } finally {
-      clock.stop()
-    }
+    )
   }
 
-  /** Answers a click with the stop that its request reached in the server, which comes after the page has settled. */
+  /**
+   * Waits for the answers to what an operation sent, so that a slow route is no missed one, and then for the stops that are still being read.
+   * @param isOver - Ends the wait early; a wait without it goes on through pauses.
+   */
+  private async untilAnswered(
+    operation: number,
+    clock: UnpausedClock,
+    isOver: () => boolean = () => false,
+  ): Promise<void> {
+    while (this.isAnswerAwaited(operation, clock) && !isOver())
+      await delay(EXTENSION_ANSWER_POLL_MS)
+    await this.pauses.untilArrivalsAreRead(this.abort.signal)
+  }
+
+  /** Answers a click with the stop that its request reached in the server, which comes after the page has settled. A pause of the learner's own ends the wait too: only they can let the route go on. */
   private async withServerStop(
     receipt: ExtensionClickReceipt,
     operation: number,
   ): Promise<ExtensionClickReceipt> {
-    await this.untilAnswered(operation)
-    return this.server && this.pauses.hasDeclaredPause()
+    if (this.server === undefined) return receipt
+    const clock = startUnpausedClock(this.pauses)
+    try {
+      await this.untilAnswered(
+        operation,
+        clock,
+        () => this.pauses.list().length > 0,
+      )
+    } finally {
+      clock.stop()
+    }
+    return this.pauses.hasDeclaredPause()
       ? { ...receipt, outcome: 'paused' }
       : receipt
   }
@@ -2390,25 +2407,35 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       this.observationAbort.signal,
     ])
     const { pauseState } = debug
+    const clock = startUnpausedClock(pauseState)
     let after: ExtensionObservedRawRead
     let hasPaused: boolean
-    do {
-      await this.untilAnswered(this.operationBegun)
-      after = await observeAfterLastClick({
-        ...this.timings,
-        read: () => reader.read(),
-        pauseState,
-        signal,
-        onReading: () => this.enterPhase('observing'),
-      })
-      hasPaused = false
-      const stopListening = pauseState.onChange(() => {
-        hasPaused = true
-      })
-      await this.requests?.readOperations()
-      stopListening()
-      // A stop reached meanwhile is still to be explained, or has let more of the extension run: the result can have changed behind it.
-    } while ((hasPaused || pauseState.isPaused()) && this.ending === undefined)
+    try {
+      do {
+        await this.untilAnswered(this.operationBegun, clock)
+        after = await observeAfterLastClick({
+          ...this.timings,
+          read: () => reader.read(),
+          pauseState,
+          signal,
+          onReading: () => this.enterPhase('observing'),
+        })
+        hasPaused = false
+        const stopListening = pauseState.onChange(() => {
+          hasPaused = true
+        })
+        await this.requests?.readOperations()
+        stopListening()
+        // A stop reached meanwhile is still to be explained, or has let more of the extension run: the result can have changed behind it. So it can behind a request that left meanwhile.
+      } while (
+        (hasPaused ||
+          pauseState.isPaused() ||
+          this.isAnswerAwaited(this.operationBegun, clock)) &&
+        this.ending === undefined
+      )
+    } finally {
+      clock.stop()
+    }
     return after
   }
 
@@ -2546,6 +2573,11 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.cancelSetupTimer?.()
     // One stop bound from the stop's admission covers every wait below (including any pending pause sync), so no step or debugger that stops answering holds the stop past it.
     const stopBound = this.admittedStopBound ?? this.armStopBound()
+    // Begun in the turn that accepts the ending: a route or an entry that stands never runs on, so its process ends before anything lets go of it.
+    const serverKilled =
+      ending.kind === 'completed'
+        ? undefined
+        : this.endServerWithin('kill', stopBound.passed)
     try {
       await Promise.race([this.pauseSyncChain, stopBound.passed])
       // Detach any still-pending pause sync before settling/sealing so late CDP replies can never mutate documentGeneration or history afterward.
@@ -2554,6 +2586,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       for (const cancelPinTimer of [...this.pinTimerCancels])
         this.safely(cancelPinTimer)
       this.pinTimerCancels.clear()
+      await serverKilled
       await this.cleanupWithin(ending, stopBound.passed)
     } finally {
       // Close the loopback host server once (even if browser close hit the stop bound) and remove any build folder.
@@ -2584,9 +2617,6 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     ending: RunEnding,
     boundPassed: Promise<false>,
   ): Promise<void> {
-    // A route that stands at a pause never runs on: its process ends before anything lets go of it.
-    if (ending.kind !== 'completed')
-      await this.endServerWithin('kill', boundPassed)
     const didStepsSettle = await this.settlesBefore(
       this.stepsPromise,
       boundPassed,
