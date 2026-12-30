@@ -8,6 +8,7 @@ import {
   describeGestureFindings,
   type GestureFindings,
 } from './utils/describeGestureFindings'
+import { isFrameAtPoint } from './utils/isFrameAtPoint'
 import type { PagePoint } from './utils/locateDragInPage'
 import {
   watchGestureInPage,
@@ -152,6 +153,16 @@ export class GesturePage {
   /** Looks what a selector names at this moment; `undefined` when it is not exactly one element. */
   findNow(selector: string): Promise<string | undefined> {
     return this.surface.select(selector, this.contextId)
+  }
+
+  /** Tells whether a place of the page lies in a frame. */
+  async isFrameAt(objectId: string, { x, y }: PagePoint): Promise<boolean> {
+    const answer = await this.ask(
+      objectId,
+      `function(x, y) { return (${isFrameAtPoint.toString()})(x, y) }`,
+      [{ value: x }, { value: y }],
+    )
+    return answer === true
   }
 
   /** Calls a function of the page's world and takes its answer as a value. */

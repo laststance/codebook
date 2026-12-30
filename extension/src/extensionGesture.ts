@@ -40,6 +40,7 @@ async function prepareRightClick(
       unreached(gesture.selector, centre.reason),
       centre.reason,
     )
+  const isOverFrame = await page.isFrameAt(elementId, centre)
   const watchId = await page.watch(elementId, undefined, ['contextmenu'], {
     from: gesture.selector,
   })
@@ -52,7 +53,9 @@ async function prepareRightClick(
       await surface.untilRunning()
       isAllSent = true
       await sendMouse(surface, 'mouseReleased', centre, 'right')
-      return gestureFindingsOf(surface, gesture, () => page.endWatch(watchId))
+      return gestureFindingsOf(surface, gesture, () => page.endWatch(watchId), {
+        isOverFrame,
+      })
     },
   }
 }

@@ -631,6 +631,53 @@ test('a row that is dragged by its handle brings no sentence', async (context) =
   assert.deepEqual(page.told.notes, [])
 })
 
+/** A frame that takes what is dropped on it and draws a menu of its own, and tells the page around it. */
+const FRAME = `<iframe id="frame" srcdoc="<body style='height: 100px'><script>
+  const tell = (text) => { parent.document.querySelector('#state').textContent = text }
+  document.addEventListener('dragover', (event) => event.preventDefault())
+  document.addEventListener('drop', () => tell('Dropped in the frame'))
+  document.addEventListener('contextmenu', (event) => { event.preventDefault(); tell('Menu of the frame') })
+</script>"></iframe>`
+
+for (const { name, action, state, note } of [
+  {
+    name: 'a drop into a frame',
+    action: dragOf('#tea', '#frame'),
+    state: 'Dropped in the frame',
+    note: 'Operation 1 (Move Tea): the drag was let go over a frame of the page, and Codebook cannot see inside it: what the frame got is not known.',
+  },
+  {
+    name: 'a right click on a frame',
+    action: rightClickOn('#frame'),
+    state: 'Menu of the frame',
+    note: 'Operation 1 (Open the menu): the right button was pressed over a frame of the page, and Codebook cannot see inside it: what the frame got is not known.',
+  },
+]) {
+  // Value: protects=what a frame takes is never told as not accepted or stopped by the page: Codebook says that it cannot see there; fails_when=the sentence guesses what the frame made of it; no_claim=frames of another site
+  test(`${name} is told as not seen`, async (context) => {
+    // Arrange
+    const page = await openGesturePage(
+      context,
+      shelf('tea.draggable = true', FRAME),
+    )
+    if (!page) return
+    await waitUntil(
+      () =>
+        page.read(
+          "document.querySelector('#frame').contentDocument.readyState === 'complete' && document.querySelector('#frame').contentDocument.body.style.height === '100px'",
+        ),
+      'the frame to load',
+    )
+
+    // Act
+    await page.perform(action)
+
+    // Assert
+    assert.equal(await page.read('state.textContent'), state)
+    assert.deepEqual(page.told.notes, [note])
+  })
+}
+
 // Value: protects=a list that puts the dragged entry in its new place at once works as by hand, and the learner reads where the drop went; fails_when=the drag is refused because the target made room, or the drop is told as one on the target; no_claim=which place the list takes
 test('a list that makes room under the drag gets the drop at that place, and the learner is told', async (context) => {
   // Arrange

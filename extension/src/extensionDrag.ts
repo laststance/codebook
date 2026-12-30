@@ -197,16 +197,17 @@ class ExtensionDrag implements PreparedExtensionGesture {
   /** Looks what the drag is let go on. @throws The partial failure when the page took the target away: what stands there instead is not what was declared. */
   private async lookAtEnd(): Promise<DragEnding> {
     await this.surface.untilRunning()
+    const isOverFrame = await this.page.isFrameAt(this.watchId, this.end)
     const place = await this.placeOfTarget()
     // A target that only moved made room, as a list does under a dragged entry: a hand lets go there too.
-    if (place !== 'gone') return { targetPlace: place }
+    if (place !== 'gone') return { targetPlace: place, isOverFrame }
     // A list that draws its rows anew has another element there under the same selector: a hand does not see the difference.
     const standInId = await this.page.findNow(this.gesture.to)
     if (
       standInId !== undefined &&
       (await this.placeOfTarget(standInId)) === 'there'
     )
-      return { targetPlace: 'there', isTargetDrawnAnew: true }
+      return { targetPlace: 'there', isTargetDrawnAnew: true, isOverFrame }
     throw partialGesture(
       this.gesture,
       `the page took the target (${this.gesture.to}) away while it was dragged over, so nothing was let go.`,

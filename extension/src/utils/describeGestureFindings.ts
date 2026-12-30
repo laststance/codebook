@@ -10,6 +10,8 @@ export type GestureFindings = {
   targetPlace?: GestureTargetPlace
   /** For a drag: whether the page had put another element in the target's place by then, which the target's selector names now. */
   isTargetDrawnAnew?: boolean
+  /** Whether the place of a right click, or the one where a drag is let go, lies in a frame: its events never reach the page around it. */
+  isOverFrame?: boolean
   /** For a drag of the browser: whether the page got its `dragend` only after a stop in `drop` was continued. */
   isDragendLate?: boolean
 }
@@ -21,14 +23,20 @@ type ShownElement = (event: GestureEvent) => string
 const MAY_BE_STOPPED =
   'The page may have stopped the event before others could see it.'
 
+/** Said of a gesture that ended in a frame, whose events the page around it never gets. */
+const UNSEEN_FRAME =
+  'a frame of the page, and Codebook cannot see inside it: what the frame got is not known.'
+
 /** Says what a right click did not reach; the `contextmenu` alone counts, since the release can land on the menu that has just opened. */
 function rightClickFinding(
-  events: readonly GestureEvent[],
+  { events, isOverFrame }: GestureFindings,
   shown: ShownElement,
 ): string | undefined {
   const event = events.find(({ name }) => name === 'contextmenu')
   if (event === undefined)
-    return `the right button was pressed, but Codebook saw no contextmenu event on the page. ${MAY_BE_STOPPED}`
+    return isOverFrame
+      ? `the right button was pressed over ${UNSEEN_FRAME}`
+      : `the right button was pressed, but Codebook saw no contextmenu event on the page. ${MAY_BE_STOPPED}`
   return event.isOnStart
     ? undefined
     : `the right click went to ${shown(event)}, not to the declared element.`
@@ -58,7 +66,9 @@ function unseenEndFinding({
   endsWith,
   targetPlace,
   isTargetDrawnAnew,
+  isOverFrame,
 }: GestureFindings): string {
+  if (isOverFrame) return `the drag was let go over ${UNSEEN_FRAME}`
   if (endsWith === 'pointerup')
     return `the drag was let go at its target, but Codebook saw no pointerup event on the page. ${MAY_BE_STOPPED}`
   const unseenDrop =
@@ -118,7 +128,7 @@ export function describeGestureFindings(
     return `${what} was sent whole, but Codebook could not see what the page got of it: the page changed or stopped answering meanwhile.`
   const found = (
     findings.endsWith === undefined
-      ? [rightClickFinding(findings.events, shown)]
+      ? [rightClickFinding(findings, shown)]
       : [
           dragHoldFinding(findings.events, shown),
           dragWayFinding(findings.events),
