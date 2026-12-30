@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { resolve } from 'node:path'
 
+import { AWAITED_REPLAY_SENTENCES } from '../dist/constants.js'
 import { projectReplayFigures } from '../dist/replayFigures/projectReplayFigures.js'
 import { viewportHtml } from '../dist/runtimeSupport/utils/viewportHtml.js'
 import { projectStudy } from '../dist/studyModel.js'
@@ -12,6 +13,7 @@ import { createConfiguredStudy } from '../dist/tests/utils/createConfiguredStudy
 import { EDITOR_THEMES, wearTheme } from '../dist/tests/utils/editorThemes.js'
 import { readPageContrast } from '../dist/tests/utils/readPageContrast.js'
 import { studyHtml } from '../dist/ui/studyHtml.js'
+import { withSummaryPart } from '../dist/ui/summaryPart.js'
 import { capturedAppHtml } from '../dist/utils/capturedAppHtml.js'
 import { decodeLearnerProgress } from '../dist/utils/decodeLearnerProgress.js'
 import { selectStudy } from '../dist/utils/selectStudy.js'
@@ -61,6 +63,13 @@ const message = {
   profiles: [],
   moments: [],
   studies: [],
+}
+
+/** What the panes get while a replay of the learner's chat waits for their press. */
+const awaited = {
+  studyId: `${'1'.repeat(8)}-1111-4111-8111-${'1'.repeat(12)}_${'2'.repeat(8)}-2222-4222-8222-${'2'.repeat(12)}`,
+  isLoading: true,
+  sentence: AWAITED_REPLAY_SENTENCES.loading,
 }
 
 /** What the host sends while no study is open: the reader's own selection, with no article behind it. */
@@ -15741,6 +15750,123 @@ async function check(page, options, collected) {
         })
       },
     )
+    /** A replay that the learner's chat opened, while it waits for their press on Open Replay. */
+    const awaitedReplay = (extra = {}) =>
+      browserReplayAt({
+        loading: true,
+        awaitedReplay: options.awaited,
+        recording: {
+          revision: revisionAt(regionTwoStep++),
+          studyId: options.awaited.studyId,
+          mode: 'paused',
+          readiness: 'loading',
+          cleared: true,
+          waitsForPress: { studyId: options.awaited.studyId },
+        },
+        ...extra,
+      })
+    // Value: protects=a learner whose chat opened a replay that needs their press, and who did not see the notice: the Learning summary, the bottom panel's controls and the recorded application say what it waits for, with a button that keyboard and screen reader reach, and none of them says that it loads; fails_when=one of the loading lines stays, the button has no name or no description, its press names no replay, or it stays after the press; no_claim=that the press opens the replay (studyWorkspaceAwaitedReplay.test.ts) and what an editor draws
+    await regionTwoCase(
+      'a replay that waits for the learner says so with its button',
+      async () => {
+        const actual = {}
+        for (const [place, kind, message] of [
+          ['summary', 'context', awaitedReplay()],
+          ['strip', 'moments', awaitedReplay({ playbackPanelVisible: true })],
+          ['application', 'awaitedApplication'],
+        ]) {
+          if (message) await freshPane(kind)
+          else {
+            await page.goto(options.url)
+            await page.evaluate(() => {
+              window.sent = []
+              window.acquireVsCodeApi = () => ({
+                postMessage: (posted) => window.sent.push(posted),
+              })
+            })
+            await page.setContent(options.html[kind])
+          }
+          if (message) await publish(message)
+          await page.screenshot({
+            path: `${options.output}/awaited-replay-${place}.png`,
+          })
+          const button = page.getByRole('button', {
+              name: 'Open Replay',
+              exact: true,
+            }),
+            { text } = await inspect()
+          const asked = {
+            asks: text.includes(options.awaited.sentence),
+            saysLoading: /loading|waiting for (?:a|the) matching/i.test(text),
+            // The recording was not read yet, so nothing is known of its summary.
+            saysNoSummary: text.includes('No processing summary'),
+            buttons: await button.count(),
+            isPauseOffered: await page
+              .getByRole('button', { name: 'Pause playback' })
+              .isVisible(),
+          }
+          await button.focus()
+          await page.keyboard.press('Enter')
+          actual[place] = {
+            ...asked,
+            sent: await page.evaluate(() =>
+              window.sent.filter(({ type }) => type === 'open-replay'),
+            ),
+          }
+          if (!message) continue
+          // The host's next message comes as the replay goes on loading.
+          await publish({
+            ...message,
+            awaitedReplay: undefined,
+            recording: { ...message.recording, waitsForPress: undefined },
+          })
+          actual[place].afterwards = {
+            isButtonShown: await button.isVisible(),
+            saysLoading: /loading/i.test((await inspect()).text),
+          }
+        }
+        // In Cursor the summary stands below the application in one pane: its own button is the only one there while the learner has it open.
+        await page.goto(options.url)
+        await page.evaluate(() => {
+          window.acquireVsCodeApi = () => ({ postMessage() {} })
+        })
+        await page.setContent(options.html.awaitedApplicationInCursor)
+        actual.isButtonInApplicationShown = {}
+        for (const summary of ['', 'has-summary', 'has-summary summary-hidden'])
+          actual.isButtonInApplicationShown[summary || 'no summary'] =
+            await page.evaluate((classes) => {
+              document.body.className = classes
+              return document
+                .querySelector('[data-open-replay]')
+                .checkVisibility()
+            }, summary)
+        const asked = {
+            asks: true,
+            saysLoading: false,
+            saysNoSummary: false,
+            buttons: 1,
+            isPauseOffered: false,
+            sent: [{ type: 'open-replay', studyId: options.awaited.studyId }],
+          },
+          afterwards = { isButtonShown: false, saysLoading: true }
+        cases.push({
+          name: 'a replay that waits for the learner’s press says so in the Learning summary, in the bottom panel’s controls and in the recorded application, with one Open Replay button for the keyboard and no word of loading; the press names the replay, and the loading lines come back once it goes on',
+          actual,
+          passed:
+            JSON.stringify(actual) ===
+            JSON.stringify({
+              summary: { ...asked, afterwards },
+              strip: { ...asked, afterwards },
+              application: asked,
+              isButtonInApplicationShown: {
+                'no summary': true,
+                'has-summary': false,
+                'has-summary summary-hidden': true,
+              },
+            }),
+        })
+      },
+    )
     // Value: protects=the learner who works in any of the four supported editor themes, also one whose system wears the other scheme: every text of a replay's panes, of the shortcut list, of the tooltip and of every kind of figure is read at 4.5:1 or better, the keyboard's place is ringed at 3:1, the marks of the operations and the numbers of the present steps keep their shape at 3:1, the present step and the pressed choice are marked by form too, and nothing moves under reduced motion, the system's or the editor's; fails_when=a page takes a color no theme pairs with its ground (as the terminal's red on the output, or a placeholder of the browser's), fades a text, marks by color alone, or draws the browser's own controls in the system's scheme; why_new=Issue 512, criterion 9: the last look at all four themes was on 2026-10-29, at one view; seam=the themes' color sets, resolved from VS Code's own files; no_claim=the Learning Library, which the editor draws, a theme of the learner's own, and the editors themselves
     await regionTwoCase(
       'every pane, list, tooltip and figure of a replay can be read in the four editor themes',
@@ -15758,6 +15884,13 @@ async function check(page, options, collected) {
           ['a test replay’s summary at a stop', 'context', regionTwoAt(2)],
           ['at an output line', 'context', regionTwoAt(3)],
           ['a page’s replay', 'context', browserReplayAt()],
+          ['a replay that waits for the press', 'context', awaitedReplay()],
+          [
+            'the same in the strip',
+            'moments',
+            awaitedReplay({ playbackPanelVisible: true }),
+          ],
+          ['the same in the application', 'awaitedApplication'],
           ['no study', 'context', options.noStudyMessage],
           ['a live study', 'context', options.message],
           [
@@ -16463,6 +16596,19 @@ try {
           ...message,
           nodeHistoryApplication: extensionReplayView,
         }),
+        awaitedApplication: capturedAppHtml({
+          ...message,
+          loading: true,
+          awaitedReplay: awaited,
+        }),
+        awaitedApplicationInCursor: withSummaryPart(
+          capturedAppHtml({
+            ...message,
+            loading: true,
+            awaitedReplay: awaited,
+          }),
+          'summary',
+        ),
         livePage: viewportHtml(),
         recordedPage: viewportHtml('recording'),
       },
@@ -16506,6 +16652,7 @@ try {
       ).trimEnd(),
       message,
       noStudyMessage,
+      awaited,
       output,
       url: `http://127.0.0.1:${server.address().port}/`,
     }),

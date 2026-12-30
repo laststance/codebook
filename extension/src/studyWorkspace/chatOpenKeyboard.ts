@@ -89,7 +89,7 @@ function currentAttempt(): OpenAttempt | undefined {
  * @param work - The part; the signal it gets aborts with the refusal as well, so that a step which reports a failure and goes on ends too.
  * @returns What `work` returns, or `'needs-press'` when it was ended for the keyboard.
  * @throws What `work` throws for any other reason.
- * @example if ((await tryWithoutKeyboard(open, signal, (tried) => arrange(tried))) === 'needs-press') await askToPlaceReplay(signal)
+ * @example if ((await tryWithoutKeyboard(open, signal, (tried) => arrange(tried))) === 'needs-press') await askToPlaceReplay(awaitedReplay, studyId, signal)
  */
 export async function tryWithoutKeyboard<Result>(
   open: ChatOpen,

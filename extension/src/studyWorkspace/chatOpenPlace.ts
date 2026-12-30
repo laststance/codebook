@@ -9,9 +9,9 @@ import type { StudyId } from '../domainTypes'
 import { StudyError } from '../errors'
 import { editorLayoutGroupCount } from '../utils/editorLayoutGroupCount'
 import { showPlainNotice } from '../utils/showPlainNotice'
-import { untilAborted } from '../utils/untilAborted'
 import { untilWindowFocus } from '../utils/untilWindowFocus'
 
+import type { AwaitedReplay } from './awaitedReplay'
 import { tryWithoutKeyboard, type ChatOpen } from './chatOpenKeyboard'
 import type { ReplayOpeningHost } from './replayOpeningHost'
 
@@ -20,6 +20,7 @@ type ChatOpenPlaceHost = Pick<
   ReplayOpeningHost,
   | 'app'
   | 'applicationGroup'
+  | 'awaitedReplay'
   | 'executeEditorCommand'
   | 'isOnlyEditorPart'
   | 'prepareDestinationBesideRetainedApplication'
@@ -99,7 +100,7 @@ async function standingPlaceTakesKeyboard(
 }
 
 /**
- * Lets the learner decide when a replay that their chat opens would take the keyboard: it waits, without a limit, until they press **Open Replay** in a notice ({@link askToPlaceReplay}). Asked by {@link ReplayOpening.admission} before anything of the window, or of the replay that stands, changes.
+ * Lets the learner decide when a replay that their chat opens would take the keyboard: it waits, without a limit, until they press **Open Replay** ({@link askToPlaceReplay}). Asked by {@link ReplayOpening.admission} before anything of the window, or of the replay that stands, changes.
  * It sees the window as it is now. The learner can go to another editor group afterwards, so {@link refusalOfKeyboardMove} looks again right before the keyboard is taken.
  * A learner in another window or program is asked once they are back: the replay would be placed then, under their first letters.
  * @param host - The workspace.
@@ -123,31 +124,35 @@ export async function letLearnerPlaceReplay(
     ? await standingPlaceTakesKeyboard(host, open, studyId, signal)
     : await newPlaceTakesKeyboard(host)
   if (!takesKeyboard) return false
-  await askToPlaceReplay(signal)
+  await askToPlaceReplay(host.awaitedReplay, studyId, signal)
   return true
 }
 
 /**
  * Asks the learner for the press that lets their chat's replay take the keyboard, and waits for it without a limit; called by {@link letLearnerPlaceReplay} before the load, and by {@link ReplayOpening.withLearnersPress} for a load that met the need only on its way.
+ * A notice asks, and the panes and the status bar do too for as long as the wait lasts ({@link AwaitedReplay}): the editor hides the notice after some seconds. The editor lets no extension take a notice away, so after a press elsewhere it stays behind the bell until it is closed, and its button does nothing then.
+ * @param awaitedReplay - Shows the wait in the panes, and takes the press from them.
+ * @param studyId - The study whose replay waits.
  * @param signal - The load's cancellation: a newer open, a run or a Close ends the wait.
- * @returns Once the learner pressed **Open Replay**.
+ * @returns Once the learner pressed **Open Replay**, in the notice or on another surface.
  * @throws {@link CHAT_OPEN_DECLINED_REASON} when they closed the notice, and the cancellation's reason.
- * @example await askToPlaceReplay(signal)
+ * @example await askToPlaceReplay(host.awaitedReplay, studyId, signal)
  */
-export async function askToPlaceReplay(signal: AbortSignal): Promise<void> {
+export async function askToPlaceReplay(
+  awaitedReplay: AwaitedReplay,
+  studyId: StudyId,
+  signal: AbortSignal,
+): Promise<void> {
   await untilWindowFocus(vscode.window, signal)
   signal.throwIfAborted()
-  const choice = await untilAborted(
-    Promise.resolve(
-      showPlainNotice(
-        vscode.window,
-        'information',
-        CHAT_OPEN_WAITS_MESSAGE,
-        OPEN_REPLAY_ACTION,
-      ),
+  const notice = Promise.resolve(
+    showPlainNotice(
+      vscode.window,
+      'information',
+      CHAT_OPEN_WAITS_MESSAGE,
+      OPEN_REPLAY_ACTION,
     ),
-    signal,
-  )
-  if (choice !== OPEN_REPLAY_ACTION)
+  ).then((choice) => choice === OPEN_REPLAY_ACTION)
+  if (!(await awaitedReplay.isPressed(studyId, notice, signal)))
     throw new StudyError('PRESENTATION_UNAVAILABLE', CHAT_OPEN_DECLINED_REASON)
 }

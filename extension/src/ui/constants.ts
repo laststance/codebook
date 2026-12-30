@@ -301,6 +301,8 @@ export const STUDY_UI_OPTIONS = {
   strip: REPLAY_STRIP_AIMS,
   /** The transport's line while a recording has no moment to name yet. */
   loadingRecording: 'Loading recording…',
+  /** The transport's line while the replay waits for the learner's press; the whole sentence stands above, with the button. */
+  awaitedReplayStatus: 'Waiting for your press',
   /** Stands for the shown time before any moment is shown, and what the slider then says. */
   noTimeYet: '–:––',
   /** A replay that ends before this time shows the tenths of its seconds as well. */
@@ -516,6 +518,8 @@ body[data-replay=true] #recording-transport{position:fixed;z-index:3;bottom:0;le
 /* While the recovery details are open the summary above keeps at least 60% of the pane; the closed footer may grow to 60vh, so the values hint never makes it scroll. The bottom panel's transport is not bounded. */
 body[data-replay=true]:not(.moments-only) #recording-transport:has(#playback-options[open]){max-height:40vh}
 body.moments-only[data-replay=true] #study-content{display:flex;flex-direction:column}
+/* The question for the press on Open Replay leads both pages; in the bottom panel it stands above the transport, which leads there. */
+#awaited-replay:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:8px 0 16px}#awaited-replay>p{flex:1 1 20ch;margin:0}#awaited-replay>button{min-height:32px}body.moments-only[data-replay=true] #awaited-replay{order:-2;margin:0 0 6px}body.moments-only[data-replay=true] #awaited-replay>p{flex:0 1 auto}
 body.moments-only[data-replay=true] #recording-transport{order:-1;position:sticky;top:0;max-height:none;overflow:visible;padding:0;border-top:0}
 ${REPLAY_STRIP_STYLES}${SUMMARY_TRANSPORT_STYLES}.playback-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.playback-row button{min-height:32px;padding:4px 8px}.playback-row #playhead{flex:1;min-width:80px;width:auto;min-height:32px}.playback-row #playback-position{font-size:12px;white-space:nowrap}#playback-show-variables{margin:6px 0}
 .timeline-track{position:relative;flex:1;min-width:100px;display:flex;flex-direction:column;align-items:stretch}.timeline-track #playhead{width:100%;flex:none}.timeline-track #history-coverage,.timeline-track .history-coverage{position:relative;height:6px;margin:0 8px;overflow:hidden;background:var(--vscode-panel-border,#555)}.timeline-track .history-gap{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(135deg,var(--vscode-editorWarning-foreground,#d7ba7d) 0 3px,transparent 3px 6px)}.timeline-track .history-stop{position:absolute;top:0;bottom:0;width:3px;background:var(--vscode-focusBorder,#007fd4)}#history-coverage-label,.history-coverage-label{font-size:11px;line-height:1.2}/* The name of the striped part stands beside a field with the same stripes. */.names-stripes::before{content:'';display:inline-block;width:14px;height:6px;margin-right:6px;vertical-align:middle;background:repeating-linear-gradient(135deg,var(--vscode-editorWarning-foreground,#d7ba7d) 0 3px,transparent 3px 6px) var(--vscode-panel-border,#555)}

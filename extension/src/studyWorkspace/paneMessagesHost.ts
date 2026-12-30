@@ -11,6 +11,7 @@ import type { SavedStudyRemoval } from './savedStudyRemoval'
  */
 export interface PaneMessagesHost {
   readonly initialize: StudyWorkspace['initialize']
+  readonly openAwaitedReplay: StudyWorkspace['openAwaitedReplay']
   readonly moments: StudyWorkspace['moments']
   readonly summaryComposition: StudyWorkspace['summaryComposition']
   readonly summaryView: StudyWorkspace['summaryView']
@@ -96,6 +97,8 @@ export function createPaneMessagesHost(
 ): PaneMessagesHost {
   return {
     initialize: (...args): Promise<void> => workspace['initialize'](...args),
+    openAwaitedReplay: (...args): boolean =>
+      workspace.openAwaitedReplay(...args),
     get moments() {
       return workspace['moments']
     },

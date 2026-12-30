@@ -15,6 +15,7 @@ import {
   withSummaryPart,
 } from '../ui/summaryPart'
 import { answerShortcutListRequest } from '../utils/answerShortcutListRequest'
+import { openReplayPressSchema } from '../utils/openReplayButton'
 import { sanitizeCause } from '../utils/sanitizeCause'
 
 import { SummaryInApplicationPane } from './summaryInApplicationPane'
@@ -97,16 +98,29 @@ export class SummarySurfaces {
     view.webview.onDidReceiveMessage((message: unknown) => {
       if (this.view !== view) return
       if (isSummaryHere(message)) void this.moveTo(SUMMARY_PLACES.view)
-      // The reader answers no message of a view that shows no summary, so its ? is answered here.
-      else
-        answerShortcutListRequest(
-          { executeCommand: this.host.executeEditorCommand },
-          message,
-          SHORTCUT_LIST_VIEWS.summary,
-        )
+      // The reader answers no message of a view that shows no summary, so its ? and its press on Open Replay are answered here.
+      else this.answerSentencePage(message)
     })
     // The view the learner opens while the summary stands in the pane says where it is.
     if (this.paneInUse()) this.writeViewsSentence()
+  }
+
+  /** Answers the summary's own view while it says a sentence and shows no summary; called by {@link noteView}. @param message - What the page posted. @example this.answerSentencePage({ type: 'keyboard-shortcuts' }) */
+  private answerSentencePage(message: unknown): void {
+    const press = openReplayPressSchema.safeParse(message)
+    if (press.success) this.host.awaitedReplay.press(press.data.studyId)
+    else
+      answerShortcutListRequest(
+        { executeCommand: this.host.executeEditorCommand },
+        message,
+        SHORTCUT_LIST_VIEWS.summary,
+      )
+  }
+
+  /** Asks for the press on Open Replay in the summary's own view while it shows no summary, and takes the question away again; {@link AwaitedReplay} calls it as a wait begins and as it ends. @example surfaces.followAwaitedReplay() */
+  followAwaitedReplay(): void {
+    if (this.view && !this.paneInUse() && !this.withDocument.has(this.view))
+      this.writeViewsSentence()
   }
 
   /** Lets go of a view the editor closed. @example surfaces.forgetView(view) */
@@ -299,7 +313,10 @@ export class SummarySurfaces {
     this.withDocument.delete(this.view)
     this.view.webview.html = this.paneInUse()
       ? summaryElsewhereHtml(randomUUID())
-      : summaryWithoutReplayHtml(randomUUID())
+      : summaryWithoutReplayHtml(
+          randomUUID(),
+          this.host.awaitedReplay.studyId(),
+        )
   }
 }
 

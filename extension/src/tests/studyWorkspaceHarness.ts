@@ -320,8 +320,10 @@ export async function workspaceHarness(
     }
   }
   const saveStatus = createStatusItem()
-  /** The identifier of every status bar item the reader created, in order; the first one is `saveStatus`, a later one would be a second control in the status bar. */
+  /** The identifier of every status bar item the reader created, in order; `saveStatus` is the one of the learning replay, a second one of its id would be a second control in the status bar. */
   const createdStatusItemIds: string[] = []
+  /** The entry of the chat's replay that waits for the learner, as it was created last. */
+  let awaitedReplayStatus: ReturnType<typeof createStatusItem> | undefined
   /** Every native terminal created through `editor.window.createTerminal`, with its requested options, target column, written chunks, and disposal state. */
   const createdTerminals: {
     readonly name: string
@@ -6017,9 +6019,8 @@ export async function workspaceHarness(
       window: {
         createStatusBarItem: (id: string) => {
           createdStatusItemIds.push(id)
-          return createdStatusItemIds.length === 1
-            ? saveStatus
-            : createStatusItem()
+          if (id !== 'codebook.awaitedReplay') return saveStatus
+          return (awaitedReplayStatus = createStatusItem())
         },
         createTerminal: (options: {
           name: string
@@ -6817,6 +6818,10 @@ export async function workspaceHarness(
         __dirname,
         '../studyWorkspace/chatOpenPlace.js',
       ),
+      './studyWorkspace/awaitedReplay': resolve(
+        __dirname,
+        '../studyWorkspace/awaitedReplay.js',
+      ),
       './studyWorkspace/measurementBorrow': resolve(
         __dirname,
         '../studyWorkspace/measurementBorrow.js',
@@ -7273,6 +7278,9 @@ export async function workspaceHarness(
       return { started, release }
     },
     saveStatus,
+    /** What the status bar says of a chat's replay that waits for the learner; `undefined` while it says nothing. @example harness.awaitedReplayStatusText() // => '$(bell-dot) Your chat opened a replay · Open Replay' */
+    awaitedReplayStatusText: (): string | undefined =>
+      awaitedReplayStatus?.visible ? awaitedReplayStatus.text : undefined,
     createdStatusItemIds,
     createdTerminals,
     reader,

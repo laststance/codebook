@@ -208,6 +208,8 @@ import { ApplicationRegistration } from './studyWorkspace/applicationRegistratio
 import { createApplicationRegistrationHost } from './studyWorkspace/applicationRegistrationHost'
 import { ArticleLayout } from './studyWorkspace/articleLayout'
 import { createArticleLayoutHost } from './studyWorkspace/articleLayoutHost'
+import { AwaitedReplay } from './studyWorkspace/awaitedReplay'
+import { createAwaitedReplayHost } from './studyWorkspace/awaitedReplayHost'
 import { CapturedSourceReturn } from './studyWorkspace/capturedSourceReturn'
 import { createCapturedSourceReturnHost } from './studyWorkspace/capturedSourceReturnHost'
 import { ChosenReplayStep } from './studyWorkspace/chosenReplayStep'
@@ -428,6 +430,7 @@ import { nodeSourceSlotName } from './utils/nodeSourceSlotName'
 import { nodeStopSourceMatches } from './utils/nodeStopSourceMatches'
 import { normalizeNativeSourceText } from './utils/normalizeNativeSourceText'
 import { observeWebviewDelivery } from './utils/observeWebviewDelivery'
+import { openReplayPressSchema } from './utils/openReplayButton'
 import { OwnEffectAnswers } from './utils/ownEffectAnswers'
 import { paneKeyboardTimeoutMessage } from './utils/paneKeyboardTimeoutMessage'
 import { PlacementEventLog } from './utils/placementRefusalReport'
@@ -1417,6 +1420,10 @@ export class StudyWorkspace {
     createStudyMessagesHost(this),
   )
   private readonly paneMessages = new PaneMessages(createPaneMessagesHost(this))
+  /** The replay of a chat that waits for the learner's press on Open Replay, as every surface of Codebook shows it. */
+  private readonly awaitedReplay = new AwaitedReplay(
+    createAwaitedReplayHost(this),
+  )
   private readonly capturedSourceReturn = new CapturedSourceReturn(
     createCapturedSourceReturnHost(this),
   )
@@ -6644,6 +6651,7 @@ export class StudyWorkspace {
       await this.listNodeHistoryCatalog(this.nodeHistoryRepository)
       this.playback = new PlaybackController({
         admission: this.replayOpening.admission,
+        awaitedReplay: () => this.awaitedReplay.studyId(),
         load: (studyId, signal, restartsHiddenLoad) =>
           this.loadPlayback(studyId, signal, restartsHiddenLoad),
         frame: async (studyId, hash, signal) => {
@@ -11134,6 +11142,16 @@ export class StudyWorkspace {
   private giveNewPaneItsPage(): void {
     if (!this.app || !this.summarySurfaces.needsPage(this.app.webview.html))
       return
+    this.showLoadingApplication()
+  }
+
+  /**
+   * Writes the page of a loading replay into the Application pane, which says what the replay waits for while it waits for the learner's press; called by {@link giveNewPaneItsPage}, and by {@link AwaitedReplay} as that wait begins and as it ends.
+   * @throws When the lease of an ended run's pane was released before the reader heard of it.
+   * @example this.showLoadingApplication() // the pane reads "Loading selected observation…"
+   */
+  private showLoadingApplication(): void {
+    if (!this.app) return
     const page = this.applicationHtml({
       ...this.message(),
       nodeHistoryApplication: undefined,
@@ -11144,6 +11162,16 @@ export class StudyWorkspace {
     // The viewport of a run whose page still stands keeps what it wrote last, so the page goes through it.
     if (this.viewport && this.app.webview.html) this.viewport.showHistory(page)
     else this.app.webview.html = page
+  }
+
+  /**
+   * Opens the replay of a chat that waits for the learner, as the press on the notice does; called for the button of each pane and for the status bar's entry ({@link OPEN_AWAITED_REPLAY_COMMAND}).
+   * @param studyId - The study the pressed button named; left out by the status bar.
+   * @returns `false` when no such replay waits any more: nothing opens then.
+   * @example workspace.openAwaitedReplay() // => true, once
+   */
+  openAwaitedReplay(studyId?: StudyId): boolean {
+    return this.awaitedReplay.press(studyId)
   }
 
   /**
@@ -12827,7 +12855,10 @@ export class StudyWorkspace {
         answerShortcutListRequest(vscode.commands, message)
       )
         return
-      if (isPaneHeightReport(message)) this.replayPanelHeight.notePaneHeight()
+      const press = openReplayPressSchema.safeParse(message)
+      if (press.success) this.openAwaitedReplay(press.data.studyId)
+      else if (isPaneHeightReport(message))
+        this.replayPanelHeight.notePaneHeight()
       else this.receiveApplicationMessage(panel, message)
     })
     panel.onDidDispose(() => {

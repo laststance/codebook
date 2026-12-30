@@ -1287,6 +1287,27 @@ export const CHAT_OPEN_WAITS_MESSAGE =
   'Your chat opened a replay. Placing it in this window takes the keyboard for a moment, so Codebook waits until you are ready.'
 /** The one button of {@link CHAT_OPEN_WAITS_MESSAGE}: the replay may take its place now. */
 export const OPEN_REPLAY_ACTION = 'Open Replay'
+/**
+ * What the panes say in place of their loading lines while a chat's replay waits for {@link OPEN_REPLAY_ACTION} ({@link AwaitedReplay}): the editor hides {@link CHAT_OPEN_WAITS_MESSAGE} behind its bell after some seconds, and the panes went on reading "Loading".
+ * `loading` for the panes that show this replay already, `ahead` for those that still show something else.
+ */
+export const AWAITED_REPLAY_SENTENCES = {
+  loading: 'Your chat opened this replay. Press Open Replay to place it here.',
+  ahead: 'Your chat opened a replay. Press Open Replay to place it here.',
+} as const
+/** What a chat reads of a waiting replay in the playback state ({@link PlaybackController.state}). */
+export const AWAITED_REPLAY_NOTE =
+  'This replay does not load now. It waits, without a limit, until the learner presses Open Replay, because placing it takes their keyboard for a moment. The button stands in a notice, in the panes of Codebook and in the status bar.'
+/** The command that the status bar's entry of a waiting replay runs: the press on {@link OPEN_REPLAY_ACTION}. It is registered and not contributed, because outside that wait it does nothing. */
+export const OPEN_AWAITED_REPLAY_COMMAND = 'codebook.openAwaitedReplay'
+/** The status bar entry of a waiting replay ({@link showAwaitedReplayStatus}): its identifier, the name the status bar's own menu lists, its text, and the tooltip a screen reader reads as well. */
+export const AWAITED_REPLAY_STATUS = {
+  id: 'codebook.awaitedReplay',
+  name: 'Codebook replay that waits for you',
+  text: '$(bell-dot) Your chat opened a replay · Open Replay',
+  tooltip:
+    'Your chat opened a replay. Placing it in this window takes the keyboard for a moment, so it waits. Press here to open it.',
+} as const
 /** Why a chat's open ended when the learner closed {@link CHAT_OPEN_WAITS_MESSAGE}; the chat reads it. */
 export const CHAT_OPEN_DECLINED_REASON =
   'The learner closed the notice that asks before the replay takes the keyboard, so it was not opened. They can open it from the Learning Library.'

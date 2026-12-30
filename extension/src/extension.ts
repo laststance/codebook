@@ -96,6 +96,7 @@ import {
   WIKI_UPDATE_UNREADABLE_MANIFEST_GRACE_MS,
   WIKI_UPDATE_WATCH_POLL_MS,
   WIKI_UPDATE_WINDOW_CLOSING_ABORT_REASON,
+  OPEN_AWAITED_REPLAY_COMMAND,
   OPEN_LEARNING_REPLAY_COMMAND,
   REVIEW_SAVED_SESSION_OPERATIONS_COMMAND,
   SAVE_LEARNING_REPLAY_COMMAND,
@@ -6620,6 +6621,10 @@ export function activate(
         )
         throw error
       }
+    }),
+    // A press on the status bar's entry of a replay that waits for the learner; it opens nothing once that wait has ended.
+    registerCommand(OPEN_AWAITED_REPLAY_COMMAND, () => {
+      workspace().openAwaitedReplay()
     }),
     // A press on the watch's status bar entry: it stops the watch it shows, and nothing once that watch has ended.
     registerCommand(WIKI_CHAT_WATCH_CANCEL_COMMAND, () => {

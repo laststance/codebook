@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import type { BashScriptHistorySummary } from '../bashScriptHistoryTypes'
 import type { ExtensionHistorySummary } from '../chromeExtensionHistoryTypes'
-import { STUDY_RESTORE_CONTROL_LABEL } from '../constants'
+import { OPEN_REPLAY_ACTION, STUDY_RESTORE_CONTROL_LABEL } from '../constants'
 import type { LearningItemId, LearningStepId, StudyId } from '../domainTypes'
 import type { NodeHistoryProfile } from '../nodeHistoryRepository'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
@@ -271,6 +271,14 @@ export interface StudyViewMessage {
   presentation?: PresentationState
   repositoryReturnAvailable?: boolean
   repositoryArticleAvailable?: boolean
+  /** Set while a replay of the learner's chat waits for their press on Open Replay ({@link AwaitedReplay}). */
+  awaitedReplay?: {
+    studyId: StudyId
+    /** Whether it is the replay this message shows as loading, so that the panes ask in place of their loading lines. */
+    isLoading: boolean
+    /** What the panes say; one of {@link AWAITED_REPLAY_SENTENCES}. */
+    sentence: string
+  }
   recording?: PlaybackState &
     Pick<
       PlaybackBundle['projection'],
@@ -343,6 +351,7 @@ export function studyHtml(
 <details id="reader-options" open ${markupOnlyIn(kind, 'moments', 'hidden')}><summary>Study view and pane controls</summary><header class="presentation-header"><nav class="row study-read-tools" aria-label="Study pane reading"><button data-action="read-app" aria-label="Read application">App</button><button data-action="read-source" aria-label="Read captured source">Source</button><button data-action="read-context" aria-label="Read explanation">Explanation</button><button data-presentation="restore">Restore</button></nav><details id="presentation-options"><summary>View options</summary><p id="presentation-caption" class="muted mode-caption"></p><div class="row presentation-tools"><button data-action="enlarge-app">Enlarge application</button><button data-action="enlarge-context">Enlarge explanation</button><button data-presentation="save-preference" hidden>Save preference</button></div></details></header></details><p id="presentation-status" class="presentation-status" role="status" aria-live="polite"></p>
 <button id="return-wiki" data-action="return-wiki" hidden>← Return to Wiki</button><button id="open-article" data-action="open-article" hidden>Open article</button><div class="live-strip"><div id="runtime" role="status" aria-live="polite"></div><div class="row"><button data-action="return-current">Return to current pause</button><button class="primary" data-action="continue">Continue inspected pause</button><button data-action="stop">Stop</button></div><small class="muted" id="deadline"></small></div>
 <p id="explanation-status" class="visually-hidden" role="status" aria-live="polite"></p><p id="errors" class="error" role="status" aria-live="polite"></p><button data-action="retry" hidden>Retry storage / refresh</button>
+<div id="awaited-replay" hidden><p id="awaited-replay-text"></p><button id="open-awaited-replay" class="primary" type="button" data-action="open-replay" aria-describedby="awaited-replay-text">${OPEN_REPLAY_ACTION}</button></div>
 <div id="replay-notices"></div>
 <div ${markupOnlyIn(kind, 'moments', 'hidden')}>
 <section id="learning-material" hidden>${clampedText('learning-question', 'muted clamp')}<div id="learning-bets"></div>${heldExplanationHtml}<div id="learning-explanation">${clampedText('learning-summary', 'clamp')}<div id="learning-figures"></div><div id="learning-sequence"></div><div id="learning-step-place" class="step-place"><div><div id="learning-step" hidden><h3 id="learning-step-heading" class="step-heading"></h3><small id="learning-step-evidence" class="step-evidence"></small><p id="learning-step-explanation" class="step-text"></p><div class="step-links"><button id="learning-step-link" type="button" class="link" hidden></button><span id="learning-step-page" class="muted" hidden></span><button id="learning-step-operation" type="button" class="link" hidden></button></div><p id="learning-step-request" class="step-text muted" hidden></p><label><input id="learning-step-understood" type="checkbox" aria-describedby="learning-step-state"><span>${STUDY_UI_OPTIONS.stepUnderstanding.label}</span></label><p id="learning-step-state" class="muted" role="status" aria-live="polite"></p><p id="learning-step-progress" class="muted"></p></div><p id="learning-step-none" class="muted" tabindex="-1" data-focus-fallback>${STUDY_UI_OPTIONS.learningSteps.none}</p></div></div>${allSteps('learning')}</div></section><p id="learning-unavailable" class="muted" hidden>No processing summary or sequence was saved with this recording.</p>
@@ -1843,7 +1852,10 @@ function studyClient(
       target.classList.add('visited')
       api.setState({ visited: [...visited] })
     }
-    send({ type: 'action', action })
+    // The press answers a chat's open and not the study on the page, so it names its replay and no revision.
+    if (action === 'open-replay')
+      api.postMessage({ type: action, studyId: target.dataset.openReplay })
+    else send({ type: 'action', action })
   }
   /** Carries out the press of a button by the one `data-` field that says what it stands for; called by the page's click listener. @example followPress(button) // a button with data-tab="live" asks for the Live tab */
   const followPress = (target: HTMLButtonElement): void => {
@@ -3696,9 +3708,14 @@ function studyClient(
   }
   /** The browser recording a Study message shows. */
   type BrowserReplay = NonNullable<StudyViewMessage['recording']>
+  /** Says whether the replay on the screen waits for the learner's press on Open Replay and does not load meanwhile; a chat's open that waits before its load leaves the replay that stands as it is. @example isPressAwaited(recording) // => false while another recording stands */
+  const isPressAwaited = (recording: BrowserReplay): boolean =>
+    recording.waitsForPress !== undefined && recording.waitingOpen === undefined
   /** Says whether a browser replay left the moment it showed and has not shown the requested one yet. @example isMomentPending(recording) // => true while a seek loads its frame and stop */
   const isMomentPending = (recording: BrowserReplay): boolean =>
-    recording.cleared && recording.readiness === 'loading'
+    recording.cleared &&
+    recording.readiness === 'loading' &&
+    !isPressAwaited(recording)
   /** Says whether the transport's status describes a shown moment, which is when it carries the covered label: not while the replay failed, nor while a requested moment is pending. Read by {@link coveredAnnouncement}. @example showsMomentStatus(recording) // => false for a failed replay */
   const showsMomentStatus = (
     recording: NonNullable<StudyViewMessage['recording']>,
@@ -6477,7 +6494,7 @@ function studyClient(
    * @param recording - The browser replay's state.
    * @param moment - The host's name of the shown moment; absent while the recording still loads.
    * @returns
-   * - A failed replay, or a requested moment that is not shown yet: that alone
+   * - A failed replay, one that waits for the learner's press, or a requested moment that is not shown yet: that alone
    * - Otherwise: the moment's name, and that another tab covers the recorded application
    * @example browserTransportStatus(recording, 'Not recorded at this moment') // => 'Not recorded at this moment'
    */
@@ -6487,6 +6504,7 @@ function studyClient(
   ): string => {
     if (recording.readiness === 'failed')
       return 'Playback stopped — presentation unavailable'
+    if (isPressAwaited(recording)) return options.awaitedReplayStatus
     if (isMomentPending(recording))
       return 'Loading matching image, source and values…'
     return [
@@ -6869,6 +6887,18 @@ function studyClient(
       ? `${message.nextAction.title} once`
       : 'No action available'
   }
+  /** Asks for the learner's press while a replay of their chat waits for it, above what the page shows; called by {@link renderStudy}. @example renderAwaitedReplay(message) // 'Your chat opened this replay. Press Open Replay to place it here.' */
+  const renderAwaitedReplay = ({ awaitedReplay }: StudyViewMessage): void => {
+    element('awaited-replay').hidden = !awaitedReplay
+    text('awaited-replay-text', awaitedReplay?.sentence ?? '')
+    element('open-awaited-replay').dataset.openReplay =
+      awaitedReplay?.studyId ?? ''
+  }
+  /** Says whether a line stands in place of the selected observation: it loads, or another tab covers it. A replay that waits for the learner's press does not load, and says so above. Read by {@link renderLoadingLine}. @example showsLoadingLine(message, false) // => true while a moment loads */
+  const showsLoadingLine = (
+    { awaitedReplay, loading }: StudyViewMessage,
+    isCovered: boolean,
+  ): boolean => !awaitedReplay?.isLoading && (loading || isCovered)
   /** Shows the selected observation, or the line that says why it cannot be read now; called by {@link renderStudy}. @example renderLoadingLine(message) */
   const renderLoadingLine = (message: StudyViewMessage): void => {
     const { loading, recording } = message
@@ -6877,7 +6907,7 @@ function studyClient(
     const line = isCovered
       ? options.applicationCovered.remedy
       : 'Loading the selected observation…'
-    element('loading').hidden = !loading && !isCovered
+    element('loading').hidden = !showsLoadingLine(message, isCovered)
     text(
       'loading',
       recording?.readiness === 'failed'
@@ -7178,7 +7208,9 @@ function studyClient(
     const { recording } = message,
       learning = recording?.learningSummary
     element('learning-material').hidden = !learning
-    element('learning-unavailable').hidden = !recording || Boolean(learning)
+    // A recording that waits for the learner's press was not read yet, so nothing is known of its summary.
+    element('learning-unavailable').hidden =
+      !recording || Boolean(learning) || isPressAwaited(recording)
     holdExplanation(message)
     showBrowserFigures(figuresWith(learning, message))
     if (learning) drawBrowserLearning(learning, recording)
@@ -7395,6 +7427,7 @@ function studyClient(
     renderStudyState(message)
     renderEvidence(message)
     renderErrors(message)
+    renderAwaitedReplay(message)
     renderPauseControls(message)
     renderStopControl(message)
     renderConfiguredAction(message)

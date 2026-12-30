@@ -12,6 +12,7 @@ import {
 import { explainNodeHistorySchema } from '../schemas'
 import { repositoryHashSchema } from '../sourceSchemas'
 import { studyIdSchema } from '../studyModel'
+import { openReplayPressSchema } from '../utils/openReplayButton'
 import { openRequestNumberSchema } from '../utils/readOpenRequest'
 import { webviewFocusReceiptSchema } from '../webviewFocusSchemas'
 
@@ -53,6 +54,7 @@ const nodeHistoryProfileSchema = z.enum(NODE_HISTORY_PROFILES)
 export const messageSchema = z.discriminatedUnion('type', [
   webviewFocusReceiptSchema,
   z.strictObject({ type: z.literal('ready') }),
+  openReplayPressSchema,
   z.strictObject({
     type: z.literal('rendered'),
     ...revisionShape,

@@ -10,6 +10,7 @@ import type { SavedStudyRemoval } from './savedStudyRemoval'
  */
 export interface StudyMessagesHost {
   readonly answeredRunRefusalId: SavedStudyRemoval['answeredRunRefusalId']
+  readonly awaitedReplay: StudyWorkspace['awaitedReplay']
   readonly baselines: StudyWorkspace['baselines']
   readonly browserReplayShown: StudyWorkspace['browserReplayShown']
   readonly busy: StudyWorkspace['busy']
@@ -191,6 +192,9 @@ export function createStudyMessagesHost(
     },
     get playback() {
       return workspace['playback']
+    },
+    get awaitedReplay() {
+      return workspace['awaitedReplay']
     },
     get playbackPending() {
       return workspace['playbackPending']

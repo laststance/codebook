@@ -1,4 +1,6 @@
 import {
+  AWAITED_REPLAY_NOTE,
+  OPEN_REPLAY_ACTION,
   PLAYBACK_FRAME_READ_BOUND_MS,
   PLAYBACK_TICK_INTERVAL_MS,
 } from './constants'
@@ -67,6 +69,8 @@ export interface PlaybackDependencies {
   ): Promise<PlaybackData>
   /** What an open waits for before it takes the place of the replay that stands; without it every open begins at once. */
   admission?: PlaybackAdmission
+  /** Names the study whose replay waits for the learner's press on Open Replay, before its load or in the middle of it ({@link AwaitedReplay}); nothing waits by default. */
+  awaitedReplay?(): StudyId | undefined
   frame(studyId: StudyId, hash: string, signal: AbortSignal): Promise<Buffer>
   present(bundle: PlaybackBundle, signal: AbortSignal): Promise<void>
   /** Retires the displayed moment's native state. `keepPixels` is true only when the same recording is reloaded, when Play leaves a stop for no stop with a recorded frame on both sides (the end of the stop's pause), or when Pause finds no frame in flight: the frame on screen stays until the next moment paints, instead of a blank pane. */
@@ -461,6 +465,7 @@ export class PlaybackController {
 
   /** Exposes requested and confirmed position separately; read calls cannot advance timers or mutate learner history. @example controller.state().presentedMs */
   state() {
+    const awaitedStudyId = this.dependencies.awaitedReplay?.()
     return {
       ...this.subject(),
       revision: this.controlRevision,
@@ -494,6 +499,12 @@ export class PlaybackController {
       observationId: this.presented?.projection.observation?.id,
       missing: this.presented?.projection.missing,
       waitingOpen: this.waitingOpen && { studyId: this.waitingOpen.studyId },
+      // A chat reads it beside the readiness: `loading` alone said that the replay comes by itself.
+      waitsForPress: awaitedStudyId && {
+        studyId: awaitedStudyId,
+        button: OPEN_REPLAY_ACTION,
+        note: AWAITED_REPLAY_NOTE,
+      },
       withdrawnOpen: this.withdrawnOpen,
     }
   }

@@ -3517,6 +3517,8 @@ interface RecordedStudyReader {
   commands: number
   /** How many times the extension asked this reader to show its Learning summary: the learner's own Show Learning Summary command, which the button of the Antigravity notice runs. */
   summariesShown: number
+  /** How many times the extension passed the press on Open Replay to this reader. */
+  awaitedReplaysPressed: number
   isDisposed: boolean
 }
 
@@ -3613,6 +3615,7 @@ async function activateOverRecordedReaders(
           unsaved: unknown[] = []
           commands = 0
           summariesShown = 0
+          awaitedReplaysPressed = 0
           isDisposed = false
           presentation = undefined
           constructor(
@@ -3631,6 +3634,10 @@ async function activateOverRecordedReaders(
           async showLearningSummary(): Promise<void> {
             await behavior.showLearningSummary?.()
             this.summariesShown += 1
+          }
+          openAwaitedReplay(): boolean {
+            this.awaitedReplaysPressed += 1
+            return true
           }
           readonly savedReplays = {
             list: async () => ({ replays: behavior.savedReplays ?? [] }),
@@ -3758,6 +3765,21 @@ test('a server started while a change of the workspace’s folders is handled wa
     assert.deepEqual(editor.errors, [])
   } finally {
     finishDispose()
+    await editor.close()
+  }
+})
+
+// Value: protects=the learner who finds the question of a chat's waiting replay in the status bar alone: the entry's command presses Open Replay in the reader that waits; fails_when=the command is not registered, or reaches no reader, and the click ends in "command not found"; no_claim=the entry itself (studyWorkspaceAwaitedReplay.test.ts)
+test('a click on the status bar’s entry of a waiting replay presses Open Replay', async () => {
+  // Arrange
+  const editor = await activateOverRecordedReaders()
+  try {
+    // Act
+    await editor.commands.get('codebook.openAwaitedReplay')?.()
+
+    // Assert
+    assert.equal(editor.readers.at(-1)?.awaitedReplaysPressed, 1)
+  } finally {
     await editor.close()
   }
 })
