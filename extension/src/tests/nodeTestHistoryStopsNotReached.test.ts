@@ -27,7 +27,7 @@ before(async () => {
 
 const WORKSPACE_KEY = sha256('node-test-history-stops-not-reached-workspace')
 const REASON =
-  'The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:1 is bound at 9:3; this stop is captured on its declared line, so declare 9:3 or another statement.'
+  'The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:1 is bound at 9:3; this stop is captured only in its own statement, so declare 9:3 or another statement.'
 
 /** Names a declared stop the run went on without, as the run gives it. @example leftOut(1) // => { declaredIndex: 1, stop: 'src/theme.ts:1', reason: 'The debugger could not place …' } */
 const leftOut = (declaredIndex: number) => ({

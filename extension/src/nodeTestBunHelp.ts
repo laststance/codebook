@@ -93,7 +93,7 @@ export function nodeTestBunHelp() {
       },
       {
         code: 'RUNTIME_FAILED',
-        when: 'the debugger never verifies a declared stop on its line while the stop is armed, once the test file has loaded for the first stop or during the previous pause for a later one (code the test loads later, or the line that holds the debugger’s own module-entry breakpoint), or no longer verifies the first stop right before the test is released to it, or a later stop right before the test is resumed to it: such an unverified stop is refused before the test runs on, unlike a verified stop the test never reaches, which ends the run at the test’s exit (results). Only the first stop ends the run so; a later one is named with this text in nodeTest.stopsNotReached, and the test goes on without it (API 1.68). For example the first stop at src/slug.ts:3',
+        when: 'the debugger never verifies a declared stop in its statement while the stop is armed, once the test file has loaded for the first stop or during the previous pause for a later one (code the test loads later, or the line that holds the debugger’s own module-entry breakpoint), or no longer verifies the first stop right before the test is released to it, or a later stop right before the test is resumed to it: such an unverified stop is refused before the test runs on, unlike a verified stop the test never reaches, which ends the run at the test’s exit (results). Only the first stop ends the run so; a later one is named with this text in nodeTest.stopsNotReached, and the test goes on without it (API 1.68). For example the first stop at src/slug.ts:3',
         message: unboundBunStopText(
           { declaredStopIndex: 0, path: 'src/slug.ts', line: 3 },
           'test',

@@ -2452,7 +2452,7 @@ test('a Bun test’s next stop that the debugger moves while a refreshed pause i
       declaredIndex: 1,
       stop: 'packages/app/src/slug.ts:4',
       reason:
-        'The debugger could not place this stop, so the run went on without it. Declared breakpoint 4:3 is bound at 6:3; this stop is captured on its declared line, so declare 6:3 or another statement.',
+        'The debugger could not place this stop, so the run went on without it. Declared breakpoint 4:3 is bound at 6:3; this stop is captured only in its own statement, so declare 6:3 or another statement.',
     },
   ])
   assert.equal(harness.calls.includes('continue'), false)
