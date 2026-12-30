@@ -174,6 +174,7 @@ export function projectChromeExtensionState(
       },
       observed: view.observed,
       procedure: view.procedure,
+      valueNotes: view.valueNotes,
       stops: {
         declared: view.stopsDeclared,
         captured: view.captures.map((capture) => ({

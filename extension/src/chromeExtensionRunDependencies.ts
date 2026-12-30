@@ -64,7 +64,11 @@ export function createProductChromeExtensionRunDependencies(input: {
           repositoryRoot: request.repositoryRoot,
           configuration: request.configuration,
           privateFolder: folder,
-          node: await input.resolveBuildNode?.(),
+          // An extension that is loaded as it is needs no Node.
+          node:
+            request.configuration.adapter === 'chrome-mv3-unpacked'
+              ? undefined
+              : await input.resolveBuildNode?.(),
           signal: request.signal,
           onBuilding: request.onBuilding,
         })

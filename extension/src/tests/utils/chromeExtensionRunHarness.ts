@@ -199,6 +199,7 @@ export function settledReceipt(
       clickDispatched: true,
       inputEffects: [],
       clickEffect: 'confirmed',
+      valueNotes: [],
     }),
     completed,
   }

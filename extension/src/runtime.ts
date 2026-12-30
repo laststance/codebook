@@ -460,6 +460,8 @@ export type ChromeExtensionClickAnswer = {
   clickDispatched: boolean
   inputEffects: ExtensionSideEffect[]
   clickEffect: ExtensionSideEffect
+  /** One sentence for each text or choice that its control did not simply keep; left out when there is none. */
+  valueNotes?: string[]
 }
 
 /** One console line of the extension (C3), masked, root-hidden and cut at the event limit. */
@@ -501,6 +503,8 @@ export type ChromeExtensionView = {
     clickInFlight?: number
     clickWorkPending?: boolean
   }
+  /** One sentence for each text or choice of the run that its control did not simply keep: the app changed it, or its limits do not allow it. */
+  valueNotes?: readonly string[]
   /** The answer of the latest click call, updated while its steps go on. */
   lastClick?: ChromeExtensionClickAnswer
   /** Every open pause with its own continue arguments (ER16). */

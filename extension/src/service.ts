@@ -40,6 +40,7 @@ import {
   CHROME_EXTENSION_EXPLAIN_REDIRECT,
   EXTENSION_HISTORY_EMPTY_MESSAGE,
   EXTENSION_HISTORY_STILL_RECORDING_TEXT,
+  EXTENSION_NOT_READY_RECOVERY,
   CHROME_EXTENSION_START_ANSWER_MS,
   CONTINUE_ANSWER_CALL_BUDGET_MS,
   CONTINUE_ANSWER_GRACE_MS,
@@ -356,6 +357,10 @@ import { outputTextOf } from './utils/nodeTestEventDetail'
 import { nodeTestResultKind } from './utils/nodeTestResultKind'
 import { numberSourceLines } from './utils/numberSourceLines'
 import { parseChromeExtensionConfiguration } from './utils/parseChromeExtensionConfiguration'
+import {
+  explanationRefusalOf,
+  parseExplanation,
+} from './utils/parseExplanation'
 import { pauseLabelOf } from './utils/pauseLabelOf'
 import type { NodeTestRunPlan } from './utils/planNodeTestExecution'
 import { pointRootStartToPackages } from './utils/pointRootStartToPackages'
@@ -1251,7 +1256,7 @@ function isEndClosedHistory(
  * @param content - The authored content, not yet parsed.
  * @param profile - The history's profile, which names it in the refusal.
  * @returns The parsed content.
- * @throws `INVALID_REFERENCE` for a foreign reference ({@link foreignReferenceRefusal}); the parse error for any other issue.
+ * @throws `INVALID_REFERENCE` for a foreign reference ({@link foreignReferenceRefusal}) and for any other issue ({@link explanationRefusalOf}).
  * @example parseEndClosedContent(content, 'rust-test').steps.length // => 4
  */
 function parseEndClosedContent(
@@ -1262,7 +1267,7 @@ function parseEndClosedContent(
   if (parsed.success) return parsed.data
   throw (
     foreignReferenceRefusal(parsed.error, END_CLOSED_SUBJECTS[profile]) ??
-    parsed.error
+    explanationRefusalOf(parsed.error)
   )
 }
 
@@ -1670,6 +1675,7 @@ type ExtensionClickReceipt = ActionReceipt & {
   clickDispatched: boolean
   inputEffects: ChromeExtensionClickAnswer['inputEffects']
   clickEffect: ChromeExtensionClickAnswer['clickEffect']
+  valueNotes?: ChromeExtensionClickAnswer['valueNotes']
 }
 
 /** What `codebook_continue` answers: the acknowledgement alone, or with `answer: "next"` also the word that ended the wait (absent at the bound) and the run's state. */
@@ -4795,7 +4801,8 @@ export class StudyService {
             extensionStore.saveLearningMaterial(
               studyId,
               expectedRevision,
-              chromeExtensionLearningMaterialContentSchema.parse(
+              parseExplanation(
+                chromeExtensionLearningMaterialContentSchema,
                 // The chat can have read a typed value on the page itself.
                 this.maskLearnerSecretsInData(withoutStopIndexes(content)),
               ),
@@ -4822,7 +4829,8 @@ export class StudyService {
             serverStore.saveLearningMaterial(
               studyId,
               expectedRevision,
-              nodeServerLearningMaterialContentSchema.parse(
+              parseExplanation(
+                nodeServerLearningMaterialContentSchema,
                 // The chat may have read a carried value at the stop that made it, before the answer said what it is.
                 this.maskLearnerSecretsInData(content),
               ),
@@ -4845,7 +4853,8 @@ export class StudyService {
         store.saveLearningMaterial(
           studyId,
           expectedRevision,
-          nodeTestLearningMaterialContentSchema.parse(
+          parseExplanation(
+            nodeTestLearningMaterialContentSchema,
             withoutStopIndexes(content),
           ),
           explainers,
@@ -10399,6 +10408,8 @@ export class StudyService {
       throw new StudyError(
         'RUN_NOT_READY',
         'The extension run is not ready for a click. Read the run resource until its phase is ready.',
+        undefined,
+        EXTENSION_NOT_READY_RECOVERY,
       )
     const result = this.performExtensionClick(record, run, input.key)
     // The key is bound in the same turn the click starts, so no second call can slip between them.
@@ -10431,6 +10442,7 @@ export class StudyService {
       clickDispatched: answer.clickDispatched,
       inputEffects: answer.inputEffects,
       clickEffect: answer.clickEffect,
+      ...(answer.valueNotes && { valueNotes: answer.valueNotes }),
     }
   }
 

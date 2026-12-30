@@ -49,6 +49,7 @@ import {
   CHROME_EXTENSION_STOP_DEADLINE_MS,
   EXTENSION_ANSWER_POLL_MS,
   EXTENSION_DOCUMENT_BOUND_MS,
+  EXTENSION_NOT_READY_RECOVERY,
   EXTENSION_OPENING_BOUND_MS,
   EXTENSION_OBSERVE_SETTLE_MS,
   EXTENSION_OPENING_QUIET_MS,
@@ -255,6 +256,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private readonly captures: ChromeExtensionView['captures'] = []
   /** Where each click's prepared input texts stand, by click then input (zero-based). */
   private readonly inputStates: PreparedTextState[][] = []
+  /** One sentence for each text or choice that its control did not simply keep. */
+  private readonly valueNotes: string[] = []
   private readonly pinnedGenerations = new Set<number>()
   /** The run's history once it started; `undefined` before, and for a run that goes on unrecorded. */
   private history: ChromeExtensionHistorySink | undefined
@@ -379,7 +382,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       ...(this.buildFacts === undefined ? {} : { build: this.buildFacts }),
       ...this.extensionView(),
       procedure: this.procedureView(),
-      ...(this.lastReceipt && { lastClick: this.answerOf(this.lastReceipt) }),
+      ...this.performedView(),
       pauses,
       inputStates: this.inputStates.map((states) => [...states]),
       captures: [...this.captures],
@@ -406,6 +409,17 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
             : { serverLeft: this.serverLeft }),
         },
       }),
+    }
+  }
+
+  /** What the performed operations left to tell: the inputs that their controls did not simply keep, and the answer of the latest one. */
+  private performedView(): Pick<
+    ChromeExtensionView,
+    'valueNotes' | 'lastClick'
+  > {
+    return {
+      ...(this.valueNotes.length > 0 && { valueNotes: [...this.valueNotes] }),
+      ...(this.lastReceipt && { lastClick: this.answerOf(this.lastReceipt) }),
     }
   }
 
@@ -548,6 +562,9 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       clickDispatched: progress.clickDispatched,
       inputEffects: progress.inputEffects,
       clickEffect: progress.clickEffect,
+      ...(progress.valueNotes.length === 0
+        ? {}
+        : { valueNotes: progress.valueNotes }),
     }
   }
 
@@ -1537,6 +1554,10 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       roots: this.roots,
       maskKnown: this.maskKnown,
       onDialogBeforeAnyClick: (refusal) => this.fail(refusal),
+      onValueNote: (note) => {
+        this.valueNotes.push(note)
+        this.changed()
+      },
       onFirstEffect: (clickIndex) => {
         this.operationBegun = clickIndex
         debug.noteOperation(clickIndex)
@@ -2234,6 +2255,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       throw new StudyError(
         'RUN_NOT_READY',
         'The extension run is ending and takes no further click.',
+        undefined,
+        EXTENSION_NOT_READY_RECOVERY,
       )
     // After the last declared click the run only observes; a completed run performed them all.
     if (
@@ -2251,6 +2274,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       throw new StudyError(
         'RUN_NOT_READY',
         'The extension run is not ready for a click.',
+        undefined,
+        EXTENSION_NOT_READY_RECOVERY,
       )
     if (debug.pauseState.isPaused())
       throw new StudyError(
@@ -2281,6 +2306,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       throw new StudyError(
         'RUN_NOT_READY',
         'The extension run is not ready for a click.',
+        undefined,
+        EXTENSION_NOT_READY_RECOVERY,
       )
     // A refused readiness consumes nothing: the run stays `ready`.
     await debug.ensureWorkerReady(this.abort.signal)

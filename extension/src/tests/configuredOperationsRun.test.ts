@@ -243,8 +243,8 @@ test('a stop is armed only when its operation is sent, never while an earlier op
   assert.equal(ownedBreakpointsRequested(), 1)
 })
 
-// protects=ENG-2: a stop inside an input handler leaves the acknowledgement and the value check pending until it is continued, and a value check that fails afterwards fails the run as INPUT_NOT_ACCEPTED, reported as sent; fails_when=the record shows the input acknowledged during the pause, or the failure is uncoded; no_claim=a real page (harness stands in for the text control)
-test('a value check that fails after the stop is continued fails the run as INPUT_NOT_ACCEPTED with the operation recorded as sent', async (context) => {
+// Value: protects=a stop inside an input handler leaves the acknowledgement and the value check pending until it is continued, and an app that then sets the value back does not end the run: the operation is done, and the run says that the control holds something else; fails_when=the record shows the input acknowledged during the pause, or the learner loses the run whose correction they asked about; seam=the harness stands in for the page and its control; no_claim=a real page (configuredOperations.test.ts)
+test('an app that sets the typed value back after the stop is continued leaves the run going, and the run says so', async (context) => {
   // Arrange
   const { run } = await configuredRuntimeHarness(context, undefined, [], {
     operations: {
@@ -264,26 +264,21 @@ test('a value check that fails after the stop is continued fails the run as INPU
   assert.equal(run.view().operations?.[0]?.valueCheck, 'pending')
   // Act
   await run.continue('browser', stop.pause)
-  await waitUntil(() => run.view().status === 'failed', 'the failure')
+  await waitUntil(() => run.view().status === 'completed', 'the end')
   // Assert
   const view = run.view()
-  assert.match(view.failures[0] ?? '', /^INPUT_NOT_ACCEPTED: /)
-  assert.deepEqual(plain(view.operationFailure), {
-    code: 'INPUT_NOT_ACCEPTED',
-    operationIndex: 1,
-    path: 'operations[0].text',
-    sent: 'sent',
-    sideEffects: 'unknown',
-    logId: `${run.id}#1`,
-  })
+  assert.deepEqual(plain(view.failures), [])
+  assert.deepEqual(plain(view.conditionNotes), [
+    "Operation 1 (Amount) was sent, but its control does not hold what was sent: the app changed it, or the control's own limits (min, max, step, pattern) do not allow it.",
+  ])
   assert.deepEqual(plain(view.operations?.[0]), {
     index: 1,
     kind: 'text',
     title: 'Amount',
-    state: 'failed',
+    state: 'done',
     ack: 'yes',
     valueCheck: 'failed',
-    effect: 'pending',
+    effect: 'after-verified',
   })
 })
 

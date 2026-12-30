@@ -497,22 +497,26 @@ export async function createEnvironment(
     // The window's own system: native Windows reads not ready without a Bun probe.
     platform: process.platform,
   })
-  const configuredNodeExecutable = () =>
+  const configuredNodeExecutable = (attempts?: number) =>
     resolveExternalNodeExecutable(
       vscode.workspace
         .getConfiguration('codebook')
         .get<string>('nodeExecutable', 'node'),
+      attempts,
     )
   // What a Node run (a vitest-node test, a server, a script) needs of the editor and the machine: the workspace, the bundled debugger and the external Node, without Chrome.
-  const resolveNodePrerequisites = async () => {
+  const resolveNodePrerequisites = async (attempts?: number) => {
     const editorMissing = editorPrerequisiteGaps(workspace)
     const nodeMissing = [...editorMissing]
     let nodeExecutable: string | undefined
     try {
-      nodeExecutable = await configuredNodeExecutable()
-    } catch {
+      nodeExecutable = await configuredNodeExecutable(attempts)
+    } catch (error) {
       nodeMissing.push(
-        'codebook.nodeExecutable: configure an executable external Node.js >=24.',
+        // A Node that is there and slow asks for no setting.
+        error instanceof StudyError
+          ? error.message
+          : 'codebook.nodeExecutable: configure an executable external Node.js >=24.',
       )
     }
     return { nodeMissing, nodeExecutable, editorMissing }
@@ -614,10 +618,10 @@ export async function createEnvironment(
       chromeVersion: chrome?.version,
     }),
   ]
-  const resolvePrerequisites = async (chromeAttempts: number) => {
+  const resolvePrerequisites = async (attempts: number) => {
     const { nodeMissing, nodeExecutable, editorMissing } =
-      await resolveNodePrerequisites()
-    const { chromeMissing, chrome } = await resolveChrome(chromeAttempts)
+      await resolveNodePrerequisites(attempts)
+    const { chromeMissing, chrome } = await resolveChrome(attempts)
     const missing = [...nodeMissing, ...chromeMissing]
     return {
       ready: missing.length === 0,
@@ -1537,13 +1541,16 @@ export async function createEnvironment(
                 await requireNodeRunPrerequisites("the extension's server"),
               ),
           },
-          // The build's Node is the one node-test and node-server runs use; none found reads as a refusal by name (`node-version`), never a crash.
+          // The build's Node is the one node-test and node-server runs use; none found reads as a refusal by name (`node-version`), never a crash, and one that is slow to answer as what it is.
           resolveBuildNode: () =>
             resolveExternalNode(
               vscode.workspace
                 .getConfiguration('codebook')
                 .get<string>('nodeExecutable', 'node'),
-            ).catch(() => undefined),
+            ).catch((error: unknown) => {
+              if (error instanceof StudyError) throw error
+              return undefined
+            }),
           profileRoot: managedProfileRoot(process.platform, {
             environment: process.env,
             homeDirectory: homedir,

@@ -1,5 +1,7 @@
 import { MILLISECONDS_PER_SECOND, PREREQUISITE_TIMEOUT_MS } from '../constants'
 
+import { isExecTimeout } from './isExecTimeout'
+
 /** What an executable answers to `--version`, run by the caller within {@link PREREQUISITE_TIMEOUT_MS}; it rejects as Node's `execFile` does. */
 type RunVersion = (binary: string) => Promise<string>
 
@@ -50,15 +52,6 @@ async function bundleVersionOf(
   return version && `${name} ${version}`
 }
 
-/** Says whether `execFile` ended a program because its time ran out, not because the program failed. @example isTimeout(Object.assign(new Error(), { killed: true })) // => true */
-function isTimeout(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    Reflect.get(error, 'killed') === true
-  )
-}
-
 /** Asks the executable itself for its version. @returns The printed text, `''` when it does not run or prints none, or `undefined` when it did not answer in time. */
 async function printedVersionOf(
   binary: string,
@@ -67,7 +60,7 @@ async function printedVersionOf(
   try {
     return (await runVersion(binary)).trim()
   } catch (error) {
-    return isTimeout(error) ? undefined : ''
+    return isExecTimeout(error) ? undefined : ''
   }
 }
 

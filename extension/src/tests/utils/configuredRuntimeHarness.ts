@@ -1748,12 +1748,7 @@ export async function configuredRuntimeHarness(
     if (declaration.includes('applyNativeValue')) {
       if (operationsOption?.unappliedNativeValue?.includes(selector))
         return { applied: false, reason: 'option-missing' }
-      return {
-        applied: true,
-        valueMatches: true,
-        isValid: true,
-        rule: { min: '1' },
-      }
+      return { applied: true, holdsValue: true }
     }
     if (
       argument.phase === 'verify' &&

@@ -88,7 +88,9 @@ class FakeHTMLInputElement extends FakeHTMLElement {
     return this.storedValue
   }
   set value(next: string) {
-    this.storedValue = next
+    // A number field empties itself for a text that is no number, as the browser's does.
+    this.storedValue =
+      this.type === 'number' && Number.isNaN(Number(next)) ? '' : next
   }
 }
 
@@ -567,12 +569,7 @@ test('choose sets a select through the native setter and fires bubbling input an
     expected: ATTENDEE_FINGERPRINT,
   })
   // Assert
-  assert.deepEqual(result, {
-    applied: true,
-    valueMatches: true,
-    isValid: true,
-    rule: undefined,
-  })
+  assert.deepEqual(result, { applied: true, holdsValue: true })
   assert.equal(attendee.value, 'c1')
   assert.deepEqual(plainAssignments, [])
   assert.deepEqual(attendee.dispatched, [
@@ -581,19 +578,13 @@ test('choose sets a select through the native setter and fires bubbling input an
   ])
 })
 
-// protects=a number the app's rules refuse is reported with the rules the refusal sentence names; fails_when=validity or a declared min, max, step or pattern is lost, or an absent rule reads as null; no_claim=the browser's constraint validation (the fake validity is set by the test)
-test('a number input reports its validity and its min, max, step and pattern rules after the value is set', () => {
+// protects=a number outside the field's own limits reaches the app and is told as one the control does not simply hold; fails_when=it reads as held, or the app hears nothing; no_claim=the browser's constraint validation (the fake validity is set by the test)
+test('a number outside its field’s limits reaches the app and does not read as held', () => {
   // Arrange
   const amount = amountInput()
   amount.validity = { valid: false }
-  const code = new FakeHTMLInputElement({
-    id: 'code',
-    name: 'code',
-    type: 'number',
-    pattern: '[0-9]{4}',
-  })
   // Act
-  const amountResult = applyIn(
+  const result = applyIn(
     { origin: OWNED_ORIGIN, matchesBySelector: { '#amount': [amount] } },
     amount,
     {
@@ -603,35 +594,35 @@ test('a number input reports its validity and its min, max, step and pattern rul
       expected: AMOUNT_FINGERPRINT,
     },
   )
-  const codeResult = applyIn(
-    { origin: OWNED_ORIGIN, matchesBySelector: { '#code': [code] } },
-    code,
+  // Assert
+  assert.deepEqual(result, { applied: true, holdsValue: false })
+  assert.equal(amount.value, '120')
+  assert.deepEqual(amount.dispatched, [
+    { type: 'input', bubbles: true },
+    { type: 'change', bubbles: true },
+  ])
+})
+
+// protects=a text that a number field cannot hold is no input: the app hears nothing and the field keeps what it had; fails_when=the app gets an empty value that nobody typed; no_claim=which texts Chrome takes for a number (the fake asks JavaScript)
+test('a text that is no number leaves a number field and its app as they were', () => {
+  // Arrange
+  const amount = amountInput()
+  amount.value = '7'
+  // Act
+  const result = applyIn(
+    { origin: OWNED_ORIGIN, matchesBySelector: { '#amount': [amount] } },
+    amount,
     {
-      selector: '#code',
+      selector: '#amount',
       kind: 'number',
-      value: '1234',
-      expected: { ...AMOUNT_FINGERPRINT, name: 'code', id: 'code' },
+      value: 'a dozen',
+      expected: AMOUNT_FINGERPRINT,
     },
   )
   // Assert
-  assert.deepEqual(amountResult, {
-    applied: true,
-    valueMatches: true,
-    isValid: false,
-    rule: { min: '1', max: '100', step: '1', pattern: undefined },
-  })
-  assert.equal(amount.value, '120')
-  assert.deepEqual(codeResult, {
-    applied: true,
-    valueMatches: true,
-    isValid: true,
-    rule: {
-      min: undefined,
-      max: undefined,
-      step: undefined,
-      pattern: '[0-9]{4}',
-    },
-  })
+  assert.deepEqual(result, { applied: false, reason: 'value-not-taken' })
+  assert.equal(amount.value, '7')
+  assert.deepEqual(amount.dispatched, [])
 })
 
 // protects=nothing is set on a page that left the owned origins or when the selector no longer names this one control; fails_when=a value is set or an event fires there; no_claim=how the run reacts to the refusal (refusalOfUnapplied words it)
@@ -782,7 +773,7 @@ test('choose sets nothing when the select has no option with the value or only a
   assert.deepEqual(attendee.dispatched, [])
 })
 
-// protects=the value check reads the control the selector names after the handlers ran, so a re-render that dropped the value fails and one that kept it passes; fails_when=the stale control is read, or a removed control reads as valid; no_claim=a framework's re-render (the change handler swaps the fake's matches)
+// protects=the value check reads the control the selector names after the handlers ran, so a re-render that dropped the value reads false, one that kept it true, and a control that is gone neither; fails_when=the stale control is read, or a removed control reads as changed; no_claim=a framework's re-render (the change handler swaps the fake's matches)
 test('the value is read back from the control the selector names after the change handler re-rendered it', () => {
   // Arrange
   const keptValue = attendeeSelect()
@@ -815,9 +806,9 @@ test('the value is read back from the control the selector names after the chang
   )
   // Assert
   assert.deepEqual(results, [
-    { applied: true, valueMatches: true, isValid: true, rule: undefined },
-    { applied: true, valueMatches: false, isValid: true, rule: undefined },
-    { applied: true, valueMatches: false, isValid: false, rule: undefined },
+    { applied: true, holdsValue: true },
+    { applied: true, holdsValue: false },
+    { applied: true, holdsValue: undefined },
   ])
 })
 

@@ -40,6 +40,11 @@ import {
   sanitizeCause,
   type CauseRoots,
 } from './utils/sanitizeCause'
+import {
+  FOCUS_CHANGED_REASON,
+  TEXT_CHANGED_REASON,
+} from './utils/textControlRefusal'
+import { sentValueNoteOf, valueCheckOf } from './utils/typedTextWords'
 import { withoutFragment } from './utils/withoutFragment'
 import { withPausableDeadline } from './utils/withPausableDeadline'
 
@@ -55,6 +60,8 @@ type ExtensionClickProgress = {
   clickDispatched: boolean
   inputEffects: ExtensionSideEffect[]
   clickEffect: ExtensionSideEffect
+  /** One sentence for each text or choice that its control did not simply keep ({@link sentValueNoteOf}). */
+  valueNotes: string[]
 }
 
 /** The answer of one click call. */
@@ -120,6 +127,8 @@ export type ExtensionExecutorInput = {
     inputIndex: number,
     secret: boolean,
   ) => void
+  /** Told once for each text or choice that its control did not simply keep, with the sentence that says so. */
+  onValueNote?: (note: string) => void
   /** Told of a dialog that the extension opens by itself before any click; it stays unanswered and blocks the page, so the run ends with the refusal. */
   onDialogBeforeAnyClick?: (refusal: StudyError) => void
   /** Told once per action, right before the first request that can reach the extension's code; an action refused before it (no such element) tells nothing. */
@@ -233,6 +242,7 @@ class ClickExecution {
       clickDispatched: false,
       inputEffects: click.inputs.map(() => 'none'),
       clickEffect: 'none',
+      valueNotes: [],
     }
     this.dialogFailed = new Promise<never>((_resolve, reject) => {
       this.dialogFailure = reject
@@ -452,9 +462,9 @@ class ClickExecution {
     const objectId = await this.select(input.selector)
     if (!objectId) throw this.selectorFailure(input.selector, index + 1)
     try {
-      await this.focusInput(index, objectId, input)
+      const isSecret = await this.focusInput(index, objectId, input)
       await this.insertInput(index, input.text)
-      await this.verifyInput(index, objectId, input)
+      await this.verifyInput(index, objectId, input, isSecret)
     } finally {
       await this.releaseObject(objectId)
     }
@@ -483,11 +493,12 @@ class ClickExecution {
     )
   }
 
+  /** Gives a click's input the focus. @returns Whether its control reads as a secret. */
   private async focusInput(
     index: number,
     objectId: string,
     input: ResolvedExtensionClick['inputs'][number],
-  ): Promise<void> {
+  ): Promise<boolean> {
     // The focus request is the first effectful one: from its sending on the effect is unknown.
     this.progressState.inputEffects[index] = 'unknown'
     let focused
@@ -517,11 +528,11 @@ class ClickExecution {
       )
     }
     // A control the page did not describe counts as secret: its text is masked wherever it is kept.
-    this.input.onInputClassified?.(
-      this.click.index,
-      index + 1,
-      focused.data.control ? isSecretControl(focused.data.control) : true,
-    )
+    const isSecret = focused.data.control
+      ? isSecretControl(focused.data.control)
+      : true
+    this.input.onInputClassified?.(this.click.index, index + 1, isSecret)
+    return isSecret
   }
 
   private async insertInput(index: number, text: string): Promise<void> {
@@ -534,10 +545,12 @@ class ClickExecution {
     this.progressState.inputEffects[index] = 'confirmed'
   }
 
+  /** Reads a click's input again after its text was typed: a text that the app changed, or a control that it covered or took away, is told and the click goes on. */
   private async verifyInput(
     index: number,
     objectId: string,
     input: ResolvedExtensionClick['inputs'][number],
+    isSecret: boolean,
   ): Promise<void> {
     let verified
     try {
@@ -546,9 +559,24 @@ class ClickExecution {
       if (error instanceof StudyError) throw error
       throw this.inputPartial(index + 1)
     }
-    // The text was typed: a failed verification can never be a refusal that consumed nothing.
-    if (!verified.success || !verified.data.ready)
-      throw this.inputPartial(index + 1)
+    if (verified.success && verified.data.ready) return
+    const reason = verified.data?.reason
+    // The text was typed: a failed verification can never be a refusal that consumed nothing. What an app makes of a secret could be shown, and Codebook hides the typed text alone.
+    if (isSecret || reason === undefined) throw this.inputPartial(index + 1)
+    // The control reads the text and only lost the focus, as a field that hands it on to the next one.
+    if (reason === FOCUS_CHANGED_REASON) return
+    this.noteValue(
+      `Input ${index + 1} of operation ${this.click.index} (${this.click.title})`,
+      reason === TEXT_CHANGED_REASON ? false : undefined,
+    )
+  }
+
+  /** Keeps the sentence for a text or a choice that its control did not simply keep. @param passed - As {@link valueCheckOf} takes it. */
+  private noteValue(what: string, passed: boolean | undefined): void {
+    const note = sentValueNoteOf(what, valueCheckOf(passed))
+    if (note === undefined) return
+    this.progressState.valueNotes.push(note)
+    this.input.onValueNote?.(note)
   }
 
   /** Finds the click's centre and presses the mouse there; a double click sends two press-release pairs with click counts 1 and 2. */
@@ -619,7 +647,11 @@ class ClickExecution {
           this.progressState.clickEffect = 'confirmed'
           this.progressState.clickDispatched = true
         },
-        valueChecked: () => {},
+        valueChecked: (passed) =>
+          this.noteValue(
+            `Operation ${operation.index} (${operation.title})`,
+            passed,
+          ),
       })
     } catch (error) {
       const failure = operationFailureOf(error, operation.title)
@@ -1123,6 +1155,7 @@ export function createChromeExtensionActionExecutor(
               progress: () => ({
                 ...execution.progressState,
                 inputEffects: [...execution.progressState.inputEffects],
+                valueNotes: [...execution.progressState.valueNotes],
               }),
               completed: work,
             }),

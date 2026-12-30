@@ -707,7 +707,7 @@ import {
 } from './utils/stopTurnRules'
 import { takenStopPosition } from './utils/takenStopPosition'
 import { thrownMessage } from './utils/thrownMessage'
-import { typedFieldNoteOf, valueCheckOf } from './utils/typedTextWords'
+import { fieldNoteOf, valueCheckOf } from './utils/typedTextWords'
 import { unavailableImageReasonOf } from './utils/unavailableImageReasonOf'
 import { unreadRequiredInspections } from './utils/unreadRequiredInspections'
 import { tellsWindowFocus, untilWindowFocus } from './utils/untilWindowFocus'
@@ -14198,8 +14198,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       valueChecked: (passed: boolean | undefined): void => {
         const valueCheck = valueCheckOf(passed)
         this.moveForward(record, { valueCheck })
-        // Only a typed text goes on after a check that did not pass: every key arrived, whatever became of the field.
-        const note = typedFieldNoteOf(record)
+        // The text or the choice arrived, whatever the app made of it: the learner reads that the control holds something else.
+        const note = fieldNoteOf(record)
         if (note !== undefined) this.conditionNotes.add(note)
         this.logOperation(index, 'info', `value check ${valueCheck}`)
       },

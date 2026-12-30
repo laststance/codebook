@@ -75,3 +75,43 @@ test('a node-server run resolves its external Node with the version it records, 
   })
   await assert.rejects(refused, /external Node.js >=24/)
 })
+
+// Value: protects=a busy computer: a Node that is there and late is asked again, and when it stays silent the learner reads that, not that they have no Node; fails_when=a start refuses with "configure Node" or "it is none" on a computer whose Node is right; seam=execFile, whose timeout is given as Node reports it; no_claim=how long a real start takes
+test('a Node that answers late is asked again, and one that stays silent is told as slow, never as missing', async () => {
+  // Arrange
+  const late = Object.assign(new Error('Command failed'), { killed: true })
+  const answers: (Error | { stdout: string })[] = [
+    late,
+    { stdout: '{"version":"24.24.0","executable":"/opt/homebrew/bin/node"}' },
+    late,
+    late,
+    late,
+    Object.assign(new Error('spawn node ENOENT'), { code: 'ENOENT' }),
+  ]
+  const module = await loadModule<typeof ResolveExternalNodeExecutableModule>(
+    resolve(__dirname, '../utils/resolveExternalNodeExecutable.js'),
+    {
+      'node:util': {
+        promisify: () => async () => {
+          const answer = answers.shift()
+          if (answer instanceof Error) throw answer
+          return answer
+        },
+      },
+    },
+    { process: { execPath: '/Applications/Code.app/Contents/MacOS/Electron' } },
+  )
+  // Act
+  const resolved = await module.resolveExternalNode('node')
+  const messages: string[] = []
+  for (const attempts of [undefined, 1, undefined])
+    await module
+      .resolveExternalNode('node', attempts)
+      .catch((error: Error) => messages.push(error.message))
+  // Assert
+  assert.equal(resolved.version, '24.24.0')
+  const slow =
+    'Node.js is installed, but did not answer within 5 s: the machine is busy. No setting is wrong. Read codebook_status again in a moment, then start.'
+  assert.deepEqual(messages, [slow, slow, 'spawn node ENOENT'])
+  assert.deepEqual(answers, [])
+})

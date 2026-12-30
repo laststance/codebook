@@ -7,6 +7,7 @@ import type { RetainedRepositoryConfiguration } from '../repositoryConfigSchemas
 import { afterOperationOf } from './afterOperationOf'
 import { configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
+import { operationHasValueCheck } from './operationHasValueCheck'
 import { typedCharactersOf } from './typedKeys'
 
 /**
@@ -24,22 +25,49 @@ export function valueCheckOf(
 }
 
 /**
- * Says what became of the field of a text that was typed key by key, when the check after its last key did not pass; it names no value, and says that the app changed the field only when another text was read there.
+ * Says what became of a text that was put into its field at once, or of a choice, when the control did not simply keep it.
+ * Why it exists: what an app makes of a value (a limit, a correction, a message) is often the very question, so the run goes on, and the learner must read that the control holds something else. Called by {@link fieldNoteOf}, and by the extension's run, which keeps no record of this kind.
+ * @param what - Names the input, as `Operation 2 (Amount)`.
+ * @param valueCheck - The word of {@link valueCheckOf}.
+ * @returns The sentence, without any value; `undefined` for a control that holds what was sent.
+ * @example sentValueNoteOf('Operation 2 (Amount)', 'failed') // => 'Operation 2 (Amount) was sent, but its control does not hold what was sent: …'
+ */
+export function sentValueNoteOf(
+  what: string,
+  valueCheck: ReturnType<typeof valueCheckOf>,
+): string | undefined {
+  const sent = `${what} was sent, but its control`
+  if (valueCheck === 'failed')
+    return `${sent} does not hold what was sent: the app changed it, or the control's own limits (min, max, step, pattern) do not allow it.`
+  return valueCheck === 'n/a'
+    ? `${sent} could not be read again afterwards, so Codebook does not say what it holds.`
+    : undefined
+}
+
+/**
+ * Says what became of the field of a text or of a choice, when the check after it did not pass; it names no value, and says that the app changed the field only when something else was read there.
  * Why it exists: the run goes on after such a check, so the learner must read it. Called by {@link ConfiguredBrowserRun} for the run resource's `conditionNotes` and by {@link unmetNoteOf} for the saved record.
  * @param record - The operation's record.
- * @returns The sentence; `undefined` for a field that reads the text, for a check that did not come yet, and for every operation that is not typed key by key.
- * @example typedFieldNoteOf({ index: 1, title: 'Phone', typedCharacters: 4, valueCheck: 'failed' }) // => 'Operation 1 (Phone) typed its whole text, but …'
+ * @returns The sentence; `undefined` for a field that holds what was sent, for a check that did not come yet, for a click or a key, and for an operation that ended the run, whose failure says why.
+ * @example fieldNoteOf({ index: 1, kind: 'text', title: 'Phone', state: 'done', typedCharacters: 4, valueCheck: 'failed' }) // => 'Operation 1 (Phone) typed its whole text, but …'
  */
-export function typedFieldNoteOf({
+export function fieldNoteOf({
   index,
+  kind,
   title,
+  state,
   typedCharacters,
   valueCheck,
 }: Pick<
   ConfiguredOperationRecord,
-  'index' | 'title' | 'typedCharacters' | 'valueCheck'
+  'index' | 'kind' | 'title' | 'state' | 'typedCharacters' | 'valueCheck'
 >): string | undefined {
-  if (typedCharacters === undefined) return undefined
+  if (typedCharacters === undefined)
+    return operationHasValueCheck(kind) &&
+      state !== 'failed' &&
+      valueCheck !== 'pending'
+      ? sentValueNoteOf(`Operation ${index} (${title})`, valueCheck)
+      : undefined
   const typed = `Operation ${index} (${title}) typed its whole text, but its field`
   if (valueCheck === 'failed')
     return `${typed} does not read that text afterwards: the app changed the field or left it while the text was typed.`
