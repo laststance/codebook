@@ -152,11 +152,16 @@ export class RepositoryBookStore {
     return {
       bookId,
       status: 'unavailable',
-      reason: sanitizeCause(
-        error,
-        causeRootsFor([this.library.directory], this.sources.workspace),
-      ),
+      reason: this.reasonOf(error),
     }
+  }
+
+  /** Words a storage failure without the private paths it names; called by {@link unavailable} and {@link refuseSearch}. @example this.reasonOf(error) // => "EACCES: permission denied, scandir '<storage>/books'" */
+  private reasonOf(error: unknown): string {
+    return sanitizeCause(
+      error,
+      causeRootsFor([this.library.directory], this.sources.workspace),
+    )
   }
 
   /** Reads an exact retained revision and verifies each linked checkpoint; current source drift remains separate from copied bytes. @example await books.read('architecture', 1) */
@@ -373,7 +378,7 @@ export class RepositoryBookStore {
    * Gives the folder that a publication writes to; called by {@link publishOwned} under the storage lock, after every check that could refuse it, so that a refused one makes no folder.
    * @param bookId - The validated id.
    * @returns The folder in which the book stands already; for a new book the library's own one while it has room, else the second one, made private like the first.
-   * @throws When a link or a file stands in the place of the second folder.
+   * @throws What {@link storedFileOf} throws; also when a link or a file took the place of the second folder since then.
    * @example await this.folderFor('sixty-fifth') // => '/…/learning/<key>/books'
    */
   private async folderFor(bookId: string): Promise<string> {
@@ -543,15 +548,20 @@ export class RepositoryBookStore {
       )
   }
 
-  /** Reads one bounded regular file and validates all immutable history before returning any revision. @example await this.readStored('architecture') */
+  /**
+   * Reads one bounded regular file and validates all immutable history before returning any revision.
+   * @param bookId - The book's id.
+   * @returns The book, or `undefined` when neither folder has a file of it.
+   * @throws A `BOOK_UNAVAILABLE` {@link StudyError}: the one of {@link storedFileOf} when a folder could not be searched, else one that says the stored book cannot be read.
+   * @example await this.readStored('architecture')
+   */
   private async readStored(
     bookId: string,
   ): Promise<RepositoryBook | undefined> {
-    const identity = bookIdSchema.parse(bookId)
+    const stored = await this.storedFileOf(bookIdSchema.parse(bookId))
+    if (!stored) return undefined
+    const { path, stat, version } = stored
     try {
-      const stored = await this.storedFileOf(identity)
-      if (!stored) return undefined
-      const { path, stat, version } = stored
       if (!stat.isFile() || stat.size > BOOK_FILE_LIMIT_BYTES)
         throw new Error('Book is not a bounded regular file.')
       const value: unknown = JSON.parse(
@@ -578,17 +588,46 @@ export class RepositoryBookStore {
    * Finds the one file a book is read from, in the library's own folder first and then in the second one; called by {@link readStored} and by {@link folderFor}. The presence of a preferred file is authoritative: a file that cannot be read never sends the reader to another one.
    * @param bookId - The validated id.
    * @returns The file, or `undefined` when no book has the id.
-   * @throws When a link or a file stands in the place of the second folder and the first one has no such book.
+   * @throws A `BOOK_UNAVAILABLE` {@link StudyError} for a folder that cannot be searched: a link or a file stands in the place of the second one, or the system does not let Codebook look into it. The book could stand there, so no caller may take it for a new one.
    * @example (await this.storedFileOf('architecture'))?.folder // => '/…/learning/<key>'
    */
   private async storedFileOf(
     bookId: string,
   ): Promise<StoredBookFile | undefined> {
     const { directory } = this.library
-    const inOwnFolder = await bookFileIn(directory, bookId)
+    const inOwnFolder = await bookFileIn(directory, bookId).catch(
+      (error: unknown) =>
+        this.refuseSearch(bookId, 'the folder for the first books', error),
+    )
     if (inOwnFolder) return inOwnFolder
-    const laterFolder = await laterBooksFolderOf(directory)
-    return laterFolder ? bookFileIn(laterFolder, bookId) : undefined
+    return laterBooksFolderOf(directory)
+      .then((folder) => (folder ? bookFileIn(folder, bookId) : undefined))
+      .catch((error: unknown) =>
+        this.refuseSearch(
+          bookId,
+          `the folder for later books (${BOOK_LATER_FOLDER}/)`,
+          error,
+        ),
+      )
+  }
+
+  /**
+   * Refuses a book whose file could not be looked for; called by {@link storedFileOf} for each of the two folders. Its message holds the reason, because a learner's notice and the pane show the message alone.
+   * @param bookId - The id that was looked for; whether such a book exists is not known.
+   * @param folder - What the folder is, as the sentence names it.
+   * @param error - Why it could not be searched.
+   * @throws Always, a `BOOK_UNAVAILABLE` {@link StudyError}.
+   * @example
+   * this.refuseSearch('login', 'the folder for later books (books/)', error)
+   * // throws "Codebook cannot tell whether book login exists, because it could not look in the folder for later books (books/). EACCES: permission denied, lstat '<storage>/books/login.book.v2.json'"
+   */
+  private refuseSearch(bookId: string, folder: string, error: unknown): never {
+    const reason = this.reasonOf(error)
+    throw new StudyError(
+      'BOOK_UNAVAILABLE',
+      `Codebook cannot tell whether book ${bookId} exists, because it could not look in ${folder}. ${reason}`,
+      reason,
+    )
   }
 
   /** Returns the original immutable publication identity, independent of current source or connection lifetime. @example this.receipt(bookId, revision) */

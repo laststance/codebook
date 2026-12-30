@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  chmod,
   lstat,
   mkdir,
   readFile,
@@ -377,6 +378,57 @@ test('a link in the place of the second folder is refused, named in the list and
   })
   assert.equal((await books.read('question-1', 1)).latestRevision, 1)
 })
+
+// Value: protects=a chat whose new question cannot be published because something blocks the folder of the later books while the first folder has room: it learns which folder, why and what to do, and is not told of a stored book that never was; the first book stays readable; fails_when=the message calls the new book a stored one, leaves out the folder or its reason, or shows the storage folder's path; no_claim=whether the refusal is needed (the id could stand in that folder)
+test('a new book is refused with the blocked folder and its reason, also while the first folder has room', async (context) => {
+  // Arrange: one book, and a file in the place of the second folder.
+  const { books, intent, library } = await bookHarness(context)
+  await books.publish(intent)
+  await writeFile(join(library.directory, 'books'), 'no folder')
+
+  // Act
+  const refusal = await refusalOf(books.publish({ ...intent, bookId: 'login' }))
+
+  // Assert
+  assert.equal(refusal.code, 'BOOK_UNAVAILABLE')
+  assert.equal(
+    refusal.message,
+    'Codebook cannot tell whether book login exists, because it could not look in the folder for later books (books/). Folder for later books is not a regular directory: <storage>/books. What stands at that path is not a folder. Rename it or move it elsewhere, then try again.',
+  )
+  assert.equal((await books.read('architecture', 1)).latestRevision, 1)
+})
+
+// Value: protects=a learner whose system does not let Codebook look into the folder of the later books: the refusal names that folder beside the system's words; fails_when=the message says that a stored book is unavailable, or names no folder; no_claim=Windows, and a user who may read every folder
+test(
+  'a new book is refused with the reason of the system when the folder for later books cannot be searched',
+  {
+    skip:
+      (process.platform === 'win32' || process.getuid?.() === 0) &&
+      'The modes of a folder keep nobody out here.',
+  },
+  async (context) => {
+    // Arrange
+    const { books, intent, library } = await bookHarness(context)
+    await books.publish(intent)
+    const laterFolder = join(library.directory, 'books')
+    await mkdir(laterFolder, { mode: 0o000 })
+
+    // Act
+    const refusal = await refusalOf(
+      books.publish({ ...intent, bookId: 'login' }),
+    ).finally(() => chmod(laterFolder, 0o700))
+
+    // Assert
+    assert.equal(
+      refusal.message,
+      "Codebook cannot tell whether book login exists, because it could not look in the folder for later books (books/). EACCES: permission denied, lstat '<storage>/books/login.book.v2.json'",
+    )
+    assert.equal(
+      (await books.publish({ ...intent, bookId: 'login' })).revision,
+      1,
+    )
+  },
+)
 
 // Value: protects=the one case in which an id stands in both folders: a window with an older Codebook, which knows the first folder alone, published it there again after a file was taken out by hand; fails_when=this Codebook reads another book under the id than the older one does, writes over the later file, or lists the id twice
 test('an id that stands in both folders is the book of the first one, and the other file stays', async (context) => {
