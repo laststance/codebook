@@ -1,0 +1,635 @@
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+
+import { LearningLibrary } from '../learningLibrary'
+import type { RepositoryOperation } from '../repositoryConfigSchemas'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { captureStudy } from '../utils/captureStudy'
+import { describeRunGaps } from '../utils/describeRunGaps'
+import { journaledBindingOfSnapshot } from '../utils/journaledBindingOfSnapshot'
+
+import {
+  configuredRuntimeHarness,
+  type ConfiguredRuntimeHarness,
+} from './utils/configuredRuntimeHarness'
+import { recordedRunInService } from './utils/recordedRunInService'
+
+const OPERATION_ACTION = 'repository-operation'
+const SUBMIT: RepositoryOperation = {
+  kind: 'click',
+  title: 'Create Booking',
+  selector: 'button[type=submit]',
+}
+const SHOW: RepositoryOperation = { ...SUBMIT, title: 'Show the bookings' }
+/** A required value of the harness page at a stop. */
+const ENABLED_STOP = [
+  { path: 'enabled', mode: 'value', required: true },
+] as const
+/** A file with code on lines 1, 3 and 5, and the map that sends each generated line to the source line of the same number, line 3 also at columns 5 and 15. */
+const FIVE_LINES =
+  'var nextTheme = "dark";\nvar second = 1;\nvar enabled = false;\nvar fourth = 1;\nvar fifth = 1;\n'
+const FIVE_LINES_MAP = 'AAAA;AACA;AACA,IAAI,UAAU;AACd;AACA'
+
+/** Copies a value out of the run module's realm, whose objects a strict deep comparison would not take for this realm's. @example plain(run.view().failures) // [] */
+function plain<Value>(value: Value): Value {
+  return JSON.parse(JSON.stringify(value))
+}
+
+/** The side that runs a stop, and its line. */
+type Stop = {
+  side?: 'browser' | 'server'
+  line: number
+  column?: number
+  operation?: number
+}
+
+/**
+ * Makes a version 3 run over {@link FIVE_LINES} whose page answers each click at once, so that a test alone says which line runs when.
+ * @example const harness = await makeRun(context, [{ line: 1 }, { line: 3 }])
+ */
+async function makeRun(
+  context: TestContext,
+  [first, ...others]: [Stop, ...Stop[]],
+): Promise<ConfiguredRuntimeHarness> {
+  const stops = [first, ...others]
+  assert.equal(first.line, 1)
+  const hasServerStop = stops.some(({ side }) => side === 'server')
+  const harness = await configuredRuntimeHarness(
+    context,
+    undefined,
+    others.map(({ line, column }) => ({
+      line,
+      column: column ?? 1,
+      inspections: [...ENABLED_STOP],
+    })),
+    {
+      mappings: FIVE_LINES_MAP,
+      fixture: { source: FIVE_LINES, citationEndLine: 5 },
+      operations: {
+        operations: stops.some(({ operation }) => operation === 2)
+          ? [SUBMIT, SHOW]
+          : [SUBMIT],
+        stopOperations: stops.map(({ operation }) => operation ?? 1),
+        stopParticipants: stops.map(({ side }) => side ?? 'browser'),
+      },
+      ...(hasServerStop
+        ? {
+            participant: first.side ?? 'browser',
+            serverSeal: 'rsc' as const,
+            serverRuntime: { route: '/bookings' },
+            entryPath: '/bookings',
+          }
+        : {}),
+    },
+  )
+  harness.suppressInputPause()
+  harness.suppressNextPause()
+  return harness
+}
+
+/** Makes a run ({@link makeRun}) and opens it for its first operation. @example const harness = await openRun(context, [{ line: 1 }, { line: 3 }]) */
+async function openRun(
+  context: TestContext,
+  stops: [Stop, ...Stop[]],
+): Promise<ConfiguredRuntimeHarness> {
+  const harness = await makeRun(context, stops)
+  await harness.run.prepare()
+  return harness
+}
+
+/** Sends the next operation and waits until the page answered it. @example await press(harness, 1) */
+async function press(
+  { run }: ConfiguredRuntimeHarness,
+  operation: number,
+): Promise<void> {
+  run.action(`press-${operation}`, OPERATION_ACTION)
+  await waitUntil(
+    () => run.view().operations?.[operation - 1]?.ack === 'yes',
+    `the page's answer to operation ${operation}`,
+  )
+}
+
+/** The page runs a line that holds a breakpoint. @example pageRunsLine(harness, 3) */
+function pageRunsLine(
+  harness: ConfiguredRuntimeHarness,
+  line: number,
+  column = 1,
+): void {
+  harness.emitCdpPauseAt({
+    scriptId: 'actual',
+    lineNumber: line - 1,
+    columnNumber: column - 1,
+    functionName: 'press',
+    hitBreakpoints: ['mapped-source'],
+  })
+  harness.emitStopped({ source: { line, column } })
+}
+
+/** The server runs a line that holds a breakpoint. @example serverRunsLine(harness, 3) */
+function serverRunsLine(harness: ConfiguredRuntimeHarness, line: number): void {
+  harness.server!.hit({
+    generated: { line: line - 1, column: 0 },
+    source: { line, column: 1 },
+  })
+}
+
+/** Waits for the pause after the ones shown so far, and says which declared stop it is. @example await nextPause(harness, 0) // 1 for the stop declared second */
+async function nextPause(
+  { run }: ConfiguredRuntimeHarness,
+  shownBefore: number,
+): Promise<number | undefined> {
+  const snapshot = await waitUntil(
+    () => {
+      const view = run.view()
+      if (view.failures.length) throw new Error(view.failures.join('; '))
+      return view.status.startsWith('paused-')
+        ? view.snapshots[shownBefore]
+        : undefined
+    },
+    `pause ${shownBefore + 1}`,
+  )
+  return snapshot.declaredIndex
+}
+
+/** Presses Continue at the pause shown last. @example await goOn(harness) */
+async function goOn({ run }: ConfiguredRuntimeHarness): Promise<void> {
+  const { participant, pause } = run.view().snapshots.at(-1)!
+  await run.continue(participant, pause)
+  await waitUntil(
+    () => !run.view().status.startsWith('paused-'),
+    'the run goes on',
+  )
+}
+
+/** Lets the wait for the stops that are left pass, and gives the run's end. @example await endOf(harness) */
+async function endOf(harness: ConfiguredRuntimeHarness) {
+  const { run } = harness
+  if (run.view().status === 'acting') harness.advance(20_000)
+  await waitUntil(
+    () => ['completed', 'failed'].includes(run.view().status),
+    'the end of the run',
+  )
+  await run.stop()
+  const view = run.view()
+  return plain({
+    failures: view.failures,
+    pauses: view.snapshots.map(({ declaredIndex }) => declaredIndex),
+    notReached: (view.stopsNotReached ?? []).map(({ declaredIndex, reason }) =>
+      [declaredIndex, reason].join(' '),
+    ),
+  })
+}
+
+// Value: protects=a press whose first declared line never runs still shows the second one with its value, after no wait, and names the first one as not reached; fails_when=the breakpoint of a later stop is set only once the stop declared before it paused, so one wrong guess costs the learner every value of the run; no_claim=a real debugger (the harness stands in for the page and js-debug)
+test('a declared stop whose line never runs costs no other stop of the same press', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [{ line: 1 }, { line: 3 }])
+
+  // Act: only the line of the second stop runs.
+  await press(harness, 1)
+  pageRunsLine(harness, 3)
+  const shown = await nextPause(harness, 0)
+  const values = plain(harness.run.view().snapshots[0]?.values)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.equal(shown, 1)
+  assert.deepEqual(values, { 'value:enabled': false })
+  assert.deepEqual(end, {
+    failures: [],
+    pauses: [1],
+    notReached: [
+      '0 Declared stop src/theme.ts:1 was not reached in the 20 s after the pause at src/theme.ts:3 was continued, nor before it.',
+    ],
+  })
+})
+
+// Value: protects=two lines of one file that run in the other order are shown in the order in which they ran, each under its own declared stop; fails_when=the pause of the second stop is refused as out of turn, or taken for the first one; no_claim=none beyond protects
+test('two stops of one press in one file pause in the order in which their lines run', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [{ line: 1 }, { line: 3 }])
+
+  // Act
+  await press(harness, 1)
+  pageRunsLine(harness, 3)
+  const first = await nextPause(harness, 0)
+  await goOn(harness)
+  pageRunsLine(harness, 1)
+  const second = await nextPause(harness, 1)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual([first, second], [1, 0])
+  assert.deepEqual(end, { failures: [], pauses: [1, 0], notReached: [] })
+})
+
+// Value: protects=a stop on the server that is not reached between two of the page leaves both of them watched; fails_when=the page's third stop waits for the server's; no_claim=none beyond protects
+test('a server stop that is not reached leaves the page stops before and behind it', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { line: 1 },
+    { side: 'server', line: 3 },
+    { line: 5 },
+  ])
+
+  // Act
+  await press(harness, 1)
+  pageRunsLine(harness, 1)
+  const first = await nextPause(harness, 0)
+  await goOn(harness)
+  pageRunsLine(harness, 5)
+  const second = await nextPause(harness, 1)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual([first, second], [0, 2])
+  assert.deepEqual(end.failures, [])
+  assert.deepEqual(end.pauses, [0, 2])
+  assert.equal(end.notReached.length, 1)
+  assert.match(end.notReached[0]!, /^1 Declared stop src\/theme\.ts:3/)
+})
+
+// Value: protects=the server reaches its stop while the learner still reads the page's, or the other way round, and is shown after the learner's continue; fails_when=the second pause ends the run as an unexpected stop, or is lost; no_claim=how long a real server waits for it
+test('a stop of the other side that is reached while one is shown waits for its turn', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { line: 1 },
+    { side: 'server', line: 3 },
+    { line: 5 },
+  ])
+
+  // Act: the server pauses while the page stands, then the page while the server stands.
+  await press(harness, 1)
+  pageRunsLine(harness, 5)
+  const first = await nextPause(harness, 0)
+  serverRunsLine(harness, 3)
+  await goOn(harness)
+  const second = await nextPause(harness, 1)
+  pageRunsLine(harness, 1)
+  await goOn(harness)
+  const third = await nextPause(harness, 2)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual([first, second, third], [2, 1, 0])
+  assert.deepEqual(end, { failures: [], pauses: [2, 1, 0], notReached: [] })
+})
+
+// Value: protects=a line that runs in the very moment the run stops waiting is still shown, and only the other stop is named as not reached; fails_when=the late pause ends the run because the breakpoints of the other stops are gone, and the learner loses what was there to see; no_claim=how often a real page is that late
+test('a stop that is reached as the wait for all of them ends is shown, and only the others are given up', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [{ line: 1 }, { line: 3 }])
+  await press(harness, 1)
+
+  // Act: the wait ends, and the line runs before the debugger took the breakpoints back.
+  harness.advance(20_000)
+  pageRunsLine(harness, 3)
+  const shown = await nextPause(harness, 0)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.equal(shown, 1)
+  assert.deepEqual(end, {
+    failures: [],
+    pauses: [1],
+    notReached: [
+      '0 Declared stop src/theme.ts:1 was not reached in the 20 s after operation 1 was accepted.',
+    ],
+  })
+})
+
+// Value: protects=each operation keeps its own stops: the line of the second press does not pause the first one, and a stop the first press does not reach is named before the second is sent; fails_when=a stop of a later operation is watched too early, or one that was not reached stays armed; no_claim=none beyond protects
+test('a stop of the next press is not watched during this one', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { line: 1 },
+    { line: 3, operation: 2 },
+  ])
+
+  // Act
+  await press(harness, 1)
+  const watchedDuringFirst = harness.ownedBreakpointsRequested()
+  harness.advance(20_000)
+  await waitUntil(
+    () => harness.run.view().status === 'ready',
+    'the second operation',
+  )
+  await press(harness, 2)
+  pageRunsLine(harness, 3)
+  const shown = await nextPause(harness, 0)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.equal(watchedDuringFirst, 1)
+  assert.equal(shown, 1)
+  assert.deepEqual(end, {
+    failures: [],
+    pauses: [1],
+    notReached: [
+      '0 Declared stop src/theme.ts:1 was not reached in the 20 s after operation 1 was accepted.',
+    ],
+  })
+})
+
+// Value: protects=a line declared twice pauses twice: the second stop is watched once the first was continued, and is named when the line did not run again; fails_when=both stops ask for one place at once, which a debugger refuses for the second one, so the run waits 20 s before the click and loses it; no_claim=none beyond protects
+test('a line that is declared twice is watched once more after its first pause', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { line: 1 },
+    { line: 3 },
+    { line: 3 },
+  ])
+
+  // Act
+  await press(harness, 1)
+  const watchedAtFirst = harness.ownedBreakpointsRequested()
+  pageRunsLine(harness, 3)
+  const first = await nextPause(harness, 0)
+  await goOn(harness)
+  pageRunsLine(harness, 3)
+  const second = await nextPause(harness, 1)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.equal(watchedAtFirst, 2)
+  assert.deepEqual([first, second], [1, 2])
+  assert.deepEqual(end.pauses, [1, 2])
+  assert.deepEqual(end.failures, [])
+})
+
+// Value: protects=a line that is declared twice and never runs is named twice with what is known: the first stop was not reached, the second one was not watched; fails_when=the second one is said to be not reached although no breakpoint of its own ever stood; no_claim=none beyond protects
+test('of a line that is declared twice and never runs, the second stop is named as not watched', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { line: 1 },
+    { line: 3 },
+    { line: 3 },
+  ])
+
+  // Act
+  await press(harness, 1)
+  pageRunsLine(harness, 1)
+  await nextPause(harness, 0)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual(end, {
+    failures: [],
+    pauses: [0],
+    notReached: [
+      '1 Declared stop src/theme.ts:3 (stop 2 of 3) was not reached in the 20 s after the pause at src/theme.ts:1 was continued, nor before it.',
+      '2 Declared stop src/theme.ts:3 (stop 3 of 3) was not watched: declared stop src/theme.ts:3 (stop 2 of 3) on the same line comes first, and it was not reached.',
+    ],
+  })
+})
+
+// Value: protects=a line that also runs by a timer, between the moment its breakpoint is set and the click, does not end the run: that hit is let go on and the first one after the click is shown; fails_when=the stops that are armed with the operation end the run as before its input, which a stop behind another one never did; no_claim=none beyond protects
+test('a hit of the second stop just before the click is let go on, and the one after it is shown', async (context) => {
+  // Arrange: once both breakpoints stand, the page takes its time to settle, so the click waits.
+  const harness = await openRun(context, [{ line: 1 }, { line: 3 }])
+  const { run } = harness
+  const armStops = run['armStopsOfOperation'].bind(run)
+  let settlePage: (() => void) | undefined
+  run['armStopsOfOperation'] = async (index): Promise<void> => {
+    await armStops(index)
+    settlePage = harness.holdReadyStateReads()
+  }
+  run.action('press-1', OPERATION_ACTION)
+  await waitUntil(() => settlePage, 'both breakpoints')
+  const [, second] = harness.acknowledgeOwnedBreakpointsInPage()
+
+  // Act
+  harness.emitCdpPauseAt({
+    scriptId: 'actual',
+    lineNumber: 2,
+    columnNumber: 0,
+    functionName: 'tick',
+    hitBreakpoints: ['mapped-source'],
+  })
+  harness.emitStopped({
+    hitBreakpointIds: [second!],
+    source: { line: 3, column: 1 },
+  })
+  await waitUntil(
+    () =>
+      run.view().status === 'failed' ||
+      run
+        .view()
+        .events.some((event) => event.type === 'breakpoint.before-operation'),
+    'the hit was let go on',
+  )
+  const inputsBefore = harness.inputsSeen()
+  settlePage!()
+  await waitUntil(
+    () => run.view().operations?.[0]?.ack === 'yes',
+    "the page's answer",
+  )
+  pageRunsLine(harness, 3)
+  const shown = await nextPause(harness, 0)
+
+  // Assert
+  assert.equal(inputsBefore, 0)
+  assert.equal(shown, 1)
+  assert.equal(run.view().snapshots.length, 1)
+})
+
+// Value: protects=the debugger renews the stack of a pause that waits behind the learner's, as js-debug does once it has read a source map, and the pause is still shown in its turn; fails_when=the renewal is taken for a resume by somebody else and ends the run while the learner reads; no_claim=when js-debug renews a stack
+test('a waiting pause whose stack the debugger renews is still shown after the learner goes on', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { side: 'server', line: 1 },
+    { line: 3 },
+  ])
+  await press(harness, 1)
+  serverRunsLine(harness, 1)
+  const first = await nextPause(harness, 0)
+  pageRunsLine(harness, 3)
+
+  // Act
+  harness.emitDap('continued', { threadId: 1 })
+  harness.emitStopped({ source: { line: 3, column: 1 } })
+  await goOn(harness)
+  const second = await nextPause(harness, 1)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual([first, second], [0, 1])
+  assert.deepEqual(end, { failures: [], pauses: [0, 1], notReached: [] })
+})
+
+// Value: protects=the breakpoint that the debugger names decides which of two stops paused while the page has not said yet where it stands; fails_when=the stop declared first is taken for the pause of the second one, and the run waits for a pause at the wrong line and ends; no_claim=which of the two events a real debugger sends first
+test('a pause that names its breakpoint belongs to that stop, also before the page reported where it stands', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [{ line: 1 }, { line: 3 }])
+  await press(harness, 1)
+  const [, second] = harness.acknowledgeOwnedBreakpointsInPage()
+
+  // Act: the debugger's word comes first, the page's own pause after it.
+  harness.emitStopped({
+    hitBreakpointIds: [second!],
+    source: { line: 3, column: 1 },
+  })
+  harness.emitCdpPauseAt({
+    scriptId: 'actual',
+    lineNumber: 2,
+    columnNumber: 0,
+    functionName: 'press',
+    hitBreakpoints: ['mapped-source'],
+  })
+  const shown = await nextPause(harness, 0)
+
+  // Assert
+  assert.equal(shown, 1)
+})
+
+// Value: protects=a file that only the press loads costs the stops beside it nothing: they are watched at once, and it is watched from the next Continue on, as before; fails_when=the click waits 20 s for a file that the click itself loads, or that stop is given up before its file came; no_claim=that a real page loads the file before the first pause
+test('a stop in a file that the press loads is watched after the first pause and holds nobody up', async (context) => {
+  // Arrange: the second declared stop lies in a file the page has not loaded.
+  const harness = await configuredRuntimeHarness(
+    context,
+    undefined,
+    [{ line: 1, column: 1, inspections: [...ENABLED_STOP] }],
+    {
+      adapter: 'vite-dev',
+      additionalStopFile: 'src/dialog.tsx',
+      isStopFileUnloaded: true,
+      operations: { operations: [SUBMIT], stopOperations: [1, 1] },
+    },
+  )
+  harness.suppressInputPause()
+  harness.suppressNextPause()
+  await harness.run.prepare()
+
+  // Act
+  await press(harness, 1)
+  const watchedAtFirst = harness.ownedBreakpointsRequested()
+  harness.loadStopFile('dialog')
+  pageRunsLine(harness, 1)
+  await nextPause(harness, 0)
+  await goOn(harness)
+  const watchedAfterPause = harness.ownedBreakpointsRequested()
+
+  // Assert
+  assert.deepEqual(plain([...harness.moduleWaitBudgetsMs]), [])
+  assert.deepEqual([watchedAtFirst, watchedAfterPause], [1, 2])
+  assert.deepEqual(plain(harness.run.view().failures), [])
+})
+
+// Value: protects=two stops on one line are both watched where the debugger can pause at two places of it, so the second one is shown when only its call runs; fails_when=stops of one line wait for each other although each has a place of its own; no_claim=where a real debugger can pause on such a line
+test('two places of one line are two stops, and the second one pauses without the first', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { line: 1 },
+    { line: 3, column: 5 },
+    { line: 3, column: 15 },
+  ])
+  harness.listPossibleBreakLocations([
+    { lineNumber: 2, columnNumber: 4 },
+    { lineNumber: 2, columnNumber: 14 },
+  ])
+
+  // Act
+  await press(harness, 1)
+  const watched = harness.ownedBreakpointsRequested()
+  pageRunsLine(harness, 3, 15)
+  const shown = await nextPause(harness, 0)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.equal(watched, 3)
+  assert.equal(shown, 2)
+  assert.deepEqual(end.pauses, [2])
+  assert.deepEqual(end.failures, [])
+})
+
+// Value: protects=the saved replay of a run whose page stops paused in another order than declared says which stop each pause is, also after it was opened again; fails_when=the study names a stop by the position of its pause, so the second stop's line and values stand under the first one's place, or the study is refused and the learner has no replay; no_claim=what the replay draws
+test('the replay of stops that paused in another order keeps each pause at its own stop', async (context) => {
+  // Arrange
+  const { harness, service, receipt, record, library, directory } =
+    await recordedRunInService(context, () =>
+      makeRun(context, [{ line: 1 }, { line: 3 }]),
+    )
+
+  // Act
+  await service.performAction({
+    ...receipt,
+    action: OPERATION_ACTION,
+    key: 'press-1',
+  })
+  await waitUntil(
+    () => harness.run.view().operations?.[0]?.ack === 'yes',
+    "the page's answer",
+  )
+  for (const line of [3, 1]) {
+    pageRunsLine(harness, line)
+    await waitUntil(
+      () => service.state(record).participants.browser.continueArguments,
+      `the pause at line ${line}`,
+    )
+    await service.continue(
+      service.state(record).participants.browser.continueArguments!,
+    )
+  }
+  await waitUntil(
+    () => harness.run.view().status === 'completed',
+    'the end of the run',
+  )
+  await service.stop(receipt)
+  const archive = await captureStudy(service, record, library.workspaceKey)
+  assert.ok(archive)
+  await library.saveStudy(archive)
+  const reopened = await new LearningLibrary(
+    directory,
+    library.workspaceKey,
+  ).readStudy(archive.id)
+
+  // Assert
+  assert.ok(reopened.profile === 'repository-browser')
+  assert.equal(reopened.version, 31)
+  // The format says nothing of a gap: every stop was reached.
+  assert.equal(describeRunGaps(reopened), undefined)
+  assert.deepEqual(
+    reopened.observations.map(({ declaredIndex, source }) => [
+      declaredIndex,
+      source.line,
+    ]),
+    [
+      [1, 3],
+      [0, 1],
+    ],
+  )
+})
+
+// Value: protects=each pause tells where its own breakpoint was bound and that it stood before the pause, although all breakpoints of the press are placed before the first one; fails_when=the first pause is given the place of the stop that was armed last, or the second one has none; no_claim=the wording of the place sentence
+test('each stop of one press keeps the place its own breakpoint was bound at', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [{ line: 1 }, { line: 3 }])
+
+  // Act
+  await press(harness, 1)
+  pageRunsLine(harness, 3)
+  await nextPause(harness, 0)
+  await goOn(harness)
+  pageRunsLine(harness, 1)
+  await nextPause(harness, 1)
+  const { events, snapshots } = harness.run.view()
+  const bindings = snapshots.map(({ id }) =>
+    journaledBindingOfSnapshot(events, snapshots, id),
+  )
+
+  // Assert
+  assert.deepEqual(plain(bindings), [
+    { acknowledged: 'before-pause' },
+    { acknowledged: 'before-pause' },
+  ])
+})

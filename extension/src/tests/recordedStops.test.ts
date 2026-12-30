@@ -357,8 +357,9 @@ test('a recorded stop whose required value cannot be read is recorded, resumed a
 test('a recorded stop whose next stop cannot be armed ends the run with that reason and keeps its observation', async (context) => {
   // Arrange
   const harness = await openRun(context, ['record', undefined])
-  harness.run['armStopSet'] = async () => {
-    throw new Error('adapter refused the next breakpoint')
+  harness.run['armStopsAhead'] = async (startIndex): Promise<void> => {
+    // The stops before the input are armed already; the continuation arms from the second one on.
+    if (startIndex === 1) throw new Error('adapter refused the next breakpoint')
   }
   // Act
   harness.run.action('op-1', OPERATION_ACTION)

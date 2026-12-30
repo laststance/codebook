@@ -289,6 +289,7 @@ import {
 } from './staticPageRefusals'
 import type { TypingCounter, TypingProgress } from './typeKeyByKey'
 import { failsOnReload, servesViteModules } from './utils/adapterTraits'
+import { additionalStopText } from './utils/additionalStopText'
 import { afterOperationOf } from './utils/afterOperationOf'
 import {
   amongShownElements,
@@ -343,6 +344,7 @@ import {
   serverRequestOf,
   scrollResultSchema,
   type ApiBeforeInputVerdict,
+  type BeforeOperationVerdict,
   type ApiServerDeclaration,
   type BrowserLibraryCopyVerdict,
   type Continuation,
@@ -662,7 +664,6 @@ import {
   type RenderedRoute,
   type ServerRenderHitVerdict,
 } from './utils/serverRenderHitVerdictOf'
-import { serverStopSetOf } from './utils/serverStopSetOf'
 import { settleNextPackage } from './utils/settleNextPackage'
 import {
   createSfcScopedBindingRule,
@@ -697,8 +698,10 @@ import {
   moduleOf,
   translateLibraryFrame,
 } from './utils/stopPlacementRules'
+import { stopSetOf } from './utils/stopSetOf'
 import {
   isStopDueBy,
+  isStopOfOperation,
   isRenderStopAfterOperation,
   isEntryBrowserStop,
   documentAtPauseOf,
@@ -1070,16 +1073,17 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readonly snapshots: ConfiguredRuntimeSnapshot[] = []
   /** The bundle each committed snapshot ran in, by snapshot id: the sealed module's, or another layer's instance whose generated code and map differ ({@link source}, F565). */
   private readonly snapshotBundles = new Map<string, BundleSource>()
-  private pendingDapStop?: {
-    participant: Participant
-    event: DebugProtocol.Event
-  }
-  private pendingCdpStop?: {
-    participant: Participant
-    event: Protocol.Debugger.PausedEvent
-  }
+  /** The `stopped` events that wait until the stop the run stands at was continued, one for each runtime at most, in the order in which they came ({@link replayQueuedStops}). */
+  private readonly pendingDapStops = new Map<Participant, DebugProtocol.Event>()
+  /** The runtime pauses that wait like them. */
+  private readonly pendingCdpStops = new Map<
+    Participant,
+    Protocol.Debugger.PausedEvent
+  >()
   /** The runtime whose hit of a waiting stop is judged and sealed now: another participant's stop that arrives meanwhile is queued behind it, like a stop that arrives during a continuation ({@link settleRouteHandlerHit}). */
   private judgedHitOf?: Participant
+  /** The runtimes that stand at a hit of a waiting stop, from its `stopped` until it was published or resumed: a later pause of the other runtime waits behind it. */
+  private readonly waitingHitsOf = new Set<Participant>()
   /** The hits of waiting stops take turns, in the order in which their `stopped` arrived ({@link inHitTurn}). */
   private lastHitTurn: Promise<void> = Promise.resolve()
   /** The page's latest pause as the runtime reported it, kept only so the journal can name the place of a pause the run judges later ({@link openBrowserPausePlace}); it holds nothing and decides nothing. */
@@ -1299,6 +1303,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private lastNavigationAtMs = Number.NEGATIVE_INFINITY
   /** The stops whose breakpoint was requested: a version 3 stop is armed in its operation's turn, never earlier. */
   private readonly armedStops = new Set<ModuleStop>()
+  /** The stops that were not armed because an earlier one had their place, with that one, for the reason of a stop that was not reached ({@link notReachedReason}). */
+  private readonly stopsBehindSamePlace = new Map<ModuleStop, ModuleStop>()
+  /** The operation before whose input the page had its whole time to load the file of a stop, and did not ({@link untilModuleIsLoaded}). */
+  private fileWaitSpentBefore?: OperationNumber
   private operationFailure?: OperationFailure
   /** How far the latest text typed key by key got, for the pauses of its operation ({@link typedCharactersAt}). */
   private typing?: { operationIndex: OperationNumber; progress: TypingProgress }
@@ -3691,13 +3699,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example await this.openPreparedRun()
    */
   private async openPreparedRun(): Promise<void> {
-    // Only the next expected stop is armed: a later stop's line may run before its turn and must not pause then. {@link continue} arms each later stop.
-    // A version 3 stop is armed in its operation's turn: a first stop declared after a later operation waits for that operation's dispatch.
-    // After an entry load the stops of group 0 were continued: the first stop still ahead is the one armed here.
-    const firstAhead = this.stops[this.stopIndex]
-    // Its set is armed with it: the stops of a render run concurrently (D15).
-    if (firstAhead && isStopDueBy(firstAhead, 1))
-      await this.armStopSet(this.stopIndex, true)
+    // Only what the first stop still ahead needs is armed: the chat sends the operation later, and another stop's line may run until then. {@link armStopsOfOperation} arms the others right before the input, {@link continue} those of versions 1 and 2.
+    // A first stop declared after a later operation waits for that operation's dispatch.
+    for (const stop of this.stopsArmedAtOpening()) {
+      await this.stopBinding.armStop(stop, true)
+      this.armedStops.add(stop)
+      this.alive()
+    }
     // A later browser stop is armed only in its turn, but a module that is already loaded can be compared with its sealed bundle now, before any application effect.
     for (const laterStop of moduleStopsOf(this.stops.slice(1)))
       if (laterStop.participant === 'browser' && laterStop.script)
@@ -3718,6 +3726,36 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       declaredOperationsOf(this.operationsConfiguration).length === 0
     )
       this.completeEntryOnlyRun()
+  }
+
+  /**
+   * Chooses the stops that are armed before the run offers its first operation, so that a declaration the debugger cannot place is refused before anything is sent: the first one of that operation that can be placed now, and with a server stop the server stops right behind it, which one render may run at once (D15).
+   * Called by {@link openPreparedRun}.
+   * @returns The stops; the first declared one when none can be placed yet, whose arming then says why; none when the first stop follows a later operation.
+   * @example this.stopsArmedAtOpening() // [stops[1]] while the page has not loaded the file of stops[0]
+   */
+  private stopsArmedAtOpening(): ModuleStop[] {
+    const firstAhead = this.stops[this.stopIndex]
+    if (!firstAhead || !isStopDueBy(firstAhead, 1)) return []
+    const stops = this.stopSetFrom(this.stopIndex),
+      start = Math.max(
+        0,
+        stops.findIndex((stop) => this.isStopFileLoaded(stop)),
+      )
+    const others = stops.slice(start + 1),
+      end = others.findIndex((stop) => stop.participant !== 'server')
+    return stops[start]?.participant === 'server'
+      ? [stops[start], ...(end < 0 ? others : others.slice(0, end))]
+      : stops.slice(start, start + 1)
+  }
+
+  /** Says whether a breakpoint of a stop can be placed now: a page stop needs its file in the page, a server stop waits in the debugger until its module comes. Called where the stops to arm are chosen. @example this.isStopFileLoaded(stop) // false for a component that the page loads later */
+  private isStopFileLoaded(stop: ModuleStop): boolean {
+    return (
+      stop.participant === 'server' ||
+      stop.script !== undefined ||
+      stop.loadedAs !== undefined
+    )
   }
 
   /**
@@ -4745,6 +4783,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     judge: (heldMs: number) => Promise<boolean>,
   ): Promise<boolean> {
     const before = this.lastHitTurn
+    this.waitingHitsOf.add(name)
     let end!: () => void
     this.lastHitTurn = new Promise((resolve) => {
       end = resolve
@@ -4758,9 +4797,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       try {
         return await judge(heldMs)
       } finally {
+        this.waitingHitsOf.delete(name)
         this.endRouteHandlerJudging(entry)
       }
     } finally {
+      this.waitingHitsOf.delete(name)
       end()
     }
   }
@@ -4880,35 +4921,87 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Gives back the CDP pause and the DAP stopped event that waited behind a held moment, the CDP pause first, as if they had just arrived.
-   * Called by {@link endRouteHandlerJudging} when a judged hit adopted no stop, and by {@link beginAfter} when a continuation advances to the next stop.
+   * Gives back the CDP pauses and the DAP stopped events that waited behind a held moment, the CDP pauses first, as if they had just arrived. When both runtimes wait, the first one takes the place of the run and the other one waits again.
+   * Called by {@link endRouteHandlerJudging} when a judged hit adopted no stop, by {@link resumeClassifiedHit} when the hit the run stood at was nobody's, and by {@link beginAfter} when a continuation advances to the next stop.
    * The pause was journaled when it was observed and its clock keeps running, so it is admitted, not observed again.
    * @example this.replayQueuedStops()
    */
   private replayQueuedStops(): void {
-    const cdpStop = this.pendingCdpStop,
-      dapStop = this.pendingDapStop
-    this.pendingCdpStop = undefined
-    this.pendingDapStop = undefined
-    if (cdpStop) this.admitPause(cdpStop.participant, cdpStop.event)
-    if (dapStop)
-      this.onEvent(
-        this.participants[dapStop.participant].selected!,
-        dapStop.event,
-      )
+    const cdpStops = [...this.pendingCdpStops],
+      dapStops = [...this.pendingDapStops]
+    this.pendingCdpStops.clear()
+    this.pendingDapStops.clear()
+    for (const [name, event] of cdpStops) this.admitPause(name, event)
+    for (const [name, event] of dapStops)
+      this.onEvent(this.participants[name].selected!, event)
   }
 
   /**
-   * Tells whether another participant's pause must wait behind the route-handler or API-route hit being judged.
+   * Ends the run for a pause that waited behind the last stop of its operation, or of the entry load: it belongs to no declared stop.
+   * Called when a continuation has no next stop, before the run goes on.
+   * @param textOf - Words the failure for the runtime that paused.
+   * @returns `true` once the run was failed; `false` when nothing waits.
+   * @example if (this.failsForQueuedStop((name) => this.rejectedStopText(name))) return
+   */
+  private failsForQueuedStop(textOf: (name: Participant) => string): boolean {
+    const [name] = [
+      ...this.pendingCdpStops.keys(),
+      ...this.pendingDapStops.keys(),
+    ]
+    if (name === undefined) return false
+    this.pendingCdpStops.clear()
+    this.pendingDapStops.clear()
+    this.fail(textOf(name))
+    return true
+  }
+
+  /**
+   * Tells whether a participant's pause must wait until the other one's was continued: the run stands at a stop of the other participant, or a hit of one is waiting or judged there.
    * Called by {@link admitPause} before it makes a pause current.
    * @param name - The participant that paused.
-   * @returns `true` while a hit is judged and the pause is not the server's own.
-   * @example if (this.isQueuedBehindRouteHandler('browser')) queue()
+   * @returns `true` while the other participant holds the place of the run or came first.
+   * @example if (this.isQueuedBehindOther('browser')) queue()
    */
-  private isQueuedBehindRouteHandler(name: Participant): boolean {
+  private isQueuedBehindOther(name: Participant): boolean {
+    // The participant's own stop holds the place: its other event must reach it.
+    if (this.stops[this.stopIndex]?.participant === name && this.isPlaceTaken())
+      return false
     return (
-      (this.judgedHitOf !== undefined && this.judgedHitOf !== name) ||
-      (name !== 'server' && this.isPhpStopCurrent())
+      [...this.waitingHitsOf].some((other) => other !== name) ||
+      (name !== 'server' && this.isPhpStopCurrent()) ||
+      this.standsAtStopOfOther(name)
+    )
+  }
+
+  /**
+   * Tells whether a version 3 run stands at a stop of the other participant, after an operation. The stops of one operation are watched together, so the page can reach one while the server stands at another, and the other way round.
+   * Called by {@link isQueuedBehindOther} and {@link expectedStops}.
+   * @param name - The participant asked about.
+   * @returns `true` from the first news of the other participant's pause until its continuation was acknowledged.
+   * @example this.standsAtStopOfOther('server') // true while a browser stop of operation 1 is explained
+   */
+  private standsAtStopOfOther(name: Participant): boolean {
+    const current = this.stops[this.stopIndex]
+    return (
+      current !== undefined &&
+      current.participant !== name &&
+      isStopOfOperation(current) &&
+      this.isPlaceTaken()
+    )
+  }
+
+  /**
+   * Tells whether a pause took the run's place: its `stopped` was accepted, or its runtime pause came first and was admitted.
+   * Called where another pause, or the hit of a waiting stop, must not take the same place.
+   * @returns `true` until the continuation of that stop was acknowledged.
+   * @example this.isPlaceTaken() // true between a declared stop's runtime pause and its `stopped`
+   */
+  private isPlaceTaken(): boolean {
+    const current = this.stops[this.stopIndex]
+    return (
+      this.acceptedStop ||
+      (current !== undefined &&
+        this.participants[current.participant].stopped !== undefined)
     )
   }
 
@@ -4924,41 +5017,55 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Tells whether a participant's CDP pause was queued behind the published route-handler or API-route stop, so its matching DAP `stopped` that arrives after the judging window ended waits too.
-   * Called by {@link queueStopBehindRouteHandler}; with no continuation in flight a queued CDP pause can only have been queued behind such a hit, and the continuation path owns every later one.
+   * Tells whether a participant's CDP pause was queued behind the stop the run stands at, so its matching DAP `stopped` waits too.
+   * Called by {@link queueStopBehindOther}; with no continuation in flight a queued CDP pause can only have been queued behind such a hit, and the continuation path owns every later one.
    * @param name - The participant whose `stopped` arrived.
    * @returns `true` while that participant's CDP pause waits in the queue and no continuation runs.
    * @example if (this.isCdpPauseQueuedBehindHit('browser')) queue()
    */
   private isCdpPauseQueuedBehindHit(name: Participant): boolean {
-    return !this.continuation && this.pendingCdpStop?.participant === name
+    return !this.continuation && this.pendingCdpStops.has(name)
   }
 
   /**
-   * Queues a debug-adapter `stopped` of another participant that arrives while a route-handler or API-route hit is judged and sealed, so the stop observed first is published first.
+   * Queues a debug-adapter `stopped` that arrives while the run stands at a stop of the other participant, or while a hit of one is judged and sealed, so the stop observed first is published first.
    * Called by the DAP event handler before it accepts a stop.
    * @param name - The participant whose `stopped` arrived.
    * @param event - The `stopped` event.
-   * @returns `true` when the event was queued (or the run failed for a second queued stop); `false` when no hit is being judged, the event is the server's own, or no CDP pause of that participant waits behind the hit.
-   * @example if (this.queueStopBehindRouteHandler('browser', event)) return
+   * @returns `true` when the event was queued (or the run failed for a second queued stop); `false` when the place of the run is free, or the pause is at no stop the run still expects.
+   * @example if (this.queueStopBehindOther('browser', event)) return
    */
-  private queueStopBehindRouteHandler(
+  private queueStopBehindOther(
     name: Participant,
     event: DebugProtocol.Event,
   ): boolean {
+    const isBehindOther =
+      this.isQueuedBehindOther(name) && !this.isStrayPauseBehindStop(name)
+    if (!isBehindOther && !this.isCdpPauseQueuedBehindHit(name)) return false
     if (
-      !this.isQueuedBehindRouteHandler(name) &&
-      !this.isCdpPauseQueuedBehindHit(name)
-    )
-      return false
-    if (this.pendingDapStop || !Number.isInteger(event.body?.threadId)) {
-      this.fail(
-        `Unexpected or additional ${name} stop invalidated the declared operation`,
-      )
+      this.pendingDapStops.has(name) ||
+      !Number.isInteger(event.body?.threadId)
+    ) {
+      this.fail(additionalStopText(name))
       return true
     }
-    this.pendingDapStop = { participant: name, event }
+    this.pendingDapStops.set(name, event)
     return true
+  }
+
+  /**
+   * Tells whether a pause that came while the run stands at a stop of the other participant is at none of the stops still ahead, so that it ends the run at once instead of after the learner's continue.
+   * @param name - The participant whose `stopped` arrived.
+   * @returns `true` when its runtime pause is known and was held as nobody's, or no stop of that participant is ahead. A pause the debugger made for itself says nothing: the announced one is on its way.
+   * @example this.isStrayPauseBehindStop('server') // true for a `debugger` statement on the server while a browser stop is explained
+   */
+  private isStrayPauseBehindStop(name: Participant): boolean {
+    if (!this.standsAtStopOfOther(name)) return false
+    const held =
+      name === 'browser'
+        ? this.announcedPagePause()
+        : this.announcedPause('server')
+    return held !== undefined || this.expectedStops(name).length === 0
   }
 
   /**
@@ -4971,9 +5078,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private async waitBehindHeldStop(): Promise<number> {
     const startedAtMs = Date.now()
-    const isHeldBehindStop = Boolean(this.continuation || this.acceptedStop)
+    const isPlaceFree = (): boolean =>
+      !this.continuation && !this.isPlaceTaken()
+    const isHeldBehindStop = !isPlaceFree()
     await waitUntil(
-      () => !this.continuation && !this.acceptedStop,
+      isPlaceFree,
       'the held stop before a route-handler pause',
       REPOSITORY_RUN_TIMEOUT_MS,
       this.abort.signal,
@@ -5352,13 +5461,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private finishPreparationPause(): void {
     const window = this.preparationWindow!
-    const queuedStop = this.pendingCdpStop ?? this.pendingDapStop
-    if (queuedStop) {
-      this.pendingCdpStop = undefined
-      this.pendingDapStop = undefined
-      this.fail(this.rejectedStopText(queuedStop.participant))
-      return
-    }
+    if (this.failsForQueuedStop((name) => this.rejectedStopText(name))) return
     this.stopIndex++
     this.acceptedStop = false
     this.snapshotReady = false
@@ -5652,7 +5755,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.progressDeadline(ACTIVE_TIMEOUT_MS, () =>
         this.entryRenderNotReachedText('not-hit'),
       )
-    this.openCausalWindowOfStop(this.stopIndex)
+    this.openCausalWindowOfStop(this.stops[this.stopIndex])
     await this.navigateToEntry(cdp, { answerMayBeHeld: true })
     entry.timer = setInterval(
       () => this.track(this.pollEntryLoad(entry)),
@@ -5959,7 +6062,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
             participant.copyPause ||
             this.newServerPause() ||
             this.announcedPause('server') ||
-            this.pendingCdpStop?.participant === 'server' ||
+            this.pendingCdpStops.has('server') ||
             participant.discovering,
           'the pause behind a server stop',
           SERVER_RENDER_CLASSIFICATION_MS,
@@ -6058,7 +6161,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       return
     const held: NonNullable<DebugParticipant['unannouncedPause']> = {
       event,
-      expectedStop: this.expectedStop(name),
+      expectedStops: this.expectedStops(name),
       heldAtMs: performance.now(),
       journaled,
     }
@@ -6319,7 +6422,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       const server = this.participants.server
       const isAdoptedAsStop =
         server.stopped?.event === held.event ||
-        this.pendingCdpStop?.event === held.event
+        this.pendingCdpStops.get('server') === held.event
       return isAdoptedAsStop ? undefined : 'gone'
     }
     const scriptUrl = this.libraryCopyPauseOf(held.event)
@@ -6384,7 +6487,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       participant.unannouncedPause?.event === copy.event
     const isAdmittedAsStop =
       participant.stopped?.event === copy.event ||
-      this.pendingCdpStop?.event === copy.event
+      this.pendingCdpStops.get('server') === copy.event
     if (isOwned && isHeldAsUnannounced)
       return { action: 'resume', event: 'breakpoint.react-copy' }
     if (isAdmittedAsStop) return undefined
@@ -6635,6 +6738,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       | PreparationHitVerdict
       | RouteHandlerHitResumeVerdict
       | ApiBeforeInputVerdict
+      | BeforeOperationVerdict
       | PageStopHitResumeVerdict
       | ModuleStartResumeVerdict,
     name: Participant = 'server',
@@ -7206,6 +7310,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
     // The next hit of the same render is caused by the run's own resume; the stop's bound runs on from the arming or the last continue.
     this.openCausalWindow(stop.participant)
+    // A stop of the other participant that came meanwhile waited for this place, which is free again.
+    if (!this.isPlaceTaken()) this.replayQueuedStops()
     if (resumedHits >= PAGES_STOP_RESUMED_HIT_LIMIT) {
       await this.endPagesStopAtResumedHitLimit(stop)
       return
@@ -7317,6 +7423,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       | PreparationHitVerdict
       | RouteHandlerHitResumeVerdict
       | ApiBeforeInputVerdict
+      | BeforeOperationVerdict
       | PageStopHitResumeVerdict
       | ModuleStartResumeVerdict,
   ): void {
@@ -7343,6 +7450,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (verdict.event === 'breakpoint.page-stop-resumed') {
       const { reason, declaredIndex } = verdict
       this.evidence.record(verdict.event, { reason, declaredIndex })
+      return
+    }
+    if (verdict.event === 'breakpoint.before-operation') {
+      this.evidence.record(verdict.event, {
+        declaredIndex: verdict.declaredIndex,
+      })
       return
     }
     this.evidence.record(
@@ -7495,15 +7608,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
     const entry = this.entryLoad
     // A pause queued during this continuation belongs to no declared stop of the entry render.
-    const queuedStop = this.pendingCdpStop ?? this.pendingDapStop
-    if (queuedStop) {
-      this.pendingCdpStop = undefined
-      this.pendingDapStop = undefined
-      this.fail(
-        `Unexpected or additional ${queuedStop.participant} stop invalidated the declared operation`,
-      )
-      return
-    }
+    if (this.failsForQueuedStop(additionalStopText)) return
     entry?.pausedStops.push(this.stopBinding.declaredAt(continuedStop))
     this.stopIndex++
     this.acceptedStop = false
@@ -8134,7 +8239,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Gives the stop declared first, found by its fixed declared index because {@link expectedStopFor} reorders `this.stops` to follow the order a render paused its set.
+   * Gives the stop declared first, found by its fixed declared index because {@link takePlaceOfRun} reorders `this.stops` to follow the order in which the stops paused.
    * Called by {@link freezeSealedStops} (the manifest hashes) and {@link source} (the snapshot-less source), which must name the same module whatever the pause order.
    * @returns The stop with declared index 0, or `undefined` before the stops are prepared.
    * @example this.firstDeclaredStop()?.bundle // the declared first stop's module, even after the second stop paused first
@@ -9988,26 +10093,32 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     beforeOperation: boolean,
   ): Promise<void> {
     if (stop.script) return
-    const place = this.stopBinding.declaredAt(stop)
+    const place = this.stopBinding.declaredAt(stop),
+      operationIndex = afterOperationOf(stop)
     try {
       await waitUntil(
         () => stop.script,
         `the loaded module of declared stop ${place} (${phase})`,
         // A file under another name is loaded already and only being sealed.
-        this.participants.browser.runtimePaused && !stop.loadedAs
+        !stop.loadedAs &&
+          (this.participants.browser.runtimePaused ||
+            (operationIndex !== undefined &&
+              this.fileWaitSpentBefore === operationIndex))
           ? 0
           : ACTIVE_TIMEOUT_MS,
         this.abort.signal,
       )
     } catch (error) {
       if (!(error instanceof WaitTimeoutError)) throw error
+      // The files of the other stops of this operation had the same time to come.
+      this.fileWaitSpentBefore = operationIndex
       throw new StopNotPlacedError(
         error.message,
         moduleNotLoadedReason(
           { place, declaredIndex: stop.declaredIndex },
           this.definition.configuration,
           beforeOperation
-            ? `when operation ${afterOperationOf(stop) ?? 1} was sent`
+            ? `when operation ${operationIndex ?? 1} was sent`
             : 'when the stop before it was continued',
         ),
       )
@@ -10016,7 +10127,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Takes a pause that is held for a stop as that stop's pause once the stop's rule accepts its place, for {@link StopBinding.retakeNewsByBreakLocations}: a pause that arrived while the debugger still had to answer the break-location request was held because its line was refused then, and nothing else looks at it again before the wait for the stop's own pause ends.
-   * The pause is stored as {@link admitPause} would have stored it had the judgement been finished when it arrived, so {@link PauseBinding.pauseOfAcceptedStop} finds it at once and no adoption is journaled.
+   * The pause is given to {@link admitPause} once more, so {@link PauseBinding.pauseOfAcceptedStop} finds it at once and no adoption is journaled.
    * @param stop - The stop whose owned breakpoint just took its verified place.
    * @example
    * ```ts
@@ -10027,12 +10138,14 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const participant = this.participants[stop.participant],
       held = this.pauseBinding.pauseHeldForStop(stop)
     // A pause elsewhere than the verified place stays held: the end of the wait judges it.
-    if (!held || !this.isPauseOfStop(held.event, stop)) return
+    if (
+      !held ||
+      !this.isStillExpected(stop, held) ||
+      !this.isPauseOfStop(held.event, stop)
+    )
+      return
     participant.unannouncedPause = undefined
-    // The expected stop's pause becomes current only after the preceding continuation has all its receipts.
-    if (this.continuation)
-      this.pendingCdpStop = { participant: stop.participant, event: held.event }
-    else participant.stopped = { event: held.event }
+    this.admitPause(stop.participant, held.event, held.journaled)
   }
 
   /**
@@ -10676,10 +10789,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     scriptId: CdpScriptId,
   ): boolean {
     const participant = this.participants[name]
-    const pending =
-      this.pendingCdpStop?.participant === name
-        ? this.pendingCdpStop.event
-        : undefined
+    const pending = this.pendingCdpStops.get(name)
     return [
       participant.stopped?.event,
       participant.refresh?.stopped.event,
@@ -10824,6 +10934,37 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
+   * Waits until it is known which stop of a set an announced pause belongs to, so that {@link inspect} reads the right one: the debugger's `stopped` can come before the runtime's pause.
+   * A pause held in an instance whose text is still being read is matched once the instance is accepted. A `stopped` that names the stop's breakpoint, and a pause that was admitted, have decided already. A pause that stays at no stop's exact place belongs to the only stop of the set in whose module it lies; {@link PauseBinding.pauseOfAcceptedStop} then judges it.
+   * @param name - The participant whose stop was accepted.
+   * @example await this.settleStopOfPause('browser') // stops[stopIndex] is now the stop the page stands at
+   */
+  private async settleStopOfPause(name: Participant): Promise<void> {
+    await this.settleHeldInstanceRead(name)
+    const participant = this.participants[name],
+      current = asModuleStop(this.stops[this.stopIndex])
+    if (participant.stopped || (current && this.isNamedAtPause(current))) return
+    /** Gives the only stop in whose module the held pause lies, unless the debugger made that pause for itself. */
+    const onlyStopInModule = (): ModuleStop | undefined => {
+      const held = participant.unannouncedPause
+      if (!held || this.isPageEntryPause(name, held.event)) return undefined
+      const [stop, ...others] = this.expectedStops(name).filter((candidate) =>
+        this.pauseBinding.pauseHeldForStop(candidate),
+      )
+      return others.length ? undefined : stop
+    }
+    await waitUntil(
+      () => participant.stopped ?? onlyStopInModule(),
+      'the pause that names its declared stop',
+      CAPTURE_TIMEOUT_MS,
+      this.abort.signal,
+      SERVER_RENDER_PAUSE_POLL_MS,
+    ).catch(() => undefined)
+    const stop = participant.stopped ? undefined : onlyStopInModule()
+    if (stop) this.takePlaceOfRun(stop)
+  }
+
+  /**
    * Judges again a pause that was held in a script of a declared stop's module before that script was accepted as an instance of it, for {@link adoptInstance}: the pause arrived while the instance's text was still being read, when no map placed it.
    * @param stop - The declared stop whose instance was just accepted.
    * @param name - The participant whose runtime paused.
@@ -10842,21 +10983,26 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       held = participant.unannouncedPause
     if (
       !held ||
-      !held.expectedStop ||
-      this.expectedStop(name) !== held.expectedStop ||
-      held.event.callFrames[0]?.location.scriptId !== scriptId
-    )
-      return
-    // The pause may belong to another member of the expected stop's set (D15): it is judged again whenever any stop of the module accepted the instance, and expectedStopFor then matches the whole set.
-    if (
-      held.expectedStop !== stop &&
-      !this.stopSetFrom(this.stops.indexOf(held.expectedStop)).includes(stop)
+      held.event.callFrames[0]?.location.scriptId !== scriptId ||
+      // The pause may belong to any stop that was expected when it came and still is: it is judged again whenever one of them accepted the instance.
+      !this.isStillExpected(stop, held)
     )
       return
     participant.unannouncedPause = undefined
     this.admitPause(name, held.event, held.journaled)
     // A pause that is still not the stop's keeps the time it has been held since.
     if (participant.unannouncedPause) participant.unannouncedPause = held
+  }
+
+  /** Says whether a stop could pause when a held pause came and still can. Called before such a pause is judged again. @example this.isStillExpected(stop, held) // false for a pause from before the input */
+  private isStillExpected(
+    stop: ModuleStop,
+    held: NonNullable<DebugParticipant['unannouncedPause']>,
+  ): boolean {
+    return (
+      held.expectedStops.includes(stop) &&
+      this.expectedStops(stop.participant).includes(stop)
+    )
   }
 
   /** Observes each native proxy without borrowing another participant's script or suspension. @example await this.observeParticipant('server') */
@@ -12520,7 +12666,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const journaled = isInstrumentation
       ? this.instrumentationPauseCount++ <
         REPOSITORY_ADAPTER_PAUSE_JOURNAL_LIMIT
-      : this.isPauseOfStop(event, this.expectedStop(name)) ||
+      : this.stopPausedAt(name, event) !== undefined ||
         this.offStopPauseCount++ < REPOSITORY_ADAPTER_PAUSE_JOURNAL_LIMIT
     participant.pauseJournaled = journaled
     if (journaled)
@@ -12742,7 +12888,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
   }
 
-  /** Tells whether a pause is at a declared stop's bound place: on its line by {@link isPauseAtStop}, asked with {@link pauseTarget} so a server stop the adapter already verified is compared with that line, and, once the run knows the binding, at its column by {@link isPauseAtBoundColumn}. @example this.isPauseOfStop(event, this.expectedStop('server')) // false for the adapter's entry breakpoint */
+  /** Tells whether a pause is at a declared stop's bound place: on its line by {@link isPauseAtStop}, asked with {@link pauseTarget} so a server stop the adapter already verified is compared with that line, and, once the run knows the binding, at its column by {@link isPauseAtBoundColumn}. @example this.isPauseOfStop(event, this.expectedStops('server')[0]) // false for the adapter's entry breakpoint */
   private isPauseOfStop(
     event: Protocol.Debugger.PausedEvent,
     stop: ModuleStop | undefined,
@@ -12766,9 +12912,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    *
    * ```
    * participant already holds a pause ──► fail "Additional <name> stop ..."
-   * at the expected stop (its module, its bound line)
-   *     continuation in flight ──► pendingCdpStop, replayed by beginAfter
-   *     otherwise              ──► participant.stopped, bound by inspect
+   * at a stop the run may pause at now (its module, its bound line)
+   *     continuation in flight, or the run stands at a stop of the other participant
+   *                            ──► pendingCdpStops, replayed by beginAfter
+   *     otherwise              ──► it takes the place of the run: participant.stopped, bound by inspect
    *         a server stop of a Pages run is first judged by classifyPagesHit (the data-function verdict, one 1 s budget for all its reads):
    *             inside the entry page's data function ──► the learner's pause, entry-load or after-operation
    *             proof missing                         ──► the learner's pause labelled unconfirmed, journaled with its reason
@@ -12779,7 +12926,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    *                                                       the 500th resumed hit of one stop ends the run SERVER_STOP_NOT_REACHED
    *         a repeat hit of a stop that already paused never gets here: settleServerStop resumes it when its
    *         stopped event arrives (breakpoint.repeat-hit), and it is not counted toward the 500
-   * anywhere else              ──► participant.unannouncedPause, with the stop expected then
+   * anywhere else              ──► participant.unannouncedPause, with the stops expected then
    *                                  resumed   → retireUnannouncedPause
    *                                  announced → onEvent fails, or inspect judges it when it was held for that stop
    *                                  stays     → the progress deadline names it
@@ -12811,22 +12958,25 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.fail(`Additional ${name} stop invalidated the declared operation`)
       return
     }
-    const expectedStop = this.expectedStopFor(name, event)
     // On the stop's line but at another column than the debugger bound it at is another statement of that line, not the stop.
-    if (!this.isPauseOfStop(event, expectedStop)) {
-      // The stop expected now is kept, so a pause that came before a stop's turn never becomes that stop's pause later.
+    const pausedStop = this.stopPausedAt(name, event)
+    if (!pausedStop) {
+      // The stops expected now are kept, so a pause that came before a stop's turn never becomes that stop's pause later.
       this.participants[name].unannouncedPause = {
         event,
-        expectedStop,
+        expectedStops: this.expectedStops(name),
         heldAtMs: performance.now(),
         journaled,
       }
       return
     }
-    // The expected stop's pause becomes current only after the preceding continuation has all its receipts.
-    if (this.continuation || this.isQueuedBehindRouteHandler(name))
-      this.pendingCdpStop = { participant: name, event }
-    else this.participants[name].stopped = { event }
+    // A stop's pause becomes current only after the preceding continuation has all its receipts, and after the stop of the other participant that came first.
+    if (this.continuation || this.isQueuedBehindOther(name)) {
+      this.pendingCdpStops.set(name, event)
+      return
+    }
+    this.takePlaceOfRun(pausedStop)
+    this.participants[name].stopped = { event }
   }
 
   /** Gives {@link isPauseOfStop} what a pause's line is compared with: the stop, and as its bound line the run's binding or, before the run read it, the place where the stop's owned breakpoint is verified, so an adapter pause on another acceptable line is not taken for it. @example this.pauseTarget(stop).bound // { line: 33, column: 5 } for a server stop verified on its declared line */
@@ -12852,27 +13002,29 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       participant.stopped ||
       participant.unannouncedPause ||
       participant.copyPause ||
-      this.pendingCdpStop?.participant === name,
+      this.pendingCdpStops.has(name),
     )
   }
 
-  /** Names the declared stop whose pause may arrive next, for {@link expectedStop}: the one after a continuation in flight or after a stop in PHP, during which the page runs on, otherwise the current one from the moment the input is sent until its snapshot is ready. Before the input and after the last continuation there is none. @example this.nextStopToPause() // stops[1] while stop 0 is being continued */
-  private nextStopToPause(): ModuleStop | undefined {
-    if (this.continuation || this.isPhpStopCurrent()) {
-      const next = asModuleStop(this.stops[this.stopIndex + 1])
-      // A version 3 stop declared after a later operation has no turn until that operation's input is sent.
-      return next && isStopDueBy(next, this.operationsDispatched)
-        ? next
-        : undefined
-    }
+  /**
+   * Gives the index in {@link stops} from which the stops lie that a participant may pause at now, for {@link expectedStops}: the one after the current stop while that one is being continued, is one in PHP, or is the other participant's and stands; otherwise the current one, from the moment the input is sent until its snapshot is ready.
+   * @param name - The participant asked about.
+   * @returns The index; `undefined` before the input and while the participant itself stands at the current stop.
+   * @example this.firstIndexToPause('browser') // stopIndex + 1 while stop 0 is being continued
+   */
+  private firstIndexToPause(name: Participant): PauseOrderIndex | undefined {
+    if (
+      this.continuation ||
+      this.isPhpStopCurrent() ||
+      this.standsAtStopOfOther(name)
+    )
+      return this.stopIndex + 1
     // The first stop's turn begins when the input is sent, not when the action is accepted: its line can run while the input is still being checked.
     if (this.isBeforeFirstInput()) return undefined
-    return this.snapshotReady
-      ? undefined
-      : asModuleStop(this.stops[this.stopIndex])
+    return this.snapshotReady ? undefined : this.stopIndex
   }
 
-  /** Tells {@link nextStopToPause} whether the current stop's turn has not begun: for versions 1 and 2, no stop was committed yet and the input was not sent; for version 3, the operation the stop follows was not sent. @example this.isBeforeFirstInput() // true while the action is accepted and its input is still being checked */
+  /** Tells {@link firstIndexToPause} whether the current stop's turn has not begun: for versions 1 and 2, no stop was committed yet and the input was not sent; for version 3, the operation the stop follows was not sent. @example this.isBeforeFirstInput() // true while the action is accepted and its input is still being checked */
   private isBeforeFirstInput(): boolean {
     if (this.operationsConfiguration) {
       const stop = this.stops[this.stopIndex]
@@ -12895,34 +13047,67 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Gives {@link admitPause} the stop a pause belongs to when the expected stop opens a set of server stops (D15): the stop of the set whose place the pause is at, moved to the expected position so that the run's linear order is the order the stops pause in.
-   * @param name - The participant whose runtime paused.
-   * @param event - The pause.
-   * @returns The expected stop, or the member of its set the pause is at (then swapped into the expected position); `undefined` when no stop is expected.
-   * @example this.expectedStopFor('server', event) // the second declared stop when the render ran it first
+   * Lists the stops a participant's pause may belong to now: its armed stops among those the run watches together ({@link stopSetFrom}), the current one first.
+   * Once the debugger's `stopped` named the breakpoint of the accepted stop, only that stop is left.
+   * Called by the pause intake.
+   * @param name - The participant.
+   * @returns The stops in the run's order; empty for a participant that has none ahead.
+   * @example this.expectedStops('browser') // both browser stops of operation 1, right after its input
    */
-  private expectedStopFor(
+  private expectedStops(name: Participant): ModuleStop[] {
+    const start = this.firstIndexToPause(name),
+      first = start === undefined ? undefined : this.stops[start]
+    // A version 3 stop declared after a later operation has no turn until that operation's input is sent.
+    if (
+      start === undefined ||
+      !first ||
+      !isStopDueBy(first, this.operationsDispatched)
+    )
+      return []
+    const stops = this.stopSetFrom(start).filter(
+      (stop) =>
+        stop.participant === name &&
+        // Versions 1 and 2 expect a stop from the moment it is the next one.
+        (!this.operationsConfiguration || stop.breakpoint !== undefined),
+    )
+    const [current] = stops
+    return current &&
+      start === this.stopIndex &&
+      this.acceptedStop &&
+      this.isNamedAtPause(current)
+      ? [current]
+      : stops
+  }
+
+  /** Finds the stop a runtime pause is at, among those its participant may pause at now ({@link expectedStops}); asked by {@link admitPause} and for the journal. @example this.stopPausedAt('server', event) // the second declared stop when the render ran it first */
+  private stopPausedAt(
     name: Participant,
     event: Protocol.Debugger.PausedEvent,
   ): ModuleStop | undefined {
-    const expected = this.expectedStop(name)
-    if (!expected || name !== 'server' || !this.operationsConfiguration)
-      return expected
-    const base = this.stops.indexOf(expected),
-      members = this.stopSetFrom(base)
-    const matched = members.find((member) => this.isPauseOfStop(event, member))
-    if (!matched || matched === expected) return expected
-    // The pause order becomes the stop order: the matched stop takes the expected position.
-    const matchedIndex = this.stops.indexOf(matched)
-    this.stops[base] = matched
-    this.stops[matchedIndex] = expected
-    return matched
+    return this.expectedStops(name).find((stop) =>
+      this.isPauseOfStop(event, stop),
+    )
   }
 
-  /** Gives {@link admitPause} the stop a participant's pause may belong to; a participant whose turn it is not has none. @example this.expectedStop('browser') // undefined while a server stop is next */
-  private expectedStop(name: Participant): ModuleStop | undefined {
-    const stop = this.nextStopToPause()
-    return stop?.participant === name ? stop : undefined
+  /**
+   * Moves a stop to the run's place, so that the order of {@link stops} is the order in which they paused; its `declaredIndex` stays its own.
+   * Called when its pause is admitted ({@link admitPause}), or its `stopped` is accepted ({@link acceptStop}, {@link settleStopOfPause}).
+   * @param stop - A stop of the set that starts at {@link stopIndex}.
+   * @example this.takePlaceOfRun(stop) // stops [A, B, C] become [C, B, A] when C pauses first
+   */
+  private takePlaceOfRun(stop: ModuleStop): void {
+    const from = this.stops.indexOf(stop),
+      displaced = this.stops[this.stopIndex]
+    if (!displaced || from <= this.stopIndex) return
+    this.stops[this.stopIndex] = stop
+    this.stops[from] = displaced
+  }
+
+  /** Says whether the `stopped` that was accepted last for a stop's participant names the stop's own breakpoint. Called by {@link expectedStops} and {@link settleStopOfPause}. @example this.isNamedAtPause(stop) // false for an event without breakpoint ids */
+  private isNamedAtPause(stop: ModuleStop): boolean {
+    const { selected, hitBreakpointIds } = this.participants[stop.participant],
+      id = selected && stop.breakpoint?.acknowledgedId(selected)
+    return id !== undefined && hitBreakpointIds?.includes(id) === true
   }
 
   /** Names where a participant's pause is, by repository path and line inside a declared stop's module, for the journal and for an expired deadline. @example this.placeOf('server', event) // 'auth.ts:18' */
@@ -13553,7 +13738,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
     this.status = 'acting'
     // The input's first stop is the run's, so its causal window opens with the input.
-    this.openCausalWindowOfStop(this.stopIndex)
+    this.openCausalWindowOfStop(this.stops[this.stopIndex])
     this.progressDeadline(ACTIVE_TIMEOUT_MS, () =>
       this.stopBinding.unreachedFirstStopReason(),
     )
@@ -13635,7 +13820,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // The stop this operation's input leads to opens its causal window with the input.
     const stop = this.stops[this.stopIndex]
     if (stop && afterOperationOf(stop) === index)
-      this.openCausalWindowOfStop(this.stopIndex)
+      this.openCausalWindowOfStop(this.stops[this.stopIndex])
     this.progressDeadline(ACTIVE_TIMEOUT_MS, () =>
       this.unreachedOperationReason(index),
     )
@@ -14292,42 +14477,33 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Arms the first stop that follows an operation, just before that operation's input; a version 3 stop is never armed earlier, so its line cannot pause the run before its turn (ENG-1).
-   * Later stops of the same operation are armed inside the continuation that precedes them, as before ({@link continue}).
+   * Arms the stops that follow an operation, just before that operation's input: from then on each pauses the first time its line runs, whatever the others do. A version 3 stop is never armed earlier, so its line cannot pause the run before its operation (ENG-1); only {@link stopsArmedAtOpening} are armed already.
    * @param index - The operation about to be sent (1-based).
    * @example await this.armStopsOfOperation(2)
    */
   private async armStopsOfOperation(index: number): Promise<void> {
     await this.armRouteHandlerStops(index)
     await this.pageStops?.arm(index)
-    /** Gives the stop the run expects next while it follows this operation. */
-    const stopOfOperation = (): ModuleStop | undefined => {
-      const stop = asModuleStop(this.stops[this.stopIndex])
-      return stop && afterOperationOf(stop) === index ? stop : undefined
+    const isAhead = (): boolean => {
+      const stop = this.stops[this.stopIndex]
+      return stop !== undefined && afterOperationOf(stop) === index
     }
-    const firstStop = stopOfOperation()
-    if (!firstStop || this.armedStops.has(firstStop)) return
-    const expectOperation = (milliseconds: number): void =>
-      this.progressDeadline(milliseconds, () =>
-        this.unreachedOperationReason(index),
-      )
-    // Each turn arms what is left of the stop set, or gives up the one stop of it that cannot be placed.
-    while (stopOfOperation()) {
-      // The wait for a binding ends by itself after the active bound; the operation's own deadline must not pass before it, or the run ends instead of the stop.
-      expectOperation(2 * ACTIVE_TIMEOUT_MS)
-      try {
-        // Armed before the operation is sent: a library module the operation itself would load is refused, never waited for.
-        await this.armStopSet(this.stopIndex, true)
-        break
-      } catch (error) {
-        // The operations before this one were sent: a stop that cannot be placed does not cost them.
-        if (!(await this.giveUpUnplacedStop(this.stopIndex, error))) throw error
-        // The input now leads to another stop, maybe of the other participant, or to none of its own.
-        if (stopOfOperation()) this.openCausalWindowOfStop(this.stopIndex)
-      }
-    }
+    if (!isAhead()) return
+    // The wait for a binding ends by itself after the active bound; the operation's own deadline must not pass before it, or the run ends instead of the stop.
+    await this.armStopsAhead(this.stopIndex, true, () =>
+      this.expectOperation(index, 2 * ACTIVE_TIMEOUT_MS),
+    )
+    // The input can lead to another stop than it did before one was given up, maybe of the other participant, or to none of its own.
+    if (isAhead()) this.openCausalWindowOfStop(this.stops[this.stopIndex])
     // The input has its whole time again.
-    expectOperation(ACTIVE_TIMEOUT_MS)
+    this.expectOperation(index, ACTIVE_TIMEOUT_MS)
+  }
+
+  /** Bounds the time until an operation reaches its next step. Called by {@link armStopsOfOperation} around the arming, whose waits have bounds of their own. @example this.expectOperation(2, 20_000) */
+  private expectOperation(index: number, milliseconds: number): void {
+    this.progressDeadline(milliseconds, () =>
+      this.unreachedOperationReason(index),
+    )
   }
 
   /**
@@ -14375,18 +14551,18 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Lists the stops that form one set with the stop at an index (D15): the consecutive server stops of one operation group, or the stop alone for a browser stop.
-   * Called by {@link armStopSet} and by the pause intake ({@link expectedStopFor}).
+   * Lists the stops that are watched together from the stop at an index on ({@link stopSetOf}): all of one operation, or the server stops of the entry load.
+   * Called where the stops are armed and by the pause intake ({@link expectedStops}).
    * @param startIndex - The index in {@link stops} of the first stop of the set.
    * @returns The set's stops in their current order; empty when `startIndex` is past the end.
-   * @example this.stopSetFrom(this.stopIndex).length // 2 for a Promise.all of two render stops
+   * @example this.stopSetFrom(this.stopIndex).length // 2 for a handler in the page and the action it calls
    */
   private stopSetFrom(startIndex: number): ModuleStop[] {
     // Versions 1 and 2 arm one stop at a time, as in 0.2.72.0.
     if (!this.operationsConfiguration)
       return moduleStopsOf(this.stops.slice(startIndex, startIndex + 1))
     return moduleStopsOf(
-      serverStopSetOf(
+      stopSetOf(
         this.stops.map((stop) => ({
           participant: stop.participant,
           group: afterOperationOf(stop) ?? 0,
@@ -14397,21 +14573,74 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Arms the stop at an index together with the other stops of its set that are not armed yet, because a render runs them concurrently and the chat cannot see which layer Codebook sealed (D15).
-   * Called by {@link armStopsOfOperation} for an operation's first stop and by {@link continue} for the stop its continuation arms next.
-   * @param startIndex - The index in {@link stops} of the set's first unpaused stop.
-   * @example await this.armStopSet(this.stopIndex + 1)
+   * Arms the stops of a set that are not armed yet and can be ({@link stopsToArm}), and gives up those the debugger cannot place.
+   * Called by {@link armStopsOfOperation} before an operation's input and by {@link armNextStop} for what a continuation leaves.
+   * @param startIndex - The index in {@link stops} of the set's first stop.
+   * @param beforeOperation - Whether the operation's input is still to be sent.
+   * @param beforeEach - Runs before each arming, which can wait as long as the active bound.
+   * @throws Every failure of an arming that says nothing about the stop's place, and every one of a stop the run cannot go on without ({@link giveUpUnplacedStop}).
+   * @example await this.armStopsAhead(this.stopIndex + 1)
    */
-  private async armStopSet(
+  private async armStopsAhead(
     startIndex: number,
     beforeOperation = false,
+    beforeEach?: () => void,
   ): Promise<void> {
-    for (const member of this.stopSetFrom(startIndex)) {
-      if (this.armedStops.has(member)) continue
-      await this.stopBinding.armStop(member, beforeOperation)
-      this.armedStops.add(member)
-      this.alive()
+    for (const stop of await this.stopsToArm(startIndex)) {
+      beforeEach?.()
+      try {
+        await this.stopBinding.armStop(stop, beforeOperation)
+        this.armedStops.add(stop)
+        this.alive()
+      } catch (error) {
+        // The operations before this one were sent, or the learner stands at a stop: one that cannot be placed does not cost them.
+        if (!(await this.giveUpUnplacedStop(stop, error))) throw error
+      }
     }
+  }
+
+  /**
+   * Chooses the stops of a set to arm now. Two kinds wait for a later continuation, where they are asked for again:
+   * - one whose file the page has not loaded, while another stop of the set can pause: the debugger places a breakpoint in a page module only once the module is there, and the first run of its code can pass it ({@link ModuleStarts}), so nothing is promised for it and nobody waits for it;
+   * - one at the place of a stop declared before it that is still ahead: one place holds one breakpoint, and the second pause of a line comes after the first.
+   * Called by {@link armStopsAhead}.
+   * @param startIndex - The index in {@link stops} of the set's first stop.
+   * @returns The stops, in the run's order.
+   * @example await this.stopsToArm(this.stopIndex) // both stops of one press, unless the page loads the file of the second one only then
+   */
+  private async stopsToArm(startIndex: number): Promise<ModuleStop[]> {
+    const stops = this.stopSetFrom(startIndex)
+    const isAnyWatched = stops.some(
+      (stop) => this.armedStops.has(stop) || this.isStopFileLoaded(stop),
+    )
+    const chosen: ModuleStop[] = []
+    for (const stop of stops) {
+      if (this.armedStops.has(stop)) continue
+      if (
+        this.operationsConfiguration &&
+        isAnyWatched &&
+        !this.isStopFileLoaded(stop)
+      )
+        continue
+      const earlier = await this.stopAtSamePlace(stop, stops)
+      if (earlier) this.stopsBehindSamePlace.set(stop, earlier)
+      else chosen.push(stop)
+    }
+    return chosen
+  }
+
+  /** Finds the stop of a set that was declared before another one and has its breakpoint at the same place ({@link StopBinding.sharesPlace}). Called by {@link stopsToArm}. @example await this.stopAtSamePlace(stops[2]!, stops) // stops[0] for a line that is declared twice */
+  private async stopAtSamePlace(
+    stop: ModuleStop,
+    stops: readonly ModuleStop[],
+  ): Promise<ModuleStop | undefined> {
+    for (const other of stops)
+      if (
+        other.declaredIndex < stop.declaredIndex &&
+        (await this.stopBinding.sharesPlace(stop, other))
+      )
+        return other
+    return undefined
   }
 
   /**
@@ -14457,9 +14686,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Gives the stop a continuation arms before it resumes: the stop after the one being continued, except that a version 3 stop that follows a later operation is armed in that operation's turn ({@link armStopsOfOperation}), not inside this continuation.
+   * Gives the stop a continuation leads to: the stop after the one being continued, except a version 3 stop that follows a later operation, whose turn comes with that operation ({@link armStopsOfOperation}).
    * @param continuedStop - The stop being continued.
-   * @returns The next declared stop to arm now; `undefined` when there is none, or it follows a later operation.
+   * @returns The next stop; `undefined` when there is none, or it follows a later operation.
    * @example this.stopArmedAfter(this.stops[0]!) // this.stops[1] for a version 1 run, undefined for a version 3 stop declared after the next operation
    */
   private stopArmedAfter(continuedStop: PreparedStop): ModuleStop | undefined {
@@ -15303,7 +15532,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       return
     }
     if (this.takesStackRefreshStop(session, name, body)) return
-    if (this.queueStopBehindRouteHandler(name, event)) return
+    if (this.queueStopBehindOther(name, event)) return
     if (this.continuation)
       this.keepStopOfContinuation(session, event, name, this.continuation)
     else this.acceptStop(session, event, name)
@@ -15496,7 +15725,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Keeps the next declared stop's `stopped`, which can arrive before the continuation that led to it is confirmed, until {@link beginAfter} takes it; any other stop ends the run. Called by {@link onStopped} while a continuation is under way.
+   * Keeps the `stopped` of a stop still ahead, which can arrive before the continuation that led to it is confirmed, until {@link beginAfter} takes it; any other stop ends the run. Called by {@link onStopped} while a continuation is under way.
    * @param session - The session that stopped.
    * @param event - The `stopped` event.
    * @param name - The participant of that session.
@@ -15509,19 +15738,17 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     name: Participant,
     continuation: Continuation,
   ): void {
-    const body: DebugProtocol.StoppedEvent['body'] = event.body,
-      next = this.stops[this.stopIndex + 1]
+    const body: DebugProtocol.StoppedEvent['body'] = event.body
     if (
-      !next ||
-      next.participant !== name ||
+      this.expectedStops(name).length === 0 ||
       (name === continuation.participant && !continuation.dap) ||
-      this.pendingDapStop ||
+      this.pendingDapStops.has(name) ||
       !Number.isInteger(body.threadId)
     ) {
       this.rejectStop(session, name, body)
       return
     }
-    this.pendingDapStop = { participant: name, event }
+    this.pendingDapStops.set(name, event)
   }
 
   /**
@@ -15538,6 +15765,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   ): void {
     const participant = this.participants[name],
       body: DebugProtocol.StoppedEvent['body'] = event.body
+    if (this.resumesHitBeforeInput(session, event, name)) return
+    // The `stopped` can come before the runtime's pause: the place is taken for its participant, by the stop whose breakpoint it names.
+    if (!this.acceptedStop) this.takePlaceForStopped(session, name, body)
     if (
       this.stops[this.stopIndex]?.participant !== name ||
       !Number.isInteger(body.threadId) ||
@@ -15572,6 +15802,82 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
+   * Gives the run's place to the stop an announced pause belongs to: the one whose breakpoint the event names; without a name the one whose runtime pause came already, else the first stop of that participant, until {@link settleStopOfPause} knows more.
+   * Called by {@link acceptStop}, before the pause is taken for the stop at that place.
+   * @param session - The session that stopped.
+   * @param name - The participant of that session.
+   * @param body - The `stopped` event's body.
+   * @example this.takePlaceForStopped(session, 'browser', body) // the second browser stop moves to the place when the event names its breakpoint
+   */
+  private takePlaceForStopped(
+    session: vscode.DebugSession,
+    name: Participant,
+    body: DebugProtocol.StoppedEvent['body'],
+  ): void {
+    const stops = this.expectedStops(name),
+      isNamed = (stop: ModuleStop): boolean => {
+        const id = stop.breakpoint?.acknowledgedId(session)
+        return id !== undefined && body.hitBreakpointIds?.includes(id) === true
+      }
+    const isTaken =
+      this.participants[name].stopped !== undefined &&
+      this.stops[this.stopIndex]?.participant === name
+    const stop = stops.find(isNamed) ?? (isTaken ? undefined : stops[0])
+    if (stop) this.takePlaceOfRun(stop)
+  }
+
+  /**
+   * Resumes a hit of a stop that was armed with its operation before the input of that operation was sent.
+   * Why it exists: the page draws itself between the arming and the input. A stop that is not the first one of its operation is watched from the input on, and what came before is not what the operation led to. The first one keeps ending the run, which says how to declare it.
+   * Called by {@link acceptStop}.
+   * @param session - The session that stopped.
+   * @param event - The `stopped` event.
+   * @param name - The participant of that session.
+   * @returns `true` when the pause was such a hit and its resume is under way.
+   * @example if (this.resumesHitBeforeInput(session, event, 'browser')) return
+   */
+  private resumesHitBeforeInput(
+    session: vscode.DebugSession,
+    event: DebugProtocol.Event,
+    name: Participant,
+  ): boolean {
+    const body: DebugProtocol.StoppedEvent['body'] = event.body,
+      ids = body.hitBreakpointIds ?? []
+    if (
+      !this.operationsConfiguration ||
+      body.reason !== 'breakpoint' ||
+      ids.length === 0
+    )
+      return false
+    const later = moduleStopsOf(this.stops.slice(this.stopIndex + 1)).filter(
+      (stop) => stop.participant === name && isStopOfOperation(stop),
+    )
+    const hits = ids.map((id) =>
+      later.find((stop) => stop.breakpoint?.acknowledgedId(session) === id),
+    )
+    const [first] = hits,
+      held = this.participants[name].unannouncedPause
+    if (!first || hits.includes(undefined)) return false
+    // A pause from before the input can be announced after it: it was held for no stop.
+    const isHeldFromBefore =
+      held?.expectedStops.length === 0 && this.isPauseOfStop(held.event, first)
+    if (!this.isBeforeStopInput() && !isHeldFromBefore) return false
+    this.track(
+      this.resumeUnexpectedHit(
+        session,
+        event,
+        {
+          action: 'resume',
+          event: 'breakpoint.before-operation',
+          declaredIndex: first.declaredIndex,
+        },
+        name,
+      ),
+    )
+    return true
+  }
+
+  /**
    * Finds what a participant's `continued` event is: the end of a pause the adapter made for itself, the first half of a stack refresh, or the receipt of the run's own continuation. Any other one means that somebody else resumed the live pause, and ends the run.
    * Called by {@link onEvent} from the preparation window on.
    * @param session - The session that continued.
@@ -15587,10 +15893,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (this.recordsIdleContinued(event, name)) return
     const threadId: DebugThreadId | undefined = event.body?.threadId
     if (this.notesStackRefresh(session, name, threadId)) return
+    if (this.forgetsStopOfRefresh(name)) return
     const { continuation } = this,
       { gate } = this.participants[name]
     if (
-      this.pendingDapStop?.participant === name ||
+      this.pendingDapStops.has(name) ||
       !continuation ||
       continuation.participant !== name ||
       continuation.dap ||
@@ -15639,6 +15946,24 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         sequence: event.seq,
       })
     return isIdle
+  }
+
+  /**
+   * Forgets the queued `stopped` of a pause that waits behind the other participant's stop when js-debug refreshes its stack ({@link notesStackRefresh}): the runtime still stands there, and the `stopped` that follows takes the queued one's place.
+   * Called by {@link onContinued}. A real resume of such a pause is told by the runtime itself and ends the run ({@link onCdpResumed}).
+   * @param name - The participant whose session sent the `continued`.
+   * @returns `true` when both events of that participant's pause were waiting.
+   * @example if (this.forgetsStopOfRefresh('server')) return
+   */
+  private forgetsStopOfRefresh(name: Participant): boolean {
+    if (
+      this.continuation?.participant === name ||
+      !this.pendingCdpStops.has(name) ||
+      !this.pendingDapStops.delete(name)
+    )
+      return false
+    this.evidence.record('dap.queued-pause-refresh', { participant: name })
+    return true
   }
 
   /**
@@ -15702,7 +16027,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.rejectedStopText('server') // 'Unexpected or additional server stop invalidated the declared operation'
    */
   private rejectedStopText(name: Participant): string {
-    const sentence = `Unexpected or additional ${name} stop invalidated the declared operation`
+    const sentence = additionalStopText(name)
     return name === 'browser' &&
       this.adapter?.name === 'next-dev-webpack' &&
       // The entry load runs before every operation's input, so a browser stop that pauses in it is before its input too.
@@ -16021,13 +16346,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       )
     if (serverStops.length === 0 || !hitIds.every(isServerId)) return undefined
     // The pause's event: one the intake already admitted as the browser's stop or queued behind a continuation counts too, because the DAP `stopped` can arrive after the CDP pause was judged.
+    const queuedEvent = this.pendingCdpStops.get('browser'),
+      queuedPause = queuedEvent && { event: queuedEvent }
     const held =
       this.participants.browser.unannouncedPause ??
       this.transientBrowserPause ??
       this.participants.browser.stopped ??
-      (this.pendingCdpStop?.participant === 'browser'
-        ? this.pendingCdpStop
-        : undefined)
+      queuedPause
     // An id says which breakpoint was hit, not which participant's stop the pause is: a retired id maps to no stop at all. The pause's place decides; a pause at the place of a browser stop of the file is that stop's. While the page's runtime has not reported the place, a server stop that shares its line with a browser stop of the file cannot be told apart by id, so the pause is observed, never resumed.
     const isAtBrowserStopPlace =
       held === undefined
@@ -16070,7 +16395,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.browserHoldsOwnPause() ||
       // A CDP pause the run admitted (or queued behind a continuation) holds the page before the debugger's `stopped` arrives; both clear when the runtime resumes.
       this.participants.browser.stopped !== undefined ||
-      this.pendingCdpStop?.participant === 'browser' ||
+      this.pendingCdpStops.has('browser') ||
       this.transientBrowserPause !== undefined ||
       Boolean(this.participants.browser.unannouncedPause) ||
       this.participants.browser.instrumentationPaused === true ||
@@ -16090,7 +16415,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private browserHoldsOwnPause(): boolean {
     return Boolean(
       this.participants.browser.gate.current ||
-      this.pendingDapStop?.participant === 'browser' ||
+      this.pendingDapStops.has('browser') ||
       this.awaitsContinued('browser'),
     )
   }
@@ -16305,7 +16630,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private isIdleContinued(name: Participant): boolean {
     return (
       !this.participants[name].gate.current &&
-      this.pendingDapStop?.participant !== name &&
+      !this.pendingDapStops.has(name) &&
       !this.awaitsContinued(name)
     )
   }
@@ -16442,7 +16767,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       return
     }
     if (this.retireUnannouncedPause(name, pausedForMs)) return
-    if (this.pendingCdpStop?.participant === name) {
+    if (this.pendingCdpStops.has(name)) {
       this.fail(
         `Queued ${name} stop resumed before prior continuation receipts completed`,
       )
@@ -16525,10 +16850,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     pause: PauseIdentity,
     stoppedEvent: DebugProtocol.Event,
   ): Promise<void> {
-    // A pause held in an instance whose text is still being read is matched to the set's stops once the instance is accepted, before the stop to inspect is chosen.
     // A stop that is alone in its set has no other member the pause could belong to, so it waits as before.
     if (this.stopSetFrom(this.stopIndex).length > 1)
-      await this.settleHeldInstanceRead(this.stops[this.stopIndex]!.participant)
+      await this.settleStopOfPause(this.stops[this.stopIndex]!.participant)
     const stop = requireModuleStop(this.stops[this.stopIndex]),
       participant = this.participants[stop.participant],
       phase = stop.participant === 'server' ? 'paused-server' : 'paused-browser'
@@ -17137,7 +17461,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Continues the committed pause of a declared stop, called by the service for `codebook_continue` and for the Study pane's Continue.
-   * Reserves the exact pause before source revalidation, then arms the next declared stop and reads the other participant's earlier pauses before it requests the resume; only an owned, retired breakpoint leads to an acknowledged continuation.
+   * Reserves the exact pause before source revalidation, then arms what is still to be armed and, where a stop has its turn only now, reads the other participant's earlier pauses before it requests the resume; only an owned, retired breakpoint leads to an acknowledged continuation.
    * @param name - The participant whose committed pause is continued.
    * @param pause - The pause identity the caller copied from the run's view.
    * @throws `conflict: stale, foreign or unverified pause` without ending the run; every later failure ends the run and is thrown on. The run's reason is "Sources were not confirmed before the continuation and no resume was sent: …", "Next declared stop was not armed and no resume was sent: …" or "Next declared stop could not be continued to: … and no resume was sent. …" for the three steps that come before the resume, and "Continue uncertain: …" otherwise.
@@ -17169,13 +17493,6 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       )
         throw new Error('conflict: pause changed before continue')
       const nextStop = await this.armNextStop(stop)
-      if (nextStop) {
-        // The other participant keeps running while its stop is armed: a pause it made before this point is read before the continuation exists, so it is never taken for that stop.
-        if (nextStop.participant !== name) {
-          await this.deliverEarlierPauses(nextStop.participant)
-          this.alive()
-        }
-      }
       if (
         participant.gate.phase !== 'resume-requested' ||
         participant.gate.generation !== pause.generation
@@ -17190,7 +17507,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         afterStarted: false,
       })
       // The continuation's next declared stop is the run's, so its window opens with the continuation.
-      this.openCausalWindowOfNextStop(nextStop)
+      this.openCausalWindowOfStop(nextStop)
       this.evidence.record('continue.accepted', pause)
       if (this.pageWay) {
         this.pageWay.noteResume()
@@ -17235,31 +17552,38 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.beginAfter(continuation)
   }
   /**
-   * Arms the stop that follows the one being continued, going on to the one after it when the debugger cannot place it ({@link giveUpUnplacedStop}); called by {@link continue} before anything is resumed.
+   * Arms what is still to be armed after the stop being continued ({@link armStopsAhead}): the next stop of versions 1 and 2, and of an operation the stops that could not be armed before its input. Where the next stop has its turn only now, it reads the other participant's earlier pauses ({@link deliverEarlierPauses}). Called by {@link continue} before anything is resumed.
    * @param continuedStop - The stop being continued.
-   * @returns The armed next stop; `undefined` when none follows for the same operation.
-   * @throws Every other arming failure, after the run was failed with a sentence that says that no resume was sent.
+   * @returns The next stop; `undefined` when none follows for the same operation.
+   * @throws Every arming failure but one the run goes on from, after the run was failed with a sentence that says that no resume was sent.
    * @example await this.armNextStop(stop) // the third stop when the second could not be placed
    */
   private async armNextStop(
     continuedStop: PreparedStop,
   ): Promise<ModuleStop | undefined> {
-    for (;;) {
-      const nextStop = this.stopArmedAfter(continuedStop)
-      if (!nextStop) return undefined
-      try {
-        await this.armStopSet(this.stopIndex + 1)
-        this.alive()
-        return nextStop
-      } catch (error) {
-        if (await this.giveUpUnplacedStop(this.stopIndex + 1, error)) continue
-        // Nothing has been resumed yet, so the record says exactly that instead of an uncertain continuation.
-        this.fail(
-          `Next declared stop was not armed and no resume was sent: ${thrownMessage(error)}`,
-        )
-        throw error
-      }
+    if (!this.stopArmedAfter(continuedStop)) return undefined
+    try {
+      await this.armStopsAhead(this.stopIndex + 1)
+      this.alive()
+    } catch (error) {
+      // Nothing has been resumed yet, so the record says exactly that instead of an uncertain continuation.
+      this.fail(
+        `Next declared stop was not armed and no resume was sent: ${thrownMessage(error)}`,
+      )
+      throw error
     }
+    // One that could not be placed lies behind the run now.
+    const nextStop = this.stopArmedAfter(continuedStop)
+    // The other participant keeps running while its stop is armed: a pause it made before this point is read before the continuation exists, so it is never taken for that stop. The stops of an operation are watched from its input on, so there it is that stop's.
+    if (
+      nextStop &&
+      nextStop.participant !== continuedStop.participant &&
+      !isStopOfOperation(nextStop)
+    ) {
+      await this.deliverEarlierPauses(nextStop.participant)
+      this.alive()
+    }
+    return nextStop
   }
   /**
    * Lists the stops the run paused at so far, in the order it went past them; a stop it went on without ({@link stopsNotReached}) lies behind its position too and is left out.
@@ -17280,21 +17604,17 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
   /**
    * Gives up a stop of a version 3 operation that the debugger could not place, or whose file the page has not loaded ({@link untilModuleIsLoaded}), so a run that already stands at a pause, or between two operations, goes on without it: its breakpoint is retired, and the stop is listed as not reached with what the placement said, the positions that would work included.
-   * Called by {@link armNextStop} during a continuation and by {@link armStopsOfOperation} before an operation's input. A stop of the entry load, and one of a version 1 or 2 run, still ends the run.
-   * @param startIndex - The index in {@link stops} from which the failed arming took its set.
+   * Called by {@link armStopsAhead}, before an operation's input and during a continuation. A stop of the entry load, and one of a version 1 or 2 run, still ends the run.
+   * @param stop - The stop whose arming failed.
    * @param error - What ended the arming.
    * @returns `true` when the stop was given up; `false` when the run has to end: another failure, or a breakpoint whose removal was not confirmed.
-   * @example await this.giveUpUnplacedStop(this.stopIndex + 1, error) // true for a stop bound outside its citation
+   * @example await this.giveUpUnplacedStop(stop, error) // true for a stop bound outside its citation
    */
   private async giveUpUnplacedStop(
-    startIndex: number,
+    stop: ModuleStop,
     error: unknown,
   ): Promise<boolean> {
-    // The set is armed in order, so its first member without a confirmed breakpoint is the one that failed.
-    const stop = this.stopSetFrom(startIndex).find(
-        (member) => !this.armedStops.has(member),
-      ),
-      operationIndex = stop && afterOperationOf(stop)
+    const operationIndex = afterOperationOf(stop)
     if (!(error instanceof StopNotPlacedError) || !operationIndex) return false
     try {
       await stop.breakpoint?.retire(
@@ -17311,11 +17631,14 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.stopBinding.declaredAt(stop),
       error,
     )
-    // The stop moves behind the run's position, so the one at that position stays the current one.
+    this.movePast(stop)
+    return true
+  }
+  /** Moves a stop the run goes on without behind the run's position, so the one at that position stays the current one. Called by {@link giveUpUnplacedStop} and {@link releaseUnreachedStops}. @example this.movePast(stop) // stopIndex grows by one, stops[stopIndex] is the same stop as before */
+  private movePast(stop: PreparedStop): void {
     this.stops.splice(this.stops.indexOf(stop), 1)
     this.stops.splice(this.stopIndex, 0, stop)
     this.stopIndex++
-    return true
   }
   /** Lists a stop the run goes on without because the debugger could not place it. Called by {@link giveUpUnplacedStop} and {@link giveUpPageStop} once its breakpoint is gone. */
   private listStopNotPlaced(
@@ -17447,15 +17770,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
     if (this.operationsConfiguration && !advancesToNextStop) {
       // A pause queued during this continuation belongs to no declared stop of this operation (an undeclared or learner breakpoint); versions 1 and 2 fail such a pause, and so does this branch before the operation settles.
-      const queuedStop = this.pendingCdpStop ?? this.pendingDapStop
-      if (queuedStop) {
-        this.pendingCdpStop = undefined
-        this.pendingDapStop = undefined
-        this.fail(
-          `Unexpected or additional ${queuedStop.participant} stop invalidated the declared operation`,
-        )
-        return
-      }
+      if (this.failsForQueuedStop(additionalStopText)) return
       const operationIndex = afterOperationOf(continuedStop!)!
       this.stopIndex++
       this.acceptedStop = false
@@ -17475,7 +17790,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.snapshotReady = false
       this.continuation = undefined
       this.status = 'acting'
-      // A later stop is armed only inside the preceding continuation, so its line pauses as that stop only after it; a pause on that line before its turn is held as unannounced and never adopted ({@link PauseBinding.pauseHeldForStop}). Say which stop and why.
+      // A later stop of versions 1 and 2 is armed only inside the preceding continuation, so its line pauses as that stop only after it; a pause on that line before its turn is held as unannounced and never adopted ({@link PauseBinding.pauseHeldForStop}). Any stop of the operation that is left can come next in version 3. Say which stop and why.
       const nextStop = requireModuleStop(this.stops[this.stopIndex])
       this.entryLoad?.pausedStops.push(
         this.stopBinding.declaredAt(continuedStop!),
@@ -19023,20 +19338,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (sessionId) codebookStopLedger.openWindow([sessionId])
   }
   /**
-   * Opens the causal window of the participant of a declared stop; called by {@link action} for the input's first stop and by {@link continue} for the continuation's next stop.
-   * @param stopIndex - The place of the stop the run expects next in {@link stops}; past the last stop, nothing opens.
-   * @example this.openCausalWindowOfStop(this.stopIndex + 1)
+   * Opens the causal window of each participant that has a stop in the set that begins with one; called by {@link action} for the input's stops and by {@link continue} for those that are left.
+   * @param first - The set's first stop; without one, nothing opens.
+   * @example this.openCausalWindowOfStop(this.stops[this.stopIndex])
    */
-  private openCausalWindowOfStop(stopIndex: PauseOrderIndex): void {
-    this.openCausalWindow(this.stops[stopIndex]?.participant)
-  }
-  /**
-   * Opens the causal window of the stop a continuation arms, called by {@link continue}; no stop armed, no window.
-   * @param nextStop - The stop {@link stopArmedAfter} gave, if any.
-   * @example this.openCausalWindowOfNextStop(this.stopArmedAfter(stop))
-   */
-  private openCausalWindowOfNextStop(nextStop: PreparedStop | undefined): void {
-    this.openCausalWindow(nextStop?.participant)
+  private openCausalWindowOfStop(first: PreparedStop | undefined): void {
+    if (!first) return
+    const names = this.stopSetFrom(this.stops.indexOf(first)).map(
+      (stop) => stop.participant,
+    )
+    for (const name of new Set(names)) this.openCausalWindow(name)
   }
   /**
    * Ends the causal window of a session whose program the learner pauses, so the stop the pause makes is the learner's; called by {@link onRequest} for every request, before it looks at resumes only. A resume the run did not make ends the window through {@link fail}.
@@ -19551,14 +19862,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       return []
     const stops = moduleStopsOf(this.stops.slice(this.stopIndex))
       .filter((stop) => afterOperationOf(stop) === index)
-      .map((stop, position) => ({
+      .map((stop) => ({
         declaredIndex: stop.declaredIndex,
         participant: stop.participant,
         place: this.stopBinding.declaredAt(stop),
         breakpoint: this.armedStops.has(stop) ? stop.breakpoint : undefined,
-        ...this.withServerFacts(() =>
-          this.notReachedReason(stop, index, position),
-        ),
+        ...this.withServerFacts(() => this.notReachedReason(stop, index)),
       }))
     const handlers = this.routeHandlerStops
       .filter(
@@ -19610,8 +19919,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.continuation !== completing,
       this.acceptedStop,
       this.judgedHitOf,
-      this.pendingCdpStop,
-      this.pendingDapStop,
+      this.pendingCdpStops.size,
+      this.pendingDapStops.size,
       this.openPageResume(),
     ]
     return (
@@ -19628,18 +19937,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Says what the run knows about a stop its operation did not reach, for {@link stopsToGiveUp}; it claims only the time waited, never that the line cannot run.
    * @param stop - The stop.
    * @param index - The operation (1-based) the stop was declared after.
-   * @param position - The stop's place among those not reached: a later one that was never armed was not watched at all.
    * @returns One or two sentences.
-   * @example this.notReachedReason(stop, 3, 0) // 'Declared stop src/item-row.tsx:8 was not reached in the 20 s after operation 3 was accepted.'
+   * @example this.notReachedReason(stop, 3) // 'Declared stop src/item-row.tsx:8 was not reached in the 20 s after operation 3 was accepted.'
    */
-  private notReachedReason(
-    stop: ModuleStop,
-    index: number,
-    position: number,
-  ): string {
+  private notReachedReason(stop: ModuleStop, index: OperationNumber): string {
     const place = this.stopBinding.declaredAt(stop)
-    if (position > 0 && !this.armedStops.has(stop))
-      return `Declared stop ${place} was not watched: Codebook sets its breakpoint only once the stop declared before it was reached.`
+    if (!this.armedStops.has(stop)) return this.notWatchedReason(stop, index)
     // The text of a server render names what it may have run in, and a Pages stop's the hits the run resumed.
     if (isRenderStopAfterOperation(stop))
       return withoutRefusalCode(this.afterOperationNotReachedText(stop))
@@ -19648,7 +19951,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         previous !== undefined && afterOperationOf(previous) === index,
       seconds = ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND,
       since = isAfterStop
-        ? 'after the stop before it was continued'
+        ? `after the pause at ${this.stopBinding.declaredAt(previous)} was continued, nor before it`
         : `after operation ${index} was accepted`,
       opening = `Declared stop ${place} was not reached in the ${seconds} s ${since}.${otherPageCopyNote(stop, this.participants.browser.scriptUrls)}`,
       moved = this.stopBinding.movedPlace(stop)
@@ -19661,8 +19964,28 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       : `${opening} The debugger had not verified its breakpoint (${registration.status}), so this does not show whether the line ran.`
   }
   /**
+   * Says why no breakpoint of a stop stood while its operation ran ({@link stopsToArm}), so that nothing is claimed about its line. Called by {@link notReachedReason}.
+   * @param stop - The stop, which was never armed.
+   * @param index - The operation (1-based) the stop was declared after.
+   * @returns One or two sentences.
+   * @example this.notWatchedReason(stop, 1) // 'Declared stop src/cart.ts:9 (stop 3 of 3) was not watched: declared stop src/cart.ts:9 (stop 1 of 3) on the same line comes first, and it was not reached.'
+   */
+  private notWatchedReason(stop: ModuleStop, index: OperationNumber): string {
+    const place = this.stopBinding.declaredAt(stop),
+      earlier = this.stopsBehindSamePlace.get(stop)
+    if (earlier)
+      return `Declared stop ${place} was not watched: declared stop ${this.stopBinding.declaredAt(earlier)} on the same line comes first, and it was not reached.`
+    return stop.script
+      ? `Declared stop ${place} was not watched: the page loaded its file only after operation ${index} was sent, when no breakpoint could stand there yet. This does not show whether the line ran.`
+      : moduleNotLoadedReason(
+          { place, declaredIndex: stop.declaredIndex },
+          this.definition.configuration,
+          `when operation ${index} was sent`,
+        )
+  }
+  /**
    * Gives up the stops their operation did not reach and goes on with the operation: retires their breakpoints, asks each participant once more for a pause made before that, then lists the stops as not reached and lets {@link settleOperation} check the operation's `after`.
-   * A browser stop that is hit during the release was reached after all: nothing is listed and its pause is handled as usual. A server stop's pause needs the registration the release removes, so such a hit ends the run, which says why ({@link StopBinding.registrationFailure}). When other stops of the same set were given up with it, the run fails as the deadline said, because their breakpoints are gone.
+   * A browser stop that is hit during the release was reached after all: only the others are listed, and its pause is handled as usual. A server stop's pause needs the registration the release removes, so such a hit ends the run, which says why ({@link StopBinding.registrationFailure}). A pause that is no declared stop's leaves nothing to say about the others, whose breakpoints are gone, so the run fails as the deadline said.
    * @param unreached - The stops, from {@link stopsToGiveUp}.
    * @param failureText - Records the failure's fields and gives its text, used when the release cannot be confirmed.
    * @example await this.releaseUnreachedStops(this.stopsToGiveUp(), () => 'Operation 3 reached no verified pause: …')
@@ -19681,12 +20004,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       if (!this.cleaning) this.fail(failureText())
       return
     }
-    if (!this.isNothingPaused()) {
+    const reached = this.stopReachedInRelease()
+    if (!this.isNothingPaused() && !reached) {
       if (armed.length > 1) this.fail(failureText())
       return
     }
-    const givenUp = new Set(unreached.map(({ declaredIndex }) => declaredIndex))
-    for (const { declaredIndex, place, reason, serverRender } of unreached) {
+    const left = unreached.filter(
+      ({ declaredIndex }) => declaredIndex !== reached?.declaredIndex,
+    )
+    const givenUp = new Set(left.map(({ declaredIndex }) => declaredIndex))
+    for (const { declaredIndex, place, reason, serverRender } of left) {
       this.stopsNotReached.push({
         declaredIndex,
         afterOperation: index,
@@ -19700,18 +20027,21 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         operationIndex: index,
       })
     }
-    this.stopIndex += this.stops
-      .slice(this.stopIndex)
-      .filter((stop) => afterOperationOf(stop) === index).length
+    for (const stop of this.stops.slice(this.stopIndex))
+      if (givenUp.has(stop.declaredIndex)) this.movePast(stop)
     this.routeHandlerStops = this.routeHandlerStops.filter(
       (entry) => !givenUp.has(entry.index) || entry.prepared,
     )
     this.logOperation(
       index,
       'info',
-      `goes on without ${unreached.length} declared stop${unreached.length === 1 ? '' : 's'} not reached`,
+      `goes on without ${left.length} declared stop${left.length === 1 ? '' : 's'} not reached`,
     )
     this.settleOperation(index)
+  }
+  /** Gives the stop whose pause came while the run was giving the stops of its operation up ({@link releaseUnreachedStops}). @example this.stopReachedInRelease()?.declaredIndex // 1 */
+  private stopReachedInRelease(): PreparedStop | undefined {
+    return this.isPlaceTaken() ? this.stops[this.stopIndex] : undefined
   }
   /**
    * Retires the breakpoints of stops the run gives up, and returns once every pause made before that has arrived; called by {@link releaseUnreachedStops}.

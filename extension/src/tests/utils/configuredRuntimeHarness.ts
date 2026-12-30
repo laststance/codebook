@@ -1004,6 +1004,8 @@ export async function configuredRuntimeHarness(
       scriptUrl: `http://127.0.0.1:4321/${path}`,
     }
   }
+  /** The texts of the scripts that {@link loadStopFile} announced, by script id. */
+  const laterScriptTexts = new Map<string, string>()
   // The folder each Next reader of the mocked seam received, so a nested run proves the package root reached it.
   const developmentBundleRoots: string[] = [],
     assertedWorkspaceRoots: string[] = [],
@@ -1899,6 +1901,7 @@ export async function configuredRuntimeHarness(
         key?: string
         start?: ScriptPlace
         end?: ScriptPlace
+        scriptId?: string
         urlRegex?: string
         lineNumber?: number
         columnNumber?: number
@@ -2395,7 +2398,12 @@ export async function configuredRuntimeHarness(
         return {}
       }
       if (method === 'Debugger.getScriptSource')
-        return { scriptSource: executedScriptSource ?? servedJavascript }
+        return {
+          scriptSource:
+            laterScriptTexts.get(parameters?.scriptId ?? '') ??
+            executedScriptSource ??
+            servedJavascript,
+        }
       if (method === 'Runtime.getProperties') {
         const index = Number(parameters?.objectId?.replace('paused-scope-', ''))
         const names = options.pausedScopes?.[index] ?? []
@@ -4117,6 +4125,7 @@ export async function configuredRuntimeHarness(
     },
     /** Makes the page load the stop file it had not loaded, as a lazy chunk or a new document does. @example harness.loadStopFile('late') */
     loadStopFile(scriptId: string): void {
+      laterScriptTexts.set(scriptId, unloadedStopBundle().javascript)
       listeners.get('Debugger.scriptParsed')?.({
         scriptId,
         url: unloadedStopBundle().scriptUrl,

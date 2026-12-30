@@ -75,7 +75,12 @@ import {
   requestedAt,
   requestedElsewhere,
 } from '../utils/stopPlacementRules'
-import { isRenderStopAfterOperation } from '../utils/stopTurnRules'
+import {
+  isRenderStopAfterOperation,
+  isStopOfOperation,
+  stopNameOf,
+  turnWordsOf,
+} from '../utils/stopTurnRules'
 import { thrownMessage } from '../utils/thrownMessage'
 
 import type { StopBindingHost } from './stopBindingHost'
@@ -92,10 +97,10 @@ export class StopBinding {
   constructor(private readonly host: StopBindingHost) {}
 
   /**
-   * Arms the next expected stop before any input or resume can reach it, called by {@link ConfiguredBrowserRun.prepareOwned} for the first stop and by {@link ConfiguredBrowserRun.continue} for each later one.
+   * Arms a stop before any input or resume can reach it, called by {@link ConfiguredBrowserRun.openPreparedRun} for the first stop and by {@link ConfiguredBrowserRun.armStopsAhead} for the others.
    * The breakpoint is requested at {@link ModuleStop.armed}: the declared position, or, because the debugger verifies nothing on a line without a mapped position, the first mapped position after such a declared line ({@link resolveArmedPlace}). The stop's rule is measured from that requested line. The requested column is a preference: a browser stop records the debugger's verified binding as its position, on the requested line or on a line the rule accepts, and a server stop's owned breakpoint is given the same rule for its acknowledgement.
    * For both participants, a binding acknowledged on a later line although the requested line can pause is answered with one more request, at that line's break location before the requested column ({@link rearmOnRequestedLine}), whether the stop's rule accepts that later line or refuses it; the stop is refused only when the second request is bound on a later line again, or no break location lies before the requested column. A later line the rule refuses is refused as such only when the requested line cannot pause, or the debugger cannot say.
-   * @param stop - The declared stop that is next in order.
+   * @param stop - The declared stop.
    * @param beforeOperation - Whether the stop is armed before its operation is sent; a library stop whose module is not yet parsed is then refused ({@link ConfiguredBrowserRun.refuseLazyLibraryModule}).
    * @throws When a browser binding lands on a line the rule refuses or never verifies, a server registration is refused, a second request is bound past its line again, or a server stop's place lies inside the statement that declares a binding it requires and its module is not loaded yet ({@link confirmRequestedPlace}); each failure names the declared stop.
    * @example
@@ -109,9 +114,9 @@ export class StopBinding {
     if (!participant.selected || !participant.cdp)
       throw new Error('Declared debugger was not acquired')
     if (stop.participant === 'browser') {
-      // The first stop is armed before input; every later one inside the continuation that precedes it.
+      // The stops of an operation are armed before its input; one of versions 1 and 2, or one that could not be armed then, inside the continuation that precedes it.
       const phase =
-        stop === this.host.stops[0]
+        beforeOperation || stop === this.host.stops[0]
           ? 'before input'
           : 'while arming it inside the preceding continuation'
       this.host.refuseLazyLibraryModule(stop, beforeOperation)
@@ -126,6 +131,7 @@ export class StopBinding {
         participant: stop.participant,
         declared: { line: position.line, column: position.column },
         armed,
+        ...stopNameOf(stop),
       })
     stop.breakpoint ??= this.requestBreakpoint(stop)
     if (stop.participant === 'server') {
@@ -160,6 +166,7 @@ export class StopBinding {
       ...binding,
       requested: { line: position.line, column: position.column },
       ...declaredAndArmedPlace(position, armed),
+      ...stopNameOf(stop),
     })
     await this.host.verifySources()
   }
@@ -590,6 +597,7 @@ export class StopBinding {
       armed: stop.armed,
       firstRequest,
       firstBinding: { line: binding.line, column: binding.column },
+      ...stopNameOf(stop),
     })
     return true
   }
@@ -871,6 +879,39 @@ export class StopBinding {
   }
 
   /**
+   * Tells whether two stops would have their breakpoint at one place, which holds only one: the later one is then armed once the earlier one was continued, as for a line that runs twice.
+   * Called by {@link ConfiguredBrowserRun.stopsToArm}. Two columns of one line are two places only when the debugger can pause at both, and never with column 1, the whole line: the editor may write another column into that breakpoint as it opens the file, and only a breakpoint alone on its line is then still known.
+   * @param stop - The stop to arm.
+   * @param other - A stop declared before it that is still ahead.
+   * @returns `false` for stops of two sides, two files or two lines, and for two later columns with a break location each or in a module that the server has not loaded; `true` otherwise, also when the page's debugger does not say in time.
+   * @example await this.sharesPlace(stop, other) // true for two stops at src/cart.ts:9:3
+   */
+  async sharesPlace(stop: ModuleStop, other: ModuleStop): Promise<boolean> {
+    if (
+      other.participant !== stop.participant ||
+      other.bundle.sourcePath !== stop.bundle.sourcePath ||
+      other.armed.line !== stop.armed.line
+    )
+      return false
+    const columns = [stop.armed.column, other.armed.column]
+    if (columns[0] === columns[1] || columns.includes(1)) return true
+    if (!stop.script) return stop.participant === 'browser'
+    const pausable = await this.pausableColumns(
+      stop,
+      stop.armed.line,
+      CAPTURE_TIMEOUT_MS,
+    )
+    this.host.alive()
+    if (!pausable?.length) return true
+    // The debugger takes the next break location from the requested column on, else the line's last one.
+    const [place, otherPlace] = columns.map(
+      (requested) =>
+        pausable.find((column) => column >= requested) ?? pausable.at(-1),
+    )
+    return place === otherPlace
+  }
+
+  /**
    * Records where the debugger bound a stop, refusing a place that an earlier stop of the same participant and file, declared on another line, already bound: one statement would then be committed twice as two different stops, or the later stop would wait for a line that already ran. Declaring one line twice stays allowed (a statement that runs twice). Called by {@link armStop} and {@link ConfiguredBrowserRun.inspect} before anything is committed for the stop.
    * @param stop - The declared stop whose binding was accepted by its rule.
    * @param place - The verified binding.
@@ -889,7 +930,7 @@ export class StopBinding {
         stop,
         `Declared stop ${this.declaredAt(stop)} bound at ${place.line}:${place.column}, refused: position ${place.line}:${place.column} lies outside the declared SFC ${stop.sfcRegion!.kind} block`,
       )
-    // `expectedStopFor` reorders `this.host.stops`, so "earlier" is the declared order, not the array position.
+    // {@link ConfiguredBrowserRun.takePlaceOfRun} reorders `this.host.stops`, so "earlier" is the declared order, not the array position.
     const earlier = moduleStopsOf(this.host.stops)
       .filter((candidate) => candidate.declaredIndex < stop.declaredIndex)
       .find(
@@ -1641,10 +1682,10 @@ export class StopBinding {
     const moved = this.movedPlace(stop),
       within = `was not hit within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s`
     if (moved)
-      return `${opening} ${boundAt(moved)} ${within}; the bound line, not the declared one, must execute after the preceding continuation`
+      return `${opening} ${boundAt(moved)} ${within}; the bound line, not the declared one, must execute ${turnWordsOf(stop)}`
     return (
       this.unboundServerNextStopReason(stop, opening, within) ??
-      `${opening} ${within}; its line must execute after the preceding continuation`
+      `${opening} ${within}; its line must execute ${turnWordsOf(stop)}`
     )
   }
 
@@ -1671,7 +1712,7 @@ export class StopBinding {
       serverOpening = this.withRequestedPlace(stop, opening)
     if (!registration) return undefined
     if (registration.status === 'pending')
-      return `${serverOpening} ${within}; its breakpoint was still pending (the debugger had not verified it in a loaded module), so the line may not be bound or may not have run after the preceding continuation. Start a new run; if the stop is not hit again, declare a line this action executes after the preceding stop.`
+      return `${serverOpening} ${within}; its breakpoint was still pending (the debugger had not verified it in a loaded module), so the line may not be bound or may not have run ${turnWordsOf(stop)}. Start a new run; if the stop is not hit again, declare a line this action executes ${isStopOfOperation(stop) ? 'then' : 'after the preceding stop'}.`
     // Refused, revoked or without a current receipt: the adapter holds no acknowledged breakpoint for the stop.
     if (isUnacknowledged(registration.status))
       return `${serverOpening} ${within}; ${this.unacknowledgedText(stop, registration)}`
