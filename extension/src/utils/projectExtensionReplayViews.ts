@@ -1,3 +1,4 @@
+import { CHROME_EXTENSION_HISTORY_HEADER_FORMATS } from '../constants'
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
 import { projectReplayFigures } from '../replayFigures/projectReplayFigures'
 import type { SavedFigure } from '../replayFigures/resolveExplainer'
@@ -14,6 +15,7 @@ import {
   NODE_EXTENSION_REPLAY_TEXT,
   placeOfExtensionMoment,
 } from './describeExtensionReplay'
+import { describeMissedExtensionStops } from './describeMissedExtensionStops'
 import { formatEventSeconds } from './formatEventSeconds'
 import { labelLearningStepActions } from './labelLearningStepActions'
 import type { ReplayStepDirection } from './nodeHistoryStepTarget'
@@ -358,6 +360,69 @@ function momentLines(
   }
 }
 
+/** Whether a history keeps what the extension sent: a popup or a page recorded since API 1.79. */
+function keepsRequests({
+  formatVersion,
+  surface,
+}: ExtensionReplayPresentation['model']['header']): boolean {
+  return (
+    formatVersion === CHROME_EXTENSION_HISTORY_HEADER_FORMATS.operations &&
+    surface.kind !== 'content-script'
+  )
+}
+
+/**
+ * Words what the extension had sent up to the stop a moment stands in, or at the result what each operation sent.
+ * @param moment - The moment at the selected event.
+ * @param model - The replay model.
+ * @returns The line; `undefined` at another moment.
+ * @example requestsLine(moment, model) // => 'Requests: Between operation 1's input and this pause, Codebook observed 1 request of the extension: …'
+ */
+function requestsLine(
+  { stop, event }: ExtensionReplayMoment,
+  { result }: ExtensionReplayPresentation['model'],
+): string | undefined {
+  const { requestsLabel, requestsNotRecorded } = NODE_EXTENSION_REPLAY_TEXT
+  // A result can be read while a stop is still open, as when the popup closes itself.
+  if (event.type === 'result')
+    return result?.requests?.length
+      ? requestsLabel +
+          result.requests.map(({ sentence }) => sentence).join('\n')
+      : undefined
+  return (
+    stop && requestsLabel + (stop.requests?.sentence ?? requestsNotRecorded)
+  )
+}
+
+/**
+ * Gives what a settled moment says of the extension's requests, and at the result of the stops the run went without; called by {@link projectExtensionSection}.
+ * @param moment - The moment, absent before a selection.
+ * @param model - The replay model.
+ * @param pending - Whether the moment is only the one a selection is going to, which says nothing yet.
+ * @returns `requests` and `missedStops` where they apply.
+ * @example momentRequests(moment, model, false).missedStops // => 'Stop 2 (worker.js:5) was not reached: its line was not seen to run.'
+ */
+function momentRequests(
+  moment: ExtensionReplayMoment | undefined,
+  model: ExtensionReplayPresentation['model'],
+  pending: boolean,
+): Pick<NodeTestSectionView, 'requests' | 'missedStops'> {
+  if (pending || !moment) return {}
+  const requests = keepsRequests(model.header)
+    ? requestsLine(moment, model)
+    : undefined
+  const missedStops =
+    moment.event.type === 'result' &&
+    describeMissedExtensionStops(
+      model.result?.stopsMissed,
+      model.header.declaredStops,
+    )
+  return {
+    ...(requests && { requests }),
+    ...(missedStops && { missedStops }),
+  }
+}
+
 /**
  * Gives the explanation shown under the locator when material was saved: the shown step's, else the line that no step explains a selected stop or the result; none without material (the recording alone), at a frame or while a selection only goes there.
  * @param moment - The moment at the selected event.
@@ -471,6 +536,7 @@ function projectExtensionSection(
       : {}),
     ...momentLines(moment, input.isMomentStopVerified, input.pending),
     ...momentExplanation(moment, steps, Boolean(learning), input.pending),
+    ...momentRequests(moment, model, input.pending),
     pointer: input.applicationClosed
       ? NODE_EXTENSION_REPLAY_TEXT.applicationClosed
       : NODE_EXTENSION_REPLAY_TEXT.outputPointer,

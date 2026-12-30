@@ -15,6 +15,7 @@ import type {
 import type {
   ChromeExtensionDebugger,
   ExtensionDebuggerHandlers,
+  ExtensionDebuggerInput,
 } from '../../chromeExtensionDebugger'
 import * as realConstants from '../../constants'
 import type { StudyError } from '../../errors'
@@ -44,6 +45,8 @@ export type TestStop = {
   file: 'popup.js' | 'service-worker.js' | 'content.js'
   line: number
   context: ExtensionStopContext
+  /** The operation the stop names; left out, any. */
+  afterClick?: number
 }
 
 type FakeSession = vscode.DebugSession & {
@@ -127,7 +130,8 @@ export async function extensionEditorHarness(
   }
   class SourceBreakpoint {
     readonly id = String(++nextEditorBreakpointId)
-    constructor(readonly location: Location) {}
+    enabled = true
+    constructor(public location: Location) {}
   }
   const editorBreakpoints: SourceBreakpoint[] = []
 
@@ -135,7 +139,9 @@ export async function extensionEditorHarness(
 
   /** The adapter id one session gives one editor breakpoint; stable for the session. */
   const adapterIdOf = (sessionId: string, breakpoint: SourceBreakpoint) => {
-    const key = `${sessionId}:${breakpoint.id}`
+    // An adapter gives a breakpoint that is asked for at another line another id.
+    const { line, character } = breakpoint.location.range.start
+    const key = `${sessionId}:${breakpoint.id}:${line}:${character}`
     if (!adapterIds.has(key)) {
       const id = nextAdapterId++
       adapterIds.set(key, id)
@@ -567,6 +573,68 @@ export async function extensionEditorHarness(
     started,
     stopped,
     editorBreakpoints,
+    /** The editor moves a breakpoint to another line and asks the adapters for it there. */
+    movesBreakpoint(file: string, from: number, to: number, column = 1): void {
+      const breakpoint = editorBreakpoints.find(
+        (entry) =>
+          entry.location.uri.fsPath === join(folder, file) &&
+          entry.location.range.start.line === from - 1,
+      )!
+      breakpoint.location = new Location(
+        breakpoint.location.uri,
+        new Position(to - 1, column - 1),
+      )
+      sendBreakpointsToAll()
+    },
+    /** The learner disables the breakpoint on a line, so the adapters no longer hold it. */
+    learnerDisablesBreakpoint(
+      session: FakeSession,
+      file: string,
+      line: number,
+    ): void {
+      const breakpoint = editorBreakpoints.find(
+        (entry) =>
+          entry.location.uri.fsPath === join(folder, file) &&
+          entry.location.range.start.line === line - 1,
+      )!
+      breakpoint.enabled = false
+      const sequence = ++requestSequence
+      const tracker = trackers.get(session.id)
+      tracker?.onWillReceiveMessage?.({
+        type: 'request',
+        seq: sequence,
+        command: 'setBreakpoints',
+        arguments: { source: { path: join(folder, file) }, breakpoints: [] },
+      })
+      tracker?.onDidSendMessage?.({
+        type: 'response',
+        seq: sequence + 1_000,
+        request_seq: sequence,
+        command: 'setBreakpoints',
+        success: true,
+        body: { breakpoints: [] },
+      })
+    },
+    /** The learner takes a breakpoint away, and no adapter has answered it yet. */
+    learnerRemovesBreakpoint(file: string, line: number): void {
+      const index = editorBreakpoints.findIndex(
+        (entry) =>
+          entry.location.uri.fsPath === join(folder, file) &&
+          entry.location.range.start.line === line - 1,
+      )
+      editorBreakpoints.splice(index, 1)
+    },
+    /** The learner sets a breakpoint of their own. */
+    learnerSetsBreakpoint(file: string, line: number, column = 1): void {
+      editorBreakpoints.push(
+        new SourceBreakpoint(
+          new Location(
+            { fsPath: join(folder, file) },
+            new Position(line - 1, column - 1),
+          ),
+        ),
+      )
+    },
     /** Holds every `stopDebugging` call (after it is counted) until the test settles `gate`, so a stop stays in flight. */
     holdStopDebugging(gate: Promise<void>): void {
       stopGate = gate
@@ -635,6 +703,8 @@ export async function extensionEditorHarness(
           timeoutMs?: number,
         ) => Promise<Array<{ targetId: string; type: string; url: string }>>
         assertSourcesUnchanged?: () => void
+        /** What the extension had sent up to a pause; none unless a test tells it. */
+        readRequests?: ExtensionDebuggerInput['readRequests']
         workerPath?: string
         onPhase?: ExtensionPhaseReporter
         /** Optional custom surface & URL (defaults to popup). */
@@ -676,6 +746,9 @@ export async function extensionEditorHarness(
               absolutePath: join(folder, stop.file),
               line: stop.line,
               context: stop.context,
+              ...(stop.afterClick === undefined
+                ? {}
+                : { afterClick: stop.afterClick }),
               sha256: hashOf(stop.file),
             })),
           },
@@ -718,6 +791,9 @@ export async function extensionEditorHarness(
           },
           assertSourcesUnchanged:
             overrides.assertSourcesUnchanged ?? ((): void => {}),
+          ...(overrides.readRequests && {
+            readRequests: overrides.readRequests,
+          }),
           roots: { storage: [], workspace: [folder], home: ['/Users/ada'] },
           record: (type, detail) => events.push({ type, detail }),
           ...(overrides.onPhase !== undefined && {

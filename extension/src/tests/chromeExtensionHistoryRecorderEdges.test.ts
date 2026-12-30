@@ -421,7 +421,7 @@ test('a surface that fills the journal ends its stream frames while the close, t
   // Arrange
   slowFrameBlobWrites(context, 50)
   const { recorder, store, header, clock } = await recorderOver(context, {
-    limits: { journalLimitBytes: 16_384 + 8_000, maxEntries: 13_100 },
+    limits: { journalLimitBytes: 655_360 + 8_000, maxEntries: 13_100 },
   })
   const page = pauseOf(1, 'page')
   openCaptured(recorder, page)

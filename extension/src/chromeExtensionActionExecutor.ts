@@ -118,6 +118,10 @@ export type ExtensionExecutorInput = {
     inputIndex: number,
     secret: boolean,
   ) => void
+  /** Told of a dialog that the extension opens by itself before any click; it stays unanswered and blocks the page, so the run ends with the refusal. */
+  onDialogBeforeAnyClick?: (refusal: StudyError) => void
+  /** Told once per action, right before the first request that can reach the extension's code; an action refused before it (no such element) tells nothing. */
+  onFirstEffect?: (clickIndex: number) => void
 }
 
 const readySchema = controlReadinessSchema
@@ -210,6 +214,7 @@ class ClickExecution {
   private dialogFailure!: (error: unknown) => void
   private readonly dialogFailed: Promise<never>
   private effectfulInFlight = 0
+  private hasToldEffect = false
   /** The refusal of an undeclared dialog, kept for the run when no step was waiting to fail with it. */
   refusedDialog?: StudyError
 
@@ -286,12 +291,25 @@ class ClickExecution {
     return answer
   }
 
+  /** Counts an effectful request as under way, and tells the run of the action's first one. Its end lowers {@link effectfulInFlight}. */
+  private beginEffect(): void {
+    this.effectfulInFlight += 1
+    this.tellFirstEffect()
+  }
+
+  /** Tells the run once that the action begins: from here on a stop and a request belong to it. */
+  private tellFirstEffect(): void {
+    if (this.hasToldEffect) return
+    this.hasToldEffect = true
+    this.input.onFirstEffect?.(this.click.index)
+  }
+
   /** Sends one effectful request (focus, insert, mouse press or release); a dialog opening while it is unanswered belongs to this click. */
   private async sendEffectful(
     method: string,
     params: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
-    this.effectfulInFlight += 1
+    this.beginEffect()
     try {
       return await this.send(method, params)
     } finally {
@@ -588,6 +606,8 @@ class ClickExecution {
       })
       // The engine prepares no text for a control that reads as secret.
       classify(false)
+      // The engine focuses the control before it types or presses, which the extension's code can answer already.
+      this.tellFirstEffect()
       await prepared.send({
         beforeInput: () => {
           this.progressState.clickEffect = 'unknown'
@@ -645,7 +665,7 @@ class ClickExecution {
     // Hold effectfulInFlight across both Page.reload and reloadSettled so dialogs opened during reload attribute to this action rather than becoming ambiguous.
     this.progressState.clickEffect = 'unknown'
     waiter.clickSent()
-    this.effectfulInFlight += 1
+    this.beginEffect()
     this.input.onDocumentReloadStarted?.()
     try {
       await this.send('Page.reload', { ignoreCache: true })
@@ -966,6 +986,7 @@ class DialogResponder {
       'Nothing was clicked or typed: the extension opened a JavaScript dialog by itself before the first click. Recovery: none in this run; the chat can explain this part from source. See codebook://help/chrome-extension#DIALOG_UNDECLARED.',
     )
     this.journal(undefined, type, 'none', message)
+    this.input.onDialogBeforeAnyClick?.(this.lateRefusal)
   }
 
   private journal(

@@ -483,6 +483,27 @@
       "drawnAt": "2026-12-29",
       "cycle": "0204",
       "use": "what a visitor gets at a guarded page, VS Code, Claude Code extension: one run opened two addresses, paused three times in the middleware and its imported file, and showed that one of them is not guarded; replay after a restart"
+    },
+    {
+      "repository": "jammaru/sakutto",
+      "revision": "19baabb86d8ae6e43952eb5e242f78125728a516",
+      "drawnAt": "2026-12-29",
+      "cycle": "0214",
+      "use": "how the popup tells a PDF from a page as it opens, VS Code, Copilot Chat: one run paused five times from popup to service worker and back, every statement true; a PDF behind the popup was refused and a run without a click read as partial (both repaired); replay after a restart"
+    },
+    {
+      "repository": "garywill/BigSearch",
+      "revision": "e449ff47e233981890b0d085ee98fb88c577a647",
+      "drawnAt": "2026-12-29",
+      "cycle": "0214",
+      "use": "where the popup's search engines come from as it opens and how the last one is remembered, Devin Desktop, Devin Local: two stops explained truly, then the run stood at a stop that had been moved off its line and nobody could continue it (repaired)"
+    },
+    {
+      "repository": "deeppatel234/react-context-devtool",
+      "revision": "7aff242609af0d9ef570fd9d7af9ccf06e305cff",
+      "drawnAt": "2026-12-29",
+      "cycle": "0214",
+      "use": "by what an extension shows one popup on some pages and another on the rest, Devin Desktop, Devin Local: two runs, every statement true, the unseen half named as read from the source; a page behind the popup whose script reconnects to the service worker kept the start from ending, and the popup that the extension sets itself could not be named (both repaired); replay after a restart"
     }
   ]
 }

@@ -45,6 +45,6 @@ if [ -d node_modules/next ]; then
 else
   printf '{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"bundler","strict":true,"lib":["ES2022","DOM"]},"include":["src"]}\n' > tsconfig.json
 fi
-printf 'node_modules\n.next\nnext-env.d.ts\n*.tsbuildinfo\n' > .gitignore
+printf 'node_modules\n.next\nnext-env.d.ts\n*.tsbuildinfo\n' >> .gitignore
 git init -q .; git add -A; git -c user.name=qa -c user.email=qa@example.invalid commit -qm "made for tools/drive"
 mv "$target" "$ready"

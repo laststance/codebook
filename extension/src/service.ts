@@ -441,6 +441,7 @@ import { startSwiftTestHistory } from './utils/startSwiftTestHistory'
 import { StorageLockHeldError } from './utils/storageLockHeldError'
 import { studyErrorNamingCause } from './utils/studyErrorNamingCause'
 import { systemErrorCode } from './utils/systemErrorCode'
+import { takesNextClick } from './utils/takesNextClick'
 import { testRunnerFields } from './utils/testRunnerFields'
 import { testStopNotesOf } from './utils/testStopNotesOf'
 import { thrownMessage } from './utils/thrownMessage'
@@ -688,8 +689,8 @@ interface ChromeExtensionRecordState {
   >
   /** Whether the run waits for its editor window to come to the front, where alone the editor shows the extension. */
   awaitsWindow?: boolean
-  /** Lets `codebook_start` answer when that wait begins: the run waits only a minute, and the chat has to tell the learner in time. */
-  answerStart?: () => void
+  /** Let each `codebook_start` that waits answer when that wait begins, or at a stop of the opening: the run waits only a minute, and the chat has to tell the learner in time. A start that is sent again waits beside the first one. */
+  answerStart: Set<() => void>
   /** Stops listening to the run's changes once the run is released. */
   subscription?: { dispose(): void }
   /** The run's history, from its resolved declaration to its seal; absent when none could start ({@link historyUnavailable}). */
@@ -1505,7 +1506,10 @@ function acquiredRunsOf(record: StudyRecord): { stop(): Promise<unknown> }[] {
  * @example chromeExtensionRecordFields('chrome-extension').nodeEvents // => []
  */
 function chromeExtensionRecordFields(profile: string) {
-  const chromeExtension: ChromeExtensionRecordState = { clicks: new Map() }
+  const chromeExtension: ChromeExtensionRecordState = {
+    clicks: new Map(),
+    answerStart: new Set(),
+  }
   return profile === CHROME_EXTENSION_PROFILE
     ? { nodeEvents: [], chromeExtension }
     : {}
@@ -1673,7 +1677,7 @@ type ContinueAnswer =
       state: LiveStudy
     }
 
-/** What `codebook_start` answers: the run's receipt, and for a chrome-extension run also the loaded extension (`phase`, `extension`) or, when its preparation ended in an error, `failure` with the run's `state`. */
+/** What `codebook_start` answers: the run's receipt, and for a chrome-extension run also the loaded extension (`phase`, `extension`), the run's `state` beside them at a stop of the opening or, when its preparation ended in an error, `failure` with the `state`. */
 type StartAnswer = ReturnType<StudyService['start']> & {
   phase?: ChromeExtensionView['phase']
   extension?: ChromeExtensionView['extension']
@@ -3200,10 +3204,11 @@ export class StudyService {
 
   /**
    * Waits for a chrome-extension run's preparation and answers the start with what the run loaded (CR5): the manifest's `name`, `permissions` and `host_permissions`, or the refusal with the run's state beside it, so a pre-launch refusal reaches the chat in the answer of `codebook_start` itself.
-   * The wait ends after {@link StudyService.chromeExtensionStartAnswerMs}, before an MCP client gives up on the call (CR4), or once the run waits for its editor window; the chat then reads the run resource until the run is ready.
+   * The wait ends after {@link StudyService.chromeExtensionStartAnswerMs}, before an MCP client gives up on the call (CR4), once a stop of the opening is reached, or once the run waits for its editor window; the chat then reads the run resource until the run is ready.
    * @param receipt - The receipt of {@link StudyService.start}.
    * @returns
    * - the receipt with `phase` and `extension` once the run is ready
+   * - the same with `phase` `paused` and the run's `state` when the extension reached a stop of its opening
    * - the receipt with `failure` (the described error) and `state` when the preparation ended in an error
    * - the receipt with the preparation `phase` reached (no `extension`) when the preparation is still under way then, with `whileAsking` when it waits for the learner
    * @example await this.chromeExtensionStartAnswer(receipt) // => { ...receipt, phase: 'ready', extension: { manifest: { name: 'Demo', permissions: ['storage'], hostPermissions: [] }, … } }
@@ -3228,28 +3233,45 @@ export class StudyService {
       ...(isPrepared
         ? { extension: view?.extension }
         : this.openQuestionOf(this.readRun(record), { state: 'preparing' })),
+      // The extension stands at a stop of its opening: the chat explains it from this answer, as from a continuation's.
+      ...(view?.phase === 'paused' ? { state: this.state(record) } : {}),
     }
   }
 
   /**
-   * Waits for the preparation of a chrome-extension run, but no longer than a start may take, and not while the run waits for its editor window.
+   * Waits for the preparation of a chrome-extension run, but no longer than a start may take, and neither while the run waits for its editor window nor while the extension stands at a stop of its opening.
    * Called by {@link StudyService.chromeExtensionStartAnswer}.
    * @param record - The run.
-   * @returns `true` when the preparation ended, also with an error the record holds.
+   * @returns `true` when the preparation ended, also with an error the record holds, or stands at such a stop.
    * @example await this.isExtensionPreparedInTime(record) // => false while the learner looks at another window
    */
   private async isExtensionPreparedInTime(
     record: StudyRecord,
   ): Promise<boolean> {
     const extension = record.chromeExtension
-    const windowAwaited = new Promise<void>((resolve) => {
-      if (extension) extension.answerStart = resolve
+    // A start that is sent again finds the stop that answered the first one.
+    if (this.standsAtOpeningStop(record)) return true
+    let answer: () => void = () => undefined
+    const isHeld = new Promise<void>((resolve) => {
+      answer = resolve
     })
+    extension?.answerStart.add(answer)
     const hasNews = await settledWithin(
-      Promise.race([record.preparation, windowAwaited]),
+      Promise.race([record.preparation, isHeld]),
       this.chromeExtensionStartAnswerMs,
     )
+    extension?.answerStart.delete(answer)
     return hasNews && !extension?.awaitsWindow
+  }
+
+  /** Whether a chrome-extension run stands at a stop of its opening whose values are read, so that the chat can explain it. @example this.standsAtOpeningStop(record) // => false once the run was ready */
+  private standsAtOpeningStop(record: StudyRecord): boolean {
+    const view = record.chromeExtension?.run?.view()
+    return (
+      !record.prepared &&
+      view?.phase === 'paused' &&
+      view.pauses.every(({ status }) => status !== 'capturing')
+    )
   }
 
   /**
@@ -10330,6 +10352,12 @@ export class StudyService {
       )
     this.presentationController?.assertPresentationIdle()
     const run = record.chromeExtension.run
+    // Only a continuation ends the opening here; waiting for the run would end at the pause's own limit.
+    if (!record.prepared && run?.view().phase === 'paused')
+      throw new StudyError(
+        'RUN_PAUSED',
+        'A stop is paused; continue it before the next click.',
+      )
     if (
       !run ||
       !record.prepared ||
@@ -10440,7 +10468,7 @@ export class StudyService {
    * @param input - The continuation arguments.
    * @param startedAtMs - When the call began, for the call's budget.
    * @param signal - The request's cancellation.
-   * @returns The acknowledgement; with `answer: "next"` also `next` (`observation`, `result`, `failure` or `stopped`; absent at the bound) and the run's `state`.
+   * @returns The acknowledgement; with `answer: "next"` also `next` (`observation`, `ready` once the opening or a click's work has ended and the next click can be sent, `result`, `failure` or `stopped`; absent at the bound) and the run's `state`.
    * @throws What {@link StudyService.continueChromeExtension} throws.
    * @example await this.continueChromeExtensionToNextState(record, args, this.now()) // => { accepted: true, runUri, next: 'result', state }
    */
@@ -10450,16 +10478,10 @@ export class StudyService {
     startedAtMs: number,
     signal?: AbortSignal,
   ): Promise<ContinueAnswer> {
-    // The pauses open before the continuation tell the next one from those being continued.
-    const generationsBefore = new Set(
-      (record.chromeExtension.run?.view().pauses ?? []).map(
-        (pause) => pause.generation,
-      ),
-    )
     const receipt = await this.continue(input)
     if (input.answer !== 'next') return receipt
     const next = await this.waitForContinuation(
-      () => this.nextChromeExtensionStep(record, generationsBefore),
+      () => this.nextChromeExtensionStep(record, input.generation),
       startedAtMs,
       signal,
     )
@@ -10469,19 +10491,20 @@ export class StudyService {
   /**
    * Reads what a continued chrome-extension run did, at every turn of the wait of {@link StudyService.continueChromeExtensionToNextState}.
    * @param record - The chrome-extension run.
-   * @param generationsBefore - The generations of the pauses open when the call began.
+   * @param continued - The generation of the pause that was continued; another one, also one that was open beside it, is the next step.
    * @returns
    * - `'failure'` once the run failed or has an error
    * - `'result'` once the run completed (also while it is already released)
    * - `'stopped'` once a run that did not complete is stopping or stopped
-   * - `'observation'` once a declared pause that was not open before is open
+   * - `'observation'` once another declared pause is open and its values are read
+   * - `'ready'` once nothing is paused or under way and the next declared click can be sent
    * - `undefined` while the run is still on its way
-   * @example this.nextChromeExtensionStep(record, new Set([1])) // => 'observation' once generation 2 is paused
+   * @example this.nextChromeExtensionStep(record, 1) // => 'observation' once generation 2 is paused
    */
   private nextChromeExtensionStep(
     record: ChromeExtensionStudyRecord,
-    generationsBefore: ReadonlySet<number>,
-  ): 'failure' | 'result' | 'stopped' | 'observation' | undefined {
+    continued: number,
+  ): 'failure' | 'result' | 'stopped' | 'observation' | 'ready' | undefined {
     // The whole-run deadline is the run's own end: apply it now, so the answer carries it.
     this.expireAtDeadline(record)
     this.adoptChromeExtensionEnd(record)
@@ -10493,9 +10516,12 @@ export class StudyService {
       (pause) =>
         pause.kind === 'declared' &&
         pause.continueArguments !== undefined &&
-        !generationsBefore.has(pause.generation),
+        pause.generation !== continued &&
+        // A pause is told with its values.
+        pause.status !== 'capturing',
     )
-    return isNewPause ? 'observation' : undefined
+    if (isNewPause) return 'observation'
+    return record.prepared && view && takesNextClick(view) ? 'ready' : undefined
   }
 
   /**
@@ -10638,13 +10664,16 @@ export class StudyService {
       historyUnavailable: () => record.chromeExtension?.historyUnavailable,
       onWindowAwaited: (isAwaited) => {
         state.awaitsWindow = isAwaited
-        if (isAwaited) state.answerStart?.()
+        if (isAwaited) for (const answer of state.answerStart) answer()
       },
     })
     state.run = run
-    state.subscription = run.onDidChange(() =>
-      this.adoptChromeExtensionEnd(record),
-    )
+    state.subscription = run.onDidChange(() => {
+      this.adoptChromeExtensionEnd(record)
+      // A stop at the opening holds the preparation: the chat gets its answer now, with the pause and its values.
+      if (this.standsAtOpeningStop(record))
+        for (const answer of state.answerStart) answer()
+    })
     if (this.stopping || record.stopping) return
     await run.prepare()
     record.prepared = true
@@ -10703,6 +10732,8 @@ export class StudyService {
       {
         failureCode: view?.runFailure?.code,
         observed: view?.observed,
+        requests: view?.requests,
+        stopsMissed: view?.stopsMissed,
       },
       this.chromeExtensionHistorySealBoundMs,
     )

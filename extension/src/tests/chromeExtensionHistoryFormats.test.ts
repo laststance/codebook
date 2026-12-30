@@ -15,6 +15,11 @@ import {
 } from '../chromeExtensionHistorySchemas'
 import type { ExtensionHistoryPause } from '../chromeExtensionHistorySink'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import {
+  acceptExtensionHistoryEntry,
+  newExtensionJournalProgress,
+} from '../utils/extensionHistoryJournalRules'
+import type { ExtensionRequestsFact } from '../utils/extensionRequestsFact'
 
 import {
   capturedStop,
@@ -46,6 +51,37 @@ const WORKER_PAUSE: ExtensionHistoryPause = {
   stopIndex: 2,
   targetUrl: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/worker.js',
   workerGeneration: 1,
+}
+
+/** What a popup sent while it opened, up to its first stop. */
+const OPENING_REQUESTS: ExtensionRequestsFact = {
+  operation: 0,
+  requests: [
+    {
+      sentBy: 'surface',
+      method: 'GET',
+      host: '127.0.0.1:4230',
+      path: '/links',
+      type: 'fetch',
+      sentAfterMs: 12,
+      state: 'answered',
+      status: 200,
+    },
+  ],
+  omitted: 0,
+  resources: 0,
+  settled: true,
+  sentence:
+    'Before any operation, Codebook observed 1 request of the extension: the popup sent GET 127.0.0.1:4230/links (12 ms after the start of the opening, status 200 received).',
+}
+const NO_REQUESTS: ExtensionRequestsFact = {
+  operation: 1,
+  requests: [],
+  omitted: 0,
+  resources: 0,
+  settled: true,
+  sentence:
+    "No request of the extension was observed between operation 1's input and this pause.",
 }
 
 /** Generous recorder-start bound for real-disk history tests under c8 coverage load (production keeps EXTENSION_HISTORY_START_BOUND_MS). */
@@ -96,120 +132,196 @@ async function readJson(folder: string, name: string): Promise<unknown> {
   return JSON.parse(await readFile(join(folder, name), 'utf8'))
 }
 
-// protects=an unpacked run still writes the header keys and header format older versions read, and seals with version 1; fails_when=the header gains a key (build), takes format 2, or the seal version moves; no_claim=that an older build opens it (the strict schema is pinned by the key list)
-test('a complete unpacked history keeps the header format 1 keys that older versions read', async (context) => {
-  // Arrange
-  const header = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
-
-  // Act
-  const { store, folder } = await completeHistory(context, header, [
-    capturedStop({ stopIndex: 1, context: 'page' }),
-    capturedStop({ stopIndex: 2, context: 'service-worker' }),
-  ])
+/** Gives a saved history the header that an earlier Codebook wrote for the same run. */
+async function restampHeader(
+  folder: string,
+  formatVersion: number,
+): Promise<void> {
   const stored = await readJson(folder, 'header.json')
-  const seal = await readJson(folder, 'sealed.json')
-  const history = await store.read(header.studyId)
-
-  // Assert
-  assert.deepEqual(Object.keys(stored as object).sort(), [
-    'chrome',
-    'createdAt',
-    'declaredStops',
-    'extension',
-    'formatVersion',
-    'instanceId',
-    'profile',
-    'question',
-    'repositoryRevision',
-    'runId',
-    'studyId',
-    'surface',
-    'workspaceKey',
-  ])
-  assert.equal((stored as { formatVersion: number }).formatVersion, 1)
-  assert.equal((seal as { version: number }).version, 1)
-  assert.equal(history.status, 'complete')
-  assert.equal(history.header.formatVersion, 1)
-})
-
-// protects=a wxt-build run writes header format 2 with its build facts, the seal stays version 1, and the history is listed and opened; fails_when=the build fact is dropped, the header stays format 1, the seal version follows the header, or the history is not listed or opened; no_claim=a real WXT build (the build facts are handed in by hand)
-test('a complete wxt-build history is written as header format 2 with its build facts, sealed at version 1, listed and opened', async (context) => {
-  // Arrange
-  const header = {
-    ...extensionHistoryHeader(EXTENSION_WORKSPACE_KEY),
-    build: { tool: 'wxt' as const, version: '0.20.6' },
-  }
-
-  // Act
-  const { store, folder } = await completeHistory(context, header, [
-    capturedStop({ stopIndex: 1, context: 'page' }),
-    capturedStop({ stopIndex: 2, context: 'service-worker' }),
-  ])
-  const stored = await readJson(folder, 'header.json')
-  const seal = await readJson(folder, 'sealed.json')
-  const listed = await store.list()
-  const history = await store.read(header.studyId)
-
-  // Assert
-  assert.equal((stored as { formatVersion: number }).formatVersion, 2)
-  assert.deepEqual((stored as { build: unknown }).build, {
-    tool: 'wxt',
-    version: '0.20.6',
-  })
-  assert.equal((seal as { version: number }).version, 1)
-  assert.deepEqual(
-    listed.map((summary) => [summary.studyId, summary.status]),
-    [[header.studyId, 'complete']],
+  await writeFile(
+    join(folder, 'header.json'),
+    JSON.stringify({ ...(stored as object), formatVersion }),
   )
-  assert.equal(history.header.formatVersion, 2)
-  assert.deepEqual(history.header.build, { tool: 'wxt', version: '0.20.6' })
-})
+}
 
-// protects=a run of a project's own build, or with more stops than the first formats hold, is saved, listed and opened as format 4, while every other run keeps the format older versions read; fails_when=such a run is not saved, or a run older versions could open moves to format 4; no_claim=a real build
-test('a project build and a run of eight stops are written as header format 4, listed and opened', async (context) => {
+// protects=a popup history that an earlier Codebook saved as format 1, 2 or 4 still opens whole after the update to format 5; fails_when=one of them is refused, listed as partial or loses its build facts; no_claim=the bytes a real earlier version wrote (the header is given its number by hand; its keys are the ones listed here)
+test('popup histories saved in formats 1, 2 and 4 still open complete', async (context) => {
   // Arrange
   const base = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
   const captures: [CapturedExtensionStop, CapturedExtensionStop] = [
     capturedStop({ stopIndex: 1, context: 'page' }),
     capturedStop({ stopIndex: 2, context: 'service-worker' }),
   ]
-  const built = {
-    ...base,
-    build: { tool: 'project' as const, folder: 'dist', script: 'build' },
-  }
-  const manyStops = {
-    ...base,
-    declaredStops: [
-      ...base.declaredStops,
-      ...[3, 4, 5, 6, 7, 8].map((index) => ({
-        index,
-        path: 'popup.js',
-        line: index,
-        context: 'page',
-      })),
-    ],
-  }
+  const unpacked = await completeHistory(context, base, captures)
+  const wxt = await completeHistory(
+    context,
+    { ...base, build: { tool: 'wxt', version: '0.20.6' } },
+    captures,
+  )
+  const project = await completeHistory(
+    context,
+    { ...base, build: { tool: 'project', folder: 'dist', script: 'build' } },
+    captures,
+  )
+  await restampHeader(unpacked.folder, 1)
+  await restampHeader(wxt.folder, 2)
+  await restampHeader(project.folder, 4)
 
   // Act
-  const ofBuild = await completeHistory(context, built, captures)
-  const ofStops = await completeHistory(context, manyStops, captures)
-  const buildHistory = await ofBuild.store.read(base.studyId)
-  const stopsHistory = await ofStops.store.read(base.studyId)
+  const ofUnpacked = await unpacked.store.read(base.studyId)
+  const ofWxt = await wxt.store.read(base.studyId)
+  const ofProject = await project.store.read(base.studyId)
+  const listed = await unpacked.store.list()
 
   // Assert
-  assert.equal(buildHistory.header.formatVersion, 4)
-  assert.deepEqual(buildHistory.header.build, {
+  assert.deepEqual(
+    Object.keys(
+      (await readJson(unpacked.folder, 'header.json')) as object,
+    ).toSorted(),
+    [
+      'chrome',
+      'createdAt',
+      'declaredStops',
+      'extension',
+      'formatVersion',
+      'instanceId',
+      'profile',
+      'question',
+      'repositoryRevision',
+      'runId',
+      'studyId',
+      'surface',
+      'workspaceKey',
+    ],
+  )
+  assert.equal(ofUnpacked.header.formatVersion, 1)
+  assert.equal(ofUnpacked.status, 'complete')
+  assert.equal(ofWxt.header.formatVersion, 2)
+  assert.deepEqual(ofWxt.header.build, { tool: 'wxt', version: '0.20.6' })
+  assert.equal(ofWxt.status, 'complete')
+  assert.equal(ofProject.header.formatVersion, 4)
+  assert.deepEqual(ofProject.header.build, {
     tool: 'project',
     folder: 'dist',
     script: 'build',
   })
-  assert.equal((await ofBuild.store.list()).length, 1)
-  assert.equal(stopsHistory.header.formatVersion, 4)
-  assert.equal(stopsHistory.header.declaredStops.length, 8)
+  assert.equal(ofProject.status, 'complete')
+  assert.deepEqual(
+    listed.map((summary) => [summary.studyId, summary.status]),
+    [[base.studyId, 'complete']],
+  )
 })
 
-// protects=a header of a format above 4 is refused with the format-newer sentence, and its folder is neither listed nor deleted; fails_when=format 5 parses, fails with a schema dump, or its files are removed; no_claim=what a newer Codebook writes into it
-test('a header of format 5 is refused with the format-newer sentence and its folder stays on disk', async (context) => {
+// protects=a new popup run is saved as format 5, sealed at version 1, listed and opened, with the operation of a stop, the page behind the popup, the requests of a captured and of an uncaptured pause, those of each operation and the reason of a missed stop; fails_when=one of them is dropped, or the header takes a format whose readers would refuse them; no_claim=that a real run tells them (chromeExtensionRequests.test.ts)
+test('a new popup history is written as format 5 and keeps what the extension sent, the operations of its stops and the stops it missed', async (context) => {
+  // Arrange
+  const base = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  const header = {
+    ...base,
+    declaredStops: [
+      { index: 1, path: 'popup.js', line: 3, context: 'page', afterClick: 0 },
+      { index: 2, path: 'worker.js', line: 5, context: 'service-worker' },
+      { index: 3, path: 'popup.js', line: 9, context: 'page', afterClick: 1 },
+    ],
+    tab: { title: 'An article' },
+  }
+  const { store, learningDirectory } = await openExtensionStore(context)
+  const begun = await ChromeExtensionHistoryRecorder.begin({
+    start: () => store.start(header),
+    describeCause: String,
+    summarize: (studyId) => store.summarize(studyId),
+    startBoundMs: HISTORY_TEST_START_BOUND_MS,
+  })
+  assert.ok('recorder' in begun)
+  const { recorder } = begun
+
+  // Act
+  recorder.pauseOpened(PAGE_PAUSE)
+  recorder.captured(
+    PAGE_PAUSE.pauseId,
+    capturedStop({ stopIndex: 1, context: 'page' }),
+  )
+  recorder.requestsRead(PAGE_PAUSE.pauseId, OPENING_REQUESTS)
+  recorder.pauseClosed(PAGE_PAUSE.pauseId, 'continue')
+  recorder.pauseOpened(WORKER_PAUSE)
+  recorder.requestsRead(WORKER_PAUSE.pauseId, NO_REQUESTS)
+  recorder.pauseClosed(WORKER_PAUSE.pauseId, 'continue')
+  recorder.resultObserved(
+    {
+      kind: 'text',
+      before: { value: 'idle' },
+      after: { value: 'pong' },
+      changed: true,
+      observedAtMs: 900,
+    },
+    {
+      requests: [OPENING_REQUESTS],
+      stopsMissed: [{ stop: 3, reason: 'operation-not-performed' }],
+    },
+  )
+  await recorder.seal({}, 5_000)
+  const folder = join(learningDirectory, 'chrome-extensions.v1', base.studyId)
+  const seal = await readJson(folder, 'sealed.json')
+  const history = await store.read(base.studyId)
+  const [listed] = await store.list()
+
+  // Assert
+  assert.equal(history.header.formatVersion, 5)
+  assert.equal((seal as { version: number }).version, 1)
+  assert.equal(listed?.studyId, base.studyId)
+  assert.deepEqual(history.header.tab, { title: 'An article' })
+  assert.deepEqual(
+    history.header.declaredStops.map(({ afterClick }) => afterClick),
+    [0, undefined, 1],
+  )
+  const closes = history.entries.filter((entry) => entry.type === 'pause-close')
+  const result = history.entries.find((entry) => entry.type === 'result')
+  assert.deepEqual(
+    closes.map(({ requests }) => requests),
+    [OPENING_REQUESTS, NO_REQUESTS],
+  )
+  assert.deepEqual(result?.requests, [OPENING_REQUESTS])
+  assert.deepEqual(result?.stopsMissed, [
+    { stop: 3, reason: 'operation-not-performed' },
+  ])
+})
+
+// protects=a history of an earlier format never holds the fields that only format 5 has, whose readers would refuse the whole history; fails_when=an entry with requests or missed stops is accepted under formats 1 to 4; no_claim=what the writer does with such a run (it stamps format 5)
+test('requests and missed stops are refused in a history of format 4', () => {
+  // Arrange
+  const header = {
+    ...extensionHistoryHeader(EXTENSION_WORKSPACE_KEY),
+    formatVersion: 4 as const,
+  }
+  const result = {
+    type: 'result' as const,
+    sequence: 1,
+    elapsedMs: 10,
+    outcome: 'unavailable' as const,
+  }
+
+  // Act, Assert
+  assert.throws(() =>
+    acceptExtensionHistoryEntry(
+      newExtensionJournalProgress(),
+      { ...result, requests: [OPENING_REQUESTS] },
+      header,
+    ),
+  )
+  assert.throws(() =>
+    acceptExtensionHistoryEntry(
+      newExtensionJournalProgress(),
+      { ...result, stopsMissed: [{ stop: 1, reason: 'not-seen' }] },
+      header,
+    ),
+  )
+  assert.doesNotThrow(() =>
+    acceptExtensionHistoryEntry(newExtensionJournalProgress(), result, header),
+  )
+})
+
+// protects=a header of a format above 5 is refused with the format-newer sentence, and its folder is neither listed nor deleted; fails_when=format 6 parses, fails with a schema dump, or its files are removed; no_claim=what a newer Codebook writes into it
+test('a header of format 6 is refused with the format-newer sentence and its folder stays on disk', async (context) => {
   // Arrange
   const header = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
   const { store, folder } = await completeHistory(context, header, [
@@ -219,7 +331,7 @@ test('a header of format 5 is refused with the format-newer sentence and its fol
   const stored = (await readJson(folder, 'header.json')) as object
   const newer = {
     ...stored,
-    formatVersion: 5,
+    formatVersion: 6,
     build: { tool: 'wxt', version: '0.20.6' },
   }
   await writeFile(join(folder, 'header.json'), JSON.stringify(newer))

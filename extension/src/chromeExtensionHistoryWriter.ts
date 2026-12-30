@@ -16,7 +16,7 @@ import {
   EXTENSION_HISTORY_MAX_ENTRIES,
   EXTENSION_HISTORY_SEAL_LIMIT_BYTES,
   EXTENSION_HISTORY_TERMINAL_RESERVE_ENTRIES,
-  RECORDING_TERMINAL_RESERVE_BYTES,
+  EXTENSION_HISTORY_TERMINAL_RESERVE_BYTES,
 } from './constants'
 import type { StudyId } from './domainTypes'
 import type {
@@ -87,7 +87,7 @@ class ExtensionWriterRules implements HistoryWriterRules<ExtensionHistoryTypes> 
   ): { bytes: number; entries: number } | undefined {
     return entry.type === 'frame' && entry.kind === 'stream'
       ? {
-          bytes: RECORDING_TERMINAL_RESERVE_BYTES,
+          bytes: EXTENSION_HISTORY_TERMINAL_RESERVE_BYTES,
           entries: EXTENSION_HISTORY_TERMINAL_RESERVE_ENTRIES,
         }
       : undefined

@@ -8,6 +8,8 @@ import { describeChromeExtensionViewStatus } from '../utils/describeChromeExtens
 import {
   createRunHarness,
   manualClock,
+  type TextRead,
+  resolvedHarnessRun,
 } from './utils/chromeExtensionRunHarness'
 import { defer } from './utils/defer'
 
@@ -54,8 +56,8 @@ test('journals every phase from starting to ready in order', async () => {
     'installing',
     'opening',
     'attaching',
-    'waking',
     'arming',
+    'opened',
     'ready',
   ])
   assert.equal(harness.run.view().phase, 'ready')
@@ -80,7 +82,7 @@ test('the run names its declared stop files in the viewport identity', async () 
 })
 
 // Value: protects=CR15, acceptance 5: a failure while waiting for the worker is journaled up to that phase and the run cleans up in the fixed order; fails_when=the phase before the failure is not journaled, the run stays open, or the browser closes before the debugger is released; no_claim=the debugger's own error text (pt1)
-test('a failure in waking journals the phases up to it, fails the run and cleans up in order', async () => {
+test('a worker that does not start while the extension opens fails the run, journals the phases up to it and cleans up in order', async () => {
   // Arrange
   const harness = createRunHarness({
     debuggerFailure: {
@@ -104,13 +106,15 @@ test('a failure in waking journals the phases up to it, fails the run and cleans
     'installing',
     'opening',
     'attaching',
-    'waking',
+    'arming',
+    'opened',
   ])
   assert.equal(harness.run.view().phase, 'failed')
-  // no surface, no executor: only the debugger, the browser and the lease are left to end
+  // No surface was seen: only the debugger, what answers dialogs, the browser and the lease are left to end.
   assert.deepEqual(cleanupSteps(harness.log), [
     'debugger.browserClosing',
     'debugger.release',
+    'executor.dispose',
     'browser.close',
     'viewport.close',
   ])
@@ -281,17 +285,13 @@ test('the whole-run deadline fails a ready run and cleans it up', async () => {
 function harnessWithHeldResultRead(
   behaviour: Parameters<typeof createRunHarness>[0] = {},
 ) {
-  const held = defer<Record<string, unknown>>()
+  const held = defer<TextRead>()
   let reads = 0
   const harness = createRunHarness({
     ...behaviour,
-    surfaceAnswers: {
-      'Runtime.evaluate': () => {
-        reads += 1
-        return reads === 1
-          ? { result: { value: { text: 'before' } } }
-          : held.promise
-      },
+    readText: () => {
+      reads += 1
+      return reads === 1 ? { text: 'before' } : held.promise
     },
   })
   return { harness, held, reads: (): number => reads }
@@ -376,7 +376,7 @@ test('stopping while the result is read keeps no observation, even when the read
   await waitUntil(() => reads() >= 2, 'the after-click read to start')
   // Act
   const stopping = harness.run.stop()
-  held.resolve({ result: { value: { text: 'after' } } })
+  held.resolve({ text: 'after' })
   await stopping
   // gstack-timing-ok: a negative check; a slow runner can only miss a wrong store, never fail a correct run
   await new Promise((resolve) => setTimeout(resolve, 20))
@@ -404,7 +404,7 @@ test('the whole-run deadline during the result read fails the run and stores no 
   await waitUntil(() => reads() >= 2, 'the after-click read to start')
   // Act
   await waitUntil(() => harness.run.view().phase === 'failed', 'the deadline')
-  held.resolve({ result: { value: { text: 'after' } } })
+  held.resolve({ text: 'after' })
   // gstack-timing-ok: a negative check; a slow runner can only miss a wrong store, never fail a correct run
   await new Promise((resolve) => setTimeout(resolve, 20))
   // Assert
@@ -500,17 +500,13 @@ test("lists the close of the extension's own copy of the surface page as an inte
   await harness.run.stop()
 })
 
-// Value: protects=stops in the worker of a page that starts it again and again: the page is opened only once the debugger is attached, so the worker starts under it; fails_when=the page is opened before the attach, or armed stops wait for a page that never opens, or the second opening is told to nobody; no_claim=the launch that leaves the page, and a real debugger
-test('opens a waiting surface after the debugger attached and before the stops are armed, and says so', async () => {
+// Value: protects=the extension's own code runs once, after the debugger knows the stops, its worker starts before the surface asks it anything, and the scripts of the pages behind the popup run on only once the worker they wake can be paused; fails_when=the popup goes to its own page, or those pages run on, before the stops are registered, or while the worker still starts, or the other stops are awaited before the page is there; seam=the harness's debugger and connection; no_claim=that a real debugger pauses at a first statement (tools/drive, extension-opening)
+test('opens the popup after the debugger knows the stops and the worker runs', async () => {
   // Arrange
-  const waitingUrl = 'chrome-extension://abc/manifest.json'
-  const opened: string[] = []
   const harness = createRunHarness({
-    waitingSurfaceUrl: waitingUrl,
     surfaceAnswers: {
       'Page.navigate': (params) => {
-        opened.push(String(params.url))
-        harness.log.push('surface.open')
+        harness.log.push(`surface.open ${String(params.url)}`)
         return {}
       },
     },
@@ -518,26 +514,54 @@ test('opens a waiting surface after the debugger attached and before the stops a
   // Act
   await harness.run.prepare()
   // Assert
-  assert.equal(harness.debuggerState.input?.waitingSurfaceUrl, waitingUrl)
-  assert.equal(opened.length, 1)
-  assert.notEqual(opened[0], waitingUrl)
+  assert.equal(
+    harness.debuggerState.input?.waitingSurfaceUrl,
+    'chrome-extension://abcdefghijklmnopabcdefghijklmnop/manifest.json',
+  )
   assert.deepEqual(
     harness.log.filter((entry) =>
-      [
-        'debugger.attach',
-        'surface.open',
-        'intervention:open-surface-under-debugger',
-        'debugger.armStops',
-      ].includes(entry),
+      /^(?:debugger|surface|browser\.release)/.test(entry),
     ),
     [
       'debugger.attach',
-      'surface.open',
-      'intervention:open-surface-under-debugger',
+      'debugger.registerStops',
+      'browser.releasePages',
+      'debugger.waitForWorker',
+      'surface.open chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html',
       'debugger.armStops',
+      'debugger.markReady',
     ],
   )
   await harness.run.stop()
+})
+
+// Value: protects=Stop holds at every step of the opening: the extension's own code does not begin after it; fails_when=the popup still goes to its own page when Stop comes while the pages behind it are let go; seam=the harness's browser; no_claim=how Chrome ends
+test('a Stop while the pages behind the popup are let go keeps the popup from opening', async () => {
+  // Arrange
+  let stopped: Promise<unknown> | undefined
+  const opened: string[] = []
+  const popupOnly = resolvedHarnessRun()
+  const harness = createRunHarness({
+    // Without a stop in the worker nothing else is awaited before the popup's own page.
+    resolved: {
+      ...popupOnly,
+      stops: popupOnly.stops.filter(({ context }) => context === 'page'),
+    },
+    onPagesReleased: () => {
+      stopped = harness.run.stop()
+    },
+    surfaceAnswers: {
+      'Page.navigate': (params) => {
+        opened.push(String(params.url))
+        return {}
+      },
+    },
+  })
+  // Act
+  await harness.run.prepare().catch(() => undefined)
+  await stopped
+  // Assert
+  assert.deepEqual(opened, [])
 })
 
 // Value: protects=N62-2: a launch that closed nothing lists no close; fails_when=the close intervention is listed without a closed page; no_claim=the launch's close itself

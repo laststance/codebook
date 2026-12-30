@@ -185,7 +185,7 @@ const configuredCitedFactSchema = z.union([
 ])
 export type ConfiguredCitedFact = z.infer<typeof configuredCitedFactSchema>
 /** An upper-case HTTP method token as a saved request fact (`apiRequest`, `pageRequests`) names it, or {@link REDACTION_MASK} in Format 28 when the method collided with a learner secret. */
-const requestMethodSchema = z.union([
+export const requestMethodSchema = z.union([
   z.literal(REDACTION_MASK),
   z
     .string()
@@ -196,7 +196,7 @@ const requestMethodSchema = z.union([
     ),
 ])
 /** A request's pathname as a saved request fact (`apiRequest`, `pageRequests`) keeps it: at most {@link API_REQUEST_PATH_LIMIT_CHARS} characters, never a query, a fragment or a control character. {@link keptRequestPathOf} gives every new path this shape (the path as sent, or `/[masked]`); a study saved earlier may hold a path with a `[masked]` segment or one cut at the bound. */
-const requestPathSchema = z
+export const requestPathSchema = z
   .string()
   .max(API_REQUEST_PATH_LIMIT_CHARS)
   .regex(
@@ -249,6 +249,22 @@ const apiRequestFactSchema = z.union([
     ),
 ])
 export type ApiRequestFact = z.infer<typeof apiRequestFactSchema>
+/** How far a request had come, and when it left; the same for a page run and for an extension run. */
+export const observedRequestShape = {
+  /** Milliseconds between the window's start and the request. */
+  sentAfterMs: z.number().int().nonnegative(),
+  /** How far the request has come: no end seen yet, the response's status code arrived (its body may still be arriving), or the load failed or was cancelled. */
+  state: z.enum(['unanswered', 'answered', 'failed']),
+  /** The response's status code, when `state` is `answered`. */
+  status: z
+    .number()
+    .int()
+    .min(PAGE_REQUEST_STATUS_MIN)
+    .max(PAGE_REQUEST_STATUS_MAX)
+    .optional(),
+  /** Present only when the answer did not come straight from the network: the browser's own cache (memory, disk or prefetch; it may have confirmed the answer with the server) or a service worker (it may have passed the request on), and Codebook did not observe whether the application's server was asked. */
+  answeredBy: z.enum(['browser-cache', 'service-worker']).optional(),
+}
 /** One request of the page to the application as a pause's `pageRequests` fact lists it: its method and path, never a query, a fragment, a header or a body. */
 const pageRequestSchema = z
   .strictObject({
@@ -257,19 +273,7 @@ const pageRequestSchema = z
     path: requestPathSchema,
     /** The resource type of `Network.requestWillBeSent`, in lower case. */
     type: z.enum(['document', 'xhr', 'fetch']),
-    /** Milliseconds between the window's start and the request. */
-    sentAfterMs: z.number().int().nonnegative(),
-    /** How far the request has come: no end seen yet, the response's status code arrived (its body may still be arriving), or the load failed or was cancelled. */
-    state: z.enum(['unanswered', 'answered', 'failed']),
-    /** The response's status code, when `state` is `answered`. */
-    status: z
-      .number()
-      .int()
-      .min(PAGE_REQUEST_STATUS_MIN)
-      .max(PAGE_REQUEST_STATUS_MAX)
-      .optional(),
-    /** Present only when the answer did not come straight from the network: the browser's own cache (memory, disk or prefetch; it may have confirmed the answer with the server) or a service worker (it may have passed the request on), and Codebook did not observe whether the application's server was asked. */
-    answeredBy: z.enum(['browser-cache', 'service-worker']).optional(),
+    ...observedRequestShape,
   })
   // A status code arrives with an answer only.
   .refine(
@@ -277,7 +281,7 @@ const pageRequestSchema = z
     'Use a status only with state answered.',
   )
 /** The sentence of a saved `pageRequests` fact: never empty, within {@link PAGE_REQUESTS_SENTENCE_LIMIT_CHARS}, on one line. */
-const pageRequestsSentenceSchema = z
+export const pageRequestsSentenceSchema = z
   .string()
   .min(1)
   .max(PAGE_REQUESTS_SENTENCE_LIMIT_CHARS)

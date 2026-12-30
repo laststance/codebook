@@ -329,6 +329,7 @@ test('codebook_continue with answer next names the result once the run completed
   context.after(() => harness.close())
   const started = await startFakeChromeExtensionRun(harness)
   await started.service.performAction(clickInput(started, 'click-1'))
+  started.run.isWorkingAfterContinue = true
   const generation = started.run.pauseAt(1)
   // Act
   const waiting = started.service.continueToNextState({

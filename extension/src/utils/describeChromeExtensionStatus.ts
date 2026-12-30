@@ -86,6 +86,7 @@ const FIXED_LIVE_PHASE_TEXT: Partial<Record<ChromeExtensionPhase, string>> = {
   installing: 'Installing extension…',
   waking: 'Waiting for the service worker…',
   arming: 'Setting stops…',
+  opened: 'The extension opens…',
   observing: 'Reading the result…',
 }
 
@@ -114,6 +115,7 @@ function describeLivePhase(input: ChromeExtensionStatusInput): string {
 function describeReady(input: ChromeExtensionStatusInput): string {
   if (input.dispatchedClickTitle !== undefined)
     return `Performed "${input.dispatchedClickTitle}" (${input.clicksPerformed} of ${input.clicksDeclared})`
+  if (input.clicksDeclared === 0) return 'The extension has opened'
   return `Waiting for chat · next action ${input.clicksPerformed + 1} of ${input.clicksDeclared}`
 }
 
@@ -141,7 +143,10 @@ export function describeChromeExtensionStatus(
     const result = `result ${input.observationResult ?? 'unavailable'}`
     return {
       statusItem: `Run finished · ${stops} · ${result}`,
-      viewportPhase: `actions ${input.clicksPerformed}/${input.clicksDeclared} · ${stops} · ${result}`,
+      viewportPhase:
+        input.clicksDeclared === 0
+          ? `${stops} · ${result}`
+          : `actions ${input.clicksPerformed}/${input.clicksDeclared} · ${stops} · ${result}`,
     }
   }
   const text = describeLivePhase(input)

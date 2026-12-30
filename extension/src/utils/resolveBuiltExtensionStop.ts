@@ -72,6 +72,7 @@ export async function resolveBuiltExtensionStop(options: {
     absolutePath: outcome.sourcePath,
     line: stop.line,
     context: stop.context,
+    ...(stop.afterClick === undefined ? {} : { afterClick: stop.afterClick }),
     sha256: outcome.sha256,
     executedText: outcome.executedText,
     ...(outcome.mapSource === undefined

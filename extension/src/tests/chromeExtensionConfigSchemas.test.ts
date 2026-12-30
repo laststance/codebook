@@ -111,12 +111,11 @@ test('a click title of 81 characters is refused and 80 is accepted', () => {
   assert.match(refusal.message, /^configuration\.clicks\[0\]\.title: /)
 })
 
-test('zero actions and nine actions are both refused, and eight are accepted', () => {
+test('nine actions are refused, and eight are accepted', () => {
   // protects=an extension run performs as many actions as a page run; fails_when=a bound moves; no_claim=nothing about the selectors
   // Arrange
   const click = { title: 'Press', selector: '#go' }
   // Act
-  const none = refusalOf(baselineConfiguration({ clicks: [] }))
   const nine = refusalOf(
     baselineConfiguration({ clicks: Array.from({ length: 9 }, () => click) }),
   )
@@ -124,7 +123,6 @@ test('zero actions and nine actions are both refused, and eight are accepted', (
     baselineConfiguration({ clicks: Array.from({ length: 8 }, () => click) }),
   )
   // Assert
-  assert.match(none.message, /^configuration\.clicks: /)
   assert.match(nine.message, /^configuration\.clicks: /)
   assert.equal(eight.success, true)
 })
@@ -261,6 +259,61 @@ test('observe accepts text, storage and popup and refuses another kind', () => {
   // Assert
   assert.deepEqual(accepted, [true, true, true])
   assert.match(refusal.message, /^configuration\.observe/)
+})
+
+// protects=a question about what an extension does as it opens needs no made-up action; fails_when=a filler action is demanded, or a stop is taken that such a run can never reach; no_claim=what the run reads then (chromeExtensionOpening.test.ts)
+test('a run about the opening alone needs no action, and each of its stops stands at the opening', () => {
+  // Arrange
+  const { clicks, ...withoutClicks } = baselineConfiguration({
+    stops: [{ path: 'popup.js', line: 3, context: 'page', afterClick: 0 }],
+  })
+  // Act
+  const parsed = chromeExtensionConfigSchema.parse(withoutClicks)
+  const laterStop = refusalOf(
+    baselineConfiguration({
+      clicks: [],
+      stops: [{ path: 'popup.js', line: 3, context: 'page' }],
+    }),
+  )
+  const contentScript = refusalOf(
+    baselineConfiguration({
+      clicks: [],
+      surface: { kind: 'content-script' },
+      stops: [{ path: 'content.js', line: 3, context: 'content-script' }],
+      observe: { kind: 'text', selector: 'h1' },
+    }),
+  )
+  // Assert
+  assert.equal(Array.isArray(clicks), true)
+  assert.deepEqual(parsed.clicks, [])
+  assert.match(
+    laterStop.message,
+    /^configuration\.stops\[0\]\.afterClick: without clicks the run is about the opening alone; this stop needs afterClick 0/,
+  )
+  assert.match(
+    contentScript.message,
+    /^configuration\.clicks: a content-script surface needs an action/,
+  )
+})
+
+// protects=a popup can stand over what the repository really holds: a document, a picture, a page with its view; fails_when=only web pages pass, or a file that a browser would load down is taken and the start fails later; no_claim=that the browser shows it (chromeExtensionOpeningRealChrome.test.ts)
+test('a popup opens over any file that a browser shows, and over no other', () => {
+  // Arrange
+  const withPage = (pagePath: string) =>
+    baselineConfiguration({ surface: { kind: 'popup' }, tab: { pagePath } })
+  // Act
+  const accepted = [
+    'docs/paper.PDF#page=2',
+    'site/index.html?view=list#top',
+    'images/logo.svg',
+  ].map((path) => chromeExtensionConfigSchema.safeParse(withPage(path)).success)
+  const refusal = refusalOf(withPage('release/app.zip'))
+  // Assert
+  assert.deepEqual(accepted, [true, true, true])
+  assert.equal(
+    refusal.message,
+    'configuration.tab.pagePath: expected a file inside the repository that a browser shows: .html, .htm, .pdf, .txt, .json, .xml, .svg, .png, .jpg, .jpeg, .gif, .webp. See codebook://help/chrome-extension.',
+  )
 })
 
 test('a seed node with both a url and children is refused as SEED_INVALID naming the node and the field', () => {

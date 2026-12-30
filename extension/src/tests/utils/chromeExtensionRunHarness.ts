@@ -5,6 +5,7 @@ import type {
 } from '../../chromeExtensionActionExecutor'
 import type {
   ChromeExtensionViewport,
+  ExtensionHitOutside,
   ExtensionRecordingState,
   OwnedExtensionBrowser,
   ResolvedExtensionDeclaration,
@@ -15,6 +16,7 @@ import type {
   ExtensionContinueArguments,
   ExtensionDebuggerHandlers,
   ExtensionDebuggerInput,
+  ExtensionPauseStatus,
 } from '../../chromeExtensionDebugger'
 import { ExtensionPauseSet, viewOfPause } from '../../chromeExtensionPauseSet'
 import type { StudyError } from '../../errors'
@@ -107,6 +109,13 @@ export function resolvedHarnessRun(
   }
 }
 
+/** The page at which a popup or an extension page waits until the debugger knows the stops. */
+const WAITING_URL =
+  'chrome-extension://abcdefghijklmnopabcdefghijklmnop/manifest.json'
+
+/** An answer of the text observation. */
+export type TextRead = { text: string } | { missing: true }
+
 /** Behaviour a test changes in the fake parts. */
 export type HarnessBehaviour = {
   resolved?: ResolvedExtensionDeclaration
@@ -136,17 +145,23 @@ export type HarnessBehaviour = {
     error: StudyError
   }
   ensureWorkerReadyFailure?: StudyError
+  /** Runs when the run waits for the extension's worker to start, for example to open a pause of its first statement. */
+  onWorkerWait?: () => void
+  /** On which side of its operation the line of a stop ran, by the stop's number. */
+  hitsOutside?: Record<number, ExtensionHitOutside>
   sourceCheckFailure?: StudyError
   closeResult?: { profileLeft: boolean; exitConfirmed: boolean }
   /** How many of the extension's own copies of the surface page the launch closed; default none. */
   closedDuplicateSurfacePages?: number
-  /** The empty page the surface's tab waits at until the debugger attached; default none, the surface is open. */
-  waitingSurfaceUrl?: string
   /** The receipt a click returns, by 1-based index; default a settled one. */
   receipts?: Record<number, () => Promise<ExtensionClickReceipt>>
-  /** What the text observation reads, called per read. */
-  readText?: () => { text: string } | { missing: true }
+  /** What the surface's document reports, called per look; `complete` unless a test keeps it loading. */
+  readyState?: () => 'loading' | 'interactive' | 'complete'
+  /** What the text observation reads, called per read; a promise holds the read until the test lets it answer. */
+  readText?: () => TextRead | Promise<TextRead>
   timings?: ChromeExtensionRunTimings
+  /** Runs while the pages behind the popup are let go. */
+  onPagesReleased?: () => Promise<void> | void
   /** Answers of the surface connection beyond the text read. */
   surfaceAnswers?: SurfaceAnswers
   /** Replaces the harness configuration, for a run that declares the `wxt-build` adapter. */
@@ -199,19 +214,25 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
   const recordingStates: ExtensionRecordingState[] = []
   const resolved = behaviour.resolved ?? resolvedHarnessRun()
   const surface = fakeExtensionSurface({
-    'Runtime.evaluate': (params) => {
+    'Runtime.evaluate': async (params) => {
       if (
         params.expression ===
         '({ readyState: document.readyState, href: location.href })'
       )
         return {
           result: {
-            value: { readyState: 'complete', href: resolved.surfaceUrl },
+            value: {
+              readyState: behaviour.readyState?.() ?? 'complete',
+              href: resolved.surfaceUrl,
+            },
           },
         }
+      // The turn a new document gets before its first read is no read.
+      if (String(params.expression).includes('requestIdleCallback'))
+        return { result: { value: true } }
       return {
         result: {
-          value: behaviour.readText?.() ?? { text: 'value' },
+          value: (await behaviour.readText?.()) ?? { text: 'value' },
         },
       }
     },
@@ -241,10 +262,16 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     ...(behaviour.workerHostTargetId === undefined
       ? {}
       : { workerHostTargetId: behaviour.workerHostTargetId }),
+    surfaceAddress: resolved.surfaceUrl ?? '',
     closedDuplicateSurfacePages: behaviour.closedDuplicateSurfacePages ?? 0,
-    ...(behaviour.waitingSurfaceUrl === undefined
+    // A content script's host page is open already; a popup and an extension page wait for the debugger.
+    ...(resolved.surface.kind === 'content-script'
       ? {}
-      : { waitingSurfaceUrl: behaviour.waitingSurfaceUrl }),
+      : { waitingSurfaceUrl: WAITING_URL }),
+    releasePages: async (): Promise<void> => {
+      log.push('browser.releasePages')
+      await behaviour.onPagesReleased?.()
+    },
     ...(behaviour.stoppedWorkersCount === undefined
       ? {}
       : { stoppedWorkersCount: behaviour.stoppedWorkersCount }),
@@ -275,6 +302,8 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     input: ExtensionDebuggerInput,
   ): ChromeExtensionDebugger => {
     debuggerState.input = input
+    // Setting the stops is told once, whichever of the two steps does it.
+    let hasRegistered = false
     const fail = (step: 'attach' | 'waitForWorker' | 'armStops'): void => {
       if (behaviour.debuggerFailure?.step === step)
         throw behaviour.debuggerFailure.error
@@ -295,13 +324,21 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
         input.onPhase?.('waking', 20)
         log.push('debugger.waitForWorker')
         fail('waitForWorker')
+        behaviour.onWorkerWait?.()
+      },
+      registerStops: async (): Promise<void> => {
+        hasRegistered = true
+        input.onPhase?.('arming', 20)
+        log.push('debugger.registerStops')
       },
       armStops: async (): Promise<void> => {
-        input.onPhase?.('arming', 30)
+        if (!hasRegistered) input.onPhase?.('arming', 30)
         log.push('debugger.armStops')
         fail('armStops')
       },
       markReady: () => log.push('debugger.markReady'),
+      noteOperation: (index) => log.push(`debugger.noteOperation ${index}`),
+      hitOutsideOf: (stopIndex) => behaviour.hitsOutside?.[stopIndex],
       ensureWorkerReady: async (): Promise<void> => {
         log.push('debugger.ensureWorkerReady')
         if (behaviour.ensureWorkerReadyFailure)
@@ -338,6 +375,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     return {
       run: async (click) => {
         log.push(`executor.run:${click.index}`)
+        input.onFirstEffect?.(click.index)
         const scripted = behaviour.receipts?.[click.index]
         return scripted ? scripted() : settledReceipt(click.index)
       },
@@ -467,6 +505,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     openDeclaredPause: (
       stopIndex: number,
       context: 'page' | 'service-worker' | 'content-script',
+      status: ExtensionPauseStatus = 'captured',
     ) =>
       pauses.open({
         sessionId: `session-${context}`,
@@ -475,7 +514,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
         reason: 'breakpoint',
         kind: 'declared',
         stopIndex,
-        status: 'captured',
+        status,
         pausedAtMs: 0,
       }),
   }

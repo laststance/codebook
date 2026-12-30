@@ -6,6 +6,7 @@ import * as vscode from 'vscode'
 import { z } from 'zod'
 
 import type {
+  ExtensionHitOutside,
   CapturedExtensionStop,
   ExtensionStopContext,
 } from './chromeExtensionContracts'
@@ -92,6 +93,8 @@ type SessionEntry = {
   kind: SessionKind
   /** The target URL of an adopted worker, recorded in each capture. */
   targetUrl?: string
+  /** The check that an adopted worker is the extension's own; a hit in it waits for the answer ({@link VscodeChromeExtensionDebugger.ownershipOf}). */
+  ownership?: Promise<boolean>
 }
 
 /** The worker watch of one running action. */
@@ -139,6 +142,10 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   /** Unretired content-script stop indexes whose breakpoint was withdrawn by js-debug (e.g. during a host reload) and awaits re-verification. */
   private readonly unverifiedContentStops = new Set<number>()
   private ready = false
+  /** The operation that runs or ran last; 0 up to the first one. */
+  private operation = 0
+  /** On which side of its moment a stop's line ran, for the stops that were hit outside it. */
+  private readonly hitsOutside = new Map<StopNumber, ExtensionHitOutside>()
   private releaseBegun = false
   /** Number of `startDebugging` calls of {@link attach} still unsettled; while positive, the tracker stays so late sessions are recognized and stopped. */
   private pendingAttaches = 0
@@ -422,6 +429,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     if (message.type === 'response') {
       const response = message as DebugProtocol.Response
       this.registry.onResponse(entry.session, response)
+      if (response.command === 'setBreakpoints') this.replaceMovedStops(entry)
       this.reconcileSetBreakpoints(entry, response)
       // An accepted resume lets its thread, or every thread, run on; a refused one leaves the pause.
       const ranOn = this.pendingResumes.takeAnswered(entry.session.id, response)
@@ -512,6 +520,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     event: DebugProtocol.Event,
   ): void {
     this.registry.onEvent(entry.session, event)
+    this.replaceMovedStops(entry)
     if (entry.kind !== 'worker' && entry.kind !== 'content-script') return
     const news = breakpointNewsSchema.safeParse(event.body)
     if (!news.success) return
@@ -531,6 +540,19 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       return
     }
     this.trackWorkerBreakpoint(index, verified)
+  }
+
+  /** Looks for moved stops after a message. The tracker hears of it before the editor does, so the change waits for the end of this turn. */
+  private replaceMovedStops(entry: SessionEntry): void {
+    queueMicrotask(() => this.replaceMoved(entry))
+  }
+
+  /** Sets a stop anew that the editor or its debugger moved off its line, and journals it. */
+  private replaceMoved(entry: SessionEntry): void {
+    if (this.releaseBegun) return
+    const stops = this.registry.replaceMoved(entry.session)
+    if (stops.length > 0)
+      this.input.record('chrome-extension.stop-replaced', { stops })
   }
 
   /** Whether every unretired content-script stop is verified in a content-script session and none is withdrawn after a reload; fails fast if refused. */
@@ -610,9 +632,23 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     if (this.releaseBegun || !Number.isInteger(body.threadId)) return
     const threadId = body.threadId!
     const epochAtStop = this.resumeEpochOf(entry.session.id, threadId)
-    // A session outside the surface's stoppable tree (another tab, hidden worker helper, or unowned worker) that pauses would hang for good: continue it.
-    if (entry.kind === 'other' || entry.kind === 'worker-host')
-      return this.resumeForeignPause(entry, threadId, epochAtStop)
+    const isForeign = await this.isForeign(entry)
+    if (this.releaseBegun) return
+    // It ended while it was looked at: no pause can be opened, and the run lost the worker at a stop.
+    if (this.entries.get(entry.session.id) !== entry)
+      return this.reportUnexpectedWorkerEnd(entry.kind, 1)
+    // A session outside the surface's stoppable tree that pauses would hang for good: continue it.
+    if (isForeign) return this.resumeForeignPause(entry, threadId, epochAtStop)
+    await this.onOwnStopped(entry, body, threadId, epochAtStop)
+  }
+
+  /** Keeps or resumes a stop of one of the run's own sessions. */
+  private async onOwnStopped(
+    entry: SessionEntry,
+    body: DebugProtocol.StoppedEvent['body'],
+    threadId: DebugThreadId,
+    epochAtStop: number,
+  ): Promise<void> {
     if (!isStoppableKind(entry.kind)) return
     // A `continued` processed while the classification awaited: the thread runs, so no pause is opened for it.
     if (this.resumeEpochOf(entry.session.id, threadId) !== epochAtStop) return
@@ -621,8 +657,58 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       CONTEXT_OF_KIND[entry.kind],
       body,
     )
-    if (!verdict) return this.keepLearnerPause(entry, threadId, body.reason)
+    if (!verdict)
+      return this.onUnexplainedStop(entry, threadId, body.reason, epochAtStop)
     await this.actOnVerdict(entry, threadId, body.reason, verdict, epochAtStop)
+  }
+
+  /** Continues a pause where a stop of the run was moved to, since nobody asked for one there; any other pause that no stop explains is the learner's. */
+  private async onUnexplainedStop(
+    entry: SessionEntry,
+    threadId: DebugThreadId,
+    reason: string,
+    epochAtStop: number,
+  ): Promise<void> {
+    const isWhereMoved =
+      reason === 'breakpoint' &&
+      (await this.isWhereStopWasMoved(entry, threadId))
+    // The run, the session or the pause can have ended while the place was read.
+    if (this.releaseBegun) return
+    if (this.resumeEpochOf(entry.session.id, threadId) !== epochAtStop) return
+    if (this.entries.get(entry.session.id) !== entry)
+      return this.reportUnexpectedWorkerEnd(entry.kind, 1)
+    if (!isWhereMoved) return this.keepLearnerPause(entry, threadId, reason)
+    this.recordIntervention('resume-moved-stop')
+    await this.autoResume(entry, threadId)
+  }
+
+  /** Whether a thread stands on a line that a stop of the run was moved to. */
+  private async isWhereStopWasMoved(
+    entry: SessionEntry,
+    threadId: DebugThreadId,
+  ): Promise<boolean> {
+    // The move can have come to light with the pause itself.
+    this.replaceMoved(entry)
+    const places = this.registry.linesOfMovedStops()
+    if (places.length === 0) return false
+    const frame = await this.readTopFrame(entry, threadId).catch(
+      () => undefined,
+    )
+    for (const { path, line } of places)
+      if (
+        frame?.line === line &&
+        (await isFrameInStopSource(frame.source?.path, path))
+      )
+        return true
+    return false
+  }
+
+  /** Whether a session is none of the run's: another tab, the hidden worker helper, or a worker that is not the extension's own. */
+  private async isForeign(entry: SessionEntry): Promise<boolean> {
+    // A worker of another kind must not use up a stop: its first statement can pause before it was looked at.
+    if (entry.kind === 'worker')
+      await this.ownershipOf(entry, this.abort.signal).catch(() => false)
+    return entry.kind === 'other' || entry.kind === 'worker-host'
   }
 
   /** Continues a pause of a session the run does not own and journals it as an intervention, unless the thread already ran on. */
@@ -636,6 +722,23 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     await this.autoResume(entry, threadId)
   }
 
+  /** Reads where a paused thread stands. */
+  private async readTopFrame(
+    entry: SessionEntry,
+    threadId: DebugThreadId,
+  ): Promise<StackBody['stackFrames'][number] | undefined> {
+    const stack = (await awaitResponse(
+      entry.session.customRequest('stackTrace', {
+        threadId,
+        startFrame: 0,
+        levels: 1,
+      }),
+      'the top frame',
+      this.abort.signal,
+    )) as StackBody
+    return stack.stackFrames[0]
+  }
+
   /** Verifies that a content-script pause's top frame matches the declared stop's source before retiring the logical stop. */
   private async confirmContentScriptStopSource(
     entry: SessionEntry,
@@ -643,16 +746,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     stopAbsolutePath: string,
   ): Promise<boolean> {
     try {
-      const stack = (await awaitResponse(
-        entry.session.customRequest('stackTrace', {
-          threadId,
-          startFrame: 0,
-          levels: 1,
-        }),
-        'the content-script top frame',
-        this.abort.signal,
-      )) as StackBody
-      const frame = stack.stackFrames[0]
+      const frame = await this.readTopFrame(entry, threadId)
       return (
         frame !== undefined &&
         !this.isHostPageSource(frame.source) &&
@@ -728,14 +822,9 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       })
       return this.autoResume(entry, threadId)
     }
-    // Before `ready` a declared hit is startup code: resumed at once, never offered to the chat.
-    if (!this.ready) {
-      this.input.record('chrome-extension.prepare-pause', {
-        path: stop.path,
-        line: stop.line,
-        context,
-      })
-      this.recordIntervention('resume-prepare-pause')
+    if (!this.isDue(stop)) {
+      this.noteHitOutside(stop, context)
+      if (!this.ready) this.recordIntervention('resume-prepare-pause')
       return this.autoResume(entry, threadId)
     }
     // Verify top-frame source identity before retiring a content-script stop so an unintended frame/source hit leaves the stop armed.
@@ -750,6 +839,32 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     )
       return
     this.keepDeclaredPause(entry, threadId, reason, verdict.logical)
+  }
+
+  /** Whether a hit of a stop belongs to the moment the run is at: the opening for `afterClick: 0`, the operation that a number names, and any time from `ready` on for a stop without one. */
+  private isDue({ afterClick }: LogicalExtensionStop['stop']): boolean {
+    if (afterClick === undefined) return this.ready
+    return this.ready ? afterClick === this.operation : afterClick === 0
+  }
+
+  /** Journals a hit that comes before or after the moment of its stop, once per stop and side; the stop stays armed, and the run says so when it is not reached at all. Called by {@link actOnVerdict}. */
+  private noteHitOutside(
+    stop: LogicalExtensionStop['stop'],
+    context: ExtensionStopContext,
+  ): void {
+    const side =
+      this.operation < (stop.afterClick ?? 1)
+        ? 'ran-before-its-operation'
+        : 'ran-after-its-operation'
+    if (this.hitsOutside.get(stop.index) === side) return
+    this.hitsOutside.set(stop.index, side)
+    this.input.record('chrome-extension.hit-outside', {
+      stopIndex: stop.index,
+      path: stop.path,
+      line: stop.line,
+      context,
+      operation: this.operation,
+    })
   }
 
   private async autoResume(
@@ -883,22 +998,28 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
 
   // ---------------------------------------------------------------- capture and continue
 
-  /** Captures a declared pause; a pause that ended meanwhile (the learner's continue) drops the capture silently. */
+  /** Captures a declared pause and what the extension had sent up to it; a pause that ended meanwhile (the learner's continue) drops what was not read yet. */
   private async capture(
     pause: ExtensionPause,
     logical: LogicalExtensionStop,
     entry: SessionEntry,
   ): Promise<void> {
+    const reading = this.input.readRequests?.(pause.pausedAtMs)
+    let status: ExtensionPause['status'] = 'captured'
     try {
       pause.captured = await this.readCapture(pause, logical, entry)
-      pause.status = 'captured'
+      // The values are told before the requests are known: a learner who continues now keeps them.
+      this.pauseSet.notify()
     } catch (error) {
       if (!this.pauseSet.isCurrent(pause)) return
-      pause.status = 'capture-failed'
+      status = 'capture-failed'
       pause.captureFailure =
         error instanceof Error ? error.message : String(error)
       if (error instanceof StudyError) this.fail(error)
     }
+    const requests = await reading
+    if (requests) pause.requests = requests
+    pause.status = status
     this.pauseSet.notify()
   }
 
@@ -1043,7 +1164,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     }
   }
 
-  stopsNotReached(): number[] {
+  stopsNotReached(): StopNumber[] {
     return this.registry.unretiredIndexes()
   }
 
@@ -1057,6 +1178,14 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
 
   markReady(): void {
     this.ready = true
+  }
+
+  noteOperation(clickIndex: number): void {
+    this.operation = clickIndex
+  }
+
+  hitOutsideOf(stopIndex: StopNumber): ExtensionHitOutside | undefined {
+    return this.hitsOutside.get(stopIndex)
   }
 
   beginAction(): ExtensionActionGuard {
@@ -1269,9 +1398,11 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
    * @param signal - The run's abort signal.
    * @throws {@link StudyError} `SERVICE_WORKER_NOT_ATTACHED` when no worker session appears within the wake bound.
    */
-  private async wakeWorker(signal: AbortSignal): Promise<void> {
+  private async wakeWorker(
+    signal: AbortSignal,
     // One deadline bounds the start, its re-sends, the worker session and its verification.
-    const deadlineAt = performance.now() + EXTENSION_WAKE_BOUND_MS
+    deadlineAt = performance.now() + EXTENSION_WAKE_BOUND_MS,
+  ): Promise<void> {
     this.workerStartSends = 0
     if (this.entriesOf('worker').length === 0) {
       this.recordIntervention('start-worker')
@@ -1293,7 +1424,39 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       signal,
       () => this.workerNotAttached(),
     )
-    await this.verifyWorker(worker, signal, deadlineAt)
+    if (await this.ownershipOf(worker, signal, deadlineAt)) return
+    // The worker ended while it was looked at: the one that comes next is judged by itself.
+    if (timeLeft(deadlineAt) <= 0) throw this.workerNotAttached()
+    await this.wakeWorker(signal, deadlineAt)
+  }
+
+  /** Looks once at whether an adopted worker is the extension's own ({@link verifyWorker}); asked by the wake and by the first hit in it, whichever comes first. */
+  private ownershipOf(
+    entry: SessionEntry,
+    signal: AbortSignal,
+    deadlineAt = performance.now() + EXTENSION_WAKE_BOUND_MS,
+  ): Promise<boolean> {
+    entry.ownership ??= this.verifyWorker(entry, signal, deadlineAt).catch(
+      (error: unknown) => {
+        // Nothing was decided: the next wake looks again.
+        entry.ownership = undefined
+        throw error
+      },
+    )
+    return entry.ownership
+  }
+
+  /** Reads the browser's targets; `undefined` when the list is not answered in the time left, which is no answer at all. */
+  private async readTargetsInTime(
+    deadlineAt: number,
+  ): Promise<readonly CdpTargetInfo[] | undefined> {
+    try {
+      return await this.input.readTargets(Math.max(1, timeLeft(deadlineAt)))
+    } catch (error) {
+      if (error instanceof FlatCdpCommandError && error.detail === 'timed out')
+        return undefined
+      throw error
+    }
   }
 
   /**
@@ -1308,28 +1471,19 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     entry: SessionEntry,
     signal: AbortSignal,
     deadlineAt: number,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    const isAlive = (): boolean => this.entries.get(entry.session.id) === entry
     // Whether any target list was answered: a wake that ran out of time without one has seen nothing that contradicts the child.
     let listAnswered = false
     // The target list can trail the worker's child session, so it is polled within the wake deadline before the child is demoted.
     await this.waitOr(
       async () => {
         const origin = `chrome-extension://${this.input.run.extensionId}/`
-        let listed: readonly CdpTargetInfo[]
-        try {
-          listed = await this.input.readTargets(
-            Math.max(1, timeLeft(deadlineAt)),
-          )
-        } catch (error) {
-          // A list that is not answered in the time left is no answer; the wait ends at the deadline.
-          if (
-            error instanceof FlatCdpCommandError &&
-            error.detail === 'timed out'
-          )
-            return false
-          throw error
-        }
+        const listed = await this.readTargetsInTime(deadlineAt)
+        if (listed === undefined) return false
         listAnswered = true
+        // The answer is about the worker that runs now, which is no longer this one.
+        if (!isAlive()) return true
         const workers = listed.filter(
           (target) =>
             target.type === 'service_worker' &&
@@ -1357,11 +1511,34 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
         return this.workerNotAttached()
       },
     )
+    return isAlive()
+  }
+
+  async registerStops(signal: AbortSignal): Promise<void> {
+    this.reportPhase('arming')
+    this.registry.arm()
+    // The adapter keeps a stop whose script is not loaded and places it as the script comes; a script that comes before the adapter heard of the stop runs past it.
+    await this.waitOr(
+      () =>
+        this.registry.logical.every(
+          (logical) =>
+            logical.stop.context !== 'page' ||
+            this.sessionsOf('page').some((session) =>
+              this.registry.isKnownTo(logical, session),
+            ),
+        ),
+      'the declared stops to be known to the debugger',
+      EXTENSION_WAKE_BOUND_MS,
+      signal,
+      () => this.firstUnboundRefusal(),
+    )
   }
 
   async armStops(signal: AbortSignal): Promise<void> {
-    this.reportPhase('arming')
-    this.registry.arm()
+    if (this.registry.logical.length === 0) {
+      this.reportPhase('arming')
+      this.registry.arm()
+    }
     await this.waitOr(
       () => this.assertAllBound(),
       'the declared stops to be verified',
@@ -1375,6 +1552,8 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   private assertAllBound(): boolean {
     let allBound = true
     for (const logical of this.registry.logical) {
+      // A stop that the opening took has no breakpoint any more.
+      if (logical.retired) continue
       const state = this.registry.bindingOf(
         logical,
         this.sessionsOf(logical.stop.context),

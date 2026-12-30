@@ -13,6 +13,7 @@ import type { ResolvedExtensionHostPage } from '../chromeExtensionContracts'
 import { STATIC_PAGE_CACHE_CONTROL } from '../constants'
 import { StudyError } from '../errors'
 
+import { escapeHtml } from './escapeHtml'
 import { isInsideFolder } from './isInsideFolder'
 import {
   startIpv6LoopbackForwarder,
@@ -25,11 +26,17 @@ import {
   listenLoopbackServer,
 } from './startStaticPageServer'
 
-/** Built-in zero-script HTML served when a `content-script` surface omits `pagePath`. */
-const BUILTIN_HOST_HTML = Buffer.from(
-  '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Codebook content script host</title></head><body><main id="codebook-host"><h1>Codebook content script host</h1></main></body></html>\n',
-  'utf8',
-)
+/** The title of the page that Codebook makes when the declaration gives none. */
+const BUILTIN_HOST_TITLE = 'Codebook content script host'
+
+/** The page without scripts that Codebook serves when the declaration names no file of the repository. @example builtInHostHtml('An article') */
+function builtInHostHtml(title = BUILTIN_HOST_TITLE): Buffer {
+  const text = escapeHtml(title)
+  return Buffer.from(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${text}</title></head><body><main id="codebook-host"><h1>${text}</h1></main></body></html>\n`,
+    'utf8',
+  )
+}
 const MAX_EPHEMERAL_BIND_ATTEMPTS = 5
 
 /** Handle of a running loopback host page server for a `content-script` run. */
@@ -57,14 +64,17 @@ function sendPlain(
   response.end(text)
 }
 
-/** Sends an in-memory HTML buffer for `GET` or `HEAD`. */
-function sendBufferHtml(
+/** Sends the host page itself for `GET` or `HEAD`, from memory. */
+function sendHostPage(
   request: IncomingMessage,
   response: ServerResponse,
-  bytes: Buffer,
+  hostPage: ResolvedExtensionHostPage,
 ): void {
+  const bytes =
+    hostPage.kind === 'file' ? hostPage.bytes : builtInHostHtml(hostPage.title)
   response.writeHead(200, {
-    'Content-Type': 'text/html; charset=utf-8',
+    // The declared name says what the page is, also for a link to a file of another name.
+    'Content-Type': contentTypeOfPath(hostPage.pathname),
     'Content-Length': bytes.byteLength,
     'Cache-Control': STATIC_PAGE_CACHE_CONTROL,
   })
@@ -171,7 +181,7 @@ async function answerSiblingAsset(
   if (resolved.kind === 'error')
     return sendPlain(response, resolved.status, resolved.message)
   if (resolved.kind === 'host-page')
-    return sendBufferHtml(request, response, hostPage.bytes)
+    return sendHostPage(request, response, hostPage)
   if (request.method === 'HEAD') {
     await resolved.handle.close().catch(() => undefined)
     response.writeHead(200, {
@@ -214,11 +224,7 @@ async function answerHostRequest(
   if (decoded === undefined) return sendPlain(response, 400, 'Bad request')
   // Exact decoded host pathname serves the exact pinned bytes (built-in or repository file) without double-decoding or disk reads.
   if (decoded === decodedHostPathname) {
-    return sendBufferHtml(
-      request,
-      response,
-      hostPage.kind === 'built-in' ? BUILTIN_HOST_HTML : hostPage.bytes,
-    )
+    return sendHostPage(request, response, hostPage)
   }
   if (
     hostPage.kind === 'built-in' ||

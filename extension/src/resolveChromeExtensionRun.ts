@@ -9,8 +9,14 @@ import type {
   ResolvedExtensionHostCandidate,
   ResolvedExtensionHostPage,
   ResolvedExtensionStop,
+  ResolvedPopupTab,
 } from './chromeExtensionContracts'
-import { CONTENT_SCRIPT_BUILTIN_HOST_PATH } from './constants'
+import {
+  BROWSER_PAGE_EXTENSIONS,
+  CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+  EXTENSION_TAB_DEFAULT_TITLE,
+  LOOPBACK_ADDRESS,
+} from './constants'
 import { StudyError } from './errors'
 import {
   prepareExtensionSource,
@@ -31,6 +37,7 @@ import { extensionFileUrl } from './utils/extensionFileUrl'
 import { extensionPermissionsNeedingAcknowledgement } from './utils/extensionPermissionsNeedingAcknowledgement'
 import { extensionSeedCalls } from './utils/extensionSeedCalls'
 import { isInsideFolder } from './utils/isInsideFolder'
+import { pinHashes } from './utils/pinHashes'
 import {
   readExtensionManifest,
   type ExtensionContentScriptEntry,
@@ -71,6 +78,7 @@ function assertManifestDeclaresSurfaces(
 ): void {
   if (
     configuration.surface.kind === 'popup' &&
+    configuration.surface.path === undefined &&
     manifest.popupPath === undefined
   )
     throw new StudyError(
@@ -114,7 +122,7 @@ function assertPermissionsAcknowledged(
   )
 }
 
-/** Resolves the surface page's real path from the configuration or the manifest's popup; `suffix` is the query and fragment the page is opened with. */
+/** Resolves the surface page's real path from the configuration, or from the manifest for a popup without one; `suffix` is the query and fragment the page is opened with. */
 async function resolveSurfacePage(
   configuration: ChromeExtensionConfiguration,
   manifest: ExtensionManifest,
@@ -127,16 +135,17 @@ async function resolveSurfacePage(
 }> {
   const { surface } = configuration
   const isPage = surface.kind === 'page'
+  const declared = surface.kind === 'content-script' ? undefined : surface.path
   const { path, suffix } = splitExtensionPageAddress(
-    isPage ? surface.path : (manifest.popupPath ?? ''),
+    declared ?? manifest.popupPath ?? '',
   )
   const absolutePath = await resolveExtensionFile({
     extensionRoot,
     relativePath: path,
-    field: isPage
+    field: declared
       ? 'configuration.surface.path'
       : "The manifest's action.default_popup",
-    code: isPage ? 'INVALID_CONFIGURATION' : 'MANIFEST_SURFACE_MISSING',
+    code: declared ? 'INVALID_CONFIGURATION' : 'MANIFEST_SURFACE_MISSING',
   })
   return {
     kind: isPage ? 'page' : 'popup',
@@ -264,6 +273,7 @@ function isConfinedCustomHostPage(
 async function resolveCustomHostPage(
   repositoryRoot: string,
   pagePath: string,
+  field: 'configuration.surface.pagePath' | 'configuration.tab.pagePath',
 ): Promise<{
   surfacePath: string
   pathname: string
@@ -275,7 +285,7 @@ async function resolveCustomHostPage(
   if (normalized.startsWith('/') || hasDotSegment(normalized)) {
     throw new StudyError(
       'INVALID_CONFIGURATION',
-      'configuration.surface.pagePath must be a repository-relative path without dot segments.',
+      `${field} must be a repository-relative path without dot segments.`,
     )
   }
   const canonicalRepo = await realpath(repositoryRoot).catch(
@@ -284,7 +294,7 @@ async function resolveCustomHostPage(
   const absolutePath = await resolveExtensionFile({
     extensionRoot: canonicalRepo,
     relativePath: normalized,
-    field: 'configuration.surface.pagePath',
+    field,
     code: 'INVALID_CONFIGURATION',
     rootLabel: 'repository',
   })
@@ -295,7 +305,7 @@ async function resolveCustomHostPage(
   if (!isConfinedCustomHostPage(canonicalRepo, declaredDir, absolutePath)) {
     throw new StudyError(
       'INVALID_CONFIGURATION',
-      'configuration.surface.pagePath must resolve inside its declared repository directory without hidden dot segments.',
+      `${field} must resolve inside its declared repository directory without hidden dot segments.`,
     )
   }
   // Refuse non-regular files (such as FIFOs or devices) before reading so preparation can never hang.
@@ -303,20 +313,49 @@ async function resolveCustomHostPage(
   if (!pageInfo?.isFile()) {
     throw new StudyError(
       'INVALID_CONFIGURATION',
-      'configuration.surface.pagePath must name a regular HTML file.',
+      `${field} must name a regular file.`,
     )
   }
-  const bytes = await readFileOrRefuse(
-    absolutePath,
-    normalized,
-    'configuration.surface.pagePath',
-  )
+  const bytes = await readFileOrRefuse(absolutePath, normalized, field)
   return {
     surfacePath: normalized,
     pathname: encodeHostPathname(normalized),
     pageRoot: declaredDir,
     absolutePath,
     bytes,
+  }
+}
+
+/** Resolves the page that a popup opens over, under the rules of a content script's own page. Called by {@link resolveChromeExtensionRun}. @returns `undefined` for a declaration without `tab` */
+async function resolvePopupTab(
+  repositoryRoot: string,
+  { tab }: ChromeExtensionConfiguration,
+): Promise<ResolvedPopupTab | undefined> {
+  if (tab === undefined) return undefined
+  const { pagePath, title = EXTENSION_TAB_DEFAULT_TITLE } = tab
+  if (pagePath === undefined)
+    return {
+      hostPage: {
+        kind: 'built-in',
+        hostname: LOOPBACK_ADDRESS,
+        pathname: '/index.html',
+        title,
+      },
+      title,
+    }
+  const { path, suffix } = splitExtensionPageAddress(
+    pagePath,
+    BROWSER_PAGE_EXTENSIONS,
+  )
+  const { surfacePath, ...page } = await resolveCustomHostPage(
+    repositoryRoot,
+    path,
+    'configuration.tab.pagePath',
+  )
+  return {
+    hostPage: { kind: 'file', hostname: LOOPBACK_ADDRESS, ...page },
+    path: surfacePath,
+    suffix,
   }
 }
 
@@ -463,29 +502,17 @@ async function findStopProviderEntries(options: {
   return groups
 }
 
-/** Builds the `pinnedHashes` map for a resolved candidate, refusing if a custom host page changed between reading its bytes and hashing an overlapping stop file. */
-function buildCandidatePinnedHashes(
-  root: string,
-  manifestSha256: string,
-  extraPinnedHashes: Readonly<Record<string, string>>,
+/** The real path and the hash of a served page of the repository, for {@link pinHashes}; nothing for Codebook's own page. */
+const pageHashes = (
+  page: { absolutePath: string; bytes: Buffer } | undefined,
+): (readonly [string, string])[] =>
+  page ? [[page.absolutePath, sha256(page.bytes)]] : []
+
+/** The real path and the hash of each stop's file, for {@link pinHashes}. */
+const stopHashes = (
   stops: readonly ResolvedExtensionStop[],
-): Record<string, string> {
-  const pinned: Record<string, string> = {
-    [join(root, 'manifest.json')]: manifestSha256,
-    ...extraPinnedHashes,
-  }
-  for (const stop of stops) {
-    const existing = pinned[stop.absolutePath]
-    if (existing !== undefined && existing !== stop.sha256) {
-      throw new StudyError(
-        'SOURCE_CHANGED',
-        'A file changed while preparing the extension run; start a new run so every pinned hash matches what is served.',
-      )
-    }
-    pinned[stop.absolutePath] = stop.sha256
-  }
-  return pinned
-}
+): (readonly [string, string])[] =>
+  stops.map(({ absolutePath, sha256: hash }) => [absolutePath, hash])
 
 /** Builds one resolved loopback host candidate (`hostPage`, `stops`, and `pinnedHashes`) for a validated loopback host. */
 function buildContentScriptHostCandidate(
@@ -514,15 +541,11 @@ function buildContentScriptHostCandidate(
       )
     )
   }
-  const extraPinnedHashes: Record<string, string> = custom
-    ? { [custom.absolutePath]: sha256(custom.bytes) }
-    : {}
-  const pinnedHashes = buildCandidatePinnedHashes(
-    root,
-    manifestSha256,
-    extraPinnedHashes,
-    stops,
-  )
+  const pinnedHashes = pinHashes([
+    [join(root, 'manifest.json'), manifestSha256],
+    ...pageHashes(custom),
+    ...stopHashes(stops),
+  ])
   const hostPage: ResolvedExtensionHostPage = custom
     ? {
         kind: 'file',
@@ -631,6 +654,7 @@ async function resolveContentScriptSurfaceAndStops(options: {
       : await resolveCustomHostPage(
           repositoryRoot,
           configuration.surface.pagePath,
+          'configuration.surface.pagePath',
         )
   const pathname = custom?.pathname ?? '/index.html'
   const candidates = matchingLoopbackCandidates(manifest, pathname)
@@ -743,20 +767,21 @@ export async function resolveChromeExtensionRun(options: {
     stops.push(await source.resolveStop(stop, position, environment))
   // The names may differ while the files are the same (link alias, case variant): compare the resolved paths.
   assertNoDuplicateResolvedStops(stops)
+  const tab = await resolvePopupTab(repositoryRoot, configuration)
   return {
     ...resolvedCommon(configuration, source, manifest, extensionId, stops),
+    ...(tab === undefined ? {} : { tab }),
     surface: { kind: surface.kind, path: surface.path },
     // Written as Chrome writes it, since the run finds its page by this address.
     surfaceUrl: new URL(
       surface.suffix,
       extensionFileUrl(surface.path, extensionId),
     ).href,
-    pinnedHashes: {
-      [join(root, 'manifest.json')]: manifest.sha256,
-      [surface.absolutePath]: sha256(surfaceBytes),
-      ...Object.fromEntries(
-        stops.map((stop) => [stop.absolutePath, stop.sha256]),
-      ),
-    },
+    pinnedHashes: pinHashes([
+      [join(root, 'manifest.json'), manifest.sha256],
+      [surface.absolutePath, sha256(surfaceBytes)],
+      ...stopHashes(stops),
+      ...(tab?.hostPage.kind === 'file' ? pageHashes(tab.hostPage) : []),
+    ]),
   }
 }

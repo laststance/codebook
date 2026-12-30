@@ -35,10 +35,26 @@ export type FakeOwnedChromeBehaviour = {
   workerHeap?: number[]
   /** The first this many `Extensions.triggerAction` commands are refused because their tab shows in no window. */
   windowlessTabs?: number
+  /** The first this many popups close as soon as somebody attaches to them, as Chrome 154 does while another browser starts. */
+  vanishingPopups?: number
   /** Whether `Extensions.triggerAction` opens the popup. */
   popupOpens: boolean
-  /** What the popup's own router has written behind its address by the time the targets are listed, such as `#/home`. */
+  /** What stands behind the address of the popup that the manifest names, such as `#/home`. */
   popupRoute?: string
+  /** How far a page of a site opened with `Target.createTarget` gets; empty for one that never opens, as a file that Chrome loads down. Loaded when left out. */
+  siteState?: 'interactive' | ''
+  /** The address that a page of a site gives itself as soon as it has loaded, as a router does. */
+  siteMovesTo?: string
+  /** The popup that the extension set itself, when it is not the manifest's; empty for none. */
+  popupAddress?: string
+  /** The popups that the extension set for one tab alone, by the tab's id. */
+  tabPopups?: Record<number, string>
+  /** The address of a tab that the seed left in front of the empty first one. */
+  tabInFront?: string
+  /** Another tab that shows the page opened for the popup, listed before that page's own one: in another window's front, behind, or in front of the same window until Codebook's page is brought forward. */
+  twinTab?: 'in-front' | 'behind' | 'in-front-at-first'
+  /** The tabs of all windows; the popup stands over the last one. One tab, 11, when left out. */
+  tabIds?: number[]
   /** Runs when a command arrives, before it is answered. */
   onCommand?: (command: RecordedCommand) => void
   /** A method that rejects with this error every time it is sent (an unmapped command's failure, a lost connection). */
@@ -111,6 +127,8 @@ export type FakeOwnedChrome = {
   crashProcess: () => void
   /** Every `chrome.*` call made in the extension's own page while {@link FakeOwnedChromeBehaviour.chromeApi} is left out, in order. */
   seedCalls: { method: string; arguments: unknown[] }[]
+  /** Every popup set, in order; one for a single tab stands behind the tab's id. */
+  popupsSet: string[]
   /** Every `ServiceWorker.stopAllWorkers` that arrived, in order, with the time since the enable and the worker version statuses reported by then. */
   workerStops: FakeWorkerStop[]
   /** How many listeners of an event method the connection holds now. */
@@ -162,10 +180,12 @@ export function fakeOwnedChrome(
   let stopTimeoutsLeft = behaviour.stopTimesOutOnce ? 1 : 0
   let workerRunning = true
   let startsLeftToIgnore = behaviour.ignoredStarts ?? 0
-  let popupOpen = false
+  /** The page that the open popup shows; `undefined` while none is open. */
+  let popupPage: string | undefined
   let connectionClosed = false
   let alive = true
   const seedCalls: FakeOwnedChrome['seedCalls'] = []
+  const popupsSet: string[] = []
   /** A `chrome` function that notes its call and answers an id, as `create` functions do. */
   const noted =
     (method: string) =>
@@ -177,12 +197,47 @@ export function fakeOwnedChrome(
       })
       return { id: `id-${seedCalls.length}` }
     }
+  /** What the action opens, as the extension set it and as Codebook sets it for the time of the opening. */
+  let popupAddress =
+    behaviour.popupAddress ??
+    `chrome-extension://${behaviour.loadedId}/popup.html${behaviour.popupRoute ?? ''}`
+  const tabPopups = new Map(
+    Object.entries(behaviour.tabPopups ?? {}).map(([id, address]) => [
+      Number(id),
+      address,
+    ]),
+  )
+  const tabIds = behaviour.tabIds ?? [11]
+  /** The tab in front of the window in which the action is pressed. */
+  const pressedTabId = tabIds.at(-1)
+  const popupOf = (tabId = pressedTabId): string =>
+    (tabId === undefined ? undefined : tabPopups.get(tabId)) ?? popupAddress
+  const actionApi = {
+    tabs: {
+      query: async ({ active }: { active?: boolean }) =>
+        (active ? tabIds.slice(-1) : tabIds).map((id) => ({ id })),
+    },
+    action: {
+      getPopup: async ({ tabId }: { tabId?: number }) =>
+        tabId === undefined ? popupAddress : popupOf(tabId),
+      setPopup: async (details: {
+        tabId?: number
+        popup: string
+      }): Promise<void> => {
+        const { tabId, popup } = details
+        popupsSet.push(tabId === undefined ? popup : `${tabId} ${popup}`)
+        if (tabId === undefined) popupAddress = popup
+        else tabPopups.set(tabId, popup)
+      },
+    },
+  }
   const chromeApi = behaviour.chromeApi ?? {
     bookmarks: { create: noted('chrome.bookmarks.create') },
     storage: { local: { set: noted('chrome.storage.local.set') } },
   }
   const heapFigures = [...(behaviour.workerHeap ?? [])]
   let windowlessTabsLeft = behaviour.windowlessTabs ?? 0
+  let vanishingPopupsLeft = behaviour.vanishingPopups ?? 0
   let emptyDocumentLooksLeft = behaviour.emptyDocumentLooks ?? 0
   const sessions = new Map<string, string>()
   let targetCount = 0
@@ -257,12 +312,36 @@ export function fakeOwnedChrome(
     if (method === behaviour.missingMethod)
       throw new FlatCdpCommandError(method, -32601, `'${method}' wasn't found`)
     switch (method) {
+      case 'Target.activateTarget':
+        hasBroughtForward = true
+        return {}
       case 'Browser.getVersion':
         return { product: behaviour.browserProduct ?? 'Chrome/156.0.0.1' }
       case 'Target.getTargets':
         return { targetInfos: listTargets(params) }
+      case 'Target.getTargetInfo': {
+        const targetId = String(params.targetId)
+        const page = createdPages.get(targetId)
+        if (page) page.url = behaviour.siteMovesTo ?? page.url
+        return {
+          targetInfo: {
+            targetId,
+            type: 'page',
+            url: behaviour.siteState === '' ? 'about:blank' : page?.url,
+          },
+        }
+      }
       case 'Target.attachToTarget': {
         const targetId = String(params.targetId)
+        if (targetId === 'popup-1' && vanishingPopupsLeft > 0) {
+          vanishingPopupsLeft -= 1
+          popupPage = undefined
+          throw new FlatCdpCommandError(
+            method,
+            -32602,
+            'No target with given id found',
+          )
+        }
         const session = `session-${targetId}`
         sessions.set(session, targetId)
         return { sessionId: session }
@@ -315,6 +394,9 @@ export function fakeOwnedChrome(
         else workerRunning = true
         return {}
       case 'Runtime.evaluate': {
+        // A page of a site answers for its document alone.
+        if (sitePageOf(sessionId))
+          return { result: { value: behaviour.siteState ?? 'complete' } }
         assertExtensionPage(sessionId)
         const isEmptyDocument = emptyDocumentLooksLeft > 0
         if (isEmptyDocument) emptyDocumentLooksLeft -= 1
@@ -325,10 +407,11 @@ export function fakeOwnedChrome(
             ? { location: { protocol: 'about:' }, chrome: {} }
             : {
                 location: { protocol: 'chrome-extension:' },
-                chrome: chromeApi,
+                chrome: { ...actionApi, ...chromeApi },
+                document: { documentElement: { replaceChildren: () => null } },
               },
         )
-        return { result: { value: JSON.parse(JSON.stringify(value)) } }
+        return { result: { value: JSON.parse(JSON.stringify(value ?? null)) } }
       }
       case 'Runtime.getHeapUsage':
         return {
@@ -344,10 +427,15 @@ export function fakeOwnedChrome(
             'Tab target is not attached to a browser window.',
           )
         }
-        // Chrome 157 dismisses a popup that opens while a closed page is still listed.
-        popupOpen =
+        // Chrome 157 dismisses a popup that opens while a closed page of the extension is still listed.
+        if (
           behaviour.popupOpens &&
-          ![...createdPages.values()].some(({ looksLeft }) => looksLeft > 0)
+          ![...createdPages.values()].some(
+            ({ url, looksLeft }) =>
+              looksLeft > 0 && url.startsWith('chrome-extension:'),
+          )
+        )
+          popupPage = popupOf()
         if (behaviour.workerStartsWithPopup) workerRunning = true
         return {}
       default:
@@ -355,10 +443,21 @@ export function fakeOwnedChrome(
     }
   }
 
-  /** A page of the extension's own is the only one with its `chrome.*` functions. */
+  /** The page on this computer's own address that a session is attached to. */
+  const sitePageOf = (sessionId = '') => {
+    const page = createdPages.get(sessions.get(sessionId) ?? '')
+    return page?.url.startsWith('http:') ? page : undefined
+  }
+
+  /** The extension's own pages and its worker are the only ones with its `chrome.*` functions. */
   const assertExtensionPage = (sessionId: string | undefined): void => {
     const target = sessionId === undefined ? undefined : sessions.get(sessionId)
-    if (target === undefined || !target.includes('chrome-extension://'))
+    if (
+      target === undefined ||
+      (target !== 'popup-1' &&
+        target !== 'worker-1' &&
+        !target.includes('chrome-extension://'))
+    )
       throw new FlatCdpCommandError(
         'Runtime.evaluate',
         -32000,
@@ -366,9 +465,55 @@ export function fakeOwnedChrome(
       )
   }
 
+  let hasBroughtForward = false
   const listTargets = (params: Record<string, unknown>) => {
     if (Array.isArray(params.filter))
-      return [{ targetId: 'tab-1', type: 'tab', url: 'about:blank' }]
+      return [
+        { targetId: 'tab-1', type: 'tab', url: 'about:blank' },
+        ...(behaviour.tabInFront === undefined
+          ? []
+          : [
+              {
+                targetId: 'tab-in-front',
+                type: 'tab',
+                url: behaviour.tabInFront,
+                embedderData: { tabActive: true },
+              },
+              {
+                targetId: 'page-in-front',
+                type: 'page',
+                url: behaviour.tabInFront,
+              },
+            ]),
+        { targetId: 'page-1', type: 'page', url: 'about:blank' },
+        ...(behaviour.twinTab === undefined
+          ? []
+          : [...createdPages.values()].map(({ url }) => ({
+              targetId: 'twin-tab',
+              type: 'tab',
+              url,
+              embedderData: {
+                tabActive:
+                  behaviour.twinTab === 'in-front' ||
+                  (behaviour.twinTab === 'in-front-at-first' &&
+                    !hasBroughtForward),
+              },
+            }))),
+        ...[...createdPages.entries()].map(([targetId, { url }]) => ({
+          targetId: `tab-of-${targetId}`,
+          type: 'tab',
+          url,
+          embedderData: {
+            tabActive:
+              behaviour.twinTab !== 'in-front-at-first' || hasBroughtForward,
+          },
+        })),
+        ...[...createdPages.entries()].map(([targetId, { url }]) => ({
+          targetId,
+          type: 'page',
+          url,
+        })),
+      ]
     const closingPages = [...createdPages.entries()]
       .filter(([, { looksLeft }]) => looksLeft > 0)
       .map(([targetId, { url }]) => ({ targetId, type: 'page', url }))
@@ -398,15 +543,9 @@ export function fakeOwnedChrome(
             },
           ]
         : []),
-      ...(popupOpen
-        ? [
-            {
-              targetId: 'popup-1',
-              type: 'page',
-              url: `${`chrome-extension://${behaviour.loadedId}/popup.html`}${behaviour.popupRoute ?? ''}`,
-            },
-          ]
-        : []),
+      ...(popupPage === undefined
+        ? []
+        : [{ targetId: 'popup-1', type: 'page', url: popupPage }]),
     ]
     return targets
   }
@@ -484,6 +623,7 @@ export function fakeOwnedChrome(
     dropConnection: endConnection,
     crashProcess: endProcess,
     seedCalls,
+    popupsSet,
     workerStops,
     eventListenerCount: (method) => eventListeners.get(method)?.size ?? 0,
     closeListenerCount: () => closeListeners.size,

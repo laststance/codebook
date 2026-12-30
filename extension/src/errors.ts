@@ -336,11 +336,11 @@ export const ERROR_RECOVERY = {
   MANIFEST_NOT_V3:
     'Set "manifest_version": 3 in the extension root\'s manifest.json, or choose the folder of a Manifest V3 extension, then start again. Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#MANIFEST_NOT_V3.',
   MANIFEST_SURFACE_MISSING:
-    'Choose a surface or stop the manifest declares (action.default_popup for a popup, background.service_worker for a worker stop, or manifest.content_scripts matching http://127.0.0.1/* or http://localhost/* on an ephemeral port with existing js files for a content-script surface), then start again. Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#MANIFEST_SURFACE_MISSING.',
+    'Choose a surface or stop the manifest declares (action.default_popup for a popup, unless surface.path names one that the extension sets itself; background.service_worker for a worker stop, or manifest.content_scripts matching http://127.0.0.1/* or http://localhost/* on an ephemeral port with existing js files for a content-script surface), then start again. Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#MANIFEST_SURFACE_MISSING.',
   SEED_INVALID:
     'Change the seed field the message names (its rules stand in seedRules of the help), then start again. Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#SEED_INVALID.',
   STOP_DUPLICATE:
-    'Remove one of the two identical stops (same path, line and context), then start again. Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#STOP_DUPLICATE.',
+    'Remove one of the two stops: one line can be a stop of one operation per run, and a second run shows it in the other. Then start again. Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#STOP_DUPLICATE.',
   STOP_FILE_NOT_LOADED: `Move the stop into a file the surface page, matching manifest.content_scripts[].js entry, or worker loads statically (script src, static import, export from, literal importScripts), or into a script file instead of an inline script, then start again. For a built extension (wxt-build, project-build), details.reason says why: no-map means the build wrote no source maps, so switch them on as the message says (build.arguments hands a flag to the script); sources-content-differs means the file changed since the build or a step of the build rewrote it; otherwise choose a stop path from details.contextSources (up to ${EXTENSION_CONTEXT_SOURCES_LIMIT} sources the stop's context loads, relative to extensionRoot, the form a stop path takes, sorted, with their count in the message), or another source file that context reaches. Recovery: fix, then one new start. Nothing was launched in Chrome. See codebook://help/chrome-extension#STOP_FILE_NOT_LOADED.`,
   BUNDLED_EXTENSION_UNSUPPORTED:
     'The stop is in a file a build wrote. Start again with adapter project-build (or wxt-build for a WXT project), extensionRoot the project folder and the stop in the original source file: that adapter reads the source maps of the build. Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#BUNDLED_EXTENSION_UNSUPPORTED.',
@@ -385,7 +385,7 @@ export const ERROR_RECOVERY = {
   SURFACE_LOST:
     "Stop this run: the extension surface or content-script host page closed or navigated away before the result; start one new run only if the learner asks. Recovery: new run, at most one. The run's browser was closed. See codebook://help/chrome-extension#SURFACE_LOST.",
   POPUP_NOT_OPENED:
-    "Seed the storage the extension reads to enable its popup, or choose the popup as a page surface, then start again. Recovery: fix, then one new start. The run's browser was closed and its profile removed. See codebook://help/chrome-extension#POPUP_NOT_OPENED.",
+    "Name the popup that the extension sets itself in surface.path, seed the state in which it opens the declared one, or choose the popup as a page surface, then start again. Recovery: fix, then one new start. The run's browser was closed and its profile removed. See codebook://help/chrome-extension#POPUP_NOT_OPENED.",
   SURFACE_NOT_ATTACHED:
     "Start one new run: the debugger could not attach to the extension surface. Recovery: new run, at most one. The run's browser was closed and its profile removed. See codebook://help/chrome-extension#SURFACE_NOT_ATTACHED.",
   DIALOG_UNDECLARED:

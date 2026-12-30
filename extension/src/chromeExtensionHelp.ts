@@ -4,7 +4,6 @@ import { chromeExtensionConfigSchema } from './chromeExtensionConfigSchemas'
 import { chromeExtensionSaveHelp } from './chromeExtensionSaveHelp'
 import {
   ACTIVE_TIMEOUT_MS,
-  CHROME_EXTENSION_HISTORY_HEADER_FORMATS,
   CHROME_EXTENSION_MIN_VERSION,
   CHROME_EXTENSION_PROFILE,
   CONTENT_SCRIPT_MINIMUM_API,
@@ -18,6 +17,7 @@ import {
   EXTENSION_OBSERVE_BOUND_MS,
   EXTENSION_OBSERVE_READ_LIMIT_BYTES,
   EXTENSION_OBSERVE_SETTLE_MS,
+  EXTENSION_OPENING_API,
   EXTENSION_OUTPUT_EVENT_LIMIT,
   EXTENSION_SEED_BOOKMARK_LIMIT,
   EXTENSION_SEED_CALL_LIMIT,
@@ -35,6 +35,7 @@ import {
   MIN_NODE_MAJOR_VERSION,
   MS_PER_MINUTE,
   NEXT_PACKAGE_DISCOVERY_APP_LIMIT,
+  PAGE_REQUEST_FACT_LIMIT,
   PROJECT_BUILD_MINIMUM_API,
   PROJECT_BUILD_SILENCE_TIMEOUT_MS,
   PROJECT_BUILD_TIMEOUT_MS,
@@ -61,8 +62,10 @@ const CHROME_EXTENSION_EVENT_WHEN: Record<string, string> = {
   'chrome-extension.output': `console output of the page, content script or service worker, at most ${EXTENSION_OUTPUT_EVENT_LIMIT} per run`,
   'chrome-extension.output-dropped':
     'once, with how many output lines the run dropped after its output limit',
-  'chrome-extension.prepare-pause':
-    'a declared line paused before the run was ready; Codebook resumed it and never offers it as a stop',
+  'chrome-extension.hit-outside':
+    'a declared line ran in another operation than its stop names (operation 0 is the opening), or in the opening although its stop names no operation; Codebook let it run on and the stop stays set; once per stop and side',
+  'chrome-extension.stop-replaced':
+    'the editor or its debugger had moved declared stops off their lines; Codebook set them anew',
   'chrome-extension.repeat-hit':
     'a declared stop that was already captured ran again; it is resumed',
   'chrome-extension.surface-lost':
@@ -70,7 +73,7 @@ const CHROME_EXTENSION_EVENT_WHEN: Record<string, string> = {
   'chrome-extension.context-mismatch':
     'a declared line paused in the other context than the stop declares; it is resumed',
   'chrome-extension.intervention':
-    'Codebook stopped or started the service worker, resumed a prepare-pause or re-armed a stop after a worker restart',
+    'Codebook stopped or started the service worker, let a declared line of the opening run on (resume-prepare-pause), let a pause run on that stood where the editor had moved a stop to (resume-moved-stop) or re-armed a stop after a worker restart',
   'chrome-extension.worker-start':
     'once per wake that started the service worker, with how many `ServiceWorker.startWorker` commands Codebook sent before the worker was listed or the wake bound passed',
   'chrome-extension.phase':
@@ -132,7 +135,7 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
       'Seed node <path> has both a url and children. / Seed node <path> needs an http or https url.',
   },
   STOP_DUPLICATE: {
-    when: 'start: two stops at the same path, line and context',
+    when: 'start: two stops at the same path, line and context, whatever their afterClick',
     sentence: 'Stops <a> and <b> are the same.',
   },
   STOP_FILE_NOT_LOADED: {
@@ -240,8 +243,9 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
       'The extension surface closed or left the extension. / The content script host page closed or navigated away.',
   },
   POPUP_NOT_OPENED: {
-    when: 'start: the extension action opened no popup within five seconds',
-    sentence: "The extension's action opened no popup with the seeded state.",
+    when: 'start: the extension action opened no popup within five seconds, or another one than the declared, as an extension that sets its popup by the page in front does',
+    sentence:
+      "The extension's action opened no popup with the seeded state. / The extension opens <popup> here, and this run is about <popup>. / The extension has set no popup for its action here.",
   },
   SURFACE_NOT_ATTACHED: {
     when: 'start: the debugger found no surface to attach to within five seconds, or the surface closed before attachment completed',
@@ -473,12 +477,12 @@ const WXT_BUILD_HELP = {
   stopRules: [
     "The stop rules of this help apply unchanged to the build folder: a page stop must be in a file the surface page loads with a static <script src> (or that file loads with a static import), a content-script stop in a project source mapped by a matching manifest content_scripts[].js chunk, and a service-worker stop in the manifest's background.service_worker file or a file it loads statically. A source reached only through a dynamic import() is refused with STOP_FILE_NOT_LOADED naming that form.",
     `A stop matches when a loaded chunk's source map (a flat version 3 map of at most ${EXTENSION_SOURCE_MAP_LIMIT_BYTES / (1024 * 1024)} MiB) lists the source and its sourcesContent equals the file on disk; otherwise the stop is refused with STOP_FILE_NOT_LOADED and no Chrome starts.`,
-    'The stop rules about startup code apply too: a stop on top-level code that runs before the run is ready is reported in stopsNotReached.',
+    'A stop on top-level code of a popup, a page or the service worker belongs to the opening (afterClick 0, section stopRules); a content script has no opening, and its top-level code runs in a reload action.',
   ],
   contextSources: `A STOP_FILE_NOT_LOADED refusal of a wxt-build run carries details.contextSources: up to ${EXTENSION_CONTEXT_SOURCES_LIMIT} project sources (relative to extensionRoot, the form a stop path takes; sorted) that the stop's context does load. Choose a stop path from it, or a file that context reaches statically; the sentence says how many sources there are.`,
   notIncluded:
     'Content scripts with world "MAIN" or all_frames: true are not supported in this version. WXT\'s dev server and Firefox builds are not used; for a WXT project that must build with its own script, use project-build.',
-  apiGate: `The adapter needs MCP API ${WXT_BUILD_MINIMUM_API} or later (codebook_status apiVersion); an older Codebook refuses the adapter value as INVALID_CONFIGURATION. A popup or page run saves as an Extension replay of history format 2, which a Codebook older than API ${WXT_BUILD_MINIMUM_API} does not list and keeps on disk; a content-script run needs MCP API ${CONTENT_SCRIPT_MINIMUM_API} or later and saves as history format 3.`,
+  apiGate: `The adapter needs MCP API ${WXT_BUILD_MINIMUM_API} or later (codebook_status apiVersion); an older Codebook refuses the adapter value as INVALID_CONFIGURATION. A content-script run needs MCP API ${CONTENT_SCRIPT_MINIMUM_API} or later.`,
   sample: WXT_BUILD_SAMPLE,
 } as const
 
@@ -528,7 +532,7 @@ const PROJECT_BUILD_HELP = {
   contextSources: `A STOP_FILE_NOT_LOADED refusal carries details.contextSources: up to ${EXTENSION_CONTEXT_SOURCES_LIMIT} sources the stop's context does load, in the form a stop path takes.`,
   notIncluded:
     'A source only a dynamic import() of a page reaches is refused with that reason, except the loader a bundler puts before a content script.',
-  apiGate: `The adapter needs MCP API ${PROJECT_BUILD_MINIMUM_API} or later (codebook_status apiVersion). Its run saves as an Extension replay of history format ${CHROME_EXTENSION_HISTORY_HEADER_FORMATS.general}, which an older Codebook does not list and keeps on disk.`,
+  apiGate: `The adapter needs MCP API ${PROJECT_BUILD_MINIMUM_API} or later (codebook_status apiVersion).`,
   sample: PROJECT_BUILD_SAMPLE,
 } as const
 
@@ -565,7 +569,8 @@ const CONTENT_SCRIPT_HELP = {
     'When stops include both content-script and service-worker (or service-worker alone on a content-script surface), Codebook opens a background extension-origin manifest.json helper tab and attaches a second debugger session so Chrome auto-attaches the cross-origin service worker. Content-script-only runs skip service-worker debugger attachment even when the manifest declares background.service_worker.',
   permissions:
     'Manifest content_scripts[].matches patterns reaching all hosts (<all_urls>, *), file:///*, or private-network hosts count alongside host_permissions for acknowledgedPermissions (including CSS-only entries).',
-  replay: `A content-script run saves as an Extension replay of history format 3 (with optional build and documentGeneration tracking across reloads so pre-reload frames never replay on post-reload pauses); older Codebook builds skip format 3 on disk without deleting it.`,
+  replay:
+    'A content-script run saves as an Extension replay that keeps the frames of each document apart, so a frame from before a reload never stands at a stop after it. Its page is a website of its own, so the run tells no requests.',
   sample: CONTENT_SCRIPT_SAMPLE,
 } as const
 
@@ -593,23 +598,24 @@ const FAILURE_EXAMPLES = [
     ],
   },
   {
-    name: 'A worker stop on startup code',
+    name: 'A stop on startup code that does not name the opening',
     sent: {
       stops: [{ path: 'background.js', line: 1, context: 'service-worker' }],
     },
     answer: {
       code: undefined,
       message:
-        "Not a refusal: the run completes with result 'partial' and chromeExtension.stopsNotReached: [1], because worker startup code ran before the run was ready and no stop pauses there.",
+        "Not a refusal: the run completes with result 'partial', stopsNotReached [1] and stopsMissed [{ stop: 1, reason: 'ran-before-its-operation' }], because the line ran while the extension opened and a stop without afterClick waits for the first click.",
       anchor: `${HELP_URI}#stop-rules`,
     },
     corrected:
-      'Declare a stop inside a handler an event runs after ready (a message, alarm or storage listener), not on a top-level line.',
+      'Name the opening with afterClick 0; the run then pauses there before it is ready.',
     correctedStops: [
       {
         path: 'background.js',
-        line: markedLine('background.js', 'STOP worker'),
+        line: 1,
         context: 'service-worker',
+        afterClick: 0,
       },
     ],
   },
@@ -664,11 +670,11 @@ export function chromeExtensionHelp() {
       callOrder: [
         'codebook_status: copy instanceId; chrome-extension is ready when Google Chrome or Chrome for Testing 149 or later is found (codebook.chromeExecutable names another), on macOS or Linux. A missing item is named with its fix.',
         `${HELP_URI} (this resource): the minimal declaration below, then the reference sections.`,
-        'codebook_sources, then codebook_source: find the folder that holds manifest.json (extensionRoot; when a build writes the manifest, the folder of the project and its build script, section projectBuild), then read the popup or page script, the service worker and the lines to stop at. Copy each path (relative to extensionRoot) and choose the 1-based stop lines from numberedText. Each stop is a line an event or a click runs after the page loaded.',
+        'codebook_sources, then codebook_source: find the folder that holds manifest.json (extensionRoot; when a build writes the manifest, the folder of the project and its build script, section projectBuild), then read the popup or page script, the service worker and the lines to stop at. Copy each path (relative to extensionRoot) and choose the 1-based stop lines from numberedText. Each stop is a line that the opening or a click runs; afterClick says which (0 is the opening).',
         'codebook_publish_book: only the published book is needed, and only when the book object of the declaration has to name one: publish an article whose node cites the extension files (one short sentence of text is enough), and copy bookId, revision and the node id into configuration.book (the same shared object and the same source discovery and publication steps as codebook://help/node-server).',
-        'codebook_start with the declaration and a new key: it answers after the extension was loaded, with the manifest name, permissions and host_permissions the run uses (tell the learner), or with the refusal and the run state; copy instanceId and runId from the answer. A preparation still under way after 40 s, or one that waits for the learner (whileAsking then holds what to tell them), answers its phase without the manifest: read the run resource until chromeExtension.phase is ready (chromeExtension.manifest then names the same fields) or failed, before the first click.',
+        'codebook_start with the declaration and a new key: it answers after the extension was loaded, with the manifest name, permissions and host_permissions the run uses (tell the learner), or with the refusal and the run state; copy instanceId and runId from the answer. With a stop of the opening it answers at its first pause (phase paused, the run state beside it): explain and continue as below until the phase is ready. A preparation still under way after 40 s, or one that waits for the learner (whileAsking then holds what to tell them), answers its phase without the manifest: read the run resource until chromeExtension.phase is ready (chromeExtension.manifest then names the same fields), paused (a stop of the opening: explain and continue it as below) or failed, before the first click.',
         `codebook_action with action ${EXTENSION_CLICK_ACTION} and a new key per click: it performs the next declared click and answers clickIndex, outcome, inputsApplied, clickDispatched, inputEffects and clickEffect. clickDispatched is true once Chrome answered the press; clickEffect unknown with clickDispatched false means the press was sent and is not answered yet, as when a stop paused inside the click's handler. Reuse the same key if the answer is lost.`,
-        "Read the run resource (runUri): while chromeExtension.phase is paused, explain each entry of chromeExtension.pauses in the chat from its captured values: what this place is for in the learner's question, and which value decides what happens next. Then codebook_continue with that entry's continueArguments copied exactly (participant extension, sessionId, threadId, generation). After outcome running, read the run resource instead of continuing.",
+        "Read the run resource (runUri): while chromeExtension.phase is paused, explain each entry of chromeExtension.pauses in the chat from its captured values (stops.captured, by stopIndex): what this place is for in the learner's question, and which value decides what happens next. Its requests.sentence says what the extension had sent by then: a line that sends has sent nothing yet while it is paused. Then codebook_continue with that entry's continueArguments copied exactly (participant extension, sessionId, threadId, generation). After outcome running, read the run resource instead of continuing.",
         'When chromeExtension.phase is completed, report the result from chromeExtension.observed, as observed only when claimable is true; codebook_stop releases a run that is still live.',
       ],
       copiedFrom: {
@@ -703,8 +709,7 @@ export function chromeExtensionHelp() {
       },
       {
         term: 'surface',
-        meaning:
-          "popup (the manifest's action.default_popup), page (an .html file of the extension), or content-script (a local loopback host page, built-in or optional repository-relative pagePath, API 1.57)",
+        meaning: `popup (the manifest's action.default_popup, or with path the one the extension sets itself, API ${EXTENSION_OPENING_API}), page (an .html file of the extension), or content-script (a local loopback host page, built-in or optional repository-relative pagePath, API 1.57)`,
       },
       {
         term: 'index base',
@@ -717,8 +722,15 @@ export function chromeExtensionHelp() {
         phase:
           'starting, launching, installing, opening, attaching, waking, arming',
         meaning:
-          'Preparation. Nothing here is a learning stop; a declared line that pauses here is resumed by Codebook (chrome-extension.prepare-pause).',
+          'Preparation. The popup or page waits: none of its code has run (waking: a content-script run only).',
         clickOutcome: 'no click is accepted yet (RUN_NOT_READY)',
+      },
+      {
+        phase: 'opened',
+        meaning:
+          'The service worker and the popup or page run from their first statements on, under the debugger. A stop with afterClick 0 pauses here (phase paused); a line of any other stop runs on (chrome-extension.hit-outside). It ends once the page has loaded and nothing is paused, and while a stop of it is left also no sooner than its requests are answered (at most 10 s).',
+        clickOutcome:
+          'no click is accepted yet (RUN_NOT_READY, or RUN_PAUSED at a stop)',
       },
       {
         phase: 'ready',
@@ -757,11 +769,13 @@ export function chromeExtensionHelp() {
       claimable:
         'true only when the run completed and its observation was read (changed, unchanged or missing). Report a result as observed only when claimable is true.',
       changed:
-        'chromeExtension.observed.changed compares the value before the first click with the value after the last one. When changed is false, never say the clicks caused a result.',
+        'chromeExtension.observed.changed compares the value before the first click, or before the opening in a run without clicks, with the value after the last one. When changed is false, never say the clicks caused a result.',
       observed:
         'before and after each read: a value (masked, cut), missing (the element or key is absent), or unavailable with its cause. A real null is a value and differs from missing and unavailable. observed is null after a stop before the last click.',
       stopsNotReached:
         '1-based indexes of declared stops that did not pause; the result then reads partial.',
+      stopsMissed: `Why, once the run ended (MCP API ${EXTENSION_OPENING_API}): ran-before-its-operation or ran-after-its-operation (the line ran, but in another operation than the stop names: change afterClick), operation-not-performed (the run ended before that click), or not-seen (it was not seen to run in its operation, as when another path was taken). Never say that the line did not run.`,
+      requests: `What the popup or page with its own workers (sentBy surface), the service worker and the offscreen document sent (MCP API ${EXTENSION_OPENING_API}; not on a content-script surface). chromeExtension.pauses[].requests: in the operation of the pause up to it, each as far as it had come then. chromeExtension.requests: one entry per operation that sent any, operation 0 the opening. type says how: fetch, xhr, document, eventsource, ping (sendBeacon) or websocket (its opening). Method and host, the path only for a server of this computer, never a query, header or body; at most ${PAGE_REQUEST_FACT_LIMIT} are listed, omitted counts the rest, resources those for pictures, styles, fonts and scripts, settled false means one may be missing. Tell the learner sentence, and never that a line caused a request or that nothing was sent.`,
     },
     codes: [...ownCodes, ...sharedCodes],
     events: CHROME_EXTENSION_HELP_EVENTS,
@@ -771,8 +785,9 @@ export function chromeExtensionHelp() {
       "Static loads are followed through <script src>, import, export … from and literal importScripts, resolving relative and root-absolute specifiers, chrome-extension:// URLs of the run's own id and a <base href> inside the extension.",
       'Not followed: import.meta.url paths, import maps, conditional or computed imports, dynamic imports and bare package specifiers. A stop reached only through them is refused with STOP_FILE_NOT_LOADED naming the form.',
       'A stop in an inline <script> is refused with STOP_FILE_NOT_LOADED; declare it in a script file.',
-      'No worker startup code: a worker stop on a top-level line never pauses after ready and is reported in stopsNotReached. Codebook stops and starts the worker before the clicks, so startup code runs before the run is ready.',
-      'No page startup code: a page stop on a top-level or DOMContentLoaded line runs before the debugger attaches and is reported in stopsNotReached.',
+      `afterClick (MCP API ${EXTENSION_OPENING_API}): the operation in which a stop pauses: 0 the opening, n click n; without it, the first time the line is reached once the run is ready. Reached in another operation, the line runs on and the stop stays set. Name it whenever the line runs in the opening too, or in several clicks. One line can be a stop of one operation per run (two of them are STOP_DUPLICATE): a second run shows it in the other.`,
+      'The opening is how the popup or page and the service worker start, once: top-level code, DOMContentLoaded and load handlers, and what they do next. A content-script surface has none: use a reload action.',
+      'chrome.runtime.onInstalled cannot pause: Chrome runs it at the install, before any page of the extension exists to which a debugger could attach. Explain it from source; what it stored stands when the popup or page opens.',
       'A worker stop works only while an extension page is open, so the worker is reachable: the popup or page surface of the run keeps it open, and on a content-script surface Codebook opens a hidden extension-origin manifest.json helper tab automatically.',
       `For adapter chrome-mv3-unpacked, a bundled file is refused with BUNDLED_EXTENSION_UNSUPPORTED (project-build reads it through its maps): a stop file with a sourceMappingURL comment, or whose stop line is over ${EXTENSION_BUNDLED_LINE_LIMIT_CHARS} characters. A long line elsewhere in the file does not refuse it.`,
       'A content-script stop (API 1.57, on surface.kind "content-script") must lie in a script listed by a matching manifest.content_scripts[].js entry (or, for a built extension, a source its map lists). Entry-time content-script code can be paused after ready using a { kind: "reload" } action.',
@@ -788,8 +803,9 @@ export function chromeExtensionHelp() {
       `The order is bookmarks, storage, calls; storage and calls each hold at most ${EXTENSION_SEED_STORAGE_LIMIT_BYTES} bytes as JSON. The calls run in the extension's own page after its install handler ended and before the surface opens, so they stand over what that handler wrote, and the extension's own listeners for tabs, bookmarks or storage hear them.`,
       'A tab seeded with a web address loads that address from the network; prefer about:blank or a page of the extension when only the tab matters.',
     ],
+    tab: `Popup only (MCP API ${EXTENSION_OPENING_API}): the page the learner had in front when they pressed the extension's icon, which chrome.tabs.query and chrome.scripting meet. tab { pagePath } serves a file of the repository that a browser shows (.html, .pdf, a picture, text), with the files beside it, on this computer while the run lives; tab { title } serves an empty page of that title; without tab the popup stands over a blank page. When the popup reads the page itself, manifest permissions decide what it gets: activeTab is granted, as by the icon.`,
     limits: [
-      `At most ${EXTENSION_CLICK_LIMIT} actions (clicks), each with a title of 1 to 80 characters and an optional dialog (accept or dismiss), and ${EXTENSION_STOP_LIMIT} stops.`,
+      `At most ${EXTENSION_CLICK_LIMIT} actions (clicks), each with a title of 1 to 80 characters and an optional dialog (accept or dismiss), and ${EXTENSION_STOP_LIMIT} stops. None for a question about the opening alone (API ${EXTENSION_OPENING_API}): leave clicks out, give every stop afterClick 0, and after the last pause the run reads its result by itself.`,
       'The kinds of an action are the page run\'s: click (the default) or dblclick { selector, inputs? }, text { selector, text } (replaces the content of one text control), choose { selector, value } (a select or radio), press { key, selector? } (for example "Enter" or "Control+k"), and on a content-script surface reload.',
       'A password or one-time code is never typed from the chat (SECRET_INPUT_FROM_CHAT): choose an action that needs none.',
       `The run deadline is ${REPOSITORY_RUN_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s; a pause longer than ${PAUSE_HOLD_SECONDS} s ends the run (${EXTENSION_WORKER_PAUSE_HOLD_MS / MILLISECONDS_PER_SECOND} s for a service-worker stop); a continuation answer waits about ${(ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND).toFixed(0)} s and then reports the latest state without next.`,
@@ -809,13 +825,11 @@ export function chromeExtensionHelp() {
         "The extension's own code, including its network requests, runs as it would in any local run, with the permissions its manifest declares; codebook_start answers the manifest's name, permissions and host_permissions so the learner can be told.",
       acknowledgedPermissions: `A manifest that declares ${EXTENSION_ACKNOWLEDGED_API_PERMISSIONS.join(', ')}, or host_permissions / content_scripts[].matches patterns that match all hosts or a private-network host, is refused with PERMISSIONS_NEED_ACKNOWLEDGEMENT until configuration.acknowledgedPermissions lists exactly those entries; tell the learner first. No dialog asks.`,
       workerRestart:
-        "Codebook restarts the extension's service worker before the clicks when the manifest declares one (and again before a click when the worker idled out), and lists each such step in chromeExtension.interventions. Worker startup, idle shutdown and wake timing are therefore not observed by the run: explain them as source reasoning, labeled so.",
+        "Codebook stops the extension's service worker before the opening, so that it starts under the debugger, and starts it again before a click when it idled out; chromeExtension.interventions lists each step. When Chrome shuts a worker down and wakes it is therefore not observed by the run: explain it as source reasoning, labeled so.",
       duplicateSurface:
-        "When the extension opened its own copy of the surface page (an install handler's tab in the fresh test profile), Codebook closes that copy right after it opens its own surface, which loads after the seed, and lists close-duplicate-surface-page in chromeExtension.interventions; so does a popup run when such a page of any address stood in the tab the popup opens from. Explain the extension's install-time tab as source reasoning; the run did not keep it.",
-      reconnectingPage:
-        'A page that connects to its service worker again whenever the connection ends never lets the worker stay stopped, and the debugger can stop only in a worker that starts after it attached. Codebook then opens such a page a second time, under the debugger, and lists open-surface-under-debugger in chromeExtension.interventions: what the page does once at its opening has happened twice. A popup of this kind is refused with the same page as a page surface, which works.',
+        "When the extension opened its own copy of the surface page (an install handler's tab in the fresh test profile), Codebook closes that copy before it opens its own surface, which loads after the seed, and lists close-duplicate-surface-page in chromeExtension.interventions; so does a popup run when such a page of any address stood in the tab the popup opens from. Explain the extension's install-time tab as source reasoning; the run did not keep it.",
       debuggingPort:
-        "The test browser's debugging port is random and bound to 127.0.0.1; web pages cannot reach it, but any local process of the same user can reach it while the run lives, the same trust boundary as the profile folder.",
+        "The test browser's debugging port is random and bound to 127.0.0.1; web pages cannot reach it, but any local process of the same user can reach it while the run lives, the same trust boundary as the profile folder. The editor's debugger reaches it through a bridge of Codebook on 127.0.0.1 with a secret address, which holds the service worker until its stops are set.",
       chromeExecutable: `Chrome 149 or later is needed. Set the VS Code setting codebook.chromeExecutable to Google Chrome or to Chrome for Testing ${CHROME_EXTENSION_MIN_VERSION} or later when the default Chrome is older or missing (CHROME_VERSION_UNSUPPORTED, CHROME_COMMAND_UNAVAILABLE).`,
       liveOnly:
         'The Application view shows the live extension surface while the run goes on; the run is also recorded in a durable history that can be saved as an Extension replay (section save).',

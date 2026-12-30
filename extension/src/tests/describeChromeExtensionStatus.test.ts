@@ -20,6 +20,29 @@ function statusItem(overrides: Partial<ChromeExtensionStatusInput>): string {
   return describeChromeExtensionStatus({ ...BASE, ...overrides }).statusItem
 }
 
+// Value: protects=a learner never reads of an action that nobody declared: a run about the opening alone counts none; fails_when=the view says "next action 1 of 0" or "actions 0/0"; no_claim=the viewport rendering
+test('a run without an action names none, while it is ready and when it has finished', () => {
+  // Act
+  const ready = describeChromeExtensionStatus({
+    ...BASE,
+    phase: 'ready',
+    clicksDeclared: 0,
+    clicksPerformed: 0,
+  })
+  const completed = describeChromeExtensionStatus({
+    ...BASE,
+    phase: 'completed',
+    clicksDeclared: 0,
+    clicksPerformed: 0,
+    stopsDeclared: 1,
+    stopsNotReached: 0,
+    observationResult: 'changed',
+  })
+  // Assert
+  assert.equal(ready.viewportPhase, 'The extension has opened')
+  assert.equal(completed.viewportPhase, 'stops 1/1 · result changed')
+})
+
 // Value: protects=C4, SR24: the preparation phases read as the status table words; fails_when=a phase word changes; no_claim=the viewport rendering
 test('words each preparation phase as the status table does', () => {
   // Act

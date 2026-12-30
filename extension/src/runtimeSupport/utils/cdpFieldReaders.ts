@@ -19,7 +19,13 @@ export function readCdpString(
 }
 
 /** One entry of `Target.getTargets`, reduced to what the owned launch reads. */
-export type CdpTargetInfo = { targetId: string; type: string; url: string }
+export type CdpTargetInfo = {
+  targetId: string
+  type: string
+  url: string
+  /** Set for the tab in front of its window, where Chrome says so. */
+  isInFront?: true
+}
 
 /**
  * Reads the target list of a `Target.getTargets` answer.
@@ -37,13 +43,18 @@ export function readCdpTargets(
   const targets: CdpTargetInfo[] = []
   for (const info of infos) {
     if (typeof info !== 'object' || info === null) continue
-    const { targetId, type, url } = info
+    const { targetId, type, url, embedderData } = info
     if (
       typeof targetId === 'string' &&
       typeof type === 'string' &&
       typeof url === 'string'
     )
-      targets.push({ targetId, type, url })
+      targets.push({
+        targetId,
+        type,
+        url,
+        ...(embedderData?.tabActive === true && { isInFront: true }),
+      })
   }
   return targets
 }

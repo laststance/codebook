@@ -1082,9 +1082,9 @@ test('format 3 content-script history isolates pre-reload frames by documentGene
   assert.equal(parsedWithBuild.formatVersion, 3)
   assert.equal(parsedWithBuild.build?.tool, 'wxt')
 
-  // Format 4 & unknown context fail with EXTENSION_HISTORY_FORMAT_NEWER
+  // A later format & an unknown context fail with EXTENSION_HISTORY_FORMAT_NEWER
   assert.throws(
-    () => parseExtensionHistoryHeader({ ...format3Input, formatVersion: 5 }),
+    () => parseExtensionHistoryHeader({ ...format3Input, formatVersion: 6 }),
     /EXTENSION_HISTORY_FORMAT_NEWER/,
   )
   assert.throws(
@@ -3573,7 +3573,7 @@ test('CodeRabbit PR #471 regressions: resolver, host fallback, reload sync, repl
     (error: unknown) =>
       error instanceof StudyError &&
       error.code === 'INVALID_CONFIGURATION' &&
-      /regular HTML file/.test(error.message),
+      /must name a regular file/.test(error.message),
   )
 
   // 5. Overlapping custom pagePath and stop file that changes mid-resolve is refused with SOURCE_CHANGED

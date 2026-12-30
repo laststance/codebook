@@ -159,8 +159,6 @@ const DUTIES: readonly {
       'a fresh one with seeded test data',
       "the learner's own Chrome data",
       'may reach the hosts its manifest declares',
-      'With background.service_worker in the manifest: Codebook restarts that worker before the clicks',
-      'Startup code of its page and its worker cannot be paused',
       'The run is recorded',
     ],
   },

@@ -48,7 +48,7 @@ async function breakpointHarness(
   class SourceBreakpoint {
     readonly id = String(++nextId)
     enabled = true
-    constructor(readonly location: Location) {}
+    constructor(public location: Location) {}
   }
   const breakpoints: SourceBreakpoint[] = []
   const module = await loadModule<typeof OwnedRepositoryBreakpointModule>(
@@ -209,6 +209,73 @@ test('a server stop requested at column 1 registers when the editor sends its br
   )
 })
 
+// protects=a stop on a whole line stays known when VS Code opens its file for the first time and asks for it at the column of the line's first character (seen in VS Code and Devin Desktop); fails_when=its registration reads as absent, so the stop cannot be set or its pause is taken for the learner's; no_claim=when an editor writes that column
+test('a stop on a whole line is acknowledged when the editor asks for it at a column of that line', async () => {
+  // Arrange
+  const { breakpoint, session, request, response } = await breakpointHarness(
+    undefined,
+    1,
+  )
+  // Act
+  breakpoint.onRequest(
+    session,
+    request(1, [{ line: 2 }, { line: 20, column: 3 }]),
+  )
+  breakpoint.onResponse(
+    session,
+    response(1, { id: 9, verified: true, line: 20, column: 16 }),
+  )
+  // Assert
+  assert.equal(breakpoint.registration(session)?.status, 'bound')
+  assert.equal(breakpoint.acknowledgedId(session), 9)
+})
+// protects=a breakpoint of the learner's on the same line is never taken for the stop; fails_when=the only position that the request names on the line, theirs, acknowledges a stop that the request leaves out; no_claim=how the editor shows two breakpoints on one line
+test('a stop on a whole line does not take the learner’s breakpoint at another column for itself', async () => {
+  // Arrange
+  const { breakpoint, session, request, response, setLearnerBreakpoint } =
+    await breakpointHarness(undefined, 1)
+  setLearnerBreakpoint(19, 6)
+  // Act
+  breakpoint.onRequest(
+    session,
+    request(1, [{ line: 2 }, { line: 20, column: 7 }]),
+  )
+  breakpoint.onResponse(
+    session,
+    response(1, { id: 9, verified: true, line: 20, column: 7 }),
+  )
+  // Assert
+  assert.equal(breakpoint.acknowledgedId(session), undefined)
+})
+// protects=as above, also when the editor moved the stop to another line and left only the learner's breakpoint on the stop's own; fails_when=being alone on the line is enough, whoever's breakpoint it is; no_claim=what makes an editor move one
+test('a stop that was moved away does not take the learner’s breakpoint on its line for itself', async () => {
+  // Arrange
+  const {
+    breakpoint,
+    session,
+    request,
+    response,
+    setLearnerBreakpoint,
+    editorBreakpoints,
+  } = await breakpointHarness(undefined, 1)
+  setLearnerBreakpoint(19, 6)
+  const [stop, learners] = editorBreakpoints
+  stop!.location = {
+    ...learners!.location,
+    range: { start: { line: 30, character: 0 } },
+  }
+  // Act
+  breakpoint.onRequest(
+    session,
+    request(1, [{ line: 31 }, { line: 20, column: 7 }]),
+  )
+  breakpoint.onResponse(
+    session,
+    response(1, { id: 9, verified: true, line: 20, column: 7 }),
+  )
+  // Assert
+  assert.equal(breakpoint.acknowledgedId(session), undefined)
+})
 test('a registration verified at the requested position of the declared line is bound', async () => {
   // Arrange
   const { breakpoint, session, request, response, signal } =

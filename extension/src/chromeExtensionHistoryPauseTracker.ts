@@ -60,6 +60,8 @@ export class ExtensionHistoryPauseTracker {
       if (pause.kind !== 'declared' || pause.stopIndex === undefined) continue
       open.add(pause.generation)
       const recorded = this.open(pause, workerGeneration, history)
+      if (pause.requests)
+        history.requestsRead?.(recorded.pauseId, pause.requests)
       if (pause.captured && !this.captured.has(recorded.pauseId)) {
         this.captured.add(recorded.pauseId)
         history.captured(recorded.pauseId, pause.captured)

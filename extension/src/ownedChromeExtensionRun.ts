@@ -11,30 +11,41 @@ import type {
   ExtensionPreparationPhase,
   ExtensionStopContext,
   OwnedExtensionBrowser,
+  ExtensionMissedStop,
   ResolvedExtensionClick,
   ResolvedExtensionDeclaration,
   ResolvedExtensionHostCandidate,
   ResolvedExtensionHostPage,
   ResolvedExtensionRun,
+  ResolvedExtensionStop,
 } from './chromeExtensionContracts'
 import type {
   ChromeExtensionDebugger,
   ExtensionActionGuard,
   ExtensionContinueArguments,
   ExtensionDebuggerInput,
+  ExtensionPauseState,
   ExtensionPauseView,
 } from './chromeExtensionDebugger'
 import { ExtensionHistoryPauseTracker } from './chromeExtensionHistoryPauseTracker'
-import type { ChromeExtensionHistorySink } from './chromeExtensionHistorySink'
+import type {
+  ChromeExtensionHistorySink,
+  ExtensionHistoryResultFacts,
+} from './chromeExtensionHistorySink'
 import {
   buildExtensionObserved,
   createExtensionObservationReader,
   extensionObservationResult,
   observeAfterLastClick,
   type ExtensionObservationReader,
+  waitUntilExtensionSettled,
 } from './chromeExtensionObservation'
 import {
   CHROME_EXTENSION_STOP_DEADLINE_MS,
+  EXTENSION_DOCUMENT_BOUND_MS,
+  EXTENSION_OPENING_BOUND_MS,
+  EXTENSION_OPENING_QUIET_MS,
+  EXTENSION_STEP_REQUEST_TIMEOUT_MS,
   EXTENSION_OUTPUT_EVENT_LIMIT,
   EXTENSION_PIN_CAPTURE_TIMEOUT_MS,
   EXTENSION_STOP_WORKERS_BOUND_MS,
@@ -45,6 +56,7 @@ import {
 import type { CdpSessionId, RunId, StopNumber } from './domainTypes'
 import { StudyError } from './errors'
 import { REFUSED_OPERATION_CODES } from './extensionOperation'
+import { ExtensionRequestRecorder } from './extensionRequestRecorder'
 import type { ExtensionSource } from './extensionSource'
 import type { resolveChromeExtensionRun } from './resolveChromeExtensionRun'
 import type {
@@ -81,7 +93,11 @@ import {
   startContentScriptHostServer,
   type ContentScriptHostServer,
 } from './utils/startContentScriptHostServer'
+import { startUnpausedClock } from './utils/unpausedClock'
+import { untilAborted } from './utils/untilAborted'
+import { waitUntilPausesCaptured } from './utils/waitUntilPausesCaptured'
 import { withoutFragment } from './utils/withoutFragment'
+import { withPausableDeadline } from './utils/withPausableDeadline'
 
 /** What the run's own timings default to; a test names shorter ones. */
 export type ChromeExtensionRunTimings = {
@@ -158,14 +174,16 @@ type HandledResources = {
 }
 
 /** The sentence of each preparation phase for the viewport's "Preparing" body. */
-const PREPARING_SENTENCE: Record<ExtensionPreparationPhase, string> = {
-  launching: 'Starting the test browser',
-  installing: 'Installing the extension',
-  opening: 'Opening the extension',
-  attaching: 'Attaching the debugger',
-  waking: 'Waiting for the service worker',
-  arming: 'Setting stops',
-}
+const PREPARING_SENTENCE: Record<ExtensionPreparationPhase | 'opened', string> =
+  {
+    launching: 'Starting the test browser',
+    installing: 'Installing the extension',
+    opening: 'Opening the extension',
+    attaching: 'Attaching the debugger',
+    waking: 'Waiting for the service worker',
+    arming: 'Setting stops',
+    opened: 'Starting the extension',
+  }
 
 /**
  * What built the extension, without how long the build took: the time is the live run's fact, and a saved history names only what built. Called when {@link OwnedChromeExtensionRun} begins its history.
@@ -245,6 +263,12 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private viewport: ChromeExtensionViewport | undefined
   private surfaceSessionId: CdpSessionId | undefined
   private surfaceAttached = false
+  /** The operation that began last: 0 is the opening, -1 before it. */
+  private operationBegun = -1
+  /** What the popup or page and its worker send; none for a content script's page. */
+  private requests: ExtensionRequestRecorder | undefined
+  /** The attachment of the view that began with the surface's own document. */
+  private surfaceView: Promise<void> | undefined
   private surfaceGone = false
   /** Set when the test browser's connection or process ended without the run's own close. */
   private browserGone = false
@@ -320,6 +344,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       stopsNotReached:
         this.debug?.stopsNotReached() ??
         Array.from({ length: declaredCount }, (_unused, index) => index + 1),
+      ...this.missedStopsView(),
+      ...(this.requests?.operations && { requests: this.requests.operations }),
       ...(this.result && { result: this.result }),
       ...(this.observed !== undefined && { observed: this.observed }),
       claimable: this.isClaimable(),
@@ -334,10 +360,46 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     }
   }
 
-  /** The phase the service reads: `paused` while any pause is open after `ready`. */
+  /** Names the reason of each stop that the run ended without. */
+  private missedStopsView(): Pick<ChromeExtensionView, 'stopsMissed'> {
+    const stopsMissed = this.missedStops()
+    return this.ending === undefined || stopsMissed.length === 0
+      ? {}
+      : { stopsMissed }
+  }
+
+  /** The stops not reached so far, each with what is known of its line. */
+  private missedStops(): ExtensionMissedStop[] {
+    const { debug } = this
+    return (debug?.stopsNotReached() ?? []).map((stop) => ({
+      stop,
+      reason: debug?.hitOutsideOf(stop) ?? this.unseenReasonOf(stop),
+    }))
+  }
+
+  /** Tells a line that was not seen to run from one whose operation never came, as when the learner stops the run before it. */
+  private unseenReasonOf(
+    stopIndex: StopNumber,
+  ): 'operation-not-performed' | 'not-seen' {
+    const stop = this.resolved?.stops.find(({ index }) => index === stopIndex)
+    // A stop that names no operation waits for the first click.
+    return (stop?.afterClick ?? 1) > this.operationBegun
+      ? 'operation-not-performed'
+      : 'not-seen'
+  }
+
+  /** Whether the extension's own code runs for the learner: from its opening under the debugger to the read of the result. */
+  private get isLive(): boolean {
+    return (
+      this.stage === 'opened' ||
+      this.stage === 'ready' ||
+      this.stage === 'observing'
+    )
+  }
+
+  /** The phase the service reads: `paused` while any pause is open once the extension runs for the learner. */
   private derivedPhase(hasOpenPause: boolean): ChromeExtensionPhase {
-    const isLive = this.stage === 'ready' || this.stage === 'observing'
-    return isLive && hasOpenPause ? 'paused' : this.stage
+    return this.isLive && hasOpenPause ? 'paused' : this.stage
   }
 
   /** The extension block, once the pre-launch checks resolved it. */
@@ -348,6 +410,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       extension: {
         id: resolved.extensionId,
         surface: { ...resolved.surface, url: resolved.surfaceUrl },
+        ...tabView(resolved.tab),
         manifest: {
           name: resolved.manifestName,
           permissions: resolved.permissions,
@@ -500,13 +563,15 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   /** Shows `Preparing the extension · step k of N` for a preparation phase. */
   private showPreparing(name: string): void {
     if (this.viewport === undefined || this.surfaceAttached) return
+    const isHostPage = this.resolved?.surface.kind === 'content-script'
     const steps: string[] = [
       'installing',
       'opening',
-      ...(this.resolved?.stops.some((stop) => stop.context === 'service-worker')
+      ...(isHostPage && this.resolved?.stops.some(isWorkerStop)
         ? ['waking']
         : []),
       'arming',
+      ...(isHostPage ? [] : ['opened']),
     ]
     // Launching belongs to the installing step, attaching to the opening step.
     const stepName =
@@ -516,12 +581,13 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
           ? 'opening'
           : name
     const step = Math.max(1, steps.indexOf(stepName) + 1)
-    const sentence = PREPARING_SENTENCE[name as ExtensionPreparationPhase]
+    const sentence =
+      PREPARING_SENTENCE[name as ExtensionPreparationPhase | 'opened']
     this.viewport.showPreparing(
       step,
       steps.length,
       name === 'opening'
-        ? this.resolved?.surface.kind === 'content-script'
+        ? isHostPage
           ? 'Opening the content script host page'
           : `${sentence} ${this.resolved?.surface.kind ?? 'popup'}`
         : sentence,
@@ -539,6 +605,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       // A stop, deadline or failure accepted at the very end still ends the run.
       this.assertAccepting()
     } catch (error) {
+      // A stop while the extension opens ends the run as one after `ready` does, with what it reached.
+      if (this.ending?.kind === 'stopped') return this.endingPromise
       // A stop, a deadline or a lost browser that was accepted first names the failure; otherwise the step's own error does.
       await this.endRun({ kind: 'failed', error: asStudyError(error) })
       throw this.runFailure ?? asStudyError(error)
@@ -645,20 +713,37 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     ]
   }
 
+  /** Serves one page to the test browser from this computer for as long as the run lives. Called for a content script's host page and for the page that a popup opens over. */
+  private async serve(
+    hostPage: ResolvedExtensionHostPage,
+  ): Promise<ContentScriptHostServer> {
+    this.assertAccepting()
+    const startServer =
+      this.input.dependencies.startHostPageServer ??
+      startContentScriptHostServer
+    const server = await startServer(hostPage)
+    this.hostServer = server
+    // A stop or deadline accepted while binding closes the listener right away so it never leaks.
+    if (this.ending !== undefined) await this.closeHostServer()
+    this.assertAccepting()
+    return server
+  }
+
+  /** Serves the page that a popup opens over and names its address. @returns Nothing for a run without one */
+  private async servedTabOf({
+    tab,
+  }: ResolvedExtensionDeclaration): Promise<Pick<ResolvedExtensionRun, 'tab'>> {
+    if (tab === undefined) return {}
+    const { url } = await this.serve(tab.hostPage)
+    return { tab: { ...tab, url: url + (tab.suffix ?? '') } }
+  }
+
   /** Binds one loopback host candidate and merges its bound URL, stops, and pinned hashes into a concrete run. */
   private async bindHostCandidate(
     declaration: ResolvedExtensionDeclaration,
     candidate: ResolvedExtensionHostCandidate,
   ): Promise<ResolvedExtensionRun> {
-    this.assertAccepting()
-    const startServer =
-      this.input.dependencies.startHostPageServer ??
-      startContentScriptHostServer
-    const server = await startServer(candidate.hostPage)
-    this.hostServer = server
-    // A stop or deadline accepted while binding closes the listener right away so it never leaks.
-    if (this.ending !== undefined) await this.closeHostServer()
-    this.assertAccepting()
+    const server = await this.serve(candidate.hostPage)
     const { hostCandidates: _unused, ...base } = declaration
     return {
       ...base,
@@ -675,7 +760,11 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   ): Promise<ResolvedExtensionRun> {
     const candidates = this.hostCandidatesOf(declaration)
     if (candidates.length === 0)
-      return { ...declaration, surfaceUrl: declaration.surfaceUrl ?? '' }
+      return {
+        ...declaration,
+        ...(await this.servedTabOf(declaration)),
+        surfaceUrl: declaration.surfaceUrl ?? '',
+      }
     let lastError: unknown
     for (const candidate of candidates) {
       try {
@@ -752,7 +841,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     const sessionId = await browser.attachSurface()
     this.surfaceSessionId = sessionId
     this.assertAccepting()
-    await this.waitInitialDocumentComplete(browser, sessionId)
+    await this.waitInitialDocumentComplete(browser, sessionId, true)
     this.assertAccepting()
     this.lastCommittedLoaderId = await readMainFrameLoaderId(
       browser.cdp,
@@ -806,7 +895,13 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
           path: stop.path,
           line: stop.line,
           context: stop.context,
+          ...(stop.afterClick === undefined
+            ? {}
+            : { afterClick: stop.afterClick }),
         })),
+        ...(resolved.tab === undefined
+          ? {}
+          : { tab: { title: resolved.tab.title, path: resolved.tab.path } }),
         chromeVersion: this.input.chromeVersion ?? 'unknown',
         ...(resolved.build === undefined
           ? {}
@@ -900,9 +995,14 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       startWorker: (deadlineAt, signal) =>
         browser.startWorker(deadlineAt, signal),
       assertSourcesUnchanged: () => this.sourceCheck?.(),
+      readRequests: async (pausedAtMs) =>
+        this.requests?.readAtPause(pausedAtMs),
       roots: this.roots,
       record: this.record,
-      onPhase: (name, elapsedMs) => this.enterPhase(name, elapsedMs),
+      // While the extension opens, the wait for its worker is a part of that, and a pause in it is the learner's.
+      onPhase: (name, elapsedMs) => {
+        if (this.stage !== 'opened') this.enterPhase(name, elapsedMs)
+      },
       phaseStartedAtMs,
     })
     this.debug = debug
@@ -933,35 +1033,177 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       debug.recordIntervention('stop-all-workers')
     await debug.attach(this.abort.signal)
     this.assertAccepting()
-    if (browser.waitingSurfaceUrl !== undefined) {
-      await this.openWaitingSurface(resolved, browser)
-      debug.recordIntervention('open-surface-under-debugger')
-    }
-    if (resolved.stops.some((stop) => stop.context === 'service-worker')) {
-      await debug.waitForWorker(this.abort.signal)
+    if (browser.waitingSurfaceUrl !== undefined)
+      await this.openUnderDebugger(resolved, browser, debug)
+    else {
+      await browser.releasePages()
       this.assertAccepting()
+      if (resolved.stops.some(isWorkerStop))
+        await debug.waitForWorker(this.abort.signal)
     }
+    this.assertAccepting()
     await debug.armStops(this.abort.signal)
     this.assertAccepting()
   }
 
   /**
-   * Opens the surface in the tab the debugger attached to.
-   * Called for a page that starts its worker again as soon as the worker stops: here the worker starts as a child of the debugger's session, so its stops hold too.
+   * Opens the popup or the extension page in the tab the debugger attached to, once the debugger knows the stops, so the code that runs at the opening can pause.
+   *
+   * The worker starts first when a stop stands in it, as it does for a person before the popup asks it anything; a pause in it is continued before the surface goes on. The start's own time limit ends here: how long the learner looks at a pause is theirs.
+   * Called by {@link attachDebugger}.
+   * @throws What ends the run meanwhile, and `RUNTIME_FAILED` when the surface does not finish loading.
    */
-  private async openWaitingSurface(
+  private async openUnderDebugger(
     resolved: ResolvedExtensionRun,
     browser: OwnedExtensionBrowser,
+    debug: ChromeExtensionDebugger,
   ): Promise<void> {
     const sessionId = await browser.attachSurface()
     this.surfaceSessionId = sessionId
     this.assertAccepting()
-    await browser.cdp.request(
-      'Page.navigate',
-      { url: resolved.surfaceUrl },
-      sessionId,
+    await debug.registerStops(this.abort.signal)
+    this.assertAccepting()
+    this.cancelSetupTimer?.()
+    await this.startRequests(resolved, browser, sessionId)
+    if (resolved.clicks.length === 0) {
+      // What the opening alone changes is told against the state before it.
+      this.reader = this.createReader(resolved, browser)
+      this.beforeRead = await this.reader.read()
+      this.assertAccepting()
+    }
+    // A dialog that the extension opens as it starts blocks it: heard from the first statement on.
+    this.executor = this.createExecutor(resolved, browser, debug, sessionId)
+    this.operationBegun = 0
+    this.enterPhase('opened')
+    await browser.releasePages()
+    this.assertAccepting()
+    const { pauseState } = debug
+    const { signal } = this.abort
+    const openingStops = resolved.stops.filter(isOpeningStop)
+    if (resolved.stops.some(isWorkerStop)) {
+      await debug.waitForWorker(signal)
+      // The worker's first statements run before the surface asks it anything.
+      await waitUntilExtensionSettled(
+        pauseState,
+        openingStops.some(isWorkerStop) ? EXTENSION_OPENING_QUIET_MS : 0,
+        signal,
+      )
+      this.assertAccepting()
+    }
+    await this.goToOwnPage(browser, sessionId, pauseState)
+    this.surfaceView = this.attachView(browser, sessionId)
+    await this.waitInitialDocumentComplete(browser, sessionId, false)
+    await this.waitForOpeningEnd(openingStops, pauseState)
+  }
+
+  /**
+   * Sends the waiting surface to its own page. Chrome answers as the new document begins, before any of its scripts runs; a worker that answers the extension's own files can be paused meanwhile, so the time at a pause does not count.
+   * @throws `RUNTIME_FAILED` when Chrome opens no page there; the run's ending when it ends first.
+   */
+  private async goToOwnPage(
+    browser: OwnedExtensionBrowser,
+    sessionId: CdpSessionId,
+    pauseState: ExtensionPauseState,
+  ): Promise<void> {
+    const answer = await untilAborted(
+      withPausableDeadline(
+        browser.cdp.request(
+          'Page.navigate',
+          { url: browser.surfaceAddress },
+          sessionId,
+          REPOSITORY_RUN_TIMEOUT_MS,
+        ),
+        pauseState,
+        EXTENSION_STEP_REQUEST_TIMEOUT_MS,
+        "the extension's own page",
+      ),
+      this.abort.signal,
     )
-    await this.waitInitialDocumentComplete(browser, sessionId)
+    const errorText: unknown = answer && Reflect.get(answer, 'errorText')
+    if (errorText)
+      throw new StudyError(
+        'RUNTIME_FAILED',
+        `Chrome did not open the extension's page (${String(errorText)}).`,
+      )
+  }
+
+  /** Waits until the opening has ended: nothing is paused and, while a stop of it is left, nothing was reached for a moment and no request of it is without an answer, since a first effect often stands behind one. */
+  private async waitForOpeningEnd(
+    openingStops: readonly ResolvedExtensionStop[],
+    pauseState: ExtensionPauseState,
+  ): Promise<void> {
+    const clock = startUnpausedClock(pauseState)
+    const isWaiting = (): boolean => this.requests?.hasUnanswered(0) === true
+    try {
+      let wasWaiting: boolean
+      do {
+        // An answer that comes during the quiet time gives what it sets off a quiet time of its own.
+        wasWaiting = isWaiting()
+        await waitUntilExtensionSettled(
+          pauseState,
+          this.isOpeningStopLeft(openingStops) ? EXTENSION_OPENING_QUIET_MS : 0,
+          this.abort.signal,
+        )
+      } while (
+        (wasWaiting || isWaiting()) &&
+        this.isOpeningStopLeft(openingStops) &&
+        clock.elapsedMs() < EXTENSION_OPENING_BOUND_MS
+      )
+    } finally {
+      clock.stop()
+    }
+  }
+
+  /** Listens to the extension's requests from its first statement on. */
+  private async startRequests(
+    { extensionId, surface }: ResolvedExtensionRun,
+    { cdp }: OwnedExtensionBrowser,
+    surfaceSessionId: CdpSessionId,
+  ): Promise<void> {
+    this.requests = new ExtensionRequestRecorder({
+      cdp,
+      extensionId,
+      surface: surface.kind === 'popup' ? 'popup' : 'page',
+      surfaceSessionId,
+      maskers: [redactSecretText, (text) => hidePrivateRoots(text, this.roots)],
+      typedSecrets: () => this.typedSecrets(),
+    })
+    await this.requests.start()
+    this.assertAccepting()
+  }
+
+  /** The texts that the run typed into secret fields; whether a field is secret is known before its text is sent. */
+  private typedSecrets(): string[] {
+    return (this.resolved?.clicks ?? []).flatMap((click) =>
+      click.inputs
+        .filter(
+          (_input, index) =>
+            this.inputStates[click.index - 1]?.[index] === 'secret',
+        )
+        .map(({ text }) => text),
+    )
+  }
+
+  /** Whether a stop of the opening was not taken yet. Called by {@link openUnderDebugger}, which waits a moment longer for it. */
+  private isOpeningStopLeft(stops: readonly ResolvedExtensionStop[]): boolean {
+    const left = this.debug?.stopsNotReached() ?? []
+    return stops.some(({ index }) => left.includes(index))
+  }
+
+  /** Shows the surface in the Application view. A popup and an extension page are shown from the start of their own document on, and a stop at their first statement holds back what they draw, so nothing waits for a picture here. Called by {@link openUnderDebugger} and {@link becomeReady}. */
+  private async attachView(
+    browser: OwnedExtensionBrowser,
+    sessionId: CdpSessionId,
+  ): Promise<void> {
+    this.surfaceAttached = true
+    try {
+      await this.viewport?.attachSurface(browser.cdp, sessionId)
+    } catch (error) {
+      // A view that cannot show the surface leaves the run without one, as a refused view does.
+      this.reportViewUnavailable(error)
+      this.safely(() => this.viewport?.close())
+      this.viewport = undefined
+    }
   }
 
   /** `ready`: the surface's session, the executor, the baseline read and the debugger's ready mark. */
@@ -974,27 +1216,61 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     const sessionId = this.surfaceSessionId ?? (await browser.attachSurface())
     this.surfaceSessionId = sessionId
     this.assertAccepting()
-    try {
-      await this.viewport?.attachSurface(browser.cdp, sessionId)
-    } catch (error) {
-      // A view that cannot show the surface leaves the run without one, as a refused view does.
-      this.reportViewUnavailable(error)
-      this.safely(() => this.viewport?.close())
-      this.viewport = undefined
-    }
+    await (this.surfaceView ?? this.attachView(browser, sessionId))
     this.assertAccepting()
-    this.surfaceAttached = true
+    this.executor ??= this.createExecutor(resolved, browser, debug, sessionId)
+    this.reader ??= this.createReader(resolved, browser)
+    this.beforeRead ??= await this.reader.read()
+    await this.requests?.readOperations()
+    this.assertAccepting()
+    debug.markReady()
+    this.cancelSetupTimer?.()
+    this.enterPhase('ready')
+    // A run about the opening alone has nothing left to do but to read what it left.
+    if (resolved.clicks.length === 0) void this.observe()
+  }
+
+  /** Makes what reads the declared result. */
+  private createReader(
+    resolved: ResolvedExtensionRun,
+    browser: OwnedExtensionBrowser,
+  ): ExtensionObservationReader {
     const isContentScript = resolved.surface.kind === 'content-script'
-    const surfaceOrigin = isContentScript
-      ? new URL(resolved.surfaceUrl).origin
-      : `chrome-extension://${resolved.extensionId}`
-    this.executor = this.input.dependencies.createExecutor({
+    return createExtensionObservationReader({
+      cdp: browser.cdp,
+      extensionId: resolved.extensionId,
+      observe: resolved.observe,
+      surfaceSessionId: () =>
+        this.surfaceGone ? undefined : this.surfaceSessionId,
+      surfaceIsExtensionOrigin: !isContentScript,
+      surfaceOrigin: surfaceOriginOf(resolved),
+      allowShadowDom: isContentScript,
+      ...(browser.acquireExtensionStorageSession === undefined
+        ? {}
+        : {
+            acquireExtensionStorageSession: (timeoutMs) =>
+              browser.acquireExtensionStorageSession!(timeoutMs),
+          }),
+      ...(this.timings.readTimeoutMs === undefined
+        ? {}
+        : { readTimeoutMs: this.timings.readTimeoutMs }),
+    })
+  }
+
+  /** Makes what performs the run's clicks and answers its dialogs. */
+  private createExecutor(
+    resolved: ResolvedExtensionRun,
+    browser: OwnedExtensionBrowser,
+    debug: ChromeExtensionDebugger,
+    sessionId: CdpSessionId,
+  ): ChromeExtensionActionExecutor {
+    return this.input.dependencies.createExecutor({
       cdp: browser.cdp,
       surfaceSessionId: sessionId,
       extensionId: resolved.extensionId,
-      surfaceOrigin,
+      surfaceOrigin: surfaceOriginOf(resolved),
       surfaceUrl: resolved.surfaceUrl,
-      allowShadowDom: isContentScript,
+      allowShadowDom: resolved.surface.kind === 'content-script',
       onDocumentReloadStarted: () => this.onDocumentReloadStarted(),
       onDocumentReloadCommitted: (loaderId) =>
         this.onDocumentReloadCommitted(loaderId),
@@ -1007,6 +1283,12 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       assertSourcesUnchanged: () => this.sourceCheck?.(),
       record: this.record,
       roots: this.roots,
+      onDialogBeforeAnyClick: (refusal) => this.fail(refusal),
+      onFirstEffect: (clickIndex) => {
+        this.operationBegun = clickIndex
+        debug.noteOperation(clickIndex)
+        this.requests?.noteOperation(clickIndex)
+      },
       onInputClassified: (clickIndex, inputIndex, secret) => {
         // Fixed before the text is sent, so the manifest never holds a secret text.
         const states = (this.inputStates[clickIndex - 1] ??= [])
@@ -1017,60 +1299,30 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         ? {}
         : { settleMs: this.timings.settleMs }),
     })
-    this.reader = createExtensionObservationReader({
-      cdp: browser.cdp,
-      extensionId: resolved.extensionId,
-      observe: resolved.observe,
-      surfaceSessionId: () =>
-        this.surfaceGone ? undefined : this.surfaceSessionId,
-      surfaceIsExtensionOrigin: !isContentScript,
-      surfaceOrigin,
-      allowShadowDom: isContentScript,
-      ...(browser.acquireExtensionStorageSession === undefined
-        ? {}
-        : {
-            acquireExtensionStorageSession: (timeoutMs) =>
-              browser.acquireExtensionStorageSession!(timeoutMs),
-          }),
-      ...(this.timings.readTimeoutMs === undefined
-        ? {}
-        : { readTimeoutMs: this.timings.readTimeoutMs }),
-    })
-    this.beforeRead = await this.reader.read()
-    this.assertAccepting()
-    debug.markReady()
-    this.cancelSetupTimer?.()
-    this.enterPhase('ready')
   }
 
   /** True while initial document wait may keep polling. */
-  private canPollInitialDocument(deadlineAt: number): boolean {
+  private canPollInitialDocument(isInTime: boolean): boolean {
     return (
-      performance.now() < deadlineAt &&
+      isInTime &&
       this.ending === undefined &&
       !this.surfaceGone &&
       !this.abort.signal.aborted
     )
   }
 
-  /** Waits for the initial host-page document (never a pre-commit empty or `about:blank` document) to reach `complete` and settle one post-load idle turn so default `document_idle` content scripts inject before `beforeRead` and `ready`. */
+  /**
+   * Waits for the surface's own document (never a pre-commit empty or `about:blank` document) to reach `complete` and settle one post-load idle turn, so default `document_idle` content scripts inject before `beforeRead` and `ready`.
+   * @param isRequired - Whether the run fails without it: a content script runs only in the loaded page, while a popup works without the picture that keeps it loading.
+   */
   private async waitInitialDocumentComplete(
     browser: OwnedExtensionBrowser,
     sessionId: CdpSessionId,
+    isRequired: boolean,
   ): Promise<void> {
-    const boundMs = Math.min(5_000, this.timings.boundMs ?? 5_000)
-    const pollMs = Math.min(50, this.timings.pollMs ?? 50)
-    const deadlineAt = performance.now() + boundMs
-    let completed = false
-    while (this.canPollInitialDocument(deadlineAt)) {
-      if (await isCommittedDocumentComplete(browser, sessionId)) {
-        completed = true
-        break
-      }
-      await abortablePause(pollMs, this.abort.signal)
-    }
+    const isComplete = await this.pollInitialDocument(browser, sessionId)
     this.assertAccepting()
-    if (!completed) {
+    if (!isComplete && isRequired) {
       throw new StudyError(
         'RUNTIME_FAILED',
         "The run's page did not finish loading before setup completed.",
@@ -1090,6 +1342,35 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         500,
       )
       .catch(() => undefined)
+  }
+
+  /** Looks until the surface's own document has loaded, at most for its bound; the time at a stop does not count. @returns Whether it has */
+  private async pollInitialDocument(
+    browser: OwnedExtensionBrowser,
+    sessionId: CdpSessionId,
+  ): Promise<boolean> {
+    const boundMs = Math.min(
+      EXTENSION_DOCUMENT_BOUND_MS,
+      this.timings.boundMs ?? EXTENSION_DOCUMENT_BOUND_MS,
+    )
+    const pollMs = Math.min(50, this.timings.pollMs ?? 50)
+    // A stop that holds the document back takes none of its time.
+    const clock = this.debug
+      ? startUnpausedClock(this.debug.pauseState)
+      : undefined
+    const startedAtMs = performance.now()
+    const passedMs = (): number =>
+      clock?.elapsedMs() ?? performance.now() - startedAtMs
+    let isComplete = false
+    while (this.canPollInitialDocument(passedMs() < boundMs)) {
+      if (await isCommittedDocumentComplete(browser, sessionId)) {
+        isComplete = true
+        break
+      }
+      await abortablePause(pollMs, this.abort.signal)
+    }
+    clock?.stop()
+    return isComplete
   }
 
   /** Marks a `reload` in flight so any pause opening before `Page.frameNavigated` verifies its actual main-frame loader id before stamping `documentGeneration`. */
@@ -1168,6 +1449,14 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     // Target events only arrive once discovery is on; a failure here only means the loss goes unnoticed until a read fails.
     void cdp
       .request('Target.setDiscoverTargets', { discover: true })
+      .then(() => cdp.request('Target.getTargets', {}))
+      .then((answer) => {
+        // One that closed before nobody will tell any more, and the debugger would wait for it to the end of the setup time.
+        const targetIds = readCdpTargets(answer).map(({ targetId }) => targetId)
+        // A browser always has a page of its own to name.
+        if (targetIds[0] && !targetIds.includes(browser.surfaceTargetId))
+          void this.onSurfaceLost(resolved)
+      })
       .catch(() => undefined)
   }
 
@@ -1215,9 +1504,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   /** Required extension-origin worker helper disappeared or navigated away: fail with `SERVICE_WORKER_NOT_ATTACHED` during setup, `SERVICE_WORKER_LOST` once live. */
   private onWorkerHostLost(): void {
     if (this.ending !== undefined) return
-    const isLive = this.stage === 'ready' || this.stage === 'observing'
     this.fail(
-      isLive
+      this.isLive
         ? new StudyError(
             'SERVICE_WORKER_LOST',
             "The extension's service worker helper closed or left the extension.",
@@ -1236,7 +1524,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.history?.surfaceEnded()
     this.showRecordingState()
     this.observationAbort.abort()
-    const isLive = this.stage === 'ready' || this.stage === 'observing'
+    const { isLive } = this
     if (isLive && (await this.recordAndReadAfterSurfaceLoss(resolved))) return
     this.fail(this.surfaceLostError(isLive))
   }
@@ -1256,6 +1544,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     )
       return false
     const observedAfterLoss = await this.reader.read()
+    // A popup that closes itself after its last operation has sent what the learner asked about.
+    await this.requests?.readOperations()
     // A stop accepted during the read already ended the run and kept its own observed result.
     if (this.ending !== undefined) return true
     this.setObserved(observedAfterLoss)
@@ -1525,8 +1815,10 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         viewport: ChromeExtensionViewport
       }
     | undefined {
+    // Before its own document the surface stands at an empty page, which is no picture of the extension.
     if (
       this.viewport === undefined ||
+      !this.surfaceAttached ||
       this.surfaceSessionId === undefined ||
       this.browser === undefined
     )
@@ -1604,6 +1896,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       receipt = await this.dispatchClick(click)
       // A settled click's steps have ended: its failure is this call's failure, and nothing is pending when the call answers.
       if (receipt.outcome === 'settled') await receipt.completed
+      if (receipt.outcome === 'paused' && this.debug)
+        await waitUntilPausesCaptured(this.debug, this.abort.signal)
     } catch (error) {
       throw await this.settleClickFailure(error)
     } finally {
@@ -1742,7 +2036,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     if (this.ending !== undefined) return
     const late = this.executor?.lateDialogRefusal()
     if (late !== undefined) return this.fail(late)
-    if (isLastClick) void this.observe()
+    if (isLastClick) return void this.observe()
+    void this.requests?.readOperations().then(() => this.changed())
   }
 
   // ------------------------------------------------------------------ continue
@@ -1778,24 +2073,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     const { reader, debug } = this
     if (reader === undefined || debug === undefined || this.surfaceGone) return
     try {
-      const after = await observeAfterLastClick({
-        read: () => reader.read(),
-        pauseState: debug.pauseState,
-        signal: AbortSignal.any([
-          this.abort.signal,
-          this.observationAbort.signal,
-        ]),
-        ...(this.timings.settleMs === undefined
-          ? {}
-          : { settleMs: this.timings.settleMs }),
-        ...(this.timings.pollMs === undefined
-          ? {}
-          : { pollMs: this.timings.pollMs }),
-        ...(this.timings.boundMs === undefined
-          ? {}
-          : { boundMs: this.timings.boundMs }),
-        onReading: () => this.enterPhase('observing'),
-      })
+      const after = await this.readSettledResult(reader, debug)
       if (this.ending !== undefined || this.surfaceGone) return
       this.setObserved(after)
       const word = this.observed
@@ -1814,6 +2092,37 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     }
   }
 
+  /** Reads what the last operation left, once nothing changes it any more, with the requests that it sent. Called by {@link OwnedChromeExtensionRun.observe}. */
+  private async readSettledResult(
+    reader: ExtensionObservationReader,
+    debug: ChromeExtensionDebugger,
+  ): Promise<ExtensionObservedRawRead> {
+    const signal = AbortSignal.any([
+      this.abort.signal,
+      this.observationAbort.signal,
+    ])
+    const { pauseState } = debug
+    let after: ExtensionObservedRawRead
+    let hasPaused: boolean
+    do {
+      after = await observeAfterLastClick({
+        ...this.timings,
+        read: () => reader.read(),
+        pauseState,
+        signal,
+        onReading: () => this.enterPhase('observing'),
+      })
+      hasPaused = false
+      const stopListening = pauseState.onChange(() => {
+        hasPaused = true
+      })
+      await this.requests?.readOperations()
+      stopListening()
+      // A stop reached meanwhile is still to be explained, or has let more of the extension run: the result can have changed behind it.
+    } while ((hasPaused || pauseState.isPaused()) && this.ending === undefined)
+    return after
+  }
+
   /** Builds and keeps the observation report from the baseline and an after read. */
   private setObserved(after: ExtensionObservedRawRead): void {
     const observe = this.resolved?.observe
@@ -1828,7 +2137,19 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       observedAtMs: this.elapsedMs(),
       roots: this.roots,
     })
-    if (this.observed) this.history?.resultObserved(this.observed)
+    if (this.observed)
+      this.history?.resultObserved(this.observed, this.resultFacts())
+  }
+
+  /** What a result says besides the observation: each operation's requests, and the stops the run went without. */
+  private resultFacts(): ExtensionHistoryResultFacts {
+    const stopsMissed = this.missedStops()
+    return {
+      ...(this.requests?.operations && {
+        requests: this.requests.operations,
+      }),
+      ...(stopsMissed.length === 0 ? {} : { stopsMissed }),
+    }
   }
 
   // ------------------------------------------------------------------ endings
@@ -1841,16 +2162,12 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 
   async stop(): Promise<void> {
     if (this.endingPromise !== undefined) return this.endingPromise
-    const beforeReady =
-      this.stage !== 'ready' &&
-      this.stage !== 'observing' &&
-      this.stage !== 'paused'
     if (this.stage === 'building') {
       // A repeat stop shares the pending one, so the stop bound is armed once and never restarts.
       this.buildStopPromise ??= this.stopDuringBuild()
       return this.buildStopPromise
     }
-    if (beforeReady)
+    if (!this.isLive)
       return this.endRun({
         kind: 'failed',
         error: new StudyError(
@@ -1974,6 +2291,14 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     for (const handle of this.cleanups.splice(0))
       this.safely(() => handle.dispose())
     const { debug, executor, browser } = this
+    await this.settlesBefore(
+      this.safelyAsync(async () => {
+        // The result of a completed run already told them; any other end tells what was sent until now.
+        if (ending.kind !== 'completed') await this.requests?.readOperations()
+        await this.requests?.release()
+      }),
+      boundPassed,
+    )
     this.safely(() => debug?.browserClosing())
     const didReleaseSettle = await this.settlesBefore(
       this.safelyAsync(() => debug?.release()),
@@ -2261,6 +2586,17 @@ async function isCommittedDocumentComplete(
   )
 }
 
+/** The origin whose page the run operates: the extension's own, or the served page's for a content script. @example surfaceOriginOf(popupRun) // => 'chrome-extension://<id>' */
+function surfaceOriginOf({
+  surface,
+  surfaceUrl,
+  extensionId,
+}: ResolvedExtensionRun): string {
+  return surface.kind === 'content-script'
+    ? new URL(surfaceUrl).origin
+    : `chrome-extension://${extensionId}`
+}
+
 /** Reads `document.readyState` and `location.href` on the surface session, returning `undefined` on transient CDP errors. */
 async function readDocumentReadyState(
   cdp: OwnedExtensionBrowser['cdp'],
@@ -2317,6 +2653,35 @@ function formatExtensionContextLabel(context: ExtensionStopContext): string {
   if (context === 'service-worker') return 'service worker'
   if (context === 'content-script') return 'content script'
   return 'page'
+}
+
+/** Shows the page behind a popup in the run resource: its address, and its file or title. */
+function tabView(
+  tab: ResolvedExtensionRun['tab'],
+): Pick<NonNullable<ChromeExtensionView['extension']>, 'tab'> {
+  if (tab?.url === undefined) return {}
+  const { url, path, title } = tab
+  return {
+    tab: {
+      url,
+      ...(path === undefined ? {} : { path }),
+      ...(title === undefined ? {} : { title }),
+    },
+  }
+}
+
+/** Whether a stop stands in the service worker. @example resolved.stops.some(isWorkerStop) */
+function isWorkerStop({
+  context,
+}: Pick<ResolvedExtensionStop, 'context'>): boolean {
+  return context === 'service-worker'
+}
+
+/** Whether a stop names the opening. @example resolved.stops.filter(isOpeningStop) */
+function isOpeningStop({
+  afterClick,
+}: Pick<ResolvedExtensionStop, 'afterClick'>): boolean {
+  return afterClick === 0
 }
 
 export function createOwnedChromeExtensionRun(

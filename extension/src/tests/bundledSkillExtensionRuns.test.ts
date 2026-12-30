@@ -51,21 +51,21 @@ test('the bundled skill asks once which extension when several Manifest V3 exten
 })
 
 // protects=a chat knows before the start what an extension run can do and what it cannot, and says the rest as source reasoning; fails_when=the reference stops naming a surface, a kind of action, a limit or the way to load a built extension; no_claim=the help's own wording of the subset
-test('the bundled skill checks the question against the supported subset, both startup limits included, before starting', async () => {
+test('the bundled skill checks the question against the supported subset before starting', async () => {
   // Arrange / Act
   const paragraph = await readExtensionRuns()
 
   // Assert
   for (const rule of [
     '`codebook://help/chrome-extension`',
-    'the toolbar popup, one extension page',
+    'the toolbar popup (from API 1.79 on with `path` also one that the extension sets itself), one extension page',
     '`surface: { kind: "content-script", pagePath? }`',
-    'one to eight actions',
+    'up to eight actions',
+    'none when the question is only about what happens on opening',
     'one to eight stops',
     'no content script that matches only a website',
     'no `world: "MAIN"` or `all_frames: true` content script',
-    'no startup code of the extension page or the service worker',
-    'a stop there is reported in `stopsNotReached`',
+    'no `chrome.runtime.onInstalled` handler',
     'explain that part only as source reasoning',
     '`adapter: "project-build"`',
   ])
@@ -82,8 +82,6 @@ test('the bundled skill has the chat disclose the run and name the permissions b
     'which extension and surface will run and the actions you will perform',
     'a fresh browser profile with seeded test data and never their own Chrome data',
     'may reach the hosts its manifest declares',
-    'restarts the service worker',
-    'startup code of the page and the worker cannot be paused',
     "the project's own build code runs in the external Node before Chrome starts",
     '`acknowledgedPermissions`',
   ])
@@ -112,7 +110,7 @@ test('the bundled skill follows a still-preparing start and a running click thro
   // Assert
   assert.match(
     paragraph,
-    /After `codebook_start` answers a preparation `phase` instead of `ready`, or a click answers `outcome: "running"`, follow the run by reading its resource, not with `codebook_continue`/,
+    /After it answers a preparation `phase` instead, or a click answers `outcome: "running"`, follow the run by reading its resource; when it reads `paused` there, explain the stop and continue it as any other/,
   )
 })
 
@@ -211,4 +209,21 @@ test('the bundled skill tells the learner why an extension run shows no Applicat
     paragraph,
     /When the run resource lists `chromeExtension\.viewUnavailable`, tell the learner that the Application view is not shown and why, in that reason's own words with the step it names, and that the run goes on without the view; after that step, a new run shows it\./,
   )
+})
+
+// protects=a chat puts a stop on what an extension does as it opens, explains that stop before it clicks, and says of data only what a stop showed; fails_when=the reference stops naming the operation of a stop, the answer of a start that stands at one, or what the requests of a stop prove; no_claim=that a chat follows it (native trials)
+test('the bundled skill explains the opening first and tells the requests of a stop as observed', async () => {
+  // Arrange / Act
+  const paragraph = await readExtensionRuns()
+
+  // Assert
+  for (const rule of [
+    'From API 1.79 on, the popup or page and the service worker run from their first statement on under the debugger',
+    'put `afterClick` on each stop, `0` for what they do as they open, `n` for click n',
+    '`codebook_start` can answer with the first stop of the opening (`phase` `paused`): explain it, and continue until the run is `ready`, before the first click',
+    '`requests.sentence` of a pause says what the extension had sent up to it',
+    'a line that sends has sent nothing yet while it is paused',
+    '`chromeExtension.stopsMissed` why a stop did not pause',
+  ])
+    assert.ok(paragraph.includes(rule), rule)
 })

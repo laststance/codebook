@@ -50,6 +50,10 @@ export const NODE_EXTENSION_REPLAY_TEXT = {
   /** Why Open answers an Extension replay another window is still recording. */
   stillRecording:
     'This Extension replay is still being recorded. It opens once the recording is sealed or interrupted.',
+  /** The label before what the extension sent. */
+  requestsLabel: 'Requests: ',
+  /** A stop of a history that keeps requests, without its own. */
+  requestsNotRecorded: 'not recorded at this moment.',
   /** The Application pane's frame region when the moment has no frame to show. */
   noFrame: 'No recorded frame at this moment',
 } as const
