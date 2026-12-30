@@ -10,8 +10,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import { connect, keyOf, lineOf, publishArticle } from './client.mjs'
+import { readKept } from './history.mjs'
 
 const [, , scenarioPath, editor = 'Code'] = process.argv
 const scenario = (await import(resolve(scenarioPath))).default
@@ -53,7 +55,16 @@ const receipt = await tool('codebook_start', {
   profile: 'chrome-extension',
   key: keyOf('run'),
   configuration,
+}).catch((error) => {
+  if (scenario.refused === undefined) throw error
+  return { failure: error.message }
 })
+if (scenario.refused !== undefined) {
+  const isRefused = await isRefusedAsWritten(receipt)
+  endServer?.()
+  console.log(isRefused ? 'AS WRITTEN' : 'NOT AS WRITTEN')
+  process.exit(isRefused ? 0 : 1)
+}
 const { runId, runUri } = receipt
 console.log(
   at(),
@@ -66,6 +77,23 @@ let run
 let performed = 0
 let hasAsked = false
 let isBoxTold = false
+/** Compares a start that has to be refused: what the refusal says, and that no Chrome was started for it. */
+async function isRefusedAsWritten({ runId, runUri, failure }) {
+  const said = JSON.stringify(failure ?? null)
+  console.log(at(), failure ? 'REFUSED' : 'NOT REFUSED', said.slice(0, 900))
+  const isSaid = said.includes(scenario.refused)
+  // What the form of the configuration refuses never becomes a run.
+  if (runId === undefined) return isSaid
+  await tool('codebook_stop', { instanceId, runId }).catch(() => {})
+  const { eventsUri } = await read(runUri)
+  const { events } = await read(eventsUri)
+  const hasLaunched = events.some(
+    ({ type, detail }) =>
+      type === 'chrome-extension.phase' && detail.name === 'launching',
+  )
+  if (hasLaunched) console.log('Chrome was started before the refusal')
+  return isSaid && !hasLaunched
+}
 /** One request in short: who sent it where, and how far it had come. */
 const inShort = ({ sentBy, method, host, path = '', state }) =>
   `${sentBy} ${method} ${host}${path} ${state}`
@@ -142,8 +170,20 @@ try {
 }
 endServer?.()
 run = await read(runUri).catch(() => run)
+// The history is closed a moment after the run: before that, it does not say what it lacks.
+for (
+  let look = 0;
+  look < 40 && run?.chromeExtension?.history === 'recording';
+  look++
+) {
+  await new Promise((go) => setTimeout(go, 250))
+  run = await read(runUri).catch(() => run)
+}
 const isLeftAsWritten = (await scenario.isLeftAsWritten?.()) ?? true
 const { chromeExtension: end = {} } = run ?? {}
+const kept = await readKept(read, end.historyUri).catch((error) => ({
+  error: error.message,
+}))
 let hasExplanationFailed = false
 if (process.env.EXPLAIN) {
   try {
@@ -201,6 +241,12 @@ console.log(
     isLeftAsWritten,
   }).slice(0, 2400),
 )
+console.log(
+  at(),
+  'KEPT',
+  end.history,
+  JSON.stringify(kept ?? end.historyIssue ?? null).slice(0, 1700),
+)
 const events = run?.eventsUri
   ? await read(run.eventsUri).catch((error) => error.message)
   : undefined
@@ -215,29 +261,54 @@ if (process.env.PRINT)
 mkdirSync(join(homedir(), 'qa/drive'), { recursive: true })
 writeFileSync(
   join(homedir(), `qa/drive/${bookId}.json`),
-  JSON.stringify({ receipt, pauses, run, events }, null, 1),
+  JSON.stringify({ receipt, pauses, run, kept, events }, null, 1),
 )
 // `missed` names the stops that were not reached, with the reason. `pauses` of a scenario names each pause it expects: the stop, how many operations had been performed, and what the extension had sent in that operation. `serves` names there which request the server answered. `sent` names what each operation sent, 0 for the opening. `isLeftAsWritten` looks at what the run left behind.
-// `notes` names the inputs whose control did not simply hold what was typed or chosen, by the start of their sentence.
+// `notes` names the inputs whose control did not simply hold what was typed or chosen, and the gestures that the page did not get as they were meant, by the start of their sentence.
+// `operations` names what stands on the timeline of the kept replay: each operation's kind, title and outcome, and the stops that paused in it.
+// `kept` names what else the replay holds: what it lacks, and the kinds of its events in their order. It opens on the first `stop` among them, else on the first `operation`: LOOK=1 of run.sh shows that on the screen.
+// `before` and `after` are what the run observed; Chrome's storage gives the members of an object back in the order of the alphabet, so the order is not compared.
+// `refused` stands in place of all these: the start has to be refused with this in its words, before Chrome starts.
 // A member that a scenario leaves out is not compared, as what a popup sends that asks its server every second.
 const written = scenario.pauses.map((expected, index) =>
   Object.fromEntries(
     Object.keys(expected).map((member) => [member, pauses[index]?.[member]]),
   ),
 )
-const isAsWritten =
-  !hasExplanationFailed &&
-  isLeftAsWritten &&
-  end.phase === 'completed' &&
-  pauses.length === scenario.pauses.length &&
-  JSON.stringify(written) === JSON.stringify(scenario.pauses) &&
-  (scenario.sent === undefined ||
-    JSON.stringify(sent) === JSON.stringify(scenario.sent)) &&
-  JSON.stringify(stopsMissed ?? []) === JSON.stringify(scenario.missed ?? []) &&
-  (end.valueNotes ?? []).length === (scenario.notes ?? []).length &&
-  (scenario.notes ?? []).every((start, index) =>
-    end.valueNotes[index].startsWith(start),
-  ) &&
-  (scenario.after === undefined || observed?.after?.value === scenario.after)
+const isSame = {
+  explanation: !hasExplanationFailed,
+  'left behind': isLeftAsWritten,
+  end: end.phase === 'completed',
+  pauses:
+    pauses.length === scenario.pauses.length &&
+    isDeepStrictEqual(written, scenario.pauses),
+  sent: scenario.sent === undefined || isDeepStrictEqual(sent, scenario.sent),
+  missed: isDeepStrictEqual(stopsMissed ?? [], scenario.missed ?? []),
+  notes:
+    (end.valueNotes ?? []).length === (scenario.notes ?? []).length &&
+    (scenario.notes ?? []).every((start, index) =>
+      end.valueNotes[index].startsWith(start),
+    ),
+  before:
+    scenario.before === undefined ||
+    isDeepStrictEqual(observed?.before?.value, scenario.before),
+  after:
+    scenario.after === undefined ||
+    isDeepStrictEqual(observed?.after?.value, scenario.after),
+  operations:
+    scenario.operations === undefined ||
+    (isDeepStrictEqual(kept?.operations, scenario.operations) &&
+      isDeepStrictEqual(kept.notes, end.valueNotes ?? [])),
+  kept:
+    scenario.kept === undefined ||
+    (end.history === 'sealed' &&
+      isDeepStrictEqual(
+        { missing: kept?.missing, events: kept?.events },
+        scenario.kept,
+      )),
+}
+const differing = Object.keys(isSame).filter((what) => !isSame[what])
+if (differing.length > 0) console.log('DIFFERS', differing.join(', '))
+const isAsWritten = differing.length === 0
 console.log(isAsWritten ? 'AS WRITTEN' : 'NOT AS WRITTEN')
 process.exitCode = isAsWritten ? 0 : 1
