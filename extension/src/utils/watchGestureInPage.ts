@@ -30,6 +30,7 @@ interface GestureWatch {
  * Why it exists: Chrome answers an input whatever the page made of it. Whether the page got a `drop`, and where, only the page itself can tell, and Codebook never says that something happened which the page did not get.
  * Sent by {@link prepareExtensionGesture} into an isolated world, where the page's code neither sees it nor changes what it calls; it must stay self-contained because it is serialized with `toString()`.
  * It listens at the window in the capturing phase, before every listener of the page but those that stand at the window already: one of these that calls `stopImmediatePropagation` keeps an event from it, so an event that it does not know is told as not seen, never as not sent.
+ * It hears `dragend` on the dragged element as well: a page that takes the element away, as a list that draws itself anew in `drop`, gets that event there alone.
  * @param from - The element that the gesture begins on.
  * @param to - The target of a drag; `undefined` for a right click.
  * @param names - The events to note.
@@ -42,9 +43,16 @@ export function watchGestureInPage(
   names: readonly string[],
 ): GestureWatch {
   const noted: { event: Event; path: EventTarget[] }[] = []
+  let dragged: EventTarget | undefined
   const note = (event: Event): void => {
-    // The path is known only while the event is on its way; an event that a script of the page made is none of the gesture's.
-    if (event.isTrusted) noted.push({ event, path: event.composedPath() })
+    // An event that a script of the page made is none of the gesture's; one that passes the window and the dragged element is noted once.
+    if (!event.isTrusted || noted.some((known) => known.event === event)) return
+    // The path is known only while the event is on its way.
+    const path = event.composedPath()
+    noted.push({ event, path })
+    if (event.type !== 'dragstart') return
+    dragged = path[0]
+    dragged?.addEventListener('dragend', note, true)
   }
   for (const name of names) addEventListener(name, note, true)
   const nameOf = (target: EventTarget | undefined): string => {
@@ -78,6 +86,7 @@ export function watchGestureInPage(
     },
     end() {
       for (const name of names) removeEventListener(name, note, true)
+      dragged?.removeEventListener('dragend', note, true)
       return read()
     },
   }

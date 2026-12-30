@@ -174,6 +174,34 @@ test('a page that takes the dragged element away in drop gets no second dragend'
   assert.deepEqual(page.told.notes, [])
 })
 
+// Value: protects=a page that reads dropEffect in dragend, as many lists do to tell a drop from a drag that was given up, reads none after a stop in drop, and the learner is told so also when the page took the dragged element away; fails_when=the note is missing although the page read none; no_claim=a drop in which nothing paused
+test('a stop in the drop of a list that draws itself anew is told with what the page read afterwards', async (context) => {
+  // Arrange
+  const page = await openGesturePage(
+    context,
+    shelf(`tea.draggable = true
+  window.effects = []
+  tea.addEventListener('dragstart', (event) => { event.dataTransfer.effectAllowed = 'move' })
+  tea.addEventListener('dragend', (event) => window.effects.push(event.dataTransfer.dropEffect))
+  bread.addEventListener('dragover', (event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move' })
+  bread.addEventListener('drop', () => { tea.remove(); debugger })`),
+  )
+  if (!page) return
+  const { pauses, told } = page
+
+  // Act
+  const receipt = await page.executor.run(dragOf('#tea', '#bread'))
+  await waitUntil(() => pauses.isPaused(), 'the stop in drop')
+  await page.resume()
+  await receipt.completed
+
+  // Assert
+  assert.deepEqual(await page.read('window.effects'), ['none'])
+  assert.deepEqual(told.notes, [
+    'Operation 1 (Move Tea): a stop stood in drop, so the page got dragend only afterwards, and with dropEffect none, as if nothing had been dropped.',
+  ])
+})
+
 // Value: protects=a page that keeps what is dragged in a variable, and gives the browser no data, is dragged all the same; fails_when=the drag waits for data that the page never sets; no_claim=what the data would be
 test('a drag of a page that sets no data ends with its drop', async (context) => {
   // Arrange
