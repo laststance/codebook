@@ -11,6 +11,7 @@ import {
   NODE_SCRIPT_LIBRARY_UNSUPPORTED_REASONS,
   REPOSITORY_GIT_TIMEOUT_MS,
   REPOSITORY_SETUP_TIMEOUT_MS,
+  SERVER_ANSWER_LIMIT_MS,
   START_OPTIONS_API,
   VITE_API_SERVER_MINIMUM_API,
   VITE_API_SERVER_STUDY_VERSION,
@@ -608,7 +609,7 @@ export function viteHelp() {
         "An app that the learner opens through their own local proxy at a host name: Codebook opens it at the dev server's address. Only a Next app can declare that proxy in this version.",
       ],
     },
-    viteFirstRun: `The first run of a project can be slower than later ones while Vite pre-bundles dependencies; preparation has ${setupSeconds} s in all. A run writes Vite's dependency cache (the resolved cacheDir, node_modules/.vite by default) and a transient vite.config.*.timestamp-*.mjs file that Vite removes (Codebook removes one left by a forced stop, also in the nearest node_modules/.vite-temp folder where Vite writes it). Codebook writes nothing else into the repository.`,
+    viteFirstRun: `The first run of a project can be slower than later ones while Vite pre-bundles dependencies; preparation has ${setupSeconds} s, and the server's work on the entry page comes on top, up to ${SERVER_ANSWER_LIMIT_MS / MILLISECONDS_PER_SECOND} s. A run writes Vite's dependency cache (the resolved cacheDir, node_modules/.vite by default) and a transient vite.config.*.timestamp-*.mjs file that Vite removes (Codebook removes one left by a forced stop, also in the nearest node_modules/.vite-temp folder where Vite writes it). Codebook writes nothing else into the repository.`,
     viteRefusals: Object.fromEntries(
       VITE_REFUSAL_CODES.map((code) => [
         code,

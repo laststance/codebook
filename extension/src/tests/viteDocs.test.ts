@@ -81,6 +81,11 @@ test('the Vite quick start gives the call order, the copy sources and the limits
   assert.ok(limits.some((line) => line.includes('packageRoot')))
   assert.ok(help.viteFirstRun.includes('pre-bundles dependencies'))
   assert.ok(help.viteFirstRun.includes('node_modules/.vite'))
+  assert.ok(
+    help.viteFirstRun.includes(
+      "preparation has 300 s, and the server's work on the entry page comes on top, up to 900 s.",
+    ),
+  )
 })
 
 // protects=skill 1.0.57 routes a web-app question to the adapter status reports ready, tells the learner a refusal's limit and never edits project files to start a run; fails_when=any of the three rules leaves the skill; no_claim=how a chat follows it
