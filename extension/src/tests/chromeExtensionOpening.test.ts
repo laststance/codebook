@@ -252,7 +252,7 @@ test('two starts of one key both answer with the stop of the opening', async (co
     harness.service.startOnStoredBook({
       instanceId: harness.service.instanceId,
       profile: CHROME_EXTENSION_PROFILE,
-      key: 'start-twice',
+      key: 'start-3',
       configuration: chromeExtensionConfigurationOf(harness),
     })
   const answers: (string | undefined)[] = []
