@@ -20,8 +20,8 @@ export function isLineOfStop(
   )
 }
 
-/** Whether a line holds nothing that runs. */
-const BLANK_OR_COMMENT = /^\s*(?:$|\/\/|\/?\*)/
+/** Whether a line holds nothing that runs: blank, or a comment behind whose end no code follows. */
+const BLANK_OR_COMMENT = /^\s*(?:$|\/\/|(?!.*\*\/\s*[^\s/])\/?\*)/
 
 /**
  * Tells whether a thread can stand on a line for a breakpoint of the learner: one on it, one on an earlier line of the same statement, or one on a blank or comment line right above.

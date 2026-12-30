@@ -13,7 +13,7 @@ function isSourceBreakpoint(
 }
 
 /**
- * Tells whether the learner has a breakpoint of their own on a line, at any column.
+ * Tells whether the learner has a breakpoint of their own on a line, at any column. One that they switched off pauses nothing and does not count.
  * Asked by {@link ExtensionStopRegistry}, {@link VscodeChromeExtensionDebugger} and {@link ExtensionApiServer} before a pause at that line is let go on by itself.
  * @param breakpoints - The editor's list, `vscode.debug.breakpoints`.
  * @param place - The file and the one-based line.
@@ -25,6 +25,7 @@ export function hasLearnerBreakpointOn(
 ): boolean {
   return breakpoints.some(
     (breakpoint) =>
+      breakpoint.enabled &&
       isSourceBreakpoint(breakpoint) &&
       !ownedBreakpointLedger.holds(breakpoint) &&
       breakpoint.location.range.start.line + 1 === line &&

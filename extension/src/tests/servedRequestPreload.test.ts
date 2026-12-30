@@ -298,6 +298,12 @@ ${LISTEN}`,
   // Act
   const withPreload = await send(followed.port, '/links', { headers })
   const without = await send(plain.port, '/links', { headers })
+  // The line and the answer come over two pipes.
+  for (const { printed } of [followed, plain])
+    await waitUntil(
+      () => printed().stdout.endsWith('\n'),
+      "the server's own line",
+    )
   // Assert
   const seen: unknown = JSON.parse(withPreload)
   assert.deepEqual(seen, JSON.parse(without))

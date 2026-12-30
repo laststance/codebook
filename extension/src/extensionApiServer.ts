@@ -732,7 +732,7 @@ export class ExtensionApiServer {
     })
     for (const token of [...this.open.keys(), ...this.arrivals.keys()])
       this.onResume(token)
-    void this.forget().catch((error: unknown) => this.recordFault(error))
+    // The record of the process stays until {@link endOnce} has seen its whole group gone: what the server had started can live on.
     // Before it listened, the start itself tells of the exit.
     if (wasListening) this.input.onChange()
   }

@@ -681,7 +681,6 @@ test('a server that ends before it listens fails its start with the exit', async
   // Assert
   await assert.rejects(starting, { code: 'SERVER_EXITED' })
   assert.equal(run.server.exitFact?.exitCode, 7)
-  assert.deepEqual(run.fake.remembered, [])
 })
 
 // ------------------------------------------------------------------ end
@@ -711,6 +710,19 @@ test('a server that ends at a pause closes that pause, and the run goes on witho
   })
   assert.deepEqual(run.server.stopsNotReached(), [2])
   assert.equal(run.server.whyMissed(2), 'server-ended')
+})
+
+// Value: protects=what a server had started and left behind can still be found by the next window when this one crashes; fails_when=its record goes with the first process, while others of its group may live; seam=the fake process and store; no_claim=how the next window looks for it (reapNodeServerOrphans.test.ts)
+test('the record of a server that ended by itself stays until its whole group is known to be gone', async () => {
+  // Arrange
+  const run = await serverAfterFirstPress()
+  // Act
+  run.fake.end({ exitCode: 1 })
+  await waitUntil(() => run.server.hasEnded, 'the end of the server')
+  const rememberedAfterExit = [...run.fake.remembered]
+  await run.server.end('kill')
+  // Assert
+  assert.deepEqual(rememberedAfterExit, ['run-1'])
   assert.deepEqual(run.fake.remembered, [])
 })
 

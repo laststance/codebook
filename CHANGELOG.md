@@ -8,7 +8,7 @@ Cycle 0214 ([Issue #518](https://github.com/laststance/codebook/issues/518)), a 
 
 - **The extension with its own server in one run.** The chat declares the Node server of the same repository (`apiServer`: folder, entry, port; node, `tsx`, or `ts-node` for a CommonJS server), and a stop in its code pauses while it answers the extension. Codebook starts the server before the test browser and ends it with the run. Until now that half was explained from the source.
 - **A stop in the server says which request it answers,** by the method and the address that the server itself reports, and which part of the extension sent it; or it says why that cannot be told, for example when several alike are open.
-- **A value that only you know,** such as a token that the extension keeps in its storage, is typed by you into a masked box of the editor (`seed.secrets`). The chat never sees it, and Codebook hides it in every answer and in what it saves of the run.
+- **A value that only you know,** such as a token that the extension keeps in its storage, is typed by you into a masked box of the editor (`seed.secrets`). The chat never sees it, and Codebook hides it in every answer and in what it saves of the run; a picture on which the extension itself shows the value shows it.
 - **A server that ends by itself** does not end the run: the popup shows what it does without it, and the run names the exit code, the last output and the stops that were left.
 - A stop can stand in a service worker or another file that no build touches, above the folder of a popup that has a build of its own.
 

@@ -2,7 +2,7 @@
 written="${BASH_SOURCE[0]}.written"; rm -f "$written"; exec 9> >(cat; : > "$written")
 echo "to nine" >&9 # @stop
 exec 9>&-
-until [ -e "$written" ]; do sleep 0.02; done
+for (( tries = 0; tries < 1500; tries++ )); do [ -e "$written" ] && break; sleep 0.02; done; [ -e "$written" ] || { echo "nothing was written within 30 s" >&2; exit 1; }
 exec 3<<< "here string"
 read -r line <&3 # @stop
 echo "got [$line]"

@@ -331,6 +331,7 @@ import { isReportAttributedNodeTestAdapter } from './utils/isReportAttributedNod
 import { isStudyRemovalExclusion } from './utils/isStudyRemovalExclusion'
 import { isTrackedFileBuildFailure } from './utils/isTrackedFileBuildFailure'
 import { journaledBindingOfSnapshot } from './utils/journaledBindingOfSnapshot'
+import { keepEvidenceWords } from './utils/keepEvidenceWords'
 import {
   listMissingNodeExplanations,
   type NodeLearningCoverage,
@@ -4804,7 +4805,10 @@ export class StudyService {
               parseExplanation(
                 chromeExtensionLearningMaterialContentSchema,
                 // The chat can have read a typed value on the page itself.
-                this.maskLearnerSecretsInData(withoutStopIndexes(content)),
+                keepEvidenceWords(
+                  this.maskLearnerSecretsInData(withoutStopIndexes(content)),
+                  content,
+                ),
               ),
               await this.maskedFigures(explainers, async () => {
                 const { entries } = await extensionStore.read(studyId)
@@ -4832,7 +4836,10 @@ export class StudyService {
               parseExplanation(
                 nodeServerLearningMaterialContentSchema,
                 // The chat may have read a carried value at the stop that made it, before the answer said what it is.
-                this.maskLearnerSecretsInData(content),
+                keepEvidenceWords(
+                  this.maskLearnerSecretsInData(content),
+                  content,
+                ),
               ),
               await this.maskedFigures(explainers, async () => {
                 const { entries } = await serverStore.read(studyId)
@@ -7777,6 +7784,8 @@ export class StudyService {
    */
   private expireAtDeadline(record: StudyRecord): void {
     if (this.now() < record.deadlineAt) return
+    // The learner types a value for the run right now: the box has a limit of its own, and its time is given back once it closes.
+    if (record.chromeExtension?.isAsking) return
     // The deadline bounds a run that is still on its way; a result that was observed is not turned into a failure while the run waits for its release.
     if (this.hasRunEnded(record)) return
     // A server whose request was answered or failed reaches the deadline as a normal stop: its request was observed, so no error is added.

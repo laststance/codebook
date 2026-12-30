@@ -647,7 +647,8 @@ for (const { does, attachesToThreads } of [
         'const flag = new Int32Array(new SharedArrayBuffer(4))',
         'const text = "const { workerData } = require(\'node:worker_threads\'); Atomics.store(workerData, 0, 1); Atomics.notify(workerData, 0)"',
         'new Worker(text, { eval: true, workerData: flag })',
-        "console.log('WAITED ' + Atomics.wait(flag, 0, 0, 5000))",
+        // The thread may have set the flag before the server looks at it.
+        "console.log(Atomics.wait(flag, 0, 0, 5000) === 'timed-out' ? 'WAITED in vain' : 'WAITED for ' + Atomics.load(flag, 0))",
       ].join('\n'),
     )
     let printed = ''
@@ -675,7 +676,7 @@ for (const { does, attachesToThreads } of [
     assert.deepEqual(printed.trim().split('\n').toSorted(), [
       'FILE RAN',
       'INNER RAN',
-      'WAITED ok',
+      'WAITED for 1',
     ])
   })
 

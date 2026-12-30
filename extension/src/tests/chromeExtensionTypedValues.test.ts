@@ -335,6 +335,80 @@ test('an explanation that quotes a typed value is saved without it', async (cont
   )
 })
 
+// Value: protects=an explanation without a fault is saved whatever the learner typed; fails_when=a typed value that spells one of Codebook's own words for evidence hides that word, and the save refuses the step; seam=the service with a recorded run; no_claim=a server's history, which goes the same way
+test('an explanation is saved when a typed value spells the word for what a step stands on', async (context) => {
+  // Arrange
+  const started = await startRecordedExtensionRun(context)
+  const { service, record, run, studyId } = started
+  recordTwoStops(run, record)
+  await service.registerLearnerSecrets(['observed'])
+  await service.stop({ instanceId: service.instanceId, runId: record.id })
+  const content = extensionMaterial(await readExtensionEvents(service, studyId))
+  // Act
+  await service.explainNodeHistory({
+    studyId,
+    expectedRevision: 0,
+    content: { ...content, summary: 'What was observed at each stop.' },
+  })
+  // Assert
+  const saved =
+    await started.repository.extensionHistories.readLearningMaterial(studyId)
+  assert.equal(saved?.content.summary, 'What was [masked] at each stop.')
+  assert.deepEqual(
+    saved?.content.steps.map(({ evidence }) => evidence),
+    content.steps.map(({ evidence }) => evidence),
+  )
+})
+
+// Value: protects=a learner who types slowly keeps the run: the box has a limit of its own; fails_when=the service ends the run at its whole-run deadline while the box stands there, and the typed value is lost; seam=the service's clock moved past the deadline; no_claim=the box's own limit
+test('a run does not run out of time while the learner types a value', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { service } = harness
+  const typed = defer<string | undefined>()
+  const isAsked = defer<void>()
+  service.environment.askLearnerSecret = async () => {
+    isAsked.resolve()
+    return typed.promise
+  }
+  service.environment.createChromeExtensionRun = async (input) => {
+    const run = new FakeChromeExtensionRuntime()
+    const prepare = run.prepare.bind(run)
+    run.prepare = async (): Promise<void> => {
+      await input.askStoredValues?.(['token'])
+      await prepare()
+    }
+    return run
+  }
+  const start = await service.startOnStoredBook({
+    instanceId: service.instanceId,
+    profile: 'chrome-extension',
+    key: 'typed',
+    configuration: {
+      ...chromeExtensionConfigurationOf(harness),
+      seed: { secrets: ['token'] },
+    },
+  })
+  await isAsked.promise
+  const record = service.record(start)
+  record.deadlineAt = 0
+  // Act
+  service.maintain()
+  const errorWhileAsked = record.error
+  typed.resolve('hunter2-token')
+  await record.preparation
+  record.deadlineAt = 0
+  service.maintain()
+  // Assert
+  assert.equal(errorWhileAsked, undefined)
+  // Once the box is closed, the deadline holds again.
+  assert.equal(
+    record.error?.message,
+    'Study wall deadline expired; history only.',
+  )
+})
+
 test('a figure of an extension replay still shows a recorded value whose name is what the learner typed', async (context) => {
   // Arrange
   const started = await startRecordedExtensionRun(context)

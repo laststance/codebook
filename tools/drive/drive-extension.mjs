@@ -84,7 +84,7 @@ try {
     if (run.chromeExtension?.asksForValue && !isBoxTold) {
       isBoxTold = true
       // tools/drive/run.sh types the value of TYPE once this stands there: without the box, it would go into a file.
-      writeFileSync('/tmp/codebook-drive-asks', '')
+      if (process.env.ASKS) writeFileSync(process.env.ASKS, '')
     }
     const pause = open.find(({ continueArguments }) => continueArguments)
     if (pause?.status === 'capturing') continue

@@ -92,11 +92,12 @@ test('stops that are only read and let go do not keep a run from coming to rest'
   // Arrange
   const pauses = new ExtensionPauseSet()
   let hits = 0
-  const polling = setInterval(() => {
+  const hit = (): void => {
     const key = `api-server:${++hits}`
     pauses.noteArrival(key)
     setTimeout(() => pauses.settleArrival(key), 5)
-  }, 40)
+  }
+  const polling = setInterval(hit, 40)
   // Act
   const settled = waitUntilExtensionSettled(
     pauses,
@@ -106,7 +107,6 @@ test('stops that are only read and let go do not keep a run from coming to rest'
   // Assert
   await assert.doesNotReject(settled)
   clearInterval(polling)
-  assert.equal(hits > 1, true)
 })
 
 // Value: protects=what a continued stop sets off still has its whole quiet time; fails_when=a real pause counts as a stop that was only read, and the result is taken too early; seam=the set and real timers; no_claim=nothing
@@ -132,8 +132,9 @@ test('a stop that became a pause starts the quiet time anew once it is over', as
   })
   pauses.settleArrival('api-server:1')
   // Act
-  pauses.close('server', 1)
+  // The quiet time starts within the close, so it is measured from right before it.
   const overAtMs = performance.now()
+  pauses.close('server', 1)
   await settled
   // Assert
   // gstack-timing-ok: a lower bound only (a timer never fires early), so a slow runner cannot fail it

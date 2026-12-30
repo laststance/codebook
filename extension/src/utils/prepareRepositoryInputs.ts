@@ -239,8 +239,15 @@ export function inspectInput(
       ? hitTestRefusals[input.phase][meets]
       : undefined
   }
+  // The text may have gone to whatever has the focus now. That is asked before what became of the field itself: one that the app disabled or covered meanwhile says it as well.
+  const mayHaveGoneElsewhere = (control: TextControl): boolean =>
+    input.phase === 'verify' &&
+    control.value !== input.text &&
+    document.activeElement !== control &&
+    document.activeElement !== document.body
   const refusalOf = (control: TextControl): string | undefined => {
     if (!takesPlainText(control)) return 'unsupported-input-type'
+    if (mayHaveGoneElsewhere(control)) return 'input-changed-and-left'
     if (!isEditable(control)) return 'input-not-editable'
     return hitTestRefusalOf(control)
   }

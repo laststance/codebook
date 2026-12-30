@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 
+import { withPointerAtMiddle } from '../utils/pointerAtMiddleOf'
+import { inspectInput } from '../utils/prepareRepositoryInputs'
 import { buildInspectExtensionInputDeclaration } from '../utils/queryExtensionSurface'
 
 import { closeRealChrome, openRealChromePage } from './utils/realChromePage'
@@ -47,3 +49,47 @@ document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<inp
     'input-changed-and-left',
   ])
 })
+
+for (const { kind, declaration } of [
+  { kind: 'a page', declaration: withPointerAtMiddle(inspectInput) },
+  {
+    kind: 'a content script’s surface',
+    declaration: buildInspectExtensionInputDeclaration(),
+  },
+])
+  // Value: protects=a text that went to the field which had the focus by then ends the operation, also when the app switched the first field off meanwhile; fails_when=the switched-off field reads as one nobody could read, and the operation is told as done; seam=none; real headless Chrome
+  test(`a field of ${kind} that was switched off says that its text may stand in another one`, async (context) => {
+    // Arrange
+    const page = await openRealChromePage(
+      context,
+      '<!doctype html><html><body><input id="code"><input id="next"></body></html>',
+    )
+    if (!page) return
+    const check = async (value: string, next: 'focus' | 'nobody') => {
+      const { result } = await page.cdp.request('Runtime.evaluate', {
+        expression: `(() => {
+          const code = document.getElementById('code'), next = document.getElementById('next')
+          code.value = ${JSON.stringify(value)}
+          code.disabled = true
+          ${next === 'focus' ? 'next.focus()' : 'next.blur()'}
+          return (${declaration}).call(code, { selector: '#code', text: 'AB', origins: [location.origin], phase: 'verify' })
+        })()`,
+        returnByValue: true,
+      })
+      return result.value.reason
+    }
+
+    // Act
+    const answers = [
+      await check('X', 'focus'),
+      await check('AB', 'focus'),
+      await check('X', 'nobody'),
+    ]
+
+    // Assert
+    assert.deepEqual(answers, [
+      'input-changed-and-left',
+      'input-not-editable',
+      'input-not-editable',
+    ])
+  })

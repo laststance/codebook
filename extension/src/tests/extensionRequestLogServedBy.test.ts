@@ -491,3 +491,24 @@ test('of two equal requests none is named while the server still writes one of t
     'The server is answering GET /links, which the service worker sent.',
   )
 })
+
+// Value: protects=a request that a redirect sent on is still named after the extension sent more requests than Codebook keeps; fails_when=the newest one keeps the place of the request before it and is given up as the oldest; seam=the log at its limit; no_claim=nothing
+test('a redirected request is kept as the newest one when the list is full', () => {
+  // Arrange
+  const log = openedLog()
+  log.start('surface', 'popup', sent('first', 'http://localhost:4230/old', 1))
+  for (let index = 1; index < 1_000; index++)
+    log.start(
+      'surface',
+      'popup',
+      sent(`${index}`, 'http://localhost:4230/other', 2),
+    )
+  // Act
+  log.start('surface', 'popup', {
+    ...sent('first', 'http://localhost:4230/links', 30),
+    redirectResponse: { status: 302 },
+  })
+  const fact = servedAt(log, answering('GET', '/links'), 40)
+  // Assert
+  assert.equal(fact.state, 'named')
+})

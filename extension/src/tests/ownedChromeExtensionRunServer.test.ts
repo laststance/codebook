@@ -995,7 +995,13 @@ test('a debug session that never closes holds up no Stop once the server is gone
   })
   await run.run.prepare()
   // Act
-  await within(run.run.stop(), 8_000)
+  const stopped = await within(
+    run.run.stop().then(() => 'stopped'),
+    8_000,
+  )
   // Assert
-  assert.equal(run.run.view().cleanup?.serverLeft, undefined)
+  const { cleanup } = run.run.view()
+  assert.equal(stopped, 'stopped')
+  assert.notEqual(cleanup, undefined)
+  assert.equal(cleanup?.serverLeft, undefined)
 })

@@ -146,6 +146,8 @@ export class ExtensionRequestLog {
   >()
   /** Every request to a server of this computer, also one that is only counted, oldest first. */
   private readonly sent = new Map<string, SentRequest>()
+  /** How many requests of {@link sent} a redirect has followed, which gives each of them an id of its own. */
+  private redirected = 0
 
   /** When the extension or its server stood at a stop, oldest first; the last span has no end while it still stands. */
   private readonly stops: { fromMs: number; toMs?: number }[] = []
@@ -481,9 +483,13 @@ export class ExtensionRequestLog {
     > & { url: URL; address: string },
   ): void {
     if (!OWN_COMPUTER.has(url.hostname)) return
-    // A redirect goes on under the id of the request before it.
+    // A redirect goes on under the id of the request before it; the one that goes on is the newest, and the oldest is given up first.
     const earlier = this.sent.get(key)
-    if (earlier) this.sent.set(`${key}:${this.sent.size}`, earlier)
+    if (earlier) {
+      this.sent.delete(key)
+      this.redirected += 1
+      this.sent.set(`${key}:${this.redirected}`, earlier)
+    }
     this.sent.set(key, {
       ...request,
       port: url.port || '80',

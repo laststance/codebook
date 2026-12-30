@@ -23,7 +23,7 @@ fi
 # A scenario of the chrome-extension profile takes its words from scenarios/shared/linkSaver.mjs and has a drive of its own.
 drive=drive.mjs; case $scenario in extension-*) drive=drive-extension.mjs;; esac
 application=$(sed -n "s/^  application: '\(.*\)',$/\1/p" "$here/scenarios/$scenario.mjs")
-bundle=$(mktemp -t codebook-drive); trap 'rm -f "$bundle"' EXIT
+bundle=$(mktemp -t codebook-drive); typist=; trap 'rm -f "$bundle"; [ -z "$typist" ] || kill $typist 2>/dev/null || :' EXIT
 COPYFILE_DISABLE=1 tar --exclude '.env*' --exclude node_modules --exclude .next -czf "$bundle" -C "$here" client.mjs drive.mjs drive-extension.mjs make-app.sh apps scenarios
 cua sb cp "$bundle" "$vm:/tmp/codebook-drive.tgz" >/dev/null
 cua sb exec --timeout 280 "$vm" -- "mkdir -p ~/qa/drive && tar -xzf /tmp/codebook-drive.tgz -C ~/qa/drive && rm /tmp/codebook-drive.tgz && bash ~/qa/drive/make-app.sh $application"
@@ -31,8 +31,8 @@ cua sb exec --timeout 280 "$vm" -- "mkdir -p ~/qa/drive && tar -xzf /tmp/codeboo
 "$here/../qa-vm/vm.sh" "sh:zsh -lic \"$open ~/trials/drive/$application\" >/dev/null 2>&1; sleep 3" "app:$app" wait:3 ${RELOAD:+"pal:Developer: Reload Window" wait:9} "pal:Codebook: Start Agent Server" wait:4
 # The value is typed once the run says that the box stands there, and never into whatever else is in front.
 if [ -n "${TYPE:-}" ]; then
-  # Taken away before the run starts: a watcher that did it at its own start could take away the sign of this run.
-  cua sb exec "$vm" -- 'rm -f /tmp/codebook-drive-asks' >/dev/null 2>&1
-  (cua sb exec --timeout 200 "$vm" -- 'for i in $(seq 1 180); do [ -f /tmp/codebook-drive-asks ] && exit 0; sleep 1; done; exit 1' >/dev/null 2>&1 && "$here/../qa-vm/vm.sh" wait:2 "type:$TYPE" key:enter >/dev/null 2>&1 &)
+  # The sign is this run's own, and whoever waits for it ends with the run: a value never goes into the box of the next one.
+  asks=/tmp/codebook-drive-asks-$$
+  (while ! cua sb exec "$vm" -- "test -f $asks" >/dev/null 2>&1; do sleep 1; done; "$here/../qa-vm/vm.sh" wait:2 "type:$TYPE" key:enter >/dev/null 2>&1) & typist=$!
 fi
-cua sb exec --timeout 285 "$vm" -- "set -o pipefail; export PATH=~/tools/node/bin:\$PATH; cd ~/trials/drive/$application; PRINT=${PRINT:-} EXPLAIN=${EXPLAIN:-} HOLD_MS=${HOLD_MS:-} node ~/qa/drive/$drive ~/qa/drive/scenarios/$scenario.mjs $editor 2>&1 | cut -c1-1800"
+cua sb exec --timeout 285 "$vm" -- "set -o pipefail; export PATH=~/tools/node/bin:\$PATH; cd ~/trials/drive/$application; PRINT=${PRINT:-} EXPLAIN=${EXPLAIN:-} HOLD_MS=${HOLD_MS:-} ASKS=${asks:-} node ~/qa/drive/$drive ~/qa/drive/scenarios/$scenario.mjs $editor 2>&1 | cut -c1-1800"
