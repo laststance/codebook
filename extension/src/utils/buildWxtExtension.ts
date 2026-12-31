@@ -5,6 +5,7 @@ import { assertWxtBuildSupported } from './assertWxtBuildSupported'
 import { buildProcessEnvironment } from './buildProcessEnvironment'
 import { createExtensionBuildError } from './createExtensionBuildError'
 import type { WxtBuildInput, WxtBuildResult } from './extensionBuildTypes'
+import { pathWithNodeFirst } from './pathWithNodeFirst'
 import { readScriptPackage } from './readScriptPackage'
 import { readWxtBuildResultFile } from './readWxtBuildResultFile'
 import { runExtensionBuild } from './runExtensionBuild'
@@ -68,7 +69,13 @@ export async function buildWxtExtension(
         ],
         cwd: input.projectRoot,
         // The project's config runs here, and it may read what `npm run build` would tell it.
-        environment: buildProcessEnvironment(process.env, variables),
+        environment: buildProcessEnvironment(process.env, {
+          ...variables,
+          PATH: pathWithNodeFirst(
+            input.node?.executable,
+            process.env.PATH ?? '',
+          ),
+        }),
       },
     ],
     name: 'The WXT build',

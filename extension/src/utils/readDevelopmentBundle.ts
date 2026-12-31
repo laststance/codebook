@@ -17,6 +17,7 @@ import type { RepositoryConfiguration } from '../repositoryConfigSchemas'
 import { repositoryEntryPathSchema } from '../repositoryConfigSchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
+import { BuildFileTooLargeError } from './buildFileTooLargeError'
 import { clientComponentRefusal } from './clientComponentRefusal'
 import { createBundleVerifier } from './createBundleVerifier'
 import { DiscoveryBudgetError } from './discoveryBudgetError'
@@ -31,6 +32,7 @@ import { readRepositoryBuildText } from './readRepositoryBuildText'
 import { servedNextPageOf } from './resolveNextClientManifest'
 import { rootNextPackage, type ResolvedNextPackage } from './resolveNextPackage'
 import { serverChunkOfRoute } from './serverChunkOfRoute'
+import { singleBundleOf } from './singleBundleOf'
 
 /** Which webpack layer a server stop was sealed from: `action-browser` or `rsc` in the entry route's App Router server chunk ({@link readDevelopmentBundle}), `pages-dir-node` in a Pages page's server compile or the server chunks it loads ({@link readPagesServerBundle}). */
 export type DevelopmentServerLayer =
@@ -83,7 +85,12 @@ export async function readDevelopmentBundle(
       path,
       Math.min(limit, REPOSITORY_DISCOVERY_LIMIT_BYTES - readBytes),
       signal ? AbortSignal.any([signal, timeout]) : timeout,
-    )
+    ).catch((error: unknown) => {
+      // The file alone is not too large: the page's files together are.
+      throw error instanceof BuildFileTooLargeError && error.sizeBytes! <= limit
+        ? new DiscoveryBudgetError()
+        : error
+    })
     readBytes += Buffer.byteLength(text)
     return text
   }
@@ -103,8 +110,15 @@ export async function readDevelopmentBundle(
     const candidate = serverChunkOfRoute(routes, route.key),
       chunkPath = resolve(buildRoot, candidate)
     const chunk = await read(chunkPath, REPOSITORY_CHUNK_LIMIT_BYTES)
-    // Decode the chunk once; both server layers are searched in the same modules.
-    const moduleTexts = [...evaluatedModuleTexts(chunk, deadline)],
+    const actionScriptUrl = `webpack-internal:///(action-browser)/./${packageRelative}`,
+      rscScriptUrl = `webpack-internal:///(rsc)/./${packageRelative}`
+    // Decode the file's modules once; both server layers are searched in the same ones.
+    const moduleTexts = [
+        ...evaluatedModuleTexts(chunk, deadline, [
+          actionScriptUrl,
+          rscScriptUrl,
+        ]),
+      ],
       identity = {
         sourcePath,
         source,
@@ -116,11 +130,10 @@ export async function readDevelopmentBundle(
     let bundle = selectEvaluatedModule(
       moduleTexts,
       identity,
-      `webpack-internal:///(action-browser)/./${packageRelative}`,
+      actionScriptUrl,
       deadline,
     )
     if (!bundle) {
-      const rscScriptUrl = `webpack-internal:///(rsc)/./${packageRelative}`
       // A client component's `(rsc)` module is a reference stub: its code runs only in the browser.
       if (findNextClientReferenceStub(moduleTexts, chunk, rscScriptUrl))
         throw clientComponentRefusal(selected)
@@ -170,20 +183,19 @@ export async function readDevelopmentBundle(
         deadline,
       )
     if (bundle) bundles.push(bundle)
-    if (bundles.length > 1)
-      throw new Error('Ambiguous application source chunk')
     // Yield between bounded chunks so state/stop remain responsive during preparation.
     await setImmediate(undefined, { signal })
   }
   if (performance.now() >= deadline) throw new DiscoveryBudgetError()
   signal?.throwIfAborted()
   // An unchanged tracked file may still belong to a route outside the launched page: the stop is armed before input, in the code the launched page loads, so the refusal names that page and where a stop can go (Cycle 0052 task 7b).
-  if (bundles.length !== 1)
+  const bundle = singleBundleOf(bundles)
+  if (!bundle)
     throw new Error(
       `Selected source ${selected.path} is not in the client code that the launched page (entryPath "${entryPath}") loads, where a stop without page has to stand. ${NAME_THE_PAGE_RULE} Otherwise start the run at the page whose component holds the stop (set entryPath to it), or choose a stop in the launched page's own components`,
     )
   return {
-    bundle: bundles[0]!,
+    bundle,
     discovery: {
       readBytes,
       durationMs: performance.now() - started,

@@ -1,7 +1,6 @@
-import { delimiter, dirname } from 'node:path'
-
 import type { LibraryPackageManagerName } from '../constants'
 
+import { pathWithNodeFirst } from './pathWithNodeFirst'
 import {
   boundedPackageManagerText,
   resolveRepositoryPackageManager,
@@ -37,12 +36,9 @@ export async function describeRepositoryPackageManager(
   workspace: string,
   nodeExecutable: string | undefined,
 ): Promise<RepositoryPackageManagerStatus> {
-  const hostPath = process.env.PATH ?? ''
-  const pathText =
-    nodeExecutable === undefined
-      ? hostPath
-      : `${dirname(nodeExecutable)}${delimiter}${hostPath}`
-  const result = await resolveRepositoryPackageManager(workspace, { pathText })
+  const result = await resolveRepositoryPackageManager(workspace, {
+    pathText: pathWithNodeFirst(nodeExecutable, process.env.PATH ?? ''),
+  })
   if (result.ok)
     return { name: result.name, found: true, version: result.version }
   const reason =

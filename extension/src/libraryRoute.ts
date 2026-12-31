@@ -15,16 +15,14 @@ import {
   type PreparedLibraryCore,
 } from './libraryPackage'
 import type { LibraryRunView } from './nodeScriptRuntimeTypes'
-import {
-  assertLibraryRouteSupported,
-  libraryBuildPath,
-} from './utils/assertLibraryRouteSupported'
+import { assertLibraryRouteSupported } from './utils/assertLibraryRouteSupported'
 import { canonicalJson } from './utils/canonicalJson'
 import type { ViteLibraryRunQuestion } from './utils/createViteLibraryRunAsker'
 import { isAtOrInsideFolder } from './utils/isAtOrInsideFolder'
 import { isInsideFolder } from './utils/isInsideFolder'
 import { libraryBuildCommand } from './utils/libraryBuildCommand'
 import { libraryFactsView } from './utils/libraryFactsView'
+import { pathWithNodeFirst } from './utils/pathWithNodeFirst'
 import { removeFolderUnlessCleanupPending } from './utils/removeFolderUnlessCleanupPending'
 import { removeWithoutFollowing } from './utils/removeWithoutFollowing'
 
@@ -313,7 +311,7 @@ export class LibraryRoute {
       examplePackageRoot: input.appRoot,
       declaredPackageRoot: input.declared,
       node,
-      pathText: libraryBuildPath(node.executable, process.env.PATH ?? ''),
+      pathText: pathWithNodeFirst(node.executable, process.env.PATH ?? ''),
       isLoadedFromCdn: input.isLoadedFromCdn,
     })
     this.packageName = supported.name

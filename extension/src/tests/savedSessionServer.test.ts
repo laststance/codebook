@@ -101,6 +101,9 @@ function setupServerStandIns(scenario: StandInScenario = {}) {
     assertRunning: () => {
       throw unusedBySetup('assertRunning')
     },
+    ownEnding: async () => {
+      throw unusedBySetup('ownEnding')
+    },
     ready: async () => {
       throw unusedBySetup('ready')
     },

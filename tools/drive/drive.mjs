@@ -265,6 +265,7 @@ console.log(
       study: final.studyOutcome,
       failures: final.failures ?? final.failure,
       reason: final.terminalReason,
+      nextBundler: final.nextBundler,
       notReached: final.stopsNotReached?.map((s) => s.reason),
       operations: final.operations?.map((o) => [
         o.state,
@@ -306,7 +307,14 @@ if (traces.length > 0) console.log('TOLD', traces)
 const isToldAsWritten =
   scenario.tells === undefined ||
   (out.told ?? []).some((message) => message.includes(scenario.tells))
+// TURBOPACK=1 is a drive of Turbopack: a run that went back to webpack shows nothing of it, unless `bundler` names webpack for a form that Codebook follows there alone (extension/src/utils/formsOnWebpack.ts).
+const isBuiltAsWritten =
+  !process.env.TURBOPACK ||
+  configuration.adapter !== 'next-dev-webpack' ||
+  final.nextBundler?.bundler === (scenario.bundler ?? 'turbopack')
+if (!isBuiltAsWritten) console.log('OTHER BUNDLER', final.nextBundler)
 const isAsWritten =
+  isBuiltAsWritten &&
   isSeenAsWritten &&
   isToldAsWritten &&
   (final.stopsNotReached?.length ?? 0) ===

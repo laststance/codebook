@@ -8,12 +8,55 @@ export type Ipv6LoopbackForwarder = {
   close: () => Promise<void>
 }
 
-/** Test seam of {@link startIpv6LoopbackForwarder}; production passes none. */
+/** What a run and a test change of {@link startIpv6LoopbackForwarder}. */
 type Ipv6LoopbackForwarderOptions = {
-  /** The IPv6 address to listen on; `::1` unless a test needs an address the host lacks. */
+  /** Answers a `GET` that opens a connection, by its path, in place of the server ({@link turbopackMapOfRequest}); `undefined` leaves it to the server. Without it no byte is looked at. */
+  answerOf?: (path: string) => Promise<string | undefined>
+  /** Test seam: the IPv6 address to listen on; `::1` unless a test needs an address the host lacks. */
   bindHost?: string
-  /** Replaces {@link createServer} so a test can make the listen fail with an error code the host will not raise on demand (EACCES). */
+  /** Test seam: replaces {@link createServer} so a test can make the listen fail with an error code the host will not raise on demand (EACCES). */
   createServer?: typeof createServer
+}
+
+/** The first line of a `GET`, whose path is group 1. */
+const GET_LINE = /^GET (\/[^ \r\n]*) HTTP\/1\.1\r\n/
+
+/**
+ * Answers the first request of a connection where Codebook has the answer itself.
+ * Called by {@link startIpv6LoopbackForwarder} for each connection of a run that names answers. What was read goes back into the socket, so the server gets every byte of any other connection.
+ * @param client - The new connection.
+ * @param answerOf - Gives the answer by the path.
+ * @returns Whether the request was answered; the connection then ends with the answer.
+ * @example await answersFirstRequest(client, async () => '{}') // => true
+ */
+async function answersFirstRequest(
+  client: Socket,
+  answerOf: (path: string) => Promise<string | undefined>,
+): Promise<boolean> {
+  await new Promise<void>((resolve) => {
+    client.once('readable', resolve)
+    client.once('close', () => resolve())
+  })
+  const head: Buffer | null = client.read()
+  if (head === null) return false
+  const [, path] = GET_LINE.exec(head.toString('latin1')) ?? []
+  const answer = path === undefined ? undefined : await answerOf(path)
+  if (answer === undefined) {
+    client.unshift(head)
+    return false
+  }
+  client.end(
+    [
+      'HTTP/1.1 200 OK',
+      'Content-Type: application/json; charset=UTF-8',
+      `Content-Length: ${Buffer.byteLength(answer)}`,
+      'Cache-Control: no-store',
+      'Connection: close',
+      '',
+      answer,
+    ].join('\r\n'),
+  )
+  return true
 }
 
 /**
@@ -24,7 +67,7 @@ type Ipv6LoopbackForwarderOptions = {
  * Each connection keeps both sockets half-open: when one side ends, the other side is ended (not destroyed) after the bytes already buffered, so a client that half-closes still gets the reply and a reply that follows the upstream's close arrives whole. An error on either side destroys both.
  *
  * @param port - The project's own port, where the server listens on `127.0.0.1`.
- * @param options - Test seam: the address to listen on.
+ * @param options - The answers that need no server, and the seams of a test.
  * @returns The forwarder, closed with the run; `undefined` on a host without IPv6 loopback (the caller then does not accept `[::1]` as owned).
  * @throws `PREREQUISITE_MISSING` naming `[::1]` when another process holds `[::1]:<port>` (as for a busy port), when the system does not permit listening there, or for any other listen failure (the cause names the error code only).
  *
@@ -39,23 +82,37 @@ export async function startIpv6LoopbackForwarder(
   options: Ipv6LoopbackForwarderOptions = {},
 ): Promise<Ipv6LoopbackForwarder | undefined> {
   const sockets = new Set<Socket>()
+  const own = (socket: Socket): void => {
+    // Forward each small write at once: Nagle's delay would add latency to every request/response of the learner's app (F555).
+    socket.setNoDelay(true)
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+  }
+  const forward = (client: Socket): void => {
+    const upstream = createConnection({
+      host: '127.0.0.1',
+      port,
+      allowHalfOpen: true,
+    })
+    own(upstream)
+    // pipeline ends the peer as its source ends and destroys both sockets only on an error.
+    pipeline(client, upstream, () => undefined)
+    pipeline(upstream, client, () => undefined)
+  }
+  const { answerOf } = options
   const server = (options.createServer ?? createServer)(
     { allowHalfOpen: true },
     (client) => {
-      const upstream = createConnection({
-        host: '127.0.0.1',
-        port,
-        allowHalfOpen: true,
-      })
-      for (const socket of [client, upstream]) {
-        // Forward each small write at once: Nagle's delay would add latency to every request/response of the learner's app (F555).
-        socket.setNoDelay(true)
-        sockets.add(socket)
-        socket.once('close', () => sockets.delete(socket))
+      own(client)
+      if (!answerOf) {
+        forward(client)
+        return
       }
-      // pipeline ends the peer as its source ends and destroys both sockets only on an error.
-      pipeline(client, upstream, () => undefined)
-      pipeline(upstream, client, () => undefined)
+      // Until the pipelines stand nobody else hears of an error, which would end the process.
+      client.on('error', () => client.destroy())
+      void answersFirstRequest(client, answerOf).then((isAnswered) => {
+        if (!isAnswered && !client.destroyed) forward(client)
+      })
     },
   )
   const failure = await new Promise<NodeJS.ErrnoException | undefined>(

@@ -1,3 +1,4 @@
+import { BuildFileTooLargeError } from './buildFileTooLargeError'
 import { readCappedBody } from './readCappedBody'
 import { redactNextEntryPath } from './redactNextEntryPath'
 import type { NextPagesChunkFetcher } from './spendNextPagesDiscovery'
@@ -36,7 +37,11 @@ export function nextServedChunkFetcher(
     }
     const text = await readCappedBody(response, limitBytes)
     if (text === undefined)
-      throw new Error('Served build text exceeds byte limit')
+      throw new BuildFileTooLargeError(
+        redactNextEntryPath(chunkPath),
+        undefined,
+        limitBytes,
+      )
     return text
   }
 }

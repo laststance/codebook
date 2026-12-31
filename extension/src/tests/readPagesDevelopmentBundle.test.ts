@@ -358,7 +358,7 @@ test('different copies of the stop’s module in the page and _app chunks are re
       route: '/',
       cache: createNextPagesDiscoveryCache(),
     }),
-    { message: 'Ambiguous application source chunk' },
+    /^AmbiguousBundleError: Two of the scripts that Next built for this page hold the file of the stop in different versions/,
   )
 })
 
@@ -392,7 +392,7 @@ test('a stop is refused once the run’s earlier stops spent its discovery bytes
       route: '/',
       cache,
     }),
-    { message: 'Build discovery resource limit exceeded' },
+    /^Error: The files that Next built for this page have more than 512 MiB together, or searching them for the stops took longer than 30 seconds\./,
   )
   // The source alone (more than 64 bytes) is refused before it is read.
   assert.equal(cache.readBytes, REPOSITORY_DISCOVERY_LIMIT_BYTES - 64)
@@ -411,7 +411,7 @@ test('a stop is refused once the run’s earlier stops spent its discovery time'
       route: '/',
       cache,
     }),
-    { message: 'Build discovery resource limit exceeded' },
+    /^Error: The files that Next built for this page have more than 512 MiB together, or searching them for the stops took longer than 30 seconds\./,
   )
   assert.equal(cache.readBytes, 0)
 })

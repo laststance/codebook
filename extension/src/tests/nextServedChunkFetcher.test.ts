@@ -88,7 +88,10 @@ test('a served Pages chunk past its byte bound is refused', async (context) => {
   ).catch((error: unknown) => error)
   // Assert
   assert.ok(failure instanceof Error)
-  assert.equal(failure.message, 'Served build text exceeds byte limit')
+  assert.equal(
+    failure.message,
+    'The file static/chunks/pages/[id].js is larger, and Codebook reads such a file up to 1 MiB. Put the stop in code that a smaller file holds, such as a page that loads less, or explain the code from its source and say that it was not observed.',
+  )
 })
 
 // Value: protects=a chunk path from the learner's build manifest with `..` segments never makes the fetcher request a page outside /_next/ (an API route such as a sign-out); fails_when=the URL resolves the dot segments and the request reaches /api/signout.js; why_new=Cycle 0066 task 14 (Cycle 0065 smoke QA reached /api/signout.js through the fetcher by a direct call); seam=a loopback server; no_claim=the caller's own .next/dev containment check

@@ -602,6 +602,69 @@
       "drawnAt": "2026-12-31",
       "cycle": "0230",
       "use": "Wiki of a clone at another path, Cursor"
+    },
+    {
+      "repository": "shadcn-labs/form-builder",
+      "revision": "8fc8d3db63b40afee8284da391a2d024113ea334",
+      "drawnAt": "2026-12-31",
+      "cycle": "227",
+      "use": "a Next application whose dev script asks for webpack still runs on it, VS Code with the Claude Code extension"
+    },
+    {
+      "repository": "TailAdmin/free-nextjs-admin-dashboard",
+      "revision": "28d5c8c98d87965fdd7fd387ad084b848e2b8807",
+      "drawnAt": "2026-12-31",
+      "cycle": "227",
+      "use": "an operation of a Next application on Turbopack, VS Code with the Codex extension"
+    },
+    {
+      "repository": "ayuuxh2/insta-p8",
+      "revision": "4db5ecc0d40a253e191c6d5ad479a04cc221cb15",
+      "drawnAt": "2026-12-31",
+      "cycle": "227",
+      "use": "an operation of a Next application on Turbopack, Cursor"
+    },
+    {
+      "repository": "biersoeckli/QuickStack",
+      "revision": "ed340697b32d34b1e4e5a2b5faf2e5809fb53032",
+      "drawnAt": "2026-12-31",
+      "cycle": "227",
+      "use": "drawn for Turbopack and not used: Next 15 without an option starts webpack"
+    },
+    {
+      "repository": "gdut4140/summer-checkin",
+      "revision": "c23552fc54ce3c9d52941c28d304afc9cb5ab7cc",
+      "drawnAt": "2026-12-31",
+      "cycle": "227",
+      "use": "drawn for Turbopack and not used: it needs a PostgreSQL with pgvector and keys of three services"
+    },
+    {
+      "repository": "judegomila/OnCo",
+      "revision": "6aebda19d49a3b725bdec501fe231a452cf834cd",
+      "drawnAt": "2026-12-31",
+      "cycle": "227",
+      "use": "an operation of a Next application on Turbopack, VS Code with the Claude Code extension"
+    },
+    {
+      "repository": "mrpmohiburrahman/rnui.dev",
+      "revision": "9ba16a57802b7c36c673f6a5e9b373029e236215",
+      "drawnAt": "2026-12-31",
+      "cycle": "227",
+      "use": "an operation of a Next application on Turbopack, Devin Desktop"
+    },
+    {
+      "repository": "ArnasDon/wacrm",
+      "revision": "f39a63900f5e6e740ac824a76cc8d2cb9bb4863e",
+      "drawnAt": "2026-12-31",
+      "cycle": "227",
+      "use": "an operation of a Next application on Turbopack, Cursor"
+    },
+    {
+      "repository": "shadcn-labs/ogimagecn",
+      "revision": "0a2d812dbf9e9847b886a4f7d19ba58ca1984ea9",
+      "drawnAt": "2026-12-31",
+      "cycle": "227",
+      "use": "a Next application on Turbopack after the repairs, VS Code with the Codex extension"
     }
   ]
 }

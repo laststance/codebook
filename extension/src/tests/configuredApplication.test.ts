@@ -218,7 +218,6 @@ test('the app starts on the declared port and on no other', async () => {
   // Assert
   assert.deepEqual(Array.from(spawnedArguments.slice(2)), [
     'dev',
-    '--webpack',
     '--hostname',
     'localhost',
     '--port',

@@ -1140,6 +1140,8 @@ export async function nativeParticipantsHarness(
           if (!inspect) throw new Error('Server inspection not requested')
           return {
             ready: async () => 'http://127.0.0.1:4321',
+            assertRunning: () => undefined,
+            ownEnding: async () => undefined,
             inspectorEndpoint: async () => 'ws://127.0.0.1:1235/worker',
             verifyInspector: async (candidate: typeof proxies.server) => {
               identities.push(candidate.name)

@@ -6,9 +6,11 @@ import {
   REPOSITORY_DISCOVERY_TIMEOUT_MS,
 } from '../constants'
 
+import { BuildFileTooLargeError } from './buildFileTooLargeError'
 import type { NextPagesDiscoveryCache } from './createNextPagesDiscoveryCache'
 import { DiscoveryBudgetError } from './discoveryBudgetError'
 import { readRepositoryBuildText } from './readRepositoryBuildText'
+import { redactNextEntryPath } from './redactNextEntryPath'
 import type { ResolvedNextPackage } from './resolveNextPackage'
 
 /**
@@ -87,7 +89,9 @@ export async function spendNextPagesDiscovery<Result>(
       signal,
       async readBuildText(path, limitBytes) {
         const { remainingBytes, readSignal } = takeBudget()
-        if ((await lstat(resolve(root, path))).size > remainingBytes)
+        const { size } = await lstat(resolve(root, path))
+        // A file that is too large by itself is named by the read below.
+        if (size > remainingBytes && size <= limitBytes)
           throw new DiscoveryBudgetError()
         const text = await readRepositoryBuildText(
           root,
@@ -108,7 +112,11 @@ export async function spendNextPagesDiscovery<Result>(
         // The fetcher is told the bound; served bytes past it are refused all the same.
         if (bytes > remainingBytes) throw new DiscoveryBudgetError()
         if (bytes > limitBytes)
-          throw new Error('Served build text exceeds byte limit')
+          throw new BuildFileTooLargeError(
+            redactNextEntryPath(chunkPath),
+            bytes,
+            limitBytes,
+          )
         cache.readBytes += bytes
         return text
       },

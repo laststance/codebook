@@ -17,6 +17,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { isCommentAt } from './isCommentAt'
 import { createCommentPositionChecker } from './isCommentPosition'
 import { isSourcePosition } from './isSourcePosition'
+import { SCRIPT_LINE_END } from './placedText'
 import { sourceMapGeneratedRange } from './sourceMapGeneratedRange'
 import { sourceMapMappedPositions } from './sourceMapMappedPositions'
 import { walkSourceMapSegments } from './walkSourceMapSegments'
@@ -77,7 +78,7 @@ export function createBundleVerifier(input: BundleSource) {
     : bundle.javascript
   let splitGeneratedLines: string[] | undefined
   const generatedLines = (): string[] =>
-    (splitGeneratedLines ??= pageCoordinateJavascript.split(/\r\n|\r|\n/))
+    (splitGeneratedLines ??= pageCoordinateJavascript.split(SCRIPT_LINE_END))
   /** Reads the sealed original position of a generated location for `originalLine` and `originalColumn`; unmapped generated code has none. */
   const originalPosition = (
     location: Pick<Protocol.Debugger.Location, 'lineNumber' | 'columnNumber'>,
@@ -239,6 +240,7 @@ export function createBundleVerifier(input: BundleSource) {
           pageCoordinateJavascript,
           location.lineNumber,
           location.columnNumber ?? 0,
+          SCRIPT_LINE_END,
         )
       )
         throw new Error('Generated position is outside executed source')

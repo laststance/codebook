@@ -491,7 +491,7 @@ type SnapshotSourceKind = (typeof SNAPSHOT_SOURCE_KINDS)[number]
  * @returns
  * - `text`, `mimeType`: what is served
  * - `limitBytes`: the most the served text may take
- * - `sealedHash`: the hash the stop was sealed with, and `keptHash`: the hash of the bytes the run still holds. A masked copy cannot hash to the executed bytes' hash, so for a masked kind the unmasked bytes' hash stands; the TypeScript source is never masked.
+ * - `sealedHash`: the hash the stop was sealed with, and `keptHash`: the hash of the bytes the run still holds. A masked copy, and the one module of a script that holds many, cannot hash to the executed bytes' hash, so for those the executed bytes' own hash stands; the TypeScript source is never masked.
  * @example sourceOfKind(source, snapshot, 'map').mimeType // => 'application/json'
  */
 function sourceOfKind(
@@ -500,7 +500,7 @@ function sourceOfKind(
   kind: SnapshotSourceKind,
 ) {
   const sealed = snapshotSourceHashes(snapshot)
-  const executed = source.redacted ? source.executedHashes : undefined
+  const executed = source.executedHashes
   switch (kind) {
     case 'typescript':
       return {

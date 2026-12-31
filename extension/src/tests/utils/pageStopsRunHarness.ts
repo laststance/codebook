@@ -13,7 +13,7 @@ import {
   type ConfiguredRuntimeHarness,
 } from './configuredRuntimeHarness'
 import { entryControl } from './entryRenderHarness'
-import type { PagesHitScript } from './serverRenderParticipant'
+import type { PagesHitScript, ServerHit } from './serverRenderParticipant'
 
 /** The component of the form's page. */
 export const FORM_FILE = 'components/order-form.tsx'
@@ -54,7 +54,7 @@ export const OPEN: RepositoryOperation = {
  * @param additionalStops - The stops after the first one.
  * @param morePages - Page files beside those of the shop.
  * @param onHarness - Gets the harness before the run is prepared, for a test of a run that is refused there.
- * @returns The harness with the shorthands of a run over pages; nothing was sent yet.
+ * @returns The harness with the shorthands of a run over pages; nothing was sent yet. A run with a stop at the entry load is still being prepared (`prepared`): the test sends the pauses of that load, and what comes before it.
  * @example const run = await pageStopsRun(context, { operations: [OPEN], stopOperations: [1], stopPages: ['/orders/new'] })
  */
 export async function pageStopsRun(
@@ -96,9 +96,14 @@ export async function pageStopsRun(
   harness.suppressInputPause()
   // The entry page of a Next application loads no file of a later page; a Vite page loads what it imports.
   if (!extra.adapter) harness.withholdStopModules()
-  await harness.run.prepare()
+  const prepared = harness.run.prepare()
+  const isEntryLoadWatched = operations.stopOperations.includes(0)
+  // Such a test asks for the failure itself, or for the run's.
+  if (isEntryLoadWatched) prepared.catch(() => undefined)
+  else await prepared
   // The stand-in page reports no commit of its own: the entry page stands from here on. A Vite run takes a commit for a reload.
-  if (!extra.adapter) harness.landOn(extra.entryPath ?? '/orders', 'document')
+  if (!extra.adapter && !isEntryLoadWatched)
+    harness.landOn(extra.entryPath ?? '/orders', 'document')
   let sent = 0
   /** The column a file's stop is declared at: 7 in the second file, since the stand-in editor answers every breakpoint with each file's registration and two at one place would be one. */
   const columnOf = (file: string): number =>
@@ -116,6 +121,7 @@ export async function pageStopsRun(
       guarded,
       adapterPauseMs,
       learnersBreakpoint,
+      sender,
     }: {
       movedToLine?: number
       pages?: PagesHitScript
@@ -124,6 +130,8 @@ export async function pageStopsRun(
       adapterPauseMs?: number
       /** The id of a breakpoint of the learner's own at the same place. */
       learnersBreakpoint?: string
+      /** Who sent the request that the server answers there, when it is not the page. */
+      sender?: ServerHit['sender']
     } = {},
   ): Promise<() => void> => {
     const server = harness.server!
@@ -167,6 +175,7 @@ export async function pageStopsRun(
       ],
       pages,
       ...(guarded && { guarded }),
+      sender,
     }
     return (): void => {
       if (adapterPauseMs === undefined) return void server.hit(hit)
@@ -199,6 +208,7 @@ export async function pageStopsRun(
   }
   return {
     ...harness,
+    prepared,
     /** Asks for the next operation, as the chat does, and answers the breakpoints of its stops. */
     press,
     /** Sends the next operation and waits until its input reached the page. */

@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict'
 import { createConnection, createServer, type Socket } from 'node:net'
+import { networkInterfaces } from 'node:os'
 import { test, type TestContext } from 'node:test'
 
 import { StudyError } from '../errors'
 import { startIpv6LoopbackForwarder } from '../utils/startIpv6LoopbackForwarder'
 
 import { freeLoopbackPort } from './utils/freeLoopbackPort'
+
+/** A test that needs `[::1]` says why it does not run on a host without it. */
+const WITH_IPV6 = {
+  skip: Object.values(networkInterfaces()).some((addresses) =>
+    addresses?.some(({ address }) => address === '::1'),
+  )
+    ? false
+    : '[::1] is not available on this host',
+}
 
 /** Starts a stand-in for the owned `next dev` on 127.0.0.1 that answers `echo:` plus what it receives; the port is the OS's choice. */
 async function startEchoServer(context: TestContext) {
@@ -14,6 +24,22 @@ async function startEchoServer(context: TestContext) {
     sockets.add(socket)
     socket.on('data', (data) => socket.write(`echo:${data}`))
   })
+  await new Promise<void>((resolve) =>
+    server.listen({ host: '127.0.0.1', port: 0 }, resolve),
+  )
+  context.after(() => {
+    for (const socket of sockets) socket.destroy()
+    return new Promise((resolve) => server.close(resolve))
+  })
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  return address.port
+}
+
+/** Starts a stand-in for a server that stands at a stop: it takes a connection and says nothing. */
+async function startSilentServer(context: TestContext): Promise<number> {
+  const sockets = new Set<Socket>()
+  const server = createServer((socket) => void sockets.add(socket))
   await new Promise<void>((resolve) =>
     server.listen({ host: '127.0.0.1', port: 0 }, resolve),
   )
@@ -65,6 +91,60 @@ test('the [::1] forwarder carries bytes both ways while open and refuses connect
   assert.equal(reply, 'echo:ping')
   assert.equal(afterClose, 'ECONNREFUSED')
 })
+
+// Value: protects=the page's debugger gets a script's map while the server stands at a stop, so the page goes on and can be drawn; fails_when=the request waits for the held server; no_claim=js-debug's own request, which goes to localhost, the [::1] of macOS and Windows
+test(
+  'a request that Codebook can answer itself needs no answer of the server',
+  WITH_IPV6,
+  async (context) => {
+    // Arrange
+    const port = await startSilentServer(context)
+    const map = '{"version":3,"names":["größe"]}'
+    const forwarder = await startIpv6LoopbackForwarder(port, {
+      answerOf: async (path) =>
+        path === '/_next/static/chunks/page.js.map' ? map : undefined,
+    })
+    assert.ok(forwarder)
+    context.after(() => forwarder.close())
+
+    // Act
+    const response = await fetch(
+      `http://[::1]:${port}/_next/static/chunks/page.js.map`,
+      { signal: AbortSignal.timeout(EXCHANGE_TIMEOUT_MS) },
+    )
+
+    // Assert
+    assert.equal(response.status, 200)
+    assert.equal(await response.text(), map)
+  },
+)
+
+for (const message of [
+  'GET /orders HTTP/1.1\r\nHost: localhost\r\n\r\n',
+  'POST /_next/static/chunks/page.js.map HTTP/1.1\r\n\r\nname=tea',
+  'ping',
+])
+  // Value: protects=everything else of the application reaches its server byte for byte, also in a run that answers some requests itself; fails_when=the part that was looked at is lost, or a request of another kind is answered
+  test(
+    `the server gets ${JSON.stringify(message.slice(0, 24))} whole from a run that answers some requests itself`,
+    WITH_IPV6,
+    async (context) => {
+      // Arrange
+      const port = await startEchoServer(context)
+      const forwarder = await startIpv6LoopbackForwarder(port, {
+        answerOf: async (path) =>
+          path.endsWith('.map') ? 'answered here' : undefined,
+      })
+      assert.ok(forwarder)
+      context.after(() => forwarder.close())
+
+      // Act
+      const reply = await exchange(port, message)
+
+      // Assert
+      assert.equal(reply, `echo:${message}`)
+    },
+  )
 
 // Value: protects=a process that already holds [::1]:<port> refuses the start as a busy port naming [::1] (D66); fails_when=the start passes, or the refusal names no [::1]; why_new=F427; seam=a real listener on [::1] at an OS-chosen port; no_claim=the learner's actual process
 test('a process already holding [::1] at the port refuses the start naming [::1]', async (context) => {

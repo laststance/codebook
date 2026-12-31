@@ -100,7 +100,9 @@ test('the ambiguity errors are typed and keep their messages', () => {
     copies,
     (error) =>
       error instanceof AmbiguousBundleError &&
-      error.message === 'Ambiguous application source chunk',
+      error.message.startsWith(
+        'Two of the scripts that Next built for this page hold the file of the stop in different versions',
+      ),
   )
   assert.equal(
     new AmbiguousEvaluatedModuleError().message,

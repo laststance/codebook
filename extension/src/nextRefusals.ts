@@ -367,11 +367,36 @@ export function tooManyPagesRefusal(
 }
 
 /**
+ * Builds the refusal of a server stop in a page or layout that runs on the Edge runtime, in a run on Turbopack: Next writes its scripts apart from those of the server, and nothing in them tells for what the line ran.
+ * Called by {@link PageStops} before anything starts.
+ * @param place - The stop's file and line.
+ * @param index - The stop's declared index.
+ * @returns The `NEXT_STOP_NOT_SEALED` error with `details.reason` `page-edge-runtime`.
+ * @example throw edgePageRefusal('app/orders/page.tsx:8', 0)
+ */
+export function edgePageRefusal(place: string, index: number): StudyError {
+  return nextRefusal(
+    'NEXT_STOP_NOT_SEALED',
+    `Declared stop ${place} stands in a file that declares export const runtime = "edge", and Codebook cannot pause its server code in an application that starts with Turbopack.`,
+    {
+      recovery:
+        'Put the stop in code of the page that runs in the browser, or explain the code from its source and say that it was not observed. Nothing was started (details.sideEffects is none). See codebook://help/repository-browser#NEXT_STOP_NOT_SEALED.',
+      details: {
+        reason: 'page-edge-runtime',
+        stopIndex: index,
+        file: place.slice(0, place.lastIndexOf(':')),
+        sideEffects: 'none',
+      },
+    },
+  )
+}
+
+/**
  * Builds the refusal of two stops that a run over several pages would arm at one place at once.
  * Called by {@link PageStops} before anything starts: the editor holds one breakpoint at a place, so the second stop could be told from the first by nothing.
  * @param place - The file and line both name.
  * @param indexes - The declared indexes of the two.
- * @param operation - The operation they both follow.
+ * @param operation - The operation they both follow; 0 for the load of the entry page.
  * @returns The `NEXT_STOP_NOT_SEALED` error with `details.reason` `same-place`.
  * @example throw samePlaceRefusal('lib/price.ts:4', [0, 2], 3)
  */
@@ -380,9 +405,13 @@ export function samePlaceRefusal(
   indexes: readonly [number, number],
   operation: number,
 ): StudyError {
+  const [when, limit] =
+    operation === 0
+      ? ['at the page load', 'there']
+      : [`after operation ${operation}`, 'for each operation']
   return nextRefusal(
     'NEXT_STOP_NOT_SEALED',
-    `Declared stops ${indexes[0] + 1} and ${indexes[1] + 1} both stand at ${place} after operation ${operation}. One place takes one stop for each operation.`,
+    `Declared stops ${indexes[0] + 1} and ${indexes[1] + 1} both stand at ${place} ${when}. One place takes one stop ${limit}.`,
     {
       recovery:
         'Keep one of the two stops, for the runtime the question is about, or put the other one on another line, then start once more. Nothing was started (details.sideEffects is none). See codebook://help/repository-browser#NEXT_STOP_NOT_SEALED.',

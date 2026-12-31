@@ -108,6 +108,11 @@ test('discovery lists tracked Next apps shallow-first with their own readiness',
     installed: true,
     ready: true,
     version: '16.4.3',
+    nextBundler: {
+      bundler: 'turbopack',
+      reason:
+        'The project has no dev script, and Next 16.4.3 starts with Turbopack by itself.',
+    },
     missing: [],
   })
   assert.equal(discovery.packages[0]?.installed, false)

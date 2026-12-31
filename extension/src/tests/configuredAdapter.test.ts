@@ -6,6 +6,7 @@ import {
   realpath,
   rename,
   symlink,
+  truncate,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -155,20 +156,98 @@ for (const path of ['src/ordinary.tsx', 'components/deep/another.ts'])
       ),
       true,
     )
+  })
+
+/** Writes the client build of a page that two scripts of the route's own make up, as Next does for a layout and its page, and gives the read of a stop's module in it. */
+async function pageOfTwoScripts(
+  context: TestContext,
+  javascriptOf: { layout: string; page: string },
+) {
+  const { directory, track } = await repositoryHarness(context)
+  const path = 'lib/use-theme.ts'
+  const source = 'export const theme = "dark";\n'
+  await track(path, source)
+  const build = join(directory, '.next/dev')
+  const sourcePath = join(await realpath(directory), path)
+  await mkdir(join(build, 'server/app'), { recursive: true })
+  const map = JSON.stringify({
+    version: 3,
+    sources: [sourcePath],
+    sourcesContent: [source],
+    names: [],
+    mappings: 'AAAA',
+  })
+  for (const [name, javascript] of Object.entries(javascriptOf))
     await writeFile(
-      join(build, 'unrelated.js'),
-      `eval(${JSON.stringify(script)});`,
+      join(build, `${name}.js`),
+      `eval(__webpack_require__.ts(${JSON.stringify(`${javascript}//# sourceMappingURL=data:application/json;base64,${Buffer.from(map).toString('base64')}\n//# sourceURL=webpack-internal:///(app-pages-browser)/./${path}\n`)}));`,
     )
-    await assert.rejects(
+  await writeFile(
+    join(build, 'server/app/page_client-reference-manifest.js'),
+    `globalThis.__RSC_MANIFEST["/page"]=${JSON.stringify({ clientModules: { entry: { chunks: ['layout.js', 'page.js'] } } })};`,
+  )
+  await writeFile(
+    join(build, 'server/app-paths-manifest.json'),
+    '{"/page":"app/page.js"}',
+  )
+  return {
+    build,
+    read: () =>
       readDevelopmentBundle(directory, {
         path,
         hash: sha256(source),
         line: 1,
         column: 1,
       }),
-      /Ambiguous application source chunk/,
-    )
+  }
+}
+
+// Value: protects=a hook that a layout and its page both import, which every ordinary application has, takes a stop; fails_when=its equal copies in the two scripts of the route are refused as ambiguous; seam=seen with Next 16.0.10 on webpack
+test('a file that the layout and the page both load is one module', async (context) => {
+  // Arrange
+  const { build, read } = await pageOfTwoScripts(context, {
+    layout: 'const theme = "dark";\n',
+    page: 'const theme = "dark";\n',
   })
+
+  // Act
+  const { bundle } = await read()
+
+  // Assert
+  assert.match(bundle.javascript, /^const theme = "dark";\n/)
+  assert.equal(bundle.chunkPath, join(await realpath(build), 'layout.js'))
+})
+
+// Value: protects=a stop never stands in a version of the file that the page does not run; fails_when=the first of two differing copies is taken
+test('a file that two scripts of the page hold in different versions is refused in the words of the learner', async (context) => {
+  // Arrange
+  const { read } = await pageOfTwoScripts(context, {
+    layout: 'const theme = "dark";\n',
+    page: 'const theme = "light";\n',
+  })
+
+  // Act / Assert
+  await assert.rejects(read(), {
+    message:
+      'Two of the scripts that Next built for this page hold the file of the stop in different versions, so nothing proves which of them the page runs. Start the run once more, which has Next build them anew; when that says the same, put the stop in another file of the page.',
+  })
+})
+
+// Value: protects=the learner of an application that works reads which file is too large, how large it is and what to do; fails_when=the run ends with a name of Codebook's own for a limit; no_claim=the time and the memory a file below the limit takes (measured on 2027-01-01, see the constant)
+test('a page whose script is above the limit is refused with the file, its size and what to do', async (context) => {
+  // Arrange
+  const { build, read } = await pageOfTwoScripts(context, {
+    layout: 'const theme = "dark";\n',
+    page: 'const theme = "dark";\n',
+  })
+  await truncate(join(build, 'page.js'), 140_000_000)
+
+  // Act / Assert
+  await assert.rejects(read(), {
+    message:
+      'The file .next/dev/page.js has 134 MiB, and Codebook reads such a file up to 128 MiB. Put the stop in code that a smaller file holds, such as a page that loads less, or explain the code from its source and say that it was not observed.',
+  })
+})
 
 // Value: protects=a stop in another page's component is refused before browser input with a sentence that names the stop's file, the launched page and where a stop can go (the launched page's own code, or a run started at the stop's page), so the agent does not retry blind; fails_when=the refusal names neither the file nor the page and only says to verify the page, as N51's Cursor run retried three times (Cycle 0052 task 7b); why_new=the boundary stays (a browser stop is armed before input in the code the launched page loads) and its sentence now says so; seam=a development build whose root page loads another component; no_claim=a stop armed after a client-side navigation, which the profile does not support
 // Value: protects=an app whose first page stands in a route group, and an app with localized routes, where a middleware answers `/` with the page of a locale: a stop in that page is found; fails_when=the page of `/` is taken to be app/page, whose files do not exist; seam=a development build with the files Next writes; no_claim=that Next lists only the page that answered (measured with Next 13.5 to 16)
@@ -420,7 +499,7 @@ test('configured build reads reject linked files linked ancestors directory targ
   assert.equal(await readRepositoryBuildText(directory, 'source.ts', 3), 'abc')
   await assert.rejects(
     readRepositoryBuildText(directory, 'source.ts', 2),
-    /byte limit/,
+    / and Codebook reads such a file up to /,
   )
   await assert.rejects(
     readRepositoryBuildText(directory, 'linked.js', 100),

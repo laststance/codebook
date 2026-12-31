@@ -1,9 +1,9 @@
 import { realpath } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
-import { libraryBuildPath } from './assertLibraryRouteSupported'
 import { findLibraryBuild } from './findLibraryBuild'
 import { libraryBuildCommand } from './libraryBuildCommand'
+import { pathWithNodeFirst } from './pathWithNodeFirst'
 import { readLibraryPackageName } from './readLibraryPackageName'
 import { readPackageManifest } from './readPackageManifest'
 import { resolveRepositoryPackageManager } from './resolveRepositoryPackageManager'
@@ -38,7 +38,7 @@ export async function describeLibraryBuild(
   const repositoryRoot = await realpath(workspace)
   const libraryRoot = await realpath(resolve(workspace, declaredPackageRoot))
   const manager = await resolveRepositoryPackageManager(repositoryRoot, {
-    pathText: libraryBuildPath(nodeExecutable, process.env.PATH ?? ''),
+    pathText: pathWithNodeFirst(nodeExecutable, process.env.PATH ?? ''),
   })
   if (!manager.ok) return undefined
   const build = await findLibraryBuild({

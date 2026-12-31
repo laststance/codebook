@@ -5,6 +5,7 @@ import { LearningLibrary } from '../../learningLibrary'
 import { RepositoryBookStore } from '../../repositoryBook'
 import { StudyService } from '../../service'
 
+import type { ConfiguredRuntimeHarness } from './configuredRuntimeHarness'
 import { entryRenderHarness } from './entryRenderHarness'
 
 /** The service-hosted entry-render run ({@link serviceHostedEntryRun}). */
@@ -35,6 +36,24 @@ export async function serviceHostedEntryRun(
     undefined,
     additionalStops,
   )
+  return { harness, ...(await serviceHosting(context, harness)) }
+}
+
+/**
+ * Hosts the run of any harness in a {@link StudyService} and starts it there.
+ * Called by {@link serviceHostedEntryRun}, and by the tests whose run has a harness of its own.
+ * @param context - The test; its end shuts the service down.
+ * @param harness - The harness, whose run may be under way already.
+ * @returns The service, the start receipt, `holdMaintenance` and `state`.
+ * @example const { service, receipt } = await serviceHosting(context, await turbopackEntryRun(context, ['page']))
+ */
+export async function serviceHosting(
+  context: TestContext,
+  harness: Pick<
+    ConfiguredRuntimeHarness,
+    'directory' | 'sources' | 'definition' | 'run'
+  >,
+) {
   const library = new LearningLibrary(
     join(harness.directory, '.learning'),
     '0'.repeat(64),
@@ -92,7 +111,6 @@ export async function serviceHostedEntryRun(
   return {
     service,
     receipt,
-    harness,
     /** Stops the service's maintenance timer, which releases a completed run within 250 ms and so changes its state from `completed` to `stopping` and `stopped` at a moment a loaded machine's test can straddle; a test that reads or captures the completed run calls it first, and the end of the test shuts the service down. @example run.holdMaintenance() */
     holdMaintenance: (): void => clearInterval(service['maintenance']),
     /** Reads the run resource as the agent does. @example state().participants.server?.continueArguments */

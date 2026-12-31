@@ -3,16 +3,11 @@ import type { Protocol } from 'devtools-protocol'
 import type * as vscode from 'vscode'
 
 import type { StopIndex } from '../domainTypes'
-import { WaitTimeoutError } from '../runtimeSupport/utils/waitTimeoutError'
-import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { HeldPause, PageStop } from '../utils/configuredBrowserRunHelpers'
 import { moduleStartPatternOf } from '../utils/moduleStartPatternOf'
 
 import type { PageStopsHost } from './pageStopsHost'
-
-/** How long the page stands at the first line of a module at most, until the debugger has placed the stops in it; shorter than the time after which a pause of the page is nobody's. */
-const PLACING_LIMIT_MS = 1_000
-const PLACING_POLL_MS = 5
+import { untilPlaced, type ScriptStarts } from './scriptStarts'
 
 /**
  * Holds the page for a moment at the first line of a module in which a stop waits, until the debugger has placed that stop.
@@ -23,7 +18,8 @@ const PLACING_POLL_MS = 5
  * await moduleStarts.arm(entry) // before the click; then, for a `stopped` that names no breakpoint:
  * if (await moduleStarts.settle(session, event, held, waiting)) return
  */
-export class ModuleStarts {
+export class ModuleStarts implements ScriptStarts {
+  readonly participant = 'browser'
   /** The runtime's own ids of these breakpoints, by the module's path. */
   private readonly idsByModule = new Map<string, string>()
 
@@ -98,22 +94,7 @@ export class ModuleStarts {
         held.event.hitBreakpoints?.includes(id)
       )
     })
-    await waitUntil(
-      () =>
-        here.every(
-          ({ breakpoint }) =>
-            // A place in the document before does not count: the debugger withdrew it when that document went.
-            (breakpoint?.boundPlace(session) ??
-              breakpoint?.refusedPlace(session)) !== undefined,
-        ),
-      'the debugger to place the stops of a module',
-      PLACING_LIMIT_MS,
-      this.host.abort.signal,
-      PLACING_POLL_MS,
-    ).catch((error: unknown) => {
-      // A line that cannot pause is never placed; the run says later that the stop was not reached.
-      if (!(error instanceof WaitTimeoutError)) throw error
-    })
+    await untilPlaced(this.host, session, here)
     // The debugger went on by itself: its own breakpoint stood there, too.
     if (this.host.heldPauseOf('browser')?.event !== held.event) return
     await this.host.resumeHit(session, event, 'browser', {
@@ -121,4 +102,6 @@ export class ModuleStarts {
       declaredIndexes: here.map(({ index }): StopIndex => index),
     })
   }
+  /** Nothing to end: the page comes to the first line of a stop's own module alone, once in each document. */
+  async endWithout(): Promise<void> {}
 }

@@ -2,6 +2,7 @@ import { constants } from 'node:fs'
 import { lstat, open, realpath } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 
+import { BuildFileTooLargeError } from './buildFileTooLargeError'
 import { unchangedSource } from './unchangedSource'
 
 /** Acquires bounded unchanged build bytes inside the selected root for module discovery, rejecting linked ancestors and replacements. `root` is the Next package root for a Next read (the opened workspace for a root app or a Vite run); a path leaving it is refused. @example await readRepositoryBuildText(root, '.next/dev/static/chunk.js', limit, signal) */
@@ -50,7 +51,11 @@ export async function readRepositoryBuildText(
     if (!opened.isFile() || !unchangedSource(before, opened))
       throw new Error('Build file changed before acquisition')
     if (opened.size > BigInt(limit))
-      throw new Error('Build text exceeds byte limit')
+      throw new BuildFileTooLargeError(
+        relativePath.split(sep).join('/'),
+        Number(opened.size),
+        limit,
+      )
     const bytes = Buffer.alloc(Number(opened.size) + 1)
     let offset = 0
     // Fill legal short reads, with one extra byte detecting growth without unbounded allocation.
@@ -72,15 +77,12 @@ export async function readRepositoryBuildText(
       !unchangedSource(after, await inspect())
     )
       throw new Error('Build file changed during acquisition')
+    // A decoder that refuses broken bytes and keeps the byte order mark loses nothing: encoding a large text again only to compare it would double the memory.
     const text = new TextDecoder('utf-8', {
       fatal: true,
       ignoreBOM: true,
     }).decode(bytes.subarray(0, offset))
-    if (
-      text.includes('\0') ||
-      !Buffer.from(text).equals(bytes.subarray(0, offset))
-    )
-      throw new Error('Build is not lossless UTF-8 text')
+    if (text.includes('\0')) throw new Error('Build is not UTF-8 text')
     signal?.throwIfAborted()
     return text
   } finally {

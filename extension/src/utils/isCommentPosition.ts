@@ -1,5 +1,7 @@
 import type { ZeroBasedColumn, ZeroBasedLine } from '../domainTypes'
 
+import { placedTextOf } from './placedText'
+
 /** Character offset range `[start, end)` and kind of a comment inside a JavaScript module. */
 type CommentSpan = readonly [start: number, end: number, kind: 'line' | 'block']
 
@@ -189,15 +191,13 @@ function skipTemplateLiteral(
   return cursor < text.length ? cursor + 1 : cursor
 }
 
-/** Finds the end of a `//` or `#!` line comment stopping at `\n`, `\r`, or EOF. */
+/** What ends a `//` or `#!` comment: each sign that JavaScript takes for the end of a line. */
+const LINE_COMMENT_END = /[\n\r\u2028\u2029]/g
+
+/** Finds the end of a `//` or `#!` line comment, stopping at the end of its line or of the text. */
 function findLineCommentEnd(text: string, start: number): number {
-  let cursor = start
-  while (cursor < text.length) {
-    const code = text.charCodeAt(cursor)
-    if (code === 10 || code === 13) return cursor
-    cursor += 1
-  }
-  return cursor
+  LINE_COMMENT_END.lastIndex = start
+  return LINE_COMMENT_END.exec(text)?.index ?? text.length
 }
 
 /** Records a `//` or `/* … *\/` comment starting at `index` and returns the index after it (or `index` when none starts there). */
@@ -520,21 +520,6 @@ function scanComments(
   return cursor
 }
 
-/** Builds zero-based line start offsets matching `text.split(/\r\n|\r|\n/)`. */
-function lineStartOffsets(text: string): number[] {
-  const starts = [0]
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index)
-    if (code === 13) {
-      if (text.charCodeAt(index + 1) === 10) index += 1
-      starts.push(index + 1)
-    } else if (code === 10) {
-      starts.push(index + 1)
-    }
-  }
-  return starts
-}
-
 /** Finds the comment span containing `offset` via binary search, or `undefined` when none covers `offset`. */
 function findSpanAtOffset(
   spans: readonly CommentSpan[],
@@ -640,7 +625,7 @@ export function createCommentPositionChecker(
     const spans = includeBlockComments
       ? allSpans
       : allSpans.filter((span) => span[2] === 'line')
-    prepared = { starts: lineStartOffsets(text), spans }
+    prepared = { starts: placedTextOf(text).lineStarts, spans }
     return prepared
   }
   return (line: ZeroBasedLine, column: ZeroBasedColumn): boolean => {

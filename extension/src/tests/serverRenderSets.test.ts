@@ -264,6 +264,41 @@ test('a stop sealed in action-browser pauses in the rsc instance of a render and
   )
 })
 
+// Value: protects=the values after a press belong to what the press did: a slow part of Codebook's own first request can still be drawn then, for the same route; fails_when=only the stops of the first load ask whose request it is, so that part takes the one pause of the stop
+test('a late part of Codebook’s own request goes on after a press too, and the page’s own render pauses', async (context) => {
+  // Arrange
+  const harness = await twoStopSet(context, 'rsc')
+
+  // Act
+  harness.server!.hit({ sender: 'codebook' })
+  await waitUntil(() => harness.server!.continues.length === 1, 'it went on')
+  const shownBefore = harness.run.view().snapshots.length
+  harness.server!.hit({})
+  const pause = await nextPause(harness)
+
+  // Assert
+  assert.equal(shownBefore, 0)
+  assert.equal(pause.attribution, 'after-operation')
+  assert.equal(pause.declaredIndex, 0)
+})
+
+for (const { says, sender } of [
+  { says: 'the project left unnamed', sender: 'unnamed' },
+  { says: 'nobody could read', sender: null },
+] as const)
+  // Value: protects=a stop behind a press reads as before in an application whose proxy writes the headers of a request anew: only the load of the first page has a second request for the same page; fails_when=each of its pauses is called not confirmed
+  test(`a pause after a press whose request ${says} is one of the press`, async (context) => {
+    // Arrange
+    const harness = await twoStopSet(context, 'rsc')
+
+    // Act
+    harness.server!.hit({ sender })
+    const pause = await nextPause(harness)
+
+    // Assert
+    assert.equal(pause.attribution, 'after-operation')
+  })
+
 // Value: protects=AC 1: an operation-driven run whose operation is a text input into the search box pauses at two render stops declared after it, both reading server-render and observed after operation 1 (the values query and data are native evidence); fails_when=a text operation's stops are not armed with the set, or the pauses lose their operation index; no_claim=the debugger's values at the stops
 test('a text operation is followed by two render pauses observed after operation 1', async (context) => {
   // Arrange

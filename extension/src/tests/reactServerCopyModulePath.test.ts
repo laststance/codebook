@@ -8,7 +8,7 @@ test('reads the module path inside React’s server copy address and nothing fro
   // Arrange
   const urls = [
     'about://React/Server/webpack-internal:///(rsc)/./app/view/bookings/table.tsx?107',
-    'about://React/Server/webpack-internal:///(rsc)/app/desk/data.ts?3',
+    'about://React/Prerender/webpack-internal:///(rsc)/app/desk/data.ts?3',
     'webpack-internal:///(rsc)/./app/view/bookings/table.tsx',
     'about://React/Server/file:///app/view/bookings/table.tsx?3',
     undefined,

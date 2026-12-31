@@ -5,10 +5,13 @@ import type * as vscode from 'vscode'
 
 import type { ConfiguredBrowserRun } from '../configuredBrowserRun'
 import type { DebugThreadId, Participant, StopIndex } from '../domainTypes'
-import type {
-  HeldPause,
-  ModuleStartResumeVerdict,
-  PageStopHitResumeVerdict,
+import {
+  handlersInModulesOf,
+  type HeldPause,
+  type ModuleStartResumeVerdict,
+  type PageStopPause,
+  type PageStopHitResumeVerdict,
+  type RouteHandlerStop,
 } from '../utils/configuredBrowserRunHelpers'
 import type { keptRequestPathOf } from '../utils/keptRequestPathOf'
 
@@ -20,6 +23,8 @@ import type { keptRequestPathOf } from '../utils/keptRequestPathOf'
 export interface PageStopsHost {
   readonly abort: ConfiguredBrowserRun['abort']
   readonly alive: ConfiguredBrowserRun['alive']
+  /** The bundler the run starts Next with; known before the stops are collected. */
+  readonly bundler: 'webpack' | 'turbopack'
   readonly definition: ConfiguredBrowserRun['definition']
   readonly evidence: ConfiguredBrowserRun['evidence']
   readonly giveUpPageStop: ConfiguredBrowserRun['giveUpPageStop']
@@ -38,10 +43,27 @@ export interface PageStopsHost {
   readonly participants: ConfiguredBrowserRun['participants']
   readonly settleSealedPage: ConfiguredBrowserRun['settleSealedPage']
   readonly windowRequestedLine: ConfiguredBrowserRun['windowRequestedLine']
+  /** Whether the entry page is being loaded for the learner, so that what runs now belongs to a stop of the entry load. */
+  readonly isEntryLoading: boolean
+  /** The request of its own that Codebook waits for while it prepares the page; `undefined` after that, and for a run that watches none. */
+  readonly preparationRequest: PageStopPause['preparationRequest']
+  /** The stops in route handlers of the App Router that did not pause yet. */
+  readonly waitingHandlers: readonly RouteHandlerStop[]
+  /** Asks the server a constant question where a thread of it stands, within the time of a judgement; `undefined` without an answer. */
+  answerAt(
+    threadId: DebugThreadId | undefined,
+    expression: string,
+  ): Promise<string | undefined>
   /** The pause of a runtime that nobody decided on yet. */
   heldPauseOf(name: Participant): HeldPause | undefined
   /** Whether the file of the stop at a declared place answers requests: a route handler or an API route. */
   isInRequestHandler(index: StopIndex): boolean
+  /** Lets a runtime go on from a pause that is nobody's, without a word in the journal. */
+  letGoOn(
+    session: vscode.DebugSession,
+    event: DebugProtocol.Event,
+    name: Participant,
+  ): Promise<void>
   /** The masks a page's path is shown to before anyone reads it. */
   pathMasking(): Parameters<typeof keptRequestPathOf>[1]
   /** Reads a cited file of the repository. */
@@ -77,6 +99,9 @@ export function createPageStopsHost(run: ConfiguredBrowserRun): PageStopsHost {
       return run['abort']
     },
     alive: (...args): void => run['alive'](...args),
+    get bundler() {
+      return run['bundler']
+    },
     get definition() {
       return run['definition']
     },
@@ -108,9 +133,22 @@ export function createPageStopsHost(run: ConfiguredBrowserRun): PageStopsHost {
     get participants() {
       return run['participants']
     },
+    get isEntryLoading() {
+      return run['entryLoad'] !== undefined
+    },
+    get preparationRequest() {
+      return run['preparationWindow']?.request
+    },
     settleSealedPage: (...args): Promise<void> =>
       run['settleSealedPage'](...args),
+    get waitingHandlers() {
+      return handlersInModulesOf(run['routeHandlerStops']).filter(
+        ({ kind, prepared }) => kind === 'app-route' && prepared === undefined,
+      )
+    },
     windowRequestedLine: (...args) => run['windowRequestedLine'](...args),
+    answerAt: (...args) => run['answerAt'](...args),
+    letGoOn: (...args): Promise<void> => run['letGoOn'](...args),
     heldPauseOf: (name) =>
       run['participants'][name].copyPause ?? run['announcedPause'](name),
     isInRequestHandler: (index) =>

@@ -117,7 +117,7 @@ const VLQ_DIGITS =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
 /** Encodes one signed integer as a base64 VLQ. @example vlq(1) // 'C' */
-function vlq(value: number): string {
+export function vlq(value: number): string {
   let rest = value < 0 ? (-value << 1) | 1 : value << 1
   let digits = ''
   do {

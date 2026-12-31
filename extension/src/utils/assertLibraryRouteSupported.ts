@@ -1,5 +1,5 @@
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { delimiter, dirname, join, relative, sep } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 
 import {
   LIBRARY_REACHED_THROUGH_LIMIT_PACKAGES,
@@ -462,21 +462,4 @@ function packageManagerSentence(
   if (refusal.reason === 'package-manager-unknown')
     return `The repository declares no packageManager and has the files of several: ${refusal.packageManager}; add a packageManager field to the root package.json or keep the files of one.`
   return `The root package.json names a package manager Codebook does not run: ${refusal.packageManager}. It runs ${NODE_SCRIPT_LIBRARY_PACKAGE_MANAGERS.join(', ')}.`
-}
-
-/**
- * Builds the `PATH` of a library build: the external Node's folder first, then the host's.
- * @param nodeExecutable - The external Node's path, if resolved.
- * @param hostPath - The host's `PATH`.
- * @returns The `PATH` text.
- * @example
- * libraryBuildPath('/node/bin/node', '/usr/bin') // => '/node/bin:/usr/bin'
- */
-export function libraryBuildPath(
-  nodeExecutable: string | undefined,
-  hostPath: string,
-): string {
-  if (nodeExecutable === undefined) return hostPath
-  const nodeFolder = dirname(nodeExecutable)
-  return hostPath === '' ? nodeFolder : `${nodeFolder}${delimiter}${hostPath}`
 }

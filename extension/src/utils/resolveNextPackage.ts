@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { NEXT_DEFAULT_PAGE_EXTENSIONS } from '../constants'
 import { StudyError } from '../errors'
 
+import type { NextBundler } from './devScriptBundlerOf'
 import { isInsideFolder } from './isInsideFolder'
 import { manifestNamesNext } from './nextManifest'
 import { defaultNextBuildFolder } from './nextVersionSupport'
@@ -96,6 +97,8 @@ export type ResolvedNextPackage = ResolvedPackage &
     nextExecutable: string
     /** The installed version, where it could be read; set by {@link withNextSettings}'s caller. */
     nextVersion?: string
+    /** The bundler this run starts Next with, and why; set as the version is. */
+    nextBundler?: NextBundler
     /** Where the folders of the routers stand, and the project's proxy beside them: the package root (empty) or `src`; set as the version is. */
     sourceFolder?: '' | 'src'
     /** The folder the development server writes its build to, relative to the package root with `/` separators: `.next/dev` for Next 16, `.next` for earlier versions, or what the project's `distDir` makes of them. A current Next's default until {@link withNextSettings} sets it. */

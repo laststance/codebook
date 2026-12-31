@@ -156,7 +156,7 @@ function chunkSetOf(
  * @param builtPath - The flavour's repository-relative built path.
  * @param deadline - The discovery step's deadline.
  * @returns The module, or `undefined` when no chunk carries it.
- * @throws `Ambiguous application source chunk` when chunks carry differing copies ({@link singleBundleOf}).
+ * @throws {@link AmbiguousBundleError} when chunks carry differing copies ({@link singleBundleOf}).
  * @example moduleOfFlavour(files, request, 'packages/lib/dist/esm/core.js', step.deadline)
  */
 function moduleOfFlavour(

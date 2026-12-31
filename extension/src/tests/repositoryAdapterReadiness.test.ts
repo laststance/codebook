@@ -83,6 +83,11 @@ test('a Next workspace reports next-dev-webpack ready and vite-dev missing the v
     routerKind: 'none',
     missing: [],
     version: '16.0.1',
+    nextBundler: {
+      bundler: 'turbopack',
+      reason:
+        'The dev script names no bundler, and Next 16.0.1 starts with Turbopack by itself.',
+    },
     notes: [
       'No Next route folder was found (looked for app, src/app, pages, src/pages).',
     ],
@@ -453,7 +458,7 @@ test('a statement before next dev in scripts.dev is reported as one skipped prep
     statements: 1,
   })
   assert.deepEqual(readiness['next-dev-webpack'].notes, [
-    'Codebook starts Next itself, with webpack, and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
+    'Codebook starts Next itself and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
   ])
   assert.equal(readiness['next-dev-webpack'].ready, true)
   assert.deepEqual(readiness['next-dev-webpack'].missing, [])
@@ -567,7 +572,7 @@ test('a concurrently dev script reports preparation unknown with the could-not-r
     status: 'unknown',
   })
   assert.deepEqual(readiness['next-dev-webpack'].notes, [
-    'Codebook starts Next itself, with webpack, and could not read package.json scripts.dev; whether it runs preparation before `next dev`, or a server of its own, has not been checked.',
+    'Codebook starts Next itself and could not read package.json scripts.dev; whether it runs preparation before `next dev`, or a server of its own, has not been checked.',
   ])
   assert.equal(readiness['next-dev-webpack'].ready, true)
 })
@@ -740,7 +745,7 @@ test('a predev script in a pnpm 8 project whose .npmrc enables pre scripts is re
     statements: 1,
   })
   assert.deepEqual(readiness['next-dev-webpack'].notes, [
-    'Codebook starts Next itself, with webpack, and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
+    'Codebook starts Next itself and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
   ])
 })
 
@@ -890,7 +895,7 @@ test('a predev script in a project with no packageManager and no lockfile is cou
     statements: 1,
   })
   assert.deepEqual(readiness['next-dev-webpack'].notes, [
-    'Codebook starts Next itself, with webpack, and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
+    'Codebook starts Next itself and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
     'Codebook could not tell which package manager, or which version of it, runs these scripts, so a pre script counted among the skipped statements (such as predev) may or may not run.',
   ])
   assert.equal(readiness['next-dev-webpack'].ready, true)

@@ -130,7 +130,7 @@ test('an App Router readiness answer that is not OK fails RUNTIME_FAILED with si
   assert.equal(described.code, 'RUNTIME_FAILED')
   assert.equal(
     described.message,
-    'Selected application page failed or redirected: 500. Select the actual entry path and prerequisites. Codebook starts Next itself, with webpack, and could not read package.json scripts.dev; whether it runs preparation before `next dev`, or a server of its own, has not been checked. Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run. When the app works with its own `next dev`, this difference can be the cause: an app that only Turbopack can build does not run in Codebook yet, and is not at fault. Codebook ran Next (version unread) as `next dev --webpack --hostname localhost --port 4321`.',
+    'Selected application page failed or redirected: 500. Select the actual entry path and prerequisites. Codebook starts Next itself and could not read package.json scripts.dev; whether it runs preparation before `next dev`, or a server of its own, has not been checked. Codebook can read no single bundler from the dev script, and a current Next starts with Turbopack by itself. Codebook still needs webpack here: the configuration has version 1. That can be why it failed: when the application works with its own `next dev`, it is not at fault. Declare configuration version 3, whose operations take the place of action, and start once more. Codebook ran Next (version unread) as `next dev --webpack --hostname localhost --port 4321`.',
   )
   assert.deepEqual(JSON.parse(JSON.stringify(described.details)), {
     sideEffects: 'unknown',
@@ -143,7 +143,7 @@ test('an App Router readiness answer that is not OK fails RUNTIME_FAILED with si
 })
 
 // Value: protects=a learner whose App Router application works with its own next dev is not told that the application is broken; fails_when=the failure holds the compiler's message alone; seam=launchFailure makes the stand-in readiness reject; no_claim=the launcher's own text (configuredApplication tests)
-test('an App-only Next run whose server ends early says that Codebook runs webpack and that a Turbopack-only app is not at fault', async (context) => {
+test('an App-only Next run whose server ends early says that Codebook took webpack in place of Turbopack and that the app is not at fault', async (context) => {
   // Arrange
   const harness = await configuredRuntimeHarness(context, undefined, NO_STOPS, {
     launchFailure: 'Application exited: 1: boom',
@@ -156,7 +156,7 @@ test('an App-only Next run whose server ends early says that Codebook runs webpa
   // Assert
   assert.equal(
     Reflect.get(Object(failure), 'message'),
-    'Application exited: 1: boom. Codebook starts Next itself, with webpack, and could not read package.json scripts.dev; whether it runs preparation before `next dev`, or a server of its own, has not been checked. Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run. When the app works with its own `next dev`, this difference can be the cause: an app that only Turbopack can build does not run in Codebook yet, and is not at fault. Codebook ran Next (version unread) as `next dev --webpack --hostname localhost --port 4321`.',
+    'Application exited: 1: boom. Codebook starts Next itself and could not read package.json scripts.dev; whether it runs preparation before `next dev`, or a server of its own, has not been checked. Codebook can read no single bundler from the dev script, and a current Next starts with Turbopack by itself. Codebook still needs webpack here: the configuration has version 1. That can be why it failed: when the application works with its own `next dev`, it is not at fault. Declare configuration version 3, whose operations take the place of action, and start once more. Codebook ran Next (version unread) as `next dev --webpack --hostname localhost --port 4321`.',
   )
 })
 

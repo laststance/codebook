@@ -819,6 +819,11 @@ export class HostBrowser {
     return this.viewport?.present(data, phase)
   }
 
+  /** Gives the picture that the page drew last ({@link BrowserViewport.lastPicture}). Called by {@link ConfiguredBrowserRun} for a stop at which the page can draw no new one. @example browser.lastPicture()?.data */
+  lastPicture(): ReturnType<BrowserViewport['lastPicture']> {
+    return this.viewport?.lastPicture()
+  }
+
   /**
    * Forwards actual phase response pixels to optional recording before reveal/storage can delay them, through the run's secret frame gate.
    * @param requestedAtMs - When the screenshot was requested.

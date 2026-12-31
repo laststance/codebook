@@ -1,0 +1,29 @@
+'use client'
+
+import { useState } from 'react'
+
+import type { Tea } from '../lib/teas'
+
+export function Basket({ teas, rate }: { teas: readonly Tea[]; rate: number }) {
+  const [lines, setLines] = useState<Record<string, number>>({})
+  const add = (tea: Tea) => {
+    const before = lines[tea.name] ?? 0
+    setLines({ ...lines, [tea.name]: before + 1 })
+  }
+  let total = 0
+  for (const tea of teas) {
+    const amount = lines[tea.name] ?? 0
+    total += tea.price * amount
+  }
+  const tax = Math.round(total * rate * 100) / 100
+  return (
+    <section>
+      {teas.map((tea) => (
+        <button key={tea.name} onClick={() => add(tea)}>
+          {tea.name}
+        </button>
+      ))}
+      <p title={`${tax} tax`}>{total + tax}</p>
+    </section>
+  )
+}

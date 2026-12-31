@@ -1,5 +1,6 @@
 import { IPV4_FIRST_NODE_OPTION } from '../constants'
 
+import type { NextBundlerOption } from './devScriptBundlerOf'
 import { nextDevArguments } from './nextDevArguments'
 
 /** What a Next launch may add to the Node command line beside the executable. */
@@ -10,8 +11,8 @@ export type NextLaunchOptions = {
   identity?: { preloadPath: string; secret: string }
   /** {@link NEXT_DEBUG_IMPORT_URL} for a launch whose server a debugger attaches to: Node takes it with `--import`, never as another `--require`, because Next joins repeated `--require` options into one path for its forked server. `undefined` for a launch nobody debugs. */
   debugImport?: string | undefined
-  /** The installed `next` version, which decides Next's own arguments ({@link nextDevArguments}); absent when it could not be read. */
-  nextVersion?: string | undefined
+  /** The option of the run's bundler ({@link nextDevArguments}); absent where Next starts with it by itself. */
+  bundlerOption?: NextBundlerOption | undefined
 }
 
 /**
@@ -21,13 +22,13 @@ export type NextLaunchOptions = {
  * @param nextExecutable - The verified `dist/bin/next` the launch runs.
  * @param port - The project's own port.
  * @param options - {@link NextLaunchOptions}; none for a run that debugs no server and declares neither `library` nor `reverseProxy`.
- * @returns `--dns-result-order=ipv4first [--import, <debug module>,] [--require, <identity preload>,] [--require, <library preload>,] <executable> dev [--webpack] --hostname localhost --port <port>` as separate words.
+ * @returns `--dns-result-order=ipv4first [--import, <debug module>,] [--require, <identity preload>,] [--require, <library preload>,] <executable> dev [<bundler option>] --hostname localhost --port <port>` as separate words.
  * @example
- * nextLaunchArguments('/app/node_modules/next/dist/bin/next', 3000, { preloadPath: '/tmp/run/preload.cjs' })
+ * nextLaunchArguments('/app/node_modules/next/dist/bin/next', 3000, { preloadPath: '/tmp/run/preload.cjs', bundlerOption: '--webpack' })
  * // => ['--dns-result-order=ipv4first', '--require', '/tmp/run/preload.cjs', '/app/node_modules/next/dist/bin/next', 'dev', '--webpack', '--hostname', 'localhost', '--port', '3000']
  * nextLaunchArguments('/app/node_modules/next/dist/bin/next', 3000, { identity: { preloadPath: '/tmp/run/identity.cjs', secret: 'aa' } })
- * // => ['--dns-result-order=ipv4first', '--require', '/tmp/run/identity.cjs', '/app/node_modules/next/dist/bin/next', 'dev', '--webpack', '--hostname', 'localhost', '--port', '3000']
- * nextLaunchArguments('/app/node_modules/next/dist/bin/next', 3000, { debugImport: 'data:text/javascript,…', nextVersion: '15.5.31' })
+ * // => ['--dns-result-order=ipv4first', '--require', '/tmp/run/identity.cjs', '/app/node_modules/next/dist/bin/next', 'dev', '--hostname', 'localhost', '--port', '3000']
+ * nextLaunchArguments('/app/node_modules/next/dist/bin/next', 3000, { debugImport: 'data:text/javascript,…' })
  * // => ['--dns-result-order=ipv4first', '--import', 'data:text/javascript,…', '/app/node_modules/next/dist/bin/next', 'dev', '--hostname', 'localhost', '--port', '3000']
  */
 export function nextLaunchArguments(
@@ -47,7 +48,7 @@ export function nextLaunchArguments(
         preloadPath === undefined ? [] : ['--require', preloadPath],
     ),
     nextExecutable,
-    ...nextDevArguments(port, options.nextVersion),
+    ...nextDevArguments(port, options.bundlerOption),
   ]
 }
 

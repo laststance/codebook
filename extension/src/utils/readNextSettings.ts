@@ -12,6 +12,8 @@ import {
 } from '../constants'
 
 import { buildDevelopmentServerEnvironment } from './developmentServerEnvironment'
+import type { NextBundler } from './devScriptBundlerOf'
+import { withNodeFirst } from './pathWithNodeFirst'
 import type { ResolvedNextPackage } from './resolveNextPackage'
 
 /** What one Next project's own configuration says about how its development server is started, built and served. */
@@ -24,6 +26,8 @@ export type NextSettings = {
   basePath?: string
   /** Whether the project sets `i18n` routing. */
   hasI18n: boolean
+  /** The bundler Next would build with once it read the configuration: a plugin such as `withRspack` changes it there, by the variables Next reads. */
+  bundler: 'Turbopack' | 'webpack' | 'Rspack'
 }
 
 /** The fields {@link SETTINGS_SCRIPT} prints. */
@@ -32,6 +36,7 @@ const printedSettingsSchema = z.object({
   pageExtensions: z.array(z.string().min(1)).min(1),
   basePath: z.string(),
   hasI18n: z.boolean(),
+  bundler: z.enum(['Turbopack', 'webpack', 'Rspack']),
 })
 
 /**
@@ -44,7 +49,7 @@ const SETTINGS_SCRIPT = [
   'require(configModule)',
   "  .default('phase-development-server', packageRoot, { silent: true })",
   '  .then((config) => {',
-  '    const settings = { distDir: config.distDir, pageExtensions: config.pageExtensions, basePath: config.basePath || "", hasI18n: Boolean(config.i18n) };',
+  '    const settings = { distDir: config.distDir, pageExtensions: config.pageExtensions, basePath: config.basePath || "", hasI18n: Boolean(config.i18n), bundler: process.env.TURBOPACK ? "Turbopack" : process.env.NEXT_RSPACK ? "Rspack" : "webpack" };',
   "    process.stdout.write('\\n' + mark + JSON.stringify(settings) + '\\n', () => process.exit(0));",
   '  }, () => process.exit(1));',
 ].join('\n')
@@ -56,16 +61,18 @@ const SETTINGS_SCRIPT = [
  * @param nextPackage - The app and the Next it resolved.
  * @param node - The Node the run uses.
  * @param signal - Ends the load with the run.
+ * @param bundler - The bundler Next is started with: a `next.config` may choose its `distDir`, or another bundler, from the variable `TURBOPACK` that `next dev` sets for it.
  * @returns The settings; `undefined` when Next has no such loader, the configuration throws or the load passes {@link NEXT_SETTINGS_TIMEOUT_MS}: the start goes on with Next's defaults, and Next words its own failure.
  * @throws The abort reason when `signal` aborts.
  * @example
- * await readNextSettings(nextPackage, '/usr/bin/node', signal)
- * // => { buildFolder: '.next/dev', pageExtensions: ['tsx', 'ts', 'jsx', 'js'], hasI18n: false }
+ * await readNextSettings(nextPackage, '/usr/bin/node', signal, { bundler: 'turbopack', reason: '…' })
+ * // => { buildFolder: '.next/dev', pageExtensions: ['tsx', 'ts', 'jsx', 'js'], hasI18n: false, bundler: 'Turbopack' }
  */
 export async function readNextSettings(
   nextPackage: Pick<ResolvedNextPackage, 'nextFolder' | 'packageRoot'>,
   node: string,
   signal: AbortSignal,
+  { bundler, option }: Pick<NextBundler, 'bundler' | 'option'>,
 ): Promise<NextSettings | undefined> {
   const { nextFolder, packageRoot } = nextPackage
   const configModule = join(nextFolder, 'dist/server/config.js')
@@ -77,7 +84,11 @@ export async function readNextSettings(
       ['-e', SETTINGS_SCRIPT, mark, configModule, packageRoot],
       {
         cwd: packageRoot,
-        env: buildDevelopmentServerEnvironment(),
+        env: {
+          ...withNodeFirst(buildDevelopmentServerEnvironment(), node),
+          // As `next dev` sets it: `1` for its own option, `auto` where it chose Turbopack by itself.
+          ...(bundler === 'turbopack' && { TURBOPACK: option ? '1' : 'auto' }),
+        },
         signal,
         timeout: NEXT_SETTINGS_TIMEOUT_MS,
         maxBuffer: NEXT_SETTINGS_OUTPUT_LIMIT_BYTES,
@@ -100,6 +111,7 @@ export async function readNextSettings(
       pageExtensions: printed.pageExtensions,
       ...(printed.basePath === '' ? {} : { basePath: printed.basePath }),
       hasI18n: printed.hasI18n,
+      bundler: printed.bundler,
     }
   } catch {
     signal.throwIfAborted()

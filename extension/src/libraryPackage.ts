@@ -24,7 +24,6 @@ import {
 import type { NodeScriptConfiguration } from './nodeScriptConfigSchemas'
 import {
   assertLibraryRouteSupported,
-  libraryBuildPath,
   type SupportedLibrary,
 } from './utils/assertLibraryRouteSupported'
 import { buildProcessEnvironment } from './utils/buildProcessEnvironment'
@@ -48,6 +47,7 @@ import {
 } from './utils/libraryHookScript'
 import { listTrackedFiles } from './utils/listTrackedFiles'
 import { overlongBuildClause } from './utils/overlongBuildClause'
+import { pathWithNodeFirst } from './utils/pathWithNodeFirst'
 import { readInstalledPackageManifest } from './utils/readInstalledPackageManifest'
 import {
   readLibraryObservation,
@@ -736,7 +736,7 @@ export async function prepareLibraryCore(
   const clock = dependencies.clock ?? productionClock
   const baseSpawner = dependencies.spawner ?? createBuildSpawner
   const hostEnvironment = dependencies.hostEnvironment ?? process.env
-  const pathText = libraryBuildPath(
+  const pathText = pathWithNodeFirst(
     dependencies.node?.executable,
     hostEnvironment.PATH ?? '',
   )

@@ -2,7 +2,7 @@
 # run.sh <scenario> [Code|Cursor|Devin]: drives one scenario of scenarios/ with the build that the QA machine's editor has installed.
 # run.sh --prepare [Code|Cursor|Devin]: once per editor, trusts ~/trials/drive, which holds these made-up applications alone.
 #
-# TURBOPACK=1 runs a Next scenario in a copy of its application whose dev script starts Turbopack instead of webpack.
+# TURBOPACK=1 runs a Next scenario in a copy of its application whose dev script starts Turbopack instead of webpack, and fails when the run used the other one.
 # TYPE=<text> types that into the box with which a scenario of typed values asks the learner.
 # It copies the client, the scenario and the made-up applications into the machine, makes the application when it is missing or renews its files, opens
 # it in the editor and runs. The last line and the exit code say whether the run went as the scenario is written. RELOAD=1 reloads
@@ -31,7 +31,8 @@ COPYFILE_DISABLE=1 tar --exclude '.env*' --exclude node_modules --exclude .next 
 cua sb cp "$bundle" "$vm:/tmp/codebook-drive.tgz" >/dev/null
 cua sb exec --timeout 280 "$vm" -- "mkdir -p ~/qa/drive && tar -xzf /tmp/codebook-drive.tgz -C ~/qa/drive && rm /tmp/codebook-drive.tgz && bash ~/qa/drive/make-app.sh $application"
 # A run waits until the learner's window stands in front. Starting the server again where it runs changes nothing.
-"$here/../qa-vm/vm.sh" "sh:zsh -lic \"$open ~/trials/drive/$application\" >/dev/null 2>&1; sleep 3" "app:$app" wait:3 ${RELOAD:+"pal:Developer: Reload Window" wait:9} "pal:Codebook: Start Agent Server" wait:4
+# A cold editor takes keys long before it knows its commands, and what is typed then lands in a file: the extension host has to stand for a while first.
+"$here/../qa-vm/vm.sh" "sh:zsh -lic \"$open ~/trials/drive/$application\" >/dev/null 2>&1; for i in \$(seq 60); do pgrep -f '$app.app/.*Plugin' >/dev/null && break; sleep 1; done; for i in \$(seq 60); do [ \"\$(ps -o etime= -p \$(pgrep -nf '$app.app/.*Plugin') | tr -dc 0-9)\" -gt 12 ] && break; sleep 1; done; sleep 2" "app:$app" wait:3 ${RELOAD:+"pal:Developer: Reload Window" wait:9} "pal:Codebook: Start Agent Server" wait:4
 # The value is typed once the run says that the box stands there, and never into whatever else is in front.
 if [ -n "${TYPE:-}" ]; then
   # The sign is this run's own, and whoever waits for it ends with the run: a value never goes into the box of the next one.
@@ -39,7 +40,7 @@ if [ -n "${TYPE:-}" ]; then
   (while ! cua sb exec "$vm" -- "test -f $asks" >/dev/null 2>&1; do sleep 1; done; "$here/../qa-vm/vm.sh" wait:2 "type:$TYPE" key:enter >/dev/null 2>&1) & typist=$!
 fi
 set +e
-cua sb exec --timeout 285 "$vm" -- "set -o pipefail; export PATH=~/tools/node/bin:\$PATH; cd ~/trials/drive/$application; PRINT=${PRINT:-} EXPLAIN=${EXPLAIN:-} HOLD_MS=${HOLD_MS:-} ASKS=${asks:-} node ~/qa/drive/$drive ~/qa/drive/scenarios/$scenario.mjs $editor 2>&1 | cut -c1-1800" | tee "$said"
+cua sb exec --timeout 285 "$vm" -- "set -o pipefail; export PATH=~/tools/node/bin:\$PATH; cd ~/trials/drive/$application; PRINT=${PRINT:-} EXPLAIN=${EXPLAIN:-} HOLD_MS=${HOLD_MS:-} ASKS=${asks:-} TURBOPACK=${TURBOPACK:-} node ~/qa/drive/$drive ~/qa/drive/scenarios/$scenario.mjs $editor 2>&1 | cut -c1-1800" | tee "$said"
 result=${PIPESTATUS[0]}; set -e
 # The newest replay stands first in the list, and that is this run's when it kept one. A drive of an extension says whether it did.
 if [ "$drive" = drive-extension.mjs ] && ! grep -q ' KEPT sealed ' "$said"; then LOOK=; fi

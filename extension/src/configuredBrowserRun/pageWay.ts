@@ -51,13 +51,17 @@ type Navigation = PageRequest & {
   state: 'asked' | 'shown' | 'over'
   /** Where the answer of a server action leads, or of the Pages Router's data where the proxy redirects; the page goes there by itself. */
   destination?: string
-  /** Whether a redirect led to another site, whose address is kept nowhere. */
+  /** Whether a redirect led, or the answer of a server action leads, to another site, whose address is kept nowhere. */
   isAway?: boolean
 }
 
 /** Whether a navigation can lead to another page: a refresh leads nowhere, and an action does not before its answer says so. */
 const isLeading = ({ kind, destination, isRefresh }: Navigation): boolean =>
   !isRefresh && (kind !== 'action' || destination !== undefined)
+
+/** Whether nobody knows where a navigation leads: a server action that has named no page of the application and no other site. */
+const isOpen = (navigation: Navigation): boolean =>
+  !isLeading(navigation) && !navigation.isAway
 
 /** The page a request asks for. A server action is posted to the page that stands, which says nothing of where it leads: that page is known with its answer. */
 const pageOf = ({
@@ -281,11 +285,44 @@ export class PageWay {
    * @example way.isUnderWay(500) // => true while /orders/18 is asked for and /orders/17 stands
    */
   isUnderWay(quietMs: number, isActionCounted = true): boolean {
+    return this.underWay(quietMs, isActionCounted).length > 0
+  }
+
+  /**
+   * Names the other page that the application is on its way to, where nothing but an address can say it: a server action that has not told where it leads is left out.
+   * Called for the refusal of an operation whose page stands there and is being left.
+   * @returns Its address, which another site has none of, and whether its answer is there already; `undefined` while nothing leads away.
+   * @example way.nextPage(500) // => { address: 'http://localhost:3000/orders', isAnswered: false }
+   */
+  nextPage(
+    quietMs: number,
+  ): { address?: string; isAnswered: boolean } | undefined {
+    const next = this.underWay(quietMs, false).at(-1)
+    return (
+      next && {
+        address: next.isAway ? undefined : pageOf(next),
+        isAnswered: next.isAnswered,
+      }
+    )
+  }
+
+  /** Whether the application is known to leave for another site, by the answer that named it: what stands is then no page to act on, whichever one an operation names. Asked before an input. @example way.isLeavingSite(500) // => true once a sign-in action answered with the service's address, until that site's document comes */
+  isLeavingSite(quietMs: number): boolean {
+    return this.underWay(quietMs, false).some(({ isAway }) => isAway)
+  }
+
+  /** How many server actions of the page are open, so that nobody knows where they lead. Told in the journal beside an operation that was sent nevertheless. @example way.openActions(500) // => 1 */
+  openActions(quietMs: number): number {
+    return this.underWay(quietMs, true).filter(isOpen).length
+  }
+
+  /** Lists what can still change the page that stands. Called by {@link isUnderWay}, {@link nextPage}, {@link isLeavingSite} and {@link openActions}, which say what counts. */
+  private underWay(quietMs: number, isActionCounted: boolean): Navigation[] {
     const nowMs = Date.now()
-    return this.navigations.some((navigation) => {
+    return this.navigations.filter((navigation) => {
       const { endedAtMs, isRefresh, state } = navigation
       if (state !== 'asked' || isRefresh) return false
-      const leads = isLeading(navigation)
+      const leads = !isOpen(navigation)
       if (!leads && !isActionCounted) return false
       return (
         endedAtMs === undefined ||
@@ -544,9 +581,10 @@ export class PageWay {
   ): void {
     const destination = destinationIn(headers, navigation)
     if (destination === undefined) return
-    // One that leads to another site leads to no page of the application.
+    // One that leads to another site leads to no page of the application; its address is kept nowhere.
     const isOwn = this.isOwnAddress(destination)
     if (isOwn) navigation.destination = destination
+    else navigation.isAway = true
     this.options.onRedirect?.(navigation.window, {
       status,
       from: navigation.address,

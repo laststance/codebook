@@ -394,7 +394,8 @@ test('hands the build only the allow-listed host variables, not credentials or N
   })
   // Assert
   const environment = fake.spawned[0]?.environment
-  assert.equal(environment?.PATH, '/usr/bin')
+  // The folder of the Node that runs the build stands first.
+  assert.equal(environment?.PATH, '/usr/local/bin:/usr/bin')
   assert.equal(environment?.GITHUB_TOKEN, undefined)
   assert.equal(environment?.NODE_OPTIONS, undefined)
   assert.equal(environment?.CI, undefined)

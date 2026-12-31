@@ -172,7 +172,10 @@ test('a raw failure of the Pages server seal reports router pages and sideEffect
   // Assert
   assert.ok(failure instanceof StudyError, String(failure))
   assert.equal(failure.code, 'RUNTIME_FAILED')
-  assert.match(failure.message, /Ambiguous application source chunk/)
+  assert.match(
+    failure.message,
+    /^Two of the scripts that Next built for this page hold the file of the stop in different versions/,
+  )
   assert.deepEqual(failure.details, PAGES_DETAILS_AFTER_READINESS)
 })
 
@@ -294,7 +297,10 @@ test('a server stop on an entry-page line ends as RUNTIME_FAILED with the Pages 
   // Assert
   assert.ok(failure instanceof StudyError, String(failure))
   assert.equal(failure.code, 'RUNTIME_FAILED')
-  assert.equal(failure.message, 'Build discovery resource limit exceeded')
+  assert.match(
+    failure.message,
+    /^The files that Next built for this page have more than 512 MiB together/,
+  )
   assert.deepEqual(failure.details, PAGES_DETAILS_AFTER_READINESS)
   // The server compile was read and decoded, and the budget ended at the browser check: the page's browser chunk was never read.
   assert.equal(cache.readBytes, REPOSITORY_DISCOVERY_LIMIT_BYTES)
@@ -320,7 +326,10 @@ test('a server stop on an entry-page line ends as RUNTIME_FAILED with the Pages 
   // Assert
   assert.ok(failure instanceof StudyError, String(failure))
   assert.equal(failure.code, 'RUNTIME_FAILED')
-  assert.equal(failure.message, 'Build discovery resource limit exceeded')
+  assert.match(
+    failure.message,
+    /^The files that Next built for this page have more than 512 MiB together/,
+  )
   assert.deepEqual(failure.details, PAGES_DETAILS_AFTER_READINESS)
 })
 

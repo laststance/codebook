@@ -1,3 +1,5 @@
+import { NEXT_PAGES_KEPT_MODULES_LIMIT_CHARS } from '../constants'
+
 /** One chunk of the development build, decoded eval modules as one read of the run gave them, valid while the chunk keeps its generation. */
 export type NextPagesChunkModules = {
   /** `<size>:<mtimeNs>` of the file on disk, or `served` for bytes the owned server served because no file existed. */
@@ -23,15 +25,20 @@ export type NextPagesDiscoveryCache = {
   spentMs: number
   /** Decoded chunks by their path in the build folder, e.g. `static/chunks/pages/index.js`. */
   readonly chunks: Map<string, NextPagesChunkModules>
+  /** The most characters of decoded modules that `chunks` holds; the oldest chunk goes first, and is read again when a stop asks for it. */
+  readonly keptLimitChars: number
 }
 
 /**
  * Creates the empty discovery cache of one Pages run.
  * Called once per run by the Next run before it seals the first Pages stop; the same cache is handed to every {@link readPagesDevelopmentBundle} and {@link readNextServerOnlyReason} call of that run.
+ * @param keptLimitChars - How much decoded text it holds; a test hands in its own.
  * @returns A cache with nothing read or spent.
  * @example
- * createNextPagesDiscoveryCache() // => { readBytes: 0, spentMs: 0, chunks: Map(0) {} }
+ * createNextPagesDiscoveryCache() // => { readBytes: 0, spentMs: 0, chunks: Map(0) {}, keptLimitChars: 134217728 }
  */
-export function createNextPagesDiscoveryCache(): NextPagesDiscoveryCache {
-  return { readBytes: 0, spentMs: 0, chunks: new Map() }
+export function createNextPagesDiscoveryCache(
+  keptLimitChars = NEXT_PAGES_KEPT_MODULES_LIMIT_CHARS,
+): NextPagesDiscoveryCache {
+  return { readBytes: 0, spentMs: 0, chunks: new Map(), keptLimitChars }
 }

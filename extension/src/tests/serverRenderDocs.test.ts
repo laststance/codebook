@@ -194,7 +194,7 @@ test('the packaged help explains module-evaluation pauses: scope module, prepara
     'after a statement that did not run',
     'Placeholder only, not a project file',
     'lib/db.ts',
-    'Module evaluation is observed only in App Router runs without a Pages folder',
+    'Module evaluation is observed only in App Router runs without a Pages folder, and on Turbopack',
     'format 12 (.study.v12.json)',
     'Codebook 0.2.85 and older list it as saved by a newer Codebook',
   ])
@@ -216,7 +216,7 @@ test('SERVER_STOP_NOT_REACHED lists the module-evaluation candidates as possibil
     'Never present any cause as established',
     'For a stop at module scope, check that the entry route imports the module and that the line runs when the module loads',
     'then start one new run',
-    'module evaluation is observed only in App Router runs without a Pages folder',
+    'module evaluation is observed only in App Router runs without a Pages folder, and on Turbopack also beside one',
   ])
     assert.ok(recovery.includes(phrase), phrase)
   assert.equal(
@@ -238,10 +238,10 @@ test('the bundled skill allows a top-level App Router stop only on API 1.27 and 
   // Act / Assert
   for (const phrase of [
     'a top-level line (module scope) is allowed only when `codebook_status` reports API 1.27 or later',
-    'in a workspace without a Pages folder',
+    'without a Pages folder (on Turbopack also beside one)',
     'pauses at the module\'s first evaluation (`scope: "module"`)',
     'the stop has `afterOperation: 0`',
-    'on older APIs, in Pages runs, in workspaces with a Pages folder and after an operation the stop stays inside a function',
+    'on older APIs, in Pages runs and after an operation the stop stays inside a function',
     'A pause with `attribution` `preparation`',
     '`preparationRequest` `readiness` or `warm-load`',
     'never by the page load',
@@ -276,14 +276,16 @@ test('the README describes module-evaluation pauses, preparation labels, the not
     'declare an imported name as the source writes it',
     'Codebook reads it from the module object webpack bound the import to',
     '`lib/db.ts`',
-    'Module evaluation is observed only in App Router runs without a Pages folder',
+    'Module evaluation is observed only in App Router runs without a Pages folder, and on Turbopack',
     'the entry route does not import the module',
     'after a statement that did not run',
     'format 12 (`.study.v12.json`)',
     'Codebook 0.2.85 and older list it as saved by a newer Codebook',
     'declared with `afterOperation: 0`',
-    'on an older API, in a Pages run, in a workspace with a Pages folder and after an operation, keep the stop inside a function',
-    'A Pages run, and any run in a workspace with a Pages folder, does not observe module evaluation',
+    'on an older API, in a Pages run, on webpack in a workspace with a Pages folder and after an operation, keep the stop inside a function',
+    'A Pages run, and a run on webpack in a workspace with a Pages folder, does not observe module evaluation',
+    'names itself in that request (`user-agent: node (Codebook)`): what the server still draws for it, such as a late part in `Suspense`, counts for no stop, neither while your page loads nor after an operation',
+    "writes the request's headers anew without `user-agent`, nobody can tell the two requests apart, and the pause reads `route not confirmed` too",
   ])
     assert.ok(section.includes(phrase), phrase)
   // The compatibility paragraph above the Next sections names API 1.27 and what it adds.

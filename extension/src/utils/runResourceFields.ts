@@ -98,6 +98,8 @@ export function applicationFieldsOf(
     nextRoute: runtime?.nextRoute,
     ...presentFieldsOf(
       runtime,
+      // The bundler a Next run starts with, and why.
+      'nextBundler',
       // A Pages run that declares a server stop names its Next version and what became of its hits, and every run that sent Codebook's readiness request records it.
       'nextVersion',
       'attributionSummary',

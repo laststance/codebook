@@ -1,24 +1,24 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { ERROR_RECOVERY } from '../errors'
 import { NEXT_QUICK_START_CONFIGURATION } from '../nextHelp'
 import { NEXT_REFUSAL_CODES } from '../nextRefusals'
-import {
-  repositoryConfigSchema,
-  retainedRepositoryConfigSchema,
-} from '../repositoryConfigSchemas'
+import { liveRepositoryConfigSchema } from '../repositoryConfigSchemas'
 import { readResource } from '../resources'
+import { nextBundlerOf } from '../utils/nextBundlerOf'
+import { rootNextPackage } from '../utils/resolveNextPackage'
 
 import { createHarness } from './helpers'
-import { DEV_SCRIPT_WEBPACK_FORMS } from './utils/devScriptWebpackForms'
 import { readBundledSkillFile } from './utils/readBundledSkillFile'
+import { removeTestFolder } from './utils/removeTestFolder'
 
-/** The compatibility-mode sentence of Issue 166, word for word; the help and the README must both carry it. */
-const COMPATIBILITY_SENTENCE =
-  'Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.'
+/** The rule for the bundler of a Next app, word for word; the help and the README must both carry it. */
+const BUNDLER_SENTENCE =
+  'Codebook starts your Next app with the bundler that its own `dev` script starts: Turbopack for most apps from Next 16 on, webpack where the script or an earlier Next chooses it.'
 
 /** The parts of the help these tests read; every other key is left unread. */
 type RepositoryBrowserHelp = Record<string, unknown> & {
@@ -32,7 +32,7 @@ type RepositoryBrowserHelp = Record<string, unknown> & {
     supportedNext: string
     pagesStops: string[]
     notStoppable: string[]
-    compatibility: string
+    bundler: { rule: string; stillOnWebpack: string[] }
     preparation: string
     unsupported: string[]
     fastRefresh: string
@@ -113,20 +113,28 @@ async function readApi112VersionDoc(): Promise<string> {
   return constants.split('\n').find((line) => line.startsWith(' * 1.12 ')) ?? ''
 }
 
-// protects=the Next quick start's configuration is valid for the public schema, so an agent that copies it and fills the placeholders is not refused for its shape; fails_when=the schema changes a field and the help keeps the old example, or the example loses its Pages citation or entryPath; no_claim=that the placeholders name real sources
-test('the Next quick start configuration parses with the public repository-browser schema', () => {
+// protects=an agent that copies the Next quick start and fills its placeholders is not refused for its shape, and its run uses the bundler of the app's own dev script; fails_when=the schema changes a field and the help keeps the old example, or the example has a form that keeps a run on webpack, such as version 1 or a stop in the load of the first page; no_claim=that the placeholders name real sources
+test('a run that copies the Next quick start is taken by the schema and starts on Turbopack', async (context) => {
   // Arrange
   const configuration = JSON.parse(
     JSON.stringify(NEXT_QUICK_START_CONFIGURATION),
   )
   // Act
-  const result = retainedRepositoryConfigSchema.safeParse(configuration)
-  const parsed = repositoryConfigSchema.parse(configuration)
+  const parsed = liveRepositoryConfigSchema.parse(configuration)
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-next-quick-start-')),
+  )
+  context.after(() => removeTestFolder(root))
+  await mkdir(join(root, 'src/app'), { recursive: true })
+  const { bundler } = await nextBundlerOf(
+    { bundler: 'turbopack', reason: 'The dev script runs `next dev`.' },
+    { ...rootNextPackage(root), nextVersion: '16.5.3' },
+    { configuration: parsed, libraryStopFiles: [] },
+  )
   // Assert
-  assert.equal(result.success, true)
   assert.equal(parsed.adapter, 'next-dev-webpack')
-  assert.equal(configuration.source.path, 'src/pages/index.tsx')
-  assert.equal(configuration.entryPath, '/')
+  assert.equal(parsed.version, 3)
+  assert.equal(bundler, 'turbopack')
 })
 
 // protects=every refusal code a Next Pages run can answer has its own section in the help, whose anchor the recovery text names and whose recovery is the one the error carries; fails_when=a code is added to NEXT_REFUSAL_CODES without a help section, or the help's recovery drifts from ERROR_RECOVERY; no_claim=the wording of the recovery
@@ -256,15 +264,32 @@ test('startHere sends a Next app to nextQuickStart and a Vite app to viteQuickSt
   assert.ok(startHere.includes('viteQuickStart for a Vite app'))
 })
 
-// protects=the learner's promise about Turbopack reads the same in the help and the packaged README; fails_when=either copy is reworded or dropped; no_claim=the run behavior the sentence describes
-test('the compatibility-mode sentence is in the help and the README word for word', async (context) => {
+// Value: protects=a learner and a chat read the same rule for the bundler of a Next app; fails_when=either copy is reworded or dropped; no_claim=the choice itself (nextBundlerOf)
+test('the rule for the bundler of a Next app is in the help and the README word for word', async (context) => {
   // Arrange
   const help = await readRepositoryBrowserHelp(context)
   // Act
   const readme = await readFile(join(__dirname, '../../README.md'), 'utf8')
   // Assert
-  assert.equal(help.nextSupport?.compatibility, COMPATIBILITY_SENTENCE)
-  assert.ok(readme.includes(COMPATIBILITY_SENTENCE))
+  assert.ok(help.nextSupport?.bundler.rule.startsWith(`${BUNDLER_SENTENCE} `))
+  assert.ok(readme.includes(BUNDLER_SENTENCE))
+})
+
+// Value: protects=neither the help nor the README tells a learner that a run needs webpack once Codebook follows it on Turbopack, and neither leaves one out; fails_when=an entry of FORMS_ON_WEBPACK goes or comes and the README keeps its list; no_claim=what each form is (nextBundlerOf)
+test('the README names exactly the runs that still need webpack', async (context) => {
+  // Arrange
+  const help = await readRepositoryBrowserHelp(context)
+  const section = await readNextReadmeSection()
+  // Act
+  const listed =
+    /for as long as the installed Next has it: ((?:[^.]|\.(?=\d))+)\./.exec(
+      section,
+    )?.[1] ?? ''
+  // Assert
+  assert.deepEqual(
+    listed.replaceAll('`', '').split('; '),
+    help.nextSupport?.bundler.stillOnWebpack,
+  )
 })
 
 // protects=the Next quick start tells an agent to stop the learner's own next dev, to have skipped preparation run first, and that the start receipt is no success; fails_when=a prerequisite or the poll step is dropped, or the call order changes; no_claim=the agent follows it
@@ -278,7 +303,7 @@ test('the Next quick start gives the prerequisites, the call order and the poll 
     'codebook_publish_book: ',
     'codebook_start: ',
     'Poll the run resource it names until the run reads ready, or a failed state with an error code',
-    'codebook_action repository-click: ',
+    'codebook_action repository-operation: ',
     'At each pause read inspectionUri and sourceUri',
   ]
   // Act
@@ -406,7 +431,7 @@ test('the README Next section states the redirect rule, the stop limits, the sta
   )
   assert.ok(
     section.includes(
-      'An App Router project whose `dev` script is plain `next dev` (Turbopack by default from Next 16) runs the same way, because Codebook always starts Next with webpack.',
+      'An App Router project whose `dev` script is plain `next dev` runs with the bundler its Next starts with by itself: Turbopack from Next 16 on',
     ),
   )
 })
@@ -573,37 +598,6 @@ test('the bundled skill relays the recovery the run gives for NEXT_SETUP_DEADLIN
   assert.ok(
     section.includes(
       "- **What the bundled skill does (1.0.61).** The chat sends a question about a Pages Router page to `next-dev-webpack` as it does for an App Router page, tells you a refusal's code with the recovery of that code's section in the help (for `NEXT_SETUP_DEADLINE`, the recovery the run itself gives for the step it reached: one retry, a corrected `entryPath`, the input selector, or reading the captured history first),",
-    ),
-  )
-})
-
-// Value: protects=a learner reading when a Pages launch or compile failure adds the webpack-compatibility sentence finds exactly the dev script forms devScriptRequestsWebpack reads, as asking or as not asking for webpack; fails_when=the README's condition lists a form the table-driven devScriptRequestsWebpack test does not prove, misses one, or puts one on the wrong side; why_new=Cycle 0066 task 12 (Cycle 0065 red team: "has no --webpack" covered quoted, ";"-ended and delegated forms the function does not read); seam=README text and the shared form table; no_claim=the function's answers (devScriptRequestsWebpack test)
-test('the README lists exactly the dev script forms a Pages launch failure reads as asking, or not asking, Next for webpack', async () => {
-  // Arrange
-  const section = await readNextReadmeSection()
-  const codeSpansOf = (text: string): string[] =>
-    [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1] ?? '')
-  // Act
-  const condition =
-    section
-      .split('\n')
-      .find((line) =>
-        line.includes("Codebook reads only the `dev` script's own text"),
-      ) ?? ''
-  const listStart = condition.indexOf("the script's end after it: ")
-  const listed = listStart === -1 ? '' : condition.slice(listStart)
-  const [asking = '', notAsking = ''] = listed.split(' ask for webpack; ')
-  // Assert
-  assert.deepEqual(
-    codeSpansOf(asking),
-    DEV_SCRIPT_WEBPACK_FORMS.filter((form) => form.asksForWebpack).map(
-      (form) => form.devScript,
-    ),
-  )
-  assert.deepEqual(
-    codeSpansOf(notAsking.split(' do not.')[0] ?? ''),
-    DEV_SCRIPT_WEBPACK_FORMS.filter((form) => !form.asksForWebpack).map(
-      (form) => form.devScript,
     ),
   )
 })

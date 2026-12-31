@@ -1,0 +1,13 @@
+import { Basket } from '../components/basket'
+import { listTeas } from '../lib/teas'
+
+export default async function Page() {
+  const teas = await listTeas({ limit: 3 })
+  const heading = `${teas.length} teas`
+  return (
+    <main>
+      <h1 title={heading}>{heading}</h1>
+      <Basket teas={teas} rate={0.08} />
+    </main>
+  )
+}

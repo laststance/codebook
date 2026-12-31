@@ -200,7 +200,7 @@ function initialPageChunksOf(
  * @param candidates - The entry chunks to search.
  * @param original - The source's absolute path, its verified text and its package-relative path.
  * @returns The sealed module of the first chunk that carries it, or `undefined` when none does.
- * @throws `Declared chunk … is absent from the selected build` without a fallback (the name is cleaned by {@link redactNextEntryPath}: no control character, length capped); `Ambiguous application source chunk` for differing copies.
+ * @throws `Declared chunk … is absent from the selected build` without a fallback (the name is cleaned by {@link redactNextEntryPath}: no control character, length capped); {@link AmbiguousBundleError} for differing copies.
  * @example
  * await sealFromChunks(step, request, ['static/chunks/pages/index.js'], { sourcePath, source }) // => BundleSource
  */
