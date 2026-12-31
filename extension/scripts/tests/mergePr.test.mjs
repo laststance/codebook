@@ -127,28 +127,61 @@ function answers(overrides = {}) {
 
 /**
  * Produces a gate summary with the exported {@link runGate}, so its format has one owner (D33).
- * @param {{ head?: string, changes?: string[], codes?: Record<string, number>, checks?: typeof GATE_CHECKS }} [options] - The head the gate saw, the checkout changes at its start, exit codes by check name, the checks it ran.
+ * @param {{ head?: string, isTrial?: boolean, codes?: Record<string, number>, checks?: typeof GATE_CHECKS, passedAlone?: Record<string, string> }} [options] - The head the gate saw, whether it ran with `--allow-dirty`, exit codes by check name, the checks it ran, and by check name a test file that failed at first and passed alone.
  * @returns {Promise<string>} The summary text, as `gate.mjs` main writes it.
- * @example await buildSummary({ changes: [' M a.ts'] })
+ * @example await buildSummary({ isTrial: true })
  */
 async function buildSummary({
   head = HEAD,
-  changes = [],
+  isTrial = false,
   codes = {},
   checks = GATE_CHECKS,
+  passedAlone = {},
 } = {}) {
-  const lines = []
-  await runGate({
+  const { summary } = await runGate({
     checks,
     out: '/gate-out',
     readHead: async () => head,
-    listChanges: async () => changes,
-    runCheck: async (check) => codes[check.name] ?? 0,
-    print: (line) => lines.push(line),
-    // The check that carries the suite passes only with the test runner's summary in its log; this fake gate's log holds a passed run.
-    readLog: async () => 'ℹ tests 3\nℹ pass 3\nℹ fail 0\n',
+    listChanges: async () => [],
+    runCheck: async ({ name }) =>
+      passedAlone[name] === undefined
+        ? { code: codes[name] ?? 0 }
+        : {
+            code: 1,
+            lookAgain: async () => ({
+              passed: true,
+              notes: [`passed alone: ${passedAlone[name]}`],
+            }),
+          },
+    print: () => {},
+    isTrial,
   })
-  return `${lines.join('\n')}\n`
+  return `${summary.join('\n')}\n`
+}
+
+/** The summary the gate of sixteen checks wrote until Issue 562, on a head it passed. @example oldSummary() // => 'HEAD 9f2c…\nCheckout: clean\n01-format-check exit=0 seconds=0\n…' */
+function oldSummary() {
+  return `HEAD ${HEAD}
+Checkout: clean
+01-format-check exit=0 seconds=0
+02-typecheck exit=0 seconds=18
+03-lint exit=0 seconds=40
+04-health-static exit=0 seconds=1
+05-dupes exit=0 seconds=0
+06-dead-code exit=0 seconds=1
+07-architecture exit=0 seconds=1
+08-build exit=0 seconds=27
+09-study-bootstrap exit=0 seconds=34
+10-wiki-reader-dom exit=0 seconds=70
+11-study-reading-pose exit=0 seconds=20
+12-understanding-focus exit=0 seconds=11
+13-repository-return exit=0 seconds=7
+14-test-package exit=0 seconds=313
+15-health suite: tests=24076 pass=24043 fail=0 cancelled=0 skipped=19 todo=14
+15-health exit=0 seconds=704
+16-restore-context exit=0 seconds=1
+GATE: pass on ${HEAD}
+`
 }
 
 /**
@@ -380,10 +413,10 @@ test('refuses with E_GATE_SUMMARY_OLD when the summary has no Checkout line', as
   assert.equal(err.at(-1), 'Fix: pnpm --dir extension gate')
 })
 
-// protects=an --allow-dirty trial pass never counts as the gate; fails_when=Checkout: changed passes; no_claim=none beyond the summary text
-test('refuses a summary whose gate ran on a changed checkout', async () => {
+// Value: protects=the merge from a trial (--allow-dirty), which passed every check on a clean checkout but never asked for the newest main; fails_when=its summary reads as that of a gate; no_claim=none beyond the summary text
+test('refuses the summary of a trial although its checkout was clean and every check passed', async () => {
   // Arrange
-  const summary = await buildSummary({ changes: [' M extension/src/a.ts'] })
+  const summary = await buildSummary({ isTrial: true })
 
   // Act
   const { exit, err } = await runCommand({ summary })
@@ -392,7 +425,7 @@ test('refuses a summary whose gate ran on a changed checkout', async () => {
   assert.equal(exit, 1)
   assert.match(err[0], /^E_GATE_NOT_PASSED: /)
   assert.ok(err.includes('the line "Checkout: clean" is missing'))
-  assert.ok(err.includes('found: Checkout: changed (--allow-dirty trial run)'))
+  assert.ok(err.includes('found: Checkout: Trial (--allow-dirty)'))
 })
 
 // protects=a gate that ran another commit does not prove this head; fails_when=GATE: pass on another sha is accepted; no_claim=nothing
@@ -412,7 +445,7 @@ test('refuses a summary that passed on another HEAD', async () => {
 // protects=a failed gate blocks the merge; fails_when=a summary with GATE: fail passes; no_claim=nothing
 test('refuses a summary whose gate failed', async () => {
   // Arrange
-  const summary = await buildSummary({ codes: { '02-typecheck': 1 } })
+  const summary = await buildSummary({ codes: { '03-build': 1 } })
 
   // Act
   const { exit, err } = await runCommand({ summary })
@@ -420,8 +453,12 @@ test('refuses a summary whose gate failed', async () => {
   // Assert
   assert.equal(exit, 1)
   assert.match(err[0], /^E_GATE_NOT_PASSED: /)
-  assert.ok(err.includes('no passing line for check 02-typecheck'))
-  assert.ok(err.includes(`found: GATE: fail (02-typecheck) on ${HEAD}`))
+  assert.ok(err.includes('no passing line for check 03-build'))
+  assert.ok(
+    err.includes(
+      `found: GATE: fail (03-build, 04-suite, 05-package-tests) on ${HEAD}`,
+    ),
+  )
 })
 
 // protects=a gate with another check set cannot authorize a merge; fails_when=a summary lacking one GATE_CHECKS line passes; no_claim=nothing
@@ -436,6 +473,45 @@ test('refuses a summary that lacks the line of one gate check', async () => {
   assert.equal(exit, 1)
   assert.match(err[0], /^E_GATE_NOT_PASSED: /)
   assert.ok(err.includes(`no passing line for check ${GATE_CHECKS[0].name}`))
+})
+
+// protects=a head gated by the older gate is gated again: that gate asked for no newest main; fails_when=a summary of the sixteen checks passes for the ones of today; no_claim=none beyond protects
+test('refuses the summary of the older gate of sixteen checks', async () => {
+  // Arrange
+  const summary = oldSummary()
+
+  // Act
+  const { exit, err, calls } = await runCommand({ summary })
+
+  // Assert
+  assert.equal(exit, 1)
+  assert.match(err[0], /^E_GATE_NOT_PASSED: /)
+  assert.ok(err.includes('no passing line for check 02-health-static'))
+  assert.ok(err.includes('no passing line for check 04-suite'))
+  assert.ok(err.includes('no passing line for check 05-package-tests'))
+  assert.deepEqual(mergeCalls(calls), [])
+})
+
+// protects=a gate that passed by a second look merges, and whoever merges reads which files passed alone, for the time report on the pull request; fails_when=such a summary is refused, or the command keeps the files to itself; no_claim=that somebody writes them into the report
+test('merges on a gate whose failed test files passed alone, and prints them', async () => {
+  // Arrange
+  const summary = await buildSummary({
+    passedAlone: {
+      '04-suite': 'amount.test.ts',
+      '05-package-tests': 'slot.test.mjs',
+    },
+  })
+
+  // Act
+  const { exit, out, calls } = await runCommand({ summary })
+
+  // Assert
+  assert.equal(exit, 0)
+  assert.deepEqual(out.slice(0, 2), [
+    '04-suite passed alone: amount.test.ts',
+    '05-package-tests passed alone: slot.test.mjs',
+  ])
+  assert.equal(mergeCalls(calls).length, 1)
 })
 
 // protects=a still-running CI check blocks the merge; fails_when=pending is read as pass; no_claim=GitHub's statuses beyond the ones modelled
@@ -1340,8 +1416,8 @@ test('refuses with E_GATE_MISSING naming the commit and path when a commit after
   assert.deepEqual(mergeCalls(calls), [])
 })
 
-// protects=an ancestor whose gate failed or ran on a changed checkout never carries the head; fails_when=an unclean or failed summary is accepted as the gated ancestor; no_claim=real git history
-test('refuses when the only ancestor summary failed or ran on a changed checkout', async () => {
+// protects=an ancestor whose gate failed or was a trial never carries the head; fails_when=the summary of a trial or of a failed gate is accepted as the gated ancestor; no_claim=real git history
+test('refuses when the only ancestor summary failed or is that of a trial', async () => {
   // Arrange
   const responses = ancestorChain([
     { sha: HEAD, parents: [DOCS_ONE], paths: ['CHANGELOG.md'] },
@@ -1349,8 +1425,8 @@ test('refuses when the only ancestor summary failed or ran on a changed checkout
     { sha: ANCESTOR, parents: [MAIN_SHA] },
   ])
   const summaries = [
-    await buildSummary({ head: ANCESTOR, codes: { '02-typecheck': 1 } }),
-    await buildSummary({ head: ANCESTOR, changes: [' M a.ts'] }),
+    await buildSummary({ head: ANCESTOR, codes: { '03-build': 1 } }),
+    await buildSummary({ head: ANCESTOR, isTrial: true }),
   ]
 
   for (const summaryText of summaries) {
@@ -1405,7 +1481,7 @@ test('refuses with E_CHECKS_FAILED when a check run of the head failed although 
 // protects=a head summary that exists but failed is final, with no walk to an older gate; fails_when=a failed head summary falls back to a gated ancestor; no_claim=real git history
 test('refuses with E_GATE_NOT_PASSED and walks no ancestor when the head summary exists but did not pass', async () => {
   // Arrange
-  const summary = await buildSummary({ codes: { '02-typecheck': 1 } })
+  const summary = await buildSummary({ codes: { '03-build': 1 } })
   const responses = ancestorChain([
     { sha: HEAD, parents: [ANCESTOR], paths: ['CHANGELOG.md'] },
     { sha: ANCESTOR, parents: [MAIN_SHA] },

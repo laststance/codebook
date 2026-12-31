@@ -2830,6 +2830,8 @@ function markedSleepProcesses(seconds) {
   )
   return execFileSync('ps', ['-A', '-o', 'pid=,stat=,args='], {
     encoding: 'utf8',
+    // The commands of a compiler at work on the same machine alone take more than the megabyte that Node allows.
+    maxBuffer: 64 * 1024 * 1024,
   })
     .split('\n')
     .flatMap((line) => {

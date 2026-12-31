@@ -59,7 +59,7 @@ Merges pull request <pr> with "gh pr merge <pr> --squash --match-head-commit <he
   - the PR is open, not a draft, and targets main;
   - this checkout is at the PR head (its workflow files and gate summary are read here);
   - artifacts/gate/<first 8 of head>/summary.txt (this checkout) holds "Checkout: clean",
-    "GATE: pass on <head>" and one "<name> exit=0" line per gate check;
+    "GATE: pass on <head>" and one "<name> exit=0" line per gate check; its "passed alone" lines are printed;
   - only when that head summary file is missing (one that exists but did not pass always refuses): the nearest commit on
     "git rev-list --first-parent <head>" above the merge base with origin/main whose own summary passes the same test
     is the gated ancestor, and every commit after it is a non-merge commit changing only CHANGELOG.md, README.md,
@@ -251,11 +251,12 @@ export async function readPr(run, pr, environment) {
  * @param {string} head - The full head sha from {@link readPr}.
  * @param {string} repositoryRoot - Repository root holding `artifacts/gate/`.
  * @param {(path: string) => Promise<string>} readText - Reads a UTF-8 file (injected).
+ * @param {(line: string) => void} print - Gets each `passed alone` line of a summary that qualifies: a test file that failed beside all the others, for the time report on the pull request.
  * @returns {Promise<void>} Resolves when the summary qualifies.
  * @throws {CommandRefusal} `E_GATE_MISSING` (the file does not exist), `E_GATE_UNREADABLE` (it exists but cannot be read), `E_GATE_SUMMARY_OLD` (no `Checkout:` line) or `E_GATE_NOT_PASSED`; each ends with the gate command as its fix.
- * @example await checkGateSummary('9f2c…', '/work/codebook', readText)
+ * @example await checkGateSummary('9f2c…', '/work/codebook', readText, console.log)
  */
-export async function checkGateSummary(head, repositoryRoot, readText) {
+export async function checkGateSummary(head, repositoryRoot, readText, print) {
   const summaryPath = join(
     repositoryRoot,
     'artifacts',
@@ -313,6 +314,7 @@ export async function checkGateSummary(head, repositoryRoot, readText) {
         details: [...problems, ...foundLines.map((line) => `found: ${line}`)],
       },
     )
+  for (const line of lines) if (line.includes(' passed alone: ')) print(line)
 }
 
 /** Paths a commit after a gated ancestor may change, besides the docs tests matched by {@link isDocsOnlyPath}. */
@@ -341,18 +343,20 @@ function isDocsOnlyPath(path) {
  * @param {string} head - The full PR head.
  * @param {string} repositoryRoot - Repository root holding `artifacts/gate/`.
  * @param {(path: string) => Promise<string>} readText - Reads a UTF-8 file (injected).
+ * @param {(line: string) => void} print - Gets the `passed alone` lines of the summary that qualifies.
  * @returns {Promise<{ ancestor: string, docsCommits: string[] } | undefined>} `undefined` when the head's own summary qualifies; otherwise the gated ancestor and the docs-only commits after it (oldest first, the head last).
  * @throws {CommandRefusal} Whatever {@link checkGateSummary} throws for an existing summary, including `E_GATE_UNREADABLE` for the head or an ancestor met during the walk; `E_GATE_MISSING` when the walk fails, does not start at the head, no gated ancestor exists or a commit after it is a merge or changes another path (the message names the first one).
- * @example await checkGateOrDocsAncestor(run, '9f2c…', '/work/codebook', readText) // => { ancestor: '4b1c…', docsCommits: ['7d0e…'] }
+ * @example await checkGateOrDocsAncestor(run, '9f2c…', '/work/codebook', readText, console.log) // => { ancestor: '4b1c…', docsCommits: ['7d0e…'] }
  */
 export async function checkGateOrDocsAncestor(
   run,
   head,
   repositoryRoot,
   readText,
+  print,
 ) {
   try {
-    await checkGateSummary(head, repositoryRoot, readText)
+    await checkGateSummary(head, repositoryRoot, readText, print)
     return undefined
   } catch (error) {
     // Only a missing summary file may fall back; a present summary that failed refuses as before.
@@ -386,7 +390,12 @@ export async function checkGateOrDocsAncestor(
     // The head itself has no summary, so the search starts below it.
     for (let index = 1; index < chain.length; index += 1) {
       try {
-        await checkGateSummary(chain[index].sha, repositoryRoot, readText)
+        await checkGateSummary(
+          chain[index].sha,
+          repositoryRoot,
+          readText,
+          print,
+        )
         ancestorIndex = index
         break
       } catch (summaryError) {
@@ -904,6 +913,7 @@ export async function runMergePr({ pr, dryRun }, dependencies) {
     prState.head,
     repositoryRoot,
     readText,
+    print,
   )
   if (docsFallback !== undefined)
     print(
