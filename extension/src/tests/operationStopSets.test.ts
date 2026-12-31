@@ -1041,6 +1041,132 @@ test('stops of both sides that are reached as the wait ends are both shown', asy
   })
 })
 
+// Value: protects=the learner's page stop that is reached as the wait ends, behind the server's, while the debugger renews its stack: it is shown after their Continue; fails_when=the run counts only pauses whose news it holds, so it takes the breakpoint back and tells the chat that a line was not reached on which the page stands; no_claim=when js-debug renews a stack
+test('a stop that waits as the wait ends is no missed one while the debugger renews its stack', async (context) => {
+  // Arrange: the debugger moves the page's breakpoint along its line.
+  const harness = await openRun(context, [
+    { line: 1 },
+    { side: 'server', line: 5 },
+    { line: 3, column: 5 },
+  ])
+  await press(harness, 1)
+  const [, , idOfPageStop] = harness.acknowledgeOwnedBreakpointsInPage()
+  harness.bindLaterStopsAt(3, 15)
+  const giveUp = harness.run['releaseUnreachedStops'].bind(harness.run)
+  let isReleaseOver = false
+  harness.run['releaseUnreachedStops'] = async (...stops): Promise<void> => {
+    await giveUp(...stops)
+    isReleaseOver = true
+  }
+
+  // Act: the wait ends, both sides reach a stop, and the debugger takes its word back for a moment.
+  harness.advance(20_000)
+  serverRunsLine(harness, 5)
+  pageRunsLine(harness, 3, 15, [idOfPageStop!])
+  harness.emitDap('continued', { threadId: 1 })
+  await waitUntil(() => isReleaseOver, 'the end of the release')
+  harness.emitStopped({
+    hitBreakpointIds: [idOfPageStop!],
+    source: { line: 3, column: 15 },
+  })
+  const first = await nextPause(harness, 0)
+  await goOn(harness)
+  const second = await nextPause(harness, 1)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual([first, second], [1, 2])
+  assert.deepEqual(end, {
+    failures: [],
+    pauses: [1, 2],
+    notReached: [
+      '0 Declared stop src/theme.ts:1 was not reached in the 20 s after operation 1 was accepted.',
+    ],
+  })
+})
+
+// Value: protects=a line that is declared twice and runs for the first time as the wait ends: the first stop is shown, and the second one is watched from the Continue on as at any other time; fails_when=the chat and the saved study read that the second stop was not watched because the first one was not reached, beside the pause at the first one; no_claim=none beyond protects
+test('the second stop of a line keeps its turn when the first one is reached as the wait ends', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { line: 1 },
+    { line: 3 },
+    { line: 3 },
+  ])
+  await press(harness, 1)
+
+  // Act
+  harness.advance(20_000)
+  pageRunsLine(harness, 3)
+  const first = await nextPause(harness, 0)
+  await goOn(harness)
+  pageRunsLine(harness, 3)
+  const second = await nextPause(harness, 1)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual([first, second], [1, 2])
+  assert.deepEqual(end, {
+    failures: [],
+    pauses: [1, 2],
+    notReached: [
+      '0 Declared stop src/theme.ts:1 was not reached in the 20 s after operation 1 was accepted.',
+    ],
+  })
+})
+
+// Value: protects=what the chat reads of a server stop that was not reached: the other stops it names are those the run went on without; fails_when=a stop that is reached as the wait ends is shown and at the same time named as not reached; no_claim=none beyond protects
+test('a server stop that is reached as the wait ends is not named among the missed ones', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { side: 'server', line: 1 },
+    { side: 'server', line: 3 },
+    { side: 'server', line: 5 },
+  ])
+  await press(harness, 1)
+
+  // Act
+  harness.advance(20_000)
+  serverRunsLine(harness, 3)
+  const shown = await nextPause(harness, 0)
+  const missed = plain(harness.run.view().stopsNotReached)
+
+  // Assert
+  assert.equal(shown, 1)
+  assert.deepEqual(
+    missed?.map(({ declaredIndex, serverRender }) => [
+      declaredIndex,
+      serverRender?.notReachedStops,
+    ]),
+    [
+      [0, ['src/theme.ts:1', 'src/theme.ts:5']],
+      [2, ['src/theme.ts:1', 'src/theme.ts:5']],
+    ],
+  )
+})
+
+// Value: protects=what is said of a breakpoint that the debugger moved: the place where it stood, though the run has taken it back by the time it writes the sentence; fails_when=the sentence is written from what is left of the breakpoint after the release; no_claim=none beyond protects
+test('a missed stop still tells where its breakpoint stood', async (context) => {
+  // Arrange
+  const harness = await openRun(context, [{ line: 1 }, { line: 3 }])
+  await press(harness, 1)
+  harness.run['stopBinding'].movedPlace = (stop) =>
+    stop.breakpoint?.retired === false && stop.source.line === 3
+      ? { line: 4, column: 1 }
+      : undefined
+
+  // Act
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual(end.notReached, [
+    '0 Declared stop src/theme.ts:1 was not reached in the 20 s after operation 1 was accepted.',
+    '1 Declared stop src/theme.ts:3 was not reached in the 20 s after operation 1 was accepted. Its breakpoint stood at 4:1.',
+  ])
+})
+
 // Value: protects=two stops on one line are both watched where the debugger can pause at two places of it, so the second one is shown when only its call runs; fails_when=stops of one line wait for each other although each has a place of its own; no_claim=where a real debugger can pause on such a line
 test('two places of one line are two stops, and the second one pauses without the first', async (context) => {
   // Arrange
