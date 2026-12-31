@@ -1521,6 +1521,43 @@ test('a start refused for an unfinished publish names the recovery request on th
   )
 })
 
+// Value: protects=the next step of a learner whose update went to Codex and met an unfinished publish: the page quotes the request as Codex calls the skill, and a chat that only a newer extension knows still gets one that VS Code's chat knows; fails_when=the page takes one request for every chat, or shows "undefined" for a chat it does not know
+test('the page quotes the recovery request as the chat of the run calls it', async () => {
+  // Arrange
+  const script = await readServedWikiScript()
+  const sentenceFor = async (host: string): Promise<string | undefined> => {
+    const page = await openFakeWikiPage(script, 'published-before-the-group', {
+      updateStatus: JSON.parse(
+        JSON.stringify({
+          state: 'conflict',
+          host,
+          finishedAt: '2026-10-03T11:58:00.000Z',
+          paths: ['wiki.publish-journal.json'],
+          cause: 'unfinished-publish',
+          site: 'kept',
+          ...output,
+        }),
+      ),
+      freshness: 'changed',
+    })
+    return page.find('[data-codebook-update-status]')?.textContent
+  }
+
+  // Act
+  const inCodex = await sentenceFor('codex')
+  const inUnknownChat = await sentenceFor('a-later-chat')
+
+  // Assert
+  assert.equal(
+    inCodex,
+    'Update not started (11:58): an earlier publish did not finish (wiki.publish-journal.json). Ask the editor chat "$codebook Recover the unfinished LLM Wiki publish for this project", then press Update LLM Wiki again.',
+  )
+  assert.match(
+    inUnknownChat ?? '',
+    /Ask the editor chat "\/codebook Recover the unfinished LLM Wiki publish/,
+  )
+})
+
 // Value: protects=the page's running line of a VS Code update whose output lies outside the project; fails_when=the page writes its own copy of the note the editor shows in its confirmation, so a change of that note leaves the page saying something else; why_new=Cycle 0045 pre-landing review PL-14 (row 22 of Cycle 0046); seam=the constants of the loaded reader, whose note is reworded
 test('the running line of a VS Code update whose output lies outside the project ends with the note the editor shows, also after the note is reworded', async () => {
   // Arrange: a reader whose editor note on approvals outside the project reads differently from today's.

@@ -13,6 +13,7 @@ function standIns(
   replaced: Partial<WikiGenerateStartDependencies<string>> = {},
 ): WikiGenerateStartDependencies<string> {
   return {
+    host: 'vscode',
     wikiOutput: {
       outputDirectory: '/repo/.codebook/wiki',
       outputLabel: '.codebook/wiki',
@@ -296,6 +297,38 @@ test('a block in the way hands its cause id to the refusal beside the learner’
       cause: 'edited-page',
     },
   ])
+})
+
+// Value: protects=the next step of a learner whose generation meets an unfinished publish: the refusal quotes the request as the chosen chat calls the skill; fails_when=Codex and Devin Local learners are told /codebook; seam=stand-ins
+test('a generation refused for an unfinished publish quotes the recovery request of its own chat', async () => {
+  // Arrange
+  const reasons: string[] = []
+  const refusedIn = (host: 'codex' | 'devin') =>
+    startWikiGenerate(
+      standIns([], {
+        host,
+        findStartBlock: async () => ({
+          cause: 'unfinished-publish',
+          paths: ['wiki.publish-journal.json'],
+        }),
+        refuse: (reason): void => {
+          reasons.push(reason)
+        },
+      }),
+    )
+
+  // Act
+  await refusedIn('codex')
+  await refusedIn('devin')
+
+  // Assert
+  assert.deepEqual(
+    reasons.map((reason) => reason.match(/"([^"]*)"/)?.[1]),
+    [
+      '$codebook Recover the unfinished LLM Wiki publish for this project',
+      '/devin:codebook Recover the unfinished LLM Wiki publish for this project',
+    ],
+  )
 })
 
 // Value: protects=the earlier chat's leftover in the way of a generation; fails_when=the refusal loses its override or is shown after the confirmation; no_claim=which leftover (findUnacknowledgedWikiLeftover tests); seam=stand-ins

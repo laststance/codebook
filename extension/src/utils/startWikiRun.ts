@@ -5,7 +5,7 @@ import type {
 import { describeOutputFolderWithoutWiki } from './describeOutputFolderWithoutWiki'
 import { describeWikiGenerateBlock } from './describeWikiGenerateBlock'
 import type { WikiUpdateStartBlock } from './findWikiUpdateStartBlock'
-import type { WikiUpdateOutput } from './wikiUpdateRun'
+import type { WikiUpdateHost, WikiUpdateOutput } from './wikiUpdateRun'
 
 /** Another window's running generation or update, a stopped VS Code watch's reservation or an earlier chat's leftover in the way of a new run: the sentence of the refusal and, where the learner may go on anyway, what the override starts. */
 export type WikiRunInTheWay = { reason: string; override?: () => void }
@@ -33,6 +33,8 @@ export type ClaimedWikiRunMarker = Exclude<
  * What {@link startWikiGenerate} asks of the editor window, each as a closure of the extension's activation, so the start's order lives here and host tests pass stand-ins (Cycle 0055, `WikiRunDependencies`).
  */
 export type WikiGenerateStartDependencies<Holder> = {
+  /** The chat that gets the generation; a refusal quotes a request as that chat calls it. */
+  host: WikiUpdateHost
   /** The resolved Wiki folder and its label. */
   wikiOutput: WikiUpdateOutput
   /** Refuses a link or a file on the output folder's path in the project before anything there is read or made ({@link assertNoLinkOnWikiPath}). */
@@ -140,7 +142,11 @@ async function refusedForBlockOrRun<Holder>(
   if (block) {
     // The cause id goes to the Output record beside the learner's sentence.
     dependencies.refuse(
-      describeWikiGenerateBlock(block, dependencies.wikiOutput.outputLabel),
+      describeWikiGenerateBlock(
+        block,
+        dependencies.wikiOutput.outputLabel,
+        dependencies.host,
+      ),
       undefined,
       block.cause,
     )

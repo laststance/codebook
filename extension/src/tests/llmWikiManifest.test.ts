@@ -4,12 +4,19 @@ import { resolve } from 'node:path'
 import { test } from 'node:test'
 
 import { LLM_WIKI_ROW_ACTIONS } from '../constants'
+import { WIKI_CHAT_HOSTS } from '../utils/createWikiChatChoice'
 
 type Manifest = {
   contributes: {
     viewsContainers: { activitybar: Array<{ id: string; icon: string }> }
     views: { codebook: Array<{ id: string; name: string }> }
     viewsWelcome: Array<{ view: string; when: string; contents: string }>
+    configuration: {
+      properties: Record<
+        string,
+        { enum?: string[]; enumDescriptions?: string[] }
+      >
+    }
     commands: Array<{
       command: string
       title: string
@@ -48,7 +55,7 @@ test('the LLM Wiki view’s welcome content shows only in the none state, per ho
         lines: [
           "Explore this project through source-linked chapters, diagrams and questions, written by your editor's AI.",
           '[Generate LLM Wiki](command:codebook.generateDeepWiki)',
-          "It runs in a new Copilot Chat session, or in the Claude Code extension, and uses that chat's plan. The chat asks you to approve its commands and may ask you to Continue; keep it open. [Choose the chat](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiChat%22%5D)",
+          "It runs in a new Copilot Chat session, in the Claude Code extension or in the Codex extension, and uses that chat's plan. The chat asks you to approve its commands and may ask you to Continue; keep it open. [Choose the chat](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiChat%22%5D)",
           'The Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)',
         ],
       },
@@ -276,5 +283,24 @@ test('the LLM Wiki view’s inline actions carry the decided icons and Title Cas
       LLM_WIKI_ROW_ACTIONS['copy-recovery'].title,
     ],
     ['Try Again', 'Stop Watching', 'Change Location', 'Copy Recovery Request'],
+  )
+})
+
+// Value: protects=a learner who sets the chat by hand: the settings editor offers exactly the chats that Codebook understands, each with what happens there; fails_when=codex is missing from the list, a value that Codebook does not know is offered (the question then comes back at every request), or a description slips to another value
+test('the setting codebook.wikiChat offers every chat that Codebook can send a Wiki request to', async () => {
+  // Arrange
+  const manifest = await readManifest()
+
+  // Act
+  const setting =
+    manifest.contributes.configuration.properties['codebook.wikiChat']
+
+  // Assert
+  assert.deepEqual(setting?.enum, ['ask', 'copilot', 'claude-code', 'codex'])
+  assert.deepEqual(['ask', ...Object.keys(WIKI_CHAT_HOSTS)], setting?.enum)
+  assert.equal(setting?.enumDescriptions?.length, 4)
+  assert.equal(
+    setting?.enumDescriptions?.[3],
+    'Copy the request to the clipboard and open Codex; you paste it into a new chat there and press Enter to start it.',
   )
 })

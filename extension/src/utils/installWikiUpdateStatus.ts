@@ -3,7 +3,8 @@ import type {
   describeWikiUpdate,
   WikiUpdateDescription,
 } from './describeWikiUpdate'
-import type { WikiUpdateStatus } from './wikiUpdateRun'
+import type { WikiRequests } from './wikiRequestsOf'
+import type { WikiUpdateHost, WikiUpdateStatus } from './wikiUpdateRun'
 
 /** What the reader answers at `api/update-status`: the run state, when the site on disk was published (absent while no manifest is readable), which publication it is (absent while the folder holds no publisher's receipt for its manifest) and the reader's source-change stamp. */
 export type WikiUpdateStatusAnswer = WikiUpdateStatus & {
@@ -47,8 +48,8 @@ type WikiUpdatePageSettings = {
   reasonLimitChars: number
   /** Milliseconds in one minute, handed to the embedded sentence writer, which cannot import the constant. */
   msPerMinute: number
-  /** The chat request of the publisher's recovery, handed to the embedded sentence writer like the minute length. */
-  recoveryRequest: string
+  /** The requests that a sentence quotes, by the chat that had the run, handed to the embedded sentence writer like the minute length ({@link WIKI_REQUESTS}). */
+  requestsByHost: Record<WikiUpdateHost, WikiRequests>
   /** Why VS Code's chat asks to approve each step of an update whose output lies outside the project, handed to the embedded sentence writer like the recovery request, so the running line says what the editor says. */
   outsideOutputApprovalsNote: string
   /** What a learner does after they refused a step of VS Code's chat, handed to the embedded sentence writer like the note above, so the running line gives the advice in the extension's one wording. */
@@ -85,7 +86,7 @@ type WikiUpdatePageSettings = {
  *   pathLimit: 3,
  *   reasonLimitChars: 160,
  *   msPerMinute: 60_000,
- *   recoveryRequest: '/codebook Recover the unfinished LLM Wiki publish for this project',
+ *   requestsByHost: WIKI_REQUESTS,
  *   outsideOutputApprovalsNote: 'This Wiki’s output lies outside the project, so the chat will ask to approve each step there; an output inside the project (codebook.wikiOutputDirectory) needs none.',
  *   refusedStepAdvice: 'If you refuse a step of the chat, press Cancel',
  *   missingPageTextDelayMs: 150,
@@ -552,7 +553,11 @@ export function installWikiUpdateStatus(
       pathLimit: settings.pathLimit,
       reasonLimitChars: settings.reasonLimitChars,
       msPerMinute: settings.msPerMinute,
-      recoveryRequest: settings.recoveryRequest,
+      // A chat that only a newer extension knows gets the requests of VS Code's own.
+      requests:
+        settings.requestsByHost[
+          'host' in lastAnswer ? lastAnswer.host : 'vscode'
+        ] ?? settings.requestsByHost.vscode,
       outsideOutputApprovalsNote: settings.outsideOutputApprovalsNote,
       refusedStepAdvice: settings.refusedStepAdvice,
       // The page shows the freshness label above the update line.

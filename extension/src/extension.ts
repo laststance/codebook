@@ -81,15 +81,18 @@ import {
   WIKI_CLAUDE_PANEL_BUSY_SENTENCE,
   WIKI_CLAUDE_PANEL_STALLED_SENTENCE,
   WIKI_CLAUDE_WATCH_TOOLTIP,
+  WIKI_CODEX_PANEL_BUSY_SENTENCE,
+  WIKI_CODEX_PANEL_STALLED_SENTENCE,
+  WIKI_CODEX_WATCH_TOOLTIP,
   WIKI_CURSOR_TERMINATION_GRACE_MS,
   WIKI_DEVIN_PANEL_BUSY_SENTENCE,
   WIKI_DEVIN_PANEL_STALLED_SENTENCE,
   WIKI_DEVIN_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
-  WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
   WIKI_DEVIN_WATCH_TOOLTIP,
   WIKI_ENTRY_FILE,
   WIKI_MANIFEST_FILE,
   WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE,
+  WIKI_QUESTION_CHAT_UNDECIDED_SENTENCE,
   WIKI_RUN_SILENCE_LIMIT_MS,
   WIKI_RUN_STARTING_SENTENCE,
   WIKI_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
@@ -132,6 +135,7 @@ import {
   deployDevinSkill,
   hasInstalledAntigravitySkill,
   hasInstalledClaudeSkill,
+  hasInstalledCodexSkill,
   hasInstalledDevinSkill,
   removeManagedCursorSkill,
   removeManagedDevinSkill,
@@ -229,11 +233,16 @@ import {
   classifyWikiUpdateEnd,
   type WikiUpdateEndFacts,
 } from './utils/classifyWikiUpdateEnd'
+import { claudeWikiChat } from './utils/claudeWikiChat'
+import { codexWikiChat } from './utils/codexWikiChat'
 import { continueAfterLateRead } from './utils/continueAfterLateRead'
 import { createExclusiveEditorPanelGuard } from './utils/createExclusiveEditorPanelGuard'
 import { createSavedSessionStore } from './utils/createSavedSessionStore'
 import { createSideChatSetup } from './utils/createSideChatSetup'
-import { createWikiChatChoice } from './utils/createWikiChatChoice'
+import {
+  createWikiChatChoice,
+  WIKI_CHAT_HOSTS,
+} from './utils/createWikiChatChoice'
 import {
   currentStorageOwner,
   useEditorMachineId,
@@ -288,6 +297,7 @@ import {
   formatCodebookDiagnostic,
   type CodebookDiagnostic,
 } from './utils/formatCodebookDiagnostic'
+import { handWikiQuestionToCodex } from './utils/handWikiQuestionToCodex'
 import {
   checkAntigravityWikiCommandsWithin,
   describeAntigravityWikiHandOver,
@@ -297,6 +307,11 @@ import {
   describeClaudeWikiHandOver,
   handWikiRequestToClaude,
 } from './utils/handWikiRequestToClaude'
+import {
+  codexPasteNotice,
+  describeCodexWikiHandOver,
+  handWikiRequestToCodex,
+} from './utils/handWikiRequestToCodex'
 import {
   checkDevinWikiCommandsWithin,
   describeDevinWikiHandOver,
@@ -332,6 +347,8 @@ import {
   recordOwedDevinTakeBack,
   type OwedDevinTakeBack,
 } from './utils/owedDevinTakeBack'
+import type { PanelWikiChat, PanelWikiHost } from './utils/panelWikiChat'
+import { pasteKeysOf } from './utils/pasteKeysOf'
 import { prefillAntigravityWikiQuestion } from './utils/prefillAntigravityWikiQuestion'
 import { prefillClaudeWikiQuestion } from './utils/prefillClaudeWikiQuestion'
 import { prefillDevinWikiQuestion } from './utils/prefillDevinWikiQuestion'
@@ -544,7 +561,7 @@ export function activate(
   let devinRemovalsBegun = 0
   /** Count of confirmed Codebook: Remove Devin Desktop Setup runs currently in flight (including while waiting for an active Wiki skill step to settle) so new Devin Wiki skill steps refuse immediately instead of racing. */
   let devinRemovalsInFlight = 0
-  /** Active AbortController for the skill step of a Browser Q&A question in Devin Local or Claude Code, so the removal of that skill and a closing window can abort and await it alongside Generate/Update skill steps. */
+  /** Active AbortController for the skill step of a Browser Q&A question for a chat with a managed skill, so the removal of that skill and a closing window can abort and await it alongside Generate/Update skill steps. */
   let questionSkillStepStop: AbortController | undefined
   /** The Set Up AI Chat command of this Antigravity window that has not answered yet, which a second command joins and the removal waits for; a command whose write of the saved setup outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} has answered, while its run goes on in the saved setup's queue as {@link antigravityBackgroundSetup} ({@link answerAntigravitySetup}). */
   let antigravitySetup: Promise<void> | undefined
@@ -575,6 +592,13 @@ export function activate(
       vscode.commands.executeCommand(command, ...argument),
     WIKI_CLAUDE_PANEL_BUSY_SENTENCE,
     WIKI_CLAUDE_PANEL_STALLED_SENTENCE,
+  )
+  /** Shared window-local guard over the Codex extension and the clipboard, so a Wiki run and a Wiki question never replace each other's request before it is pasted. */
+  const codexPanelGuard = createExclusiveEditorPanelGuard(
+    (command, ...argument) =>
+      vscode.commands.executeCommand(command, ...argument),
+    WIKI_CODEX_PANEL_BUSY_SENTENCE,
+    WIKI_CODEX_PANEL_STALLED_SENTENCE,
   )
   /** What this window still runs after its Devin Desktop command answered because a step waited {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} on storage, with the step it waits on now; while it is set, setup and removal refuse at once ({@link assertNoDevinBackgroundWork}). */
   let devinBackgroundWork: DevinLapse | undefined
@@ -690,19 +714,112 @@ export function activate(
   context.subscriptions.push(claudeCode, codex)
   /** The editor host as the LLM Wiki code names it ({@link WikiUpdateHost}). */
   const wikiHost: WikiUpdateHost = wikiHostOf(editorKind)
-  /** Which chat of a VS Code window gets its Wiki requests: Copilot Chat or the Claude Code extension. */
+  /** Which chat of a VS Code window gets its Wiki requests: Copilot Chat, the Claude Code extension or the Codex extension. */
   const wikiChatChoice = createWikiChatChoice({
     editor: vscode,
-    platform: process.platform,
-    readClaudeVersion: () => {
-      const extension = claudeCode.current()
-      if (!extension) return undefined
-      const version: unknown = extension.packageJSON?.version
-      return typeof version === 'string' ? version : ''
-    },
-    isClaudeSkillInstalled: () =>
-      hasInstalledClaudeSkill(context.globalStorageUri.fsPath),
+    sideChats: [
+      claudeWikiChat({
+        platform: process.platform,
+        readVersion: () => {
+          const extension = claudeCode.current()
+          if (!extension) return undefined
+          const version: unknown = extension.packageJSON?.version
+          return typeof version === 'string' ? version : ''
+        },
+        isSkillInstalled: () =>
+          hasInstalledClaudeSkill(context.globalStorageUri.fsPath),
+      }),
+      codexWikiChat({
+        platform: process.platform,
+        isInstalled: () => codex.current() !== undefined,
+        isSkillInstalled: () =>
+          hasInstalledCodexSkill(context.globalStorageUri.fsPath),
+      }),
+    ],
   })
+  /** Names the chat that a sentence means which quotes a request for "the editor chat": the window's own, or in VS Code the one that Wiki requests go to. It never asks. @example await wikiRequestHost() // => 'codex' for a learner who chose Codex */
+  const wikiRequestHost = async (): Promise<WikiUpdateHost> =>
+    wikiHost === 'vscode'
+      ? WIKI_CHAT_HOSTS[await wikiChatChoice.expected()]
+      : wikiHost
+  /** Lists every command of this editor, for the hand-overs that look for a chat's own. */
+  const listEditorCommands = () => vscode.commands.getCommands(true)
+  /** Writes a request to the clipboard for Codex, whose prompt nothing can fill; the clipboard is never read. */
+  const copyForCodex = (text: string): Thenable<void> =>
+    vscode.env.clipboard.writeText(text)
+  /** Names the keys that paste on the learner's computer. */
+  const pasteKeys = (): string =>
+    pasteKeysOf(process.platform, vscode.env.remoteName !== undefined)
+  /** What a Wiki request and a question of the Wiki page need of each chat that Codebook reaches by commands; every place that treats those chats apart reads it here. */
+  const PANEL_WIKI_CHATS: Record<PanelWikiHost, PanelWikiChat> = {
+    antigravity: {
+      guard: antigravityPanelGuard,
+      checkedSkill: undefined,
+      refusal: (runKind) =>
+        checkAntigravityWikiCommandsWithin({
+          getCommands: listEditorCommands,
+          runKind,
+          timeoutMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
+        }),
+      describeHandOver: describeAntigravityWikiHandOver,
+      handOver: handWikiRequestToAntigravity,
+      handOverQuestion: prefillAntigravityWikiQuestion,
+      watchTooltip: WIKI_ANTIGRAVITY_WATCH_TOOLTIP,
+    },
+    devin: {
+      guard: devinPanelGuard,
+      checkedSkill: 'devin',
+      refusal: (runKind) =>
+        checkDevinWikiCommandsWithin({
+          getCommands: listEditorCommands,
+          runKind,
+          timeoutMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
+        }),
+      describeHandOver: describeDevinWikiHandOver,
+      handOver: handWikiRequestToDevin,
+      handOverQuestion: prefillDevinWikiQuestion,
+      watchTooltip: WIKI_DEVIN_WATCH_TOOLTIP,
+    },
+    claude: {
+      guard: claudePanelGuard,
+      checkedSkill: 'claude',
+      refusal: async () => wikiChatChoice.refusalOf('claude-code'),
+      describeHandOver: describeClaudeWikiHandOver,
+      handOver: handWikiRequestToClaude,
+      handOverQuestion: prefillClaudeWikiQuestion,
+      watchTooltip: WIKI_CLAUDE_WATCH_TOOLTIP,
+    },
+    codex: {
+      guard: codexPanelGuard,
+      checkedSkill: 'codex',
+      refusal: async () => wikiChatChoice.refusalOf('codex'),
+      describeHandOver: (runKind) =>
+        describeCodexWikiHandOver(runKind, pasteKeys()),
+      handOver: async (options) => {
+        const handOver = await handWikiRequestToCodex({
+          ...options,
+          copyText: copyForCodex,
+        })
+        // The learner has to act now: nothing on the screen but this says that a request waits on the clipboard.
+        if (handOver.outcome === 'working')
+          void showNotice(
+            'information',
+            codexPasteNotice(options.runKind, pasteKeys()),
+          )
+        return handOver
+      },
+      handOverQuestion: (options) =>
+        handWikiQuestionToCodex({
+          ...options,
+          copyText: copyForCodex,
+          pasteKeys: pasteKeys(),
+        }),
+      watchTooltip: WIKI_CODEX_WATCH_TOOLTIP,
+    },
+  }
+  /** Finds what a Wiki request needs of a run's chat; `undefined` for VS Code's own chat and for Cursor, which take a request another way. @example panelWikiChatOf('claude')?.watchTooltip */
+  const panelWikiChatOf = (host: WikiUpdateHost): PanelWikiChat | undefined =>
+    host === 'vscode' || host === 'cursor' ? undefined : PANEL_WIKI_CHATS[host]
   /** The URI scheme of the editor serving this window's Wiki reader. */
   const wikiEditorScheme = wikiEditorSchemeOf(editorKind)
   /** Whether a Devin setup run of this window is between its provisional save and its commit or rollback: only then does the provisional workspace count as the setup ({@link effectiveDevinSetupOf}), so a sync during the run does not unmark the run's own mark. */
@@ -909,7 +1026,7 @@ export function activate(
     /** When that watch ended and the kind of its run. */
     watchEndedAtMs: number
     runKind: WikiRunKind
-    /** The chat whose watch left this reservation, which its marker names; a chat outside this window's process (Antigravity, Devin Local, Claude Code) keeps the reservation on disk across a close or reload, as it can still publish. */
+    /** The chat whose watch left this reservation, which its marker names; a chat outside this window's process (Antigravity, Devin Local, Claude Code, Codex) keeps the reservation on disk across a close or reload, as it can still publish. */
     host: WikiUpdateHost
     /** Whether this window wrote back another window's marker after a refused start: that marker is the original owner's, whose chat may still publish, so this window's shutdown leaves it on disk. A later start reads that owner's marker from the disk, never from this entry ({@link claimWikiRunMarker}). Absent for this window's own reservation. */
     isWrittenBack?: boolean
@@ -1077,7 +1194,7 @@ export function activate(
     controller: AbortController
     /** Workspace folder-change generation captured when the run selected its project so Antigravity/Devin hand-over aborts before sending if the workspace switched meanwhile. */
     folderGeneration: number
-    /** The skill removals of this window begun when the run started, so the hand-over places nothing in Devin Local or Claude Code once the learner removes the skill the request names. */
+    /** The skill removals of this window begun when the run started, so the hand-over gives a chat nothing once the learner removes the skill the request names. */
     removalsBefore: SkillRemovalCounts
     /** The Cursor agent's exit code or signal where its process closed without a clean exit; the run's Output record names it ({@link wikiRunRecord}). */
     agentExit?: WikiAgentExit
@@ -4440,7 +4557,7 @@ export function activate(
   ): Promise<Watched> => {
     // An editor without the status bar API still runs the watch, without a Cancel.
     if (!vscode.window.createStatusBarItem) return work()
-    const watchTooltip = WIKI_WATCH_TOOLTIPS[run.host]
+    const watchTooltip = panelWikiChatOf(run.host)?.watchTooltip
     const entry = showWikiChatWatchStatus(
       vscode.window,
       vscode.StatusBarAlignment.Right,
@@ -4518,12 +4635,6 @@ export function activate(
   const CURSOR_RUN_PROGRESS_TITLES: Record<WikiRunKind, string> = {
     update: 'Updating LLM Wiki with Cursor Agent',
     generate: 'Generating the LLM Wiki in cursor-agent…',
-  }
-  /** The tooltip of the watch's status bar entry for each chat that is not VS Code's own, whose tooltip is the entry's default. */
-  const WIKI_WATCH_TOOLTIPS: Partial<Record<WikiUpdateHost, string>> = {
-    antigravity: WIKI_ANTIGRAVITY_WATCH_TOOLTIP,
-    claude: WIKI_CLAUDE_WATCH_TOOLTIP,
-    devin: WIKI_DEVIN_WATCH_TOOLTIP,
   }
   /** What a Cursor run says when the opened repository changed while its agent worked, by the run's kind (Cycle 0055, D5). */
   const REPOSITORY_CHANGED_SENTENCES: Record<WikiRunKind, string> = {
@@ -5026,14 +5137,11 @@ export function activate(
     }
     return true
   }
-  /** Hands a Wiki generate or update prompt to Antigravity's Agent panel or Devin Local under its exclusive panel guard and finishes the run immediately when hand-over fails, cancels, or hits window shutdown; returns `true` only when the publish watch should begin. */
+  /** Hands a Wiki generate or update prompt to a chat that Codebook reaches by commands ({@link PANEL_WIKI_CHATS}) under its exclusive panel guard and finishes the run immediately when hand-over fails, cancels, or hits window shutdown; returns `true` only when the publish watch should begin. */
   const handOffPanelWikiRun = async (
     run: WikiRun,
     query: string,
-    panel: {
-      guard: typeof antigravityPanelGuard
-      handOver: typeof handWikiRequestToAntigravity
-    },
+    panel: PanelWikiChat,
   ): Promise<boolean> => {
     const busyReason = panel.guard.busyReason()
     if (busyReason !== undefined) {
@@ -5048,7 +5156,7 @@ export function activate(
       panel.handOver({
         query,
         runKind: run.kind,
-        getCommands: () => vscode.commands.getCommands(true),
+        getCommands: listEditorCommands,
         runCommand,
         signal: run.controller.signal,
         commandTimeoutMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
@@ -5056,11 +5164,11 @@ export function activate(
           if (workspaceFolderGeneration !== run.folderGeneration)
             throw new Error(REPOSITORY_CHANGED_SENTENCES[run.kind])
           if (
-            (run.host === 'devin' || run.host === 'claude') &&
-            isSkillRemovalBlocking(run.host, run.removalsBefore)
+            panel.checkedSkill &&
+            isSkillRemovalBlocking(panel.checkedSkill, run.removalsBefore)
           )
             throw new Error(
-              `Codebook is removing the managed ${skillHostLabel(run.host)} skill in this window. Try again when the removal has finished.`,
+              `Codebook is removing the managed ${skillHostLabel(panel.checkedSkill)} skill in this window. Try again when the removal has finished.`,
             )
         },
       }),
@@ -5072,14 +5180,19 @@ export function activate(
     run: WikiRun,
     query: string,
   ): Promise<WikiChatStart | undefined> => {
+    // VS Code's chat reads the skill folders of Claude Code and of Codex too, and may open that copy instead of this extension's.
     const managedSkillDocumentPaths =
       (await waitWithin(
-        verifiedManagedSkillWikiDocumentPaths(
-          'claude',
-          context.globalStorageUri.fsPath,
-          undefined,
-          skillDeploymentOptions(),
-        ).catch(() => []),
+        Promise.all(
+          (['claude', 'codex'] as const).map((skillHost) =>
+            verifiedManagedSkillWikiDocumentPaths(
+              skillHost,
+              context.globalStorageUri.fsPath,
+              undefined,
+              skillDeploymentOptions(),
+            ).catch(() => []),
+          ),
+        ).then((paths) => paths.flat()),
         {
           timeoutMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
           signal: run.controller.signal,
@@ -5134,22 +5247,6 @@ export function activate(
     }
     return chatStart
   }
-  /** Returns the panel-based Wiki hand-over target of a run for Antigravity, Devin Desktop or the Claude Code extension, or `undefined` for VS Code's own chat and Cursor. */
-  const panelWikiHandOverTarget = (host: WikiUpdateHost) => {
-    if (host === 'claude')
-      return { guard: claudePanelGuard, handOver: handWikiRequestToClaude }
-    if (isAntigravityHost)
-      return {
-        guard: antigravityPanelGuard,
-        handOver: handWikiRequestToAntigravity,
-      }
-    if (isDevinHost)
-      return {
-        guard: devinPanelGuard,
-        handOver: handWikiRequestToDevin,
-      }
-    return undefined
-  }
   /**
    * Begins a run whose start checks passed and whose marker is claimed, generation or update alike, and hands its request to the editor agent: VS Code's chat in a session of its own, Antigravity's Agent panel in a new conversation, Devin Local in a new session, or the Cursor agent CLI; called by {@link updateDeepWiki} and {@link generateDeepWiki}.
    * Every step from the run's begin to the hand-over is guarded: one that throws ends the run as failed with what was thrown, so this window does not stay "already running" with its marker in place.
@@ -5173,7 +5270,7 @@ export function activate(
     }
     // Ends the opening of a VS Code, Antigravity or Devin start: the closing window no longer finds it and stops waiting for it. Nothing to end before the opening began, and for Cursor.
     let endOpening = (): void => {}
-    const panelTarget = panelWikiHandOverTarget(run.host)
+    const panelTarget = panelWikiChatOf(run.host)
     // Every step from the run's begin to the hand-over is guarded: one that throws ends the run as failed with what was thrown, so this window does not stay "already updating" with its marker in place.
     try {
       wikiUpdateRun.begin(
@@ -5363,27 +5460,7 @@ export function activate(
   const chooseWikiRunHost = async (): Promise<WikiUpdateHost | undefined> => {
     if (wikiHost !== 'vscode') return wikiHost
     const chat = await wikiChatChoice.choose()
-    return chat === 'claude-code' ? 'claude' : chat && wikiHost
-  }
-  /** Checks whether the chat of a run can take its request before start checks or modal confirmation: the Claude Code extension's version, or, within the command bound, the panel commands of an Antigravity or Devin Desktop build; returns `undefined` on other hosts or when nothing is missing. */
-  const checkWikiPanelUnavailable = async (
-    runKind: WikiRunKind,
-    host: WikiUpdateHost,
-  ): Promise<string | undefined> => {
-    if (host === 'claude') return wikiChatChoice.claudeRefusal()
-    if (isAntigravityHost)
-      return checkAntigravityWikiCommandsWithin({
-        getCommands: () => vscode.commands.getCommands(true),
-        runKind,
-        timeoutMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
-      })
-    if (isDevinHost)
-      return checkDevinWikiCommandsWithin({
-        getCommands: () => vscode.commands.getCommands(true),
-        runKind,
-        timeoutMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
-      })
-    return undefined
+    return chat && WIKI_CHAT_HOSTS[chat]
   }
   /**
    * Records an update's start that threw as a failed start with its reason, for the page that waits for it and for the Output record, and throws the error on; called by {@link updateDeepWiki} and {@link prepareManagedSkillForUpdate}.
@@ -5422,8 +5499,8 @@ export function activate(
         const host = confirmed?.host ?? (await chooseWikiRunHost())
         // The learner dismissed the question which chat takes the request.
         if (host === undefined) return
-        // Fail fast before checking files or claiming a marker if the chat cannot take the request (an Antigravity or Devin Desktop build without its panel commands, a Claude Code extension that is missing or too old).
-        const unavailable = await checkWikiPanelUnavailable('update', host)
+        // Fail fast before checking files or claiming a marker if the chat cannot take the request (an Antigravity or Devin Desktop build without its panel commands, a Claude Code extension that is missing or too old, a missing Codex extension).
+        const unavailable = await panelWikiChatOf(host)?.refusal('update')
         if (unavailable !== undefined) {
           refuseWikiStart(host, wikiOutput, unavailable)
           return
@@ -5617,14 +5694,11 @@ export function activate(
     wikiOutput: WikiUpdateOutput,
     host: WikiUpdateHost,
   ): Promise<'generate' | 'change-location' | undefined> => {
-    let chatHandOver = ''
-    if (host === 'claude') chatHandOver = describeClaudeWikiHandOver('generate')
-    else if (isAntigravityHost)
-      chatHandOver = describeAntigravityWikiHandOver('generate')
-    else if (isDevinHost) chatHandOver = describeDevinWikiHandOver('generate')
-    else if (!isCursorHost)
+    // Cursor's agent runs as a program, so nothing is handed to a chat there.
+    let chatHandOver = panelWikiChatOf(host)?.describeHandOver('generate') ?? ''
+    if (host === 'vscode')
       chatHandOver = describeWikiChatHandOver(
-        await vscode.commands.getCommands(true),
+        await listEditorCommands(),
         'generate',
       )
     const confirmation = describeWikiGenerateConfirmation({
@@ -5811,7 +5885,7 @@ export function activate(
     }
   }
   /**
-   * Readies the user-level skill that a Browser Q&A question names, before the question is placed in Devin Local or Claude Code; serialized with the Generate and Update skill steps, bounded, and ended by the closed browser tab or a removal of that skill.
+   * Readies the user-level skill that a Browser Q&A question names, before the question is handed to that chat; serialized with the Generate and Update skill steps, bounded, and ended by the closed browser tab or a removal of that skill.
    * @param skillHost - The chat that gets the question.
    * @param requestSignal - Aborts when the reader page no longer waits for the question.
    * @param removalsBefore - The removals counted when the question arrived ({@link skillRemovalsNow}).
@@ -5819,7 +5893,7 @@ export function activate(
    * @example await prepareWikiSkillForQuestion('claude', signal, removalsBefore)
    */
   const prepareWikiSkillForQuestion = async (
-    skillHost: 'devin' | 'claude',
+    skillHost: SkillHost,
     requestSignal: AbortSignal,
     removalsBefore: SkillRemovalCounts,
   ): Promise<void> => {
@@ -5933,13 +6007,14 @@ export function activate(
         if (host === undefined) return
         askedHost = host
         // Refuse cleanly before modal confirmation or marker claim if the chat cannot take the request: an Antigravity or Devin Desktop build without its panel commands (bounded so stalled discovery never blocks retries), a Claude Code extension that is missing or too old.
-        const unavailable = await checkWikiPanelUnavailable('generate', host)
+        const unavailable = await panelWikiChatOf(host)?.refusal('generate')
         if (unavailable !== undefined) {
           refuseWikiGenerate(host, wikiOutput, unavailable)
           return
         }
         const { outputDirectory } = wikiOutput
         const start = await startWikiGenerate({
+          host,
           wikiOutput,
           assertPathHeld: () =>
             assertNoLinkOnWikiPath(outputDirectory, projectRoot),
@@ -6068,24 +6143,15 @@ export function activate(
           'Cursor Agent runs without further prompts and can edit files and run commands in this project.',
         outputDirectory,
       }
-    if (isAntigravityHost)
+    const panelChat = panelWikiChatOf(host)
+    if (panelChat)
       return {
-        agentAccess: `${describeAntigravityWikiHandOver('update')}${isOutputOutsideProject ? ` Output folder: ${outputDirectory}.` : ''}`,
-        outputDirectory,
-      }
-    if (host === 'claude')
-      return {
-        agentAccess: `${describeClaudeWikiHandOver('update')}${isOutputOutsideProject ? ` Output folder: ${outputDirectory}.` : ''}`,
-        outputDirectory,
-      }
-    if (isDevinHost)
-      return {
-        agentAccess: `${describeDevinWikiHandOver('update')}${isOutputOutsideProject ? ` Output folder: ${outputDirectory}.` : ''}`,
+        agentAccess: `${panelChat.describeHandOver('update')}${isOutputOutsideProject ? ` Output folder: ${outputDirectory}.` : ''}`,
         outputDirectory,
       }
     // The request starts a new chat where the editor has one, and the chat asks to approve every step outside the workspace; the learner should know both before confirming.
     return {
-      agentAccess: `${describeWikiChatHandOver(await vscode.commands.getCommands(true))}${isOutputOutsideProject ? ` ${WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE}` : ''}`,
+      agentAccess: `${describeWikiChatHandOver(await listEditorCommands())}${isOutputOutsideProject ? ` ${WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE}` : ''}`,
       outputDirectory,
     }
   }
@@ -6132,7 +6198,7 @@ export function activate(
     // The learner dismissed the question which chat takes the request; the page keeps its state.
     if (host === undefined) return
     // If this Antigravity or Devin Desktop build lacks the panel hand-over commands, or Claude Code cannot take the request, record the refusal directly from this lookup instead of invoking updateDeepWiki unconfirmed (closing any TOCTOU window if commands finish registering between lookups).
-    const unavailable = await checkWikiPanelUnavailable('update', host)
+    const unavailable = await panelWikiChatOf(host)?.refusal('update')
     if (unavailable !== undefined) {
       await runWikiAttempt('update', async () => {
         const place = await wikiRunPlaceFor({ host, projectRoot })
@@ -6415,7 +6481,7 @@ export function activate(
             )
               throw new Error('The opened repository changed. Reopen its Wiki.')
           }
-          /** Handles a browser Wiki question when the editor exposes no `vscode.lm` chat models: runs Cursor CLI Q&A, prefills Antigravity's Agent panel without auto-sending, or opens the host chat fallback. */
+          /** Handles a browser Wiki question when the editor exposes no `vscode.lm` chat models: runs Cursor CLI Q&A, hands the question to the chat that takes this window's Wiki requests without sending it, or opens the host chat fallback. */
           const answerWithoutLmModels = async (
             question: string,
             sources: Parameters<Parameters<typeof startDeepWikiReader>[2]>[1],
@@ -6451,7 +6517,7 @@ export function activate(
               signal.throwIfAborted()
             }
             /** What a question for a chat with a managed skill needs: that skill, and a look for a removal of it or a closing window right before the question is placed. */
-            const skillStepsFor = (skillHost: 'devin' | 'claude') => ({
+            const skillStepsFor = (skillHost: SkillHost) => ({
               prepareSkill: (): Promise<void> =>
                 prepareWikiSkillForQuestion(skillHost, signal, removalsBefore),
               verifyStillValid: async (): Promise<void> => {
@@ -6466,59 +6532,51 @@ export function activate(
                   )
               },
             })
-            if (isAntigravityHost || isDevinHost) {
-              const query = wikiChatQuestion(
-                skillCommandOf(wikiHost),
-                join(outputDirectory, WIKI_MANIFEST_FILE),
-                question,
-                earlierQuestionsOf(run.earlierTurns),
-              )
-              const panelGuard = isAntigravityHost
-                ? antigravityPanelGuard
-                : devinPanelGuard
-              return panelGuard.runExclusive((runCommand) =>
-                isAntigravityHost
-                  ? prefillAntigravityWikiQuestion({
-                      query,
-                      getCommands: () => vscode.commands.getCommands(true),
-                      runCommand,
-                      verifyStillValid,
-                      signal,
-                      commandTimeoutMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
-                    })
-                  : prefillDevinWikiQuestion({
-                      query,
-                      getCommands: () => vscode.commands.getCommands(true),
-                      runCommand,
-                      ...skillStepsFor('devin'),
-                      signal,
-                      commandTimeoutMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
-                    }),
-              )
-            }
-            const { outputDirectory: currentOutputDirectory } =
-              await currentDeepWiki()
-            const query = wikiChatQuestion(
-              '/codebook',
-              join(currentOutputDirectory, WIKI_MANIFEST_FILE),
-              question,
-              earlierQuestionsOf(run.earlierTurns),
-            )
-            // Without a model Copilot Chat cannot answer either, so a Claude Code extension that can take it gets the question unless the learner chose Copilot Chat.
-            if (wikiChatChoice.chooseWithoutModel() === 'claude-code') {
-              const refusal = wikiChatChoice.claudeRefusal()
-              if (refusal !== undefined) throw new Error(refusal)
-              return claudePanelGuard.runExclusive((runCommand) =>
-                prefillClaudeWikiQuestion({
-                  query,
-                  getCommands: () => vscode.commands.getCommands(true),
+            /** Hands the question to a chat that Codebook reaches by commands; answers the sentence for the page. */
+            const askPanelChat = (
+              host: PanelWikiHost,
+              wikiDirectory: string,
+            ): Promise<{ handoff: string }> => {
+              const chat = PANEL_WIKI_CHATS[host]
+              return chat.guard.runExclusive((runCommand) =>
+                chat.handOverQuestion({
+                  query: wikiChatQuestion(
+                    skillCommandOf(host),
+                    join(wikiDirectory, WIKI_MANIFEST_FILE),
+                    question,
+                    earlierQuestionsOf(run.earlierTurns),
+                  ),
+                  getCommands: listEditorCommands,
                   runCommand,
-                  ...skillStepsFor('claude'),
+                  ...(chat.checkedSkill
+                    ? skillStepsFor(chat.checkedSkill)
+                    : { verifyStillValid }),
                   signal,
                   commandTimeoutMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
                 }),
               )
             }
+            // Antigravity and Devin Desktop have one chat, their own.
+            if (wikiHost !== 'vscode' && wikiHost !== 'cursor')
+              return askPanelChat(wikiHost, outputDirectory)
+            const { outputDirectory: currentOutputDirectory } =
+              await currentDeepWiki()
+            // Without a model Copilot Chat cannot answer either, so a chat of another extension that can take the question gets it unless the learner chose Copilot Chat.
+            const chosenChat = await wikiChatChoice.chooseWithoutModel()
+            if (chosenChat === 'undecided')
+              throw new Error(WIKI_QUESTION_CHAT_UNDECIDED_SENTENCE)
+            const chatHost = WIKI_CHAT_HOSTS[chosenChat]
+            if (chatHost !== 'vscode') {
+              const refusal = wikiChatChoice.refusalOf(chosenChat)
+              if (refusal !== undefined) throw new Error(refusal)
+              return askPanelChat(chatHost, currentOutputDirectory)
+            }
+            const query = wikiChatQuestion(
+              skillCommandOf('vscode'),
+              join(currentOutputDirectory, WIKI_MANIFEST_FILE),
+              question,
+              earlierQuestionsOf(run.earlierTurns),
+            )
             await verifyStillValid()
             await vscode.commands.executeCommand('workbench.action.chat.open', {
               query,
@@ -6806,6 +6864,7 @@ export function activate(
           readMarker: (outputDirectory) =>
             readLiveWikiUpdateMarker(outputDirectory, LLM_WIKI_VIEW_WINDOW_ID),
           ownWindowId: wikiWindowId,
+          requestHost: wikiRequestHost,
           isStartUnderWay: () => wikiStart !== undefined,
           hasPublishEndedWait: hasWikiPublishEndedWait,
           readOpenDraft: openWikiDraftOf,
@@ -6871,9 +6930,7 @@ export function activate(
         findWikiLocation: wikiLocation,
         recordFailure: recordLlmWikiFailure,
         host: wikiHost,
-        recoveryRequest: isDevinHost
-          ? WIKI_DEVIN_UPDATE_RECOVERY_REQUEST
-          : undefined,
+        requestHost: wikiRequestHost,
       }),
     )
   }

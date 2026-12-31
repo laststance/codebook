@@ -70,33 +70,29 @@ export type PanelQuestionPrefillInput = {
 }
 
 /**
- * Runs one editor command synchronously after checking `wait.signal.aborted` under a bounded wait without letting late rejections escape unhandled.
+ * Starts one step of a hand-over (an editor command, or the copy of a request) synchronously after checking `wait.signal.aborted` under a bounded wait without letting late rejections escape unhandled.
  *
- * Why: invoking `runCommand` synchronously right after checking `signal.aborted` closes the microtask gap where an abort queued before dispatch could still execute a send or prefill command, and derives `wasInvoked` directly from whether `runCommand` actually ran.
+ * Why: starting the step synchronously right after checking `signal.aborted` closes the microtask gap where an abort queued before dispatch could still execute a send or prefill command, and derives `wasInvoked` directly from whether the step actually ran.
  * Trigger: called by {@link runBoundedPanelHandOver} for each editor panel command.
  *
- * @param command - Editor command ID to invoke.
- * @param args - Positional arguments passed to `runCommand`.
- * @param runCommand - Editor command invoker.
+ * @param start - Runs the step's command.
  * @param wait - Timeout and abort controls.
- * @returns Whether the command succeeded, aborted, timed out, or threw, and whether `runCommand` was invoked.
+ * @returns Whether the step succeeded, aborted, timed out, or threw, and whether it was started.
  *
  * @example
  * ```ts
- * await runBoundedEditorCommand('devin.sendTextToChat', ['/devin:codebook Update'], runCommand, wait)
+ * await runBoundedEditorCommand(() => runCommand('devin.sendTextToChat', '/devin:codebook Update'), wait)
  * // => { state: 'ok', wasInvoked: true }
  * ```
  */
 async function runBoundedEditorCommand(
-  command: string,
-  args: unknown[],
-  runCommand: (command: string, ...argument: unknown[]) => PromiseLike<unknown>,
+  start: () => PromiseLike<unknown>,
   wait: BoundedWait,
 ): Promise<BoundedCommandOutcome> {
   if (wait.signal.aborted) return { state: 'aborted', wasInvoked: false }
   let pending: PromiseLike<unknown>
   try {
-    pending = runCommand(command, ...args)
+    pending = start()
   } catch (error) {
     return { state: 'threw', error, wasInvoked: true }
   }
@@ -215,7 +211,7 @@ async function checkHandOverContext(
  * Why: Antigravity (`startNewConversation` -> `addContext` -> `triggerSend`) and Devin Desktop (`openNewConversation(false)` -> `sendTextToChat(query)`) share the exact same pre-send vs post-send reservation state machine and folder-switch guards.
  * Trigger: called by {@link handWikiRequestToAntigravity} and {@link handWikiRequestToDevin}.
  *
- * @param options - Command list lookup, command invoker, ordered pre-send steps, final boundary step, timeout/abort controls, and host-specific wording builders.
+ * @param options - Command list lookup, command invoker, the pre-send steps for the commands the editor has, final boundary step, timeout/abort controls, and host-specific wording builders.
  * @returns `{ outcome: 'working' }`, `{ outcome: 'cancelled', wasSendInvoked }`, or `{ outcome: 'failed', reason, mayBeReplacedLater? }`.
  *
  * @example
@@ -230,8 +226,10 @@ export async function runBoundedPanelHandOver(options: {
   commandTimeoutMs: number
   validateContext?: () => Promise<void> | void
   sleep?: (delayMs: number, signal: AbortSignal) => Promise<void>
-  preSendSteps: readonly PanelPreSendStep[]
-  finalStep: { command: string; args: unknown[] }
+  /** The commands before the request is placed, chosen from those that the editor has. */
+  preSendSteps: (commands: readonly string[]) => readonly PanelPreSendStep[]
+  /** Places or sends the request. */
+  finalStep: () => PromiseLike<unknown>
   unavailableReason: (commands: readonly string[]) => string | undefined
   failBeforeSend: (
     stepLabel: string,
@@ -264,13 +262,11 @@ export async function runBoundedPanelHandOver(options: {
   if (unavailable !== undefined)
     return { outcome: 'failed', reason: unavailable }
 
-  for (const step of options.preSendSteps) {
+  for (const step of options.preSendSteps(listed.commands)) {
     const contextFailure = await checkHandOverContext(options.validateContext)
     if (contextFailure) return contextFailure
     const result = await runBoundedEditorCommand(
-      step.command,
-      step.args,
-      options.runCommand,
+      () => options.runCommand(step.command, ...step.args),
       wait,
     )
     if (result.state === 'aborted')
@@ -282,12 +278,7 @@ export async function runBoundedPanelHandOver(options: {
   const beforeFinal = await checkHandOverContext(options.validateContext)
   if (beforeFinal) return beforeFinal
   // Exact Stop/Reload boundary: aborting or switching folders before this command never invokes it.
-  const sent = await runBoundedEditorCommand(
-    options.finalStep.command,
-    options.finalStep.args,
-    options.runCommand,
-    wait,
-  )
+  const sent = await runBoundedEditorCommand(options.finalStep, wait)
   if (sent.state === 'ok') return { outcome: 'working' }
   if (sent.state === 'aborted')
     return { outcome: 'cancelled', wasSendInvoked: sent.wasInvoked }

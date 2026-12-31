@@ -757,7 +757,10 @@ test('pre-send cancellation notices say nothing was sent to Antigravity Agent pa
     pathLimit: 5,
     reasonLimitChars: 240,
     msPerMinute: 60_000,
-    recoveryRequest: '/codebook Recover LLM Wiki',
+    requests: {
+      generate: '/codebook Generate LLM Wiki',
+      recover: '/codebook Recover LLM Wiki',
+    },
     outsideOutputApprovalsNote: '',
     refusedStepAdvice: '',
     freshnessLabelPlace: 'above',

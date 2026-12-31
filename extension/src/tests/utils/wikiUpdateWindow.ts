@@ -177,6 +177,7 @@ type EditorModels = Array<{ id: string; name: string }>
  * @param options.cursorSkill - Stands in for the managed Cursor skill a generation readies ({@link verifyManagedCursorSkill}, {@link deployCursorSkill}): each resolves without touching the learner's home unless the test says otherwise; `skillCalls` records which ran.
  * @param options.answerConfirmation - Answers a modal confirmation with the button the test chooses: it gets the confirmation's title and its buttons; the first button is chosen when omitted, none with `declineConfirmation`.
  * @param options.claude - Puts the Claude Code extension of this version into the window, with Codebook's skill set up for it unless `isSkillInstalled` is `false`; `readySkill` stands in for the skill step of a Wiki request ({@link ensureClaudeWikiSkill}), which `skillCalls` records.
+ * @param options.codex - Puts the Codex extension into the window, with Codebook's skill set up for it unless `isSkillInstalled` is `false`; `readySkill` stands in for its skill step ({@link ensureCodexWikiSkill}), which `skillCalls` records, and `clipboardFails` makes every write of the clipboard fail with that message.
  * @param options.wikiChat - The value of `codebook.wikiChat` in the user settings; `ask`, its default, when omitted.
  * @param options.workspaceWikiChat - The value of `codebook.wikiChat` in the workspace settings, which wins over the user's; none when omitted.
  * @param options.answerWikiChatQuestion - The label the learner picks when asked which chat writes the LLM Wiki; dismissed when omitted.
@@ -200,6 +201,11 @@ export async function openWikiUpdateWindow(options: {
     version: string
     isSkillInstalled?: boolean
     readySkill?: () => Promise<void>
+  }
+  codex?: {
+    isSkillInstalled?: boolean
+    readySkill?: () => Promise<void>
+    clipboardFails?: string
   }
   wikiChat?: string
   workspaceWikiChat?: string
@@ -259,7 +265,9 @@ export async function openWikiUpdateWindow(options: {
   /** Managed user-skill document paths (`SKILL.md` / `references/deepwiki.md`) returned by the stubbed `verifiedManagedSkillWikiDocumentPaths`; empty when omitted so tests stay hermetic. */
   managedSkillDocumentPaths?: readonly string[]
   /** Optional async stub for `verifiedManagedSkillWikiDocumentPaths` so tests can simulate slow or cancelled pre-checks before VS Code chat hand-off. */
-  readManagedSkillDocumentPaths?: () => Promise<readonly string[]>
+  readManagedSkillDocumentPaths?: (
+    skillHost: string,
+  ) => Promise<readonly string[]>
   /** Stands in for Devin Desktop's managed skill readiness, activation refresh and removal (`./cursorSkillDeployment`); resolves without touching the learner's home unless the test says otherwise. */
   devinSkill?: {
     hasInstalled?: () => Promise<boolean>
@@ -373,6 +381,8 @@ export async function openWikiUpdateWindow(options: {
   setWikiChat(value: string): void
   /** Turns the Claude Code extension of this window off, as the learner does in the Extensions view. */
   turnClaudeCodeOff(): void
+  /** Turns the Codex extension of this window off, as the learner does in the Extensions view. */
+  turnCodexOff(): void
   setFreshness(freshness: WikiFreshness): void
   /** Makes every read of the publish token reject with the message from now on, the start checks' and the one a run's end begins with; `undefined` mends the read. */
   breakPublishTokenRead(message: string | undefined): void
@@ -476,6 +486,7 @@ export async function openWikiUpdateWindow(options: {
     workspace: options.workspaceWikiChat,
   }
   let claudeVersion = options.claude?.version
+  let isCodexOn = options.codex !== undefined
   const contextKeys: Record<string, unknown> = {}
   const configurationListeners: Array<
     (event: { affectsConfiguration: (id: string) => boolean }) => void
@@ -664,6 +675,9 @@ export async function openWikiUpdateWindow(options: {
               'workbench.action.chat.cancel',
               'workbench.action.chat.removeAllPendingRequests',
               ...(options.claude ? ['claude-vscode.sidebar.open'] : []),
+              ...(options.codex
+                ? ['chatgpt.newChat', 'chatgpt.openSidebar']
+                : []),
             ]
             if (isAntigravity)
               defaultCommands = [
@@ -840,13 +854,16 @@ export async function openWikiUpdateWindow(options: {
             }
           : {}),
         extensions: {
-          getExtension: (id: string) =>
-            id === 'anthropic.claude-code' && claudeVersion !== undefined
-              ? {
-                  extensionPath: '/claude-code',
-                  packageJSON: { version: claudeVersion },
-                }
-              : undefined,
+          getExtension: (id: string) => {
+            if (id === 'anthropic.claude-code' && claudeVersion !== undefined)
+              return {
+                extensionPath: '/claude-code',
+                packageJSON: { version: claudeVersion },
+              }
+            return id === 'openai.chatgpt' && isCodexOn
+              ? { extensionPath: '/codex', packageJSON: {} }
+              : undefined
+          },
           onDidChange: () => ({ dispose(): void {} }),
         },
         ThemeIcon: class {
@@ -861,6 +878,8 @@ export async function openWikiUpdateWindow(options: {
           openExternal: async () => true,
           clipboard: {
             writeText: async (text: string) => {
+              if (options.codex?.clipboardFails !== undefined)
+                throw new Error(options.codex.clipboardFails)
               clipboard.push(text)
             },
           },
@@ -1000,6 +1019,9 @@ export async function openWikiUpdateWindow(options: {
         hasInstalledClaudeSkill: async () =>
           options.claude !== undefined &&
           options.claude.isSkillInstalled !== false,
+        hasInstalledCodexSkill: async () =>
+          options.codex !== undefined &&
+          options.codex.isSkillInstalled !== false,
         hasInstalledDevinSkill: async () => {
           skillCalls.push('has-installed-devin')
           return (await options.devinSkill?.hasInstalled?.()) ?? false
@@ -1019,9 +1041,9 @@ export async function openWikiUpdateWindow(options: {
           await options.devinSkill?.remove?.()
           return { status: 'removed' }
         },
-        verifiedManagedSkillWikiDocumentPaths: async () =>
+        verifiedManagedSkillWikiDocumentPaths: async (skillHost: string) =>
           options.readManagedSkillDocumentPaths
-            ? [...(await options.readManagedSkillDocumentPaths())]
+            ? [...(await options.readManagedSkillDocumentPaths(skillHost))]
             : [...(options.managedSkillDocumentPaths ?? [])],
       },
       // The Claude Code setup stays hermetic in Wiki tests and never touches the developer's home directory.
@@ -1038,6 +1060,20 @@ export async function openWikiUpdateWindow(options: {
         claudeRemovalMessage: () =>
           'Codebook removed its skill from the Claude Code extension.',
         setUpClaudeCode: async () => ({ projectServerNotice: undefined }),
+      },
+      // The same for the Codex setup.
+      './codexSetup': {
+        ensureCodexWikiSkill: async () => {
+          skillCalls.push('ensure-codex')
+          await options.codex?.readySkill?.()
+        },
+        refreshCodex: async () => 'none',
+        removeCodexSetup: async () => {
+          skillCalls.push('remove-codex')
+          return { skill: 'removed', mcpEntry: { entry: 'not-installed' } }
+        },
+        codexRemovalMessage: () => 'Codebook removed its skill from Codex.',
+        setUpCodex: async () => ({ configPath: '', useNotices: [] }),
       },
       // Antigravity skill readiness and removal stay hermetic in tests and never touch the developer's home directory.
       './antigravitySetup': {
@@ -1492,6 +1528,9 @@ export async function openWikiUpdateWindow(options: {
     },
     turnClaudeCodeOff(): void {
       claudeVersion = undefined
+    },
+    turnCodexOff(): void {
+      isCodexOn = false
     },
     setFreshness(next: WikiFreshness): void {
       freshness = next

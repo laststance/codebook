@@ -39,8 +39,6 @@ import {
   WIKI_STOP_ROUTE,
   WIKI_UPDATE_IDLE_POLL_MS,
   WIKI_UPDATE_REASON_LIMIT_CHARS,
-  WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
-  WIKI_UPDATE_RECOVERY_REQUEST,
   WIKI_UPDATE_SHOWN_PATH_LIMIT,
   WIKI_UPDATE_START_WAIT_MS,
   WIKI_UPDATE_STATUS_POLL_MS,
@@ -81,6 +79,7 @@ import {
   wikiPageRefusalHtml,
   type WikiPageRefusalReason,
 } from './utils/wikiPageRefusalHtml'
+import { WIKI_REQUESTS } from './utils/wikiRequestsOf'
 import { wikiSourceExtensionsOf } from './utils/wikiSourceExtensionsOf'
 import { wikiSourceKindOf } from './utils/wikiSourceKindOf'
 import type { WikiUpdateStatus } from './utils/wikiUpdateRun'
@@ -111,13 +110,8 @@ const isMissingFile = async (path: string): Promise<boolean> =>
     (error: unknown) => systemErrorCode(error) === 'ENOENT',
   )
 
-/** Builds the browser reader script with the host-appropriate publisher recovery request so Devin Desktop names `/devin:codebook`. */
-const qaClientFor = (editorScheme: WikiEditorScheme): string => {
-  const recoveryRequest =
-    editorScheme === 'devin'
-      ? WIKI_DEVIN_UPDATE_RECOVERY_REQUEST
-      : WIKI_UPDATE_RECOVERY_REQUEST
-  return `(function () {
+/** The browser reader script; it holds the requests of every chat, because the state of a run names the chat that had it. */
+const QA_CLIENT = `(function () {
   var path = window.location.pathname;
   var prefix = path.slice(0, path.indexOf('/', 3) + 1);
   var helpButton = document.createElement('button');
@@ -134,8 +128,7 @@ const qaClientFor = (editorScheme: WikiEditorScheme): string => {
   ${shortcutHelpScript(DEEP_WIKI_SHORTCUTS, 'body')}
   var rawInitialSequence = document.currentScript && document.currentScript.getAttribute('data-codebook-status-sequence');
   var parsedInitialSequence = rawInitialSequence !== null && rawInitialSequence !== '' ? Number(rawInitialSequence) : NaN;
-  (${installWikiUpdateStatus.toString()})({ readerPrefix: prefix, pagePublication: (document.currentScript && document.currentScript.getAttribute('data-codebook-publication')) || undefined, initialStatusSequence: Number.isFinite(parsedInitialSequence) ? parsedInitialSequence : undefined, updateStatusRoute: '${WIKI_UPDATE_STATUS_ROUTE}', freshnessRoute: '${WIKI_FRESHNESS_ROUTE}', describeUpdate: (${describeWikiUpdate.toString()}), describeFreshness: (${describeWikiFreshness.toString()}), statusPollMs: ${WIKI_UPDATE_STATUS_POLL_MS}, idlePollMs: ${WIKI_UPDATE_IDLE_POLL_MS}, freshnessMinIntervalMs: ${WIKI_FRESHNESS_MIN_INTERVAL_MS}, startWaitMs: ${WIKI_UPDATE_START_WAIT_MS}, statusRetryLimit: ${WIKI_UPDATE_STATUS_RETRY_LIMIT}, pathLimit: ${WIKI_UPDATE_SHOWN_PATH_LIMIT}, reasonLimitChars: ${WIKI_UPDATE_REASON_LIMIT_CHARS}, msPerMinute: ${MS_PER_MINUTE}, recoveryRequest: ${JSON.stringify(recoveryRequest)}, outsideOutputApprovalsNote: ${JSON.stringify(WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE)}, refusedStepAdvice: ${JSON.stringify(WIKI_REFUSED_STEP_ADVICE)}, missingPageTextDelayMs: ${WIKI_MISSING_PAGE_TEXT_DELAY_MS}, missingPagePathLimitChars: ${WIKI_MISSING_PAGE_PATH_LIMIT_CHARS} });`
-}
+  (${installWikiUpdateStatus.toString()})({ readerPrefix: prefix, pagePublication: (document.currentScript && document.currentScript.getAttribute('data-codebook-publication')) || undefined, initialStatusSequence: Number.isFinite(parsedInitialSequence) ? parsedInitialSequence : undefined, updateStatusRoute: '${WIKI_UPDATE_STATUS_ROUTE}', freshnessRoute: '${WIKI_FRESHNESS_ROUTE}', describeUpdate: (${describeWikiUpdate.toString()}), describeFreshness: (${describeWikiFreshness.toString()}), statusPollMs: ${WIKI_UPDATE_STATUS_POLL_MS}, idlePollMs: ${WIKI_UPDATE_IDLE_POLL_MS}, freshnessMinIntervalMs: ${WIKI_FRESHNESS_MIN_INTERVAL_MS}, startWaitMs: ${WIKI_UPDATE_START_WAIT_MS}, statusRetryLimit: ${WIKI_UPDATE_STATUS_RETRY_LIMIT}, pathLimit: ${WIKI_UPDATE_SHOWN_PATH_LIMIT}, reasonLimitChars: ${WIKI_UPDATE_REASON_LIMIT_CHARS}, msPerMinute: ${MS_PER_MINUTE}, requestsByHost: ${JSON.stringify(WIKI_REQUESTS)}, outsideOutputApprovalsNote: ${JSON.stringify(WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE)}, refusedStepAdvice: ${JSON.stringify(WIKI_REFUSED_STEP_ADVICE)}, missingPageTextDelayMs: ${WIKI_MISSING_PAGE_TEXT_DELAY_MS}, missingPagePathLimitChars: ${WIKI_MISSING_PAGE_PATH_LIMIT_CHARS} });`
 
 const qaClientTail = `
   // The shell's form by its element and its id together: a page published before the publisher kept the ids of a page's content apart from the reader's may carry the id on a heading of its article, which stands before the form.
@@ -576,10 +569,7 @@ export async function startDeepWikiReader(
     // The reader's own script needs no manifest.
     if (relativePath === 'codebook-qa.js') {
       response.setHeader('Content-Type', 'text/javascript; charset=utf-8')
-      endWithinSendLimit(
-        response,
-        `${qaClientFor(editorScheme)}${qaClientTail}`,
-      )
+      endWithinSendLimit(response, `${QA_CLIENT}${qaClientTail}`)
       return
     }
     if (relativePath.endsWith('.html')) {

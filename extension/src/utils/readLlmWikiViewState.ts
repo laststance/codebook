@@ -31,25 +31,40 @@ import { wikiDraftChatOf, type WikiDraftChat } from './wikiDraftChatOf'
 import { wikiOutputLabel } from './wikiOutputLabel'
 import type { WikiRunKind, WikiUpdateHost } from './wikiUpdateRun'
 
-/** The view's wrapping messages of a run whose request Codebook only filled in: while the chat opens, while the publish is watched, and once only a stopped watch's reservation stands. */
+/** The words of a run whose request the learner sends: the view's wrapping messages while the chat opens, while the publish is watched, and once only a stopped watch's reservation stands; the run row's hover while the chat opens; and what the run row says once the request waits. */
 const DRAFT_CHAT_MESSAGES: Record<
   WikiDraftChat,
-  { opening: string; watching: string; reservation: string }
+  {
+    opening: string
+    watching: string
+    reservation: string
+    openingTooltip: string
+    waiting: string
+  }
 > = {
   'Devin Local': {
     opening: LLM_WIKI_DEVIN_OPENING_MESSAGE,
     watching: LLM_WIKI_DEVIN_WATCHING_MESSAGE,
     reservation: LLM_WIKI_DEVIN_RESERVATION_MESSAGE,
+    openingTooltip:
+      'Codebook is opening Devin Local and placing the LLM Wiki request. Wait for it to appear before pressing Enter.',
+    waiting: 'Ready in Devin Local',
   },
   'Claude Code': {
     opening: LLM_WIKI_CLAUDE_OPENING_MESSAGE,
     watching: LLM_WIKI_CLAUDE_WATCHING_MESSAGE,
     reservation: LLM_WIKI_CLAUDE_RESERVATION_MESSAGE,
+    openingTooltip:
+      'Codebook is opening Claude Code and placing the LLM Wiki request. Wait for it to appear before pressing Enter.',
+    waiting: 'Ready in Claude Code',
   },
   Codex: {
     opening: LLM_WIKI_CODEX_OPENING_MESSAGE,
     watching: LLM_WIKI_CODEX_WATCHING_MESSAGE,
     reservation: LLM_WIKI_CODEX_RESERVATION_MESSAGE,
+    openingTooltip:
+      'Codebook is opening Codex and copying the LLM Wiki request. Paste it there once the editor says that it is copied.',
+    waiting: 'Copied for Codex',
   },
 }
 
@@ -156,7 +171,7 @@ export type LlmWikiViewFacts =
       publication?: string
       /** A published Wiki that reads as a Wiki of this project. */
       wiki?: { freshness: LlmWikiFreshness; generation: WikiGeneration }
-      /** This window's run. `isAwaitingChat` marks a VS Code run that still waits for the chat's first sign, and one whose draft is not placed yet; `host` is set when the request went to another chat than the window's own editor names, the Claude Code extension in VS Code. */
+      /** This window's run. `isAwaitingChat` marks a VS Code run that still waits for the chat's first sign, and one whose draft is not placed yet; `host` is set when the request went to another chat than the window's own editor names, the Claude Code or the Codex extension in VS Code. */
       run?: {
         host?: WikiUpdateHost
         kind: WikiRunKind
@@ -430,10 +445,10 @@ function runRowCopy(
     return isAwaitingChat
       ? {
           description: `Opening ${draftChat}`,
-          tooltip: `Codebook is opening ${draftChat} and placing the LLM Wiki request. Wait for it to appear before pressing Enter.`,
+          tooltip: DRAFT_CHAT_MESSAGES[draftChat].openingTooltip,
         }
       : {
-          description: `Ready in ${draftChat}${progress}`,
+          description: `${DRAFT_CHAT_MESSAGES[draftChat].waiting}${progress}`,
           tooltip: DRAFT_CHAT_MESSAGES[draftChat].watching,
         }
   return {
@@ -514,34 +529,53 @@ function elsewhereRow(
  * @returns The row, with the retry time in its description and the run's start in its tooltip.
  * @example reservationRow(facts, reservation, wording).label // => 'Waiting for chat'
  */
-/** Words the tooltip guidance telling the learner how to stop a reserved chat, Agent panel or Devin Local run, omitting Open Chat when another editor owns the reservation. */
-function reservationOpenStep(
-  host: WikiUpdateHost,
-  isSameHost: boolean,
-): string {
-  if (host === 'antigravity')
-    return isSameHost
-      ? 'Open Chat opens the Agent panel; find the conversation in its history to stop it.'
-      : 'Open Antigravity’s Agent panel and find the conversation in its history to stop it.'
-  if (host === 'devin')
-    return isSameHost
-      ? 'Open Chat focuses Devin Local; stop or clear the session there if you do not want it to publish.'
-      : 'Open Devin Local in Devin Desktop and stop or clear the session there if you do not want it to publish.'
-  if (host === 'claude')
-    return isSameHost
-      ? 'Open Chat focuses Claude Code; stop or clear the session there if you do not want it to publish.'
-      : 'Open Claude Code in VS Code and stop or clear the session there if you do not want it to publish.'
-  return isSameHost
-    ? 'Open Chat opens the chat view; find the session in the chat history to stop it.'
-    : 'Open VS Code’s Chat view and find the session in its chat history to stop it.'
+/** How the learner stops a chat whose watch was stopped, for the row's hover: in a window that can show that chat, and in another editor's window. A chat without a line here does not compile. */
+const RESERVATION_OPEN_STEPS: Record<
+  WikiUpdateHost,
+  { here: string; elsewhere: string }
+> = {
+  vscode: {
+    here: 'Open Chat opens the chat view; find the session in the chat history to stop it.',
+    elsewhere:
+      'Open VS Code’s Chat view and find the session in its chat history to stop it.',
+  },
+  // Cursor's agent is stopped with its run, so no watch of it leaves a reservation; its marker would read as VS Code's.
+  cursor: {
+    here: 'Open Chat opens the chat view; find the session in the chat history to stop it.',
+    elsewhere:
+      'Open VS Code’s Chat view and find the session in its chat history to stop it.',
+  },
+  antigravity: {
+    here: 'Open Chat opens the Agent panel; find the conversation in its history to stop it.',
+    elsewhere:
+      'Open Antigravity’s Agent panel and find the conversation in its history to stop it.',
+  },
+  devin: {
+    here: 'Open Chat focuses Devin Local; stop or clear the session there if you do not want it to publish.',
+    elsewhere:
+      'Open Devin Local in Devin Desktop and stop or clear the session there if you do not want it to publish.',
+  },
+  claude: {
+    here: 'Open Chat focuses Claude Code; stop or clear the session there if you do not want it to publish.',
+    elsewhere:
+      'Open Claude Code in VS Code and stop or clear the session there if you do not want it to publish.',
+  },
+  codex: {
+    here: 'Open Chat focuses Codex; stop the chat there if you do not want it to publish.',
+    elsewhere:
+      'Open Codex in VS Code and stop the chat there if you do not want it to publish.',
+  },
 }
 
-/** Says whether Open Chat of a window can show the chat a stopped watch left: the chat of the window's own editor, or Claude Code in VS Code. @example isChatOfWindow('claude', 'vscode') // => true */
-const isChatOfWindow = (
-  chatHost: WikiUpdateHost,
-  windowHost: WikiUpdateHost,
-): boolean =>
-  chatHost === windowHost || (chatHost === 'claude' && windowHost === 'vscode')
+/** The editor whose window shows each chat. */
+const WINDOW_HOSTS: Record<WikiUpdateHost, WikiUpdateHost> = {
+  vscode: 'vscode',
+  cursor: 'cursor',
+  antigravity: 'antigravity',
+  devin: 'devin',
+  claude: 'vscode',
+  codex: 'vscode',
+}
 
 /** Names the reservation row label and background actor noun for a stopped watch host. */
 function reservationHostWords(host: WikiUpdateHost): {
@@ -571,8 +605,10 @@ function reservationRow(
   const startedAt = Number.isFinite(reservation.startedAtMs)
     ? ` at ${wording.formatTime(reservation.startedAtMs)}`
     : ''
-  const isSameHost = isChatOfWindow(reservation.host, facts.host)
-  const openStep = reservationOpenStep(reservation.host, isSameHost)
+  // Open Chat of a window can show the chat of its own editor, and in VS Code those of Claude Code and Codex.
+  const isSameHost = WINDOW_HOSTS[reservation.host] === facts.host
+  const steps = RESERVATION_OPEN_STEPS[reservation.host]
+  const openStep = isSameHost ? steps.here : steps.elsewhere
   const { label, actor } = reservationHostWords(reservation.host)
   return {
     id: 'reservation',

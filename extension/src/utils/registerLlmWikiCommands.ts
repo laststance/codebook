@@ -18,7 +18,6 @@ import {
   REVEAL_WIKI_FOLDER_COMMAND,
   SHOW_LLM_WIKI_ATTENTION_COMMAND,
   WIKI_OUTPUT_SETTINGS_QUERY,
-  WIKI_UPDATE_RECOVERY_REQUEST,
 } from '../constants'
 
 import { describeUnrevealableWikiFolder } from './describeUnrevealableWikiFolder'
@@ -28,6 +27,7 @@ import type { NoticeSeverity } from './showPlainNotice'
 import { thrownMessage } from './thrownMessage'
 import { wikiFolderKindOf } from './wikiFolderKindOf'
 import { wikiOutputLabel } from './wikiOutputLabel'
+import { wikiRequestsOf } from './wikiRequestsOf'
 import type { WikiUpdateHost } from './wikiUpdateRun'
 import { withHomeFolderShown } from './withHomeFolderShown'
 
@@ -57,8 +57,8 @@ type LlmWikiCommandOptions = {
   recordFailure: (message: string, cause: unknown) => void
   /** The editor of this window, whose own chat Open Chat shows once no row names one. */
   host: WikiUpdateHost
-  /** Chat request copied by Copy Recovery Request; Devin Desktop uses `/devin:codebook`, while other hosts default to {@link WIKI_UPDATE_RECOVERY_REQUEST}. */
-  recoveryRequest?: string
+  /** The chat whose recovery request Copy Recovery Request copies: in VS Code the one that Wiki requests go to. */
+  requestHost: () => Promise<WikiUpdateHost>
 }
 
 /**
@@ -166,7 +166,7 @@ export function registerLlmWikiCommands(
     ),
     registerCommand(COPY_WIKI_RECOVERY_REQUEST_COMMAND, async () => {
       await editor.env.clipboard.writeText(
-        options.recoveryRequest ?? WIKI_UPDATE_RECOVERY_REQUEST,
+        wikiRequestsOf(await options.requestHost()).recover,
       )
       void options.showNotice(
         'information',

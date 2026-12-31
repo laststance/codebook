@@ -2,8 +2,6 @@ import {
   DEVIN_NEW_CONVERSATION_COMMAND,
   DEVIN_SEND_TEXT_TO_CHAT_COMMAND,
   DEVIN_SKILL_COMMAND,
-  WIKI_DEVIN_GENERATE_CHAT_REQUEST,
-  WIKI_DEVIN_UPDATE_CHAT_REQUEST,
 } from '../constants'
 
 import { failureAtDraft, failureBeforeDraft } from './draftHandOverFailures'
@@ -14,6 +12,7 @@ import {
   type PanelHandOverOptions,
   type PanelWikiHandOver,
 } from './runBoundedEditorCommand'
+import { wikiRequestsOf } from './wikiRequestsOf'
 import type { WikiRunKind } from './wikiUpdateRun'
 
 /** The two Devin Desktop workbench commands required to open a clean Devin Local conversation and prefill a plain-text Wiki prompt without touching an existing conversation or user draft. */
@@ -21,12 +20,6 @@ const REQUIRED_DEVIN_WIKI_COMMANDS = [
   DEVIN_NEW_CONVERSATION_COMMAND,
   DEVIN_SEND_TEXT_TO_CHAT_COMMAND,
 ] as const
-
-/** The manual source-qualified prompt a learner can type in Devin Local when automated hand-over commands are absent. */
-const MANUAL_DEVIN_REQUESTS: Record<WikiRunKind, string> = {
-  generate: WIKI_DEVIN_GENERATE_CHAT_REQUEST,
-  update: WIKI_DEVIN_UPDATE_CHAT_REQUEST,
-}
 
 /**
  * Checks whether the running Devin Desktop build exposes the two Devin Local commands needed for an isolated Wiki hand-over.
@@ -54,7 +47,7 @@ export function devinWikiUnavailableReason(
     (command) => !editorCommands.includes(command),
   )
   if (missing.length === 0) return undefined
-  return `This version of Devin Desktop does not expose the Devin Local commands Codebook needs (${missing.join(', ')}). If ${DEVIN_SKILL_COMMAND} is not installed in Devin Local yet, run Codebook: Set Up AI Chat first, then open Devin Local and ask it: ${MANUAL_DEVIN_REQUESTS[runKind]}`
+  return `This version of Devin Desktop does not expose the Devin Local commands Codebook needs (${missing.join(', ')}). If ${DEVIN_SKILL_COMMAND} is not installed in Devin Local yet, run Codebook: Set Up AI Chat first, then open Devin Local and ask it: ${wikiRequestsOf('devin')[runKind]}`
 }
 
 /**
@@ -131,7 +124,7 @@ export function handWikiRequestToDevin(
 ): Promise<PanelWikiHandOver> {
   return runBoundedPanelHandOver({
     ...options,
-    preSendSteps: [
+    preSendSteps: () => [
       // Pass `false` so Devin Desktop does not attach the current editor selection into the Wiki prompt.
       {
         command: DEVIN_NEW_CONVERSATION_COMMAND,
@@ -140,10 +133,8 @@ export function handWikiRequestToDevin(
       },
     ],
     // Exact Stop/Reload boundary: pass only 1 arg (`query`) so Devin inserts plain text instead of a quote block.
-    finalStep: {
-      command: DEVIN_SEND_TEXT_TO_CHAT_COMMAND,
-      args: [options.query],
-    },
+    finalStep: () =>
+      options.runCommand(DEVIN_SEND_TEXT_TO_CHAT_COMMAND, options.query),
     unavailableReason: (commands) =>
       devinWikiUnavailableReason(commands, options.runKind),
     failBeforeSend: (stepLabel, outcome) =>

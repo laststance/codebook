@@ -1,9 +1,5 @@
-import {
-  WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
-  WIKI_UPDATE_RECOVERY_REQUEST,
-} from '../constants'
-
 import type { WikiUpdateStartBlock } from './findWikiUpdateStartBlock'
+import { wikiRequestsOf } from './wikiRequestsOf'
 import type { WikiUpdateHost } from './wikiUpdateRun'
 
 /**
@@ -14,6 +10,7 @@ import type { WikiUpdateHost } from './wikiUpdateRun'
  *
  * @param block - The cause and the paths the start check named.
  * @param outputLabel - The Wiki folder as the learner reads it.
+ * @param host - The chat whose request the sentence names; VS Code's own chat when omitted.
  * @returns The sentence for the cause, naming the first path and the next step. For a cause no folder without a manifest can hold, a sentence that names the first path (or, where the check named none, only the folder) as in the way and sends the learner to the update; it names no cause id.
  * @example
  * describeWikiGenerateBlock({ cause: 'held-publish-lock', paths: ['wiki.publish-lock.json'] }, '.codebook/wiki')
@@ -25,14 +22,10 @@ export function describeWikiGenerateBlock(
   host?: WikiUpdateHost,
 ): string {
   const firstPath = block.paths[0] ?? outputLabel
-  const recoveryRequest =
-    host === 'devin'
-      ? WIKI_DEVIN_UPDATE_RECOVERY_REQUEST
-      : WIKI_UPDATE_RECOVERY_REQUEST
   switch (block.cause) {
     case 'held-publish-lock':
     case 'unfinished-publish':
-      return `A publish of the LLM Wiki in ${outputLabel} may still be running or was stopped (${firstPath}). Once it ends, press Generate LLM Wiki again; if it was stopped, ask the editor chat "${recoveryRequest}" once its process exits.`
+      return `A publish of the LLM Wiki in ${outputLabel} may still be running or was stopped (${firstPath}). Once it ends, press Generate LLM Wiki again; if it was stopped, ask the editor chat "${wikiRequestsOf(host).recover}" once its process exits.`
     case 'not-a-folder':
       return `${outputLabel} is a link or a file, not a folder of its own, so the publisher cannot write the Wiki there. Remove it, or set codebook.wikiOutputDirectory to another folder, then press Generate LLM Wiki again.`
     case 'linked-parent':

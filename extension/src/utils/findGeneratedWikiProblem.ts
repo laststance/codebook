@@ -1,10 +1,4 @@
-import {
-  WIKI_DEVIN_GENERATE_CHAT_REQUEST,
-  WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
-  WIKI_GENERATE_CHAT_REQUEST,
-  WIKI_UPDATE_RECOVERY_REQUEST,
-} from '../constants'
-
+import { wikiRequestsOf } from './wikiRequestsOf'
 import type { WikiUpdateHost } from './wikiUpdateRun'
 
 /**
@@ -14,6 +8,7 @@ import type { WikiUpdateHost } from './wikiUpdateRun'
  * @param checks.isOwnedByProject - Answers whether the manifest names this opened project ({@link isWikiManifestOf}); rejects for a manifest that cannot be read as one (no regular file, no JSON), which is no other checkout's but a publish to recover.
  * @param checks.readEntryPage - Throws for an entry page that is missing, a link or no regular file ({@link readWikiFileToOpen}).
  * @param outputLabel - The Wiki folder as the learner reads it.
+ * @param host - The chat whose request the sentence names; VS Code's own chat when omitted.
  * @returns The sentence of the first check that failed, with its next step: a manifest that cannot be read now gets the recovery request, never a success (a manifest read earlier, as the VS Code watch keeps it, may be gone or broken since; /ship review, Cycle 0055 pt1); `undefined` when both checks passed.
  * @example
  * await findGeneratedWikiProblem({ isOwnedByProject: async () => true, readEntryPage: async () => { throw new Error('missing') } }, '.codebook/wiki')
@@ -27,24 +22,17 @@ export async function findGeneratedWikiProblem(
   outputLabel: string,
   host?: WikiUpdateHost,
 ): Promise<string | undefined> {
-  const recoveryRequest =
-    host === 'devin'
-      ? WIKI_DEVIN_UPDATE_RECOVERY_REQUEST
-      : WIKI_UPDATE_RECOVERY_REQUEST
-  const generateRequest =
-    host === 'devin'
-      ? WIKI_DEVIN_GENERATE_CHAT_REQUEST
-      : WIKI_GENERATE_CHAT_REQUEST
+  const requests = wikiRequestsOf(host)
   const isOwned = await checks.isOwnedByProject().catch(() => undefined)
   // A manifest that cannot be read is a publish to recover, not another checkout's, and never a success.
   if (isOwned === undefined)
-    return `An LLM Wiki was published in ${outputLabel}, but Codebook cannot read its manifest. Ask the editor chat "${recoveryRequest}".`
+    return `An LLM Wiki was published in ${outputLabel}, but Codebook cannot read its manifest. Ask the editor chat "${requests.recover}".`
   if (!isOwned)
     return `The LLM Wiki published in ${outputLabel} does not identify this opened project. Set codebook.wikiOutputDirectory to a folder of this project, then press Generate LLM Wiki again.`
   try {
     await checks.readEntryPage()
   } catch {
-    return `The LLM Wiki published in ${outputLabel} has no entry page Codebook can open (index.html). Ask the editor chat "${generateRequest}" to publish it again.`
+    return `The LLM Wiki published in ${outputLabel} has no entry page Codebook can open (index.html). Ask the editor chat "${requests.generate}" to publish it again.`
   }
   return undefined
 }

@@ -2,7 +2,6 @@ import {
   ANTIGRAVITY_ADD_CONTEXT_COMMAND,
   ANTIGRAVITY_NEW_CONVERSATION_COMMAND,
   ANTIGRAVITY_TRIGGER_SEND_COMMAND,
-  WIKI_GENERATE_CHAT_REQUEST,
 } from '../constants'
 
 import { cutChatCause } from './cutChatCause'
@@ -17,6 +16,7 @@ import {
 } from './runBoundedEditorCommand'
 import { secondsText } from './secondsText'
 import { thrownMessage } from './thrownMessage'
+import { wikiRequestsOf } from './wikiRequestsOf'
 import { WIKI_RUN_KIND_WORDS } from './wikiRunKindWords'
 import type { WikiRunKind } from './wikiUpdateRun'
 
@@ -26,12 +26,6 @@ const REQUIRED_ANTIGRAVITY_WIKI_COMMANDS = [
   ANTIGRAVITY_ADD_CONTEXT_COMMAND,
   ANTIGRAVITY_TRIGGER_SEND_COMMAND,
 ] as const
-
-/** The manual prompt a learner can type in Antigravity's Agent panel when automated hand-over commands are absent. */
-const MANUAL_ANTIGRAVITY_REQUESTS: Record<WikiRunKind, string> = {
-  generate: WIKI_GENERATE_CHAT_REQUEST,
-  update: '/codebook Update LLM Wiki for this project',
-}
 
 /**
  * Checks whether the running Antigravity IDE build exposes the three Agent-panel commands needed for an isolated Wiki hand-over.
@@ -59,7 +53,7 @@ export function antigravityWikiUnavailableReason(
     (command) => !editorCommands.includes(command),
   )
   if (missing.length === 0) return undefined
-  return `This version of Antigravity does not expose the Agent panel commands Codebook needs (${missing.join(', ')}). Open the Agent panel and ask it: ${MANUAL_ANTIGRAVITY_REQUESTS[runKind]}`
+  return `This version of Antigravity does not expose the Agent panel commands Codebook needs (${missing.join(', ')}). Open the Agent panel and ask it: ${wikiRequestsOf('antigravity')[runKind]}`
 }
 
 /**
@@ -166,7 +160,7 @@ export function handWikiRequestToAntigravity(
 ): Promise<PanelWikiHandOver> {
   return runBoundedPanelHandOver({
     ...options,
-    preSendSteps: [
+    preSendSteps: () => [
       {
         command: ANTIGRAVITY_NEW_CONVERSATION_COMMAND,
         args: [],
@@ -178,7 +172,7 @@ export function handWikiRequestToAntigravity(
         stepLabel: 'insert the request',
       },
     ],
-    finalStep: { command: ANTIGRAVITY_TRIGGER_SEND_COMMAND, args: [] },
+    finalStep: () => options.runCommand(ANTIGRAVITY_TRIGGER_SEND_COMMAND),
     unavailableReason: (commands) =>
       antigravityWikiUnavailableReason(commands, options.runKind),
     failBeforeSend: (stepLabel, outcome) =>

@@ -2,9 +2,13 @@ import { CODEX_SKILL_COMMAND, DEVIN_SKILL_COMMAND } from '../constants'
 
 import type { WikiUpdateHost } from './wikiUpdateRun'
 
-/** The chats that call Codebook's skill by another name than `/codebook`. */
-const OWN_SKILL_COMMANDS: Partial<Record<WikiUpdateHost, string>> = {
+/** How each chat calls Codebook's skill; a chat without a line here does not compile. */
+const SKILL_COMMANDS: Record<WikiUpdateHost, string> = {
+  vscode: '/codebook',
+  cursor: '/codebook',
+  antigravity: '/codebook',
   devin: DEVIN_SKILL_COMMAND,
+  claude: '/codebook',
   codex: CODEX_SKILL_COMMAND,
 }
 
@@ -16,4 +20,4 @@ const OWN_SKILL_COMMANDS: Partial<Record<WikiUpdateHost, string>> = {
  * @example skillCommandOf('codex') // => '$codebook'
  */
 export const skillCommandOf = (host: WikiUpdateHost): string =>
-  OWN_SKILL_COMMANDS[host] ?? '/codebook'
+  SKILL_COMMANDS[host]

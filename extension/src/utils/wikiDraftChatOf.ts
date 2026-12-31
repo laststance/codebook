@@ -1,7 +1,17 @@
 import type { WikiUpdateHost } from './wikiUpdateRun'
 
-/** The chats Codebook can only fill: it places a Wiki request in the prompt box and the learner sends it. */
+/** The chats in which the learner sends a Wiki request: Codebook places it in the prompt box, or copies it for Codex. */
 export type WikiDraftChat = 'Devin Local' | 'Claude Code' | 'Codex'
+
+/** The name of each such chat; `undefined` for a chat that gets the request sent. A chat without a line here does not compile. */
+const DRAFT_CHATS: Record<WikiUpdateHost, WikiDraftChat | undefined> = {
+  vscode: undefined,
+  cursor: undefined,
+  antigravity: undefined,
+  devin: 'Devin Local',
+  claude: 'Claude Code',
+  codex: 'Codex',
+}
 
 /**
  * Names the chat in which a Wiki request stays a draft until the learner presses Enter, so every sentence about such a run says "press Enter" and never that Codebook sent something.
@@ -18,7 +28,5 @@ export type WikiDraftChat = 'Devin Local' | 'Claude Code' | 'Codex'
 export function wikiDraftChatOf(
   host: WikiUpdateHost | undefined,
 ): WikiDraftChat | undefined {
-  if (host === 'devin') return 'Devin Local'
-  if (host === 'claude') return 'Claude Code'
-  return host === 'codex' ? 'Codex' : undefined
+  return host && DRAFT_CHATS[host]
 }

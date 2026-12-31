@@ -2201,20 +2201,8 @@ export const WIKI_FILE_READ_CHUNK_BYTES = 65_536
 export const WIKI_FRESHNESS_HASH_CONCURRENCY = 16
 /** How long a watched Wiki update lets a newly published manifest stay unreadable before it ends as a publish Codebook cannot read; a manifest that is still being written becomes readable well within it. */
 export const WIKI_UPDATE_UNREADABLE_MANIFEST_GRACE_MS = 10_000
-/** The chat request that makes the editor agent run the publisher's recovery; the sentences of an unfinished publish, a publish lock that blocks a start, a manifest changed after its publish and a manifest Codebook cannot read all name it, so the learner can paste it. */
-export const WIKI_UPDATE_RECOVERY_REQUEST =
-  '/codebook Recover the unfinished LLM Wiki publish for this project'
 /** The source-qualified Devin Local slash skill prefix that resolves deterministically to `~/.config/devin/skills/codebook/SKILL.md`. */
 export const DEVIN_SKILL_COMMAND = '/devin:codebook'
-/** The Devin Local recovery request for an unfinished publish or unreadable/edited manifest, using {@link DEVIN_SKILL_COMMAND}. */
-export const WIKI_DEVIN_UPDATE_RECOVERY_REQUEST =
-  '/devin:codebook Recover the unfinished LLM Wiki publish for this project'
-/** The Devin Local generate request a learner can paste manually when automated hand-over commands are absent. */
-export const WIKI_DEVIN_GENERATE_CHAT_REQUEST =
-  '/devin:codebook Generate the LLM Wiki for this project'
-/** The Devin Local update request a learner can paste manually when automated hand-over commands are absent. */
-export const WIKI_DEVIN_UPDATE_CHAT_REQUEST =
-  '/devin:codebook Update LLM Wiki for this project'
 /** What a running Wiki update appends to the output folder's path for its marker file, which tells other editor windows that this Wiki is being updated. */
 export const WIKI_UPDATE_RUN_MARKER_SUFFIX = '.update-run.json'
 /** How long past its host's longest run a running Wiki update's marker still counts for other editor windows, before {@link WIKI_UPDATE_MARKER_CLOCK_TOLERANCE_MS} is added; it covers the stop of the agent and the end's own file work, and after both a marker whose owner cannot be judged by its process start (one of another machine, or of 0.2.29.0 whose process id still answers) is nobody's run. */
@@ -2273,6 +2261,9 @@ export const WIKI_DEVIN_WATCH_TOOLTIP =
 /** The tooltip and accessible name of the watch's status bar entry while the request is in the Claude Code extension's chat. */
 export const WIKI_CLAUDE_WATCH_TOOLTIP =
   'Watching Claude Code for the LLM Wiki. Press Enter in Claude Code if you have not sent the request yet. Stop watching stops Codebook’s watch, not Claude Code.'
+/** The tooltip and accessible name of the watch's status bar entry while the request is on the clipboard for Codex, or in its chat. */
+export const WIKI_CODEX_WATCH_TOOLTIP =
+  'Watching Codex for the LLM Wiki. Paste the request into a new Codex chat and press Enter if you have not sent it yet. Stop watching stops Codebook’s watch, not Codex.'
 /** The command a press on the watch's status bar entry runs: it stops the VS Code watch this window shows, not the chat. Registered at activation and not contributed to the Command Palette: the entry is its one way in. */
 export const WIKI_CHAT_WATCH_CANCEL_COMMAND = 'codebook.cancelWikiChatWatch'
 /** The identifier of the watch's status bar entry, under which the editor keeps whether the learner hid it. */
@@ -2340,6 +2331,15 @@ export const WIKI_CLAUDE_PANEL_STALLED_SENTENCE =
 /** Notice shown when the Claude Code extension's side bar cannot be opened by Open Chat of the LLM Wiki view. */
 export const LLM_WIKI_CLAUDE_OPEN_CHAT_FALLBACK_NOTICE =
   'Codebook could not open Claude Code automatically. Open it from its icon to check the prepared LLM Wiki request.'
+/** What Codebook says when a Wiki run and a Wiki question reach Codex at the same moment; the second is refused before it touches the clipboard. */
+export const WIKI_CODEX_PANEL_BUSY_SENTENCE =
+  'Codex is receiving another Codebook request right now. Wait a moment and try again.'
+/** What Codebook says while an earlier command to the Codex extension timed out or was stopped and still has not settled, so a chat that opens late never gets the wrong request. */
+export const WIKI_CODEX_PANEL_STALLED_SENTENCE =
+  'An earlier Codebook request to Codex has not finished responding. Check Codex and reload this window (Developer: Reload Window) before trying again.'
+/** Notice shown when Codex cannot be opened by Open Chat of the LLM Wiki view. */
+export const LLM_WIKI_CODEX_OPEN_CHAT_FALLBACK_NOTICE =
+  'Codebook could not open Codex automatically. Open it from its icon to look for the LLM Wiki request.'
 /** Notice shown when Devin Desktop's `windsurf.cascadePanel.focus` command is absent or throws when clicking Open Chat in the LLM Wiki view. */
 export const LLM_WIKI_DEVIN_OPEN_CHAT_FALLBACK_NOTICE =
   'Codebook could not focus Devin Local automatically. Open Devin Local manually to check the prepared LLM Wiki draft.'
@@ -2367,9 +2367,6 @@ export const DEVIN_REMOVAL_ACTION = 'Remove Devin setup'
 /** The longest an LLM Wiki run can last from its marker's start: the chat's opening and the run's last guard. A marker, and a marker file that cannot be read, counts this long when nothing tells whether its owner still runs. */
 export const LONGEST_WIKI_RUN_MS =
   WIKI_CHAT_OPEN_TIMEOUT_MS + WIKI_RUN_TOTAL_LIMIT_MS
-/** The chat request a learner can paste to generate the LLM Wiki without Codebook's entry; every generate sentence that sends the learner to the chat names it. */
-export const WIKI_GENERATE_CHAT_REQUEST =
-  '/codebook Generate the LLM Wiki for this project'
 /** The chat request a learner can paste to see what the Cursor agent of an update said; the update sentences of a Cursor run name it. */
 export const WIKI_UPDATE_CHAT_REQUEST = '/codebook Update LLM Wiki'
 /** The command that generates the LLM Wiki of the opened project through the editor agent (Codebook: Generate LLM Wiki). */
@@ -2412,6 +2409,12 @@ export const DEVIN_NEW_CONVERSATION_COMMAND =
 export const CLAUDE_SIDE_BAR_OPEN_COMMAND = 'claude-vscode.sidebar.open'
 /** The first version of the Claude Code extension whose {@link CLAUDE_SIDE_BAR_OPEN_COMMAND} takes a prompt. */
 export const CLAUDE_PROMPT_MIN_VERSION = '2.1.330'
+/** The Codex extension's command that opens a new chat in its side bar; it takes no text. */
+export const CODEX_NEW_CHAT_COMMAND = 'chatgpt.newChat'
+/** The Codex extension's command that opens its side bar with the chat that is there. */
+export const CODEX_OPEN_COMMAND = 'chatgpt.openSidebar'
+/** The editor's own command that focuses the Codex view of the secondary side bar, used by Open Chat of the LLM Wiki view; unlike {@link CODEX_OPEN_COMMAND}, it fails where the view is gone, so the learner is told. */
+export const CODEX_VIEW_FOCUS_COMMAND = 'chatgpt.sidebarSecondaryView.focus'
 /** The editor's own command that focuses the Claude Code view of the secondary side bar, used by Open Chat of the LLM Wiki view; {@link CLAUDE_SIDE_BAR_OPEN_COMMAND} without a prompt would also change the learner's `claudeCode.preferredLocation`. */
 export const CLAUDE_VIEW_FOCUS_COMMAND = 'claudeVSCodeSidebarSecondary.focus'
 /** The key below `codebook` of the setting that names the VS Code chat for LLM Wiki requests ({@link createWikiChatChoice}). */
@@ -2525,6 +2528,9 @@ export const LLM_WIKI_DEVIN_WATCHING_MESSAGE =
 /** The LLM Wiki view's wrapping message in Devin Desktop while only a stopped watch's reservation stands: Codebook no longer watches, and Devin Local may still publish if the session is running or sent later. */
 export const LLM_WIKI_DEVIN_RESERVATION_MESSAGE =
   'Codebook stopped watching Devin Local, which may still publish this Wiki if the request is running or sent later. To stop it, stop or clear the request in Devin Local.'
+/** What the Wiki page says to a question that several chats of the editor could take while none is chosen: the learner looks at the browser, so no question comes up in the editor. */
+export const WIKI_QUESTION_CHAT_UNDECIDED_SENTENCE =
+  'Codebook can send your question to Claude Code or to Codex, and none is chosen. Choose one in the editor’s setting codebook.wikiChat, then ask again.'
 /** The message above the LLM Wiki tree while Codebook opens Claude Code and places the request, before it is safe to ask the learner to press Enter. */
 export const LLM_WIKI_CLAUDE_OPENING_MESSAGE =
   'Preparing the LLM Wiki request in Claude Code…'
@@ -2534,12 +2540,12 @@ export const LLM_WIKI_CLAUDE_WATCHING_MESSAGE =
 /** The LLM Wiki view's wrapping message while only the reservation of a stopped watch of Claude Code stands. */
 export const LLM_WIKI_CLAUDE_RESERVATION_MESSAGE =
   'Codebook stopped watching Claude Code, which may still publish this Wiki if the request is running or sent later. To stop it, stop or clear the request in Claude Code.'
-/** The message above the LLM Wiki tree while Codebook opens Codex and places the request, before it is safe to ask the learner to press Enter. */
+/** The message above the LLM Wiki tree while Codebook opens Codex and copies the request, before there is something to paste. */
 export const LLM_WIKI_CODEX_OPENING_MESSAGE =
-  'Preparing the LLM Wiki request in Codex…'
-/** The message above the LLM Wiki tree while a run is watched whose request waits in Codex's prompt box or runs there. */
+  'Preparing the LLM Wiki request for Codex…'
+/** The message above the LLM Wiki tree while a run is watched whose request the learner pastes into Codex, or that runs there. */
 export const LLM_WIKI_CODEX_WATCHING_MESSAGE =
-  'Codebook placed the request in Codex — press Enter there if it is still a draft. Stop watching ends Codebook’s watch, not Codex.'
+  'Codebook copied the request for Codex — paste it into a new chat there and press Enter if you have not sent it yet. Stop watching ends Codebook’s watch, not Codex.'
 /** The LLM Wiki view's wrapping message while only the reservation of a stopped watch of Codex stands. */
 export const LLM_WIKI_CODEX_RESERVATION_MESSAGE =
   'Codebook stopped watching Codex, which may still publish this Wiki if the request is running or sent later. To stop it, stop or clear the request in Codex.'
@@ -2547,7 +2553,7 @@ export const LLM_WIKI_CODEX_RESERVATION_MESSAGE =
 export const REFRESH_LLM_WIKI_COMMAND = 'codebook.refreshLlmWiki'
 /** The command that a click on the view's attention or last-attempt row runs: it shows the row's full sentence, with Copy details. */
 export const SHOW_LLM_WIKI_ATTENTION_COMMAND = 'codebook.showLlmWikiAttention'
-/** The command that copies the chat request of the publisher's recovery ({@link WIKI_UPDATE_RECOVERY_REQUEST}). */
+/** The command that copies the chat request of the publisher's recovery ({@link wikiRequestsOf}). */
 export const COPY_WIKI_RECOVERY_REQUEST_COMMAND =
   'codebook.copyWikiRecoveryRequest'
 /** The command that reveals the Wiki folder in the system's file manager. */

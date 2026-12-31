@@ -1,11 +1,6 @@
-import {
-  WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
-  WIKI_GENERATE_CHAT_REQUEST,
-  WIKI_UPDATE_RECOVERY_REQUEST,
-} from '../constants'
-
 import type { WikiFreshness } from './inspectDeepWikiFreshness'
 import { wikiDraftChatOf } from './wikiDraftChatOf'
+import { wikiRequestsOf } from './wikiRequestsOf'
 import type {
   WikiPublishedIdentity,
   WikiRunKind,
@@ -53,12 +48,6 @@ export type WikiUpdateEndFacts = {
   /** For a generation: the Wiki folder as the learner reads it, which its sentences name. */
   outputLabel?: string
 }
-
-/** Selects the host-appropriate manual recovery request so Devin Desktop names `/devin:codebook`. */
-const recoveryRequestOf = (host: WikiUpdateHost): string =>
-  host === 'devin'
-    ? WIKI_DEVIN_UPDATE_RECOVERY_REQUEST
-    : WIKI_UPDATE_RECOVERY_REQUEST
 
 /** The remedy for each cause that keeps a new publish from being checked against the source. A retry helps only where the cause can pass by itself. */
 const UNVERIFIED_REMEDIES: Record<
@@ -194,10 +183,10 @@ function describeUnverifiedPublish(
     facts.publicationAtEnd === undefined ||
     facts.publicationAtEnd === facts.publicationAtStart
   )
-    return `The Wiki’s manifest changed during the update, but not through a publish of the Codebook publisher, so Codebook cannot call it a new site. Ask the editor chat "${recoveryRequestOf(facts.host)}", then press Update LLM Wiki again.`
+    return `The Wiki’s manifest changed during the update, but not through a publish of the Codebook publisher, so Codebook cannot call it a new site. Ask the editor chat "${wikiRequestsOf(facts.host).recover}", then press Update LLM Wiki again.`
   const { published } = facts
   if (!published)
-    return `${agent} published a new Wiki, but Codebook cannot read its manifest. Ask the editor chat "${recoveryRequestOf(facts.host)}", then press Update LLM Wiki again.`
+    return `${agent} published a new Wiki, but Codebook cannot read its manifest. Ask the editor chat "${wikiRequestsOf(facts.host).recover}", then press Update LLM Wiki again.`
   return describeUnverifiedFreshness(
     agent,
     published.freshness,
@@ -220,7 +209,7 @@ function missingSiteEnd(facts: WikiUpdateEndFacts): WikiUpdateEnd | undefined {
   if (facts.tokenAtEnd === undefined && facts.tokenAtStart !== undefined)
     return {
       state: 'failed',
-      reason: `The Wiki is missing after a publish that did not finish. Ask the editor chat "${recoveryRequestOf(facts.host)}", then press Update LLM Wiki again.`,
+      reason: `The Wiki is missing after a publish that did not finish. Ask the editor chat "${wikiRequestsOf(facts.host).recover}", then press Update LLM Wiki again.`,
       isCodebookSentence: true,
       site: 'missing',
     }
@@ -482,7 +471,7 @@ function generatedEnd(
   if (!published)
     return {
       state: 'failed',
-      reason: `An LLM Wiki was published in ${facts.outputLabel ?? 'the Wiki folder'}, but Codebook cannot read its manifest. Ask the editor chat "${recoveryRequestOf(facts.host)}".`,
+      reason: `An LLM Wiki was published in ${facts.outputLabel ?? 'the Wiki folder'}, but Codebook cannot read its manifest. Ask the editor chat "${wikiRequestsOf(facts.host).recover}".`,
       isCodebookSentence: true,
       site: 'replaced',
     }
@@ -512,13 +501,13 @@ function unpublishedGenerationEnd(
   if (site === 'replaced')
     return {
       state: 'failed',
-      reason: `A manifest appeared in ${folder} during the generation, but not through a publish of the Codebook publisher, so Codebook cannot call it a generated Wiki. Ask the editor chat "${recoveryRequestOf(facts.host)}".`,
+      reason: `A manifest appeared in ${folder} during the generation, but not through a publish of the Codebook publisher, so Codebook cannot call it a generated Wiki. Ask the editor chat "${wikiRequestsOf(facts.host).recover}".`,
       isCodebookSentence: true,
       site,
     }
   let reason = `The editor chat finished its reply without publishing an LLM Wiki in ${folder}. Read its reply in the Chat view, then press Generate LLM Wiki again.`
   if (facts.host === 'cursor')
-    reason = `Cursor Agent finished without publishing an LLM Wiki in ${folder}. Press Generate LLM Wiki to try again, or ask the editor chat "${WIKI_GENERATE_CHAT_REQUEST}" to see what it says.`
+    reason = `Cursor Agent finished without publishing an LLM Wiki in ${folder}. Press Generate LLM Wiki to try again, or ask the editor chat "${wikiRequestsOf(facts.host).generate}" to see what it says.`
   else if (facts.host === 'antigravity')
     reason = `Antigravity’s Agent panel finished without publishing an LLM Wiki in ${folder}. Read its reply in the Agent panel, then press Generate LLM Wiki again.`
   else if (draftChat)
