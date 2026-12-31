@@ -84,6 +84,12 @@ const TOOL_SCRIPT = [
   '',
 ].join('\n')
 
+/** Gives the milliseconds that this process itself has worked since a moment, so a busy machine changes nothing. @example ownMilliseconds(process.cpuUsage()) // => 0 */
+function ownMilliseconds(before: NodeJS.CpuUsage): number {
+  const { user, system } = process.cpuUsage(before)
+  return (user + system) / 1_000
+}
+
 // Value: protects=a question that names a long script gets the function it asks about, comment and body, without a routing request; fails_when=the 1,000 lines that only mention the name fill the excerpt, or the script is not offered; no_claim=the model's answer
 test('a question about a shell function in a named script gets its declaration and body', async (context) => {
   // Act
@@ -463,13 +469,14 @@ test('cutting long lines for a question of 600 words stays quick', () => {
   // Arrange
   const words = Array.from({ length: 600 }, (_, index) => `w${index}`)
   const line = words.join(' ').repeat(300)
-  const started = performance.now()
+  const before = process.cpuUsage()
 
   // Act
   for (let count = 0; count < 20; count += 1) excerptLineOf(line, words)
 
   // Assert
-  assert.ok(performance.now() - started < 3_000)
+  // gstack-timing-ok: weighing every word against every place takes 25 s; this counts the process's own time, not the clock
+  assert.ok(ownMilliseconds(before) < 3_000)
 })
 
 // Value: protects=a file of long words, such as an encoded one with a code file's name, does not stop the editor for many seconds at a question; fails_when=a pattern begins anew at each letter of a word (20,000 such lines took 18 s); no_claim=the time of ordinary files
@@ -477,7 +484,7 @@ test('20,000 lines of one long word each are read at once', () => {
   // Arrange
   const word = 'a'.repeat(985)
   const lines = [`${word}.(`, `${word}(`, `x ${word} =(`, `${word}<(`]
-  const started = performance.now()
+  const before = process.cpuUsage()
 
   // Act
   for (const path of ['a.ts', 'A.java', 'scripts/tool', 'a.php'])
@@ -487,7 +494,7 @@ test('20,000 lines of one long word each are read at once', () => {
 
   // Assert
   // gstack-timing-ok: a reading that is not linear takes minutes, this one far under a second
-  assert.ok(performance.now() - started < 10_000)
+  assert.ok(ownMilliseconds(before) < 10_000)
 })
 
 // Value: protects=one hostile or damaged line of a shell file cannot freeze the editor for every question; fails_when=the time grows with the square of the spaces (12 s for 152 KB in the first version); no_claim=the time of ordinary files
@@ -505,12 +512,13 @@ test('a shell line with hundreds of thousands of spaces is read at once', () => 
     `function ${'a'.repeat(400_000)}\rx`,
     `function ${'a'.repeat(400_000)}\u2028x`,
   ]
-  const started = performance.now()
+  const before = process.cpuUsage()
 
   // Act
   for (const path of ['scripts/build.sh', 'src/Build.swift', 'src/Build.java'])
     for (const line of lines) declarationOnLine(line, path)
 
   // Assert
-  assert.ok(performance.now() - started < 1_000)
+  // gstack-timing-ok: a reading that is not linear takes 12 s; this counts the process's own time, not the clock
+  assert.ok(ownMilliseconds(before) < 1_000)
 })

@@ -12,7 +12,8 @@ export const PACKAGE_MANIFEST_PATH = 'package-manifest.json'
 export const SKILL_ENTRY_MAX_BYTES = 9_000
 /** The most bytes one reference file of the bundled skill (`skills/codebook/references/*.md`) may hold: Antigravity's agent reads a file 46,080 bytes at a time and stops after its first read (Issue 419), so a larger reference would be read only in part. {@link verifyBundledSkillFiles} refuses a larger one, and `skillStructure.test.ts` holds the source tree to the same limit. */
 export const SKILL_REFERENCE_MAX_BYTES = 46_080
-export const PACKAGE_COMMAND_TIMEOUT_MS = 180_000
+/** How long one command of the packaging may take; the compiler alone takes three minutes on a machine that other projects keep busy. */
+export const PACKAGE_COMMAND_TIMEOUT_MS = 600_000
 export const PACKAGE_COMMAND_OUTPUT_BYTES = 8 * 1024 * 1024
 export const PACKAGE_COMMAND_EXIT_TIMEOUT_MS = 5_000
 export const PACKAGE_COMMAND_EXIT_POLL_MS = 25
