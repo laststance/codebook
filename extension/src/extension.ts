@@ -5360,7 +5360,18 @@ export function activate(
         void track(
           watchVsCodeWikiUpdate(run),
           copyRequestAgain &&
-            (() => copyRequestAgain({ query, runKind: run.kind })),
+            (() =>
+              copyRequestAgain({
+                query,
+                runKind: run.kind,
+                // The same look as right before the first hand-over.
+                isSkillRemoved:
+                  panelTarget.checkedSkill !== undefined &&
+                  isSkillRemovalBlocking(
+                    panelTarget.checkedSkill,
+                    run.removalsBefore,
+                  ),
+              })),
         )
         return
       }

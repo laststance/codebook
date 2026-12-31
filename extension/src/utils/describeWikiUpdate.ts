@@ -195,7 +195,7 @@ export function describeWikiUpdate(
     name: string
     /** The running line while Codebook still opens the chat. */
     opening: (since: string) => string
-    /** Where the request was put and when, inside brackets. */
+    /** What the time of the run's start tells once the chat prepares the site, inside brackets. */
     placed: (since: string) => string
     /** The running line's step for a learner who has not sent the request yet. */
     notSentYet: (since: string) => string
@@ -248,7 +248,7 @@ export function describeWikiUpdate(
         ' Preparing the request for Codex (started ' +
         since +
         '). Paste it there once the editor says that it is copied.',
-      placed: (since) => 'request copied at ' + since,
+      placed: (since) => 'update started at ' + since,
       notSentYet: (since) =>
         ' Copied for Codex (at ' +
         since +
@@ -256,7 +256,7 @@ export function describeWikiUpdate(
       laterSend: 'if you paste and send it later',
       sendNow: '',
       startAgainIf: 'you have not sent the request yet, stopped it',
-      startAgainGives: ': that copies the request again',
+      startAgainGives: ': that makes a new request',
     },
   }
   /**

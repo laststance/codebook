@@ -22,10 +22,12 @@ export interface PanelWikiChat {
   describeHandOver: (runKind: WikiRunKind) => string
   /** Hands over the request of a generation or an update. */
   handOver: (options: PanelHandOverOptions) => Promise<PanelWikiHandOver>
-  /** Copies the request of a run that goes on once more; `undefined` where the chat holds the request itself. */
+  /** Copies the request of a run that goes on once more, unless the skill it names was removed since the run began; `undefined` where the chat holds the request itself. */
   copyRequestAgain:
     | ((
-        request: Pick<PanelHandOverOptions, 'query' | 'runKind'>,
+        request: Pick<PanelHandOverOptions, 'query' | 'runKind'> & {
+          isSkillRemoved: boolean
+        },
       ) => Promise<{ isCopied: boolean; message: string }>)
     | undefined
   /** From how many characters on the chat takes a question for a file, in which it calls no skill; `undefined` for a chat without such a limit. */

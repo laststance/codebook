@@ -177,18 +177,26 @@ export function handWikiRequestToCodex(
 /**
  * Copies the request of a run that goes on once more, without opening a chat: the learner may have one open, or have copied something else before they pasted it.
  * Called by {@link activate} inside the window's guard over Codex, for a press of Generate, Update or Copy Request Again while the request waits to be pasted.
- * @param options - The request, the kind of its run, the guard's executor, the bound of the copy and the keys that paste.
+ * @param options - The request, the kind of its run, whether the skill that the request names was removed since the run began, the guard's executor, the bound of the copy and the keys that paste.
  * @returns The notice for the learner, and whether the request is on the clipboard now.
  * @example
- * await copyCodexRequestAgain({ query: '$codebook Update LLM Wiki …', runKind: 'update', runCommand, commandTimeoutMs: 5_000, pasteKeys: '⌘V' })
+ * await copyCodexRequestAgain({ query: '$codebook Update LLM Wiki …', runKind: 'update', isSkillRemoved: false, runCommand, commandTimeoutMs: 5_000, pasteKeys: '⌘V' })
  * // => { isCopied: true, message: 'Codebook copied the update request again, which replaced what was on the clipboard. …' }
  */
 export async function copyCodexRequestAgain(
   options: Pick<
     PanelHandOverOptions,
     'query' | 'runKind' | 'runCommand' | 'commandTimeoutMs'
-  > & { pasteKeys: string },
+  > & { isSkillRemoved: boolean; pasteKeys: string },
 ): Promise<{ isCopied: boolean; message: string }> {
+  // This run never copies again after a removal, so the way back is a new run, whose start places the skill.
+  if (options.isSkillRemoved) {
+    const { button } = WIKI_RUN_KIND_WORDS[options.runKind]
+    return {
+      isCopied: false,
+      message: `Codebook did not copy ${requestNameOf(options.runKind)} again: it needs the Codex skill, whose removal you started in this window. Press Stop watching in the editor’s status bar, then ${button} LLM Wiki, and ${button} anyway if Codebook still waits for Codex: that places the skill again and makes a new request.`,
+    }
+  }
   const copied = await runBoundedEditorCommand(
     () => options.runCommand(CODEX_COPY_STEP, options.query),
     {

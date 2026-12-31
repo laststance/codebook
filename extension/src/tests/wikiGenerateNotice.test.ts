@@ -16,8 +16,8 @@ const ENDED = {
 /** The learner's clock of these tests. */
 const at = (): string => '14:06'
 
-// Value: protects=a learner who comes back after 20 minutes and never pasted the request into Codex: the notice says how to copy it again; fails_when=it says only that Codex may still publish, so the learner waits for a request that is no longer on the clipboard; seam=none
-test('a generation in Codex that passed its limit says how to copy the request again', () => {
+// Value: protects=a learner who comes back after 20 minutes and never pasted the request into Codex: the notice says how to get it again; fails_when=it says only that Codex may still publish, so the learner waits for a request that is no longer on the clipboard; seam=none
+test('a generation in Codex that passed its limit says how to get the request again', () => {
   // Arrange
   const timedOut: WikiUpdateStatus = {
     ...ENDED,
@@ -35,7 +35,7 @@ test('a generation in Codex that passed its limit says how to copy the request a
   assert.deepEqual(notice, {
     severity: 'error',
     message:
-      'Codebook stopped waiting for the LLM Wiki generation, because nothing was written for 20 minutes. Codex may still publish if the request is running or sent later; Codebook: Open LLM Wiki in Browser opens the Wiki once it does. To stop it, stop or clear the request in Codex. If you have not sent it yet, press Generate LLM Wiki, then Generate anyway: that copies the request again.',
+      'Codebook stopped waiting for the LLM Wiki generation, because nothing was written for 20 minutes. Codex may still publish if the request is running or sent later; Codebook: Open LLM Wiki in Browser opens the Wiki once it does. To stop it, stop or clear the request in Codex. If you have not sent it yet, press Generate LLM Wiki, then Generate anyway: that makes a new request.',
     actions: [],
   })
 })

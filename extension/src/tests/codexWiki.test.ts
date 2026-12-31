@@ -486,8 +486,93 @@ test('after Stop watching, the LLM Wiki view waits for Codex and Open Chat shows
   )
   assert.match(
     project.errors[0] ?? '',
-    /Codex this window asked at .* If you have not sent the request in Codex, or have stopped it there, then choose Generate anyway in the editor’s notification: that copies the request again\.$/,
+    /Codex this window asked at .* If you have not sent the request in Codex, or have stopped it there, then choose Generate anyway in the editor’s notification: that makes a new request\.$/,
   )
+})
+
+// Value: protects=a learner who stopped the watch of a request for Codex and then chose Claude Code: what the refusal says of Generate anyway is what happens; fails_when=the sentence promises a copy because the stopped run was in Codex, while the press puts a draft into Claude Code and copies nothing
+test('after a change from Codex to Claude Code, the refusal promises a new request and Claude Code gets it', async (context) => {
+  // Arrange
+  const project = await openVsCodeWithCodex(context, {
+    claude: { version: '2.1.352' },
+    wikiChat: 'codex',
+    chooseAction: (_message, actions) =>
+      actions.find((action) => action === 'Generate anyway'),
+  })
+  await project.runCommand(GENERATE_COMMAND)
+  await waitUntil(
+    () => project.llmWiki.message() === WATCHING,
+    'the watch of Codex',
+    6_000,
+  )
+  await project.runCommand(CANCEL_COMMAND)
+  await waitUntil(
+    () => project.llmWiki.rows().some(({ id }) => id === 'reservation'),
+    'the reservation row',
+    6_000,
+  )
+  project.setWikiChat('claude-code')
+  // Act
+  await project.runCommand(GENERATE_COMMAND)
+  await waitUntil(
+    () => project.chatRequests.length === 1,
+    'the draft in Claude Code',
+    6_000,
+  )
+  // Assert
+  assert.match(
+    project.errors[0] ?? '',
+    / If you have not sent the request in Codex, or have stopped it there, then choose Generate anyway in the editor’s notification: that makes a new request\.$/,
+  )
+  assert.equal(project.chatRequests[0]?.name, 'claude-vscode.sidebar.open')
+  assert.equal(project.clipboard.length, 1)
+})
+
+// Value: protects=a learner who removed the Codex setup while a request still waited to be pasted: nothing is copied that names a skill which is gone, they read why, and the way back that they read works; fails_when=Copy Request Again looks for no removal and hands out a request that Codex cannot run, or its sentence leads to the same refusal
+test('Copy Request Again after the removal of the Codex setup copies nothing and names a way back that works', async (context) => {
+  // Arrange
+  const window = await openPublishedWikiWithCodex(context, {
+    wikiChat: 'codex',
+    chooseAction: (_message, actions) =>
+      actions.find((action) => action === 'Update anyway'),
+  })
+  await window.clickUpdate()
+  await waitUntil(
+    () => window.llmWiki.message() === WATCHING,
+    'the watch of Codex',
+    6_000,
+  )
+  await window.runCommand(REMOVE_COMMAND)
+  // Act
+  await window.runCommand(LLM_WIKI_ROW_ACTIONS['copy-request'].command)
+  const copiedAfterRemoval = window.clipboard.slice(1)
+  const refusals = [...window.errors]
+  const whileRefused = window.status().state
+  // Act: do what the sentence says
+  await window.runCommand(CANCEL_COMMAND)
+  await waitUntil(
+    () => window.status().state === 'cancelled',
+    'the stopped watch',
+    6_000,
+  )
+  await window.runUpdateCommand()
+  await waitUntil(
+    () => window.clipboard.length === 2,
+    'the new request on the clipboard',
+    6_000,
+  )
+  // Assert
+  assert.deepEqual(copiedAfterRemoval, [])
+  assert.deepEqual(refusals, [
+    'Codebook did not copy the update request again: it needs the Codex skill, whose removal you started in this window. Press Stop watching in the editor’s status bar, then Update LLM Wiki, and Update anyway if Codebook still waits for Codex: that places the skill again and makes a new request.',
+  ])
+  assert.equal(whileRefused, 'running')
+  assert.deepEqual(window.skillCalls, [
+    'ensure-codex',
+    'remove-codex',
+    'ensure-codex',
+  ])
+  assert.match(window.clipboard[1] ?? '', /^\$codebook Update LLM Wiki/)
 })
 
 // Value: protects=a learner who removes the Codex setup while a generation still readies the skill: the step ends first, the skill goes, and the clipboard stays as it was; fails_when=the request is copied after the removal, or the skill is installed again behind the learner's back

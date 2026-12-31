@@ -138,7 +138,7 @@ function timedOutNotice(
   // A learner who never pasted the request finds something else on the clipboard by now.
   const copyAgain =
     timedOut.host === 'codex'
-      ? ` If you have not sent it yet, press ${GENERATE_WIKI_ACTION}, then ${GENERATE_ANYWAY_ACTION}: that copies the request again.`
+      ? ` If you have not sent it yet, press ${GENERATE_WIKI_ACTION}, then ${GENERATE_ANYWAY_ACTION}: that makes a new request.`
       : ''
   return {
     severity: 'error',
