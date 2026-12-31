@@ -5,7 +5,7 @@ import {
 
 /** Editor host that runs a Wiki update. */
 export type WikiUpdateHost =
-  'vscode' | 'cursor' | 'antigravity' | 'devin' | 'claude'
+  'vscode' | 'cursor' | 'antigravity' | 'devin' | 'claude' | 'codex'
 
 /** What a run does: `generate` writes the first LLM Wiki of a folder that has none, `update` refreshes an existing one. Both share one lifecycle (start checks, marker, watch or agent, end); only the request, the bound and the words differ (Cycle 0055, O3). */
 export type WikiRunKind = 'generate' | 'update'

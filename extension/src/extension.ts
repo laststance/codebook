@@ -5643,6 +5643,8 @@ export function activate(
     antigravity: antigravityRemovalsConfirmed,
     devin: devinRemovalsBegun,
     claude: claudeRemovalsBegun,
+    // No command of this window removes the Codex setup yet.
+    codex: 0,
   })
   /** Says whether a managed skill removal is currently under way or began since this Wiki request started, for one managed skill host. */
   const isSkillRemovalBlocking = (
@@ -5654,6 +5656,7 @@ export function activate(
       antigravity: antigravityRemovalsInFlight > 0,
       devin: devinRemoving || devinRemovalsInFlight > 0,
       claude: claudeRemovalsInFlight > 0,
+      codex: false,
     }
     return (
       isRemovalUnderWay[skillHost] ||

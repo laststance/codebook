@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
 /** The editors whose user skill folder Codebook deploys the bundled skill into ({@link runForSkillHost}). */
-export type SkillHost = 'cursor' | 'devin' | 'claude' | 'antigravity'
+export type SkillHost = 'cursor' | 'devin' | 'claude' | 'antigravity' | 'codex'
 
 /** What differs between the hosts for the skill deployment: where the skill lives, what is created above it, where its receipts live, and how the sentences name the host. */
 type SkillHostDefinition = {
@@ -56,6 +56,14 @@ const SKILL_HOSTS: Record<SkillHost, SkillHostDefinition> = {
     receiptFolderName: 'antigravity-skill',
     label: 'Antigravity',
     removalCommand: 'Codebook: Remove Antigravity Setup',
+  },
+  // Codex reads the open skill folder of the home folder, which other agents read too, whatever `CODEX_HOME` says (`ext/skills/src/host_roots.rs`); `$CODEX_HOME/skills` stays the learner's own.
+  codex: {
+    foldersAbove: [['.agents'], ['.agents', 'skills']],
+    skillFolder: ['.agents', 'skills', 'codebook'],
+    receiptFolderName: 'codex-skill',
+    label: 'Codex',
+    removalCommand: 'Codebook: Remove Managed Codex Setup',
   },
 }
 

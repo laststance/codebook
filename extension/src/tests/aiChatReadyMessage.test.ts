@@ -68,3 +68,16 @@ test('after setup in Antigravity the learner is told what was written, to reload
     'Codebook placed its skill in ~/.gemini/config/skills/codebook and found its codebook entry in ~/.gemini/config/mcp_config.json. Antigravity loads a new MCP server only when a window loads, so reload this window, then open the Agent panel and type /codebook with your question.',
   )
 })
+
+// Value: protects=a Codex learner is told to start a new Codex chat, how the skill is called there ($codebook, since /codebook is no command of Codex) and which file got the server; fails_when=the message names /codebook, promises the server to a chat that was already open, or hides the file when CODEX_HOME moved it
+test('after setup for the Codex extension the learner is told to start a new chat, to type $codebook, and where the server stands', () => {
+  // Arrange / Act
+  const message = aiChatReadyMessage('codex', {
+    codexConfigPath: '/data/codex/config.toml',
+  })
+  // Assert
+  assert.equal(
+    message,
+    'Codebook skill and MCP server saved for the Codex extension. Start a new Codex chat in this window, then type $codebook with your question. A chat that was already open may not find the new server. The server stands in /data/codex/config.toml.',
+  )
+})

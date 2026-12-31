@@ -828,6 +828,8 @@ export const CLAUDE_MCP_RECORD_LIMIT_BYTES = 16_384
 export const LAUNCHER_POINTER_WAIT_MS = 10_000
 /** How often that launcher reads its pointer again during {@link LAUNCHER_POINTER_WAIT_MS}. */
 export const LAUNCHER_POINTER_POLL_MS = 250
+/** How Codebook's skill is called in a Codex chat; `/codebook` is no command there. */
+export const CODEX_SKILL_COMMAND = '$codebook'
 /** Longest wait for the receipts check the Devin Desktop bridge runs before it opens a new upstream session after the first one expired. */
 export const DEVIN_BRIDGE_RECONNECT_CHECK_MS = 3_000
 /** How many receipts checks of one bridge may hang past their deadline at once; each check starts three file reads (the descriptor and the two receipts), so one hanging check holds three of libuv's four pool threads. While one hangs, a reconnect request fails at once without starting any read. */
@@ -2521,6 +2523,15 @@ export const LLM_WIKI_CLAUDE_WATCHING_MESSAGE =
 /** The LLM Wiki view's wrapping message while only the reservation of a stopped watch of Claude Code stands. */
 export const LLM_WIKI_CLAUDE_RESERVATION_MESSAGE =
   'Codebook stopped watching Claude Code, which may still publish this Wiki if the request is running or sent later. To stop it, stop or clear the request in Claude Code.'
+/** The message above the LLM Wiki tree while Codebook opens Codex and places the request, before it is safe to ask the learner to press Enter. */
+export const LLM_WIKI_CODEX_OPENING_MESSAGE =
+  'Preparing the LLM Wiki request in Codex…'
+/** The message above the LLM Wiki tree while a run is watched whose request waits in Codex's prompt box or runs there. */
+export const LLM_WIKI_CODEX_WATCHING_MESSAGE =
+  'Codebook placed the request in Codex — press Enter there if it is still a draft. Stop watching ends Codebook’s watch, not Codex.'
+/** The LLM Wiki view's wrapping message while only the reservation of a stopped watch of Codex stands. */
+export const LLM_WIKI_CODEX_RESERVATION_MESSAGE =
+  'Codebook stopped watching Codex, which may still publish this Wiki if the request is running or sent later. To stop it, stop or clear the request in Codex.'
 /** The command of the LLM Wiki view's title bar Refresh action. */
 export const REFRESH_LLM_WIKI_COMMAND = 'codebook.refreshLlmWiki'
 /** The command that a click on the view's attention or last-attempt row runs: it shows the row's full sentence, with Copy details. */

@@ -11,6 +11,9 @@ import {
   type WikiUpdateMarkerLook,
 } from '../utils/readLiveWikiUpdateMarker'
 import type * as readerModule from '../utils/readWikiRegularFile'
+import { wikiDraftChatOf } from '../utils/wikiDraftChatOf'
+import { wikiMarkerHostFields } from '../utils/wikiMarkerHostFields'
+import { wikiMarkerHostOf } from '../utils/wikiMarkerHostOf'
 
 import { ID_OF_NO_PROCESS } from './utils/idOfNoProcess'
 import { loadModule } from './utils/loadModule'
@@ -841,4 +844,27 @@ test('a marker whose boot is written in another form than a kernel boot id is st
       processStart: 'win:2026-10-05T09:12:33.1234567Z',
     },
   })
+})
+
+// Value: protects=a Wiki run whose request waits in Codex keeps its name for a window that reads the marker after a reload, so its sentences say "press Enter in Codex" and never that VS Code's own chat works; fails_when=the marker's schema or the chat table does not know the host 'codex' and the run reads as one of VS Code's chat; why_new=Codex as a third chat of VS Code (Issue 559); seam=the marker file on disk
+test('a Wiki run in Codex is still named as Codex by a window that reads its marker after a reload', async (context) => {
+  // Arrange
+  const outputDirectory = await wikiWithMarkerFile(
+    context,
+    JSON.stringify({
+      pid: process.pid,
+      windowId: 'window-before-the-reload',
+      startedAtMs: NOW_MS - MINUTE_MS,
+      ...wikiMarkerHostFields('codex'),
+    }),
+  )
+  // Act
+  const look = await lookAt(outputDirectory, NOW_MS)
+  // Assert
+  assert.ok(look.kind === 'live')
+  assert.deepEqual(
+    { host: look.heldBy.host, editorHost: look.heldBy.editorHost },
+    { host: 'vscode', editorHost: 'codex' },
+  )
+  assert.equal(wikiDraftChatOf(wikiMarkerHostOf(look.heldBy)), 'Codex')
 })
