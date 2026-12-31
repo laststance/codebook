@@ -1,3 +1,5 @@
+import { folderInAddress } from './folderInAddress'
+
 /**
  * Gives the part of an address or a path that begins with the folder Next builds into, so that nothing a learner keeps or a chat reads names the folders of the learner's machine.
  *
@@ -12,6 +14,12 @@
  */
 export function fromBuildFolder(address: string, buildFolder: string): string {
   const written = address.replaceAll('\\', '/')
-  const start = written.lastIndexOf(`/${buildFolder.replaceAll('\\', '/')}/`)
+  const folder = buildFolder.replaceAll('\\', '/')
+  // A path holds the folder's name as it is, an address encoded.
+  const start = Math.max(
+    ...[folder, folderInAddress(folder)].map((name) =>
+      written.lastIndexOf(`/${name}/`),
+    ),
+  )
   return start < 0 ? address : written.slice(start + 1)
 }

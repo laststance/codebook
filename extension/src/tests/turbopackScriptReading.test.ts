@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test'
 import type { BundleSource } from '../repositoryBundle'
 import { chunkStartPatternOf } from '../utils/chunkStartPatternOf'
 import { compiledNameReader } from '../utils/compiledNameReader'
+import { fromBuildFolder } from '../utils/fromBuildFolder'
 import { ownModuleText } from '../utils/ownModuleText'
 import { rootNextPackage } from '../utils/resolveNextPackage'
 import { turbopackChunkFiles } from '../utils/turbopackChunkFiles'
@@ -74,6 +75,7 @@ test('the scripts that hold a server’s modules are known by the build folder',
     chunkStartPatternOf('.next/dev'),
     chunkStartPatternOf('.next'),
     chunkStartPatternOf('build out/web'),
+    chunkStartPatternOf('build%out/dev'),
   ].map((pattern) => new RegExp(pattern))
 
   // Act
@@ -81,6 +83,7 @@ test('the scripts that hold a server’s modules are known by the build folder',
     patterns[0]!.test('file:///shop/.next/dev/server/chunks/ssr/_a1._.js'),
     patterns[1]!.test('file:///shop/.next/server/chunks/%5Broot%5D__b._.js'),
     patterns[2]!.test('file:///shop/build%20out/web/server/chunks/_c._.js'),
+    patterns[3]!.test('file:///shop/build%25out/dev/server/chunks/_d._.js'),
   ]
   const others = [
     patterns[0]!.test('file:///shop/.next/dev/server/app/page.js'),
@@ -89,8 +92,33 @@ test('the scripts that hold a server’s modules are known by the build folder',
   ]
 
   // Assert
-  assert.deepEqual(known, [true, true, true])
+  assert.deepEqual(known, [true, true, true, true])
   assert.deepEqual(others, [false, false, false])
+})
+
+// Value: protects=nothing that a learner keeps or a chat reads names the folders of the learner's machine, whatever the build folder is called; fails_when=the folder is looked for as it is named in an address, which writes some signs otherwise
+test('an address in the build folder is told without the folders before it', () => {
+  // Act
+  const told = [
+    fromBuildFolder('file:///Users/ann/.next/dev/server/a.js', '.next/dev'),
+    fromBuildFolder(
+      'file:///Users/ann/build%20cache/50%25/server/a.js',
+      'build cache/50%',
+    ),
+    fromBuildFolder(
+      '/Users/ann/build cache/50%/server/a.js',
+      'build cache/50%',
+    ),
+    fromBuildFolder('http://localhost:3000/_next/a.js', '.next/dev'),
+  ]
+
+  // Assert
+  assert.deepEqual(told, [
+    '.next/dev/server/a.js',
+    'build%20cache/50%25/server/a.js',
+    'build cache/50%/server/a.js',
+    'http://localhost:3000/_next/a.js',
+  ])
 })
 
 // Value: protects=the server's debugger reads the maps of the build alone; fails_when=it looks for those of packages, or of another folder than the one Next builds into

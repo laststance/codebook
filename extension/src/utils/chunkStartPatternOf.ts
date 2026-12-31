@@ -1,4 +1,5 @@
 import { escapeRegExp } from './escapeRegExp'
+import { folderInAddress } from './folderInAddress'
 
 /**
  * Writes the pattern of the scripts that hold the modules of a Next server built by Turbopack, for a breakpoint at the first line of each.
@@ -8,7 +9,5 @@ import { escapeRegExp } from './escapeRegExp'
  * @example new RegExp(chunkStartPatternOf('.next/dev')).test('file:///shop/.next/dev/server/chunks/ssr/_1p._.js') // => true
  */
 export function chunkStartPatternOf(buildFolder: string): string {
-  const address = new URL('file:///')
-  address.pathname = `/${buildFolder}/server/chunks/`
-  return `${escapeRegExp(address.pathname)}.*\\.js$`
+  return `${escapeRegExp(`/${folderInAddress(buildFolder)}/server/chunks/`)}.*\\.js$`
 }
