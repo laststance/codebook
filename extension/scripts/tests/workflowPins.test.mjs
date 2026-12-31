@@ -429,7 +429,7 @@ function testSourcesRunBy(workflow) {
   )
 }
 
-// protects=every script test runs in the exact-HEAD gate, and package.test.mjs, which builds dist anew, runs after the others that read it; fails_when=a new script test matches no pattern of the command, one runs twice, or the command names its files in a way Fallow does not read (its health then takes covered code for untested, or its mutation job runs every test for each change); no_claim=what the tests hold
+// protects=`pnpm test:package` runs every script test, as the exact-HEAD gate does by its own list, and package.test.mjs, which builds dist anew, after the others that read it; fails_when=a new script test matches no pattern of the command, one runs twice, or the command names its files in a way Fallow does not read (its health then takes covered code for untested, or its mutation job runs every test for each change); no_claim=what the tests hold
 test('the command of the package tests names each script test once by plain patterns, and the package test alone at the end', async () => {
   // Arrange
   const manifest = JSON.parse(await repositoryText('extension/package.json'))

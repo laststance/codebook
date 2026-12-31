@@ -4,7 +4,6 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 
 import { killProcessIds } from '../utils/killProcessIds.mjs'
 import { packageGitOptions } from '../utils/packageGitOptions.mjs'
@@ -17,54 +16,18 @@ import {
 import {
   busyTest,
   hangingTest,
+  leftOf,
+  logsOf,
   makeGatedRepository,
   meetingTest,
   passingTest,
+  readSummary,
   startGate,
+  waitWhileGateRuns,
 } from './utils/gatedRepository.mjs'
 
 // These tests start a copy of the gate as a process, in a small repository of their own (gatedRepository.mjs). The gate stands on POSIX: it needs `sh` and signals.
 const isWindows = process.platform === 'win32'
-
-/** How long a test waits until a gate runs the tests of its fixture, which takes seconds, also on a busy machine. */
-const WAIT_MS = 120_000
-
-/** Waits until a condition holds, 120 s at most and only while the gate runs. @example await waitWhileGateRuns(gate, () => existsSync(pidFile)) */
-async function waitWhileGateRuns(gate, holds) {
-  for (const until = Date.now() + WAIT_MS; !(await holds());) {
-    // A gate that has ended never gets there: its own words say why.
-    if (gate.child.exitCode !== null || Date.now() > until) {
-      gate.child.kill('SIGTERM')
-      const { stdout, stderr } = await gate.ended
-      throw new Error(`The gate did not run the tests:\n${stdout}${stderr}`)
-    }
-    await delay(20)
-  }
-}
-
-/** The folder a gate of the fixture writes its logs to. @example logsOf('/tmp/x/gated', '9f2c1a7b…') // => '/tmp/x/gated/artifacts/gate/9f2c1a7b' */
-function logsOf(root, head) {
-  return join(root, 'artifacts/gate', head.slice(0, 8))
-}
-
-/** Reads a gate's summary without the times of its lines, which differ from run to run. @example await readSummary(root, head) // => ['HEAD 9f2c…', …, '03-build exit=0', …] */
-async function readSummary(root, head) {
-  return (await readFile(join(logsOf(root, head), 'summary.txt'), 'utf8'))
-    .trimEnd()
-    .split('\n')
-    .map((line) => line.replace(/ seconds=.*$/, ''))
-}
-
-/** Says what is left of the gate's second checkout: its folder, and every checkout Git lists besides the gated one. @example leftOf(repository) // => { folder: false, otherCheckouts: [] } */
-function leftOf({ root, head, git }) {
-  return {
-    folder: existsSync(join(logsOf(root, head), 'package-checkout')),
-    otherCheckouts: git('worktree', 'list', '--porcelain')
-      .split('\n')
-      .filter((line) => line.startsWith('worktree '))
-      .slice(1),
-  }
-}
 
 // Value: protects=the time of the gate and the suite's build: the script tests run at the same time as the suite, in a checkout that is gone afterwards, on a copy of the build, and what they write to `dist` never reaches the gated one; fails_when=the two run one after another (each waits for the other here), the script tests write into the gated checkout, or their checkout stays; no_claim=the real package scripts and their time
 test(
@@ -106,6 +69,7 @@ test('packs', () => {
       '03-build exit=0',
       '04-suite suite: tests=1 pass=1 fail=0 cancelled=0 skipped=0 todo=0',
       '04-suite exit=0',
+      '05-package-tests script tests: tests=2 pass=2 fail=0 cancelled=0 skipped=0 todo=0',
       '05-package-tests exit=0',
       'all checks',
       `GATE: pass on ${head}`,
@@ -232,6 +196,7 @@ test(
     assert.deepEqual((await readSummary(root, head)).slice(6), [
       '04-suite changed by this branch, so it has to pass beside the others: amount.test.ts',
       '04-suite exit=1',
+      '05-package-tests script tests: tests=2 pass=2 fail=0 cancelled=0 skipped=0 todo=0',
       '05-package-tests exit=0',
       'all checks',
       `GATE: fail (04-suite) on ${head}`,
@@ -239,7 +204,7 @@ test(
   },
 )
 
-// Value: protects=the package test, which the package script starts only after the other script tests passed: when one of those failed for the load, the package test still runs and its own failure counts; fails_when=the gate runs the package script as one command, so that the second look at the first failure passes for a package test that never ran; no_claim=what the package test holds
+// Value: protects=the package test, which the package script starts only after the other script tests passed: when one of those failed for the load, the package test still runs and its own failure counts; fails_when=the gate stops after the first run of the script tests, so that the second look at its failure passes for a package test that never ran; no_claim=what the package test holds
 test(
   'a script test that passes alone does not hide a package test that fails',
   { skip: isWindows },
@@ -304,28 +269,17 @@ test(
 
     // Assert
     assert.equal(staleGate.code, 1)
-    assert.ok(
-      (await readSummary(stale.root, stale.head)).includes('04-suite exit=2'),
-    )
-    assert.equal(
-      await readFile(
-        join(logsOf(stale.root, stale.head), '04-suite.log'),
-        'utf8',
-      ),
-      'Gate: The compiled tests are not the test sources: not compiled [], without a source [removed].\n',
-    )
+    assert.deepEqual((await readSummary(stale.root, stale.head)).slice(6, 8), [
+      '04-suite The compiled tests are not the test sources: not compiled [], without a source [removed].',
+      '04-suite exit=2',
+    ])
     assert.equal(rebuiltGate.code, 1)
-    assert.ok(
-      (await readSummary(rebuilt.root, rebuilt.head)).includes(
+    assert.deepEqual(
+      (await readSummary(rebuilt.root, rebuilt.head)).slice(6, 8),
+      [
+        '04-suite compiled files changed after the build: extension/dist/later.js',
         '04-suite exit=2',
-      ),
-    )
-    assert.match(
-      await readFile(
-        join(logsOf(rebuilt.root, rebuilt.head), '04-suite.log'),
-        'utf8',
-      ),
-      /\nGate: compiled files changed while the suite ran: extension\/dist\/later\.js\.\n$/,
+      ],
     )
   },
 )

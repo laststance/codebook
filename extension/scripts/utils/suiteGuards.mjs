@@ -15,7 +15,7 @@ export function shown(names) {
   return `${names.slice(0, SHOWN_NAME_LIMIT).join(', ')}${more}`
 }
 
-/** Refuses a test runner option in `NODE_OPTIONS`, which could filter, shard or force-exit the suite; called by `checkHealth.mjs` and by `gate.mjs` before anything is built. @example assertUnfilteredSuite({ NODE_OPTIONS: '--test-name-pattern=focus' }) // throws */
+/** Refuses a test runner option in `NODE_OPTIONS`, which could filter, shard or force-exit the suite; called by `checkHealth.mjs` before anything is built. @example assertUnfilteredSuite({ NODE_OPTIONS: '--test-name-pattern=focus' }) // throws */
 export function assertUnfilteredSuite(environment) {
   const options = environment.NODE_OPTIONS ?? ''
   if (/(?:^|\s)--test\b/.test(options))
