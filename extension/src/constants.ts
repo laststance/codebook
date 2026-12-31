@@ -12,6 +12,7 @@ import {
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
  * 1.71 changed two answers: `codebook_playback` `open` answers once the replay is on the screen (1.69 answered at once, with `readiness: "loading"`), and `codebook://<instance>/library` lists eight recordings a page. An `open` takes the `runId` of an ended run of this window in place of its `studyId` and needs no `expectedRevision`; the ended run holds that call as `openReplayArguments`. It waits for a recording that is still being written and then for the screen; one that is not there in time has a `nextStep` and goes on by itself. A run that has not ended is refused (`BUSY`), by either name, and a load that fails is an error (`PLAYBACK_UNAVAILABLE`) where 1.69 left both to the playback resource. The library's entries hold `title`, `savedAt`, `outcome`, `recordingStatus` and `reason` in place of `study` and `recording`, `workspaceKey` is gone, and `total` and `nextUri` are new. The rest is additive: `codebook_explain` accepts `explainers` beside `learningSummary`, so the summary of a browser run is saved with figures too. A record cites a pause by its number (1 for the first one the run made). Figures without a learning summary are refused (`INVALID_REFERENCE`) and nothing is saved then; a summary without the field keeps the figures of the run's last one, and `[]` takes them away. The answer's `explainers` say what each figure shows. Both save tools draw five more kinds: `state-machine-replay`, `place-your-bets`, `scenario-switch`, `operation-state-chain` and `flow-dots`; their records carry version 2, so 1.65 to 1.69 show “this figure needs a newer Codebook” in their place. The figures of a browser study stand beside its archive as `<studyId>.explainers.v1.json`; an older Codebook shows the study without them and leaves that file behind when it removes the study.
  * 1.78 is additive: a run of the same kind follows a path over another site that leads back by itself, such as a sign-in service that knows the visitor (the next operation names its page or opens an address). A stop on the application's server can pause while the other site still stands. Nothing of that site is recorded; `withheldImages` gains `anotherSite`, and a stop's `withheldReason` can read `another-site`.
+ * 1.81 changed one answer: `codebook_status` answers `booksListed` and `revisionsPerBook` in place of `booksPerWorkspace`, since a library holds any number of books. The rest is additive: an action of a chrome-extension run may be a right click (`contextmenu`), a drag (`drag`, `selector` and `to`) or a press of the extension's button when it has no popup (`toolbar`); `valueNotes` also says what the page did not get of one. A run in which no stop paused is saved once it performed an operation, and a step of an explanation may cite an operation. `codebook://<instance>/library` lists a recording of a newer Codebook as such. A run saves as history format 7.
  * 1.80 is additive: a chrome-extension run may start the extension's own Node server (`apiServer`) and pause in its routes (`stops[].context: "api-server"`); `servesRequest` at such a pause tells which request of the extension the server was answering, `chromeExtension.apiServer` how the server stands, and `stopsMissed` can read `server-ended`. A text or a choice that the app changes (`valueCheck` reads `failed`), or that a number field's limits do not allow, ends no run any more: `conditionNotes` of a page run and `valueNotes` of an extension run say so. `seed.secrets` names storage keys whose values the learner types in the editor. A run with a server saves as history format 6.
  * 1.79 is additive: a chrome-extension run of a popup or an extension page opens it under the debugger, from the first statement of the page and of its service worker on. `stops[].afterClick` names the operation a stop belongs to (0 is the opening), `tab` puts a page behind the popup, `stopsMissed` says why a stop was not reached, and `requests` tells what the popup or page and the service worker sent, at each stop and in each operation. Such a run saves as history format 5.
  * 1.77 is additive: an operation of a `repository-browser` run may open an address (`kind: "open"`), a server stop may stand in the project's proxy or middleware (`runsIn: "proxy"`, `execution: "proxy"`), and `operations[i].redirects` tells where the application's answers sent a visit.
@@ -87,7 +88,7 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.80'
+export const API_VERSION = '1.81'
 /** The MCP API that first accepts `page` on a stop and on an operation, and more than eight operations. */
 export const SEVERAL_PAGES_API = '1.76'
 /** The API version from which an operation can open an address (`open`) and a stop can stand in the project's `proxy` or `middleware` file. */
@@ -96,8 +97,12 @@ export const GUARDED_VISIT_API = '1.77'
 export const OTHER_SITE_API = '1.78'
 /** The API since which a popup or an extension page is followed from its opening on, with the requests it sends. */
 export const EXTENSION_OPENING_API = '1.79'
+/** The API from which the operations of a chrome-extension run stand in its history, so that a run in which no stop paused is kept too. */
+export const EXTENSION_OPERATION_ENTRIES_API = '1.81'
 /** The first MCP API whose chrome-extension runs start the extension's own server and take values that the learner types. */
 export const EXTENSION_SERVER_API = '1.80'
+/** The first MCP API whose chrome-extension runs press the right button, drag, and press the extension's button in the toolbar. */
+export const EXTENSION_GESTURE_API = '1.81'
 /** The API from which a history's own page lists what a saved explanation cites ({@link listCitableEvents}). */
 export const CITABLE_EVENTS_MINIMUM_API = '1.64'
 /** How many stops that list holds; a history with more names the events list for the rest. */
@@ -624,7 +629,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When the app the question names is not listed (the list ends at a limit and a depth), declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.211'
+export const EXTENSION_VERSION = '0.2.212'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -2712,7 +2717,19 @@ export const BOOK_MAX_SOURCES = 32
 export const BOOK_SECTION_LIMIT_CHARS = 12_000
 export const BOOK_TITLE_LIMIT_CHARS = 160
 export const BOOK_MAX_REVISIONS = 20
-export const BOOK_MAX_FILES = 64
+/** How many books stand in a library's own folder; the ones published later go to {@link BOOK_LATER_FOLDER}. It stays at this number: a Codebook before 0.2.212 reads no library with more books in that folder. */
+export const BOOK_OWN_FOLDER_LIMIT = 64
+/** The folder below a library's own one for every book published once that one is full; {@link RepositoryBookStore} makes it. */
+export const BOOK_LATER_FOLDER = 'books'
+/** What a refusal calls {@link BOOK_LATER_FOLDER} when something else stands at its path ({@link describeNoStorageFolder}). */
+export const BOOK_LATER_FOLDER_SUBJECT = 'Folder for later books'
+/** How many books a library's list describes, the ones written last: each of them is read whole for it ({@link RepositoryBookStore.list}). */
+export const BOOK_LIST_LIMIT = 64
+/** How many ids of the books that the list leaves out one answer names to a chat, the ones written last ({@link readRepositoryResource}). */
+export const BOOK_UNLISTED_IDS_LIMIT = 256
+/** How a learner reaches a book that the lists leave out; the Repository Wiki pane and the editor's view of it say so. */
+export const OLDER_BOOKS_ROUTE =
+  'Every book is kept. To open an older one, press Open article in a browser replay that used it, or ask your agent for it.'
 export const BOOK_REVISION_LIMIT_BYTES = 4_194_304
 export const BOOK_FILE_LIMIT_BYTES = 8_388_608
 export const BOOK_PREPARE_TIMEOUT_MS = 20_000
@@ -5711,6 +5728,28 @@ export const CHROME_EXTENSION_WORKER_HOST_SESSION_SUFFIX = ' worker-host'
 export const CONTENT_SCRIPT_BUILTIN_HOST_PATH = 'built-in-host.html'
 /** Every declared extension stop is requested at this column: a stop declares a line only, and the adapter binds the first position of the line. */
 export const EXTENSION_STOP_COLUMN = 1
+/** How far a drag first goes, so that Chrome (3 px, measured on Chrome 159) and the libraries that listen to the pointer (up to about 10 px) take it for one. */
+export const EXTENSION_DRAG_LIFT_PX = 12
+/** The moves in which a drag goes {@link EXTENSION_DRAG_LIFT_PX}: a listener that counts its way sees more than one. */
+export const EXTENSION_DRAG_LIFT_MOVES = 5
+/** The moves in which a drag that the page follows by the pointer goes to its end. */
+export const EXTENSION_DRAG_POINTER_MOVES = 12
+/** The time between two of these moves: one picture of a display with 60 a second, so the page draws each. */
+export const EXTENSION_DRAG_MOVE_INTERVAL_MS = 16
+/** How long, without the time at pauses, Chrome may take to hand over the data of a drag that the page began; it came within a few milliseconds of the move in every measured run. */
+export const EXTENSION_DRAG_DATA_BOUND_MS = 1_000
+/** How often Codebook looks whether the page got the end of a browser's drag, one {@link EXTENSION_DRAG_MOVE_INTERVAL_MS} apart: a third of a second for a page that hides the event. */
+export const EXTENSION_DRAG_END_LOOKS = 20
+/** Two ends of a drag nearer than this are one place: nothing would move. */
+export const EXTENSION_DRAG_SAME_PLACE_PX = 1
+/** The longest name of a page's element (`li#tea`) in a sentence for the learner. */
+export const EXTENSION_ELEMENT_NAME_LIMIT_CHARS = 80
+/** The longest address of a page that the toolbar button opened, in a sentence for the learner. */
+export const EXTENSION_OPENED_PAGE_LIMIT_CHARS = 200
+/** How many pages that one press of the toolbar button opened are told, one sentence each. */
+export const EXTENSION_OPENED_PAGE_NOTE_LIMIT = 3
+/** How long, without the time at stops, the run's page may take to come to the front before an action on it. */
+export const EXTENSION_BRING_FORWARD_BOUND_MS = 2_000
 /** Each CDP request of a click step may run this long in unpaused time before its answer counts as lost (ER14). */
 export const EXTENSION_STEP_REQUEST_TIMEOUT_MS = 20_000
 /**
@@ -5791,7 +5830,7 @@ export const CHROME_EXTENSION_MINIMUM_EXTENSION_VERSION = '0.2.59'
 // The chrome-extension history profile
 /** The folder of chrome-extension histories beside `node-tests.v1` and `node-servers.v1`; 0.2.69.0 builds no store for it, so a revert leaves its histories on disk, unlisted and never deleted. */
 export const CHROME_EXTENSION_HISTORY_DIRECTORY = 'chrome-extensions.v1'
-/** The `formatVersion` of a chrome-extension history header by run kind: `unpacked` popup/page runs keep 1, `wxtBuild` popup/page runs write 2, `contentScript` runs (unpacked or WXT) write 3, `general` (4) holds what those cannot: a `project-build` run, or more than {@link EXTENSION_HISTORY_EARLY_STOP_LIMIT} stops, on any surface; and `operations` (5) adds the operation a stop names, the page behind a popup, what the extension sent and why a stop was missed: every popup or page run since API 1.79, and a `contentScript` run with a stop that names an operation; `server` (6) holds a run with the extension's own server (`apiServer`, API 1.80). */
+/** The `formatVersion` of a chrome-extension history header by run kind: `unpacked` popup/page runs keep 1, `wxtBuild` popup/page runs write 2, `contentScript` runs (unpacked or WXT) write 3, `general` (4) holds what those cannot: a `project-build` run, or more than {@link EXTENSION_HISTORY_EARLY_STOP_LIMIT} stops, on any surface; and `operations` (5) adds the operation a stop names, the page behind a popup, what the extension sent and why a stop was missed: every popup or page run since API 1.79, and a `contentScript` run with a stop that names an operation; `server` (6) holds a run with the extension's own server (`apiServer`, API 1.80); and `operationEntries` (7), which every new run writes, holds any of them, with the run's operations on its timeline and what the controls made of them. */
 export const CHROME_EXTENSION_HISTORY_HEADER_FORMATS = {
   unpacked: 1,
   wxtBuild: 2,
@@ -5799,7 +5838,29 @@ export const CHROME_EXTENSION_HISTORY_HEADER_FORMATS = {
   general: 4,
   operations: 5,
   server: 6,
+  operationEntries: 7,
 } as const
+/** The newest `formatVersion` of a chrome-extension history header, the one every new run writes; a header above it is one of a newer Codebook. */
+export const CHROME_EXTENSION_HISTORY_NEWEST_FORMAT =
+  CHROME_EXTENSION_HISTORY_HEADER_FORMATS.operationEntries
+/** The kinds of an operation that a chrome-extension history can name, as the declaration of the run names them. */
+export const EXTENSION_HISTORY_OPERATION_KINDS = [
+  'click',
+  'dblclick',
+  'text',
+  'choose',
+  'press',
+  'reload',
+  'contextmenu',
+  'drag',
+  'toolbar',
+] as const
+/** From which length on a text that an action still has to type is hidden in the titles of the other actions, until its field was looked at. */
+export const EXTENSION_PENDING_TEXT_MIN_CHARS = 4
+/** The longest title of an operation that a chrome-extension history keeps: a declared title of {@link EXTENSION_CLICK_TITLE_LIMIT_CHARS} can grow where the mask is longer than what it hides. */
+export const EXTENSION_HISTORY_OPERATION_TITLE_LIMIT_CHARS = 256
+/** The most sentences about what the controls made of a run's operations that its result keeps: far more than {@link EXTENSION_CLICK_LIMIT} operations with their inputs give. */
+export const EXTENSION_HISTORY_VALUE_NOTE_LIMIT = 100
 /** The `version` of a chrome-extension history's seal, separate from the header format so a header change never rejects existing seals. */
 export const CHROME_EXTENSION_HISTORY_SEAL_VERSION = 1
 /** The most entries one chrome-extension history holds: every frame the budget admits ({@link MAX_RECORDING_FRAMES}) plus 1,000 for pauses, captures, closes and the result. */
@@ -5844,9 +5905,12 @@ export const EXTENSION_HISTORY_KNOWN_CONTEXTS: readonly string[] = [
 /** The cause of the terminal result a chrome-extension history appends when its run ended before the result was read; the capture evaluation judges a result with this cause as no recorded result. */
 export const EXTENSION_HISTORY_RESULT_UNREAD_CAUSE =
   'The run ended before its result was read.'
-/** What the run resource and a save answer for a chrome-extension run that ended before any declared stop paused: its empty history was removed at the seal. */
+/** What the run resource and a save answer for a chrome-extension run in which no stop paused and no operation began: its empty history was removed at the seal. */
 export const EXTENSION_HISTORY_EMPTY_MESSAGE =
-  'No declared stop was reached, so nothing was recorded.'
+  'No stop paused and no operation was performed, so there is nothing to replay.'
+/** What a chat does about such a run, beside {@link EXTENSION_HISTORY_EMPTY_MESSAGE}. */
+export const EXTENSION_HISTORY_EMPTY_NEXT =
+  'Tell the learner that there is nothing to replay; do not claim a saved replay.'
 /** How long a chrome-extension history waits at its end for the frames already queued before it seals; frames still queued then are dropped and the filmstrip reads incomplete. */
 export const EXTENSION_HISTORY_DRAIN_TIMEOUT_MS = 2_000
 /** The longest context, pause id, URL and path text an entry keeps. */
@@ -5865,6 +5929,8 @@ export const EXTENSION_HISTORY_REASON_CODES = {
   formatNewer: 'EXTENSION_HISTORY_FORMAT_NEWER',
   frameDamaged: 'EXTENSION_HISTORY_FRAME_DAMAGED',
 } as const
+/** The most characters an Extension replay shows of one observed value at its result; the run keeps up to {@link EXTENSION_OBSERVED_VALUE_LIMIT_CHARS}. */
+export const EXTENSION_REPLAY_OBSERVED_LIMIT_CHARS = 300
 /** The most decoded frames an Extension replay keeps in memory; a frame is loaded lazily by its hash and the least recently shown one leaves first. */
 export const EXTENSION_REPLAY_FRAME_CACHE_SIZE = 8
 /** The folder under the learning directory a removed history's folder is renamed into before it goes to the Trash; no listing or count scans it, so the rename is the removal's one atomic step. */

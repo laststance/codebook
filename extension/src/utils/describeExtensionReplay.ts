@@ -1,4 +1,7 @@
-import type { ExtensionPauseCloseReason } from '../chromeExtensionHistorySchemas'
+import type {
+  ExtensionHistoryOperationKind,
+  ExtensionPauseCloseReason,
+} from '../chromeExtensionHistorySchemas'
 import type { ExtensionHistorySummary } from '../chromeExtensionHistoryTypes'
 
 import type {
@@ -6,8 +9,10 @@ import type {
   ExtensionReplayEvent,
   ExtensionReplayModel,
   ExtensionReplayMoment,
+  ExtensionReplayOperation,
   ExtensionReplayPause,
 } from './buildExtensionReplayModel'
+import { describeExtensionObservedChange } from './describeExtensionObservedChange'
 import { NODE_TEST_REPLAY_TEXT } from './describeNodeTestReplay'
 import type { ReplayMomentPlace } from './describeReplayMoment'
 import { extensionContextLabel } from './extensionContextLabel'
@@ -57,7 +62,53 @@ export const NODE_EXTENSION_REPLAY_TEXT = {
   requestsNotRecorded: 'not recorded at this moment.',
   /** The Application pane's frame region when the moment has no frame to show. */
   noFrame: 'No recorded frame at this moment',
+  /** What the summary counts of a run in which nothing paused. */
+  noStopPaused: 'no stop paused',
 } as const
+
+/** What an operation of each kind is called, with the words of a page's replay where that has the kind too. */
+export const EXTENSION_OPERATION_WORDS: Record<
+  ExtensionHistoryOperationKind,
+  string
+> = {
+  click: 'click',
+  dblclick: 'double click',
+  text: 'text',
+  choose: 'choose',
+  press: 'press',
+  reload: 'reload of the page',
+  contextmenu: 'right click',
+  drag: 'drag',
+  toolbar: "the extension's button",
+}
+
+/** How an operation ended, where it was not done. */
+const OPERATION_STATE_WORDS: Record<ExtensionReplayOperation['state'], string> =
+  {
+    done: '',
+    failed: 'failed',
+    pending: 'did not finish',
+  }
+
+/**
+ * Names an operation as every surface of an Extension replay does, with its end only where it was not done.
+ * @param operation - The operation.
+ * @returns `Operation <n> · <title>`, with ` · failed` or ` · did not finish`.
+ * @example describeExtensionOperation({ index: 2, title: 'Save', state: 'done', … }) // => 'Operation 2 · Save'
+ */
+function describeExtensionOperation({
+  index,
+  title,
+  state,
+}: Pick<ExtensionReplayOperation, 'index' | 'title' | 'state'>): string {
+  return [
+    `Operation ${index}`,
+    stripTerminalControls(title),
+    OPERATION_STATE_WORDS[state],
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
 
 /** The words of one event in the Study pane's event list. */
 type ExtensionReplayEventRow = { heading: string; body: string }
@@ -93,7 +144,7 @@ export function describeExtensionThread(
 }
 
 /**
- * Words the label under the Application pane's frame: recorded, and for a stop whose frame was received earlier how long before the stop.
+ * Words the label under the Application pane's frame: recorded, and for a stop or an operation whose frame was received earlier how long before it.
  * @param frame - What the moment shows.
  * @returns The label; the no-frame state for a moment with nothing recorded.
  * @example describeExtensionFrameLabel({ state: 'stream', frame, beforeStopMs: 1_234 }) // => 'Recorded frame from 1.2 s before this stop'
@@ -103,9 +154,11 @@ export function describeExtensionFrameLabel(
 ): string {
   if (frame.state === 'none') return NODE_EXTENSION_REPLAY_TEXT.noFrame
   if (frame.state === 'pinned') return 'Recorded frame captured at this stop'
-  return frame.beforeStopMs === undefined
-    ? 'Recorded frame'
-    : `Recorded frame from ${(frame.beforeStopMs / 1_000).toFixed(1)} s before this stop`
+  const { beforeStopMs, beforeOperationMs } = frame
+  const beforeMs = beforeStopMs ?? beforeOperationMs
+  if (beforeMs === undefined) return 'Recorded frame'
+  const what = beforeStopMs === undefined ? 'operation' : 'stop'
+  return `Recorded frame from ${(beforeMs / 1_000).toFixed(1)} s before this ${what}`
 }
 
 /** Upper-cases the first letter of a phrase. @example capitalize('page stop 1') // => 'Page stop 1' */
@@ -141,7 +194,7 @@ function describeExtensionCloseReason(
  * Words an event's locator for the Study section and the event list heading.
  * @param event - The event.
  * @param model - The replay model, for a stop's number and the result.
- * @returns `<Context> stop <n> · <t> s`, `<Context> stop <n> continued · <t> s` (or `run ended while paused`, `service worker lost`, `surface closed`, `API server ended`), `Frame · <t> s` or `Result · <outcome> · <t> s`.
+ * @returns `<Context> stop <n> · <t> s`, `<Context> stop <n> continued · <t> s` (or `run ended while paused`, `service worker lost`, `surface closed`, `API server ended`), `Frame · <t> s`, `Operation <n> · <title> · <t> s` or `Result · <outcome> · <t> s`.
  * @example describeExtensionPosition(event, model) // => 'Page stop 1 · 0.42 s'
  */
 export function describeExtensionPosition(
@@ -160,22 +213,32 @@ export function describeExtensionPosition(
       return `${capitalize(stop)} ${describeExtensionCloseReason(event.closeReason)} · ${time}`
     case 'frame':
       return `${NODE_EXTENSION_REPLAY_TEXT.eventOutput} · ${time}`
+    case 'operation':
+      return event.operation
+        ? `${describeExtensionOperation(event.operation)} · ${time}`
+        : `Operation · ${time}`
     case 'result':
       return `${NODE_EXTENSION_REPLAY_TEXT.eventResult} · ${model.result?.outcome ?? 'unavailable'} · ${time}`
   }
 }
 
 /**
- * Names where an Extension replay stands, for the strip of controls: inside a stop, whose values the debugger keeps over the frames in between, or at a frame or the result outside every stop. Called by {@link projectExtensionReplayViews}'s section.
+ * Names where an Extension replay stands, for the strip of controls: at an operation, also where a stop is still open, inside a stop, whose values the debugger keeps over the frames in between, or at a frame or the result outside every stop. Called by {@link projectExtensionReplayViews}'s section.
  * @param moment - The moment at the selected event.
  * @param model - The replay model, for the number of declared stops.
- * @returns The stop by its context and number, as a missing moment where its source or its values were not recorded, as the summary says too; else the event's name, and a missing moment for the end of a stop.
+ * @returns The operation by its number, title and end; else the stop by its context and number, as a missing moment where its source or its values were not recorded, as the summary says too; else the event's name, and a missing moment for the end of a stop.
  * @example placeOfExtensionMoment(moment, model) // => { kind: 'state', name: 'page stop 1 of 2' }
  */
 export function placeOfExtensionMoment(
   { event, stop }: Pick<ExtensionReplayMoment, 'event' | 'stop'>,
   model: Pick<ExtensionReplayModel, 'header'>,
 ): ReplayMomentPlace {
+  // Before the stop: the strip has one line for the moment, and the operation, with how it ended, is told nowhere else beside the timeline.
+  if (event.operation)
+    return {
+      kind: 'event',
+      name: describeExtensionOperation(event.operation).replace(/^O/, 'o'),
+    }
   if (stop)
     return {
       kind: describeExtensionStopGap(stop) ? 'missing' : 'state',
@@ -191,7 +254,7 @@ export function placeOfExtensionMoment(
  * Words the action of a learning step that leads to an event, for the step's button in the summary.
  * @param event - The event the step's reference leads to.
  * @param model - The replay model, for a stop's number and context.
- * @returns `Inspect page stop 1 · 0.42 s` for a stop, `Inspect result · 1.20 s` for the result, `Inspect frame · 0.30 s` otherwise.
+ * @returns `Inspect page stop 1 · 0.42 s` for a stop, `Go to operation 2 · Save` for an operation, `Inspect result · 1.20 s` for the result, `Inspect frame · 0.30 s` otherwise.
  * @example describeExtensionStepAction(event, model) // => 'Inspect page stop 1 · 0.42 s'
  */
 export function describeExtensionStepAction(
@@ -202,7 +265,21 @@ export function describeExtensionStepAction(
   const pause = event.pauseId ? model.pauses.get(event.pauseId) : undefined
   if (pause)
     return `Inspect ${extensionContextLabel(pause.context)} stop ${pause.stopIndex} · ${time}`
+  if (event.operation)
+    return `Go to operation ${event.operation.index} · ${stripTerminalControls(event.operation.title)}`
   return `Inspect ${event.type === 'result' ? 'result' : 'frame'} · ${time}`
+}
+
+/** Words what an operation did for its row in the event list, and what is known of its end. @example describeOperationRow(operation) // => 'Right click' */
+function describeOperationRow({
+  kind,
+  state,
+}: ExtensionReplayOperation): string {
+  const what = capitalize(EXTENSION_OPERATION_WORDS[kind])
+  if (state === 'done') return what
+  return state === 'failed'
+    ? `${what}. Codebook could not carry it out to its end.`
+    : `${what}. Its end was not observed.`
 }
 
 /**
@@ -225,8 +302,10 @@ export function describeExtensionEventRow(
     }
   if (event.type === 'frame' && event.frame)
     return { heading, body: `${event.frame.width} × ${event.frame.height} px` }
+  if (event.operation)
+    return { heading, body: describeOperationRow(event.operation) }
   if (event.type === 'result')
-    return { heading, body: stripTerminalControls(model.result?.cause ?? '') }
+    return { heading, body: describeExtensionObservedChange(model.result) }
   return { heading, body: '' }
 }
 
@@ -250,6 +329,7 @@ function describeExtensionCaptureState(
  * @param summary - The history's summary.
  * @returns The row's outcome text.
  * @example describeExtensionReplayRow(summary) // => 'Why does Save fail? · Extension replay · Bookmark Notes 1.2.0 · popup · capture complete'
+ * @example describeExtensionReplayRow({ ...summary, stopCount: 0 }) // => '… · popup · no stop paused · capture partial'
  */
 export function describeExtensionReplayRow(
   summary: ExtensionHistorySummary,
@@ -258,5 +338,17 @@ export function describeExtensionReplayRow(
     summary.verification === 'unavailable'
       ? `unavailable${summary.reason ? `: ${summary.reason}` : ''}`
       : describeExtensionCaptureState(summary)
-  return `${summary.title ?? summary.question} · ${NODE_EXTENSION_REPLAY_TEXT.heading} · ${summary.extensionName} ${summary.extensionVersion} · ${summary.surfaceKind} · ${state}`
+  // A run that is over and in which nothing paused has its operations to show, and says so before it is opened.
+  const hasNoStop =
+    summary.verification === 'verified' &&
+    summary.status !== 'recording' &&
+    summary.stopCount === 0
+  return [
+    summary.title ?? summary.question,
+    NODE_EXTENSION_REPLAY_TEXT.heading,
+    `${summary.extensionName} ${summary.extensionVersion}`,
+    summary.surfaceKind,
+    ...(hasNoStop ? [NODE_EXTENSION_REPLAY_TEXT.noStopPaused] : []),
+    state,
+  ].join(' · ')
 }

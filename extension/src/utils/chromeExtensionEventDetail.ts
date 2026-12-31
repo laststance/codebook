@@ -34,9 +34,10 @@ function surfaceField(value: unknown): 'popup' | 'page' | 'content-script' {
   return 'popup'
 }
 
-/** The action kind a click event names. */
-function actionKindField(value: unknown): ExtensionActionKind {
-  return EXTENSION_ACTION_KINDS.find((kind) => kind === value) ?? 'click'
+/** The action kind a click event names: an event without one is a click, and a name that this version does not know is never told as one. */
+function actionKindField(value: unknown): ExtensionActionKind | 'unknown' {
+  if (value === undefined) return 'click'
+  return EXTENSION_ACTION_KINDS.find((kind) => kind === value) ?? 'unknown'
 }
 
 /** What each `chrome-extension.*` event publishes, field by field; a field an event carries beyond these never leaves the run. One row per type: a new event type is a new row, and every type without one reads `{ omitted: true }`. */

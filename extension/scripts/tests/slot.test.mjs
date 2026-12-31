@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -10,13 +10,20 @@ const SLOT = fileURLToPath(new URL('../../../tools/slot.sh', import.meta.url))
 const onlyWithBash = { skip: process.platform === 'win32' }
 
 /** Starts a command through slot.sh with places of the test's own. */
-const inPlace = (folder, places, command) =>
+const inPlace = (folder, places, command, more = {}) =>
   new Promise((resolve) => {
     execFile(
       'bash',
       [SLOT, 'bash', '-c', command],
       {
-        env: { ...process.env, XDG_STATE_HOME: folder, SLOTS: String(places) },
+        env: {
+          ...process.env,
+          XDG_STATE_HOME: folder,
+          SLOTS: String(places),
+          // Not the one with which these tests themselves were put first.
+          SLOT_FIRST: '',
+          ...more,
+        },
         timeout: 50_000,
       },
       (error, stdout) =>
@@ -70,6 +77,78 @@ test(
 
     // Assert
     assert.equal(await readFile(log, 'utf8'), 'child\nnext\n')
+  },
+)
+
+/** Waits until something is so, and fails with its name when that does not come. */
+const until = async (isSo, what) => {
+  for (let tries = 0; tries < 400; tries++) {
+    if (await isSo()) return
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  throw new Error(`never ${what}`)
+}
+
+/** Waits until as many callers wait for a place as the test needs. */
+const untilWaiting = (folder, count) =>
+  until(async () => {
+    const names = await readdir(join(folder, 'codebook/slots')).catch(() => [])
+    return names.filter((name) => name.startsWith('ticket-')).length === count
+  }, `${count} callers in the queue`)
+
+// Value: protects=an agent that waited longest from being passed over by each later one, and the work that others wait for from standing behind them; fails_when=a later caller gets the place first, or an urgent one stands at the end; no_claim=that a short command goes before a long one
+test(
+  'a place goes to the urgent caller, then to the one that came first',
+  onlyWithBash,
+  async (context) => {
+    // Arrange: one holds the place until the others stand in line.
+    const folder = await mkdtemp(join(tmpdir(), 'codebook-slot-'))
+    context.after(() => rm(folder, { recursive: true, force: true }))
+    const log = join(folder, 'log')
+    const go = join(folder, 'go')
+    const holder = inPlace(
+      folder,
+      1,
+      `touch '${go}.held'; until [ -e '${go}' ]; do sleep 0.05; done`,
+    )
+    await until(
+      async () => (await readdir(folder)).includes('go.held'),
+      'the first caller in its place',
+    )
+
+    // Act
+    const waiting = []
+    for (const [index, name] of ['first', 'second', 'urgent'].entries()) {
+      const more = name === 'urgent' ? { SLOT_FIRST: '1' } : {}
+      waiting.push(inPlace(folder, 1, `echo ${name} >> '${log}'`, more))
+      await untilWaiting(folder, index + 1)
+    }
+    await writeFile(go, '')
+    await Promise.all([holder, ...waiting])
+
+    // Assert
+    assert.equal(await readFile(log, 'utf8'), 'urgent\nfirst\nsecond\n')
+  },
+)
+
+// Value: protects=everyone behind a caller that was killed while it waited; fails_when=its ticket holds the line for good; no_claim=nothing beyond protects
+test(
+  'a caller that ended while it waited holds nobody up',
+  onlyWithBash,
+  async (context) => {
+    // Arrange: a ticket older than any, which no process holds.
+    const folder = await mkdtemp(join(tmpdir(), 'codebook-slot-'))
+    context.after(() => rm(folder, { recursive: true, force: true }))
+    await inPlace(folder, 1, 'true')
+    const slots = join(folder, 'codebook/slots')
+    await writeFile(join(slots, 'ticket-0000000001.000000-1-1'), '')
+
+    // Act
+    const { stdout } = await inPlace(folder, 1, 'echo built')
+
+    // Assert
+    assert.equal(stdout, 'built\n')
+    assert.deepEqual(await readdir(slots), ['place-1'])
   },
 )
 

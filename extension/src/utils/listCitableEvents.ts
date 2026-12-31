@@ -23,9 +23,10 @@ const LANDMARK_TYPES: ReadonlySet<CitableEvent['type']> = new Set([
   'request-failed',
   'result',
   'end',
+  'operation',
 ])
 
-/** Gives one event as a learning step cites it, with the place of a stop and no text or value. */
+/** Gives one event as a learning step cites it, with the place of a stop or the name of an operation, and no other text or value. */
 function describeCitableEvent(entry: JournalMoment, event: CitableEvent) {
   const { sequence, elapsedMs, requestNumber, openRequests } = entry
   // Absent for every history that names no request, so its answer reads as before.
@@ -33,6 +34,7 @@ function describeCitableEvent(entry: JournalMoment, event: CitableEvent) {
     ...(requestNumber === undefined ? {} : { requestNumber }),
     ...(openRequests === undefined ? {} : { openRequests }),
   }
+  if (event.type === 'operation') return { sequence, elapsedMs, ...event }
   if (event.type !== 'stop')
     return { sequence, type: event.type, elapsedMs, ...request }
   const { declaredStopIndex = entry.index, path, line, sourceHash } = event
@@ -52,7 +54,7 @@ function describeCitableEvent(entry: JournalMoment, event: CitableEvent) {
 }
 
 /**
- * Lists what a saved explanation cites of a history besides output: its stops, its end or result, and a server's request and response, each with the sequence the step needs and, in a run with several requests, the request it belongs to.
+ * Lists what a saved explanation cites of a history besides output: its stops, its end or result, a server's request and response, and the operations of an extension run, each with the sequence the step needs and, in a run with several requests, the request it belongs to.
  *
  * Why it exists: a chat read every page of a history's events list, with all output texts and values, only to learn the sequences of the stops and of the end (12 pages, 43 seconds, in VS Code on 2026-12-24).
  * Called by {@link readNodeRunHistoryResource}, {@link readExtensionHistoryResource} and {@link readResource} for a history's own page.

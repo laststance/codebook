@@ -15,6 +15,7 @@ import {
   EXTENSION_CLICK_ACTION,
   EXTENSION_CLICK_LIMIT,
   EXTENSION_CONTEXT_SOURCES_LIMIT,
+  EXTENSION_GESTURE_API,
   EXTENSION_OBSERVE_BOUND_MS,
   EXTENSION_OBSERVE_READ_LIMIT_BYTES,
   EXTENSION_OBSERVE_SETTLE_MS,
@@ -126,9 +127,9 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
     sentence: 'The extension root needs a Manifest V3 manifest.json.',
   },
   MANIFEST_SURFACE_MISSING: {
-    when: 'start: a popup surface without action.default_popup, a service-worker stop without background.service_worker, or a content-script surface whose manifest declares no content_scripts entry matching http://127.0.0.1/* or http://localhost/* on an ephemeral port',
+    when: 'start: a popup surface without action.default_popup, a toolbar action without action in the manifest, a service-worker stop without background.service_worker, or a content-script surface whose manifest declares no content_scripts entry matching http://127.0.0.1/* or http://localhost/* on an ephemeral port (none is needed for a toolbar action without a stop in a content script)',
     sentence:
-      'The manifest declares no popup. / The manifest declares no service worker. / The manifest declares no content script that matches a local loopback page (http://127.0.0.1/* or http://localhost/*) on an ephemeral port.',
+      'The manifest declares no popup. / The manifest declares no button in the toolbar (action). / The manifest declares no service worker. / The manifest declares no content script that matches a local loopback page (http://127.0.0.1/* or http://localhost/*) on an ephemeral port.',
   },
   INVALID_CONFIGURATION: {
     when: 'start: a path outside extensionRoot or the repository, an unknown key (such as inspections), a missing or long click title, duplicate input selectors, an action whose fields do not fit its kind, build without adapter project-build or that adapter without build, or a string book',
@@ -226,14 +227,14 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
     sentence: 'Every declared click was performed.',
   },
   INPUT_PARTIAL: {
-    when: 'click: a failure after an input was typed, or a lost answer after one; a text that the app only changed is none (valueNotes), but for an input that reads as a password or a code, which has to hold it as it was typed',
+    when: 'click: a failure after an input was typed, or a lost answer after one; a text that the app only changed is none (valueNotes), but for an input that reads as a password or a code, which has to hold it as it was typed; a drag that the page met half way (details.reason, section gestures); or an action that was refused only after the page of the run was brought to the front for it (limits)',
     sentence:
       'Input <i> of click <n> failed after earlier inputs were typed; the extension may have reacted.',
   },
   CLICK_OUTCOME_UNKNOWN: {
-    when: 'click or reload: the answer was lost or timed out after the mouse press or Page.reload was sent',
+    when: 'any action: the answer was lost or timed out after its first input, or Page.reload, was sent',
     sentence:
-      "The click's outcome is unknown; the extension may have reacted. / The reload's outcome is unknown; the extension may have reacted.",
+      "The click's outcome is unknown; the extension may have reacted. / The reload's outcome is unknown; the extension may have reacted. (a right click, a drag and a press of the toolbar button are named so)",
   },
   OBSERVATION_UNAVAILABLE: {
     when: 'run: the observed result could not be read; the run is completed and claimable is false',
@@ -267,6 +268,12 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
 
 /** The existing codes this profile answers beside its own, with what each means for an extension run (their recovery text in `codebook://help/errors` is shared with the other profiles; {@link EXTENSION_RECOVERY} replaces it here where it speaks of another one's run). */
 const SHARED_CODES = [
+  {
+    code: 'INPUT_NOT_ACCEPTED',
+    when: 'codebook_action: a right click, a drag, a press of the toolbar button, a text, a choice or a key could not be sent as declared; details.reason names why where there is one',
+    inThisProfile:
+      'Nothing was sent and the run is still ready. The reasons of a right click, a drag and the toolbar button stand in section gestures (gestures.refusals).',
+  },
   {
     code: 'LEARNER_PAUSED',
     when: 'codebook_action or codebook_continue: the learner paused the extension, set a breakpoint or enabled an exception pause in the native debugger',
@@ -321,6 +328,8 @@ const SHARED_CODES = [
 const EXTENSION_RECOVERY: Partial<
   Record<(typeof SHARED_CODES)[number]['code'], string>
 > = {
+  INPUT_NOT_ACCEPTED:
+    'Follow the recovery of the answer itself: some reasons pass, and the same action can be tried once more with a new key; for the others correct the declaration and start one new run. Side effects: none. See codebook://help/chrome-extension#gestures.',
   LEARNER_PAUSED: CHROME_EXTENSION_RECOVERY.learnerPaused,
   PAUSE_HOLD_EXPIRED: CHROME_EXTENSION_RECOVERY.anyPauseHoldExpired,
   SOURCE_CHANGED: CHROME_EXTENSION_RECOVERY.sourceChanged,
@@ -559,7 +568,7 @@ const CONTENT_SCRIPT_SAMPLE = sampleStart({
 
 /** The `content-script` surface section of the help (API 1.57): loopback host page, reload trigger, open Shadow DOM, dual-attach service worker, permission acknowledgement, limits and history format 3. */
 const CONTENT_SCRIPT_HELP = {
-  when: `Use surface { kind: "content-script" } (with optional repository-relative pagePath ending in .html) when the question is about a Manifest V3 extension's content_scripts (with any adapter). The host page is a local one: a content script whose patterns match only a website cannot run here, so explain it from source or through the part another surface reaches. Needs MCP API ${CONTENT_SCRIPT_MINIMUM_API} or later.`,
+  when: `Use surface { kind: "content-script" } (with optional repository-relative pagePath ending in .html) when the question is about a Manifest V3 extension's content_scripts (with any adapter), or about its button in the toolbar pressed over a page of a site (section gestures, toolbar; no content script is needed for that). The host page is a local one: a content script whose patterns match only a website cannot run here, so explain it from source or through the part another surface reaches. Needs MCP API ${CONTENT_SCRIPT_MINIMUM_API} or later.`,
   hostPage: [
     'Codebook serves a local loopback host page on an ephemeral port (http://127.0.0.1:<port>/index.html by default, falling back to http://localhost:<port>/... with an IPv6 loopback forwarder when only localhost matches).',
     'Omit pagePath to serve Codebook’s built-in minimal zero-script HTML page; pass a repository-relative .html pagePath to serve that pinned HTML file and confined sibling assets without dotfiles or symlink escapes.',
@@ -567,7 +576,7 @@ const CONTENT_SCRIPT_HELP = {
     'Content scripts with world "MAIN" or all_frames: true are refused before launch so every captured pause belongs unambiguously to the top-frame isolated-world content script.',
   ],
   actionsAndObservation: [
-    'clicks accepts every action of the other surfaces and, only here, host-page reloads ({ title, kind: "reload", dialog? } without selector or inputs) so entry-time document_idle / document_end / document_start content scripts can be paused deterministically.',
+    'clicks accepts every action of a page surface and, only here, host-page reloads ({ title, kind: "reload", dialog? } without selector or inputs) so entry-time document_idle / document_end / document_start content scripts can be paused deterministically.',
     'On a content-script surface, pointer selectors, inputs and observe { kind: "text" } traverse both the light DOM and open shadow roots (attachShadow({ mode: "open" }), such as WXT createShadowRootUi) and require one unique matching element. Each selector runs inside one root at a time, so target the inner control directly (for example "#save" or "button[data-action=save]") rather than writing a descendant selector crossing a shadow host boundary (such as "my-wxt-ui button").',
     'observe { kind: "popup" } is unavailable on a content-script surface; use text or storage. Storage observation reads chrome.storage.local through an extension-origin helper session without leaving the loopback host page.',
   ],
@@ -578,6 +587,57 @@ const CONTENT_SCRIPT_HELP = {
   replay:
     'A content-script run saves as an Extension replay that keeps the frames of each document apart, so a frame from before a reload never stands at a stop after it. Its page is a website of its own, so the run tells no requests.',
   sample: CONTENT_SCRIPT_SAMPLE,
+} as const
+
+/** The `gestures` section of the help: a right click, a drag and the extension's button in the toolbar, what Codebook tells of them and why it refuses one. */
+const GESTURES_HELP = {
+  apiGate: `The kinds contextmenu, drag and toolbar need MCP API ${EXTENSION_GESTURE_API} or later (codebook_status apiVersion).`,
+  contextmenu:
+    '{ kind: "contextmenu", selector }: the right button, pressed and let go in the middle of the element. The page hears mousedown, contextmenu and mouseup, on macOS in this order; another system may send contextmenu after the release. It is for a menu that the page itself draws; the menu of the browser, with entries of chrome.contextMenus, is not on the page and cannot be chosen.',
+  drag: [
+    '{ kind: "drag", selector, to }: takes hold of the middle of selector and lets it go on the middle of to. Both have to be on the screen at once, reached by the pointer, and not at one place.',
+    'The page decides the way. Where it lets the browser drag (draggable, dragstart), it gets dragenter, dragover and drop with its own data, and no mouseup, as by hand. Where it follows the pointer itself, or prevents dragstart, it gets pointermove and pointerup. A stop can stand in any of these handlers; after one in drop the page gets its dragend with dropEffect none, and valueNotes says so.',
+    'A list that makes room while an entry is dragged over it moves the target away: the drag is let go at the place all the same, as by hand, and valueNotes says so.',
+    'A page that draws its list anew meanwhile puts another element in the place of the target: where the selector of to names one element again and that stands at the place, the drag is let go on it, and valueNotes says so.',
+    'Between two inputs Codebook waits until no stop is open in any part of the run, so a stop shows the state of that moment.',
+  ],
+  toolbar: [
+    '{ kind: "toolbar" }: presses the button of the extension in the toolbar once, over the page of this run, for an extension without a popup that listens to chrome.action.onClicked. surface { kind: "content-script", pagePath? } opens a page of this computer for it, and needs no content script in the manifest then; surface { kind: "page", path } is for a button that works with a page of the extension. Where the button opens a popup, choose surface popup without this action: Codebook opens it by the button at the start. An extension that takes the popup of its manifest away as it runs (chrome.action.setPopup) is pressed like one without.',
+    'The press grants activeTab for that page, as by hand: chrome.scripting.insertCSS and executeScript of the worker reach it, the picture shows what they changed, and observe { kind: "text" } reads it. Into a page of the extension itself Chrome lets neither, so a button that changes the page in front needs surface content-script. A stop in the worker can stand before and after such a call. Codebook sets no stop in code that executeScript brings into the page: a stop in one of its files is refused at the start (MANIFEST_SURFACE_MISSING or STOP_FILE_NOT_LOADED) unless a content_scripts entry that matches the page lists that file too, and a line of its func runs in the page, so a stop there is not reached in the worker. Explain that code from source.',
+    "The answer says that the button was pressed, and not that onClicked ran: only a stop in the listener, or the result, shows that. Put a service-worker stop with that operation's afterClick into it. An extension that switches its button on by rules (chrome.declarativeContent) cannot be asked whether it is on: it is pressed, and valueNotes says that the press may have reached nothing.",
+    "When another tab stands in front of the run's page, that page is brought forward first; the extension can hear that, so a refusal after it ends the run (INPUT_PARTIAL).",
+    'The run stays with its own page: a tab that the extension opens then is named in valueNotes and not followed. On a content-script surface no requests are told, as for every action there.',
+  ],
+  notes:
+    'valueNotes of the answer and of the run resource also says what the page did not get of a gesture: no contextmenu, a drag that took hold of another element (something came over the declared one, or it moved away), no drop because the page did not accept it, no dragend that anybody saw after a drop, a drop on another element, or an action that did not end because the popup closed or the run stopped. What a frame of the page gets, Codebook cannot see, and says so. Tell the learner that sentence; an action that did not end is not performed (procedure.clicksPerformed).',
+  refusals: {
+    code: 'INPUT_NOT_ACCEPTED with details.reason: nothing was sent and the run stays ready. A missing or repeated element is SELECTOR_NOT_FOUND.',
+    reasons: {
+      'element-obscured, element-has-no-size, element-detached':
+        'the pointer does not reach the element that the message names',
+      'not-seen-at-once':
+        'the two ends of a drag do not fit on the screen together; the message names both places',
+      'same-place': 'both ends of a drag have their middle at one place',
+      'button-disabled': 'the extension switched its button off for this page',
+      'opens-popup, opens-side-panel':
+        'a press opens a popup, that of the manifest or one that the extension set, or its side panel, and does not reach onClicked',
+      'tab-not-found, state-not-read':
+        "the tab of the run's page was not found, or the extension did not answer for its button: try once more with a new key",
+    },
+  },
+  halfWay: {
+    code: 'INPUT_PARTIAL with details.reason: the page got a part, and the run has ended without another input.',
+    reasons: {
+      'drag-target-gone':
+        'the page took the target away while it was dragged over, and no single element of the same selector stands at the place',
+      'drag-data-missing':
+        'the page began a drag of the browser, which did not hand over what is dragged',
+      'drag-began-late':
+        'a drag of the browser began only while Codebook already moved the pointer alone',
+    },
+  },
+  notIncluded:
+    'A long press before a drag, a drag between windows or into another page, files dropped from the computer, touch, and a drag by keyboard.',
 } as const
 
 /** The declaration of a run with the extension's own server; every path, port, selector and key is a placeholder. */
@@ -744,7 +804,7 @@ export function chromeExtensionHelp() {
         'codebook_sources, then codebook_source: find the folder that holds manifest.json (extensionRoot; when a build writes the manifest, the folder of the project and its build script, section projectBuild), then read the popup or page script, the service worker and the lines to stop at. Copy each path (relative to extensionRoot) and choose the 1-based stop lines from numberedText. Each stop is a line that the opening or a click runs; afterClick says which (0 is the opening).',
         'codebook_publish_book: only the published book is needed, and only when the book object of the declaration has to name one: publish an article whose node cites the extension files (one short sentence of text is enough), and copy bookId, revision and the node id into configuration.book (the same shared object and the same source discovery and publication steps as codebook://help/node-server).',
         'codebook_start with the declaration and a new key: it answers after the extension was loaded, with the manifest name, permissions and host_permissions the run uses (tell the learner), or with the refusal and the run state; copy instanceId and runId from the answer. With a stop of the opening it answers at its first pause (phase paused, the run state beside it): explain and continue as below until the phase is ready. A preparation still under way after 40 s, or one that waits for the learner (whileAsking then holds what to tell them), answers its phase without the manifest: read the run resource until chromeExtension.phase is ready (chromeExtension.manifest then names the same fields), paused (a stop of the opening: explain and continue it as below) or failed, before the first click.',
-        `codebook_action with action ${EXTENSION_CLICK_ACTION} and a new key per click: it performs the next declared click and answers clickIndex, outcome, inputsApplied, clickDispatched, inputEffects, clickEffect and, when a control does not hold what was typed or chosen, valueNotes. clickDispatched is true once Chrome answered the press; clickEffect unknown with clickDispatched false means the press was sent and is not answered yet, as when a stop paused inside the click's handler. Reuse the same key if the answer is lost.`,
+        `codebook_action with action ${EXTENSION_CLICK_ACTION} and a new key per click: it performs the next declared click and answers clickIndex, outcome, inputsApplied, clickDispatched, inputEffects, clickEffect and, when not all was taken as it was sent, valueNotes. clickDispatched is true once Chrome answered the press; clickEffect unknown with clickDispatched false means it was sent and not answered yet, as at a stop in the click's handler. Reuse the same key if the answer is lost.`,
         "Read the run resource (runUri): while chromeExtension.phase is paused, explain each entry of chromeExtension.pauses in the chat from its captured values (stops.captured, by stopIndex): what this place is for in the learner's question, and which value decides what happens next. Its requests.sentence says what the extension had sent by then: a line that sends has sent nothing yet while it is paused. Then codebook_continue with that entry's continueArguments copied exactly (participant extension, sessionId, threadId, generation). After outcome running, read the run resource instead of continuing.",
         'When chromeExtension.phase is completed, report the result from chromeExtension.observed, as observed only when claimable is true; codebook_stop releases a run that is still live.',
       ],
@@ -807,7 +867,7 @@ export function chromeExtensionHelp() {
         meaning:
           'The observation baseline was read; the next declared click can be sent.',
         clickOutcome:
-          'outcome running: the click counts as performed and the run is still working; read the run resource. outcome settled: the work ended without a stop.',
+          'outcome running: the click was sent and the run is still working; read the run resource. It counts as performed (procedure.clicksPerformed) once its work has ended. outcome settled: the work ended without a stop.',
       },
       {
         phase: 'paused',
@@ -867,6 +927,7 @@ export function chromeExtensionHelp() {
     projectBuild: PROJECT_BUILD_HELP,
     wxtBuild: WXT_BUILD_HELP,
     contentScript: CONTENT_SCRIPT_HELP,
+    gestures: GESTURES_HELP,
     seedRules: [
       `seed.bookmarks: up to ${EXTENSION_SEED_BOOKMARK_LIMIT} nodes in total and depth ${EXTENSION_SEED_DEPTH_LIMIT}; a node is { title, url? , children? }; a node with neither url nor children is an empty folder; a node with both is SEED_INVALID; a url must be http or https. Each node is one chrome.bookmarks.create, so the manifest needs the bookmarks permission.`,
       `seed.storage: up to ${EXTENSION_SEED_STORAGE_KEY_LIMIT} keys, written with one chrome.storage.local.set.`,
@@ -878,7 +939,8 @@ export function chromeExtensionHelp() {
     tab: `Popup only (MCP API ${EXTENSION_OPENING_API}): the page the learner had in front when they pressed the extension's icon, which chrome.tabs.query and chrome.scripting meet. tab { pagePath } serves a file of the repository that a browser shows (.html, .pdf, a picture, text), with the files beside it, on this computer while the run lives; tab { title } serves an empty page of that title; without tab the popup stands over a blank page. When the popup reads the page itself, manifest permissions decide what it gets: activeTab is granted, as by the icon.`,
     limits: [
       `At most ${EXTENSION_CLICK_LIMIT} actions (clicks), each with a title of 1 to 80 characters and an optional dialog (accept or dismiss), and ${EXTENSION_STOP_LIMIT} stops. None for a question about the opening alone (API ${EXTENSION_OPENING_API}): leave clicks out, give every stop afterClick 0, and after the last pause the run reads its result by itself.`,
-      'The kinds of an action are the page run\'s: click (the default) or dblclick { selector, inputs? }, text { selector, text } (replaces the content of one text control), choose { selector, value } (a select or radio), press { key, selector? } (for example "Enter" or "Control+k"), and on a content-script surface reload. An app that corrects what was typed or chosen, or a number field whose limits (min, max, step) do not allow it, ends nothing: the run goes on, and valueNotes of the answer and of the run resource says so (API 1.80). Only an input that reads as a password or a code has to hold what was typed. A stop in the handler shows the value before and after.',
+      'The kinds of an action are click (the default) or dblclick { selector, inputs? }, contextmenu { selector }, drag { selector, to }, toolbar (section gestures), and the page run\'s text { selector, text } (replaces the content of one text control), choose { selector, value } (a select or radio), press { key, selector? } (for example "Enter" or "Control+k"), and on a content-script surface reload. An app that corrects what was typed or chosen, or a number field whose limits (min, max, step) do not allow it, ends nothing: the run goes on, and valueNotes of the answer and of the run resource says so (API 1.80). Only an input that reads as a password or a code has to hold what was typed. A stop in the handler shows the value before and after.',
+      'Before an action Codebook brings the page of the run to the front when another tab stands there, as one does by hand: a page behind another tab draws nothing. The extension can hear that, so an action that is refused after it ends the run (INPUT_PARTIAL).',
       'A password or one-time code is never typed from the chat (SECRET_INPUT_FROM_CHAT): choose an action that needs none, or let the learner type a stored value (seed.secrets).',
       `The run deadline is ${REPOSITORY_RUN_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s; a pause longer than ${PAUSE_HOLD_SECONDS} s ends the run (${EXTENSION_WORKER_PAUSE_HOLD_MS / MILLISECONDS_PER_SECOND} s for a service-worker stop); a continuation answer waits about ${(ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND).toFixed(0)} s and then reports the latest state without next.`,
       `Before the popup opens, Codebook waits until the service worker has been idle for ${EXTENSION_WORKER_IDLE_QUIET_MS / MILLISECONDS_PER_SECOND} s, at most ${EXTENSION_WORKER_IDLE_BOUND_MS / MILLISECONDS_PER_SECOND} s, so the popup finds what the worker sets up. The worker is awaited ${EXTENSION_WAKE_BOUND_MS / MILLISECONDS_PER_SECOND} s before each click; Codebook sends the worker start again every second within that bound, because Chrome can drop one start without an error.`,
@@ -886,7 +948,7 @@ export function chromeExtensionHelp() {
       `An observed read is at most ${EXTENSION_OBSERVE_READ_LIMIT_BYTES} bytes; a larger value reads unavailable.`,
       `At most ${EXTENSION_OUTPUT_EVENT_LIMIT} console lines are journaled per run.`,
       'One run is active at a time; a run that completed or failed is released at once.',
-      "A click's input into a control that reads as a secret (type password, or a name, id or autocomplete such as current-password or one-time-code) is masked where Codebook stores or serves it; the recorded frames show it as the browser draws it (dots in an input of type password, the text itself in any other control), and a chrome-extension run's frames are not gated against a page that reveals a password (a show-password toggle), so use a test value.",
+      "A click's input into a control that reads as a secret (type password, or a name, id or autocomplete such as current-password or one-time-code) is masked where Codebook stores or serves it, also where the title of its action repeats it; the recorded frames show it as the browser draws it (dots in an input of type password, the text itself in any other control), and a chrome-extension run's frames are not gated against a page that reveals a password (a show-password toggle), so use a test value.",
       'A chrome-extension run records a durable history: stop the run with codebook_stop, read chromeExtension.historyUri, then save its explanation with codebook_explain_node_history; codebook_explain redirects there.',
     ],
     save: chromeExtensionSaveHelp(),

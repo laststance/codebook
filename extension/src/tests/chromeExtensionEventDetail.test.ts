@@ -105,6 +105,34 @@ test('publishes only the whitelisted fields of each chrome-extension event', () 
   )
 })
 
+// Value: protects=the journal names what was done: each kind of action by its own name, one that this version does not know as unknown, and none as a click that was none; fails_when=a drag or a press of the button reads as a click; no_claim=events of an older run, which name no kind for a click
+test('a click event names the kind of its action and never makes a click of an unknown one', () => {
+  // Arrange
+  const kindOf = (detail: Record<string, unknown>): unknown => {
+    const shown = chromeExtensionEventDetail('chrome-extension.click', {
+      clickIndex: 1,
+      ...detail,
+    })
+    return Reflect.get(shown, 'kind')
+  }
+  // Act
+  const kinds = [
+    kindOf({ kind: 'contextmenu' }),
+    kindOf({ kind: 'drag' }),
+    kindOf({ kind: 'toolbar' }),
+    kindOf({ kind: 'swipe' }),
+    kindOf({}),
+  ]
+  // Assert
+  assert.deepEqual(kinds, [
+    'contextmenu',
+    'drag',
+    'toolbar',
+    'unknown',
+    'click',
+  ])
+})
+
 // Value: protects=SR32: an event type without a row reads omitted, and the exported type list names every row; fails_when=an unlisted type publishes its fields or the list drifts from the table; no_claim=the help text generated from the list
 test('omits an unlisted event type and lists every whitelisted type', () => {
   // Act

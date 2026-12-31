@@ -435,13 +435,14 @@ export function waitUntilExtensionSettled(
   })
 }
 
-/** Resolves once no pause is open; at once when none is. */
-function waitUntilUnpaused(
-  pauseState: ExtensionPauseState,
+/** Resolves once no pause is open; at once when none is. Called by the read of the result, and by the action executor between two inputs of one action. @throws The signal's reason once it aborts. @example await waitUntilUnpaused(debug.pauseState, signal) */
+export function waitUntilUnpaused(
+  pauseState: Pick<ExtensionPauseState, 'isPaused' | 'onChange'>,
   signal: AbortSignal,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     if (!pauseState.isPaused()) return resolve()
+    if (signal.aborted) return reject(signal.reason)
     const onAbort = (): void => {
       stopListening()
       reject(signal.reason)

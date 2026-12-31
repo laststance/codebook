@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises'
 import { basename, join, matchesGlob, relative, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import type { RepositorySelection } from '../learnerSchemas'
 import { LearningLibrary } from '../learningLibrary'
+import type { ListedBook } from '../repositoryBook'
 import type * as RepositoryReaderModule from '../repositoryReader'
 import type { BookDocument, BookObservationBinding } from '../repositorySchemas'
 import type {
@@ -14,6 +15,7 @@ import type {
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
+import { copyBook } from './utils/copyBook'
 import { createConfiguredStudy } from './utils/createConfiguredStudy'
 import { loadModule } from './utils/loadModule'
 import { repositoryHarness } from './utils/repositoryHarness'
@@ -28,6 +30,13 @@ async function readerHarness(context: TestContext) {
   const disposable = () => ({ dispose(): void {} })
   /** How many Repository Wiki views are registered with the fake editor: one a reader, until that reader's dispose releases it. */
   let wikiViewsRegistered = 0
+  /** What the reader made last gives the editor's Repository Wiki view. */
+  let wikiView:
+    | {
+        getChildren(): ListedBook[]
+        getTreeItem(entry: ListedBook): { label: string; tooltip?: string }
+      }
+    | undefined
   class EventEmitter {
     event = () => disposable()
     fire(): void {}
@@ -322,8 +331,12 @@ async function readerHarness(context: TestContext) {
               },
             }
           },
-          registerTreeDataProvider: () => {
+          registerTreeDataProvider: (
+            _viewId: string,
+            provider: typeof wikiView,
+          ) => {
             wikiViewsRegistered += 1
+            wikiView = provider
             return {
               dispose(): void {
                 wikiViewsRegistered -= 1
@@ -1261,6 +1274,15 @@ async function readerHarness(context: TestContext) {
     deliverTabEvents: (): Promise<void> =>
       new Promise((resolve) => setImmediate(resolve)),
     closedTabs,
+    /** Reads the rows of the editor's Repository Wiki view as the learner sees them: label and tooltip. @example harness.wikiViewRows().at(-1) // => { label: '7 older books', tooltip: '…' } */
+    wikiViewRows: () => {
+      assert.ok(wikiView)
+      const { getChildren, getTreeItem } = wikiView
+      return getChildren().map((entry) => {
+        const { label, tooltip } = getTreeItem(entry)
+        return { label, tooltip }
+      })
+    },
     connections: () => connections,
     changeWorkspace: (): void => {
       workspace = '/another/workspace'
@@ -3555,7 +3577,11 @@ test('cold Wiki with an empty library activates its empty reader without inventi
   const harness = await readerHarness(context)
   harness.useColdLayout()
   harness.focusUnrelatedDraft()
-  harness.store.list = async () => []
+  harness.store.list = async () => ({
+    books: [],
+    total: 0,
+    unlistedBookIds: [],
+  })
   const listeners = harness.focusListenerCount()
   // Act
   await harness.reader.open()
@@ -3856,6 +3882,177 @@ test('publishing clearer prose advertises a newer revision without replacing the
   assert.equal(latest.selection?.revision, 2)
   assert.equal(latest.understanding?.understood, true)
   assert.equal((await harness.library.readProgress()).decisions.length, 1)
+})
+
+// Value: protects=a learner who left the Wiki in an article that 64 later books have pushed out of the list: it opens at the saved place, stays the chosen one with its revisions, and the pane and the side bar tell of the others; fails_when=the open book is missing from the list, so the pane shows no choice and no revisions for it, at the opening or after the next publication; no_claim=the pane's drawing (repository-return-qa.mjs)
+test('an article older than the listed books opens at the saved place and stays chosen, also after the next publication', async (context) => {
+  // Arrange: 65 books are later than the one the learner reads.
+  const harness = await readerHarness(context)
+  const publication = { expectedRevision: 0, document: harness.document }
+  await harness.store.publish({
+    ...publication,
+    bookId: 'architecture',
+    key: 'second',
+    expectedRevision: 1,
+  })
+  await harness.library.selectRepository(harness.selection)
+  await harness.store.publish({
+    ...publication,
+    bookId: 'question',
+    key: 'one',
+  })
+  const longAgo = new Date('2025-06-01')
+  await utimes(
+    join(harness.library.directory, 'architecture.book.v2.json'),
+    longAgo,
+    longAgo,
+  )
+  await copyBook(
+    harness.library.directory,
+    'question',
+    Array.from({ length: 62 }, (_, index) => `question-${index + 1}`),
+  )
+  for (const bookId of ['login', 'checkout'])
+    await harness.store.publish({ ...publication, bookId, key: bookId })
+  const chosenBook = () => {
+    const { catalog, selection, unlistedBooks } = harness.reader.inspect().view
+    return {
+      selected: selection?.bookId,
+      revisions: catalog.find(({ bookId }) => bookId === selection?.bookId)
+        ?.revisions,
+      listed: catalog.length,
+      unlistedBooks,
+    }
+  }
+
+  // Act
+  await harness.reader.open()
+  const opened = chosenBook()
+  const viewRow = harness.wikiViewRows().at(-1)
+  await harness.store.publish({ ...publication, bookId: 'zoom', key: 'zoom' })
+  await harness.reader.published()
+  const afterPublication = chosenBook()
+
+  // Assert
+  assert.deepEqual(opened, {
+    selected: 'architecture',
+    revisions: [1, 2],
+    listed: 65,
+    unlistedBooks: 1,
+  })
+  assert.deepEqual(viewRow, {
+    label: '1 older book',
+    tooltip:
+      'Every book is kept. To open an older one, press Open article in a browser replay that used it, or ask your agent for it.',
+  })
+  assert.deepEqual(afterPublication, {
+    selected: 'architecture',
+    revisions: [1, 2],
+    listed: 65,
+    unlistedBooks: 2,
+  })
+  assert.equal(harness.reader.inspect().view.selection?.revision, 1)
+  assert.equal(harness.reader.inspect().view.book?.latestRevision, 2)
+})
+
+// Value: protects=a learner who reads a book that 64 later ones have pushed out of the list, looks at a listed one and wants to go back: the older book is still offered, also after the next publication; fails_when=the list keeps the shown book alone, so the learner needs a replay or the agent to get back; no_claim=a window that was loaded again, which begins with the latest books
+test('an older book stays in the Book list after the learner chose another one, so that the way back stays open', async (context) => {
+  // Arrange: 64 books are later than the one the learner opened first.
+  const harness = await readerHarness(context)
+  const publication = { expectedRevision: 0, document: harness.document }
+  await harness.store.publish({ ...publication, bookId: 'login', key: 'one' })
+  const longAgo = new Date('2025-06-01')
+  await utimes(
+    join(harness.library.directory, 'architecture.book.v2.json'),
+    longAgo,
+    longAgo,
+  )
+  await copyBook(
+    harness.library.directory,
+    'login',
+    Array.from({ length: 63 }, (_, index) => `question-${index + 1}`),
+  )
+  await harness.reader.open(harness.selection)
+  const offered = () => {
+    const { catalog, selection, unlistedBooks } = harness.reader.inspect().view
+    return {
+      selected: selection?.bookId,
+      isOlderBookOffered: catalog.some(
+        ({ bookId, status }) =>
+          bookId === 'architecture' && status === 'available',
+      ),
+      listed: catalog.length,
+      unlistedBooks,
+    }
+  }
+
+  // Act
+  await harness.reader.open({ ...harness.selection, bookId: 'login' })
+  const afterChoice = offered()
+  await harness.store.publish({ ...publication, bookId: 'zoom', key: 'zoom' })
+  await harness.reader.published()
+  const afterPublication = offered()
+  await harness.reader.open(harness.selection)
+
+  // Assert
+  assert.deepEqual(afterChoice, {
+    selected: 'login',
+    isOlderBookOffered: true,
+    listed: 65,
+    unlistedBooks: 0,
+  })
+  assert.deepEqual(afterPublication, {
+    selected: 'login',
+    isOlderBookOffered: true,
+    listed: 65,
+    unlistedBooks: 1,
+  })
+  assert.equal(offered().selected, 'architecture')
+})
+
+// Value: protects=the older book that a learner opens stays in the Book list although another chat publishes a book in that moment; fails_when=the list that the publication reads was asked for before the opened book was noted, comes last and takes the book out again; seam=the store's list, whose answer to the publication the test holds back; no_claim=how likely the two meet
+test('an older book that is opened while another one is published stays in the Book list', async (context) => {
+  // Arrange: 64 books are later than the one the learner opens.
+  const harness = await readerHarness(context)
+  const publication = { expectedRevision: 0, document: harness.document }
+  await harness.store.publish({ ...publication, bookId: 'login', key: 'one' })
+  const longAgo = new Date('2025-06-01')
+  await utimes(
+    join(harness.library.directory, 'architecture.book.v2.json'),
+    longAgo,
+    longAgo,
+  )
+  await copyBook(
+    harness.library.directory,
+    'login',
+    Array.from({ length: 63 }, (_, index) => `question-${index + 1}`),
+  )
+  await harness.reader.open({ ...harness.selection, bookId: 'login' })
+  const store = await harness.reader.storage()
+  const list = store.list.bind(store)
+  let publishing: Promise<void> | undefined
+  let hasOpened = false
+  store.list = async (openedBookIds) => {
+    // The publication begins while the opening reads the list, and gets its answer only once the book stands there.
+    const isOfOpening = publishing === undefined
+    if (isOfOpening) publishing = harness.reader.published()
+    const answer = await list(openedBookIds)
+    if (!isOfOpening) await waitUntil(() => hasOpened, 'the opened book')
+    return answer
+  }
+
+  // Act
+  await harness.reader.open(harness.selection)
+  hasOpened = true
+  await publishing
+
+  // Assert
+  const { catalog, selection } = harness.reader.inspect().view
+  assert.equal(selection?.bookId, 'architecture')
+  assert.equal(
+    catalog.some(({ bookId }) => bookId === 'architecture'),
+    true,
+  )
 })
 
 test('secondary citation edits and unsaved editor changes require review while historical understanding stays retained', async (context) => {

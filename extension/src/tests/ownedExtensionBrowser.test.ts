@@ -2452,3 +2452,145 @@ test('content-script launch creates a background worker helper before the host p
     0,
   )
 })
+
+// Value: protects=the button is found for the run's page although Chrome lists a hidden page of its own as a tab that is gone a moment later, and it is pressed once on that page's tab; fails_when=the vanished tab ends the action, or another tab is pressed (seen in 1 of 20 runs of the real Chrome); no_claim=which tabs a real Chrome lists
+test('the toolbar button is found beside a tab that goes away while it is asked', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(healthy())
+  const connection = await chrome.dependencies.connect('ws://fake', 1_000)
+  const surfaceUrl = `chrome-extension://${EXTENSION_ID}/list.html`
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root, {
+      surface: { kind: 'page', path: 'list.html' },
+      surfaceUrl,
+    }),
+    {
+      ...chrome.dependencies,
+      connect: async () => ({
+        ...connection,
+        request: async (method, params, sessionId, timeoutMs) => {
+          // The first tab of the list is gone once somebody attaches to it.
+          if (method === 'Target.attachToTarget' && params.targetId === 'tab-1')
+            throw new FlatCdpCommandError(
+              method,
+              -32602,
+              'No target with given id found',
+            )
+          if (method === 'Target.setAutoAttach' && sessionId)
+            chrome.emitEvent(
+              'Target.attachedToTarget',
+              {
+                sessionId: 'page-of-tab',
+                targetInfo: {
+                  targetId: sessionId.replace('session-tab-of-', ''),
+                  type: 'page',
+                  url: surfaceUrl,
+                },
+              },
+              sessionId,
+            )
+          return connection.request(method, params, sessionId, timeoutMs)
+        },
+      }),
+    },
+  )
+
+  // Act
+  const button = await browser.toolbarButton?.()
+  await button?.press()
+
+  // Assert
+  assert.deepEqual(
+    chrome.commands
+      .filter(({ method }) => method === 'Extensions.triggerAction')
+      .map(({ params }) => params),
+    [{ id: EXTENSION_ID, targetId: `tab-of-${browser.surfaceTargetId}` }],
+  )
+  await browser.close()
+})
+
+for (const { name, isWorkerSilent, expected } of [
+  {
+    name: 'of a worker that has ended, which is started for it',
+    isWorkerSilent: false,
+    expected: ['the worker'],
+  },
+  {
+    name: 'of a page of the extension when the ending worker stays there and does not answer',
+    isWorkerSilent: true,
+    expected: ['the worker', 'a page'],
+  },
+]) {
+  // Value: protects=a button over a page with a content script is pressed although the extension's worker has ended or is just ending, as it does half a minute after its last work, and the extension hears of no page of Codebook's where its worker can answer; fails_when=a silent worker refuses the action (seen in 1 of 4 runs of the real Chrome after 40 s), or a page is opened beside a worker that answers; no_claim=when a real worker ends
+  test(`the state of the toolbar button is asked ${name}`, async (context) => {
+    // Arrange
+    const root = await profileRoot(context)
+    const asked: string[] = []
+    const chrome = fakeOwnedChrome(
+      healthy({
+        chromeApi: {
+          tabs: { query: async () => [{ id: 11 }] },
+          action: { isEnabled: async () => true, getPopup: async () => '' },
+          storage: { local: { set: async () => undefined } },
+        },
+        neverAnswers: ({ method, params, sessionId }) => {
+          if (
+            method !== 'Runtime.evaluate' ||
+            !String(params.expression).includes('isEnabled')
+          )
+            return false
+          const isWorker = sessionId?.startsWith('session-worker-') === true
+          asked.push(isWorker ? 'the worker' : 'a page')
+          return isWorker && isWorkerSilent
+        },
+      }),
+    )
+    const connection = await chrome.dependencies.connect('ws://fake', 1_000)
+    const browser = await launchOwnedExtensionBrowser(
+      launchOptions(root, {
+        surface: {
+          kind: 'content-script',
+          path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+        },
+        surfaceUrl: 'http://127.0.0.1:41234/index.html',
+        seed: [],
+      }),
+      {
+        ...chrome.dependencies,
+        connect: async () => ({
+          ...connection,
+          request: async (method, params, sessionId, timeoutMs) => {
+            if (method === 'Target.setAutoAttach' && sessionId)
+              chrome.emitEvent(
+                'Target.attachedToTarget',
+                {
+                  sessionId: 'page-of-tab',
+                  targetInfo: {
+                    targetId: sessionId.replace('session-tab-of-', ''),
+                    type: 'page',
+                    url: 'http://127.0.0.1:41234/index.html',
+                  },
+                },
+                sessionId,
+              )
+            return connection.request(method, params, sessionId, timeoutMs)
+          },
+        }),
+      },
+    )
+    // Act
+    const button = await browser.toolbarButton?.()
+    const state = await button?.readState()
+
+    // Assert
+    assert.deepEqual(asked, expected)
+    assert.deepEqual(state, {
+      isEnabled: true,
+      mayBeOnByRules: false,
+      popup: '',
+      opensPanel: false,
+    })
+    await browser.close()
+  })
+}

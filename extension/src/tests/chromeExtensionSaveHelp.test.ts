@@ -85,7 +85,7 @@ test('the extension save help lists one row per history code with its action and
   )
 })
 
-// protects=the save section states the API gate and the refusals of a recording or full library; fails_when=any of them leaves the help; no_claim=how an agent compares versions
+// protects=the save section states the API gate and the refusals that a save can meet, and says that a full library refuses no start of an extension run; fails_when=any of them leaves the help, or the help tells the learner that the run cannot start; no_claim=how an agent compares versions
 test('the extension save help states the API 1.13 gate and the refusal rows', () => {
   // Arrange / Act
   const help = chromeExtensionSaveHelp()
@@ -97,7 +97,11 @@ test('the extension save help states the API 1.13 gate and the refusal rows', ()
   )
   assert.deepEqual(
     help.refusals.map((row) => row.code),
-    ['HISTORY_STILL_RECORDING', 'EVIDENCE_UNAVAILABLE', 'PREREQUISITE_MISSING'],
+    ['HISTORY_STILL_RECORDING', 'EVIDENCE_UNAVAILABLE'],
+  )
+  assert.match(
+    help.refusals[1]?.meaning ?? '',
+    /a full study library \("Study library is full…"\), which never refuses the start of an extension run/,
   )
   assert.equal(
     help.historyByteLimit.startsWith('8388608 bytes of events'),

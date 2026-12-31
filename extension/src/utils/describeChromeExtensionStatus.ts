@@ -25,6 +25,8 @@ export type ChromeExtensionStatusInput = {
   clicksPerformed: number
   /** Title of the click a call has dispatched and whose work goes on, or of the last performed click when no further click waits. */
   dispatchedClickTitle?: string
+  /** Whether that click's work goes on, as between two stops of one drag: it is not performed yet. */
+  isClickGoingOn?: boolean
   /** The declared pause the run stands at, when `phase` is `paused`. */
   pause?: { stopIndex: StopNumber; context: ExtensionStopContext }
   stopsDeclared: number
@@ -112,8 +114,10 @@ function describeLivePhase(input: ChromeExtensionStatusInput): string {
 
 /** The `ready` text: waiting for the next action, or the action that was just dispatched. */
 function describeReady(input: ChromeExtensionStatusInput): string {
-  if (input.dispatchedClickTitle !== undefined)
-    return `Performed "${input.dispatchedClickTitle}" (${input.clicksPerformed} of ${input.clicksDeclared})`
+  if (input.dispatchedClickTitle !== undefined) {
+    const which = `"${input.dispatchedClickTitle}" (${input.clicksPerformed} of ${input.clicksDeclared})`
+    return input.isClickGoingOn ? `Performing ${which}…` : `Performed ${which}`
+  }
   if (input.clicksDeclared === 0) return 'The extension has opened'
   return `Waiting for chat · next action ${input.clicksPerformed + 1} of ${input.clicksDeclared}`
 }
@@ -153,6 +157,38 @@ export function describeChromeExtensionStatus(
 }
 
 /**
+ * Names the action that goes on, or the last one until its result is read.
+ * Called by {@link describeChromeExtensionViewStatus}.
+ * @param view - The run's current view.
+ * @param clickTitles - The declared click titles in order.
+ * @returns How many actions the text counts, and the title of the named one with whether its work goes on; the count alone while the run waits for the next.
+ * @example namedClickOf(view, ['Move Tea']) // => { clicksPerformed: 1, dispatchedClickTitle: 'Move Tea', isClickGoingOn: true }
+ */
+function namedClickOf(
+  { procedure, phase, lastClick }: ChromeExtensionView,
+  clickTitles: readonly string[],
+): Pick<
+  ChromeExtensionStatusInput,
+  'clicksPerformed' | 'dispatchedClickTitle' | 'isClickGoingOn'
+> {
+  const { clicksPerformed, clicksDeclared, clickInFlight } = procedure
+  const isClickGoingOn =
+    clickInFlight !== undefined || procedure.clickWorkPending === true
+  const isLastDone = phase === 'ready' && clicksPerformed >= clicksDeclared
+  if (!isClickGoingOn && !isLastDone) return { clicksPerformed }
+  // A click whose work goes on is not counted as performed yet; its answer names it.
+  const index =
+    clickInFlight ?? Math.max(clicksPerformed, lastClick?.clickIndex ?? 0)
+  const dispatchedClickTitle = clickTitles[index - 1]
+  return {
+    clicksPerformed: phase === 'ready' ? index : clicksPerformed,
+    ...(dispatchedClickTitle === undefined
+      ? {}
+      : { dispatchedClickTitle, isClickGoingOn }),
+  }
+}
+
+/**
  * Words a run's view for the status item and the viewport: builds the {@link ChromeExtensionStatusInput} from the view and the declared click titles, then calls {@link describeChromeExtensionStatus}.
  * Called by the run after each change of its view (for the viewport) and by the service for the status item.
  * @param view - The run's current view.
@@ -165,13 +201,6 @@ export function describeChromeExtensionViewStatus(
   view: ChromeExtensionView,
   clickTitles: readonly string[],
 ): ChromeExtensionStatusText {
-  const { procedure } = view
-  const allClicksDone = procedure.clicksPerformed >= procedure.clicksDeclared
-  const clickIsGoingOn =
-    procedure.clickInFlight !== undefined ||
-    procedure.clickWorkPending === true ||
-    (allClicksDone && view.phase === 'ready')
-  const dispatchedIndex = procedure.clickInFlight ?? procedure.clicksPerformed
   const declaredPause = view.pauses.find((pause) => pause.kind === 'declared')
   const failure = view.phase === 'failed' ? view.runFailure : undefined
   return describeChromeExtensionStatus({
@@ -181,11 +210,8 @@ export function describeChromeExtensionViewStatus(
       : { buildingWith: view.buildingWith }),
     ...(view.asksForValue ? { asksForValue: true } : {}),
     surfaceKind: view.extension?.surface.kind ?? 'popup',
-    clicksDeclared: procedure.clicksDeclared,
-    clicksPerformed: procedure.clickInFlight ?? procedure.clicksPerformed,
-    ...(clickIsGoingOn && clickTitles[dispatchedIndex - 1] !== undefined
-      ? { dispatchedClickTitle: clickTitles[dispatchedIndex - 1] }
-      : {}),
+    clicksDeclared: view.procedure.clicksDeclared,
+    ...namedClickOf(view, clickTitles),
     ...(declaredPause?.stopIndex === undefined
       ? {}
       : {

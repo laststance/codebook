@@ -103,4 +103,6 @@ export interface StudyCatalogEntry {
   outcome: string
   metadata: 'legacy-unverified' | 'validated' | 'unavailable'
   reason?: string
+  /** Set for a history whose format only a later Codebook reads; a browser study says it by its `format`. */
+  isFromNewerCodebook?: true
 }

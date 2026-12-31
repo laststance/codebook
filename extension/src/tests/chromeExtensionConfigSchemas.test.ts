@@ -127,6 +127,82 @@ test('nine actions are refused, and eight are accepted', () => {
   assert.equal(eight.success, true)
 })
 
+test('a right click, a drag and the toolbar button take their own fields alone', () => {
+  // protects=each gesture with exactly the fields it needs; fails_when=a drag passes without its target, or a field of another kind is dropped without a word; no_claim=what the actions do in Chrome
+  // Arrange
+  const page = { kind: 'page', path: 'options.html' }
+  const accepted = [
+    { title: 'Menu', kind: 'contextmenu', selector: '#tea' },
+    { title: 'Move', kind: 'drag', selector: '#tea', to: '#bread' },
+    {
+      title: 'Ask',
+      kind: 'drag',
+      selector: '#tea',
+      to: '#bread',
+      dialog: 'accept',
+    },
+    { title: 'Button', kind: 'toolbar' },
+  ]
+  const refused = [
+    { title: 'Menu', kind: 'contextmenu' },
+    { title: 'Menu', kind: 'contextmenu', selector: '#tea', inputs: [] },
+    { title: 'Move', kind: 'drag', selector: '#tea' },
+    { title: 'Move', selector: '#tea', to: '#bread' },
+    { title: 'Button', kind: 'toolbar', selector: '#tea' },
+  ]
+  // Act
+  const results = [accepted, refused].map((clicks) =>
+    clicks.map(
+      (click) =>
+        chromeExtensionConfigSchema.safeParse(
+          baselineConfiguration({ surface: page, clicks: [click] }),
+        ).success,
+    ),
+  )
+  const withoutTarget = refusalOf(
+    baselineConfiguration({
+      clicks: [{ title: 'Move', kind: 'drag', selector: '#tea' }],
+    }),
+  )
+  // Assert
+  assert.deepEqual(results, [
+    [true, true, true, true],
+    [false, false, false, false, false],
+  ])
+  assert.match(withoutTarget.message, /^configuration\.clicks\[0\]\.to: /)
+})
+
+test('the toolbar button beside a popup is refused with the way to go', () => {
+  // protects=a press that opens the popup is no action of the extension; fails_when=the run starts and the press reaches nothing, or the message does not name the popup; no_claim=a popup that the manifest declares (resolver tests)
+  // Arrange
+  const raw = baselineConfiguration({
+    clicks: [{ title: 'Button', kind: 'toolbar' }],
+  })
+  // Act
+  const refusal = refusalOf(raw)
+  // Assert
+  assert.equal(refusal.code, 'INVALID_CONFIGURATION')
+  assert.equal(
+    refusal.message,
+    'configuration.clicks[0].kind: action kind "toolbar" is for a button without a popup, on surface.kind "content-script" (a page of this computer) or "page" (a page of the extension); the popup of a run is opened by the button already. See codebook://help/chrome-extension.',
+  )
+})
+
+test('an action kind that does not exist is refused with every kind there is', () => {
+  // protects=the chat can correct a misspelled kind at once; fails_when=a kind is missing from the list; no_claim=what each kind does
+  // Arrange
+  const raw = baselineConfiguration({
+    clicks: [{ title: 'Menu', kind: 'rightclick', selector: '#tea' }],
+  })
+  // Act
+  const refusal = refusalOf(raw)
+  // Assert
+  assert.equal(
+    refusal.message,
+    'configuration.clicks[0].kind: Invalid option: expected one of "click"|"dblclick"|"contextmenu"|"drag"|"text"|"choose"|"press"|"toolbar"|"reload". See codebook://help/chrome-extension.',
+  )
+})
+
 test('text, choose and press take the fields of a page run and refuse those of another kind', () => {
   // protects=the page run's kinds with their own fields; fails_when=a kind is lost, or a field of another kind is dropped without a word; no_claim=what the actions do in Chrome
   // Arrange

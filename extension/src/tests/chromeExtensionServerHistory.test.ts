@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFile, readFile } from 'node:fs/promises'
+import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { before, test, type TestContext } from 'node:test'
 
@@ -211,7 +211,7 @@ test('a run with its own server is replayed after a restart with the stop of the
   assert.ok(stop)
 
   // Assert
-  assert.equal(replay.model.header.formatVersion, 6)
+  assert.equal(replay.model.header.formatVersion, 7)
   assert.deepEqual(replay.model.header.apiServer, {
     packageRoot: 'server',
     entry: 'server.js',
@@ -497,8 +497,8 @@ async function historyWithOnePause(
   return { store, writer, learningDirectory }
 }
 
-// protects=a Codebook that knows format 5 alone can still open every history of format 5; fails_when=a word of the server is written into one, by the append itself; no_claim=what a run without a server does (it never says such a word)
-test('a history of format 5 takes no word about a server from its writer, and one of format 6 takes each', async (context) => {
+// protects=a replay of a run without a server says nothing of one; fails_when=a word of a server is written into its history, by the append itself; no_claim=what a run without a server does (it never says such a word)
+test('a history without a server takes no word about one from its writer, and one with a server takes each', async (context) => {
   for (const word of SERVER_WORDS) {
     // Arrange
     const popup = await historyWithOnePause(
@@ -516,7 +516,7 @@ test('a history of format 5 takes no word about a server from its writer, and on
     // Act, Assert
     await assert.rejects(popup.writer.appendEntry(word), {
       message:
-        "Chrome extension history tells of the extension's own server in a format that has none.",
+        "Chrome extension history tells of the extension's own server in a history that has none.",
     })
     await assert.doesNotReject(withServer.writer.appendEntry(word))
     popup.writer.abandon()
@@ -540,9 +540,17 @@ test('a history of format 5 that holds a word about a server is read up to that 
       ),
     )
     const line = `${JSON.stringify({ ...word, sequence: 2, elapsedMs: 100_000 })}\n`
-    for (const { writer } of [popup, withServer]) {
+    for (const [{ writer }, formatVersion] of [
+      [popup, 5],
+      [withServer, 6],
+    ] as const) {
       writer.abandon()
       await appendFile(join(writer.historyDirectory, 'events.jsonl'), line)
+      // The number that an earlier Codebook gave such a run.
+      await writeFile(
+        join(writer.historyDirectory, 'header.json'),
+        JSON.stringify({ ...writer.header, formatVersion }),
+      )
     }
 
     // Act
@@ -560,7 +568,7 @@ test('a history of format 5 that holds a word about a server is read up to that 
     )
     assert.match(
       ofPopup.reason ?? '',
-      /tells of the extension's own server in a format that has none/,
+      /tells of the extension's own server in a history that has none/,
     )
     assert.deepEqual(
       ofServer.entries.map(({ type }) => type),
@@ -599,8 +607,8 @@ test('a header of an earlier format with a server or a stop in it is refused', (
   )
 })
 
-// protects=a run without a server is saved in the format it had before, so an earlier Codebook goes on opening it; fails_when=another run than one with a server gets format 6, or a kind of run changes its format; no_claim=which runs a content script's page allows
-test('only a run with its own server is saved as format 6', async (context) => {
+// protects=every new run has a place for its operations; fails_when=a kind of run is still saved in an earlier format, which refuses them; no_claim=which runs a content script's page allows
+test('every kind of run is saved as format 7, with and without its own server', async (context) => {
   // Arrange
   const popup = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
   const withServer = extensionHistoryHeader(
@@ -629,11 +637,11 @@ test('only a run with its own server is saved as format 6', async (context) => {
   }
 
   // Assert
-  assert.deepEqual(formats, [5, 3, 4, 6])
+  assert.deepEqual(formats, [7, 7, 7, 7])
 })
 
-// protects=a replay says that requests were not recorded only where its format could have held them; fails_when=format 6 falls silent as a format of its own number, or an earlier format claims a loss it never had; no_claim=a content script's page, whose requests are never kept
-test('a stop without its requests says so in a replay of format 5 and 6, and nothing in an earlier one', async (context) => {
+// protects=a replay says that requests were not recorded only where its format could have held them; fails_when=format 6 or 7 falls silent as a format of its own number, or an earlier format claims a loss it never had; no_claim=a content script's page, whose requests are never kept
+test('a stop without its requests says so in a replay of format 5, 6 and 7, and nothing in an earlier one', async (context) => {
   // Arrange
   const { recorder, clock, studyId, openAfterRestart } =
     await recordServerRun(context)
@@ -645,7 +653,7 @@ test('a stop without its requests says so in a replay of format 5 and 6, and not
   const history = await openAfterRestart().read(studyId)
 
   // Act
-  const lines = ([1, 2, 3, 4, 5, 6] as const).map(
+  const lines = ([1, 2, 3, 4, 5, 6, 7] as const).map(
     (formatVersion) =>
       shownAt(
         adaptExtensionReplay({
@@ -662,6 +670,7 @@ test('a stop without its requests says so in a replay of format 5 and 6, and not
     undefined,
     undefined,
     undefined,
+    'Requests: not recorded at this moment.',
     'Requests: not recorded at this moment.',
     'Requests: not recorded at this moment.',
   ])

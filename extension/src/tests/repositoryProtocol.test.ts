@@ -21,6 +21,7 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { startServer } from '../server'
 
 import { createHarness } from './helpers'
+import { copyBook } from './utils/copyBook'
 
 const executeFile = promisify(execFile),
   sourceHash =
@@ -154,7 +155,7 @@ test('installed SDK advertises object-shaped repository tools and source-only au
         data: z.object({
           prerequisites: z.object({ ready: z.boolean() }),
           repository: z.object({
-            limits: z.object({ booksPerWorkspace: z.number() }),
+            limits: z.object({ booksListed: z.number() }),
           }),
         }),
       })
@@ -162,15 +163,74 @@ test('installed SDK advertises object-shaped repository tools and source-only au
     assert.equal(state.prerequisites.ready, false)
     assert.equal(short.repository.ready, true)
     assert.equal(
-      state.repository.limits.booksPerWorkspace,
+      state.repository.limits.booksListed,
       64,
-      'agents can distinguish 16 retained books from the current admission limit',
+      'a chat reads how many books the list holds, not a limit of the library',
     )
     assert.equal(catalog.isError, undefined)
     assert.match(JSON.stringify(catalog), /module.ts/)
     assert.match(JSON.stringify(source), /5e707638ceba927d6f/)
     assert.equal(harness.runtimes.length, 0)
     assert.equal((await harness.library.readProgress()).decisions.length, 0)
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=a chat that is asked for a book of long ago in a library of more than 64: the answer names how many there are, which it describes and the ids of the others, and the address it gives reads such a book; fails_when=the answer passes for the whole library, or an older book cannot be reached from it; no_claim=whether the chat uses it
+test('the repository resource of a large library describes the latest books and leads to an older one by its id', async () => {
+  // Arrange: `first` is the oldest of 66 books.
+  const harness = await repositoryProtocolHarness()
+  try {
+    const { instanceId, repository } = harness.service
+    const intent = {
+      key: 'one',
+      expectedRevision: 0,
+      document: sizedDocument(4_000),
+    }
+    assert.ok(repository)
+    await repository.publish({ ...intent, bookId: 'question' })
+    await copyBook(harness.library.directory, 'question', [
+      'first',
+      ...Array.from({ length: 62 }, (_, index) => `then-${index}`),
+    ])
+    await repository.publish({ ...intent, bookId: 'login' })
+    await repository.publish({ ...intent, bookId: 'checkout' })
+    const read = async (uri: string) => {
+      const answer = await harness.client.callTool({
+        name: 'codebook_read_resource',
+        arguments: { uri },
+      })
+      assert.equal(answer.isError, undefined, JSON.stringify(answer))
+      return z.object({ data: z.unknown() }).parse(answer.structuredContent)
+        .data
+    }
+
+    // Act
+    const catalog = z
+      .object({
+        total: z.number(),
+        books: z.array(z.object({ bookId: z.string() })),
+        older: z.object({
+          count: z.number(),
+          bookIds: z.array(z.string()),
+          qualification: z.string(),
+        }),
+      })
+      .parse(await read(`codebook://${instanceId}/repository`))
+    const older = z
+      .object({ bookId: z.string(), latestRevision: z.number() })
+      .parse(await read(`codebook://${instanceId}/books/first/1`))
+
+    // Assert
+    assert.equal(catalog.total, 66)
+    assert.equal(catalog.books.length, 64)
+    assert.deepEqual(catalog.older, {
+      count: 2,
+      bookIds: ['then-0', 'first'],
+      qualification: `books describes 64 of 66 books, the 64 written last. Every older one is kept and opens by its exact id: bookIds names up to 256 of them, the latest first. Read codebook://${instanceId}/books/<bookId>/1 for its nodes and its latestRevision, then use codebook_open_book as for any other.`,
+    })
+    assert.deepEqual(older, { bookId: 'first', latestRevision: 1 })
   } finally {
     await harness.close()
   }

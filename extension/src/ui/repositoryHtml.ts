@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import {
+  OLDER_BOOKS_ROUTE,
   PANE_RETURN_PRESS_WINDOW_MS,
   REPOSITORY_NARROW_WIDTH_PX,
   REPOSITORY_READER_DEBOUNCE_MS,
@@ -38,7 +39,7 @@ body{padding:20px 24px;font-size:16px;line-height:1.5}button,select{font:inherit
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(max-width:${REPOSITORY_NARROW_WIDTH_PX - 1}px){body{padding:16px}.layout{display:block}.context{border-left:0;border-top:1px solid var(--vscode-panel-border);padding:0}.contents-wide{display:none}.contents-compact{display:block}.toolbar{align-items:stretch}.toolbar select{width:100%}}
 </style></head><body><header class="toolbar"><strong>Repository Wiki</strong><label for="books">Book</label><select id="books"></select><label for="versions">Revision</label><select id="versions"></select><button id="refresh" data-action="refresh">Refresh</button><button id="connect" data-action="connect">Connect agent</button><button id="shortcuts" type="button" data-shortcut-help aria-label="Keyboard shortcuts" aria-keyshortcuts="?"><kbd>?</kbd></button></header>
-<p id="state" role="status" aria-live="polite">Loading repository library…</p><p id="errors" class="error" role="status" aria-live="polite"></p><button id="retry" data-action="retry" hidden>Retry storage / refresh</button><div id="latest" hidden><span id="latest-text"></span> <button id="load-latest" data-action="latest">Load latest</button></div>
+<p id="older" class="muted" hidden><span id="older-count"></span> ${OLDER_BOOKS_ROUTE}</p><p id="state" role="status" aria-live="polite">Loading repository library…</p><p id="errors" class="error" role="status" aria-live="polite"></p><button id="retry" data-action="retry" hidden>Retry storage / refresh</button><div id="latest" hidden><span id="latest-text"></span> <button id="load-latest" data-action="latest">Load latest</button></div>
 <div id="empty" hidden><h1>Your repository learning book</h1><p>Connect your agent, ask it to read repository sources and publish a learning book. Source reading and articles work without starting an application.</p></div>
 <div id="reader" class="layout" hidden><article class="article"><header data-reading-region><nav aria-label="Wiki articles"><label for="nodes">Article</label><select id="nodes"></select></nav><h1 id="article-title" tabindex="-1"></h1><div class="badges"><span class="badge">Source-derived</span><span class="badge">Agent interpretation</span></div><p id="summary" class="muted"></p><details class="contents-compact"><summary>Contents</summary><nav id="contents-compact" aria-label="Article contents"></nav></details></header><div id="sections"></div><section data-reading-region><h2>Cited source</h2><div id="anchors"></div><button id="current-file" data-action="current-file">Open verified current file</button><p id="source-status" class="muted"></p></section><section data-reading-region><h2>Related observations</h2><div id="observations"></div></section><section data-reading-region><label class="understanding" for="understand"><input id="understand" type="checkbox" aria-describedby="progress-description"><span>understand</span><span id="save-state" class="muted"></span></label><span id="progress-description" class="visually-hidden">Your understanding applies to every citation in this article.</span><p id="progress-status" class="muted"></p><details><summary>Understanding history</summary><div id="history" class="history"></div></details></section></article><aside class="context" aria-label="Article context"><div class="contents-wide"><h2>Article navigation</h2><nav id="contents-wide"></nav></div><h2>Source-derived relationships</h2><p class="muted">Agent interpretation of cited code; runtime order requires linked observations.</p><div id="relations"></div><button id="back-top">Back to top ↑</button></aside></div>
 <script nonce="${nonce}">${shortcutTooltipScript([KEYBOARD_SHORTCUTS_SHORTCUT])}(${repositoryClient.toString()})(${REPOSITORY_READER_DEBOUNCE_MS},${REPOSITORY_VISITED_CITATIONS_LIMIT},${PANE_RETURN_PRESS_WINDOW_MS},${installPaneFocusMemory.toString()},${installShortcutKey.toString()})</script></body></html>`
@@ -373,11 +374,21 @@ function repositoryClient(
     element('empty').hidden = Boolean(book) || loading || catalog.length > 0
     element('reader').hidden = !shownArticle(message)
   }
-  /** Lists the books that can be opened; called by {@link renderRepository}. @example renderBookChoice(message) */
+  /** Lists the books that can be opened, and says how many older ones the list leaves out; called by {@link renderRepository}. @example renderBookChoice(message) */
   const renderBookChoice = ({
     catalog,
     selection,
-  }: RepositoryViewMessage): void =>
+    unlistedBooks,
+  }: RepositoryViewMessage): void => {
+    element('older').hidden = !unlistedBooks
+    // A browser reads a hidden description aloud too, so the list names the note only while it is shown.
+    if (unlistedBooks)
+      element('books').setAttribute('aria-describedby', 'older')
+    else element('books').removeAttribute('aria-describedby')
+    text(
+      'older-count',
+      `The Book list leaves out ${unlistedBooks} older ${unlistedBooks === 1 ? 'book' : 'books'}.`,
+    )
     choose(
       element('books'),
       catalog
@@ -388,6 +399,7 @@ function repositoryClient(
         })),
       selection?.bookId ?? '',
     )
+  }
   /** Lists the selected book's revisions and offers the latest one while the learner reads another; called by {@link renderRepository}. @example renderRevisionChoice(message) */
   const renderRevisionChoice = ({
     book,

@@ -17,8 +17,25 @@ import { readStopDetail } from './readStopDetail'
 import { withKnownNodeHistory } from './withKnownNodeHistory'
 
 /**
+ * Masks again the free text of an entry that has some ({@link maskExtensionResult}, the title of an operation); any other entry is answered as stored.
+ * Called by {@link leanExtensionEvent} and {@link maskExtensionEntryDetail}.
+ * @param entry - An entry as stored.
+ * @returns The entry with its text masked.
+ * @example maskExtensionText(operationEntry).title // => 'Save'
+ */
+function maskExtensionText(
+  entry: ExtensionHistoryEntry,
+): ExtensionHistoryEntry {
+  if (entry.type === 'operation')
+    return { ...entry, title: maskSavedFacts(entry.title) }
+  if (entry.type === 'operation-end' && entry.title !== undefined)
+    return { ...entry, title: maskSavedFacts(entry.title) }
+  return entry.type === 'result' ? maskExtensionResult(entry) : entry
+}
+
+/**
  * Masks again the observed values and the cause a result entry holds ({@link maskSavedFacts}), so a history saved before the shape rules serves no Cookie, Authorization or secret URL query value an observed storage key, cookie or page value held.
- * Called by {@link leanExtensionEvent} and {@link readEntryDetail} for a `result` entry.
+ * Called by {@link maskExtensionText} for a `result` entry.
  * @param entry - A result entry as stored.
  * @returns The entry with its `before`, `after` and `cause` masked; a member the entry does not hold stays absent.
  * @example maskExtensionResult(resultEntry).after // => { value: '[masked]' } for a stored { value: 'sid=abc; theme=dark' }
@@ -37,6 +54,7 @@ function maskExtensionResult(
     ...(entry.cause === undefined
       ? {}
       : { cause: maskSavedFacts(entry.cause) }),
+    ...(entry.valueNotes && { valueNotes: maskSavedFacts(entry.valueNotes) }),
   }
 }
 
@@ -56,7 +74,7 @@ function maskExtensionEntryDetail(
       facts: maskSavedFacts(entry.facts),
       debuggerSnapshot: maskSavedDebugSnapshot(entry.debuggerSnapshot),
     }
-  return entry.type === 'result' ? maskExtensionResult(entry) : entry
+  return maskExtensionText(entry)
 }
 
 /**
@@ -73,7 +91,7 @@ function leanExtensionEvent(
     const { debuggerSnapshot: _snapshot, ...lean } = entry
     return { ...lean, facts: maskSavedFacts(lean.facts) }
   }
-  return entry.type === 'result' ? maskExtensionResult(entry) : entry
+  return maskExtensionText(entry)
 }
 
 /**

@@ -2,9 +2,16 @@ import type {
   ExtensionHistoryEntry,
   ExtensionHistoryEntryOf,
   ExtensionHistoryHeader,
+  ExtensionHistoryOperationKind,
+  ExtensionOperationOutcome,
   ExtensionPauseCloseReason,
 } from '../chromeExtensionHistorySchemas'
-import type { OneBasedLine, StopNumber, StudyId } from '../domainTypes'
+import type {
+  OneBasedLine,
+  OperationNumber,
+  StopNumber,
+  StudyId,
+} from '../domainTypes'
 import type { HistorySummaryStatus } from '../historyStorageDescriptor'
 
 import { extensionCaptureHasSource } from './extensionCaptureHasSource'
@@ -58,24 +65,45 @@ export type ExtensionReplayPause = {
   documentGeneration?: number
 }
 
-/** An event of the replay's timeline: what moves the playhead. A `capture` and a `pin` are not events; they belong to their pause. */
+/** One operation that the run performed, as its journal holds it. */
+export type ExtensionReplayOperation = {
+  /** Its number in the declaration, counted from 1. */
+  index: OperationNumber
+  kind: ExtensionHistoryOperationKind
+  /** The declared title, as it was kept. */
+  title: string
+  /** Its journal sequence and its moment: right before its first input was sent. */
+  sequence: number
+  beganMs: number
+  /** Whether its work was done or failed; `pending` for one that nobody saw end. */
+  state: ExtensionOperationOutcome | 'pending'
+}
+
+/** An event of the replay's timeline: what moves the playhead. A `capture` and a `pin` are not events; they belong to their pause, and an operation's end belongs to its operation. */
 export type ExtensionReplayEvent = {
   sequence: number
   /** Its place on the timeline in milliseconds of the run clock; a stream frame's is when it was received. */
   timeMs: number
-  type: 'pause-open' | 'pause-close' | 'frame' | 'result'
+  type: 'pause-open' | 'pause-close' | 'frame' | 'operation' | 'result'
   pauseId?: string
+  /** What began at an `operation` event. */
+  operation?: ExtensionReplayOperation
   frame?: ExtensionReplayFrame
   /** Why the pause closed, on a `pause-close` event. */
   closeReason?: ExtensionPauseCloseReason
-  /** Optional format-3 document generation recorded on a `result` event. */
+  /** The host page's document of a `result` or an `operation` event, on a `content-script` surface. */
   documentGeneration?: number
 }
 
-/** What the Application pane shows of a moment: the pause's pinned frame, a stream frame (with how far before the stop it was received, at a stop), or nothing recorded. */
+/** What the Application pane shows of a moment: the pause's pinned frame, a stream frame (with how far before the stop or the operation it was received, at one), or nothing recorded. */
 export type ExtensionMomentFrame =
   | { state: 'pinned'; frame: ExtensionReplayFrame }
-  | { state: 'stream'; frame: ExtensionReplayFrame; beforeStopMs?: number }
+  | {
+      state: 'stream'
+      frame: ExtensionReplayFrame
+      beforeStopMs?: number
+      beforeOperationMs?: number
+    }
   | { state: 'none' }
 
 /** The replay at one event: the selected stop (the most recently opened pause still open) and the frame to show. */
@@ -98,15 +126,18 @@ export type ExtensionReplayModel = {
   /** The position of each event in {@link events}, by journal sequence. */
   indexBySequence: ReadonlyMap<number, number>
   pauses: ReadonlyMap<string, ExtensionReplayPause>
+  /** The operations in the order in which they began; none in a history of an earlier format. */
+  operations: readonly ExtensionReplayOperation[]
   /** The recorded result, when the journal holds one. */
   result?: ExtensionHistoryEntryOf<'result'>
   /** The time the timeline ends: the last event's. */
   endedAtMs: number
 }
 
-/** The pauses, the unsorted timeline events and the result a journal holds; filled by {@link collectExtensionReplay}. */
+/** The pauses, the operations, the unsorted timeline events and the result a journal holds; filled by {@link collectExtensionReplay}. */
 type CollectedExtensionReplay = {
   pauses: Map<string, ExtensionReplayPause>
+  operations: ExtensionReplayOperation[]
   events: ExtensionReplayEvent[]
   result?: ExtensionHistoryEntryOf<'result'>
 }
@@ -233,10 +264,87 @@ function collectExtensionFrame(
 }
 
 /**
- * Reads the frames, pauses and results of a journal in one pass; the first step of {@link buildExtensionReplayModel}.
+ * Records an `operation` entry as a timeline event at the moment before its first input.
+ * It ends no pause: one can open while Codebook wakes the service worker for the operation, and still stand when its input is sent. A pause that was over by then has its end in the journal before the operation ({@link ExtensionHistoryPauseTracker.settleUndecided}).
+ * @param collected - What the pass holds so far.
+ * @param entry - The entry.
+ * @example collectExtensionOperation(collected, entry)
+ */
+function collectExtensionOperation(
+  collected: CollectedExtensionReplay,
+  entry: ExtensionHistoryEntryOf<'operation'>,
+): void {
+  const { sequence, elapsedMs, index, kind, title, documentGeneration } = entry
+  const operation: ExtensionReplayOperation = {
+    index,
+    kind,
+    title,
+    sequence,
+    beganMs: elapsedMs,
+    state: 'pending',
+  }
+  collected.operations.push(operation)
+  collected.events.push({
+    sequence,
+    timeMs: elapsedMs,
+    type: 'operation',
+    operation,
+    ...(documentGeneration === undefined ? {} : { documentGeneration }),
+  })
+}
+
+/** Records a `result` entry, the first of a journal, as the replay's result and as a timeline event. */
+function collectExtensionResult(
+  collected: CollectedExtensionReplay,
+  entry: ExtensionHistoryEntryOf<'result'>,
+): void {
+  if (collected.result) return
+  collected.result = entry
+  collected.events.push({
+    sequence: entry.sequence,
+    timeMs: entry.elapsedMs,
+    type: 'result',
+    ...(entry.documentGeneration === undefined
+      ? {}
+      : { documentGeneration: entry.documentGeneration }),
+  })
+}
+
+/** Adds one journal entry to what a replay shows, by its type. */
+function collectExtensionEntry(
+  collected: CollectedExtensionReplay,
+  header: ExtensionHistoryHeader,
+  entry: ExtensionHistoryEntry,
+): void {
+  switch (entry.type) {
+    case 'pause-open':
+      return openExtensionPause(collected, header, entry)
+    case 'capture':
+      return captureExtensionPause(collected, entry)
+    case 'pause-close':
+      return closeExtensionPause(collected, entry)
+    case 'frame':
+      return collectExtensionFrame(collected, entry)
+    case 'operation':
+      return collectExtensionOperation(collected, entry)
+    case 'operation-end': {
+      // The journal's rules let an end follow its own beginning alone.
+      const operation = collected.operations.at(-1)
+      if (!operation) return
+      operation.state = entry.outcome
+      operation.title = entry.title ?? operation.title
+      return
+    }
+    case 'result':
+      return collectExtensionResult(collected, entry)
+  }
+}
+
+/**
+ * Reads the frames, pauses, operations and results of a journal in one pass; the first step of {@link buildExtensionReplayModel}.
  * @param header - The history's header, for a stop's declared place.
  * @param entries - The verified entries in journal order.
- * @returns The pauses by id, the timeline events unsorted and the recorded result.
+ * @returns The pauses by id, the operations, the timeline events unsorted and the recorded result.
  * @example const { pauses, events } = collectExtensionReplay(header, entries)
  */
 function collectExtensionReplay(
@@ -245,26 +353,10 @@ function collectExtensionReplay(
 ): CollectedExtensionReplay {
   const collected: CollectedExtensionReplay = {
     pauses: new Map(),
+    operations: [],
     events: [],
   }
-  for (const entry of entries) {
-    if (entry.type === 'pause-open')
-      openExtensionPause(collected, header, entry)
-    else if (entry.type === 'capture') captureExtensionPause(collected, entry)
-    else if (entry.type === 'pause-close') closeExtensionPause(collected, entry)
-    else if (entry.type === 'frame') collectExtensionFrame(collected, entry)
-    else if (!collected.result) {
-      collected.result = entry
-      collected.events.push({
-        sequence: entry.sequence,
-        timeMs: entry.elapsedMs,
-        type: 'result',
-        ...(entry.documentGeneration === undefined
-          ? {}
-          : { documentGeneration: entry.documentGeneration }),
-      })
-    }
-  }
+  for (const entry of entries) collectExtensionEntry(collected, header, entry)
   return collected
 }
 
@@ -274,12 +366,11 @@ function eventDocumentGeneration(
   pauses: ReadonlyMap<string, ExtensionReplayPause>,
 ): number | undefined {
   if (event.type === 'frame') return event.frame?.documentGeneration
-  if (event.type === 'result') return event.documentGeneration
-  if (event.type === 'pause-open' || event.type === 'pause-close')
-    return event.pauseId
-      ? pauses.get(event.pauseId)?.documentGeneration
-      : undefined
-  return undefined
+  if (event.type === 'result' || event.type === 'operation')
+    return event.documentGeneration
+  return event.pauseId
+    ? pauses.get(event.pauseId)?.documentGeneration
+    : undefined
 }
 
 /** Tracks the latest same-document stream frame across ordered timeline events so pre-reload frames never leak into post-reload moments. */
@@ -288,7 +379,7 @@ type DocumentStreamState = {
   lastStream?: ExtensionReplayFrame
 }
 
-/** Advances document generation when a `pause-open` enters a newer document, discarding any previous-document stream frame. */
+/** Advances document generation when a `pause-open`, an operation or the result stands in a newer document, discarding any previous-document stream frame. */
 function advancePauseDocumentGeneration(
   state: DocumentStreamState,
   docGen: number | undefined,
@@ -323,7 +414,7 @@ function advanceDocumentStream(
 ): void {
   if (event.type === 'pause-open')
     return advancePauseDocumentGeneration(state, pause?.documentGeneration)
-  if (event.type === 'result')
+  if (event.type === 'result' || event.type === 'operation')
     return advancePauseDocumentGeneration(state, event.documentGeneration)
   if (event.type === 'frame' && event.frame)
     advanceFrameDocumentGeneration(state, event.frame)
@@ -363,15 +454,40 @@ function deriveExtensionMoments(
     return {
       event,
       ...(stop ? { stop } : {}),
-      frame: frameOfMoment(stop, streamState.lastStream),
+      frame:
+        event.type === 'operation'
+          ? frameBeforeOperation(event, streamState.lastStream)
+          : frameOfMoment(stop, streamState.lastStream),
     }
   })
 }
 
 /**
+ * Chooses the frame an operation shows: the last one of its document that came before it, with the distance, else nothing.
+ * @param event - The operation's event.
+ * @param lastStream - The last stream frame at or before it. {@link advanceDocumentStream} has let go of an earlier document's; one of a later document can be there when it was drawn before the operation of the old one was written down.
+ * @returns The frame choice.
+ * @example frameBeforeOperation({ timeMs: 900, … }, { capturedAtMs: 700, … }) // => { state: 'stream', frame, beforeOperationMs: 200 }
+ */
+function frameBeforeOperation(
+  { timeMs, documentGeneration }: ExtensionReplayEvent,
+  lastStream: ExtensionReplayFrame | undefined,
+): ExtensionMomentFrame {
+  const isOfLaterDocument =
+    documentGeneration !== undefined &&
+    (lastStream?.documentGeneration ?? documentGeneration) > documentGeneration
+  if (!lastStream || isOfLaterDocument) return { state: 'none' }
+  return {
+    state: 'stream',
+    frame: lastStream,
+    beforeOperationMs: Math.max(0, timeMs - lastStream.capturedAtMs),
+  }
+}
+
+/**
  * Keeps the list of open pauses in step with one timeline event: a pause that opens joins it with the stream frame received before it, and a pause that closes leaves it; called by {@link deriveExtensionMoments} for each event.
  * @param type - The event's type.
- * @param pause - The event's pause, absent for a frame or the result.
+ * @param pause - The event's pause, absent for a frame, an operation or the result.
  * @param open - The pauses open before the event, most recently opened last; changed in place.
  * @param lastStream - The last stream frame received before the event.
  * @example trackOpenPause('pause-open', pause, open, frame) // open now ends with pause
@@ -427,7 +543,7 @@ function frameOfMoment(
 }
 
 /**
- * Reads a verified chrome-extension history once into a {@link ExtensionReplayModel}: the ordered timeline of pauses, frames and the result, and the moment at each event.
+ * Reads a verified chrome-extension history once into a {@link ExtensionReplayModel}: the ordered timeline of operations, pauses, frames and the result, and the moment at each event.
  * Times are the host's run clock, never Chrome's; a frame stands where it was received, not where its entry was appended, and equal times keep journal order.
  * Called once per opened history by {@link adaptExtensionReplay}.
  * @param history - The history as the store reads it.
@@ -440,7 +556,7 @@ export function buildExtensionReplayModel(history: {
   status: ExtensionReplayModel['status']
   reason?: string
 }): ExtensionReplayModel {
-  const { pauses, events, result } = collectExtensionReplay(
+  const { pauses, operations, events, result } = collectExtensionReplay(
     history.header,
     history.entries,
   )
@@ -466,6 +582,7 @@ export function buildExtensionReplayModel(history: {
       ordered.map((event, position) => [event.sequence, position]),
     ),
     pauses,
+    operations,
     ...(result ? { result } : {}),
     endedAtMs: ordered.at(-1)?.timeMs ?? 0,
   }
@@ -494,7 +611,7 @@ export function restoreExtensionPlayhead(
 }
 
 /**
- * Finds the moment a replay opens at when nothing was saved: its first recorded stop, else its first event.
+ * Finds the moment a replay opens at when nothing was saved: its first recorded stop, else its first operation, else its first event.
  * @param model - The replay model.
  * @returns The opening event; `undefined` for a history with no event.
  * @example openingExtensionEvent(model)?.type // => 'pause-open'
@@ -503,6 +620,8 @@ export function openingExtensionEvent(
   model: ExtensionReplayModel,
 ): ExtensionReplayEvent | undefined {
   return (
-    model.events.find((event) => event.type === 'pause-open') ?? model.events[0]
+    model.events.find((event) => event.type === 'pause-open') ??
+    model.events.find((event) => event.type === 'operation') ??
+    model.events[0]
   )
 }

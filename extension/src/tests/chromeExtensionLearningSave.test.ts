@@ -103,7 +103,7 @@ test('the Save item of an extension run reads recording, finished and saved with
   assert.equal(saved?.text, '$(warning) Learning partially saved · Open replay')
 })
 
-// Value: protects=a learner whose run reached no stop is not offered a replay that a click then refuses; fails_when=the item of an ended run without a pause or a result still says Save learning replay or can be clicked; no_claim=a run that recorded a result but no pause, which has a replay
+// Value: protects=a learner whose run did nothing is not offered a replay that a click then refuses; fails_when=the item of an ended run without a pause and without an operation still says Save learning replay or can be clicked; no_claim=a run that performed an operation, which has a replay
 test('the Save item of an extension run that recorded nothing says so and offers no Save', async (context) => {
   // Arrange
   const { save, record, service } = await saveOverRun(context)
@@ -116,8 +116,91 @@ test('the Save item of an extension run that recorded nothing says so and offers
   assert.deepEqual(ended, {
     text: 'Run finished · stops 0/2 · Nothing recorded for a replay',
     tooltip:
-      'The extension run recorded no pause or result, so there is no replay to save. Ask the chat for a stop that the run reaches.',
+      'The extension run recorded no pause and no operation, so there is no replay to save. Ask the chat for a stop that the run reaches.',
   })
+})
+
+// Value: protects=a run in which something was done is saved also when nothing paused and its summary cannot be read in time; fails_when=the item works out from missing counts that there is nothing, and Save disappears; no_claim=what the replay then shows
+test('an ended run that performed an operation offers Save although no stop paused and its summary could not be read', async (context) => {
+  // Arrange
+  const { save, record, run, service, repository, notified } =
+    await saveOverRun(context)
+  run.history?.operationBegun?.({ index: 1, kind: 'click', title: 'Save' })
+  run.history?.operationEnded?.(1, 'done')
+  const summarize = context.mock.method(
+    repository.extensionHistories,
+    'summarize',
+    () => Promise.reject(new Error('The storage is slow.')),
+  )
+
+  // Act
+  await service.stop({ instanceId: service.instanceId, runId: record.id })
+  const ended = save.item(record, 'Run finished · stops 0/2')
+  summarize.mock.restore()
+  await save.save(record)
+
+  // Assert
+  assert.equal(record.chromeExtension?.history?.sealed?.summary, undefined)
+  assert.equal(ended?.text, '$(save) Recording finished · Save learning replay')
+  assert.equal(ended?.command?.command, 'codebook.saveLearningReplay')
+  assert.deepEqual(notified, [
+    {
+      severity: 'warning',
+      text: 'Extension replay saved as partial: Declared stop 1 was not reached (+3 more).',
+      actions: ['Open replay'],
+    },
+  ])
+})
+
+// Value: protects=the status bar, the notice of Save and the chat say the same of a run that left nothing; fails_when=one of them offers or claims a replay of a run that only read its result, or names a stop as the only way to one; no_claim=a run with a pause
+test('a run that observed a result without a pause and an operation has nothing to save, in the status bar, the notice and the chat', async (context) => {
+  // Arrange
+  const { save, record, run, service, studyId, notified } =
+    await saveOverRun(context)
+
+  // Act: the run is over with a result, and nothing else was told.
+  run.complete({
+    kind: 'text',
+    before: { value: 'a' },
+    after: { value: 'b' },
+    changed: true,
+    observedAtMs: 900,
+  })
+  await service.stop({ instanceId: service.instanceId, runId: record.id })
+  const ended = save.item(record, 'Run finished · stops 0/2')
+  await save.save(record)
+  const state = service.state(record)
+  const refusal = await service
+    .explainNodeHistory({
+      studyId,
+      expectedRevision: 0,
+      content: extensionMaterial([
+        { sequence: 1, type: 'result' },
+        { sequence: 1, type: 'capture', sourceHash: '0'.repeat(64) },
+      ]),
+    })
+    .then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error.message : undefined),
+    )
+
+  // Assert
+  assert.equal(
+    ended?.text,
+    'Run finished · stops 0/2 · Nothing recorded for a replay',
+  )
+  assert.deepEqual(
+    notified.map(({ text }) => text),
+    ['Nothing to save: the extension run recorded no pause and no operation.'],
+  )
+  assert.equal(
+    state.chromeExtension?.historyIssue?.message,
+    'No stop paused and no operation was performed, so there is nothing to replay.',
+  )
+  assert.equal(
+    refusal,
+    'No stop paused and no operation was performed, so there is nothing to replay.',
+  )
 })
 
 // protects=AC3 Save: Save while the run is live asks with the recorded stop count, stops the run, seals it and tells the learner the Extension replay saved as partial with the first reason and Open replay; fails_when=the question, the stop or the notice change; no_claim=the library row

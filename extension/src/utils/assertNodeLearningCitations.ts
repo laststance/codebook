@@ -43,6 +43,8 @@ function describeCitedEvent(event: CitableEvent | undefined): string {
   if (event.type === 'stop')
     return `a stop at ${event.path}:${event.line}${event.context === undefined ? '' : ` in the ${event.context} context`}`
   if (event.type === 'pause') return `a pause in the ${event.context} context`
+  if (event.type === 'operation')
+    return `operation ${event.index} (${event.kind}, ${event.title})`
   return describeEventKind(event.type, 'channel' in event ? event.channel : '')
 }
 
@@ -58,6 +60,7 @@ function describeEventKind(
   if (type === 'request') return 'the request'
   if (type === 'response') return 'the response'
   if (type === 'end') return 'the end'
+  if (type === 'operation') return 'an operation'
   return 'the request failure'
 }
 

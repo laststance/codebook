@@ -136,14 +136,17 @@ test('chromeExtensionConfigSchema exports one strict shape per action kind in JS
   }
   const branches = jsonSchema.properties?.clicks?.items?.anyOf ?? []
 
-  // Act & Assert: the JSON Schema a chat reads shows the fields of each kind: a pointer action, text, choose, press and reload
+  // Act & Assert: the JSON Schema a chat reads shows the fields of each kind: a pointer action, contextmenu, drag, text, choose, press, toolbar and reload
   assert.deepEqual(
     branches.map(({ properties = {} }) => Object.keys(properties).sort()),
     [
       ['dialog', 'inputs', 'kind', 'selector', 'title'],
+      ['dialog', 'kind', 'selector', 'title'],
+      ['dialog', 'kind', 'selector', 'title', 'to'],
       ['dialog', 'kind', 'selector', 'text', 'title'],
       ['dialog', 'kind', 'selector', 'title', 'value'],
       ['dialog', 'key', 'kind', 'selector', 'title'],
+      ['dialog', 'kind', 'title'],
       ['dialog', 'kind', 'title'],
     ],
   )
@@ -1084,7 +1087,7 @@ test('format 3 content-script history isolates pre-reload frames by documentGene
 
   // A later format & an unknown context fail with EXTENSION_HISTORY_FORMAT_NEWER
   assert.throws(
-    () => parseExtensionHistoryHeader({ ...format3Input, formatVersion: 7 }),
+    () => parseExtensionHistoryHeader({ ...format3Input, formatVersion: 8 }),
     /EXTENSION_HISTORY_FORMAT_NEWER/,
   )
   assert.throws(
@@ -1164,8 +1167,22 @@ test('format 3 content-script history isolates pre-reload frames by documentGene
     (m) => m.stop?.pauseId === pause.pauseId,
   )
 
-  // Assert: stamped format 3, pre-reload gen-1 frame NEVER pairs onto gen-2 pause, missing pin recorded
-  assert.equal(history.header.formatVersion, 3)
+  // The same journal under the header that an earlier Codebook wrote for it.
+  const headerPath = join(
+    freshStore.historyDirectory(format3Input.studyId),
+    'header.json',
+  )
+  await writeFile(
+    headerPath,
+    JSON.stringify({ ...history.header, formatVersion: 3 }),
+  )
+  const earlier = await freshStore.read(format3Input.studyId)
+
+  // Assert: pre-reload gen-1 frame NEVER pairs onto gen-2 pause, missing pin recorded, and format 3 reads as the newest one
+  assert.equal(history.header.formatVersion, 7)
+  assert.equal(earlier.header.formatVersion, 3)
+  assert.equal(earlier.status, history.status)
+  assert.deepEqual(earlier.entries, history.entries)
   assert.ok(postReloadStop)
   assert.equal(postReloadStop.context, 'content-script')
   assert.equal(

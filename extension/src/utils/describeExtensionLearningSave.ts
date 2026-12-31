@@ -23,6 +23,8 @@ export type StructuredSaveWords = {
   label: ReplayLabel
   /** What the replay keeps, for the recording tooltip. */
   recorded: string
+  /** What an ended run without a replay did not record, after `recorded`; `no pause or <outcome>` when left out. */
+  nothing?: string
   /** What the question counts beside the stops, as `result recorded` or `no result recorded yet, so the result will not be saved`. */
   outcomeName: 'result' | 'end' | 'exit result'
   /** What Save does once the history is sealed, for the finished item's tooltip: an extension or script run has ended by then, a Rust test run may still hold its output terminal. */
@@ -33,10 +35,17 @@ export type StructuredSaveWords = {
 export const EXTENSION_SAVE_WORDS: StructuredSaveWords = {
   noun: 'extension',
   label: 'Extension',
-  recorded: 'pauses, executed source, debugger values, frames and result',
+  recorded:
+    'operations, pauses, executed source, debugger values, frames and result',
+  nothing: 'no pause and no operation',
   outcomeName: 'result',
   finishedTooltip:
     "Save learning replay saves the sealed extension history with the chat's learning material.",
+}
+
+/** Names what a run without a replay did not record. @example nothingOf(EXTENSION_SAVE_WORDS) // => 'no pause and no operation' */
+function nothingOf({ nothing, outcomeName }: StructuredSaveWords): string {
+  return nothing ?? `no pause or ${outcomeName}`
 }
 
 /** What an extension or script run's Save asks or tells the learner. */
@@ -73,7 +82,7 @@ export type ExtensionLearningStatus =
   | { kind: 'not-started' }
   | { kind: 'recording'; reached: number; declared: number }
   | { kind: 'finished' }
-  /** The run ended without a pause and without its outcome: there is nothing a replay could show. */
+  /** The run ended with nothing a replay could show: an extension run without a pause and an operation, any other without a pause and its outcome. */
   | { kind: 'nothing-recorded' }
   /** A write failed while the run lives: nothing more is recorded, so the replay will be partial; `cause` is the raw reason. */
   | { kind: 'append-failed'; cause: string }
@@ -100,7 +109,7 @@ export function describeExtensionLearningSave(
   switch (message.kind) {
     case 'nothing-recorded':
       return {
-        text: `Nothing to save: the ${words.noun} run recorded no pause or ${words.outcomeName}.`,
+        text: `Nothing to save: the ${words.noun} run recorded ${nothingOf(words)}.`,
       }
     case 'unavailable':
       return {
@@ -170,7 +179,7 @@ export function describeExtensionStatus(
     case 'nothing-recorded':
       return {
         text: `${runText} · Nothing recorded for a replay`,
-        tooltip: `The ${words.noun} run recorded no pause or ${words.outcomeName}, so there is no replay to save. Ask the chat for a stop that the run reaches.`,
+        tooltip: `The ${words.noun} run recorded ${nothingOf(words)}, so there is no replay to save. Ask the chat for a stop that the run reaches.`,
       }
     case 'saving':
       return {

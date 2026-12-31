@@ -220,7 +220,7 @@ export const ERROR_RECOVERY = {
   UNSUPPORTED_PROFILE:
     'Use a profile returned by codebook_status. Arbitrary repository launch is not supported by this adapter.',
   LIMIT_EXCEEDED:
-    'Read the named capacity limit. Stop active work before deliberately starting a fresh server instance; history files persist.',
+    'The message names the limit: do what it says. A fresh server instance lifts only the number of runs that one instance keeps; for that one stop active work, then start it deliberately. It changes no other limit. History files and books persist.',
   INVALID_REFERENCE:
     'Use the exact snapshot URI, source hash and value paths returned by the selected run, and lines that the source has.',
   INVALID_CONFIGURATION:
@@ -336,7 +336,7 @@ export const ERROR_RECOVERY = {
   MANIFEST_NOT_V3:
     'Set "manifest_version": 3 in the extension root\'s manifest.json, or choose the folder of a Manifest V3 extension, then start again. Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#MANIFEST_NOT_V3.',
   MANIFEST_SURFACE_MISSING:
-    'Choose a surface or stop the manifest declares (action.default_popup for a popup, unless surface.path names one that the extension sets itself; background.service_worker for a worker stop, or manifest.content_scripts matching http://127.0.0.1/* or http://localhost/* on an ephemeral port with existing js files for a content-script surface), then start again. Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#MANIFEST_SURFACE_MISSING.',
+    'Choose a surface, action or stop the manifest declares (action.default_popup for a popup, unless surface.path names one that the extension sets itself; action for a toolbar action; background.service_worker for a worker stop, or manifest.content_scripts matching http://127.0.0.1/* or http://localhost/* on an ephemeral port with existing js files for a content-script surface, which a toolbar action without a stop in a content script does not need), then start again. Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#MANIFEST_SURFACE_MISSING.',
   SEED_INVALID:
     'Change the seed field the message names (its rules stand in seedRules of the help), then start again. Recovery: fix, then one new start. Nothing was launched. See codebook://help/chrome-extension#SEED_INVALID.',
   STOP_DUPLICATE:
@@ -385,7 +385,7 @@ export const ERROR_RECOVERY = {
   SURFACE_LOST:
     "Stop this run: the extension surface or content-script host page closed or navigated away before the result; start one new run only if the learner asks. Recovery: new run, at most one. The run's browser was closed. See codebook://help/chrome-extension#SURFACE_LOST.",
   POPUP_NOT_OPENED:
-    "Name the popup that the extension sets itself in surface.path, seed the state in which it opens the declared one, or choose the popup as a page surface, then start again. Recovery: fix, then one new start. The run's browser was closed and its profile removed. See codebook://help/chrome-extension#POPUP_NOT_OPENED.",
+    "Name the popup that the extension sets itself in surface.path, seed the state in which it opens the declared one, choose the popup as a page surface, or, where the extension has taken its popup away and hears of the press itself, press the button with a toolbar action on another surface (section gestures of the help), then start again. Recovery: fix, then one new start. The run's browser was closed and its profile removed. See codebook://help/chrome-extension#POPUP_NOT_OPENED.",
   SURFACE_NOT_ATTACHED:
     "Start one new run: the debugger could not attach to the extension surface. Recovery: new run, at most one. The run's browser was closed and its profile removed. See codebook://help/chrome-extension#SURFACE_NOT_ATTACHED.",
   DIALOG_UNDECLARED:

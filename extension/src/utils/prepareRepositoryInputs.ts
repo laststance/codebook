@@ -251,6 +251,14 @@ export function inspectInput(
     if (!isEditable(control)) return 'input-not-editable'
     return hitTestRefusalOf(control)
   }
+  const describe = (control: TextControl) => ({
+    // Both control kinds expose these as strings (`textarea` reports its own type).
+    type: control.type,
+    name: control.name,
+    id: control.id,
+    autocomplete: control.autocomplete,
+    isTransparent: getComputedStyle(control).opacity === '0',
+  })
   const answers = {
     focus: (control: TextControl) => {
       control.focus()
@@ -258,17 +266,12 @@ export function inspectInput(
       return {
         ready: document.activeElement === control,
         reason: 'input-focus-changed',
-        control: {
-          // Both control kinds expose these as strings (`textarea` reports its own type).
-          type: control.type,
-          name: control.name,
-          id: control.id,
-          autocomplete: control.autocomplete,
-          isTransparent: getComputedStyle(control).opacity === '0',
-        },
+        control: describe(control),
       }
     },
     verify: (control: TextControl) => ({
+      // The page can make a password field of it as it gets the focus, a moment after the first look.
+      control: describe(control),
       ready: control.value === input.text && document.activeElement === control,
       // This function runs in the page, so it spells {@link FOCUS_CHANGED_REASON}, {@link TEXT_CHANGED_REASON} and {@link TEXT_CHANGED_AND_LEFT_REASON} out.
       reason:

@@ -3,6 +3,7 @@ import { lstat, open } from 'node:fs/promises'
 import { NODE_TEST_HISTORY_LIMIT_BYTES } from '../constants'
 import type {
   OneBasedLine,
+  OperationNumber,
   OutputChannel,
   StopIndex,
   StopNumber,
@@ -61,6 +62,13 @@ export type CitableEvent =
   | { type: 'request-failed' }
   /** The end of a node-script run, citable by a Script replay's learning step. */
   | { type: 'end' }
+  | {
+      /** An operation of a chrome-extension run, with what a chat needs to choose it. */
+      type: 'operation'
+      index: OperationNumber
+      kind: string
+      title: string
+    }
 
 /** What the journal's ordering rules have accepted so far; the same rules verify a whole journal ({@link NodeTestHistoryStore.read}) and each appended part of one still being written ({@link advanceRecordingScan}). */
 export type JournalProgress = {

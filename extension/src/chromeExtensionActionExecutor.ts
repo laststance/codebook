@@ -3,12 +3,18 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 
 import type {
+  ExtensionToolbarButton,
+  ExtensionToolbarState,
   FlatCdpConnection,
   ResolvedExtensionClick,
+  ResolvedExtensionGesture,
   ResolvedExtensionOperation,
 } from './chromeExtensionContracts'
 import type { ExtensionPauseState } from './chromeExtensionDebugger'
+import { waitUntilUnpaused } from './chromeExtensionObservation'
 import {
+  EXTENSION_BRING_FORWARD_BOUND_MS,
+  EXTENSION_BROWSER_POLL_MS,
   EXTENSION_CLICK_RETURN_BOUND_MS,
   EXTENSION_OBSERVE_SETTLE_MS,
   EXTENSION_STEP_REQUEST_TIMEOUT_MS,
@@ -16,11 +22,23 @@ import {
 } from './constants'
 import type { CdpSessionId } from './domainTypes'
 import { StudyError } from './errors'
+import { isExtensionGesture, prepareExtensionGesture } from './extensionGesture'
+import type { ExtensionGestureSurface } from './extensionGesturePage'
 import {
   isExtensionOperation,
+  isSecretInputRefusal,
   operationFailureOf,
   prepareExtensionOperation,
+  REFUSED_OPERATION_CODES,
 } from './extensionOperation'
+import {
+  tellOpenedPages,
+  toolbarRefusal,
+  toolbarRefusalReason,
+  unreadStateNote,
+  type ExtensionToolbarAction,
+} from './extensionToolbarAction'
+import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
 import { frameDocumentOf } from './utils/frameDocumentOf'
 import {
   controlReadinessSchema,
@@ -57,7 +75,7 @@ type ExtensionClickProgress = {
   clickDispatched: boolean
   inputEffects: ExtensionSideEffect[]
   clickEffect: ExtensionSideEffect
-  /** One sentence for each text or choice that its control did not simply keep ({@link sentValueNoteOf}). */
+  /** One sentence for each text or choice that its control did not simply keep ({@link sentValueNoteOf}), and for each part of a gesture that the page did not get ({@link describeGestureFindings}). */
   valueNotes: string[]
 }
 
@@ -124,12 +142,24 @@ export type ExtensionExecutorInput = {
     inputIndex: number,
     secret: boolean,
   ) => void
-  /** Told once for each text or choice that its control did not simply keep, with the sentence that says so. */
+  /** Finds the extension's button over the surface, for a `toolbar` action; `undefined` when the surface's tab is not found. */
+  toolbarButton?: () => Promise<ExtensionToolbarButton | undefined>
+  /** Told once for each text or choice that its control did not simply keep, and for each part of a gesture that the page did not get, with the sentence that says so. */
   onValueNote?: (note: string) => void
   /** Told of a dialog that the extension opens by itself before any click; it stays unanswered and blocks the page, so the run ends with the refusal. */
   onDialogBeforeAnyClick?: (refusal: StudyError) => void
   /** Told once per action, right before the first request that can reach the extension's code; an action refused before it (no such element) tells nothing. */
   onFirstEffect?: (clickIndex: number) => void
+  /** Told once per action, as soon as its own steps have ended and before the call waits for a stop that may still come: the surface can close in that time. A step that failed comes along. */
+  onStepsEnded?: (clickIndex: number, failure?: unknown) => void
+}
+
+/** What the failure of an unanswered action calls it. */
+const ACTION_NAMES: Partial<Record<ResolvedExtensionClick['kind'], string>> = {
+  reload: 'reload',
+  contextmenu: 'right click',
+  drag: 'drag',
+  toolbar: 'press of the toolbar button',
 }
 
 const readySchema = controlReadinessSchema
@@ -143,6 +173,10 @@ const objectIdSchema = z.object({
     objectId: z.string().optional(),
   }),
   exceptionDetails: z.unknown().optional(),
+})
+/** What a page behind another tab of its window answers. */
+const hiddenPageSchema = z.object({
+  result: z.object({ value: z.literal('hidden') }),
 })
 const dialogSchema = z.object({
   type: z.string(),
@@ -223,6 +257,8 @@ class ClickExecution {
   private readonly dialogFailed: Promise<never>
   private effectfulInFlight = 0
   private hasToldEffect = false
+  /** Whether the page was brought to the front for this action, which the extension can hear. */
+  private isBroughtForward = false
   /** The refusal of an undeclared dialog, kept for the run when no step was waiting to fail with it. */
   refusedDialog?: StudyError
 
@@ -230,6 +266,10 @@ class ClickExecution {
     private readonly input: ExtensionExecutorInput,
     private readonly click: ResolvedExtensionClick,
     private readonly documentTracker: HostDocumentTracker,
+    /** Aborts once the run takes no further input. */
+    private readonly over: AbortSignal,
+    /** Keeps what ends the listening of {@link tellOpenedPages} until the next action. */
+    private readonly keepListening: (stop: () => void) => void,
   ) {
     this.origins = [
       input.surfaceOrigin ?? `chrome-extension://${input.extensionId}`,
@@ -262,9 +302,13 @@ class ClickExecution {
     return this.effectfulInFlight > 0
   }
 
-  /** Whether any step of this click has reached the page: a focus, a typed text or a mouse press was sent. */
+  /** Whether any step of this click has reached the page: it was brought to the front, or a focus, a typed text or a mouse press was sent. */
   hasReachedPage(): boolean {
-    return this.hadEffect() || this.progressState.clickEffect !== 'none'
+    return (
+      this.isBroughtForward ||
+      this.hadEffect() ||
+      this.progressState.clickEffect !== 'none'
+    )
   }
 
   /** Fails the step that is waiting (or the next one) with a dialog refusal or a failed answer, and keeps a refusal for the run. */
@@ -394,26 +438,45 @@ class ClickExecution {
    * @returns The {@link StudyError} itself when it already is one.
    */
   private classify(error: unknown, step: number | 'click'): StudyError {
-    if (error instanceof StudyError) return error
+    if (error instanceof StudyError) return this.endedOnceForward(error)
     if (this.progressState.clickEffect !== 'none') {
       return new StudyError(
         'CLICK_OUTCOME_UNKNOWN',
-        this.click.kind === 'reload'
-          ? "The reload's outcome is unknown; the extension may have reacted."
-          : "The click's outcome is unknown; the extension may have reacted.",
+        `The ${ACTION_NAMES[this.click.kind] ?? 'click'}'s outcome is unknown; the extension may have reacted.`,
       )
     }
     if (this.hadEffect()) return this.partialAt(step)
     const isReload = this.click.kind === 'reload'
-    return new StudyError(
+    return this.endedOnceForward(
+      new StudyError(
+        'RUNTIME_FAILED',
+        isReload
+          ? `Reload ${this.click.index} could not start; the host page was not reloaded.`
+          : `Click ${this.click.index} could not start; nothing was typed or pressed.`,
+        sanitizeCause(error, this.input.roots),
+        isReload
+          ? 'The host page was not reloaded. Start a new run and retry once with a new key; if it fails again, tell the learner. Side effects: none.'
+          : 'Nothing was typed or pressed. Retry once with a new key; if it fails again, stop the run and tell the learner. Side effects: none.',
+      ),
+    )
+  }
+
+  /** Turns a refusal, or a start that failed with nothing sent, which would leave the run ready, into the end of the run once the page was brought to the front for the action: that has begun it. */
+  private endedOnceForward(failure: StudyError): StudyError {
+    const refusals: readonly string[] = [
+      'SELECTOR_NOT_FOUND',
       'RUNTIME_FAILED',
-      isReload
-        ? `Reload ${this.click.index} could not start; the host page was not reloaded.`
-        : `Click ${this.click.index} could not start; nothing was typed or pressed.`,
-      sanitizeCause(error, this.input.roots),
-      isReload
-        ? 'The host page was not reloaded. Start a new run and retry once with a new key; if it fails again, tell the learner. Side effects: none.'
-        : 'Nothing was typed or pressed. Retry once with a new key; if it fails again, stop the run and tell the learner. Side effects: none.',
+      ...REFUSED_OPERATION_CODES,
+    ]
+    if (!this.isBroughtForward || !refusals.includes(failure.code))
+      return failure
+    return new StudyError(
+      'INPUT_PARTIAL',
+      failure.message,
+      failure.causeDetail,
+      "The action itself was not sent, but the run's page was brought to the front for it, which the extension can hear. The run has ended. Correct the action and start one new run. Recovery: new run, at most one. Side effects: partial. See codebook://help/chrome-extension#limits.",
+      undefined,
+      failure.details,
     )
   }
 
@@ -424,8 +487,11 @@ class ClickExecution {
     )
   }
 
-  /** Selects the one element for a selector; `undefined` when it matches nothing or not exactly one. */
-  private async select(selector: string): Promise<string | undefined> {
+  /** Selects the one element for a selector, in the page's own world or in the one named; `undefined` when it matches nothing or not exactly one. */
+  private async select(
+    selector: string,
+    contextId?: number,
+  ): Promise<string | undefined> {
     const expression = this.input.allowShadowDom
       ? buildSelectExtensionElementExpression(selector, this.origins)
       : `(${selectInput.toString()})(${JSON.stringify(selector)},${JSON.stringify(this.origins)})`
@@ -433,6 +499,7 @@ class ClickExecution {
       await this.send('Runtime.evaluate', {
         expression,
         returnByValue: false,
+        ...(contextId === undefined ? {} : { contextId }),
       }),
     )
     return answer.exceptionDetails || answer.result.subtype !== 'node'
@@ -556,10 +623,16 @@ class ClickExecution {
       if (error instanceof StudyError) throw error
       throw this.inputPartial(index + 1)
     }
+    const isSecretNow = Boolean(
+      verified.data?.control && isSecretControl(verified.data.control),
+    )
+    if (isSecretNow && !isSecret)
+      this.input.onInputClassified?.(this.click.index, index + 1, true)
     if (verified.success && verified.data.ready) return
     const check = fieldCheckOf(verified.data?.reason, false)
     // The text was typed: a failed verification can never be a refusal that consumed nothing. What an app makes of a secret could be shown, and Codebook hides the typed text alone.
-    if (isSecret || check === undefined) throw this.inputPartial(index + 1)
+    if (isSecret || isSecretNow || check === undefined)
+      throw this.inputPartial(index + 1)
     this.noteValue(
       `Input ${index + 1} of operation ${this.click.index} (${this.click.title})`,
       check.passed,
@@ -573,18 +646,68 @@ class ClickExecution {
     isAllowed = true,
   ): void {
     const note = sentValueNoteOf(what, valueCheckOf(passed), isAllowed)
-    if (note === undefined) return
+    if (note !== undefined) this.addNote(note)
+  }
+
+  /** Keeps a sentence about this action for its answer and for the run. */
+  private addNote(note: string): void {
     this.progressState.valueNotes.push(note)
     this.input.onValueNote?.(note)
   }
 
-  /** Finds the click's centre and presses the mouse there; a double click sends two press-release pairs with click counts 1 and 2. */
-  private async press(waiter: ClickOutcomeWaiter): Promise<void> {
-    if (this.click.kind === 'reload') return this.reloadPage(waiter)
-    if (isExtensionOperation(this.click))
-      return this.performOperation(this.click, waiter)
+  /** Whether another tab stands in front of the run's page. */
+  private async isPageBehind(): Promise<boolean> {
+    return hiddenPageSchema.safeParse(
+      await this.send('Runtime.evaluate', {
+        expression: 'document.visibilityState',
+        returnByValue: true,
+      }),
+    ).success
+  }
+
+  /** Brings the run's page to the front of its window. The extension can hear that, so a stop, a request or a dialog that follows belongs to the action. @returns As {@link untilInFront}. */
+  private async bringSurfaceForward(): Promise<boolean> {
+    this.isBroughtForward = true
+    this.beginEffect()
+    try {
+      await this.send('Page.bringToFront', {})
+      return await this.untilInFront(async () => !(await this.isPageBehind()))
+    } finally {
+      this.effectfulInFlight -= 1
+    }
+  }
+
+  /**
+   * Has the run's page in front before the action's first input, as a person who acts on it has.
+   *
+   * Why it exists: a button of the extension often opens another page in front. The run's page draws nothing behind it and hears each move of the pointer seconds late, so an action there shows something else than it does by hand.
+   */
+  private async comeForward(): Promise<void> {
+    // The press of the toolbar button looks at the button first and brings the page forward by itself.
+    if (this.click.kind === 'toolbar' || !(await this.isPageBehind())) return
     await this.assertSourcesCurrent('click')
-    const { selector } = this.click
+    if (await this.bringSurfaceForward()) return
+    this.addNote(
+      `Operation ${this.click.index} (${this.click.title}): another page stood in front of the page of this run, which did not come forward. A page behind another one draws nothing, so it may have answered late or not at all.`,
+    )
+  }
+
+  /** Performs the action itself, each kind in its own way. */
+  private act(waiter: ClickOutcomeWaiter): Promise<void> {
+    const { click } = this
+    if (click.kind === 'reload') return this.reloadPage(waiter)
+    if (click.kind === 'toolbar') return this.pressToolbarButton(click, waiter)
+    if (isExtensionGesture(click)) return this.performGesture(click, waiter)
+    if (isExtensionOperation(click)) return this.performOperation(click, waiter)
+    return this.press(click, waiter)
+  }
+
+  /** Finds the click's centre and presses the mouse there; a double click sends two press-release pairs with click counts 1 and 2. */
+  private async press(
+    { kind, selector }: ExtensionPointerClick,
+    waiter: ClickOutcomeWaiter,
+  ): Promise<void> {
+    await this.assertSourcesCurrent('click')
     const objectId = await this.select(selector)
     if (!objectId) throw this.selectorFailure(selector, 'click')
     let centre
@@ -603,7 +726,7 @@ class ClickExecution {
     }
     if (!centre.ready)
       throw this.selectorFailure(selector, 'click', centre.reason)
-    const pairs = this.click.kind === 'dblclick' ? 2 : 1
+    const pairs = kind === 'dblclick' ? 2 : 1
     waiter.clickSent()
     for (let clickCount = 1; clickCount <= pairs; clickCount += 1)
       await this.pressOnce(centre.x, centre.y, clickCount)
@@ -612,7 +735,7 @@ class ClickExecution {
     waiter.clickAnswered()
   }
 
-  /** Performs a `text`, `choose` or `press` action through the page run's engine; its text is told secret or plain before it is typed, as an input's is. */
+  /** Performs a `text`, `choose` or `press` action through the page run's engine; its text is told plain by the last look at the field, right before the first character. */
   private async performOperation(
     operation: ResolvedExtensionOperation,
     waiter: ClickOutcomeWaiter,
@@ -633,12 +756,12 @@ class ClickExecution {
         assertCurrent: () => this.input.assertActionCurrent(),
         sleep: (delayMs) => Promise.race([delay(delayMs), this.dialogFailed]),
       })
-      // The engine prepares no text for a control that reads as secret.
-      classify(false)
       // The engine focuses the control before it types or presses, which the extension's code can answer already.
       this.tellFirstEffect()
       await prepared.send({
         beforeInput: () => {
+          // The engine types nothing into a control that reads as secret, and has just looked at it again.
+          classify(false)
           this.progressState.clickEffect = 'unknown'
           waiter.clickSent()
         },
@@ -655,16 +778,208 @@ class ClickExecution {
       })
     } catch (error) {
       const failure = operationFailureOf(error, operation.title)
-      if (
-        failure instanceof StudyError &&
-        failure.code === 'SECRET_INPUT_FROM_CHAT'
-      )
-        classify(true)
+      if (isSecretInputRefusal(error)) classify(true)
       throw failure
     } finally {
       this.effectfulInFlight -= 1
     }
     waiter.clickAnswered()
+  }
+
+  /**
+   * Runs the inputs of one action as one effect: a stop, a request or a dialog that comes between two of them belongs to the action.
+   * @param work - Sends the inputs; what it throws is classified as every step's failure is.
+   */
+  private async asOneEffect(
+    waiter: ClickOutcomeWaiter,
+    work: () => Promise<void>,
+  ): Promise<void> {
+    this.progressState.clickEffect = 'unknown'
+    waiter.clickSent()
+    this.beginEffect()
+    try {
+      await work()
+    } finally {
+      this.effectfulInFlight -= 1
+    }
+    this.progressState.clickEffect = 'confirmed'
+    this.progressState.clickDispatched = true
+    waiter.clickAnswered()
+  }
+
+  /** Waits until no part of the run is paused, so the next input of an action meets what the last stop left. @throws Once the run goes on no more, or a dialog stays without an answer. */
+  private async untilRunning(): Promise<void> {
+    await Promise.race([
+      waitUntilUnpaused(this.input.pauseState, this.over),
+      this.dialogFailed,
+    ])
+    this.input.assertActionCurrent()
+  }
+
+  /** What a gesture reaches the page through: this action's step rules, its dialog and its run's end. */
+  private gestureSurface(): ExtensionGestureSurface {
+    const { cdp, pauseState, surfaceSessionId } = this.input
+    return {
+      send: (method, params) => this.send(method, params),
+      select: (selector, contextId) => this.select(selector, contextId),
+      notFound: (selector) => this.selectorFailure(selector, 'click'),
+      untilRunning: (): Promise<void> => this.untilRunning(),
+      pauseState,
+      sleep: (delayMs): Promise<void> =>
+        Promise.race([delay(delayMs), this.dialogFailed]),
+      onDragIntercepted: (listener) =>
+        cdp.on('Input.dragIntercepted', ({ data }, sessionId) => {
+          if (sessionId === surfaceSessionId) listener(data)
+        }),
+      shownText: (text) => shownExtensionText(text, this.input),
+    }
+  }
+
+  /** Performs a right click or a drag: everything that can be refused is looked at first, and what the page did not get is told afterwards. */
+  private async performGesture(
+    gesture: ResolvedExtensionGesture,
+    waiter: ClickOutcomeWaiter,
+  ): Promise<void> {
+    await this.assertSourcesCurrent('click')
+    const prepared = await prepareExtensionGesture(
+      gesture,
+      this.gestureSurface(),
+    )
+    await this.asOneEffect(waiter, async () => {
+      try {
+        const note = await prepared.send()
+        if (note !== undefined) this.addNote(note)
+      } catch (error) {
+        // A popup that closed, a Stop or the page itself ended it half way: nobody may take it for done.
+        if (!prepared.isAllSent())
+          this.addNote(
+            `Operation ${gesture.index} (${gesture.title}) did not end: the page got only the first part of it.`,
+          )
+        throw error
+      }
+    })
+  }
+
+  /** Waits for a step that goes over the browser and not over the surface, under the same rules as {@link ClickExecution.send}. */
+  private async browserStep<Answer>(step: Promise<Answer>): Promise<Answer> {
+    const answer = await Promise.race([step, this.dialogFailed])
+    this.input.assertActionCurrent()
+    return answer
+  }
+
+  /**
+   * Asks the page or the extension something once nothing of the run is paused, and again when a stop came in between.
+   *
+   * Why it exists: a page that is brought forward hears of it, and a stop in what it does then stands for as long as the learner reads. It leaves the question without an answer, or with one from before the code behind the stop ran.
+   * @param ask - Asks once; it throws or gives nothing when no answer came.
+   * @returns The answer; nothing when none came although nothing was paused.
+   */
+  private async askBetweenStops<Answer>(
+    ask: () => Promise<Answer>,
+  ): Promise<Answer> {
+    const { pauseState } = this.input
+    for (;;) {
+      await this.untilRunning()
+      let hasStopped = false
+      const stopListening = pauseState.onChange(() => {
+        hasStopped ||= pauseState.isPaused()
+      })
+      try {
+        const answer = await this.browserStep(ask())
+        if (!hasStopped) return answer
+      } catch (error) {
+        if (error instanceof StudyError || !hasStopped) throw error
+      } finally {
+        stopListening()
+      }
+    }
+  }
+
+  /**
+   * Waits until the run's page stands before the others.
+   * Called once it was brought forward, by {@link bringSurfaceForward} and for a press of the button over it.
+   * @param isInFront - Looks once.
+   * @returns Whether it stands there within {@link EXTENSION_BRING_FORWARD_BOUND_MS}, all looks together; the time at stops is no part of it.
+   */
+  private async untilInFront(
+    isInFront: () => Promise<boolean>,
+  ): Promise<boolean> {
+    let isOver = false
+    // Asked again behind a stop, also after the time was over: then it asks nothing more.
+    const look = async (): Promise<boolean> => !isOver && isInFront()
+    const looks = async (): Promise<boolean> => {
+      while (!isOver) {
+        if (await this.askBetweenStops(look)) return true
+        await delay(EXTENSION_BROWSER_POLL_MS)
+      }
+      return false
+    }
+    try {
+      return await withPausableDeadline(
+        Promise.race([looks(), this.dialogFailed]),
+        this.input.pauseState,
+        EXTENSION_BRING_FORWARD_BOUND_MS,
+        'the page of the run in front',
+      )
+    } catch (error) {
+      if (error instanceof WaitTimeoutError) return false
+      throw error
+    } finally {
+      isOver = true
+    }
+  }
+
+  /** Presses the extension's button in the toolbar once, over the run's own page, when the press reaches the extension. */
+  private async pressToolbarButton(
+    action: ExtensionToolbarAction,
+    waiter: ClickOutcomeWaiter,
+  ): Promise<void> {
+    await this.assertSourcesCurrent('click')
+    const button = await this.browserStep(
+      Promise.resolve(this.input.toolbarButton?.()),
+    )
+    if (button === undefined)
+      throw toolbarRefusal(action, 'tab-not-found', false)
+    const stateForPress = async (
+      hasBegun: boolean,
+    ): Promise<ExtensionToolbarState> => {
+      const state = await this.askBetweenStops(() => button.readState())
+      const reason = toolbarRefusalReason(state)
+      if (state === undefined || reason !== undefined)
+        throw toolbarRefusal(action, reason ?? 'state-not-read', hasBegun)
+      return state
+    }
+    const stateInFront = (await this.askBetweenStops(() => button.isInFront()))
+      ? await stateForPress(false)
+      : undefined
+    // The extension can hear that its page comes to the front, so this belongs to the action already.
+    const stateBroughtForward = async (): Promise<ExtensionToolbarState> => {
+      this.isBroughtForward = true
+      await this.browserStep(button.bringForward())
+      if (!(await this.untilInFront(() => button.isInFront())))
+        throw toolbarRefusal(action, 'tab-not-found', true)
+      return stateForPress(true)
+    }
+    await this.asOneEffect(waiter, async () => {
+      const lookedAt = stateInFront ?? (await stateBroughtForward())
+      // What ran behind a stop since that look can have changed the button.
+      const state = this.input.pauseState.isPaused()
+        ? await stateForPress(true)
+        : lookedAt
+      const { cdp, extensionId } = this.input
+      this.keepListening(
+        tellOpenedPages({
+          cdp,
+          extensionId,
+          action,
+          shownText: (text) => shownExtensionText(text, this.input),
+          note: (sentence) => this.addNote(sentence),
+        }),
+      )
+      await this.browserStep(button.press())
+      const note = unreadStateNote(action, state)
+      if (note !== undefined) this.addNote(note)
+    })
   }
 
   /** Reads the main frame's current document identity (`frameId` and `loaderId`) before reload. */
@@ -843,9 +1158,10 @@ class ClickExecution {
   /** Runs every step in order: the inputs, then the click. */
   async perform(waiter: ClickOutcomeWaiter): Promise<void> {
     await this.guarded(1, () => this.send('Page.enable', {}))
+    await this.guarded('click', () => this.comeForward())
     for (const [index, input] of this.click.inputs.entries())
       await this.guarded(index + 1, () => this.typeInput(index, input))
-    await this.guarded('click', () => this.press(waiter))
+    await this.guarded('click', () => this.act(waiter))
   }
 
   /** Runs one step and classifies whatever raw error it lets escape (zod, a lost evaluate answer). */
@@ -860,6 +1176,20 @@ class ClickExecution {
     }
   }
 }
+
+/** Gives a text of the extension without what nobody may read: known values, credential shapes, then private roots. Called for a dialog's text, and for the names of a page in a sentence of its action. */
+function shownExtensionText(
+  text: string,
+  { maskKnown, roots }: Pick<ExtensionExecutorInput, 'maskKnown' | 'roots'>,
+): string {
+  return hidePrivateRoots(redactSecretText(maskKnown?.(text) ?? text), roots)
+}
+
+/** A click or a double click with the left button, the one action that takes inputs. */
+type ExtensionPointerClick = Extract<
+  ResolvedExtensionClick,
+  { kind: 'click' | 'dblclick' }
+>
 
 /** The dialog answer a click declares. */
 type DialogAnswer = NonNullable<ResolvedExtensionClick['dialog']>
@@ -951,8 +1281,9 @@ class DialogResponder {
   private recordAnswerFailure(error: unknown): void {
     try {
       this.input.record('chrome-extension.debugger-error', {
-        message: this.shownText(
+        message: shownExtensionText(
           error instanceof Error ? error.message : String(error),
+          this.input,
         ),
       })
     } catch {
@@ -960,17 +1291,11 @@ class DialogResponder {
     }
   }
 
-  /** Gives a text of the extension without what nobody may read: known values, credential shapes, then private roots. */
-  private shownText(text: string): string {
-    const { maskKnown, roots } = this.input
-    return hidePrivateRoots(redactSecretText(maskKnown?.(text) ?? text), roots)
-  }
-
   private async answerDialog(params: Record<string, unknown>): Promise<void> {
     const parsed = dialogSchema.safeParse(params).data
     const type = parsed?.type ?? 'dialog'
     // The dialog text may show private paths or secrets, as a console line may.
-    const message = this.shownText(parsed?.message ?? '')
+    const message = shownExtensionText(parsed?.message ?? '', this.input)
     const owner = this.attribute()
     // No click has run yet: the extension opened the dialog by itself and its page is blocked, so the run fails with that instead of the first click's lost answer.
     if (!owner) return this.refuseBeforeAnyClick(type, message)
@@ -994,7 +1319,7 @@ class DialogResponder {
       .catch((error: unknown) => execution.failDialog(error))
   }
 
-  /** A late dialog the clicks that reached the page do not agree on stays unanswered and fails the run. */
+  /** A late dialog the clicks that reached the page do not agree on stays unanswered and fails the run, at once also when the latest of them is still under way: its page answers nothing more. */
   private refuseAmbiguous(
     executions: ClickExecution[],
     type: string,
@@ -1008,6 +1333,7 @@ class DialogResponder {
       `A ${type} dialog opened while no click was in progress and ${nameClicks(executions)} ${reason}; declare the same dialog answer for them.`,
     )
     this.journal(executions.at(-1), type, 'none', message)
+    executions.at(-1)?.failDialog(this.lateRefusal)
   }
 
   /** A dialog the extension opens before any click belongs to no declared click: it stays unanswered and fails the run. */
@@ -1133,14 +1459,32 @@ export function createChromeExtensionActionExecutor(
 ): ChromeExtensionActionExecutor {
   const responder = new DialogResponder(input)
   const documentTracker = new HostDocumentTracker(input)
+  const over = new AbortController()
+  const end = (): void =>
+    over.abort(new Error('The run takes no further input.'))
+  const stopClose = input.cdp.onClose(end)
+  let stopListening = (): void => undefined
   return {
     lateDialogRefusal: () => responder.firstRefusal(),
     dispose(): void {
+      stopClose()
+      end()
+      stopListening()
       documentTracker.dispose()
       responder.stop()
     },
     run(click) {
-      const execution = new ClickExecution(input, click, documentTracker)
+      // What opens from here on belongs to this action, no longer to the last press of the toolbar button.
+      stopListening()
+      const execution = new ClickExecution(
+        input,
+        click,
+        documentTracker,
+        over.signal,
+        (stop) => {
+          stopListening = stop
+        },
+      )
       responder.add(execution)
       return new Promise<ExtensionClickReceipt>((resolve, reject) => {
         let work: Promise<void> = Promise.resolve()
@@ -1162,10 +1506,14 @@ export function createChromeExtensionActionExecutor(
           reject,
         )
         waiter.start()
-        work = execution.perform(waiter).catch((error: unknown) => {
-          waiter.fail(error)
-          throw error
-        })
+        work = execution.perform(waiter).then(
+          () => input.onStepsEnded?.(click.index),
+          (error: unknown) => {
+            waiter.fail(error)
+            input.onStepsEnded?.(click.index, error)
+            throw error
+          },
+        )
         // The call's own rejection or the receipt's `completed` carries the failure; this copy only marks it handled.
         work.catch(() => {})
       })

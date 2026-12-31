@@ -921,6 +921,69 @@ async function check(page, options, collected) {
     { before: beforeOldRestore, after: await focusedId() },
   )
 
+  // Issue 558. Arrange: the library keeps more books than the list holds, and the learner reads one of them.
+  /** Reads what Chrome's accessibility tree holds as the description of the Book list, which a screen reader speaks with it. */
+  const spokenWithBookList = async () => {
+    const accessibility = await page.context().newCDPSession(page)
+    const { root } = await accessibility.send('DOM.getDocument')
+    const { nodeId } = await accessibility.send('DOM.querySelector', {
+      nodeId: root.nodeId,
+      selector: '#books',
+    })
+    const { nodes } = await accessibility.send(
+      'Accessibility.getPartialAXTree',
+      { nodeId, fetchRelatives: false },
+    )
+    await accessibility.detach()
+    return nodes[0]?.description?.value ?? ''
+  }
+  const olderBooks = async () => ({
+    ...(await page.evaluate(() => {
+      const note = document.getElementById('older'),
+        list = document.getElementById('books')
+      return {
+        note: note.checkVisibility() ? note.innerText : '',
+        chosen: list.selectedOptions[0]?.textContent,
+        revision: document.getElementById('versions').value,
+      }
+    })),
+    spoken: await spokenWithBookList(),
+  })
+  await openPane(undefined)
+  // Act
+  await publish(options.message)
+  const withEveryBook = await olderBooks()
+  await publish({ ...options.message, unlistedBooks: 7 })
+  const withOlderBooks = await olderBooks()
+  await page.screenshot({ path: `${options.output}/older-books.png` })
+  await publish({ ...options.message, unlistedBooks: 1 })
+  const withOneOlderBook = await olderBooks()
+  await publish(options.message)
+  const withEveryBookAgain = await olderBooks()
+  // Assert
+  const olderRoute =
+    'Every book is kept. To open an older one, press Open article in a browser replay that used it, or ask your agent for it.'
+  addCase(
+    'the book list says how many older books it leaves out and how one opens, to a screen reader too, and nothing while it holds every book',
+    [
+      { note: '', chosen: 'Checkout', revision: '1', spoken: '' },
+      {
+        note: `The Book list leaves out 7 older books. ${olderRoute}`,
+        chosen: 'Checkout',
+        revision: '1',
+        spoken: `The Book list leaves out 7 older books. ${olderRoute}`,
+      },
+      {
+        note: `The Book list leaves out 1 older book. ${olderRoute}`,
+        chosen: 'Checkout',
+        revision: '1',
+        spoken: `The Book list leaves out 1 older book. ${olderRoute}`,
+      },
+      { note: '', chosen: 'Checkout', revision: '1', spoken: '' },
+    ],
+    [withEveryBook, withOlderBooks, withOneOlderBook, withEveryBookAgain],
+  )
+
   // Cycle 0046 row 332. Arrange: the keyboard stands on View recording.
   await openPane(undefined)
   await publish(options.message)

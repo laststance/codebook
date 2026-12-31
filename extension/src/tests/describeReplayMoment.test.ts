@@ -72,6 +72,22 @@ for (const [state, moment, expected] of [
     'Not recorded at this moment',
   ],
   [
+    'at an operation whose step has the same title',
+    {
+      place: { kind: 'event', name: 'operation 1 · Save as draft · failed' },
+      stepLabel: 'Save as draft',
+    },
+    'Operation 1 · Save as draft · failed',
+  ],
+  [
+    'at an operation whose step has a title of its own',
+    {
+      place: { kind: 'event', name: 'operation 1 · Save as draft' },
+      stepLabel: 'Save',
+    },
+    'Operation 1 · Save as draft · Save',
+  ],
+  [
     'in front of its first event',
     { place: undefined },
     'Before the first recorded moment',

@@ -4,8 +4,12 @@ import type {
   ExtensionStopContext,
   ExtensionSurfaceKind,
 } from './chromeExtensionContracts'
-import type { ExtensionHistoryHeader } from './chromeExtensionHistorySchemas'
-import type { OneBasedLine, StopNumber } from './domainTypes'
+import type {
+  ExtensionHistoryEntryOf,
+  ExtensionHistoryHeader,
+  ExtensionOperationOutcome,
+} from './chromeExtensionHistorySchemas'
+import type { OneBasedLine, OperationNumber, StopNumber } from './domainTypes'
 import type { ChromeExtensionObserved } from './runtime'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
 import type { ExtensionRequestsFact } from './utils/extensionRequestsFact'
@@ -27,6 +31,12 @@ export type ExtensionHistoryPause = {
   documentGeneration?: number
 }
 
+/** An operation as the history journals it: its number and kind as declared, and its title without what nobody may read. */
+export type ExtensionHistoryOperation = Pick<
+  ExtensionHistoryEntryOf<'operation'>,
+  'index' | 'kind' | 'title'
+>
+
 /** What a result says besides the observation. */
 export type ExtensionHistoryResultFacts = {
   /** What each operation sent, the opening included. */
@@ -35,6 +45,8 @@ export type ExtensionHistoryResultFacts = {
   stopsMissed?: readonly ExtensionMissedStop[]
   /** How the extension's own server ended by itself, once it did. */
   serverEnded?: { exitCode: number | null; signal: string | null }
+  /** What the controls made of the operations where that is not what was sent, without what nobody may read. */
+  valueNotes?: readonly string[]
 }
 
 /**
@@ -66,6 +78,17 @@ export interface ChromeExtensionHistorySink {
     pauseId: string,
     reason: 'continue' | 'worker-lost' | 'server-ended',
     endedAtMs?: number,
+  ): void
+  /** An operation's first input is about to be sent; told in the same turn, so that it stands before every pause it causes. */
+  operationBegun?(operation: ExtensionHistoryOperation): void
+  /**
+   * An operation's own work ended. One that nobody saw end is not told, and the replay says so.
+   * @param title - Its title as it may be shown now that the fields it typed into were looked at; the one of its beginning when left out.
+   */
+  operationEnded?(
+    index: OperationNumber,
+    outcome: ExtensionOperationOutcome,
+    title?: string,
   ): void
   /** The run read its observation. */
   resultObserved(

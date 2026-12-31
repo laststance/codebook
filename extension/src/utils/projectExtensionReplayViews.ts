@@ -1,3 +1,4 @@
+import type { OperationNumber } from '../domainTypes'
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
 import { projectReplayFigures } from '../replayFigures/projectReplayFigures'
 import type { SavedFigure } from '../replayFigures/resolveExplainer'
@@ -5,12 +6,14 @@ import type { StudyViewMessage } from '../ui/studyHtml'
 
 import type { ExtensionReplayPresentation } from './adaptExtensionReplay'
 import type { ExtensionReplayMoment } from './buildExtensionReplayModel'
+import { describeExtensionObservedChange } from './describeExtensionObservedChange'
 import {
   describeExtensionFrameLabel,
   describeExtensionPosition,
   describeExtensionStepAction,
   describeExtensionStopGap,
   describeExtensionThread,
+  EXTENSION_OPERATION_WORDS,
   NODE_EXTENSION_REPLAY_TEXT,
   placeOfExtensionMoment,
 } from './describeExtensionReplay'
@@ -32,6 +35,7 @@ import {
   statusPlace,
   type NodeTestSectionView,
 } from './projectNodeTestSection'
+import { stripTerminalControls } from './stripTerminalControls'
 
 /** The Application view of the moment last shown and the key it was projected for, kept so the view is projected once per shown moment. */
 type ExtensionApplicationMemo = {
@@ -281,7 +285,7 @@ type ExtensionSectionInput = {
  * @param replay - The replay.
  * @param stopCount - How many stops the journal holds.
  * @param explainedStopCount - How many of them a step of the saved material leads to; `undefined` without material.
- * @returns `Result changed · capture complete · 2 stops`, `… · 1 of 2 stops explained` with material, or `Extension replay · recording`.
+ * @returns `Result changed · capture complete · 2 stops`, `… · 1 of 2 stops explained` with material, `… · no stop paused` for a run in which nothing paused, or `Extension replay · recording`.
  * @example sectionStatus(replay, 2, 1) // => 'Result changed · capture complete · 1 of 2 stops explained'
  */
 function sectionStatus(
@@ -295,6 +299,8 @@ function sectionStatus(
   const result = model.result
     ? `Result ${model.result.outcome}`
     : 'No result recorded'
+  if (stopCount === 0)
+    return `${result} · capture ${model.status} · ${NODE_EXTENSION_REPLAY_TEXT.noStopPaused}`
   if (explainedStopCount !== undefined)
     return `${result} · capture ${model.status} · ${explainedStopCount} of ${stopCount} stops explained`
   return `${result} · capture ${model.status} · ${stopCount} ${stopCount === 1 ? 'stop' : 'stops'}`
@@ -362,13 +368,12 @@ function momentLines(
 }
 
 /** Whether a history keeps what the extension sent: a popup or a page recorded since API 1.79. */
-function keepsRequests({
-  formatVersion,
-  surface,
-}: ExtensionReplayPresentation['model']['header']): boolean {
+function keepsRequests(
+  header: ExtensionReplayPresentation['model']['header'],
+): boolean {
   return (
-    extensionHistoryHolds('operations', formatVersion) &&
-    surface.kind !== 'content-script'
+    extensionHistoryHolds('operations', header) &&
+    header.surface.kind !== 'content-script'
   )
 }
 
@@ -399,49 +404,80 @@ function requestsLine(
 }
 
 /**
- * Gives what the result says of a run that went without something: the end of the extension's own server, and the stops it missed; called by {@link momentRequests}.
- * @param model - The replay model.
- * @returns `serverEnd` and `missedStops` where they apply.
- * @example lossesAtResult(model).missedStops // => 'Stop 2 (worker.js:5) was not reached: its line was not seen to run.'
+ * Gives what the run told of its operations: that a control did not keep what was typed, or that the page did not get a gesture as it was meant; called by {@link factsAtResult} for all of them and by {@link momentRequests} at the mark of one.
+ *
+ * Why it exists: a drag that the page did not accept was sent whole and so reads as done, and the learner who stands at its mark has to read there what became of it.
+ * @param result - The recorded result, which holds the sentences.
+ * @param operationIndex - The number of the one operation to tell of; all of them when left out.
+ * @returns The sentences, one a line; nothing without any.
+ * @example toldOfOperations(model.result, 2) // => { valueNotes: 'Operation 2 (Move Tea): the drag was let go at its target, but …' }
  */
-function lossesAtResult({
+function toldOfOperations(
+  result: ExtensionReplayPresentation['model']['result'],
+  operationIndex?: OperationNumber,
+): Pick<NodeTestSectionView, 'valueNotes'> {
+  // A sentence begins with its operation, or with an input of it: "Input 1 of operation 2 (Save) …".
+  const isToTell = (note: string): boolean =>
+    operationIndex === undefined ||
+    new RegExp(
+      String.raw`^(Input \d+ of o|O)peration ${operationIndex} \(`,
+    ).test(note)
+  const valueNotes = result?.valueNotes
+    ?.filter(isToTell)
+    .map((note) => stripTerminalControls(note))
+    .join('\n')
+  return valueNotes ? { valueNotes } : {}
+}
+
+/**
+ * Gives what the result says: what was observed before and after, what the controls made of the operations, the end of the extension's own server, and the stops the run missed; called by {@link momentRequests}.
+ * @param model - The replay model.
+ * @returns The lines that apply.
+ * @example factsAtResult(model).missedStops // => 'Stop 2 (worker.js:5) was not reached: its line was not seen to run.'
+ */
+function factsAtResult({
   result,
   header,
 }: ExtensionReplayPresentation['model']): Pick<
   NodeTestSectionView,
-  'serverEnd' | 'missedStops'
+  'observed' | 'valueNotes' | 'serverEnd' | 'missedStops'
 > {
+  const observed = describeExtensionObservedChange(result)
   const serverEnd = describeExtensionServerEnd(result?.serverEnded)
   const missedStops = describeMissedExtensionStops(
     result?.stopsMissed,
     header.declaredStops,
   )
   return {
+    ...(observed && { observed }),
+    ...toldOfOperations(result),
     ...(serverEnd && { serverEnd }),
     ...(missedStops && { missedStops }),
   }
 }
 
 /**
- * Gives what a settled moment says of the extension's requests, and at the result of a server that had ended by itself and of the stops the run went without; called by {@link projectExtensionSection}.
+ * Gives what a settled moment says of the extension's requests, at the mark of an operation what the run told of it, and at the result what {@link factsAtResult} tells; called by {@link projectExtensionSection}.
  * @param moment - The moment, absent before a selection.
  * @param model - The replay model.
  * @param pending - Whether the moment is only the one a selection is going to, which says nothing yet.
- * @returns `requests`, `serverEnd` and `missedStops` where they apply.
+ * @returns The lines that apply.
  * @example momentRequests(moment, model, false).missedStops // => 'Stop 2 (worker.js:5) was not reached: its line was not seen to run.'
  */
 function momentRequests(
   moment: ExtensionReplayMoment | undefined,
   model: ExtensionReplayPresentation['model'],
   pending: boolean,
-): Pick<NodeTestSectionView, 'requests' | 'serverEnd' | 'missedStops'> {
+): Pick<NodeTestSectionView, 'requests'> & ReturnType<typeof factsAtResult> {
   if (pending || !moment) return {}
   const requests = keepsRequests(model.header)
     ? requestsLine(moment, model)
     : undefined
   return {
     ...(requests && { requests }),
-    ...(moment.event.type === 'result' && lossesAtResult(model)),
+    ...(moment.event.operation &&
+      toldOfOperations(model.result, moment.event.operation.index)),
+    ...(moment.event.type === 'result' && factsAtResult(model)),
   }
 }
 
@@ -507,6 +543,36 @@ function stepEventOf(
 }
 
 /**
+ * Gives the marks of a run's operations above the timeline, in the form that a page's replay has. Which one is shown stands in the strip's line for the moment ({@link placeOfExtensionMoment}).
+ * They stand apart from the recorded points, whose number is the number of stops. Called by {@link projectExtensionSection}.
+ * @param model - The replay model.
+ * @returns `operations`; nothing for a history without operations.
+ * @example operationMarks(model).operations?.[1].title // => 'Save'
+ */
+function operationMarks({
+  operations,
+}: ExtensionReplayPresentation['model']): Pick<
+  NodeTestSectionView,
+  'operations'
+> {
+  if (operations.length === 0) return {}
+  return {
+    operations: operations.map(
+      ({ index, kind, title, sequence, beganMs, state }) => ({
+        index,
+        // A failed operation that was tried again is there twice, under one number.
+        total: Math.max(...operations.map((each) => each.index)),
+        kind: EXTENSION_OPERATION_WORDS[kind],
+        title: stripTerminalControls(title),
+        atMs: beganMs,
+        state,
+        sequence,
+      }),
+    ),
+  }
+}
+
+/**
  * Words the Study pane's section for an Extension replay with the extension catalog: status, locator, the not-recorded lines for a moment without a stop or with a partial one, the capture reasons and the stop moves. It has the shape of {@link NodeTestSectionView}, so the pane's one section renderer draws it.
  * @param input - The replay and the selection.
  * @returns The section's view.
@@ -559,6 +625,7 @@ function projectExtensionSection(
     ...momentLines(moment, input.isMomentStopVerified, input.pending),
     ...momentExplanation(moment, steps, Boolean(learning), input.pending),
     ...momentRequests(moment, model, input.pending),
+    ...operationMarks(model),
     pointer: input.applicationClosed
       ? NODE_EXTENSION_REPLAY_TEXT.applicationClosed
       : NODE_EXTENSION_REPLAY_TEXT.outputPointer,

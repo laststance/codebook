@@ -15,6 +15,7 @@ import { ownTimeoutText } from './ownTimeoutFact'
 import { projectNodeHistoryTimeline } from './projectNodeHistoryTimeline'
 import type { NodeHistoryTimeline } from './projectNodeHistoryTimeline'
 import type { NodeLearningSummaryProjection } from './projectNodeLearningSummary'
+import type { ReplayHistoryOperation } from './projectReplayOperations'
 import { wordNodeCaptureReason } from './wordNodeCaptureReason'
 
 /**
@@ -44,6 +45,12 @@ export type NodeTestSectionView = {
   libraryLine?: string
   /** What a popup or an extension page and its service worker had sent up to the selected stop, or in each operation at the result, and at a stop of the extension's own server which request it was answering; absent at a moment outside both and in every other replay. */
   requests?: string
+  /** The operations of an Extension replay, as the marks above its timeline show them; absent for a history without any, and for every other replay. */
+  operations?: ReplayHistoryOperation[]
+  /** What was observed before and after, with the comparison of the run, at the result of an Extension replay. */
+  observed?: string
+  /** What the controls made of the operations where that is not what was sent, at the result of an Extension replay. */
+  valueNotes?: string
   /** That the extension's own server had ended by itself, and how, at the result of an Extension replay. */
   serverEnd?: string
   /** Which declared stops the run went without, and why, at the result of an Extension replay. */

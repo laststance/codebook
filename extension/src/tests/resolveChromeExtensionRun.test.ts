@@ -336,6 +336,148 @@ test('a popup surface without action.default_popup is refused as MANIFEST_SURFAC
   assert.equal(refusal.message, 'The manifest declares no popup.')
 })
 
+/** A press of the button over a page of the extension. */
+const PRESS_OVER_OPTIONS = {
+  surface: { kind: 'page', path: 'options.html' },
+  clicks: [{ title: 'Button', kind: 'toolbar' }],
+}
+
+test('a toolbar action for an extension without a button is refused before Chrome opens', async (context) => {
+  // protects=a press that could never reach the extension is refused at the start; fails_when=the run resolves; no_claim=what the button of an extension does (toolbar tests)
+  // Arrange
+  const repositoryRoot = await repositoryWith(context, {
+    'ext/manifest.json': manifestWith({ action: undefined }),
+    'ext/options.html': '<script src="popup/popup.js"></script>\n',
+  })
+  // Act
+  const refusal = await refusalOf(repositoryRoot, PRESS_OVER_OPTIONS)
+  // Assert
+  assert.deepEqual(
+    [refusal.code, refusal.message],
+    [
+      'MANIFEST_SURFACE_MISSING',
+      'The manifest declares no button in the toolbar (action).',
+    ],
+  )
+})
+
+test('a toolbar action is started for an extension whose manifest names a popup', async (context) => {
+  // Value: protects=an extension that takes the popup of its manifest away as it runs, and hears of the press itself, is explained: neither surface refuses it; fails_when=the start judges the button by the manifest and sends the chat to a popup that does not open; no_claim=a button that does open its popup (extensionToolbarRealChrome)
+  // Arrange
+  const repositoryRoot = await repositoryWith(context, {
+    'ext/options.html': '<script src="popup/popup.js"></script>\n',
+  })
+  // Act
+  const run = await resolveChromeExtensionRun({
+    repositoryRoot,
+    configuration: parsedBaseline(PRESS_OVER_OPTIONS),
+  })
+  // Assert
+  assert.deepEqual(
+    run.clicks.map(({ kind }) => kind),
+    ['toolbar'],
+  )
+})
+
+/** An extension with a button and a worker and nothing else, as many small ones are: no popup, no page, no content script. */
+const ONLY_A_BUTTON = {
+  'ext/manifest.json': JSON.stringify({
+    manifest_version: 3,
+    name: 'Only a button',
+    version: '1.0',
+    permissions: ['activeTab', 'scripting'],
+    action: {},
+    background: { service_worker: 'worker.js' },
+  }),
+  'ext/worker.js':
+    "chrome.action.onClicked.addListener(({ id }) =>\n  chrome.scripting.executeScript({ target: { tabId: id }, files: ['mark.js'] }),\n)\n",
+  'ext/mark.js': "document.title = 'marked'\n",
+  'site/index.html': '<!doctype html><h1>Notes</h1>\n',
+}
+
+for (const { name, surface, expected } of [
+  {
+    name: "Codebook's own page",
+    surface: { kind: 'content-script' },
+    expected: ['built-in', '127.0.0.1', '/index.html', 'built-in-host.html'],
+  },
+  {
+    name: 'a page of the repository',
+    surface: { kind: 'content-script', pagePath: 'site/index.html' },
+    expected: ['file', '127.0.0.1', '/site/index.html', 'site/index.html'],
+  },
+]) {
+  // Value: protects=an extension that has a button and nothing else is explained in one run, over a page that it may change; fails_when=the start is refused for a content script that such an extension does not have; no_claim=what the press does (extensionToolbarRealChrome)
+  test(`an extension with nothing but a button is started over ${name}`, async (context) => {
+    // Arrange
+    const repositoryRoot = await createRepositoryFixture(context, ONLY_A_BUTTON)
+
+    // Act
+    const { hostPage, surface: opened } = await resolveChromeExtensionRun({
+      repositoryRoot,
+      configuration: parsedBaseline({
+        surface,
+        clicks: [{ title: 'Button', kind: 'toolbar' }],
+        stops: [{ path: 'worker.js', line: 2, context: 'service-worker' }],
+        observe: { kind: 'text', selector: 'h1' },
+      }),
+    })
+
+    // Assert
+    assert.deepEqual(
+      [hostPage?.kind, hostPage?.hostname, hostPage?.pathname, opened.path],
+      expected,
+    )
+    assert.equal(
+      hostPage?.matchesBoundUrl?.(new URL('http://127.0.0.1:50123/index.html')),
+      true,
+    )
+  })
+}
+
+for (const { name, declared } of [
+  {
+    name: 'a stop in a script that only the worker brings into the page',
+    declared: {
+      clicks: [{ title: 'Button', kind: 'toolbar' }],
+      stops: [{ path: 'mark.js', line: 1, context: 'content-script' }],
+    },
+  },
+  {
+    name: 'no press of the button',
+    declared: {
+      clicks: [{ title: 'Load the page again', kind: 'reload' }],
+      stops: [{ path: 'worker.js', line: 2, context: 'service-worker' }],
+    },
+  },
+]) {
+  // Value: protects=a run that could never reach its stop, or that has nothing to do on the page, is refused before Chrome opens; fails_when=the page opens for it and the run ends without a pause; no_claim=scripts that a manifest declares
+  test(`a page without a content script is refused with ${name}`, async (context) => {
+    // Arrange
+    const repositoryRoot = await createRepositoryFixture(context, ONLY_A_BUTTON)
+
+    // Act
+    const refusal = await refusalOf(repositoryRoot, {
+      surface: { kind: 'content-script' },
+      observe: { kind: 'text', selector: 'h1' },
+      ...declared,
+    })
+
+    // Assert
+    assert.deepEqual(
+      [refusal.code, refusal.message],
+      [
+        'MANIFEST_SURFACE_MISSING',
+        'The manifest declares no content script that matches a local loopback page (http://127.0.0.1/* or http://localhost/*) on an ephemeral port.',
+      ],
+    )
+    assert.match(
+      refusal.describe().recovery,
+      /for a content-script surface, which a toolbar action without a stop in a content script does not need\)/,
+    )
+  })
+}
+
 test('a worker stop without background.service_worker is refused as MANIFEST_SURFACE_MISSING', async (context) => {
   // protects=MANIFEST_SURFACE_MISSING worker; fails_when=the worker stop passes; no_claim=nothing
   // Arrange

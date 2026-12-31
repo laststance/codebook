@@ -98,6 +98,8 @@ export type StructuredSaveKind = {
   stopCounts(record: StudyRecord): { reached: number; declared: number }
   /** Whether the run recorded its result (an extension's observation, a Rust test's verdict) or end (a script's). */
   outcomeRecorded(record: StudyRecord): boolean
+  /** Whether the seal removed the run's history because it held nothing to replay, where the history itself says so; a run whose history does not is judged by its counts. */
+  isRemovedAsEmpty?(record: StudyRecord): boolean
 }
 
 /** The Save of a chrome-extension run. */
@@ -121,6 +123,8 @@ const EXTENSION_SAVE_KIND: StructuredSaveKind = {
   },
   outcomeRecorded: (record) =>
     Boolean(record.chromeExtension?.run?.view().observed),
+  isRemovedAsEmpty: ({ chromeExtension }) =>
+    chromeExtension?.history?.isRemovedAsEmpty === true,
 }
 
 /** What the Save of an extension run needs from the editor and the extension, so it is tested without the Study workspace. */
@@ -245,14 +249,17 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
       this.failSeal(studyId, history.failure ?? 'The history failed.')
       return
     }
+    if (this.kind.isRemovedAsEmpty?.(record)) {
+      this.tellNothing(studyId, history?.appendFailure)
+      return
+    }
     const verified = await this.verifiedSummary(
       studyId,
       history?.sealed?.summary,
     )
     if (this.isRemoved(studyId)) return
     if ('nothing' in verified) {
-      this.states.delete(studyId)
-      this.tell({ kind: 'nothing-recorded' })
+      this.tellNothing(studyId)
       return
     }
     if ('cause' in verified) {
@@ -260,6 +267,16 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
       return
     }
     this.finishSaved(studyId, verified.summary)
+  }
+
+  /** Ends a Save of a run that left nothing to replay: the learner reads that, or why nothing could be written. */
+  private tellNothing(studyId: StudyId, appendFailure?: string): void {
+    if (appendFailure !== undefined) {
+      this.failSeal(studyId, appendFailure)
+      return
+    }
+    this.states.delete(studyId)
+    this.tell({ kind: 'nothing-recorded' })
   }
 
   /**
@@ -351,7 +368,10 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
       }
     if (history.status === 'failed')
       return { kind: 'failed', cause: history.failure ?? 'The history failed.' }
-    if (this.endedWithNothing(record)) return { kind: 'nothing-recorded' }
+    if (this.endedWithNothing(record))
+      return history.appendFailure === undefined
+        ? { kind: 'nothing-recorded' }
+        : { kind: 'failed', cause: history.appendFailure }
     const progress = this.progressOf({
       studyId,
       revision: this.revisionOf(record),
@@ -363,12 +383,13 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
   }
 
   /**
-   * Says whether a run has ended and its recording holds neither a pause nor the outcome: its sealed history was empty, so no summary of it exists.
+   * Says whether a run has ended and left nothing to replay. An extension run's history says it itself; for any other its sealed history holds neither a pause nor the outcome, so no summary of it exists.
    * Called by {@link statusOf}, so the item does not offer what {@link readSaved} would refuse.
    * @param record - The run.
    * @returns `false` while the run lives and for a history whose summary could be read, or that recorded something although its summary could not.
    */
   private endedWithNothing(record: StudyRecord): boolean {
+    if (this.kind.isRemovedAsEmpty) return this.kind.isRemovedAsEmpty(record)
     const history = this.kind.stateOf(record)?.history
     return (
       history?.status === 'sealed' &&

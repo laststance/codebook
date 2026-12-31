@@ -323,6 +323,59 @@ test('the help limits say a run whose worker Chrome has not installed within 10 
   )
 })
 
+// Value: protects=a chat that meets a refused or half-done gesture finds its reason in the help, and learns there what each kind takes; fails_when=a reason that a run can give is missing, or a kind; no_claim=the sentences of the refusals (gesture and toolbar tests)
+test('the help explains the right click, the drag and the toolbar button with every reason of a refusal', () => {
+  // Arrange
+  const { gestures } = chromeExtensionHelp()
+  const listedReasons = [gestures.refusals, gestures.halfWay].flatMap(
+    ({ reasons }) => Object.keys(reasons).flatMap((names) => names.split(', ')),
+  )
+
+  // Act / Assert
+  assert.match(gestures.contextmenu, /^\{ kind: "contextmenu", selector \}: /)
+  assert.match(gestures.drag[0], /^\{ kind: "drag", selector, to \}: /)
+  assert.match(
+    gestures.toolbar[0],
+    /^\{ kind: "toolbar" \}: .* surface \{ kind: "content-script", pagePath\? \} opens a page of this computer for it, and needs no content script in the manifest then;/,
+  )
+  assert.deepEqual(listedReasons.sort(), [
+    'button-disabled',
+    'drag-began-late',
+    'drag-data-missing',
+    'drag-target-gone',
+    'element-detached',
+    'element-has-no-size',
+    'element-obscured',
+    'not-seen-at-once',
+    'opens-popup',
+    'opens-side-panel',
+    'same-place',
+    'state-not-read',
+    'tab-not-found',
+  ])
+})
+
+// Value: protects=a chat whose right click, drag or press was refused reads that its run is still ready and where the reasons stand, instead of the general advice to start a new run; fails_when=the code has no row in this help, or its row gives the recovery of a page run; no_claim=the sentence of each refusal
+test('the help says of an input that was not accepted that the run is still ready', () => {
+  // Arrange
+  const { codes } = chromeExtensionHelp()
+
+  // Act
+  const row = codes.find(({ code }) => code === 'INPUT_NOT_ACCEPTED')
+
+  // Assert
+  assert.deepEqual(row, {
+    code: 'INPUT_NOT_ACCEPTED',
+    anchor: 'codebook://help/chrome-extension#INPUT_NOT_ACCEPTED',
+    when: 'codebook_action: a right click, a drag, a press of the toolbar button, a text, a choice or a key could not be sent as declared; details.reason names why where there is one',
+    sentence: 'The existing sentence of the code.',
+    recovery:
+      'Follow the recovery of the answer itself: some reasons pass, and the same action can be tried once more with a new key; for the others correct the declaration and start one new run. Side effects: none. See codebook://help/chrome-extension#gestures.',
+    inThisProfile:
+      'Nothing was sent and the run is still ready. The reasons of a right click, a drag and the toolbar button stand in section gestures (gestures.refusals).',
+  })
+})
+
 // protects=a chat learns from the help how to stop in the opening, which page stands behind a popup, what the requests of a stop say and why a stop was missed; fails_when=a rule leaves the help, or its correction of a stop on startup code would not parse; no_claim=that a run behaves so (chromeExtensionOpening, chromeExtensionRequests and the drives)
 test('the help explains a run with the extension’s own server and a value that the learner types', () => {
   // Arrange

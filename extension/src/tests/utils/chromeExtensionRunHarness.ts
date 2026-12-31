@@ -181,6 +181,10 @@ export type HarnessBehaviour = {
   workspace?: string
   /** What the extension's own server is started with, for a configuration that declares one. */
   createServerParts?: ChromeExtensionRunDependencies['createServerParts']
+  /** Performs the actions with an executor of the test's own, for a test of what the real one tells the run. */
+  createExecutor?: ChromeExtensionRunDependencies['createExecutor']
+  /** Starts a browser of the test's own; the fake one otherwise. */
+  launchBrowser?: ChromeExtensionRunDependencies['launchBrowser']
   /** The created viewport cannot show the surface, as when a learner's tab opened in its group makes the editor's lease refuse the reveal. */
   viewportAttachFailure?: Error
 }
@@ -232,6 +236,14 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
               readyState: behaviour.readyState?.() ?? 'complete',
               href: resolved.surfaceUrl,
             },
+          },
+        }
+      // An element that the real executor looks for, known by its selector.
+      if (params.returnByValue === false)
+        return {
+          result: {
+            subtype: 'node',
+            objectId: /"(#[\w-]+)"/.exec(String(params.expression))?.[1],
           },
         }
       // The turn a new document gets before its first read is no read.
@@ -387,7 +399,18 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
         log.push(`executor.run:${click.index}`)
         input.onFirstEffect?.(click.index)
         const scripted = behaviour.receipts?.[click.index]
-        return scripted ? scripted() : settledReceipt(click.index)
+        const tellEnd = (failure?: unknown): void =>
+          input.onStepsEnded?.(click.index, failure)
+        try {
+          const receipt = scripted
+            ? await scripted()
+            : settledReceipt(click.index)
+          void receipt.completed.then(() => tellEnd(), tellEnd)
+          return receipt
+        } catch (error) {
+          tellEnd(error)
+          throw error
+        }
       },
       lateDialogRefusal: () => undefined,
       dispose: () => log.push('executor.dispose'),
@@ -444,6 +467,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
       ? { createServerParts: behaviour.createServerParts }
       : {}),
     launchBrowser: async (options) => {
+      if (behaviour.launchBrowser) return behaviour.launchBrowser(options)
       log.push('launch')
       options.onPhase?.('launching', 1)
       options.onPhase?.('installing', 2)
@@ -453,7 +477,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
       return browser
     },
     createDebugger: debuggerFake,
-    createExecutor: executorFake,
+    createExecutor: behaviour.createExecutor ?? executorFake,
     createSourceCheck: () => async (): Promise<void> => {
       sourceCheckCalls.count += 1
       if (behaviour.sourceCheckFailure && sourceCheckCalls.count > 1)

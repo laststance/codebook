@@ -1,11 +1,14 @@
-import { lstat, mkdir, readdir } from 'node:fs/promises'
+import { chmod, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
   BOOK_FILE_LIMIT_BYTES,
   BOOK_INPUT_LIMIT_BYTES,
-  BOOK_MAX_FILES,
+  BOOK_LATER_FOLDER,
+  BOOK_LATER_FOLDER_SUBJECT,
+  BOOK_LIST_LIMIT,
   BOOK_MAX_REVISIONS,
+  BOOK_OWN_FOLDER_LIMIT,
   BOOK_PREPARE_TIMEOUT_MS,
   BOOK_REVISION_LIMIT_BYTES,
   BOOK_SCHEMA_VERSION_V2,
@@ -28,17 +31,47 @@ import {
 import type { RepositorySourceService } from './repositorySource'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { atomicPrivateWrite } from './utils/atomicPrivateWrite'
-import { bookIdOfFileName } from './utils/bookIdOfFileName'
+import { bookFileIn, type StoredBookFile } from './utils/bookFileIn'
+import { bookFilesIn } from './utils/bookFilesIn'
+import { bookIdsNewestFirst } from './utils/bookIdsNewestFirst'
 import { bookIntentDigest } from './utils/bookIntentDigest'
 import { bookObservationHash } from './utils/bookObservationHash'
 import { causeRootsFor } from './utils/causeRootsFor'
+import { ensureDurableStorageFolder } from './utils/ensureDurableDirectory'
+import { laterBooksFolderOf } from './utils/laterBooksFolderOf'
 import { projectRecording } from './utils/projectRecording'
 import { readBoundedFile } from './utils/readBoundedFile'
 import { sanitizeCause } from './utils/sanitizeCause'
 import { validateRepositoryBook } from './utils/validateRepositoryBook'
 import { withStorageLock } from './utils/withStorageLock'
 
-/** Owns bounded immutable book history beside {@link LearningLibrary}; agents publish text without navigation or understanding authority. @example await books.publish(intent) */
+/** One book of a library's list: what it is called and which revisions it has, or why it cannot be read. */
+export interface ListedBook {
+  bookId: string
+  revision?: number
+  title?: string
+  firstNodeId?: string
+  revisions?: number[]
+  status: 'available' | 'unavailable'
+  reason?: string
+}
+
+/** What {@link RepositoryBookStore.list} answers. */
+export interface RepositoryBookList {
+  /** The books written last, at most {@link BOOK_LIST_LIMIT}, and those the caller asked for, sorted by id. */
+  books: ListedBook[]
+  /** How many books the library keeps, in both of its folders. */
+  total: number
+  /** The ids of the kept books that `books` leaves out, the one written last first. */
+  unlistedBookIds: string[]
+}
+
+/**
+ * Owns the immutable book history beside {@link LearningLibrary}; agents publish text without navigation or understanding authority.
+ * No book is ever removed. The first {@link BOOK_OWN_FOLDER_LIMIT} stand in the library's own folder, where a window with an older Codebook goes on reading them, and every later one in {@link BOOK_LATER_FOLDER} below it. A book stays where it was published first, with the files of both formats.
+ * A book is looked for in the library's own folder first. No Codebook publishes an id that it finds in either folder. Only an older Codebook, which does not know the second folder, could publish such an id again, and only after files were taken out of the full folder by hand: then the book in the library's own folder is the one that every Codebook reads, and the other file stays as it is.
+ * @example await books.publish(intent)
+ */
 export class RepositoryBookStore {
   private readonly pending = new Set<Promise<unknown>>()
   private readonly retirement = new AbortController()
@@ -49,43 +82,88 @@ export class RepositoryBookStore {
     private readonly now = Date.now,
   ) {}
 
-  /** Lists bounded storage validity one book at a time; an unavailable book never hides another valid book. @example await books.list() */
-  async list() {
-    const result: {
-      bookId: string
-      revision?: number
-      title?: string
-      firstNodeId?: string
-      revisions?: number[]
-      status: 'available' | 'unavailable'
-      reason?: string
-    }[] = []
-    for (const bookId of await this.entries()) {
-      try {
-        const book = await this.readStored(bookId)
-        if (!book) throw new Error('Book disappeared.')
-        const latest = book.revisions.at(-1)!
-        result.push({
-          bookId,
-          revision: latest.revision,
-          title: latest.document.title,
-          firstNodeId: latest.document.nodes[0]!.id,
-          revisions: book.revisions.map((revision) => revision.revision),
-          status: 'available',
-        })
-      } catch (error) {
-        // The reason reaches the agent and the reader: a read failure names the storage folder or the repository, which it shows as <storage> and <workspace> (F264).
-        result.push({
-          bookId,
-          status: 'unavailable',
-          reason: sanitizeCause(
-            error,
-            causeRootsFor([this.library.directory], this.sources.workspace),
-          ),
-        })
-      }
+  /**
+   * Lists the books written last, read one at a time; of the others it reads none, however many there are. Called for the Repository Wiki ({@link RepositoryReader}) and for a chat ({@link readRepositoryResource}).
+   * A book that cannot be read is listed with the reason and hides no other one. A link in the place of the second folder is such an entry too, named `books/`.
+   * The time is that of the file. A copy or a restored backup can change it: then other books are listed, and each still opens by its id.
+   * @param openedBookIds - Books that are listed whatever their age: the ones opened in the Repository Wiki. An id that no book has is passed over.
+   * @returns The listed books, how many there are, and the ids of the others.
+   * @example await books.list() // => { books: [{ bookId: 'architecture', revision: 2, … }, …], total: 71, unlistedBookIds: ['first-question', …] }
+   */
+  async list(
+    openedBookIds: Iterable<string> = [],
+  ): Promise<RepositoryBookList> {
+    await mkdir(this.library.directory, {
+      recursive: true,
+      mode: PRIVATE_DIRECTORY_MODE,
+    })
+    const inOwnFolder = await bookFilesIn(this.library.directory)
+    const later = await this.laterBookFiles()
+    // The library's own folder goes before the second one, as in every read by id.
+    const files = new Map([...later.files, ...inOwnFolder])
+    const newestFirst = await bookIdsNewestFirst(files)
+    const listedIds = new Set(newestFirst.slice(0, BOOK_LIST_LIMIT))
+    for (const bookId of openedBookIds)
+      if (files.has(bookId)) listedIds.add(bookId)
+    const books: ListedBook[] = []
+    for (const bookId of [...listedIds].sort())
+      books.push(await this.describe(bookId))
+    if (later.refusal !== undefined)
+      books.push(this.unavailable(`${BOOK_LATER_FOLDER}/`, later.refusal))
+    return {
+      books,
+      total: files.size,
+      unlistedBookIds: newestFirst.filter((bookId) => !listedIds.has(bookId)),
     }
-    return result
+  }
+
+  /** Finds the books of the second folder for {@link list}; a folder that Codebook refuses to read answers its refusal, so that the books of the library's own folder stay listed. @example await this.laterBookFiles() // => { files: Map { 'later' => '/…/books/later.book.v2.json' } } */
+  private async laterBookFiles(): Promise<{
+    files: ReadonlyMap<string, string>
+    refusal?: unknown
+  }> {
+    try {
+      const folder = await laterBooksFolderOf(this.library.directory)
+      return { files: folder ? await bookFilesIn(folder) : new Map() }
+    } catch (refusal) {
+      return { files: new Map(), refusal }
+    }
+  }
+
+  /** Describes one stored book for {@link list}: its title and revisions, or why it cannot be read. @example await this.describe('architecture') // => { bookId: 'architecture', revision: 2, revisions: [1, 2], status: 'available', … } */
+  private async describe(bookId: string): Promise<ListedBook> {
+    try {
+      const book = await this.readStored(bookId)
+      if (!book) throw new Error('Book disappeared.')
+      const latest = book.revisions.at(-1)!
+      return {
+        bookId,
+        revision: latest.revision,
+        title: latest.document.title,
+        firstNodeId: latest.document.nodes[0]!.id,
+        revisions: book.revisions.map((revision) => revision.revision),
+        status: 'available',
+      }
+    } catch (error) {
+      return this.unavailable(bookId, error)
+    }
+  }
+
+  /** Words a listed entry that cannot be read. The reason reaches the agent and the reader: a read failure names the storage folder or the repository, which it shows as <storage> and <workspace> (F264). @example this.unavailable('architecture', error).status // => 'unavailable' */
+  private unavailable(bookId: string, error: unknown): ListedBook {
+    return {
+      bookId,
+      status: 'unavailable',
+      reason: this.reasonOf(error),
+    }
+  }
+
+  /** Words a storage failure without the private paths it names; called by {@link unavailable} and {@link refuseSearch}. @example this.reasonOf(error) // => "EACCES: permission denied, scandir '<storage>/books'" */
+  private reasonOf(error: unknown): string {
+    return sanitizeCause(
+      error,
+      causeRootsFor([this.library.directory], this.sources.workspace),
+    )
   }
 
   /** Reads an exact retained revision and verifies each linked checkpoint; current source drift remains separate from copied bytes. @example await books.read('architecture', 1) */
@@ -251,7 +329,6 @@ export class RepositoryBookStore {
       if (receipt) return receipt
       this.assertActive(deadlineAt, signal)
       this.assertRevision(current, intent.expectedRevision)
-      if (!current) await this.assertRoomForBook()
       const priorRevisions = current?.revisions ?? []
       if (priorRevisions.length >= BOOK_MAX_REVISIONS)
         throw new StudyError(
@@ -281,11 +358,12 @@ export class RepositoryBookStore {
         intent.bookId,
       )
       this.assertBookFits(book)
+      const folder = await this.folderFor(intent.bookId)
       await prepared.verifyIdentities()
       this.assertActive(deadlineAt, signal)
       // Once the atomic writer begins, await its actual outcome even if its requester disconnects.
       await atomicPrivateWrite(
-        this.path(intent.bookId),
+        join(folder, `${intent.bookId}${BOOK_STORAGE_FORMATS[0].suffix}`),
         book,
         BOOK_FILE_LIMIT_BYTES,
       )
@@ -298,13 +376,28 @@ export class RepositoryBookStore {
     })
   }
 
-  /** Refuses a new book once the library holds as many as it may; called by {@link publishOwned} under the storage lock. @throws A `LIMIT_EXCEEDED` {@link StudyError}. @example await this.assertRoomForBook() */
-  private async assertRoomForBook(): Promise<void> {
-    if ((await this.entries()).length >= BOOK_MAX_FILES)
-      throw new StudyError(
-        'LIMIT_EXCEEDED',
-        `Repository library already retains ${BOOK_MAX_FILES} books; no book was removed.`,
-      )
+  /**
+   * Gives the folder that a publication writes to; called by {@link publishOwned} under the storage lock, after every check that could refuse it, so that a refused one makes no folder.
+   * @param bookId - The validated id.
+   * @returns The folder in which the book stands already; for a new book the library's own one while it has room, else the second one, made private like the first.
+   * @throws What {@link storedFileOf} throws; also when a link or a file took the place of the second folder since then.
+   * @example await this.folderFor('sixty-fifth') // => '/…/learning/<key>/books'
+   */
+  private async folderFor(bookId: string): Promise<string> {
+    const stored = await this.storedFileOf(bookId)
+    if (stored) return stored.folder
+    const { directory } = this.library
+    if ((await bookFilesIn(directory)).size < BOOK_OWN_FOLDER_LIMIT)
+      return directory
+    const folder = join(directory, BOOK_LATER_FOLDER)
+    // A crash behind this line leaves an empty folder, which the next publication uses.
+    await ensureDurableStorageFolder(
+      BOOK_LATER_FOLDER_SUBJECT,
+      folder,
+      directory,
+    )
+    await chmod(folder, PRIVATE_DIRECTORY_MODE)
+    return folder
   }
 
   /** Refuses a revision that the book's file has no room for beside the earlier ones; called by {@link publishOwned} before it writes the file, whose own check of the size names no code. @throws A `LIMIT_EXCEEDED` {@link StudyError}. @example this.assertBookFits(book) */
@@ -457,40 +550,33 @@ export class RepositoryBookStore {
       )
   }
 
-  /** Reads one bounded regular file and validates all immutable history before returning any revision. @example await this.readStored('architecture') */
+  /**
+   * Reads one bounded regular file and validates all immutable history before returning any revision.
+   * @param bookId - The book's id.
+   * @returns The book, or `undefined` when neither folder has a file of it.
+   * @throws A `BOOK_UNAVAILABLE` {@link StudyError}: the one of {@link storedFileOf} when a folder could not be searched, else one that says the stored book cannot be read.
+   * @example await this.readStored('architecture')
+   */
   private async readStored(
     bookId: string,
   ): Promise<RepositoryBook | undefined> {
-    const identity = bookIdSchema.parse(bookId)
+    const stored = await this.storedFileOf(bookIdSchema.parse(bookId))
+    if (!stored) return undefined
+    const { path, stat, version } = stored
     try {
-      // A preferred file's presence is authoritative; validation failures never try older data.
-      for (const storage of BOOK_STORAGE_FORMATS) {
-        const path = join(
-          this.library.directory,
-          `${identity}${storage.suffix}`,
-        )
-        const stat = await lstat(path).catch((error) => {
-          if (error.code === 'ENOENT') return undefined
-          throw error
-        })
-        if (!stat) continue
-        if (!stat.isFile() || stat.size > BOOK_FILE_LIMIT_BYTES)
-          throw new Error('Book is not a bounded regular file.')
-        const value: unknown = JSON.parse(
-          (await readBoundedFile(path, BOOK_FILE_LIMIT_BYTES)).toString(),
-        )
-        if (
-          !value ||
-          typeof value !== 'object' ||
-          !('version' in value) ||
-          value.version !== storage.version
-        )
-          throw new Error(
-            `Version ${storage.version} book has an incompatible schema.`,
-          )
-        return validateRepositoryBook(value, this.library.workspaceKey, bookId)
-      }
-      return undefined
+      if (!stat.isFile() || stat.size > BOOK_FILE_LIMIT_BYTES)
+        throw new Error('Book is not a bounded regular file.')
+      const value: unknown = JSON.parse(
+        (await readBoundedFile(path, BOOK_FILE_LIMIT_BYTES)).toString(),
+      )
+      if (
+        !value ||
+        typeof value !== 'object' ||
+        !('version' in value) ||
+        value.version !== version
+      )
+        throw new Error(`Version ${version} book has an incompatible schema.`)
+      return validateRepositoryBook(value, this.library.workspaceKey, bookId)
     } catch (error) {
       throw new StudyError(
         'BOOK_UNAVAILABLE',
@@ -501,37 +587,51 @@ export class RepositoryBookStore {
   }
 
   /**
-   * Enumerates only bounded book identities beside the shared ledger, without loading all revision payloads; called by {@link list} for the catalog and by {@link assertRoomForBook} for the book count that admits a new book.
-   * @returns The ids of the stored books ({@link bookIdOfFileName}), sorted, each once although a book may have a file of both formats. A file with a book suffix whose prefix is no book id (a stray `X.book.v1.json`) is nobody's book: it is skipped and not counted.
-   * @throws A {@link StudyError} `LIMIT_EXCEEDED` when the directory holds more books than {@link BOOK_MAX_FILES}.
-   * @example await this.entries() // => ['another', 'architecture'] beside a stray 'X.book.v1.json'
+   * Finds the one file a book is read from, in the library's own folder first and then in the second one; called by {@link readStored} and by {@link folderFor}. The presence of a preferred file is authoritative: a file that cannot be read never sends the reader to another one.
+   * @param bookId - The validated id.
+   * @returns The file, or `undefined` when no book has the id.
+   * @throws A `BOOK_UNAVAILABLE` {@link StudyError} for a folder that cannot be searched: a link or a file stands in the place of the second one, or the system does not let Codebook look into it. The book could stand there, so no caller may take it for a new one.
+   * @example (await this.storedFileOf('architecture'))?.folder // => '/…/learning/<key>'
    */
-  private async entries(): Promise<string[]> {
-    await mkdir(this.library.directory, {
-      recursive: true,
-      mode: PRIVATE_DIRECTORY_MODE,
-    })
-    const entries = new Set<string>()
-    for (const name of await readdir(this.library.directory)) {
-      const bookId = bookIdOfFileName(name)
-      // A file that is no book's, also one named like a book whose prefix is no book id (a stray `X.book.v1.json`), is skipped.
-      if (bookId) entries.add(bookId)
-    }
-    if (entries.size > BOOK_MAX_FILES)
-      throw new StudyError(
-        'LIMIT_EXCEEDED',
-        'Repository book count exceeds its limit; no history was removed.',
+  private async storedFileOf(
+    bookId: string,
+  ): Promise<StoredBookFile | undefined> {
+    const { directory } = this.library
+    const inOwnFolder = await bookFileIn(directory, bookId).catch(
+      (error: unknown) =>
+        this.refuseSearch(bookId, 'the folder for the first books', error),
+    )
+    if (inOwnFolder) return inOwnFolder
+    return laterBooksFolderOf(directory)
+      .then((folder) => (folder ? bookFileIn(folder, bookId) : undefined))
+      .catch((error: unknown) =>
+        this.refuseSearch(
+          bookId,
+          `the folder for later books (${BOOK_LATER_FOLDER}/)`,
+          error,
+        ),
       )
-    return [...entries].sort()
   }
 
-  /** Keeps file selection inside the shared private directory using validated stable IDs. @example this.path('architecture') */
-  private path(bookId: string): string {
-    return join(
-      this.library.directory,
-      `${bookIdSchema.parse(bookId)}${BOOK_STORAGE_FORMATS[0].suffix}`,
+  /**
+   * Refuses a book whose file could not be looked for; called by {@link storedFileOf} for each of the two folders. Its message holds the reason, because a learner's notice and the pane show the message alone.
+   * @param bookId - The id that was looked for; whether such a book exists is not known.
+   * @param folder - What the folder is, as the sentence names it.
+   * @param error - Why it could not be searched.
+   * @throws Always, a `BOOK_UNAVAILABLE` {@link StudyError}.
+   * @example
+   * this.refuseSearch('login', 'the folder for later books (books/)', error)
+   * // throws "Codebook cannot tell whether book login exists, because it could not look in the folder for later books (books/). EACCES: permission denied, lstat '<storage>/books/login.book.v2.json'"
+   */
+  private refuseSearch(bookId: string, folder: string, error: unknown): never {
+    const reason = this.reasonOf(error)
+    throw new StudyError(
+      'BOOK_UNAVAILABLE',
+      `Codebook cannot tell whether book ${bookId} exists, because it could not look in ${folder}. ${reason}`,
+      reason,
     )
   }
+
   /** Returns the original immutable publication identity, independent of current source or connection lifetime. @example this.receipt(bookId, revision) */
   private receipt(bookId: string, revision: BookRevision) {
     return {

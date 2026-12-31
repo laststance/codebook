@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.2.212.0] - 2026-12-31 (development candidate)
+
+Cycle 0214 ([Issue #518](https://github.com/laststance/codebook/issues/518)), a feature cycle, last of three parts. **Ask about a right click, a drag or the button of your extension, and see it done and paused like a click.** A run in which nothing paused is kept too, and the 65th question about a project starts its run as the first one did. MCP API 1.81, skill 1.1.27.
+
+### Added
+
+- **Three more ways to operate an extension:** a right click, a drag onto another element (the browser's own drag, and lists that follow the pointer), and the extension's button in the toolbar when it has no popup. An extension that has nothing but its button and a service worker can be explained as well. When the page did not get what the operation means, for example when it did not accept the drop, a sentence says so.
+- **What was done stands on the timeline of an extension's replay.** Each operation has a mark of its own, with its title and the picture of that moment, and says when it did not finish. **Next event** and **Previous event** reach it, and an explanation can cite it.
+- **A run in which no stop paused can be saved.** Its replay opens at the first operation and shows what was done, the pictures, and the observed value before and after. Source and debugger read **Not recorded at this moment** all along.
+
+### Changed
+
+- Before each action Codebook brings the page of the run to the front when another tab stands there, for example one that the extension opened, as you would by hand. The extension can hear that.
+- While an action of an extension goes on, as between two stops of one drag, the status bar reads `Performing`, and `Performed` only once it is done.
+- A run of an extension is saved in a new form (history format 7). An older Codebook does not list such a replay and leaves it on disk.
+- `codebook_status` tells `booksListed` and `revisionsPerBook`, and no longer `booksPerWorkspace`.
+
+### Fixed
+
+- After 64 books in the Repository Wiki of one project no run could start any more, since each question writes one. Now their number has no limit, and Codebook never removes one: the lists show the 64 written last and say how many older ones they leave out, and each older one still opens.
+- What a click stored is shown also when the click's own code closes the popup.
+- A password that the title of an action repeats is hidden there too, also in the replay.
+
 ## [0.2.211.0] - 2026-12-30 (development candidate)
 
 Cycle 0214 ([Issue #518](https://github.com/laststance/codebook/issues/518)), a feature cycle, second of three parts. **Follow one press in your extension into its own server and back.** The run pauses in the popup or the service worker, then in the route that answers, and the popup shows the result, in one run and one replay. MCP API 1.80, skill 1.1.26.

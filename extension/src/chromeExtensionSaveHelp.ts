@@ -2,7 +2,7 @@ import {
   EXTENSION_HISTORY_JOURNAL_LIMIT_BYTES,
   EXTENSION_HISTORY_REASON_CODES,
   EXTENSION_HISTORY_STILL_RECORDING_TEXT,
-  NODE_SERVER_MISSING_LIST_LIMIT,
+  EXTENSION_OPERATION_ENTRIES_API,
   OPEN_SAVED_REPLAY_HELP,
 } from './constants'
 import { citableEventsHelp } from './utils/citableEventsHelp'
@@ -82,7 +82,7 @@ const EXTENSION_SAVE_CODE_HELP: Record<
   },
   stopNotReached: {
     meaning: 'A declared stop never paused.',
-    evidenceKept: 'The other stops and the result.',
+    evidenceKept: 'The other stops, the operations and the result.',
     action:
       'chromeExtension.stopsMissed says why; where the line ran in another operation, name that one (afterClick, 0 for the opening) in a new run.',
     retryHelps: false,
@@ -136,8 +136,8 @@ export function chromeExtensionSaveHelp() {
     historyByteLimit: `${EXTENSION_HISTORY_JOURNAL_LIMIT_BYTES} bytes of events, snapshots and sources per history (frame files are apart); past it later entries are not recorded and the history reads partial (${EXTENSION_HISTORY_REASON_CODES.sizeLimit}).`,
     route: [
       'Explain each stop in the chat while the extension stands there, then codebook_stop after the last explained click: the history is sealed. Read chromeExtension.history and chromeExtension.historyIssue; a history that is unavailable or failed saves nothing, so say why.',
-      `${citableEventsHelp('chromeExtension.historyUri', 'every captured stop (with the context its step has to name) and the result')} A pause you want to cite stands in /events too; one entry in full is its own resource.`,
-      'codebook_explain_node_history with expectedRevision 0 (or the current revision) and content whose steps answer the question; each observed step cites the recorded entry it rests on: a stop (with its sourceHash and context), a pause or the result.',
+      `${citableEventsHelp('chromeExtension.historyUri', 'every captured stop (with the context its step has to name), every operation (with its number, kind and title) and the result')} A pause you want to cite stands in /events too; one entry in full is its own resource.`,
+      'codebook_explain_node_history with expectedRevision 0 (or the current revision) and content whose steps answer the question; each observed step cites the recorded entry it rests on: a stop (with its sourceHash and context), a pause, an operation or the result.',
       keptReplayHelp('chromeExtension'),
       OPEN_SAVED_REPLAY_HELP,
     ],
@@ -152,12 +152,18 @@ export function chromeExtensionSaveHelp() {
         shape:
           '{ type: "pause", sequence, context, targetUrl?, workerGeneration? }',
       },
+      {
+        type: 'operation',
+        shape:
+          '{ type: "operation", sequence } (what was done, and nothing of what it caused: that shows at a stop or in the result)',
+      },
       { type: 'result', shape: '{ type: "result", sequence }' },
     ],
+    withoutAPause: `Since API ${EXTENSION_OPERATION_ENTRIES_API} a run in which no stop paused is saved as well once it performed an operation. Its replay opens at the first operation and shows what was done, the pictures and what was observed before and after; source and debugger read Not recorded at this moment. A run without a pause and without an operation keeps nothing, and historyIssue says so. Tell the learner that no stop paused and why (stopsMissed), and explain the code as source reasoning.`,
     verdicts: {
       saved:
-        'The history is sealed: the Learning Library lists it and opens it as an Extension replay.',
-      captureComplete: `captureMissing is an empty list: no partial reason holds. captureMissing lists {code, text, params} with the codes below, at most ${NODE_SERVER_MISSING_LIST_LIMIT} plus captureMissingCount.`,
+        'The history is sealed: the Learning Library lists it and opens it as an Extension replay. That holds for a partial one too. Whether the replay is saved, whether its recording is complete and whether claimable is true are three things, and none says another.',
+      captureComplete: `captureMissing is an empty list: no partial reason holds. captureMissing of the run resource lists the codes below, each by its name alone; what a code means, and what to do, stands there.`,
       explained:
         'learningCoverage reads saved: an explanation is saved. learningMissing lists the recorded entries without a step; it is information and makes the replay no worse.',
     },
@@ -180,18 +186,10 @@ export function chromeExtensionSaveHelp() {
       {
         code: 'EVIDENCE_UNAVAILABLE',
         meaning:
-          'The run has no history (storage unavailable or a refused or slow history start); the answer names the cause, also in chromeExtension.historyIssue.',
+          'The run has no history; the answer names the cause, also in chromeExtension.historyIssue: a full study library ("Study library is full…"), which never refuses the start of an extension run, storage that is not available, or a history that was refused or slow to start.',
         action:
-          'Keep the explanation in the chat and say nothing was saved; start a new run when the cause is fixed.',
+          'Keep the explanation in the chat and say nothing was saved; start a new run when the cause is fixed. Room in a full library makes only the learner, by raising Codebook: Saved Study Limit or deleting a saved study in the Learning Library; an editor agent cannot.',
         retryHelps: false,
-      },
-      {
-        code: 'PREREQUISITE_MISSING',
-        meaning:
-          'The study library is full ("Study library is full…"): a new run is refused at codebook_start, and a save into a full library is refused; existing learning is kept.',
-        action:
-          'Only the learner can raise Codebook: Saved Study Limit or delete a saved study in the Learning Library; an editor agent cannot. Retry after the learner made room.',
-        retryHelps: true,
       },
     ],
     example: {

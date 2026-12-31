@@ -15,11 +15,13 @@ import {
 } from '../chromeExtensionHistorySchemas'
 import type { ExtensionHistoryPause } from '../chromeExtensionHistorySink'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { describeExtensionReplayRow } from '../utils/describeExtensionReplay'
 import {
   acceptExtensionHistoryEntry,
   newExtensionJournalProgress,
 } from '../utils/extensionHistoryJournalRules'
 import type { ExtensionRequestsFact } from '../utils/extensionRequestsFact'
+import { isFromNewerCodebook } from '../utils/isFromNewerCodebook'
 
 import {
   capturedStop,
@@ -144,7 +146,7 @@ async function restampHeader(
   )
 }
 
-// protects=a popup history that an earlier Codebook saved as format 1, 2 or 4 still opens whole after the update to format 5; fails_when=one of them is refused, listed as partial or loses its build facts; no_claim=the bytes a real earlier version wrote (the header is given its number by hand; its keys are the ones listed here)
+// protects=a popup history that an earlier Codebook saved as format 1, 2 or 4 still opens whole after the update to format 7; fails_when=one of them is refused, listed as partial or loses its build facts; no_claim=the bytes a real earlier version wrote (the header is given its number by hand; its keys are the ones listed here)
 test('popup histories saved in formats 1, 2 and 4 still open complete', async (context) => {
   // Arrange
   const base = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
@@ -212,8 +214,8 @@ test('popup histories saved in formats 1, 2 and 4 still open complete', async (c
   )
 })
 
-// protects=a new popup run is saved as format 5, sealed at version 1, listed and opened, with the operation of a stop, the page behind the popup, the requests of a captured and of an uncaptured pause, those of each operation and the reason of a missed stop; fails_when=one of them is dropped, or the header takes a format whose readers would refuse them; no_claim=that a real run tells them (chromeExtensionRequests.test.ts)
-test('a new popup history is written as format 5 and keeps what the extension sent, the operations of its stops and the stops it missed', async (context) => {
+// protects=a new popup run is saved as format 7, sealed at version 1, listed and opened, with the operation of a stop, the page behind the popup, the requests of a captured and of an uncaptured pause, those of each operation and the reason of a missed stop; fails_when=one of them is dropped, or the header takes a format whose readers would refuse them; no_claim=that a real run tells them (chromeExtensionRequests.test.ts)
+test('a new popup history is written as format 7 and keeps what the extension sent, the operations of its stops and the stops it missed', async (context) => {
   // Arrange
   const base = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
   const header = {
@@ -266,7 +268,7 @@ test('a new popup history is written as format 5 and keeps what the extension se
   const [listed] = await store.list()
 
   // Assert
-  assert.equal(history.header.formatVersion, 5)
+  assert.equal(history.header.formatVersion, 7)
   assert.equal((seal as { version: number }).version, 1)
   assert.equal(listed?.studyId, base.studyId)
   assert.deepEqual(history.header.tab, { title: 'An article' })
@@ -286,7 +288,7 @@ test('a new popup history is written as format 5 and keeps what the extension se
   ])
 })
 
-// protects=a history of an earlier format never holds the fields that only format 5 has, whose readers would refuse the whole history; fails_when=an entry with requests or missed stops is accepted under formats 1 to 4; no_claim=what the writer does with such a run (it stamps format 5)
+// protects=a history of an earlier format never holds the fields that only format 5 has, whose readers would refuse the whole history; fails_when=an entry with requests or missed stops is accepted under formats 1 to 4; no_claim=what the writer does with such a run (it stamps format 7)
 test('requests and missed stops are refused in a history of format 4', () => {
   // Arrange
   const header = {
@@ -320,8 +322,8 @@ test('requests and missed stops are refused in a history of format 4', () => {
   )
 })
 
-// protects=a header of a format above 6 is refused with the format-newer sentence, and its folder is neither listed nor deleted; fails_when=format 6 parses, fails with a schema dump, or its files are removed; no_claim=what a newer Codebook writes into it
-test('a header of format 7 is refused with the format-newer sentence and its folder stays on disk', async (context) => {
+// Value: protects=a learner with an older window sees that a replay exists and what opens it, and nothing of it is lost; fails_when=a history of a later format vanishes from the list, takes no place of the limit, opens, or its files are removed; no_claim=what a newer Codebook writes into it
+test('a history of format 8 is listed as recorded by a newer Codebook, counts, does not open and cannot be removed', async (context) => {
   // Arrange
   const header = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
   const { store, folder } = await completeHistory(context, header, [
@@ -331,20 +333,60 @@ test('a header of format 7 is refused with the format-newer sentence and its fol
   const stored = (await readJson(folder, 'header.json')) as object
   const newer = {
     ...stored,
-    formatVersion: 7,
-    build: { tool: 'wxt', version: '0.20.6' },
+    formatVersion: 8,
+    surface: { kind: 'side-panel', path: 'panel.html' },
   }
   await writeFile(join(folder, 'header.json'), JSON.stringify(newer))
 
   // Act
-  const listed = await store.list()
+  const [listed, ...others] = await store.list()
+  const counted = await store.countListedHistories(5)
+  const removal = await store.removeHistory(header.studyId, () => false)
 
   // Assert
   assert.throws(() => parseExtensionHistoryHeader(newer), {
     message: NEWER_TEXT,
   })
-  assert.deepEqual(listed, [])
-  assert.equal(existsSync(folder), true)
+  assert.deepEqual(others, [])
+  assert.ok(listed)
+  assert.equal(listed.studyId, header.studyId)
+  assert.equal(listed.verification, 'unavailable')
+  assert.equal(isFromNewerCodebook(listed), true)
+  assert.equal(
+    describeExtensionReplayRow(listed),
+    'Extension run: Bookmark Notes · Extension replay · Bookmark Notes 1.2.0 · side-panel · unavailable: Recorded by a newer Codebook; update Codebook to open it.',
+  )
+  assert.equal(counted, 1)
+  await assert.rejects(store.read(header.studyId), { message: NEWER_TEXT })
+  assert.deepEqual(removal, { outcome: 'refused', reason: 'unknown' })
+  assert.equal(existsSync(join(folder, 'events.jsonl')), true)
+})
+
+// Value: protects=the list shows no replay that nobody can name; fails_when=a broken header of this version, or one of another repository, is listed as one of a newer Codebook; no_claim=how such a folder is cleaned up
+test('a broken header and one of another repository are not listed as recorded by a newer Codebook', async (context) => {
+  // Arrange
+  const header = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  const { store, folder } = await completeHistory(context, header, [
+    capturedStop({ stopIndex: 1, context: 'page' }),
+    capturedStop({ stopIndex: 2, context: 'service-worker' }),
+  ])
+  const stored = (await readJson(folder, 'header.json')) as object
+  const broken = { ...stored, surface: { kind: 'side-panel', path: 'a.html' } }
+  const foreign = {
+    ...stored,
+    formatVersion: 8,
+    workspaceKey: sha256('another repository'),
+  }
+
+  // Act
+  await writeFile(join(folder, 'header.json'), JSON.stringify(broken))
+  const listedBroken = await store.list()
+  await writeFile(join(folder, 'header.json'), JSON.stringify(foreign))
+  const listedForeign = await store.list()
+
+  // Assert
+  assert.deepEqual(listedBroken, [])
+  assert.deepEqual(listedForeign, [])
 })
 
 // protects=a format 2 header must carry the build facts, and a format 1 header must not; fails_when=format 2 parses without build or format 1 parses with it; no_claim=how the store words the refusal

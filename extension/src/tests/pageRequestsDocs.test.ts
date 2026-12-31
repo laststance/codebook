@@ -213,9 +213,9 @@ function namesSavedBaseFormat(sentence: string): boolean {
     const highest = Number(mention[2] ?? mention[1])
     const before = sentence.slice(0, mention.index)
     const after = sentence.slice(mention.index + mention[0].length)
-    // A format named as a kind of study, not as the format a study is saved in.
+    // A format named as a kind of study, or the format of a history (an extension's replay counts its own, up to 7), not the format a study is saved in.
     const namesOnlyAKind =
-      /\b(?:a|of)\s$/i.test(before) ||
+      /\b(?:a|of|history)\s$/i.test(before) ||
       /^\s(?:study|replays|or later)\b/.test(after)
     return (
       !namesOnlyAKind &&

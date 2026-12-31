@@ -59,6 +59,10 @@ function executorFor(
       inputIndex: number,
       secret: boolean,
     ) => void
+    /** Hears of the first request that can reach the extension's code. */
+    onFirstEffect?: (clickIndex: number) => void
+    /** Hears that the action's own steps have ended. */
+    onStepsEnded?: (clickIndex: number, failure?: unknown) => void
   } = {},
 ) {
   const surface = fakeExtensionSurface(answers)
@@ -80,6 +84,8 @@ function executorFor(
     ...(options.onInputClassified && {
       onInputClassified: options.onInputClassified,
     }),
+    onFirstEffect: options.onFirstEffect,
+    onStepsEnded: options.onStepsEnded,
     record:
       options.record ?? ((type, detail) => void events.push({ type, detail })),
     roots: { storage: [], workspace: '/Users/ada/secret-repo' },
@@ -116,8 +122,10 @@ test('a click with one input focuses, inserts, verifies and then presses the mou
   const receipt = await executor.run(click)
   await receipt.completed
   // Assert
+  // The first evaluate asks whether the page stands in front.
   assert.deepEqual(surface.methods(), [
     'Page.enable',
+    'Runtime.evaluate',
     'Runtime.evaluate',
     'Runtime.callFunctionOn',
     'Input.insertText',
@@ -129,8 +137,8 @@ test('a click with one input focuses, inserts, verifies and then presses the mou
     'Input.dispatchMouseEvent',
     'Input.dispatchMouseEvent',
   ])
-  assert.deepEqual(surface.sent[3]?.params, { text: 'New Folder' })
-  assert.deepEqual(surface.sent[9]?.params, {
+  assert.deepEqual(surface.sent[4]?.params, { text: 'New Folder' })
+  assert.deepEqual(surface.sent[10]?.params, {
     type: 'mousePressed',
     x: 120,
     y: 48,
@@ -270,7 +278,7 @@ test('a selector with quotes, backticks, template markers and a script end reach
   const receipt = await executor.run({ ...CLICK, selector })
   await receipt.completed
   // Assert
-  const expression = String(surface.sent[1]?.params.expression)
+  const expression = String(surface.sent[2]?.params.expression)
   assert.ok(
     expression.endsWith(
       `(${JSON.stringify(selector)},["chrome-extension://abcdefghijklmnopabcdefghijklmnop"])`,
@@ -311,7 +319,7 @@ test('a stop paused longer than the step deadline during the first input returns
   )
   const click: ResolvedExtensionClick = {
     ...CLICK,
-    inputs: [{ selector: '#name', text: 'a' }],
+    inputs: [{ selector: '#name', text: 'one' }],
   }
   // Act
   const call = executor.run(click)
@@ -344,7 +352,7 @@ test('a lost answer after the focus request ends the click with INPUT_PARTIAL', 
   // Act
   const refusal = executor.run({
     ...CLICK,
-    inputs: [{ selector: '#name', text: 'a' }],
+    inputs: [{ selector: '#name', text: 'one' }],
   })
   // Assert
   await assert.rejects(
@@ -368,7 +376,7 @@ test('a lost answer after the text insertion ends the click with INPUT_PARTIAL a
   // Act
   const refusal = executor.run({
     ...CLICK,
-    inputs: [{ selector: '#name', text: 'a' }],
+    inputs: [{ selector: '#name', text: 'one' }],
   })
   // Assert
   await assert.rejects(
@@ -384,8 +392,9 @@ test('a missing second input after the first was typed ends the click with INPUT
   // Arrange
   let evaluations = 0
   const { executor } = executorFor({
+    // The look at the page and the first input are answered, the second input is not there.
     'Runtime.evaluate': () =>
-      ++evaluations === 1
+      ++evaluations <= 2
         ? { result: { subtype: 'node', objectId: 'node-1' } }
         : { result: { subtype: 'null' } },
   })
@@ -393,8 +402,8 @@ test('a missing second input after the first was typed ends the click with INPUT
   const refusal = executor.run({
     ...CLICK,
     inputs: [
-      { selector: '#first', text: 'a' },
-      { selector: '#second', text: 'b' },
+      { selector: '#first', text: 'one' },
+      { selector: '#second', text: 'two' },
     ],
   })
   // Assert
@@ -426,8 +435,8 @@ test('a source change between two inputs stops the click with SOURCE_CHANGED bef
   const click = executor.run({
     ...CLICK,
     inputs: [
-      { selector: '#first', text: 'a' },
-      { selector: '#second', text: 'b' },
+      { selector: '#first', text: 'one' },
+      { selector: '#second', text: 'two' },
     ],
   })
   // Assert
@@ -461,8 +470,8 @@ test('a source change after the first input says the click stopped before input 
   const click = executor.run({
     ...CLICK,
     inputs: [
-      { selector: '#first', text: 'a' },
-      { selector: '#second', text: 'b' },
+      { selector: '#first', text: 'one' },
+      { selector: '#second', text: 'two' },
     ],
   })
   // Assert
@@ -493,7 +502,7 @@ test('a source change after the only input says the click stopped before its pre
   // Act
   const click = executor.run({
     ...CLICK,
-    inputs: [{ selector: '#first', text: 'a' }],
+    inputs: [{ selector: '#first', text: 'one' }],
   })
   // Assert
   await assert.rejects(
@@ -521,7 +530,7 @@ test('a source change before the first input keeps the plain sentence and types 
   // Act
   const click = executor.run({
     ...CLICK,
-    inputs: [{ selector: '#first', text: 'a' }],
+    inputs: [{ selector: '#first', text: 'one' }],
   })
   // Assert
   await assert.rejects(
@@ -735,7 +744,7 @@ async function focusRefusedAfterReturn(reason: string) {
   })
   const call = executor.run({
     ...CLICK,
-    inputs: [{ selector: '#name', text: 'a' }],
+    inputs: [{ selector: '#name', text: 'one' }],
   })
   await requestSent(surface, 'Runtime.callFunctionOn')
   openDeclaredPause(pauses)
@@ -751,7 +760,8 @@ test('a lost answer of the second input lookup after the first was typed ends th
   let evaluations = 0
   const { executor } = executorFor({
     'Runtime.evaluate': () => {
-      if (++evaluations === 2) throw new Error('socket closed')
+      // The look at the page, the first input, the second one.
+      if (++evaluations === 3) throw new Error('socket closed')
       return { result: { subtype: 'node', objectId: 'node-1' } }
     },
   })
@@ -759,8 +769,8 @@ test('a lost answer of the second input lookup after the first was typed ends th
   const refusal = executor.run({
     ...CLICK,
     inputs: [
-      { selector: '#first', text: 'a' },
-      { selector: '#second', text: 'b' },
+      { selector: '#first', text: 'one' },
+      { selector: '#second', text: 'two' },
     ],
   })
   // Assert
@@ -787,7 +797,7 @@ test('a lost answer of the click-centre call after an input was typed ends the c
   // Act
   const refusal = executor.run({
     ...CLICK,
-    inputs: [{ selector: '#name', text: 'a' }],
+    inputs: [{ selector: '#name', text: 'one' }],
   })
   // Assert
   await assert.rejects(
@@ -812,7 +822,7 @@ test('a click-centre answer of the wrong shape after an input was typed ends the
   // Act
   const refusal = executor.run({
     ...CLICK,
-    inputs: [{ selector: '#name', text: 'a' }],
+    inputs: [{ selector: '#name', text: 'one' }],
   })
   // Assert
   await assert.rejects(
@@ -965,6 +975,91 @@ test('a dialog opened during the second click press is accepted as the second cl
     ],
   )
   assert.equal(executor.lateDialogRefusal(), undefined)
+})
+
+// Value: protects=a question that the page asks because it came to the front is not answered with the answer that the learner's earlier action declared; fails_when=a dismissing action has the page accept, since bringing the page forward does not count as reaching it; no_claim=which of the two is right
+test('a dialog that opens once the page came forward for an action is not answered by the action before', async () => {
+  // Arrange
+  const gate = defer<Record<string, unknown>>()
+  let isSecondClick = false
+  const { executor, surface } = executorFor({
+    'Runtime.evaluate': ({ expression }) => {
+      if (expression === 'document.visibilityState')
+        return {
+          result: {
+            value:
+              isSecondClick && !surface.methods().includes('Page.bringToFront')
+                ? 'hidden'
+                : 'visible',
+          },
+        }
+      // The page asks while the second action looks for its element: nothing is sent then.
+      if (isSecondClick) return gate.promise
+      return { result: { subtype: 'node', objectId: 'button' } }
+    },
+  })
+  const first = await executor.run({ ...CLICK, dialog: 'accept' })
+  await first.completed
+  isSecondClick = true
+
+  // Act
+  const second = executor
+    .run({
+      ...CLICK,
+      index: 2,
+      title: 'Leave the page',
+      selector: '#leave',
+      dialog: 'dismiss',
+    })
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+  await waitUntil(
+    () => surface.methods().includes('Page.bringToFront'),
+    'the page to come forward',
+  )
+  await waitUntil(
+    () =>
+      surface.sent.at(-1)?.method === 'Runtime.evaluate' &&
+      surface.sent.at(-1)?.params.expression !== 'document.visibilityState',
+    'the look for the element',
+  )
+  surface.emit(
+    'Page.javascriptDialogOpening',
+    { type: 'confirm', message: 'Leave without saving?' },
+    SURFACE_SESSION,
+  )
+  const failure = await second
+  gate.resolve({ result: { subtype: 'node', objectId: 'leave' } })
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.code, 'DIALOG_UNDECLARED')
+  assert.equal(surface.methods().includes('Page.handleJavaScriptDialog'), false)
+})
+
+// Value: protects=a chat does not press again in a run whose extension has heard already that its page came forward; fails_when=an action that breaks right behind it says "Side effects: none" and leaves the run ready; no_claim=what the extension did with it
+test('an action that breaks once the page came forward for it ends as a partial one', async () => {
+  // Arrange
+  const { executor, surface } = executorFor({
+    'Runtime.evaluate': () => {
+      if (surface.methods().includes('Page.bringToFront'))
+        throw new Error('Session with given id not found.')
+      return { result: { value: 'hidden' } }
+    },
+  })
+
+  // Act
+  const failure = await executor.run(CLICK).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.code, 'INPUT_PARTIAL')
+  assert.match(String(failure.recoveryOverride), /Side effects: partial/)
 })
 
 // protects=a dialog a timer opens after the click settled is still answered and journaled with a masked message; fails_when=the listener is gone after the steps ended (the page stays blocked) or the message shows the private root; no_claim=real dialogs
@@ -1231,7 +1326,7 @@ test('a click whose call returned paused during an input arms no return or settl
   try {
     const call = executor.run({
       ...CLICK,
-      inputs: [{ selector: '#name', text: 'a' }],
+      inputs: [{ selector: '#name', text: 'one' }],
     })
     await requestSent(surface, 'Runtime.callFunctionOn')
     openDeclaredPause(pauses)
@@ -1375,4 +1470,40 @@ test('an extension password input is classified secret before its text is typed 
   await receipt.completed
   // Assert
   assert.deepEqual(reported, ['1.1:plain@0', '1.2:secret@1'])
+})
+
+// Value: protects=the run knows that a press went through before the wait for a stop, in which the popup can close; fails_when=the end of the steps is told only with the answer of the call, or a lost answer is told as an end; no_claim=what the run tells of it (ownedChromeExtensionRunOperations.test.ts)
+test('the end of a click is told once its release is answered, while the call still waits for a stop', async () => {
+  // Arrange
+  const ended: unknown[] = []
+  const waiting = executorFor(
+    {},
+    { settleMs: 2_000, onStepsEnded: (...told) => void ended.push(told) },
+  )
+  const lost = executorFor(
+    {
+      'Input.dispatchMouseEvent': ({ type }) => {
+        if (type === 'mouseReleased') throw new Error('The target closed.')
+        return {}
+      },
+    },
+    {
+      onStepsEnded: (clickIndex, failure) =>
+        void ended.push([
+          clickIndex,
+          failure instanceof StudyError && failure.code,
+        ]),
+    },
+  )
+
+  // Act
+  const answer = waiting.executor.run(CLICK)
+  await waitUntil(() => ended.length > 0, 'the end of the steps')
+  openDeclaredPause(waiting.pauses)
+  const { outcome } = await answer
+  await assert.rejects(lost.executor.run(CLICK))
+
+  // Assert
+  assert.equal(outcome, 'paused')
+  assert.deepEqual(ended, [[1], [1, 'CLICK_OUTCOME_UNKNOWN']])
 })

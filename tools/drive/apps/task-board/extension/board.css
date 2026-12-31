@@ -1,0 +1,32 @@
+body {
+  width: 300px;
+  margin: 12px;
+  font: 14px sans-serif;
+}
+ul {
+  margin: 0;
+  padding: 0;
+}
+li {
+  height: 28px;
+  padding: 0 8px;
+  border-bottom: 1px solid #ccc;
+  background: #eee;
+  line-height: 28px;
+  list-style: none;
+  user-select: none;
+}
+.fixed {
+  background: #ccc;
+}
+#finished {
+  height: 28px;
+  border: 1px dashed;
+  line-height: 28px;
+}
+#menu,
+#preview {
+  position: fixed;
+  border: 1px solid;
+  background: #fff;
+}
