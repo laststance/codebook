@@ -2,7 +2,7 @@
 
 Read this after Codebook's `SKILL.md`; its rules for this kind of request hold here too.
 
-Read it whole when the publisher's refusal names a lock, a journal, a recovery, a changed manifest, a missing publication record or CRLF line ends, or when its answer holds one of the names below. The files it keeps may be the learner's: delete, rename or rewrite none of them by hand, never edit the published manifest, never reset an ownership hash to make a step pass, and never rewrite a journal, a lock or a receipt.
+Read it whole when the publisher's refusal names a lock, a journal, a recovery, a changed manifest, a changed or missing file of the Wiki, a missing publication record, another project's Wiki or CRLF line ends, or when its answer holds one of the names below. The files it keeps may be the learner's: delete, rename or rewrite none of them by hand, never edit the published manifest, never reset an ownership hash to make a step pass, and never rewrite a journal, a lock or a receipt.
 
 ## The published Wiki cannot be taken over as it is
 
@@ -16,6 +16,13 @@ if none does, use the `--gone-host "<host>" --gone-space "<space>"` pair that re
 if that computer cannot come back, or it was this computer before its id changed (a reinstall), use the pair that refusal names, the same way and only after the learner confirms that no publisher runs there.
 If recovery refuses an empty journal because the Wiki folder is missing while a folder it names beside it keeps the prior Wiki (a power cut or a system crash stopped a publish after it moved the Wiki there), do not delete the journal: show the learner that refusal, and only once the learner agrees move that folder back to the Wiki folder's path, then run `--recover --project <root> --output <output>` again.
 Where the refusal names several such folders, the publisher cannot tell which was the Wiki last (a change inside a folder does not change the folder’s own time): let the learner choose the one that holds the Wiki they want back, by what each folder holds. Do not manufacture a replacement receipt or silently use historical staging/backup directories as the current baseline.
+
+## The project was renamed, moved or cloned
+
+A Wiki inside the project goes on there: the publisher takes it over when every file is as it was published, and the next publish writes the new path.
+If it refuses a changed or a missing file, it names that file. Show the learner; once they agree, bring the file back as it was published (in a cloned project with `git checkout HEAD -- "<path of the file>"`, by which a change that is not committed is lost), then run the step again.
+If it says that the Wiki belongs to another project or to another folder, leave that Wiki as it is, tell the learner, and use an output folder of this project.
+If it says that a journal was left by a publish in another project folder, run `--recover --project <root> --output <output>`. That recovery carries out nothing of the journal: it checks the published Wiki by its record, puts the journal aside beside the Wiki and names its new path as `journalPutAside`. Tell the learner that path; do not delete the file. If the recovery refuses because the Wiki folder is missing while it names a folder that keeps the prior Wiki, show the learner that refusal, and only once they agree move that folder back, then run it again.
 
 ## CRLF line ends
 
