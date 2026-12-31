@@ -119,7 +119,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedNodeNativeTestReporter, true)
   assert.equal(receipt.isolatedWikiFigure, true)
   assert.equal(checked.extension.version, '0.2.213')
-  assert.equal(checked.extension.apiVersion, '1.81')
+  assert.equal(checked.extension.apiVersion, '1.82')
   assert.equal(checked.entries, 82)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
@@ -1176,16 +1176,16 @@ test('a VSIX whose SKILL.md is over 9,000 bytes is rejected, naming the entry an
   })
 })
 
-// Value: protects=a chat never meets an unfilled setup placeholder: the setup copies and fills in only SKILL.md, so a reference must hold none; fails_when=a VSIX whose references/browser-and-server-runs.md holds {{CODEBOOK_PUBLISHER_PATH}} (hash consistent) passes the package check, or the refusal is not the fixed sentence that names the file; changed_in=Cycle 0169 /gstack-ship pass 2 (Codex P0-2: the refusal printed the matched placeholder, file text, so it now names the file and the kind of refusal only); no_claim=the setup's replacement itself (skillStructure.test.ts and the deployment tests)
+// Value: protects=a chat never meets an unfilled setup placeholder: the setup copies and fills in only SKILL.md, so a reference must hold none; fails_when=a VSIX whose references/wiki-check.md holds {{CODEBOOK_PUBLISHER_PATH}} (hash consistent) passes the package check, or the refusal is not the fixed sentence that names the file; changed_in=Cycle 0169 /gstack-ship pass 2 (Codex P0-2: the refusal printed the matched placeholder, file text, so it now names the file and the kind of refusal only); no_claim=the setup's replacement itself (skillStructure.test.ts and the deployment tests)
 test('a VSIX with a reference holding a setup placeholder is rejected, naming the reference and the kind of refusal', async () => {
   // Arrange
   const entries = new Map(original)
   const reference = entries
-    .get('extension/skills/codebook/references/browser-and-server-runs.md')
+    .get('extension/skills/codebook/references/wiki-check.md')
     .toString('utf8')
   replaceFile(
     entries,
-    'skills/codebook/references/browser-and-server-runs.md',
+    'skills/codebook/references/wiki-check.md',
     Buffer.from(
       `${reference}\nPublish with node {{CODEBOOK_PUBLISHER_PATH}}.\n`,
     ),
@@ -1194,7 +1194,7 @@ test('a VSIX with a reference holding a setup placeholder is rejected, naming th
   // Act / Assert
   await assert.rejects(verifyPackageContent(await readVsixEntries(path)), {
     message:
-      'Bundled skill reference holds a setup placeholder, which only SKILL.md may hold: skills/codebook/references/browser-and-server-runs.md',
+      'Bundled skill reference holds a setup placeholder, which only SKILL.md may hold: skills/codebook/references/wiki-check.md',
   })
 })
 
@@ -1203,11 +1203,11 @@ test('a VSIX with a reference quoting a JSX style object in double braces passes
   // Arrange
   const entries = new Map(original)
   const reference = entries
-    .get('extension/skills/codebook/references/browser-and-server-runs.md')
+    .get('extension/skills/codebook/references/wiki-check.md')
     .toString('utf8')
   replaceFile(
     entries,
-    'skills/codebook/references/browser-and-server-runs.md',
+    'skills/codebook/references/wiki-check.md',
     Buffer.from(
       `${reference}\nA heading may read <h1 style={{ color: 'red' }}>.\n`,
     ),
@@ -1603,7 +1603,7 @@ for (const [label, written, archiveName] of [
   })
 }
 
-// Value: protects=no file of the bundled skill carries a session's endpoint in the forms Codebook itself meets: an IPv6 loopback host or a WebSocket URL (a debugger's or dev server's); fails_when=a VSIX whose references/browser-and-server-runs.md (hash consistent) holds http://[::1]:5173/, ws://127.0.0.1:9229/… or wss://… passes the package check, or the refusal does not name the file; why_new=Cycle 0169 /gstack-ship pass 1 (Codex P2: these forms passed the scan); seam=a real ZIP read by readVsixEntries; no_claim=endpoint forms the pattern does not describe
+// Value: protects=no file of the bundled skill carries a session's endpoint in the forms Codebook itself meets: an IPv6 loopback host or a WebSocket URL (a debugger's or dev server's); fails_when=a VSIX whose references/wiki-check.md (hash consistent) holds http://[::1]:5173/, ws://127.0.0.1:9229/… or wss://… passes the package check, or the refusal does not name the file; why_new=Cycle 0169 /gstack-ship pass 1 (Codex P2: these forms passed the scan); seam=a real ZIP read by readVsixEntries; no_claim=endpoint forms the pattern does not describe
 for (const [label, archiveName, line] of [
   [
     'an IPv6 loopback host',
@@ -1625,18 +1625,18 @@ for (const [label, archiveName, line] of [
     // Arrange
     const entries = new Map(original)
     const reference = entries
-      .get('extension/skills/codebook/references/browser-and-server-runs.md')
+      .get('extension/skills/codebook/references/wiki-check.md')
       .toString('utf8')
     replaceFile(
       entries,
-      'skills/codebook/references/browser-and-server-runs.md',
+      'skills/codebook/references/wiki-check.md',
       Buffer.from(`${reference}\n${line}\n`),
     )
     const path = await writeArchive(entries, archiveName)
     // Act / Assert
     await assert.rejects(
       verifyPackageContent(await readVsixEntries(path)),
-      /Bundled skill contains connection-like or temporary identity material: skills\/codebook\/references\/browser-and-server-runs\.md/,
+      /Bundled skill contains connection-like or temporary identity material: skills\/codebook\/references\/wiki-check\.md/,
     )
   })
 }
@@ -1645,17 +1645,17 @@ for (const [label, archiveName, line] of [
 for (const [label, file, line, archiveName, message] of [
   [
     'a Cookie: header',
-    'skills/codebook/references/browser-and-server-runs.md',
+    'skills/codebook/references/wiki-check.md',
     'Cookie: sid=dummy',
     'reference-cookie-header',
-    'Bundled skill contains connection-like or temporary identity material: skills/codebook/references/browser-and-server-runs.md',
+    'Bundled skill contains connection-like or temporary identity material: skills/codebook/references/wiki-check.md',
   ],
   [
     'a Set-Cookie: header',
-    'skills/codebook/references/browser-and-server-runs.md',
+    'skills/codebook/references/wiki-check.md',
     'Set-Cookie: sid=dummy; HttpOnly',
     'reference-set-cookie-header',
-    'Bundled skill contains connection-like or temporary identity material: skills/codebook/references/browser-and-server-runs.md',
+    'Bundled skill contains connection-like or temporary identity material: skills/codebook/references/wiki-check.md',
   ],
   [
     'a lower-case cookie: header',

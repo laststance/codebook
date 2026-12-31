@@ -330,7 +330,10 @@ test('a php that hangs, one that breaks, one that cannot see Codebook’s script
       'No `php` was found on PATH. Install PHP 8.1 or later, or start the editor where `php` is found.',
   })
   assert.equal(
-    execFileSync('/bin/ps', ['-axo', 'args=']).includes('sleep 47.11'),
+    // The command lines of a busy machine are longer than Node's own limit of 1 MiB.
+    execFileSync('/bin/ps', ['-axo', 'args='], {
+      maxBuffer: 64 * 1024 * 1024,
+    }).includes('sleep 47.11'),
     false,
   )
 })

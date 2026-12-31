@@ -3310,7 +3310,8 @@ for (const { name, prepare } of CALL_ENDS) {
         {
           before: handlersBefore,
           after: signalHandlerCounts(),
-          timersLeft: activeTimerCount() - timersBefore,
+          // Fewer than before is no leak: on a busy machine the limit of an earlier call's `ps` ends only now.
+          timersLeft: Math.max(0, activeTimerCount() - timersBefore),
         },
         { before: [0, 0, 0], after: [0, 0, 0], timersLeft: 0 },
       )

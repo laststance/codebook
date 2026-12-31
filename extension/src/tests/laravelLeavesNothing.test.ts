@@ -126,6 +126,8 @@ test(
     const during = { files: files(), folders: runFolders().length }
     const workers = execFileSync('ps', ['-axo', 'pgid=,command='], {
       encoding: 'utf8',
+      // The command lines of a busy machine are longer than Node's own limit of 1 MiB.
+      maxBuffer: 64 * 1024 * 1024,
     })
       .split('\n')
       .filter((line) => line.includes(`-S 127.0.0.1:${phpPort}`)).length

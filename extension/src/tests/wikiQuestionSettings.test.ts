@@ -394,10 +394,12 @@ test('a YAML file of a megabyte that names a secret on every line is masked at o
   const lines = Array.from({ length: 40_000 }, () => 'name: DB_PASSWORD one')
 
   // Act
-  const startedAt = performance.now()
+  const before = process.cpuUsage()
   const masked = maskSecretSourceValues(lines, 'big.yml')
 
   // Assert
   assert.equal(masked.length, 40_000)
-  assert.ok(performance.now() - startedAt < 3_000)
+  const { user, system } = process.cpuUsage(before)
+  // gstack-timing-ok: this counts the process's own time, not the clock, so a busy machine changes nothing
+  assert.ok(user + system < 3_000_000)
 })

@@ -29,6 +29,19 @@ test('the build and the README name MCP API 1.82 as current', async () => {
   )
 })
 
+// Value: protects=whoever raises the version learns within minutes that the check of the package still expects the old one, which only the gate runs; fails_when=that literal and the constant differ
+test('the check of the package expects the MCP API of this build', async () => {
+  // Arrange
+  const check = await readFile(
+    join(__dirname, '..', '..', 'scripts', 'tests', 'package.test.mjs'),
+    'utf8',
+  )
+  // Act
+  const expected = /extension\.apiVersion, '([\d.]+)'/.exec(check)?.[1]
+  // Assert
+  assert.equal(expected, API_VERSION)
+})
+
 test('the bundled skill and the README name skill 1.1.28 as current', async () => {
   // Arrange
   const readme = await readReadme()
