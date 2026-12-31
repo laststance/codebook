@@ -55,6 +55,7 @@ import { openWithoutFollowing } from './utils/openWithoutFollowing'
 import { passIfMissing } from './utils/passIfMissing'
 import { readUpToLimit } from './utils/readUpToLimit'
 import type { RecordedFileId } from './utils/recordedFileId'
+import { resolveRealPath } from './utils/resolveRealPath'
 import {
   runForSkillHost,
   allowHomeSkillDirectorySymlinks,
@@ -3174,6 +3175,44 @@ async function assertUnownedSkillFolderEmpty(
   )
 }
 
+/**
+ * Refuses the first setup of a chat whose skill folder is, through a link, the folder in which Codebook keeps its skill for the other chat of the editor ({@link SkillHostDefinition.neighbour}): a receipt owns a folder for one chat, and the refusal for an unknown folder would call Codebook's own copy the learner's and send them in a circle.
+ * Called by {@link deploySkill} for a chat without a receipt, before it looks at what is in the folder.
+ * @param destination - The skill folder of the running chat.
+ * @param storageRoot - Codebook's private storage, which holds the receipts of both chats.
+ * @param homeRoot - The home folder.
+ * @throws One sentence that names both folders and the way to two of them.
+ * @example await refuseSharedSkillFolder(destination, '/private', '/home') // settles where each chat has a folder of its own
+ */
+async function refuseSharedSkillFolder(
+  destination: VerifiedSkillDestination,
+  storageRoot: string,
+  homeRoot: string,
+): Promise<void> {
+  const { neighbour } = currentSkillHost()
+  if (!neighbour) return
+  const other = await runForSkillHost(neighbour, async () => ({
+    folder: skillFolderPath(homeRoot),
+    label: hostLabel(),
+    removalCommand: removalCommand(),
+  }))
+  const [ownFolder, otherFolder] = await Promise.all(
+    [destination.workingDirectory, other.folder].map(resolveRealPath),
+  ).catch(() => [])
+  // A folder that does not exist, or one for each chat.
+  if (ownFolder === undefined || ownFolder !== otherFolder) return
+  // An unreadable receipt of the other chat is that chat's own refusal.
+  const isPlacedForOther = await hasInstalledForHost(
+    neighbour,
+    storageRoot,
+    homeRoot,
+  ).catch(() => false)
+  if (!isPlacedForOther) return
+  throw new Error(
+    `${dirname(destination.targetPath)} and ${other.folder} are one folder here, through a link, and Codebook keeps its skill there for ${other.label}. Codebook can look after one folder for one chat only, so it set up nothing for ${hostLabel()}. To use both chats, run ${other.removalCommand}, put a real folder in the place of the link, then run ${SET_UP_AI_CHAT_COMMAND} again.`,
+  )
+}
+
 /** Validates an existing `SKILL.md` file against `receipt` before planning a multi-file setup transaction. */
 function assertOwnedEntryMatchesReceipt(
   destination: VerifiedSkillDestination,
@@ -3335,6 +3374,8 @@ async function deploySkill(
       homeRoot,
       initialDestination,
     )
+    if (!receipt)
+      await refuseSharedSkillFolder(destination, storageRoot, homeRoot)
     const current = await prepareSetupEntryAndCleanStages(
       destination,
       receipt,

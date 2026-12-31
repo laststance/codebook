@@ -14,8 +14,10 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import {
+  deployClaudeSkill,
   deployCodexSkill,
   hasInstalledCodexSkill,
+  removeManagedClaudeSkill,
   removeManagedCodexSkill,
   verifyManagedCodexSkill,
 } from '../cursorSkillDeployment'
@@ -163,6 +165,69 @@ test(
     ])
   },
 )
+
+/** The two chats of VS Code whose skill folders a learner can lead to one place, by the name of their folder in the home folder. */
+const CHATS = {
+  '.claude': {
+    label: 'Claude Code',
+    removalCommand: 'Codebook: Remove Managed Claude Code Setup',
+    deploy: deployClaudeSkill,
+    remove: removeManagedClaudeSkill,
+  },
+  '.agents': {
+    label: 'Codex',
+    removalCommand: 'Codebook: Remove Managed Codex Setup',
+    deploy: deployCodexSkill,
+    remove: removeManagedCodexSkill,
+  },
+}
+for (const { linked, folder, first, second } of [
+  { linked: '.claude', folder: '.agents', first: '.claude', second: '.agents' },
+  { linked: '.agents', folder: '.claude', first: '.claude', second: '.agents' },
+  { linked: '.claude', folder: '.agents', first: '.agents', second: '.claude' },
+] as const)
+  // Value: protects=a learner who keeps the skills of both chats in one folder through a link and allowed Codebook to follow it: the second setup says that the folder is one and serves one chat, and doing what it says ends with both chats set up; fails_when=Codebook calls its own copy a folder it knows nothing about, or its advice leads back to the same refusal
+  test(
+    `with ~/${linked}/skills as a link to ~/${folder}/skills, the setup of ${CHATS[second].label} after ${CHATS[first].label} says that they are one folder, and both work once they are two`,
+    { skip: process.platform === 'win32' },
+    async (context) => {
+      // Arrange
+      const { extensionPath, storageRoot, homeRoot } = await fixture(context)
+      const options = { allowHomeDirectorySymlinks: true }
+      const link = join(homeRoot, linked, 'skills')
+      await mkdir(join(homeRoot, folder, 'skills'), {
+        recursive: true,
+        mode: 0o700,
+      })
+      await mkdir(join(homeRoot, linked), { mode: 0o700 })
+      await symlink(join('..', folder, 'skills'), link)
+      const setUp = (chat: keyof typeof CHATS): Promise<string> =>
+        CHATS[chat]
+          .deploy(extensionPath, storageRoot, homeRoot, options)
+          .then(({ status }) => status, thrownMessage)
+      const skillFolderOf = (chat: keyof typeof CHATS): string =>
+        join(homeRoot, chat, 'skills', 'codebook')
+      // Act
+      const placed = await setUp(first)
+      const refusal = await setUp(second)
+      await CHATS[first].remove(storageRoot, homeRoot, options)
+      await rm(link)
+      await mkdir(link, { mode: 0o700 })
+      await setUp(first)
+      await setUp(second)
+      // Assert
+      assert.equal(placed, 'installed')
+      assert.equal(
+        refusal,
+        `${skillFolderOf(second)} and ${skillFolderOf(first)} are one folder here, through a link, and Codebook keeps its skill there for ${CHATS[first].label}. Codebook can look after one folder for one chat only, so it set up nothing for ${CHATS[second].label}. To use both chats, run ${CHATS[first].removalCommand}, put a real folder in the place of the link, then run Codebook: Set Up AI Chat again.`,
+      )
+      for (const chat of [first, second])
+        assert.deepEqual(await readdir(skillFolderOf(chat)), [
+          'SKILL.md',
+          'references',
+        ])
+    },
+  )
 
 // Value: protects=the removal takes Codebook's skill alone out of a folder that other agents share, and the window load stops looking for it afterwards; fails_when=a neighbouring skill or the shared folder goes too, Codebook's skill stays, or the receipt still says installed
 test('Codex removal deletes only the skill that Codebook placed', async (context) => {

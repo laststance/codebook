@@ -15,6 +15,8 @@ type SkillHostDefinition = {
   label: string
   /** The removal command's title, which refusals name as the one to run again. */
   removalCommand: string
+  /** The other chat of the same editor for which Codebook places a skill, whose folder can be this one through a link of the learner's. */
+  neighbour?: SkillHost
 }
 
 /** The one table of host differences; Cursor's values are the ones the skill deployment always had. */
@@ -44,6 +46,7 @@ const SKILL_HOSTS: Record<SkillHost, SkillHostDefinition> = {
     receiptFolderName: 'claude-skill',
     label: 'Claude Code',
     removalCommand: 'Codebook: Remove Managed Claude Code Setup',
+    neighbour: 'codex',
   },
   // Antigravity's Agent panel reads `~/.gemini/config/skills`, shared by its App, CLI and IDE; the older `~/.gemini/antigravity/skills` gave no `/codebook` entry in IDE 2.10.0 (Issue 412, experiment E1).
   antigravity: {
@@ -64,6 +67,7 @@ const SKILL_HOSTS: Record<SkillHost, SkillHostDefinition> = {
     receiptFolderName: 'codex-skill',
     label: 'Codex',
     removalCommand: 'Codebook: Remove Managed Codex Setup',
+    neighbour: 'claude',
   },
 }
 
