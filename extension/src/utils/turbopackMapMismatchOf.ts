@@ -28,7 +28,7 @@ type MappedStatement = {
 
 /** A name, a number or a quoted text, where a text begins with one. */
 const WORD =
-  /([\p{ID_Start}$_][\p{ID_Continue}$]*)|(\d[\w.]*)|"([^"\\\n]*)"|'([^'\\\n]*)'/uy
+  /([\p{ID_Start}$_][\p{ID_Continue}$]*)|(0[xXoObB]\w*|\d[\d_.]*(?:[eE][+-]?\d[\d_]*)?\w*)|"([^"\\\n]*)"|'([^'\\\n]*)'/uy
 /** Every whole name of a text, keywords and the words of its quoted texts included. */
 const NAMES = /[\p{ID_Start}$_][\p{ID_Continue}$]*/gu
 /** How Turbopack writes the use of an import: the module's object, and the name it exports unless the whole module was imported. */
@@ -150,9 +150,16 @@ function namesOnLinesOf(
   pairs: readonly WordPair[],
   { text }: PlacedText,
 ): ReadonlySet<string> {
-  const places = pairs.map(({ readAt }) => readAt)
-  const start = text.lastIndexOf('\n', Math.min(...places) - 1) + 1
-  const end = text.indexOf('\n', Math.max(...places))
+  // A table of data can hold more places than a call takes arguments.
+  const [first, last] = pairs.reduce(
+    ([least, most], { readAt }) => [
+      Math.min(least, readAt),
+      Math.max(most, readAt),
+    ],
+    [text.length, 0],
+  )
+  const start = text.lastIndexOf('\n', first - 1) + 1
+  const end = text.indexOf('\n', last)
   return new Set(text.slice(start, end < 0 ? undefined : end).match(NAMES))
 }
 

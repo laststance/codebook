@@ -657,6 +657,81 @@ test('a statement with a variable whose name is part of the one the map names is
   assert.equal(answerOf(proof), 'map-of-another-build')
 })
 
+// Value: protects=a stop on a very large table is proven as any other; fails_when=its places are handed to one call, which ends the run with a stack that is too small
+test('a statement of two hundred thousand names is proven', () => {
+  // Arrange
+  const text = `const table = [${'row, '.repeat(200_000)}]`
+  const chunk = madeTurbopackChunk([
+    totalModule({
+      code: text,
+      source: { address: 'file:///work/shop/lib/total.ts', text },
+    }),
+  ])
+
+  // Act
+  const proof = pauseAt(chunk, 'const table', { sourceText: text })
+
+  // Assert
+  assert.equal(answerOf(proof), '[project]/lib/total.ts [app-rsc] (ecmascript)')
+})
+
+// Value: protects=a line that computes with another number than the learner reads is refused, however the number is written; fails_when=a number ends at the sign of its exponent and counts as none
+test('a statement with another small number than the source is refused', () => {
+  // Arrange
+  const text = 'const least = 1e-8\nconst most = 0xe - 1'
+  const chunk = madeTurbopackChunk([
+    totalModule({
+      code: text,
+      source: { address: 'file:///work/shop/lib/total.ts', text },
+    }),
+  ])
+  const pauseBeside = (words: string, ran: string) =>
+    answerOf(
+      pauseAt(
+        { ...chunk, scriptText: chunk.scriptText.replace(words, ran) },
+        ran,
+        { sourceText: text },
+      ),
+    )
+
+  // Act
+  const answers = [
+    pauseBeside('const least = 1e-8', 'const least = 1e-9'),
+    // The same number, written otherwise.
+    pauseBeside('const least = 1e-8', 'const least = 1E-08'),
+    pauseBeside('const most = 0xe - 1', 'const most = 0xe - 1'),
+  ]
+
+  // Assert
+  assert.deepEqual(answers, [
+    'map-of-another-build',
+    '[project]/lib/total.ts [app-rsc] (ecmascript)',
+    '[project]/lib/total.ts [app-rsc] (ecmascript)',
+  ])
+})
+
+// Value: protects=the other tests of this file: a made-up map leads each word to its own place; fails_when=the second of two same words on a line is mapped at the first
+test('the made-up map leads two same words of a line to two places', () => {
+  // Arrange
+  const text = 'sum(sum)'
+  const { mappings } = madeMap({
+    code: text,
+    source: { address: 'file:///work/shop/lib/total.ts', text },
+  })
+  const places: number[][] = []
+
+  // Act
+  walkSourceMapSegments(String(mappings), ({ generatedColumn, original }) => {
+    places.push([generatedColumn, original!.column])
+  })
+
+  // Assert
+  assert.deepEqual(places, [
+    [0, 0],
+    [4, 4],
+  ])
+})
+
 // Value: protects=code that the compiler added at a line of the file is no run of that line; fails_when=a statement without any word of the source counts because its module is the right one; seam=the React Compiler keeps values in `$[1]`
 test('a statement of the compiler inside a proven module is refused as its own', () => {
   // Arrange

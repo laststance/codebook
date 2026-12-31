@@ -45,8 +45,9 @@ const CHUNK_FORMS: Record<
   object: { start: 'module.exports = {\n\n', between: ',\n', end: ',\n\n};' },
 }
 
-/** A word that stands in both texts, or the use of an import with the name it exports. */
-const WORD = /__TURBOPACK__[\w$]+(?:\["([^"]+)"\])?|[A-Za-z_$][\w$]*|\d+/g
+/** A word that stands in both texts, a whole number (`1e-8`), or the use of an import with the name it exports. */
+const WORD =
+  /__TURBOPACK__[\w$]+(?:\["([^"]+)"\])?|[A-Za-z_$][\w$]*|\d[\w.]*(?:(?<=[eE])[+-]\d+)?/g
 /** The words that a map gives no name. */
 const KEYWORDS = new Set([
   'const',
@@ -103,15 +104,14 @@ export function madeMap({
     if (/^(?:var __TURBOPACK__|__turbopack_context__)/.test(line)) return ''
     let column = 0
     const segments: string[] = []
-    for (const [written, exported] of line.matchAll(WORD)) {
+    for (const { 0: written, 1: exported, index } of line.matchAll(WORD)) {
       const word = exported ?? written
       const at = source.text.indexOf(word, read)
       if (at < 0) continue
       read = at + word.length
-      const generated = line.indexOf(written, column)
       const original = placeAt(source.text, at)
       let segment = [
-        generated - column,
+        index - column,
         0,
         original.line - previous.line,
         original.column - previous.column,
@@ -124,7 +124,7 @@ export function madeMap({
         previous.name = names.indexOf(word)
       }
       segments.push(segment)
-      column = generated
+      column = index
       previous.line = original.line
       previous.column = original.column
     }
