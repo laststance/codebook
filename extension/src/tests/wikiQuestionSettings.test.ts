@@ -400,6 +400,7 @@ test('a YAML file of a megabyte that names a secret on every line is masked at o
   // Assert
   assert.equal(masked.length, 40_000)
   const { user, system } = process.cpuUsage(before)
-  // gstack-timing-ok: this counts the process's own time, not the clock, so a busy machine changes nothing
-  assert.ok(user + system < 3_000_000)
+  const usedMs = Math.round((user + system) / 1_000)
+  // gstack-timing-ok: the process's own time, not the clock. The time grows with the lines: 0.4 s here on a Mac, 0.65 s with coverage and about 3 s with coverage on a slow runner of GitHub's, which a bound of 3 s refused twice (2026-12-31); one that grows with their square takes minutes
+  assert.ok(usedMs < 15_000, `the masking took ${usedMs} ms`)
 })
