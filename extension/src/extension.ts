@@ -5510,8 +5510,11 @@ export function activate(
     }
     return place
   }
-  /** Names the host of the next Wiki run: the editor's own, or in VS Code the chat the learner chose ({@link createWikiChatChoice}), which may ask once. @returns `undefined` when the learner dismissed the question, so nothing starts. @example await chooseWikiRunHost() // => 'claude' */
-  const chooseWikiRunHost = async (): Promise<WikiUpdateHost | undefined> => {
+  /** Names the host of the next Wiki run: the editor's own, or in VS Code the chat the learner chose ({@link createWikiChatChoice}), which may ask once. @param settled - The chat that a refused start or the modal named already; nothing is asked then. @returns `undefined` when the learner dismissed the question, so nothing starts. @example await chooseWikiRunHost() // => 'claude' */
+  const chooseWikiRunHost = async (
+    settled?: WikiUpdateHost,
+  ): Promise<WikiUpdateHost | undefined> => {
+    if (settled !== undefined) return settled
     if (wikiHost !== 'vscode') return wikiHost
     const chat = await wikiChatChoice.choose()
     return chat && WIKI_CHAT_HOSTS[chat]
@@ -5550,7 +5553,7 @@ export function activate(
         const place = await wikiRunPlaceFor(confirmed)
         if (!place) return
         const { projectRoot, wikiOutput } = place
-        const host = confirmed?.host ?? (await chooseWikiRunHost())
+        const host = await chooseWikiRunHost(confirmed?.host)
         // The learner dismissed the question which chat takes the request.
         if (host === undefined) return
         // Fail fast before checking files or claiming a marker if the chat cannot take the request (an Antigravity or Devin Desktop build without its panel commands, a Claude Code extension that is missing or too old, a missing Codex extension).
@@ -6056,7 +6059,7 @@ export function activate(
         const startFolderGeneration = workspaceFolderGeneration
         const removalsBefore = skillRemovalsNow()
         const { projectRoot, wikiOutput } = await wikiRunPlace()
-        const host = confirmedHost ?? (await chooseWikiRunHost())
+        const host = await chooseWikiRunHost(confirmedHost)
         // The learner dismissed the question which chat takes the request.
         if (host === undefined) return
         askedHost = host

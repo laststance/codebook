@@ -159,6 +159,11 @@ export const CODEX_OUTSIDE_BRIDGE_WORDS: BridgeWords = {
   otherFolder: undefined,
 }
 
+/** Waits until a signal is aborted, also when it is already; {@link findWindow} holds a chat with it that keeps its one tool. @example await untilAborted(AbortSignal.abort()) // at once */
+async function untilAborted(signal: AbortSignal): Promise<void> {
+  if (!signal.aborted) await once(signal, 'abort')
+}
+
 /**
  * Finds the instance of the session's window for {@link runClaudeMcpBridge}. While the window has no setup for the folder, the chat is answered here ({@link serveIdleWindow}): until its server is there, or, for a chat that keeps the tools it began with, until the chat ends.
  * @param agentDir - The folder holding the descriptors and the marks.
@@ -209,7 +214,7 @@ async function findWindow(
       if (!server || !setUpSince) return server
       // This chat keeps its one tool: it is told of the setup and not handed over.
       sentence = setUpSince(projectDir)
-      if (!chatGone.aborted) await once(chatGone, 'abort')
+      await untilAborted(chatGone)
       return undefined
     },
     undefined,

@@ -685,13 +685,15 @@ export function installWikiUpdateStatus(
   ): void => {
     if (element.getAttribute(name) !== value) element.setAttribute(name, value)
   }
+  /** Tells whether the run on the page waits for its request to be pasted, so that a press copies it again; asked by {@link showUpdateLink}. @param isRunning - Whether the sentence on the page is that of a run in progress. @example isRequestWaiting(false) // => false */
+  const isRequestWaiting = (isRunning: boolean): boolean =>
+    isRunning &&
+    lastAnswer?.state === 'running' &&
+    lastAnswer.requestCopiedAt !== undefined
   /** Holds the update link back while a run is active, unless a press copies the run's request once more; it stays a focusable link, and its label and the status line say why. Called by {@link show} on every look and press; it writes an attribute only when its value changes. @param isRunning - Whether the sentence on the page is that of a run in progress. @returns Nothing; a page without the link is left alone. @example showUpdateLink(true) // the link reads "Updating…" and is `aria-disabled` */
   const showUpdateLink = (isRunning: boolean): void => {
     if (!updateLink) return
-    isCopyOffered =
-      isRunning &&
-      lastAnswer?.state === 'running' &&
-      lastAnswer.requestCopiedAt !== undefined
+    isCopyOffered = isRequestWaiting(isRunning)
     const label = updateLinkText(isRunning)
     if (updateLink.textContent !== label) updateLink.textContent = label
     if (isRunning && !isCopyOffered)
