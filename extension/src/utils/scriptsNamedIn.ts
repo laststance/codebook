@@ -9,7 +9,7 @@ const COMMAND_OF_MANY =
 /** A script with its arguments, as such a runner takes it. */
 const SCRIPT_WITH_ARGUMENTS = /(["'])\s*([^\s"']+)[^"']*\1/g
 /** What stands between the commands of a script; `concurrently` takes each of its own in quotes. */
-const BETWEEN_COMMANDS = /["'`;&|()\n]+/
+export const BETWEEN_COMMANDS = /["'`;&|()\n]+/
 /** How `concurrently` writes a script of the project: `npm:dev:next`. */
 const RUNNER_REFERENCE = /^(?:npm|pnpm|yarn|bun|node):/
 /** Programs that run every script they are given. */

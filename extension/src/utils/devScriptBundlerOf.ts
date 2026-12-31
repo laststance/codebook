@@ -1,5 +1,6 @@
 import { startsNextWithTurbopack } from './nextVersionSupport'
 import type { NextDevScript } from './readNextDevPreparation'
+import { BETWEEN_COMMANDS, type NamedScript } from './scriptsNamedIn'
 
 /** The options of `next dev` that name a bundler, each with the bundler it names. */
 const BUNDLER_OPTIONS = {
@@ -59,9 +60,6 @@ function bundlerOptionsInText(text: string): NextBundlerOption[] {
   return [...new Set(named)].filter(isBundlerOption)
 }
 
-/** What stands between the commands of a script. */
-const BETWEEN_COMMANDS = /["'`;&|()\n]+/
-
 /** Whether a text starts Next more than once and names a bundler for some of them alone: nobody can say which one is the learner's. Called by {@link bundlerInTexts}. @example isBundlerOpen('next dev & next dev --webpack', (command) => /next dev/.test(command)) // => true */
 function isBundlerOpen(
   text: string,
@@ -74,6 +72,30 @@ function isBundlerOpen(
   )
 }
 
+/** Gives the bundler on which the scripts agree that a text names and that start Next. Called by {@link bundlerInTexts}. @example bundlerOfNamed([{ name: 'dev:next', text: 'next dev --webpack' }], (text) => /next dev/.test(text))?.option // => '--webpack' */
+function bundlerOfNamed(
+  named: readonly NamedScript[],
+  startsNext: (command: string) => boolean,
+): NextBundler | undefined {
+  const starts = named.filter(({ text }) => startsNext(text))
+  // A script without an option, or with several, agrees with none.
+  const options = new Set(
+    starts.map(({ text }) => {
+      const [option, ...others] = bundlerOptionsInText(text)
+      return others.length > 0 || isBundlerOpen(text, startsNext)
+        ? undefined
+        : option
+    }),
+  )
+  const [option] = options
+  return option !== undefined && options.size === 1
+    ? bundlerOfOption(
+        option,
+        `Codebook cannot follow the dev script, and the script \`${starts[0]!.name}\` that it names runs \`next dev ${option}\`.`,
+      )
+    : undefined
+}
+
 /** Gives the bundler of the one option that a script names which Codebook cannot follow. Without one the project's scripts that it names decide, when those that start Next agree on one option. Called by {@link devScriptBundlerOf}. @example bundlerInTexts({ state: 'unread', text: 'run-p dev:*', named: [{ name: 'dev:next', text: 'next dev --webpack' }] })?.option // => '--webpack' */
 function bundlerInTexts({
   text = '',
@@ -84,36 +106,15 @@ function bundlerInTexts({
     NEXT_DEV_IN_TEXT.test(script) ||
     (!isNextAScript && NEXT_WITH_OPTIONS_IN_TEXT.test(script))
   const [own, ...others] = bundlerOptionsInText(text)
-  if (own !== undefined)
-    return others.length > 0 || isBundlerOpen(text, startsNext)
-      ? undefined
-      : bundlerOfOption(
-          own,
-          `Codebook cannot follow the dev script, and its text names \`${own}\`.`,
-        )
-  // A `next dev` of its own without an option starts what Next chooses, whatever the scripts beside it start.
-  if (startsNext(text)) return undefined
-  const starts = named
-    .filter((script) => startsNext(script.text))
-    .map((script) => ({
-      ...script,
-      options: bundlerOptionsInText(script.text),
-    }))
-  const [first] = starts
-  const option = first?.options[0]
-  // A script without an option, or with several, agrees with none.
-  const isAgreed = starts.every(
-    ({ text: script, options }) =>
-      options.length === 1 &&
-      options[0] === option &&
-      !isBundlerOpen(script, startsNext),
-  )
-  return first !== undefined && option !== undefined && isAgreed
-    ? bundlerOfOption(
-        option,
-        `Codebook cannot follow the dev script, and the script \`${first.name}\` that it names runs \`next dev ${option}\`.`,
+  if (own === undefined)
+    // A `next dev` of its own without an option starts what Next chooses, whatever the scripts beside it start.
+    return startsNext(text) ? undefined : bundlerOfNamed(named, startsNext)
+  return others.length > 0 || isBundlerOpen(text, startsNext)
+    ? undefined
+    : bundlerOfOption(
+        own,
+        `Codebook cannot follow the dev script, and its text names \`${own}\`.`,
       )
-    : undefined
 }
 
 /** Gives the bundler that an option names, with the option. @example bundlerOfOption('--turbo', 'The dev script runs `next dev --turbo`.').bundler // => 'turbopack' */
