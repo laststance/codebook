@@ -1,215 +1,29 @@
 import assert from 'node:assert/strict'
-import { test, type TestContext } from 'node:test'
+import { test } from 'node:test'
 
 import { LearningLibrary } from '../learningLibrary'
-import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { captureStudy } from '../utils/captureStudy'
 import { describeRunGaps } from '../utils/describeRunGaps'
 import { journaledBindingOfSnapshot } from '../utils/journaledBindingOfSnapshot'
 
+import type { ConfiguredRuntimeHarness } from './utils/configuredRuntimeHarness'
 import {
-  configuredRuntimeHarness,
-  type ConfiguredRuntimeHarness,
-} from './utils/configuredRuntimeHarness'
+  CLOSE_BY_KEY,
+  endOf,
+  FIVE_LINES_MAP,
+  goOn,
+  makeRun,
+  nextPause,
+  openRun,
+  openRunWithFileOfPress,
+  OPERATION_ACTION,
+  pageRunsLine,
+  plain,
+  press,
+  serverRunsLine,
+} from './utils/operationStopsHarness'
 import { recordedRunInService } from './utils/recordedRunInService'
-
-const OPERATION_ACTION = 'repository-operation'
-const SUBMIT: RepositoryOperation = {
-  kind: 'click',
-  title: 'Create Booking',
-  selector: 'button[type=submit]',
-}
-const SHOW: RepositoryOperation = { ...SUBMIT, title: 'Show the bookings' }
-const CLOSE_BY_KEY: RepositoryOperation = {
-  kind: 'press',
-  title: 'Close the dialog',
-  key: 'Escape',
-}
-/** A required value of the harness page at a stop. */
-const ENABLED_STOP = [
-  { path: 'enabled', mode: 'value', required: true },
-] as const
-/** A file with code on lines 1, 3 and 5, and the map that sends each generated line to the source line of the same number, line 3 also at columns 5 and 15. */
-const FIVE_LINES =
-  'var nextTheme = "dark";\nvar second = 1;\nvar enabled = false;\nvar fourth = 1;\nvar fifth = 1;\n'
-const FIVE_LINES_MAP = 'AAAA;AACA;AACA,IAAI,UAAU;AACd;AACA'
-
-/** Copies a value out of the run module's realm, whose objects a strict deep comparison would not take for this realm's. @example plain(run.view().failures) // [] */
-function plain<Value>(value: Value): Value {
-  return JSON.parse(JSON.stringify(value))
-}
-
-/** The side that runs a stop, and its line. */
-type Stop = {
-  side?: 'browser' | 'server'
-  line: number
-  column?: number
-  operation?: number
-}
-
-/**
- * Makes a version 3 run over {@link FIVE_LINES} whose page answers each click at once, so that a test alone says which line runs when.
- * @example const harness = await makeRun(context, [{ line: 1 }, { line: 3 }])
- */
-async function makeRun(
-  context: TestContext,
-  [first, ...others]: [Stop, ...Stop[]],
-  operation = SUBMIT,
-): Promise<ConfiguredRuntimeHarness> {
-  const stops = [first, ...others]
-  assert.equal(first.line, 1)
-  const hasServerStop = stops.some(({ side }) => side === 'server')
-  const harness = await configuredRuntimeHarness(
-    context,
-    undefined,
-    others.map(({ line, column }) => ({
-      line,
-      column: column ?? 1,
-      inspections: [...ENABLED_STOP],
-    })),
-    {
-      mappings: FIVE_LINES_MAP,
-      fixture: { source: FIVE_LINES, citationEndLine: 5 },
-      operations: {
-        operations: stops.some((stop) => stop.operation === 2)
-          ? [operation, SHOW]
-          : [operation],
-        stopOperations: stops.map((stop) => stop.operation ?? 1),
-        stopParticipants: stops.map(({ side }) => side ?? 'browser'),
-      },
-      ...(hasServerStop
-        ? {
-            participant: first.side ?? 'browser',
-            serverSeal: 'rsc' as const,
-            serverRuntime: { route: '/bookings' },
-            entryPath: '/bookings',
-          }
-        : {}),
-    },
-  )
-  harness.suppressInputPause()
-  harness.suppressNextPause()
-  return harness
-}
-
-/** Makes a run ({@link makeRun}) and opens it for its first operation. @example const harness = await openRun(context, [{ line: 1 }, { line: 3 }]) */
-async function openRun(
-  context: TestContext,
-  stops: [Stop, ...Stop[]],
-  operation = SUBMIT,
-): Promise<ConfiguredRuntimeHarness> {
-  const harness = await makeRun(context, stops, operation)
-  await harness.run.prepare()
-  return harness
-}
-
-/** Opens a run whose second stop lies in a file that the page loads only with the press (`harness.loadStopFile('dialog')`). @example const harness = await openRunWithFileOfPress(context) */
-async function openRunWithFileOfPress(
-  context: TestContext,
-): Promise<ConfiguredRuntimeHarness> {
-  const harness = await configuredRuntimeHarness(
-    context,
-    undefined,
-    [{ line: 1, column: 1, inspections: [...ENABLED_STOP] }],
-    {
-      adapter: 'vite-dev',
-      additionalStopFile: 'src/dialog.tsx',
-      isStopFileUnloaded: true,
-      operations: { operations: [SUBMIT], stopOperations: [1, 1] },
-    },
-  )
-  harness.suppressInputPause()
-  harness.suppressNextPause()
-  await harness.run.prepare()
-  return harness
-}
-
-/** Sends the next operation and waits until the page answered it. @example await press(harness, 1) */
-async function press(
-  { run }: ConfiguredRuntimeHarness,
-  operation: number,
-): Promise<void> {
-  run.action(`press-${operation}`, OPERATION_ACTION)
-  await waitUntil(
-    () => run.view().operations?.[operation - 1]?.ack === 'yes',
-    `the page's answer to operation ${operation}`,
-  )
-}
-
-/** The page runs a line that holds a breakpoint; `hitBreakpointIds` are the ones the debugger names. @example pageRunsLine(harness, 3) */
-function pageRunsLine(
-  harness: ConfiguredRuntimeHarness,
-  line: number,
-  column = 1,
-  hitBreakpointIds?: number[],
-): void {
-  assert.equal(harness.isLineWatched(line), true)
-  harness.emitCdpPauseAt({
-    scriptId: 'actual',
-    lineNumber: line - 1,
-    columnNumber: column - 1,
-    functionName: 'press',
-    hitBreakpoints: ['mapped-source'],
-  })
-  harness.emitStopped({ hitBreakpointIds, source: { line, column } })
-}
-
-/** The server runs a line that holds a breakpoint. @example serverRunsLine(harness, 3) */
-function serverRunsLine(harness: ConfiguredRuntimeHarness, line: number): void {
-  assert.equal(harness.isLineWatched(line), true)
-  harness.server!.hit({
-    generated: { line: line - 1, column: 0 },
-    source: { line, column: 1 },
-  })
-}
-
-/** Waits for the pause after the ones shown so far, and says which declared stop it is. @example await nextPause(harness, 0) // 1 for the stop declared second */
-async function nextPause(
-  { run }: ConfiguredRuntimeHarness,
-  shownBefore: number,
-): Promise<number | undefined> {
-  const snapshot = await waitUntil(
-    () => {
-      const view = run.view()
-      if (view.failures.length) throw new Error(view.failures.join('; '))
-      return view.status.startsWith('paused-')
-        ? view.snapshots[shownBefore]
-        : undefined
-    },
-    `pause ${shownBefore + 1}`,
-  )
-  return snapshot.declaredIndex
-}
-
-/** Presses Continue at the pause shown last. @example await goOn(harness) */
-async function goOn({ run }: ConfiguredRuntimeHarness): Promise<void> {
-  const { participant, pause } = run.view().snapshots.at(-1)!
-  await run.continue(participant, pause)
-  await waitUntil(
-    () => !run.view().status.startsWith('paused-'),
-    'the run goes on',
-  )
-}
-
-/** Lets the wait for the stops that are left pass, and gives the run's end. @example await endOf(harness) */
-async function endOf(harness: ConfiguredRuntimeHarness) {
-  const { run } = harness
-  if (run.view().status === 'acting') harness.advance(20_000)
-  await waitUntil(
-    () => ['completed', 'failed'].includes(run.view().status),
-    'the end of the run',
-  )
-  await run.stop()
-  const view = run.view()
-  return plain({
-    failures: view.failures,
-    pauses: view.snapshots.map(({ declaredIndex }) => declaredIndex),
-    notReached: (view.stopsNotReached ?? []).map(({ declaredIndex, reason }) =>
-      [declaredIndex, reason].join(' '),
-    ),
-  })
-}
 
 // Value: protects=a press whose first declared line never runs still shows the second one with its value, after no wait, and names the first one as not reached; fails_when=the breakpoint of a later stop is set only once the stop declared before it paused, so one wrong guess costs the learner every value of the run; no_claim=a real debugger (the harness stands in for the page and js-debug)
 test('a declared stop whose line never runs costs no other stop of the same press', async (context) => {
@@ -929,7 +743,7 @@ test('of a server line that is declared twice and runs once, the second stop is 
   })
 })
 
-/** The mappings of {@link FIVE_LINES} in a module that the server parsed again, whose generated code has one line more. */
+/** The mappings of the run's five lines in a module that the server parsed again, whose generated code has one line more. */
 const MAP_OF_MODULE_PARSED_AGAIN = `;${FIVE_LINES_MAP}`
 
 for (const { what, renew } of [

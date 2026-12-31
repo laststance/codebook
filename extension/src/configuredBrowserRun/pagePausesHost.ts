@@ -14,6 +14,8 @@ export interface PagePausesHost {
   readonly evidence: ConfiguredBrowserRun['evidence']
   readonly expectedStops: ConfiguredBrowserRun['expectedStops']
   readonly isAppLibraryServerStop: ConfiguredBrowserRun['isAppLibraryServerStop']
+  readonly judgeStop: ConfiguredBrowserRun['judgeStop']
+  readonly keepReceipt: ConfiguredBrowserRun['keepReceipt']
   readonly journalResumedHit: ConfiguredBrowserRun['journalResumedHit']
   readonly journalScriptUrlOf: ConfiguredBrowserRun['journalScriptUrlOf']
   readonly lastBrowserPause: ConfiguredBrowserRun['lastBrowserPause']
@@ -28,8 +30,9 @@ export interface PagePausesHost {
   readonly retiredProvisionalIds: ConfiguredBrowserRun['retiredProvisionalIds']
   readonly retiredServerCopyIds: ConfiguredBrowserRun['retiredServerCopyIds']
   readonly settledStops: ConfiguredBrowserRun['settledStops']
-  readonly track: ConfiguredBrowserRun['track']
+  readonly stopBinding: ConfiguredBrowserRun['stopBinding']
   readonly transientBrowserPause: ConfiguredBrowserRun['transientBrowserPause']
+  readonly waitingPageStops: ConfiguredBrowserRun['waitingPageStops']
   readonly waitingServerStops: ConfiguredBrowserRun['waitingServerStops']
   isPauseOfStop(
     ...args: Parameters<ConfiguredBrowserRun['isPauseOfStop']>
@@ -65,6 +68,8 @@ export function createPagePausesHost(
     expectedStops: (...args) => run['expectedStops'](...args),
     isAppLibraryServerStop: (...args) => run['isAppLibraryServerStop'](...args),
     isPauseOfStop: (...args) => run['isPauseOfStop'](...args),
+    judgeStop: (...args): void => run['judgeStop'](...args),
+    keepReceipt: (...args): void => run['keepReceipt'](...args),
     journalResumedHit: (...args): void => run['journalResumedHit'](...args),
     journalScriptUrlOf: (...args) => run['journalScriptUrlOf'](...args),
     get lastBrowserPause() {
@@ -95,10 +100,13 @@ export function createPagePausesHost(
     get settledStops() {
       return run['settledStops']
     },
-    track: (...args): void => run['track'](...args),
+    get stopBinding() {
+      return run['stopBinding']
+    },
     get transientBrowserPause() {
       return run['transientBrowserPause']
     },
+    waitingPageStops: (...args) => run['waitingPageStops'](...args),
     waitingServerStops: (...args) => run['waitingServerStops'](...args),
   }
 }

@@ -111,7 +111,7 @@ import {
   PAGES_UNANNOUNCED_SCRIPT_READ_LIMIT,
   PAGES_UNANNOUNCED_SCRIPT_RUN_READ_LIMIT,
   NEXT_PAGES_RENDERER_SCRIPT_PATH,
-  SERVER_HIT_SETTLE_MS,
+  PAUSE_JUDGEMENT_LIMIT_MS,
   SERVER_RENDER_CLASSIFICATION_MS,
   SERVER_RENDER_PAUSE_POLL_MS,
   SERVER_RENDER_RESUMED_HIT_JOURNAL_LIMIT,
@@ -1061,6 +1061,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   >()
   /** The ids each server session's adapter gave browser library stops' breakpoints the run has retired, by session id: retiring clears a breakpoint's registrations, while a pause the server copy took before the removal reached the adapter still names the old id ({@link rememberServerCopyId}). */
   private readonly retiredServerCopyIds = new Map<DebugSessionId, Set<number>>()
+  /** The `stopped` events of which the run has yet to find out whose they are, with the participant that paused: each until it was accepted, queued, let go on or dropped ({@link judgeStop}). */
+  private readonly stopsUnderJudgement = new Map<
+    DebugProtocol.Event,
+    Participant
+  >()
   /** The `stopped` events whose pause kind the run already settled, so a deferred event is handled once ({@link settleServerStop}). */
   private readonly settledStops = new WeakSet<object>()
   /** What the run noted when it first received each adapter event in {@link onEvent}, and each inspector `Debugger.paused`, kept across the event's re-entries ({@link firstReceiptOf}). */
@@ -1103,8 +1108,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   >()
   /** The runtime whose hit of a waiting stop is judged and sealed now: another participant's stop that arrives meanwhile is queued behind it, like a stop that arrives during a continuation ({@link settleRouteHandlerHit}). */
   private judgedHitOf?: Participant
-  /** The runtimes that stand at a hit of a waiting stop, from its `stopped` until it was published or resumed: a later pause of the other runtime waits behind it. */
-  private readonly waitingHitsOf = new Set<Participant>()
+  /** The runtimes that stand at a hit of a waiting stop, each with that stop, from its `stopped` until it was published or resumed: a later pause of the other runtime waits behind it. */
+  private readonly waitingHitsOf = new Map<Participant, BreakpointStop>()
   /** The hits of waiting stops take turns, in the order in which their `stopped` arrived ({@link inHitTurn}). */
   private lastHitTurn: Promise<void> = Promise.resolve()
   /** The page's latest pause as the runtime reported it, kept only so the journal can name the place of a pause the run judges later ({@link PagePauses.openBrowserPausePlace}); it holds nothing and decides nothing. */
@@ -5084,7 +5089,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     judge: (heldMs: number) => Promise<boolean>,
   ): Promise<boolean> {
     const before = this.lastHitTurn
-    this.waitingHitsOf.add(name)
+    this.waitingHitsOf.set(name, entry)
     let end!: () => void
     this.lastHitTurn = new Promise((resolve) => {
       end = resolve
@@ -5268,7 +5273,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (this.stops[this.stopIndex]?.participant === name && this.isPlaceTaken())
       return false
     return (
-      [...this.waitingHitsOf].some((other) => other !== name) ||
+      [...this.waitingHitsOf.keys()].some((other) => other !== name) ||
       (name !== 'server' && this.isPhpStopCurrent()) ||
       this.standsAtStopOfOther(name)
     )
@@ -5381,7 +5386,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Names the stops still ahead that a participant's pause may belong to, by whatever is known of it so far: the breakpoint that its `stopped` names, else the place where its runtime stands, else the module in which it is held (one that was parsed again and whose text is still being read, or a breakpoint that the debugger moved along its line).
    * The one answer to that question for every pause that has no place in the run yet. It needs neither of the two events: a pause that the runtime holds is a stop's also while the debugger has yet to announce it, or announces it anew ({@link forgetsStopOfRefresh}).
-   * Called by {@link isStrayPauseBehindStop}, {@link takePlaceForStopped}, {@link settleStopOfPause} and {@link stopsReached}. Once its turn has come, {@link inspect} judges the pause as any other.
+   * Called by {@link isStrayPauseBehindStop}, {@link takePlaceForStopped} and {@link stopsAtPause}. Once its turn has come, {@link inspect} judges the pause as any other.
    * @param name - The participant that paused.
    * @param body - The `stopped` event's body; the waiting one without it.
    * @returns The one stop once the breakpoint or the place is known; every stop of the module that still has its breakpoint while only that is; none for a pause that is nobody's, or that the debugger made for itself.
@@ -5407,6 +5412,20 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         // A stop whose breakpoint the run has taken back pauses no more.
         !stop.breakpoint?.retired && this.pauseBinding.pauseHeldForStop(stop),
     )
+  }
+
+  /**
+   * Names the stops as {@link stopsOfPause} does, and settles it for a pause of the page that lies in the file of several of them: the debugger says where their breakpoints stand now ({@link PagePauses.stopAtPause}).
+   * Called by {@link settleStopOfPause} and {@link stopsReached}.
+   * @param name - The participant that paused.
+   * @returns The one stop once it is known; every stop of the file while nobody can say which.
+   * @example (await this.stopsAtPause('browser')).map((stop) => stop.declaredIndex) // [2]
+   */
+  private async stopsAtPause(name: Participant): Promise<ModuleStop[]> {
+    const stops = this.stopsOfPause(name)
+    if (name !== 'browser' || stops.length < 2) return stops
+    const standing = await this.pagePauses.stopAtPause(stops)
+    return standing ? [standing] : stops
   }
 
   /**
@@ -6422,7 +6441,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Why it exists: the debugger's two channels have no common order, and these hits are nobody's declared pause, so the event must not fail the run as an unexpected stop. Called by {@link onStopped} for the server's `stopped` in a run that renders server stops.
    * @param session - The server session that sent the event.
    * @param event - The `stopped` event.
-   * @example this.track(this.settleServerStop(session, event))
+   * @example this.judgeStop('server', event, this.settleServerStop(session, event))
    */
   private async settleServerStop(
     session: vscode.DebugSession,
@@ -8859,7 +8878,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called by {@link onStopped}.
    * @param session - The page's session.
    * @param event - The `stopped` event.
-   * @example this.track(this.judgeStopElsewhere(session, event))
+   * @example this.judgeStop('browser', event, this.judgeStopElsewhere(session, event))
    */
   private async judgeStopElsewhere(
     session: vscode.DebugSession,
@@ -11326,7 +11345,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Waits until it is known which stop of a set an announced pause belongs to, so that {@link inspect} reads the right one: the debugger's `stopped` can come before the runtime's pause.
-   * A pause held in an instance whose text is still being read is matched once the instance is accepted. A `stopped` that names the stop's breakpoint, and a pause that was admitted, have decided already. A pause that stays at no stop's exact place belongs to the only stop of the set in whose module it lies; {@link PauseBinding.pauseOfAcceptedStop} then judges it.
+   * A pause held in an instance whose text is still being read is matched once the instance is accepted. A `stopped` that names the stop's breakpoint, and a pause that was admitted, have decided already. A pause that stays at no stop's exact place belongs to the only stop of the set in whose module it lies, or to the one whose breakpoint stands there now ({@link stopsAtPause}); {@link PauseBinding.pauseOfAcceptedStop} then judges it.
    * @param name - The participant whose stop was accepted.
    * @example await this.settleStopOfPause('browser') // stops[stopIndex] is now the stop the page stands at
    */
@@ -11339,20 +11358,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       (current && this.isNamedIn(current, participant.hitBreakpointIds))
     )
       return
-    /** Gives the only stop in whose module the held pause lies. */
-    const onlyStopInModule = (): ModuleStop | undefined => {
-      const [stop, ...others] = this.stopsOfPause(name)
-      return others.length ? undefined : stop
-    }
+    let stop: ModuleStop | undefined
     await waitUntil(
-      () => participant.stopped ?? onlyStopInModule(),
+      async () => {
+        const [first, ...others] = await this.stopsAtPause(name)
+        stop = others.length ? undefined : first
+        return participant.stopped ?? stop
+      },
       'the pause that names its declared stop',
       CAPTURE_TIMEOUT_MS,
       this.abort.signal,
       SERVER_RENDER_PAUSE_POLL_MS,
     ).catch(() => undefined)
-    const stop = participant.stopped ? undefined : onlyStopInModule()
-    if (stop) this.takePlaceOfRun(stop)
+    if (stop && !participant.stopped) this.takePlaceOfRun(stop)
   }
 
   /**
@@ -14417,8 +14435,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     error: unknown,
   ): Promise<boolean> {
     const refused = operationRefusedOf(error, operation)
+    if (!refused) return false
+    await this.untilPausesAreJudged()
     if (
-      !refused ||
       this.operationsDispatched >= index ||
       this.session === 'saved' ||
       this.status !== 'acting' ||
@@ -14577,7 +14596,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       isPagePaused: () => this.browserIsPaused(),
       isHeld: () =>
         this.browserIsPaused() ||
-        // PHP stands in no runtime of js-debug: its stop is the run's current one instead, or becomes it once its values are read. A reading that takes longer than the operation has ends the run ({@link expireOnceHitIsSettled}).
+        // PHP stands in no runtime of js-debug: its stop is the run's current one instead, or becomes it once its values are read. A reading that takes longer than the operation has ends the run ({@link expireOncePausesAreJudged}).
         this.isPhpStopCurrent() ||
         Boolean(this.laravel?.phpStops.isHitUnderWay) ||
         this.participants.server.runtimePaused === true,
@@ -15157,6 +15176,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       return true
     } catch (error) {
       if (!(error instanceof OperationAfterTimeoutError)) throw error
+      await this.untilPausesAreJudged()
       this.alive()
       // Nothing goes on while something is paused: the after says nothing, and the next input would be lost.
       if (!this.isNothingPaused()) throw error
@@ -15810,6 +15830,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     return receipt
   }
 
+  /** Gives the copy of an event that {@link PagePauses.namedAfter} makes the event's own receipt, so the pause keeps the time it came. @example this.keepReceipt(event, named) */
+  private keepReceipt(event: object, copy: object): void {
+    this.eventReceipts.set(copy, this.firstReceiptOf(event))
+  }
+
   /**
    * Gives a pause's own receipt: the earlier, in the order the run received them, of the first receipts of the adapter's `stopped` and the inspector's `Debugger.paused` ({@link firstReceiptOf}).
    * Why it exists: the pause's `pageRequests` fact and its paint read's document are both taken at the moment the run first observed the pause, on either channel; the order of receipt decides which came first, not the wall clock, which can step back between them and pick the later receipt (Cycle 0170, `/gstack-ship` pass 3). Called by {@link inspect} for every stop.
@@ -15845,6 +15870,23 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
+   * Has a `stopped` judged that says too little by itself, and keeps it among those under judgement until that is over ({@link stopsUnderJudgement}), so that no deadline and no release decides without it.
+   * Called by {@link onStopped} and {@link PagePauses}. The judgement hands the event back to {@link onEvent} or lets the pause go on.
+   * @param name - The participant that paused.
+   * @param event - The `stopped` event.
+   * @param judged - The judgement, under way.
+   * @example this.judgeStop('server', event, this.settleServerStop(session, event))
+   */
+  private judgeStop(
+    name: Participant,
+    event: DebugProtocol.Event,
+    judged: Promise<void>,
+  ): void {
+    this.stopsUnderJudgement.set(event, name)
+    this.track(judged.finally(() => this.stopsUnderJudgement.delete(event)))
+  }
+
+  /**
    * Finds what a participant's `stopped` event is: a hit that is nobody's declared pause, the re-announcement of the retained pause, a stop that must wait its turn, or the stop the run awaits.
    * Called by {@link onEvent}; each step takes the event or leaves it to the next one.
    * @param session - The session that stopped.
@@ -15863,17 +15905,17 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       !this.settledStops.has(event)
     ) {
       // A hit the run resumes by itself (React's copy, a repeat) must not pass as an unexpected stop: its kind is settled first.
-      this.track(this.settleServerStop(session, event))
+      this.judgeStop(name, event, this.settleServerStop(session, event))
       return
     }
     const body: DebugProtocol.StoppedEvent['body'] = event.body
     if (name === 'browser' && this.awaitedDocument.isOnOtherSite) {
-      this.track(this.judgeStopElsewhere(session, event))
+      this.judgeStop(name, event, this.judgeStopElsewhere(session, event))
       return
     }
     if (this.settlesPageStop(session, event, name)) return
     if (this.resumesBrowserPreparationHit(session, name, body)) return
-    // A page pause can name a server stop's breakpoint before the browser's adapter has answered its registration there: it is judged once that answer arrives (F2).
+    // A page pause can name a server stop's breakpoint before the browser's adapter has answered its registration there (F2), or although a page stop stands at the same place: it is judged first, and comes back with ids that say whose it is.
     if (this.pagePauses.holdsBrowserStopForRegistration(session, name, event))
       return
     if (this.resumesServerStopHitInPage(session, name, body)) return
@@ -15909,7 +15951,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       !this.pageStops?.isPageHit(session, event)
     )
       return false
-    this.track(this.settlePageStop(session, event, this.pageStops))
+    this.judgeStop(
+      name,
+      event,
+      this.settlePageStop(session, event, this.pageStops),
+    )
     return true
   }
 
@@ -16500,13 +16546,30 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.waitingServerStops()[0]?.source.path // 'src/components/NoteEditor.tsx'
    */
   private waitingServerStops(): PageBreakpointStop[] {
+    return this.waitingStopsWhere(
+      ({ kind, stop }) =>
+        kind === 'vite-server' ||
+        (kind === 'page' && stop.participant === 'server'),
+    )
+  }
+
+  /** Lists the armed stops in the code of a page that the run comes to later: the page can stand at one of them, too, when the debugger names a server stop's breakpoint. Called by {@link PagePauses}. @example this.waitingPageStops()[0]?.source.path // 'components/order-form.tsx' */
+  private waitingPageStops(): PageBreakpointStop[] {
+    return this.waitingStopsWhere(
+      (entry) =>
+        entry.kind === 'page' &&
+        entry.stop.participant === 'browser' &&
+        entry.breakpoint !== undefined &&
+        !entry.givenUp,
+    )
+  }
+
+  /** Lists the stops of a kind that have not paused yet, for {@link waitingServerStops} and {@link waitingPageStops}. @example this.waitingStopsWhere(({ kind }) => kind === 'vite-server') */
+  private waitingStopsWhere(
+    isOfKind: (entry: BreakpointStop) => boolean,
+  ): PageBreakpointStop[] {
     return breakpointStopsOf(this.routeHandlerStops)
-      .filter(
-        (entry) =>
-          (entry.kind === 'vite-server' ||
-            (entry.kind === 'page' && entry.stop.participant === 'server')) &&
-          !entry.prepared,
-      )
+      .filter((entry) => isOfKind(entry) && !entry.prepared)
       .map((entry) => ({
         ...entry.stop,
         declaredIndex: entry.index,
@@ -17804,6 +17867,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   ): Promise<void> {
     const current = this.completionGuard(continuation)
     const record = this.operationRecords.at(-1)!
+    await this.untilPausesAreJudged()
+    this.alive()
     if (
       record.ack !== 'yes' ||
       this.signInLandingAfterLast !== undefined ||
@@ -19648,16 +19713,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called by the timer of {@link progressDeadline}. The read is bounded by {@link API_PROCESS_PROBE_MS}; the run ends only after it, and every other deadline fails at once.
    * @param reason - The deadline's text, or a function that reads it at expiry.
    * @param milliseconds - The deadline's length.
-   * @param isHitSettled - Whether a server hit that was being judged at the expiry was waited for already ({@link expireOnceHitIsSettled}).
+   * @param isJudged - Whether the pauses that were being judged at the expiry were waited for already ({@link expireOncePausesAreJudged}).
    * @example this.expireProgressDeadline('after timed out', 20_000)
    */
   private expireProgressDeadline(
     reason: string | (() => string),
     milliseconds: number,
-    isHitSettled = false,
+    isJudged = false,
   ): void {
-    if (!isHitSettled && this.isServerHitUnderWay()) {
-      this.track(this.expireOnceHitIsSettled(reason, milliseconds))
+    if (!isJudged && this.isHitUnderWay()) {
+      this.track(this.expireOncePausesAreJudged(reason, milliseconds))
       return
     }
     // The page the operation asked for is late, not missing.
@@ -19727,40 +19792,73 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
   }
   /**
-   * Tells whether the server stands at a hit of a request-handler stop that the run is still judging or resuming: a poll's, or the one it waits for.
-   * Called by {@link expireProgressDeadline} and {@link expireOnceHitIsSettled}.
-   * @returns `true` from the pause of an armed stop's file until the run published or resumed it.
-   * @example this.isServerHitUnderWay() // true while the run asks a paused handler which request it serves
+   * Tells whether a pause stands of which the run has yet to find out whose it is, or which goes on in a moment by itself or by the run's word.
+   * Why it exists: it is the one list of all that settles without the learner. A page that polls pauses again and again for a moment, and the two events of one pause come one after the other: whether a run ends, or goes on without a stop, must not depend on such a moment. So every deadline, every release and every look at a result asks it first ({@link untilPausesAreJudged}).
+   * Called by {@link isHitUnderWay}, {@link untilPausesAreJudged} and {@link isNothingPaused}.
+   * @returns `true` while a `stopped` or a hit is judged, also before the runtime's own pause came; while a runtime stands at a pause that the debugger has not announced; until the page goes on that the run let go on. While the run stands at a stop, a pause of the other side waits for the learner, and only what is judged counts.
+   * @example this.isJudgingPause() // true while the run asks the debugger where a page stands that names a server stop's breakpoint
    */
-  private isServerHitUnderWay(): boolean {
+  private isJudgingPause(): boolean {
+    // A hit that waits for its turn is judged only after the learner's Continue.
+    const isStopJudged = [...this.stopsUnderJudgement.values()].some(
+      (name) => !this.waitingHitsOf.has(name),
+    )
+    if (isStopJudged || this.judgedHitOf !== undefined) return true
+    if (this.acceptedStop) return false
     return (
-      this.judgedHitOf !== undefined ||
-      Boolean(this.laravel?.phpStops.isHitUnderWay) ||
-      (this.participants.server.unannouncedPause !== undefined &&
-        this.routeHandlerStops.some(
-          (entry) => entry.breakpoint !== undefined && !entry.prepared,
-        ))
+      this.pageResumes.openPageResume() !== undefined ||
+      !this.adapterPausesRetired() ||
+      Object.values(this.participants).some(
+        ({ discovering, stopped }) =>
+          discovering !== undefined ||
+          (stopped !== undefined && stopped.generation === undefined),
+      )
     )
   }
   /**
-   * Lets an expired deadline decide once the hit the server stands at is settled: a page that polls pauses the server again and again for a moment, and whether a run goes on without its stop must not depend on that moment.
-   * Called by {@link expireProgressDeadline}. A hit that is not settled within {@link SERVER_HIT_SETTLE_MS} is decided as it is; one that was published, or anything else that set a new deadline, makes this one stale.
+   * Tells whether something is open that an expired deadline waits for: a pause that is judged ({@link isJudgingPause}), or a hit in PHP whose values are being read.
+   * Why PHP's is asked for here alone: it stands in no runtime of js-debug. Once its time is over it is given up with its stop and let go on when the values come, so it holds up nothing else.
+   * Called by {@link expireProgressDeadline} and {@link expireOncePausesAreJudged}.
+   * @example this.isHitUnderWay() // true while PHP's debugger reads the values of a stop
+   */
+  private isHitUnderWay(): boolean {
+    return (
+      this.isJudgingPause() || this.laravel?.phpStops.isHitUnderWay === true
+    )
+  }
+  /**
+   * Waits until no pause is judged any more ({@link isJudgingPause}). Every judgement has a bound of its own that is shorter than {@link PAUSE_JUDGEMENT_LIMIT_MS}; a pause that nobody announces by then is decided as it stands.
+   * Called before the run ends for something paused, or decides that a stop was not reached.
+   * @param untilMs - When the wait ends, on the clock of `performance.now()`.
+   * @param isOpen - Tells what is waited for.
+   * @example await this.untilPausesAreJudged() // returns at once while both runtimes run
+   */
+  private async untilPausesAreJudged(
+    untilMs = performance.now() + PAUSE_JUDGEMENT_LIMIT_MS,
+    isOpen = (): boolean => this.isJudgingPause(),
+  ): Promise<void> {
+    if (!isOpen()) return
+    await waitUntil(
+      () => !isOpen(),
+      'the pauses that are being judged',
+      untilMs - performance.now(),
+      this.abort.signal,
+      SERVER_RENDER_PAUSE_POLL_MS,
+    ).catch(() => undefined)
+  }
+  /**
+   * Lets an expired deadline decide once the pauses that are being judged are settled.
+   * Called by {@link expireProgressDeadline}. A pause that became the learner's, or anything else that set a new deadline, makes this one stale.
    * @param reason - The deadline's text, or a function that reads it at expiry.
    * @param milliseconds - The deadline's length.
-   * @example await this.expireOnceHitIsSettled('after timed out', 20_000)
+   * @example await this.expireOncePausesAreJudged('after timed out', 20_000)
    */
-  private async expireOnceHitIsSettled(
+  private async expireOncePausesAreJudged(
     reason: string | (() => string),
     milliseconds: number,
   ): Promise<void> {
     const generation = this.deadlineGeneration
-    await waitUntil(
-      () => !this.isServerHitUnderWay(),
-      'the server hit under way at an expired deadline',
-      SERVER_HIT_SETTLE_MS,
-      this.abort.signal,
-      SERVER_RENDER_PAUSE_POLL_MS,
-    ).catch(() => undefined)
+    await this.untilPausesAreJudged(undefined, () => this.isHitUnderWay())
     const isStale =
       this.cleaning ||
       this.status === 'failed' ||
@@ -19886,25 +19984,22 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     return failure
   }
   /**
-   * Says whether neither participant is paused, about to be, or being resumed, for every step that goes on without something.
+   * Says whether neither participant is paused, about to be, or being resumed, for every step that goes on without something. What only takes a moment is waited for first ({@link untilPausesAreJudged}).
    * @param completing - The last continuation while the run's end is observed under it; every other one counts as a resume under way.
    * @returns `false` while the page or the server stands at any pause, also one of the debug adapter's own.
    * @example this.isNothingPaused() // false while the page stands at the adapter's own pause
    */
   private isNothingPaused(completing?: Continuation): boolean {
-    // A pause or a resume the run is still settling, each by its own field.
-    const underWay = [
+    // What stands until the learner goes on, or until the debugger confirmed that a runtime did.
+    const standing = [
       this.continuation !== completing,
       this.acceptedStop,
-      this.judgedHitOf,
       this.pendingCdpStops.size,
       this.pendingDapStops.size,
-      this.pageResumes.openPageResume(),
     ]
     return (
-      !underWay.some(Boolean) &&
-      !this.pagePauses.isHolding &&
-      this.adapterPausesRetired() &&
+      !standing.some(Boolean) &&
+      !this.isJudgingPause() &&
       this.apiProcessAtExpiry?.state !== 'paused' &&
       Object.values(this.participants).every(
         (participant) => !participant.stopped && !participant.gate.current,
@@ -19935,7 +20030,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
   /**
    * Gives up the stops their operation did not reach and goes on with the operation: retires their breakpoints, asks each participant once more for a pause made before that, then lists the stops as not reached and lets {@link settleOperation} check the operation's `after`.
-   * A stop that is hit during the release was reached after all, also while the run stands at another one: only the others are listed, with what is true once that is known, and its pause is handled as usual. A stop that waits for one of them on its line keeps its turn. A server stop's pause needs its registration, so a hit in the moment the release removes it ends the run, which says why ({@link StopBinding.registrationFailure}). A pause that is no declared stop's leaves nothing to say about the others, whose breakpoints are gone, so the run fails as the deadline said.
+   * A stop that is hit during the release was reached after all, also while the run stands at another one or has yet to find out whose the pause is ({@link untilPausesAreJudged}): only the others are listed, with what is true once that is known, and its pause is handled as usual. A stop that waits for one of them on its line keeps its turn. A server stop's pause needs its registration, so a hit in the moment the release removes it ends the run, which says why ({@link StopBinding.registrationFailure}). A pause that is no declared stop's leaves nothing to say about the others, whose breakpoints are gone, so the run fails as the deadline said.
    * @param unreached - The stops, from {@link stopsToGiveUp}.
    * @param failureText - Records the failure's fields and gives its text, used when the release cannot be confirmed.
    * @example await this.releaseUnreachedStops(this.stopsToGiveUp(), () => 'Operation 3 reached no verified pause: …')
@@ -19947,14 +20042,17 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const index = this.operationsAccepted
     this.progressDeadline(ACTIVE_TIMEOUT_MS, failureText)
     const armed = unreached.filter(({ breakpoint, mark }) => breakpoint ?? mark)
+    let reached: ReadonlySet<StopIndex>
     try {
       await this.disarmUnreachedStops(armed)
+      await this.untilPausesAreJudged()
+      reached = await this.stopsReached()
+      this.alive()
     } catch {
       // Without the confirmed release a late hit could still pause the page: the run ends as the deadline said.
       if (!this.cleaning) this.fail(failureText())
       return
     }
-    const reached = this.stopsReached()
     if (!this.isNothingPaused() && !reached.size) {
       if (armed.length > 1) this.fail(failureText())
       return
@@ -19991,16 +20089,20 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
     this.settleOperation(index)
   }
-  /** Names the stops ahead whose pause has come: the one the run stands at, and those that a pause which waits for its turn may belong to ({@link stopsOfPause}). Called while the run gives the stops of its operation up ({@link releaseUnreachedStops}). @example this.stopsReached().has(1) // true once the second declared stop paused after all */
-  private stopsReached(): Set<StopIndex> {
+  /** Names the stops ahead whose pause has come: the one the run stands at, those that a pause which waits for its turn may belong to ({@link stopsAtPause}), and the ones whose hit waits like it ({@link waitingHitsOf}). Called while the run gives the stops of its operation up ({@link releaseUnreachedStops}). @example (await this.stopsReached()).has(1) // true once the second declared stop paused after all */
+  private async stopsReached(): Promise<Set<StopIndex>> {
+    const waiting = [
+      ...(await this.stopsAtPause('browser')),
+      ...(await this.stopsAtPause('server')),
+    ]
     const reached = [
       this.isPlaceTaken() ? this.stops[this.stopIndex] : undefined,
-      ...this.stopsOfPause('browser'),
-      ...this.stopsOfPause('server'),
+      ...waiting,
     ]
-    return new Set(
-      reached.flatMap((stop) => (stop ? [stop.declaredIndex] : [])),
-    )
+    return new Set([
+      ...reached.flatMap((stop) => (stop ? [stop.declaredIndex] : [])),
+      ...[...this.waitingHitsOf.values()].map(({ index }) => index),
+    ])
   }
   /**
    * Retires the breakpoints of stops the run gives up, and returns once every pause made before that has arrived; called by {@link releaseUnreachedStops}. A stop that pauses before its turn keeps its breakpoint, which the pause needs.
@@ -20017,8 +20119,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       ({ breakpoint, participant, declaredIndex }) =>
         breakpoint ? [{ breakpoint, participant, declaredIndex }] : [],
     )
+    const untilMs = performance.now() + PAUSE_JUDGEMENT_LIMIT_MS
     for (const { breakpoint, participant, declaredIndex } of inModules) {
-      if (this.stopsReached().has(declaredIndex)) continue
+      // Whose a pause is can be told only while the breakpoints stand.
+      await this.untilPausesAreJudged(untilMs)
+      if ((await this.stopsReached()).has(declaredIndex)) continue
       this.givenUpBreakpoints.add(breakpoint)
       await breakpoint.retire(
         this.participants[participant].selected!,

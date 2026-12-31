@@ -172,7 +172,7 @@ export class PhpStops implements PhpRequestJudge {
    * Whether PHP stands at a hit that is being judged, or whose pause the learner sees once its values are read.
    *
    * Why it has no time of its own: PHP stands there however long that takes. A hit is over when its pause is shown, its stop is given up or its request is gone ({@link onHitDropped}), and what never comes ends the run at the operation's own deadline.
-   * Asked before each key of a text that is typed key by key, since a key that goes out now would change the page beside the request that is shown, or make it cancel that request; and by an expired deadline, which waits a moment for the hit's end ({@link ConfiguredBrowserRun.isServerHitUnderWay}).
+   * Asked before each key of a text that is typed key by key, since a key that goes out now would change the page beside the request that is shown, or make it cancel that request; and by an expired deadline, which waits a moment for the hit's end ({@link ConfiguredBrowserRun.isHitUnderWay}).
    */
   get isHitUnderWay(): boolean {
     return (

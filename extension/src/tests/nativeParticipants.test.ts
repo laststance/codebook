@@ -4776,8 +4776,12 @@ test('a deadline whose paused place cannot be read still fails the run with its 
   await harness.run.continue('server', first.pause)
   emitEntryBreakpointPause(harness)
   harness.failPausePlace('sealed map unreadable')
-  // Act
+  // Act: the run waits a moment for a pause of the debugger's own to end, and this one stays.
   harness.advance(20_000)
+  await waitUntil(
+    () => harness.run.view().status === 'failed',
+    'the end of the run',
+  )
   await harness.run.stop()
   // Assert
   assert.equal(

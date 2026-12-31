@@ -142,13 +142,43 @@ async function clickedServerStopRun(context: TestContext) {
   return harness
 }
 
+/** Has the server run the stop's line in the very moment its breakpoint is taken back, before the debugger confirmed that. @example hitAsBreakpointGoes(harness) */
+function hitAsBreakpointGoes({
+  run,
+  server,
+}: Awaited<ReturnType<typeof clickedServerStopRun>>): void {
+  const breakpoint = run['moduleStops'][0]!.breakpoint!
+  const remove = breakpoint.remove.bind(breakpoint)
+  breakpoint.remove = (): void => {
+    remove()
+    server!.hit({})
+  }
+}
+
+// Value: protects=a line of the server that runs right as the wait ends, while its breakpoint still stands: the learner sees it; fails_when=the run takes the breakpoint back without a look at the pause and ends, although nothing was lost yet; no_claim=how often a server is that late
+test('a server stop reached as the wait ends is shown while its breakpoint still stands', async (context) => {
+  // Arrange
+  const harness = await clickedServerStopRun(context)
+  // Act
+  harness.advance(ACTIVE_TIMEOUT_MS)
+  harness.server!.hit({})
+  const pause = await waitUntil(
+    () => harness.run.view().participants.server?.snapshot,
+    'the stop',
+  )
+  // Assert
+  assert.equal(pause.declaredIndex, 0)
+  assert.deepEqual([...harness.run.view().failures], [])
+  assert.equal(harness.run.view().stopsNotReached, undefined)
+})
+
 // Protects from: a learner told that a stop was never registered, and to declare another line, when the server reached that very line in the moment the run gave it up.
 test('a server stop reached in the moment the run gives it up ends the run with that reason', async (context) => {
   // Arrange
   const harness = await clickedServerStopRun(context)
-  // Act: the wait ends, and the hit comes before the debugger confirmed the removal.
+  hitAsBreakpointGoes(harness)
+  // Act
   harness.advance(ACTIVE_TIMEOUT_MS)
-  harness.server!.hit({})
   await waitUntil(
     () => harness.run.view().status === 'failed',
     'the end of the run',
@@ -166,8 +196,8 @@ test('a server stop reached in the moment the run gives it up keeps that reason 
   // Arrange: the adapter is slow to read the pause's stack.
   const harness = await clickedServerStopRun(context)
   const answerStack = harness.server!.holdNextStackTrace()
+  hitAsBreakpointGoes(harness)
   harness.advance(ACTIVE_TIMEOUT_MS)
-  harness.server!.hit({})
   await waitUntil(
     () => harness.server!.eventFlushes() > 0,
     'the removal of the breakpoint',
