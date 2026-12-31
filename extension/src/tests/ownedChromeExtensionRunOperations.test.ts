@@ -675,3 +675,54 @@ test('a stop hides a password that an action typed in a variable with a plain na
   // Assert
   assert.equal(shown, "{who: 'annabel', field: '[masked]'}")
 })
+
+// Value: protects=a stop in the handler of the typing hides the password too when the page turned a plain field into a password field as it got the focus; fails_when=the field is looked at once, with the focus, and again only after the text; seam=the page's answers; no_claim=a page that changes the field in the very moment of the text
+test('a stop while a text is typed hides it when the field became one for passwords after it got the focus', async (context) => {
+  // Arrange
+  const shownWhileTyped: (string | undefined)[] = []
+  const { harness } = recordingHarness({
+    createExecutor: createChromeExtensionActionExecutor,
+    resolved: resolvedHarnessRun({
+      clicks: [
+        {
+          index: 1,
+          title: 'Sign in',
+          selector: '#go',
+          kind: 'click',
+          inputs: [{ selector: '#pw', text: 'river lantern' }],
+        },
+      ],
+    }),
+    surfaceAnswers: {
+      'Runtime.callFunctionOn': (params) => {
+        if (String(params.functionDeclaration).includes('element-has-no-size'))
+          return { result: { value: { ready: true, x: 1, y: 1 } } }
+        const isFocus = JSON.stringify(params.arguments).includes('"focus"')
+        return {
+          result: {
+            value: {
+              ready: true,
+              control: { type: isFocus ? 'text' : 'password' },
+            },
+          },
+        }
+      },
+      'Input.insertText': () => {
+        shownWhileTyped.push(
+          harness.debuggerState.input?.maskKnownText?.(
+            "{field: 'river lantern'}",
+          ),
+        )
+        return {}
+      },
+    },
+  })
+  context.after(() => harness.run.stop())
+  await harness.run.prepare()
+
+  // Act
+  await harness.run.click()
+
+  // Assert
+  assert.deepEqual(shownWhileTyped, ["{field: '[masked]'}"])
+})

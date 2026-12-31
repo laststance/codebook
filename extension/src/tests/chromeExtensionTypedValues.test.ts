@@ -10,6 +10,7 @@ import { StudyError } from '../errors'
 import { launchOwnedExtensionBrowser } from '../runtimeSupport/ownedExtensionBrowser'
 import { createKnownValueMask } from '../utils/createKnownValueMask'
 import { createLearnerSecretAsker } from '../utils/createLearnerSecretAsker'
+import { createTypedSecretMask } from '../utils/createTypedSecretMask'
 import { withEachLine } from '../utils/withEachLine'
 
 import { createHarness } from './helpers'
@@ -377,6 +378,72 @@ test('an explanation that quotes a password that an action typed is saved withou
   )
 })
 
+// Value: protects=a figure of an extension's replay shows no password that the chat typed and then repeats in it, also once the service has forgotten the run to make room for others; fails_when=the figures are hidden by other rules than the sentences, or a forgotten run takes along what its actions typed; no_claim=a replay that is explained after the editor was restarted
+test('a figure that quotes a password that an action typed is saved without it, also after sixteen later runs', async (context) => {
+  // Arrange
+  const started = await startRecordedExtensionRun(context, {}, undefined, {
+    clicks: [
+      {
+        title: 'Sign in',
+        selector: '#ping',
+        inputs: [{ selector: '#pw', text: 'river lantern' }],
+      },
+    ],
+  })
+  const { harness, service, record, run, studyId } = started
+  const view = run.view.bind(run)
+  run.view = () => ({ ...view(), inputStates: [['secret']] })
+  recordTwoStops(run, record)
+  await service.stop({ instanceId: service.instanceId, runId: record.id })
+  const events = await readExtensionEvents(service, studyId)
+  const [first, second] = events.filter(({ type }) => type === 'capture')
+  assert.ok(first && second)
+  service.environment.createChromeExtensionRun = async () =>
+    new FakeChromeExtensionRuntime()
+  const laterNames = Array.from({ length: 16 }, (_, index) => `later-${index}`)
+  for (const key of laterNames) {
+    const start = await service.startOnStoredBook({
+      instanceId: service.instanceId,
+      profile: 'chrome-extension',
+      key,
+      configuration: chromeExtensionConfigurationOf(harness),
+    })
+    await service.record(start).preparation
+    await service.stop(start)
+  }
+  assert.equal(service.records.has(record.id), false)
+
+  // Act
+  const saved = await service.explainNodeHistory({
+    studyId,
+    expectedRevision: 0,
+    content: {
+      ...extensionMaterial(events),
+      summary: 'The worker stores river lantern.',
+    },
+    explainers: [
+      {
+        id: 'travels',
+        kind: 'carry',
+        title: 'How river lantern travels',
+        point: 'It arrives as it was sent.',
+        steps: [
+          { stop: first.sequence, fact: 'type', label: 'Sent' },
+          { stop: second.sequence, fact: 'pong', label: 'Answered' },
+        ],
+      },
+    ],
+  })
+
+  // Assert
+  const { extensionHistories } = started.repository
+  const material = await extensionHistories.readLearningMaterial(studyId)
+  const [figure] =
+    (await extensionHistories.readFigures(studyId, saved.revision)) ?? []
+  assert.equal(material?.content.summary, 'The worker stores [masked].')
+  assert.equal(figure?.title, 'How [masked] travels')
+})
+
 // Value: protects=an explanation without a fault is saved whatever the learner typed; fails_when=a typed value that spells one of Codebook's own words for evidence hides that word, or one that stands in a participant's id makes it no id, and the save refuses the step; seam=the service with a recorded run; no_claim=a server's history, which goes the same way
 test('an explanation is saved when typed values spell the word for what a step stands on and the id of a participant', async (context) => {
   // Arrange
@@ -651,4 +718,44 @@ test('the run says that it waits for the learner as long as the box stands there
   phases.push(harness.run.view().asksForValue)
   // Assert
   assert.deepEqual(phases, [true, undefined])
+})
+
+// Value: protects=the learner reads the numbers and names that the application holds, although the chat typed a short word as a password; fails_when=a short text is hidden inside other words and numbers, or stands readable as a word of its own; no_claim=a password of fewer than eight characters that the application joins to other letters
+test('a short password is hidden where it stands alone, and changes no other word or number', () => {
+  // Arrange
+  const typed = ['1234', 'test']
+  // Act
+  const observed = buildExtensionObserved({
+    kind: 'storage',
+    key: 'state',
+    before: { value: { count: 912345, latest: 'contest' } },
+    after: {
+      value: { count: 912345, pin: 1234, latest: 'contest', by: 'pw=test&n=1' },
+    },
+    observedAtMs: 10,
+    roots: { storage: [] },
+    maskKnown: createTypedSecretMask(() => typed),
+  })
+  // Assert
+  assert.deepEqual(observed.before, {
+    value: { count: 912345, latest: 'contest' },
+  })
+  assert.deepEqual(observed.after, {
+    value: {
+      count: 912345,
+      pin: '[masked]',
+      latest: 'contest',
+      by: 'pw=[masked]&n=1',
+    },
+  })
+})
+
+// Value: protects=a password of eight characters or more is read nowhere, also where the application joined it to other letters or wrote it into an address; fails_when=a long text is taken as a word of its own, or a sign of it is read as a pattern
+test('a longer password is hidden inside other text and in an address too', () => {
+  // Arrange
+  const mask = createTypedSecretMask(() => ['river(+)lantern', 'a.b?'])
+  // Act
+  const shown = mask('anriver(+)lanterns /in?p=river(%2B)lantern a.b? axb?')
+  // Assert
+  assert.equal(shown, 'an[masked]s /in?p=[masked] [masked] axb?')
 })

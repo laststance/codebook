@@ -98,6 +98,7 @@ import { causeRootsFor } from './utils/causeRootsFor'
 import { classifyChromeExtensionFailure } from './utils/classifyChromeExtensionFailure'
 import { createExtensionBuildError } from './utils/createExtensionBuildError'
 import { createKnownValueMask } from './utils/createKnownValueMask'
+import { createTypedSecretMask } from './utils/createTypedSecretMask'
 import { cutTextToLength } from './utils/cutTextToLength'
 import {
   chromeExtensionFailureNextStep,
@@ -313,7 +314,13 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   /** The process of a server that could not be confirmed gone. */
   private serverLeft: number | undefined
   /** Hides those values and the ones that the learner typed. */
-  private readonly maskKnown = createKnownValueMask(() => this.hiddenValues())
+  private readonly maskGiven = createKnownValueMask(() => this.givenValues())
+  private readonly maskTyped = createTypedSecretMask(() =>
+    secretInputTexts(this.actions(), this.inputStates),
+  )
+  /** Hides in a text what nobody may read: what the run was given, and what an action typed into a field that takes a secret. */
+  private readonly maskKnown = (text: string): string =>
+    this.maskTyped(this.maskGiven(text))
   private executor: ChromeExtensionActionExecutor | undefined
   private reader: ExtensionObservationReader | undefined
   private viewport: ChromeExtensionViewport | undefined
@@ -521,12 +528,11 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     }
   }
 
-  /** The values that nobody may read: what the learner typed, what the server's `.env` files hold, and what an action typed into a field that takes a secret. */
-  private hiddenValues(): ReadonlySet<string> {
+  /** The values that the run was given and nobody may read: what the learner typed, and what the server's `.env` files hold. */
+  private givenValues(): ReadonlySet<string> {
     return new Set([
       ...this.serverValues,
       ...[...this.typedValues.values()].flatMap(withTrimmedForm),
-      ...secretInputTexts(this.actions(), this.inputStates),
     ])
   }
 
@@ -880,7 +886,11 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       readRequests: async (pausedAtMs) =>
         this.requests?.readAtPause(pausedAtMs),
       assertSourcesUnchanged: () => this.sourceCheck?.(),
-      secrets: () => this.hiddenValues(),
+      secrets: () =>
+        new Set([
+          ...this.givenValues(),
+          ...secretInputTexts(this.actions(), this.inputStates),
+        ]),
       maskKnown: this.maskKnown,
       maskText: (text) =>
         hidePrivateRoots(redactSecretText(this.maskKnown(text)), this.roots),

@@ -275,11 +275,13 @@ import { buildRecordingContext } from './utils/buildRecordingContext'
 import { canonicalDefinition } from './utils/canonicalDefinition'
 import { canonicalPackageRootOfConfiguration } from './utils/canonicalPackageRootOfConfiguration'
 import { causeRootsFor } from './utils/causeRootsFor'
+import { changeEveryString } from './utils/changeEveryString'
 import { configuredStops } from './utils/configuredStops'
 import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
 import { createChromeExtensionJournal } from './utils/createChromeExtensionJournal'
 import { createNodeServerJournal } from './utils/createNodeServerJournal'
 import { createNodeTestJournal } from './utils/createNodeTestJournal'
+import { createTypedSecretMask } from './utils/createTypedSecretMask'
 import { cutCauseForDisplay } from './utils/cutCauseForDisplay'
 import { cutTextToFit } from './utils/cutTextToFit'
 import { cutTextToLength } from './utils/cutTextToLength'
@@ -961,6 +963,14 @@ const SERVICE_PARSED_DECLARATIONS = {
   [SWIFT_TEST_PROFILE]: swiftTestConfigSchema,
   [BASH_SCRIPT_PROFILE]: bashScriptConfigSchema,
   [PHP_TEST_PROFILE]: phpTestConfigSchema,
+}
+
+/** Gives what the actions of an extension run typed into fields that take a secret; nothing before its preparation. Called by {@link StudyService.explainNodeHistory}, and as the service forgets a run. @example typedSecretsOf(record) // => ['hunter2'] */
+function typedSecretsOf({ chromeExtension }: StudyRecord): string[] {
+  return secretInputTexts(
+    chromeExtension?.prepared?.configuration.clicks ?? [],
+    chromeExtension?.run?.view().inputStates ?? [],
+  )
 }
 
 /**
@@ -1852,6 +1862,11 @@ export class StudyService {
   readonly records = new Map<RunId, StudyRecord>()
   /** The learner secrets of runs this service forgot; kept in memory only, so texts about those runs stay masked. */
   private readonly forgottenLearnerSecrets = new Set<string>()
+  /** What the actions of a forgotten extension run typed into fields that take a secret, by its study; its replay can still be explained ({@link extensionExplanationMask}). */
+  private readonly typedSecretsOfForgotten = new Map<
+    StudyId,
+    readonly string[]
+  >()
   /** Learner secrets registered through {@link registerLearnerSecrets}; kept for the service's lifetime alongside {@link forgottenLearnerSecrets}. */
   private readonly registeredLearnerSecrets = new Set<string>()
   /** Coordinates exclusive learner-secret registration against shared checkpoint publication permits. */
@@ -3675,6 +3690,12 @@ export class StudyService {
       if (typeof secret === 'string') this.forgottenLearnerSecrets.add(secret)
     for (const secret of record.nodeServer?.run?.learnerSecrets ?? [])
       this.forgottenLearnerSecrets.add(secret)
+    // The history of an extension run stays, and can still be explained.
+    if (record.profile === CHROME_EXTENSION_PROFILE)
+      this.typedSecretsOfForgotten.set(
+        `${this.instanceId}_${record.id}`,
+        typedSecretsOf(record),
+      )
     this.records.delete(record.id)
     for (const [key, keyedRecord] of this.startKeys)
       if (keyedRecord === record) this.startKeys.delete(key)
@@ -4858,10 +4879,14 @@ export class StudyService {
                   this.extensionExplanationMask(studyId),
                 ),
               ),
-              await this.maskedFigures(explainers, async () => {
-                const { entries } = await extensionStore.read(studyId)
-                return entries.filter((entry) => entry.type === 'capture')
-              }),
+              await this.maskedFigures(
+                explainers,
+                async () => {
+                  const { entries } = await extensionStore.read(studyId)
+                  return entries.filter((entry) => entry.type === 'capture')
+                },
+                this.extensionExplanationMask(studyId),
+              ),
             ),
         )
         await this.refreshExtensionSummary(studyId)
@@ -4926,6 +4951,7 @@ export class StudyService {
    * Called by {@link StudyService.explainNodeHistory}.
    * @param offered - The figures as the chat sent them.
    * @param readStops - Reads what the recording holds of its stops, the inspected values by `<mode>:<path>`; called only when something was hidden.
+   * @param mask - Hides it; for an extension's replay also what its actions typed ({@link extensionExplanationMask}).
    */
   private async maskedFigures(
     offered: ExplainNodeHistoryInput['explainers'],
@@ -4935,8 +4961,9 @@ export class StudyService {
         debuggerSnapshot: ReplayDebugSnapshot
       }[]
     >,
+    mask = <Value>(value: Value): Value => this.maskLearnerSecretsInData(value),
   ): Promise<ExplainNodeHistoryInput['explainers']> {
-    const masked = this.maskLearnerSecretsInData(offered)
+    const masked = mask(offered)
     if (!offered || !masked || masked === offered) return masked
     const stops = await readStops()
     const inspected = new Set(
@@ -5020,7 +5047,7 @@ export class StudyService {
 
   /**
    * Makes the mask of an explanation of an extension run: it hides what the learner typed, and what the run's actions typed into fields that take a secret, which the chat can repeat in a sentence.
-   * Called by {@link explainNodeHistory}. A replay of an earlier session has no run here any more, so nothing knows what its actions typed.
+   * Called by {@link explainNodeHistory} for its sentences and its figures. A replay of an earlier session has no run here any more, so nothing knows what its actions typed.
    * @param studyId - The history that is explained.
    * @returns The mask.
    * @example this.extensionExplanationMask(studyId)('It keeps hunter2') // => 'It keeps [masked]'
@@ -5028,16 +5055,17 @@ export class StudyService {
   private extensionExplanationMask(
     studyId: StudyId,
   ): <Value>(value: Value) => Value {
-    const { prepared, run } =
-      this.extensionRunOf(studyId)?.chromeExtension ?? {}
-    const typed = new Set(
-      secretInputTexts(
-        prepared?.configuration.clicks ?? [],
-        run?.view().inputStates ?? [],
-      ),
-    )
-    return (value) =>
-      maskLearnerSecretData(this.maskLearnerSecretsInData(value), typed)
+    const run = this.extensionRunOf(studyId)
+    const typed = run
+      ? typedSecretsOf(run)
+      : (this.typedSecretsOfForgotten.get(studyId) ?? [])
+    const maskTyped = createTypedSecretMask(() => typed)
+    return (value) => {
+      const shown = this.maskLearnerSecretsInData(value)
+      return typed.length === 0 || shown === undefined
+        ? shown
+        : changeEveryString(shown, maskTyped)
+    }
   }
 
   /**

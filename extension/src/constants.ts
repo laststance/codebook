@@ -5897,6 +5897,9 @@ export const EXTENSION_HISTORY_OPERATION_KINDS = [
 ] as const
 /** From which length on a text that an action still has to type is hidden in the titles of the other actions, until its field was looked at. */
 export const EXTENSION_PENDING_TEXT_MIN_CHARS = 4
+
+/** From how many characters on a text that an action typed into a field that takes a secret is hidden inside other words and numbers too; a shorter one is hidden as a word of its own. Read by {@link createTypedSecretMask}. */
+export const TYPED_SECRET_ANYWHERE_MIN_CHARS = 8
 /** The longest title of an operation that a chrome-extension history keeps: a declared title of {@link EXTENSION_CLICK_TITLE_LIMIT_CHARS} can grow where the mask is longer than what it hides. */
 export const EXTENSION_HISTORY_OPERATION_TITLE_LIMIT_CHARS = 256
 /** The most sentences about what the controls made of a run's operations that its result keeps: far more than {@link EXTENSION_CLICK_LIMIT} operations with their inputs give. */

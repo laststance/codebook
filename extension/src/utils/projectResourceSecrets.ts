@@ -7,6 +7,7 @@ import { StudyError } from '../errors'
 import type { LearningSummary } from '../learningSummarySchemas'
 import type { ResourceContent } from '../resources'
 
+import { changeEveryString } from './changeEveryString'
 import { expandLearnerSecretForms } from './expandLearnerSecretForms'
 import {
   canonicalInspectionKey,
@@ -298,16 +299,7 @@ export function maskAllStringsInValue<T>(
 ): T {
   if (secrets.size === 0 || value === undefined) return value
   const forms = expandLearnerSecretForms(secrets, true)
-  const walk = (entry: unknown): unknown => {
-    if (typeof entry === 'string') return maskRunSecrets(entry, forms)
-    if (Array.isArray(entry)) return entry.map(walk)
-    if (entry !== null && typeof entry === 'object')
-      return Object.fromEntries(
-        Object.entries(entry).map(([key, item]) => [key, walk(item)]),
-      )
-    return entry
-  }
-  return walk(JSON.parse(JSON.stringify(value))) as T
+  return changeEveryString(value, (text) => maskRunSecrets(text, forms))
 }
 
 /**

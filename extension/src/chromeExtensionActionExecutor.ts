@@ -39,6 +39,7 @@ import {
   type ExtensionToolbarAction,
 } from './extensionToolbarAction'
 import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
+import { describeTypedField } from './utils/describeTypedField'
 import { frameDocumentOf } from './utils/frameDocumentOf'
 import {
   controlReadinessSchema,
@@ -526,7 +527,9 @@ class ClickExecution {
     const objectId = await this.select(input.selector)
     if (!objectId) throw this.selectorFailure(input.selector, index + 1)
     try {
-      const isSecret = await this.focusInput(index, objectId, input)
+      const isSecret =
+        (await this.focusInput(index, objectId, input)) ||
+        (await this.turnedSecret(index, objectId, input))
       await this.insertInput(index, input.text)
       await this.verifyInput(index, objectId, input, isSecret)
     } finally {
@@ -538,13 +541,18 @@ class ClickExecution {
   private async callInspect(
     objectId: string,
     input: ResolvedExtensionClick['inputs'][number],
-    phase: 'focus' | 'verify',
+    phase: 'focus' | 'before-text' | 'verify',
   ) {
-    // Only the focus call is effectful; the verify call only reads.
+    // Only the focus call is effectful; the other two only read.
     const sendStep = phase === 'focus' ? this.sendEffectful : this.send
-    const functionDeclaration = this.input.allowShadowDom
-      ? buildInspectExtensionInputDeclaration()
-      : withPointerAtMiddle(inspectInput)
+    const inspectDeclaration = (): string =>
+      this.input.allowShadowDom
+        ? buildInspectExtensionInputDeclaration()
+        : withPointerAtMiddle(inspectInput)
+    const functionDeclaration =
+      phase === 'before-text'
+        ? describeTypedField.toString()
+        : inspectDeclaration()
     return readySchema.safeParse(
       (
         (await sendStep.call(this, 'Runtime.callFunctionOn', {
@@ -597,6 +605,39 @@ class ClickExecution {
       : true
     this.input.onInputClassified?.(this.click.index, index + 1, isSecret)
     return isSecret
+  }
+
+  /**
+   * Reads right before the text what kind of field the focus left behind: a page can make a password field of it as it gets the focus.
+   * Called by {@link typeInput} for a field that showed its text as it took the focus. A handler of the typing can stand at a stop before the check after the text, so the run has to know it by then.
+   * @param index - The input's place in its action.
+   * @param objectId - The field.
+   * @param input - The declared input.
+   * @returns Whether the field takes a secret now.
+   */
+  private async turnedSecret(
+    index: number,
+    objectId: string,
+    input: ResolvedExtensionClick['inputs'][number],
+  ): Promise<boolean> {
+    let field
+    try {
+      field = await this.callInspect(objectId, input, 'before-text')
+    } catch (error) {
+      if (error instanceof StudyError) throw error
+      throw this.inputPartial(index + 1)
+    }
+    const control = field.data?.control
+    // One that the page does not describe any more is told by the check after the text.
+    if (!control || !isSecretControl(control)) return false
+    if (isUndrawnSecretControl(control))
+      throw this.selectorFailure(
+        input.selector,
+        index + 1,
+        'input-not-editable',
+      )
+    this.input.onInputClassified?.(this.click.index, index + 1, true)
+    return true
   }
 
   private async insertInput(index: number, text: string): Promise<void> {
