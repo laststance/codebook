@@ -946,7 +946,7 @@ export class NodeReplayMoments {
   }
 
   /**
-   * Draws the recorded-source slot's stopped line and its label `Recorded: <path>:<line> · <t> s` at a verified stop, and clears both for the placeholder and the loading text (EN8 step 4); called by {@link StudyWorkspace.commitNodeMoment}, {@link StudyWorkspace.leaveNodeHistoryMoment} and when the slot's tab comes back into view.
+   * Draws the recorded-source slot's stopped line and its label `Recorded: <path>:<line> · <t> s` (with ` · declared <line>` for a stop that the debugger moved within its statement) at a verified stop, and clears both for the placeholder and the loading text (EN8 step 4); called by {@link StudyWorkspace.commitNodeMoment}, {@link StudyWorkspace.leaveNodeHistoryMoment} and when the slot's tab comes back into view.
    * The slot has no CodeLens: the editor redraws a provider's lens only after its own refresh delay (at least 250 ms in VS Code), so a lens would name the stop a move left beside the next moment; the decorations leave in the same host turn (Cycle 0052 task 1). The label's hover carries it whole where the editor group's right edge cuts it.
    * @param reveal - `true` only at a selection's commit: the stopped line scrolls into view, and a slot without a stop shows from its first line, so the placeholder is never out of view. A redraw because the tab came back keeps the learner's scroll.
    * @example this.decorateNodeSourceSlot(true)
@@ -978,6 +978,7 @@ export class NodeReplayMoments {
         kind: 'label',
         path: stop.source.path,
         line: stop.frame.line,
+        declaredLine: stop.declaredLine,
         elapsedMs: stop.elapsedMs,
       })
       editor.setDecorations(this.host.highlight, [

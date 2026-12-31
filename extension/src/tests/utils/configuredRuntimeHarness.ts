@@ -470,6 +470,8 @@ export async function configuredRuntimeHarness(
     entryHangs?: boolean
     /** Keeps the stand-in server's readiness request (`ready` and `readyEntry`) open after it was sent until a test calls `releaseReadiness`, as a request whose server code is paused at a module's first evaluation. */
     holdReadiness?: boolean
+    /** Gives what the stand-in server has printed so far, read at each look. */
+    serverOutput?: () => string
     /** Names the stop file by its real path (no symlink in it), as the preparation window and the seal of a real run do, so a macOS temporary folder under `/var` matches the `/private/var` path the run reads. */
     realSourceRoot?: boolean
     /** The HTTP status the stand-in server answers to the App readiness check (`ready`), 200 by default; any other status closes the readiness record with it and rejects with the launcher's own sentence, as `ready` does for an answer that is not OK. */
@@ -1004,6 +1006,8 @@ export async function configuredRuntimeHarness(
       scriptUrl: `http://127.0.0.1:4321/${path}`,
     }
   }
+  /** The texts of the scripts that {@link loadStopFile} announced, by script id. */
+  const laterScriptTexts = new Map<string, string>()
   // The folder each Next reader of the mocked seam received, so a nested run proves the package root reached it.
   const developmentBundleRoots: string[] = [],
     assertedWorkspaceRoots: string[] = [],
@@ -1315,7 +1319,17 @@ export async function configuredRuntimeHarness(
       range: { start: { line: 10, character: 0 } },
     },
   }
+  /** The list the extension host shows (`vscode.debug.breakpoints`): every breakpoint that was added and not removed. */
   const breakpoints: TestBreakpoint[] = [userBreakpoint]
+  /** What the editor keeps and sends to the debuggers: one breakpoint for each file, line and column. One added at a taken place is dropped without a word and does not come back when the other one goes, as in VS Code (`DebugModel.sortAndDeDup`). */
+  const keptBreakpoints: TestBreakpoint[] = [userBreakpoint]
+  /** Adds a breakpoint to {@link keptBreakpoints} unless its place is taken. @example keepUnlessTaken(second) // dropped at the place of the first */
+  const keepUnlessTaken = (added: TestBreakpoint): void => {
+    const placeOf = ({ location: { uri, range } }: TestBreakpoint): string =>
+      JSON.stringify([uri?.fsPath, range.start.line, range.start.character])
+    if (!keptBreakpoints.some((kept) => placeOf(kept) === placeOf(added)))
+      keptBreakpoints.push(added)
+  }
   /**
    * Gives the id the stand-in browser adapter numbers an editor breakpoint with. A run that stages an App Router server compile numbers them by the breakpoint's own count (`owned-breakpoint` is 1, `owned-breakpoint-2` is 2), so a pause can name one stop's breakpoint and not another's; every other run keeps the single id 1.
    * @param breakpointId - The editor breakpoint's id in this harness.
@@ -1335,7 +1349,7 @@ export async function configuredRuntimeHarness(
   }
   /** Sends the page session's `setBreakpoints` request and the adapter's answer for the editor's breakpoints in the library file, as the page's adapter acknowledges them. */
   const acknowledgeBrowserBreakpoints = (): void => {
-    const owned = breakpoints.filter((breakpoint) =>
+    const owned = keptBreakpoints.filter((breakpoint) =>
       breakpoint.id.startsWith('owned-breakpoint'),
     )
     const sequence = ++requestSequence
@@ -1454,7 +1468,7 @@ export async function configuredRuntimeHarness(
         if (next && nextBelongsToLatestInput && nextPausesPage) {
           // A debugger that verifies only some lines pauses a later stop where its breakpoint was requested.
           const requestedLater = verifiableLines
-            ? breakpoints.find((candidate) =>
+            ? keptBreakpoints.find((candidate) =>
                 candidate.id.startsWith('owned-breakpoint-'),
               )?.location.range.start
             : undefined
@@ -1474,7 +1488,7 @@ export async function configuredRuntimeHarness(
       throw new Error(`Unexpected DAP command: ${command}`)
     },
     getDebugProtocolBreakpoint: async (breakpoint) => {
-      const owned = breakpoints.find(
+      const owned = keptBreakpoints.find(
         (candidate) => candidate.id === breakpoint.id,
       )
       if (owned && bindingLookupFailure) throw new Error(bindingLookupFailure)
@@ -1899,6 +1913,7 @@ export async function configuredRuntimeHarness(
         key?: string
         start?: ScriptPlace
         end?: ScriptPlace
+        scriptId?: string
         urlRegex?: string
         lineNumber?: number
         columnNumber?: number
@@ -2238,7 +2253,7 @@ export async function configuredRuntimeHarness(
           // VS Code can surface a bound source stop during hydration when Codebook arms its breakpoint too early.
           if (
             stopAtStartupBreakpoint &&
-            breakpoints.some(
+            keptBreakpoints.some(
               (breakpoint) => breakpoint.id === 'owned-breakpoint',
             )
           ) {
@@ -2395,7 +2410,12 @@ export async function configuredRuntimeHarness(
         return {}
       }
       if (method === 'Debugger.getScriptSource')
-        return { scriptSource: executedScriptSource ?? servedJavascript }
+        return {
+          scriptSource:
+            laterScriptTexts.get(parameters?.scriptId ?? '') ??
+            executedScriptSource ??
+            servedJavascript,
+        }
       if (method === 'Runtime.getProperties') {
         const index = Number(parameters?.objectId?.replace('paused-scope-', ''))
         const names = options.pausedScopes?.[index] ?? []
@@ -2492,13 +2512,14 @@ export async function configuredRuntimeHarness(
         })
         // A debugger that verifies only some lines pauses where the first stop's breakpoint was requested.
         const requested = verifiableLines
-          ? breakpoints.find((candidate) => candidate.id === 'owned-breakpoint')
-              ?.location.range.start
+          ? keptBreakpoints.find(
+              (candidate) => candidate.id === 'owned-breakpoint',
+            )?.location.range.start
           : undefined
         // A first stop that was requested a second time has a later owned breakpoint; it pauses where that one is bound.
         const requestedAgain = stopCount
           ? undefined
-          : breakpoints.find((candidate) =>
+          : keptBreakpoints.find((candidate) =>
               candidate.id.startsWith('owned-breakpoint-'),
             )?.location.range.start
         if (emitInputPause && requestedAgain)
@@ -2621,7 +2642,7 @@ export async function configuredRuntimeHarness(
         workspace: packageDirectory,
         defaultRoute: options.serverRuntime.route ?? null,
         evaluateOnCallFrame: evaluateInspection,
-        breakpoints,
+        breakpoints: keptBreakpoints,
         released: (name) => releases.push(name),
       })
     : undefined
@@ -2668,6 +2689,7 @@ export async function configuredRuntimeHarness(
       breakpoints,
       addBreakpoints(added: TestBreakpoint[]): void {
         breakpoints.push(...added)
+        for (const breakpoint of added) keepUnlessTaken(breakpoint)
         // An adapter answers one file at a time: the file of the breakpoint just added.
         if (serverParticipant)
           queueMicrotask(() =>
@@ -2695,12 +2717,13 @@ export async function configuredRuntimeHarness(
         return true
       },
       removeBreakpoints(removed: TestBreakpoint[]): void {
-        for (const breakpoint of removed) {
-          const index = breakpoints.findIndex(
-            (candidate) => candidate.id === breakpoint.id,
-          )
-          if (index >= 0) breakpoints.splice(index, 1)
-        }
+        for (const list of [breakpoints, keptBreakpoints])
+          for (const breakpoint of removed) {
+            const index = list.findIndex(
+              (candidate) => candidate.id === breakpoint.id,
+            )
+            if (index >= 0) list.splice(index, 1)
+          }
         releases.push('owned breakpoint')
         const sequence = ++requestSequence
         run.onRequest(selected, {
@@ -2710,7 +2733,7 @@ export async function configuredRuntimeHarness(
           arguments: {
             // A provisional breakpoint is placed in the real path of its file; the sealed bundle's path is the harness's.
             source: { path: removed[0]?.location.uri?.fsPath ?? sourcePath },
-            breakpoints: breakpoints.map((breakpoint) =>
+            breakpoints: keptBreakpoints.map((breakpoint) =>
               sourceBreakpointRequest(breakpoint.location.range.start),
             ),
           },
@@ -2730,7 +2753,7 @@ export async function configuredRuntimeHarness(
               request_seq: sequence,
               success: true,
               body: {
-                breakpoints: breakpoints.map((breakpoint) => ({
+                breakpoints: keptBreakpoints.map((breakpoint) => ({
                   line: breakpoint.location.range.start.line + 1,
                   column: breakpoint.location.range.start.character + 1,
                 })),
@@ -2845,6 +2868,8 @@ export async function configuredRuntimeHarness(
     }
   }
   let applicationRunning = true
+  const serverOutput = (): string =>
+    options.serverOutput?.() ?? options.nextPages?.outputTail ?? ''
   const fakeApplication = {
     // The spawned CLI's process id and liveness, which the reverse-proxy gate binds its proof to.
     pid: 5150,
@@ -2938,7 +2963,13 @@ export async function configuredRuntimeHarness(
           signal.addEventListener('abort', () => reject(signal.reason)),
         )
     },
-    outputTail: () => options.nextPages?.outputTail ?? '',
+    outputTail: () => serverOutput(),
+    printedBytes: (): number => Buffer.byteLength(serverOutput()),
+    judgeRawOutput: <Verdict>(
+      judge: (output: string) => Verdict,
+      fromByte = 0,
+    ): Verdict =>
+      judge(Buffer.from(serverOutput()).subarray(fromByte).toString('utf8')),
     ...serverParticipant?.application,
     close: async (): Promise<void> => {
       // A server whose stop failed once is still running, as the run must assume.
@@ -3569,6 +3600,13 @@ export async function configuredRuntimeHarness(
     definition: { ...definition, configuration },
     documents,
     breakpoints,
+    /** Says whether the editor holds a breakpoint of the run on a source line now, without which no debugger pauses there. @example harness.isLineWatched(3) // false once the only stop on line 3 was shown */
+    isLineWatched: (line: number): boolean =>
+      keptBreakpoints.some(
+        ({ id, location }) =>
+          id.startsWith('owned-breakpoint') &&
+          location.range.start.line === line - 1,
+      ),
     userBreakpoint,
     mouse,
     /** The `Input.dispatchKeyEvent` requests the run sent, in order, as `{ type, key }`. */
@@ -3662,7 +3700,7 @@ export async function configuredRuntimeHarness(
     acknowledgeOwnedBreakpointsInPage(
       options: { withoutPlace?: boolean } = {},
     ): number[] {
-      const owned = breakpoints.filter((breakpoint) =>
+      const owned = keptBreakpoints.filter((breakpoint) =>
         breakpoint.id.startsWith('owned-breakpoint'),
       )
       const ids: number[] = []
@@ -4117,6 +4155,7 @@ export async function configuredRuntimeHarness(
     },
     /** Makes the page load the stop file it had not loaded, as a lazy chunk or a new document does. @example harness.loadStopFile('late') */
     loadStopFile(scriptId: string): void {
+      laterScriptTexts.set(scriptId, unloadedStopBundle().javascript)
       listeners.get('Debugger.scriptParsed')?.({
         scriptId,
         url: unloadedStopBundle().scriptUrl,

@@ -485,6 +485,53 @@ test('inside a set of two entry-render stops the run resource says it waits for 
   )
 })
 
+// Value: protects=a learner who waits minutes for the next stop of the entry page: the chat reads from the run what the server still owes, and for how long; fails_when=the message names the stop alone, or the seconds are missing, because the run counts as one that waits for a stop; no_claim=how the chat tells it
+test('between two stops of the entry page the run resource also says that the server has not answered the page', async (context) => {
+  // Arrange
+  const run = await serviceHostedEntryRun(
+    context,
+    {
+      operations: {
+        operations: [],
+        stopOperations: [0, 0],
+        stopParticipants: ['server', 'server'],
+      },
+    },
+    [
+      {
+        line: 1,
+        column: 7,
+        inspections: [{ path: 'nextTheme', mode: 'value', required: true }],
+      },
+    ],
+  )
+  const { harness, state, service } = run
+  await armedEntryNavigation(run, 1)
+  harness.emitPageEvent('Network.requestWillBeSent', {
+    requestId: 'entry-page',
+    loaderId: 'entry-page',
+    frameId: 'main',
+    type: 'Document',
+    request: { url: harness.navigations.at(-1), method: 'GET', headers: {} },
+  })
+  harness.server!.hit({ route: '/reception' })
+  await waitUntil(() => state().state === 'paused-server', 'the first pause')
+
+  // Act
+  await service.continue(state().participants.server!.continueArguments!)
+  await waitUntil(
+    () => state().message !== undefined && state().state !== 'paused-server',
+    'waiting for the next stop',
+  )
+
+  // Assert
+  assert.equal(
+    state().message,
+    'Waiting for the next stop of this render (2 of 2). The development server has not answered /reception yet.',
+  )
+  assert.equal(typeof state().waitedSeconds, 'number')
+})
+
 /** Opens a mixed run (entry-render stop plus an `afterOperation: 1` stop, saved session), continues the entry pause, and waits until the run is ready for operation 1. @example const run = await readyMixedRun(context) */
 async function readyMixedRun(context: TestContext) {
   const run = await serviceHostedEntryRun(

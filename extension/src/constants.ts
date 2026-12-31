@@ -12,6 +12,7 @@ import {
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
  * 1.71 changed two answers: `codebook_playback` `open` answers once the replay is on the screen (1.69 answered at once, with `readiness: "loading"`), and `codebook://<instance>/library` lists eight recordings a page. An `open` takes the `runId` of an ended run of this window in place of its `studyId` and needs no `expectedRevision`; the ended run holds that call as `openReplayArguments`. It waits for a recording that is still being written and then for the screen; one that is not there in time has a `nextStep` and goes on by itself. A run that has not ended is refused (`BUSY`), by either name, and a load that fails is an error (`PLAYBACK_UNAVAILABLE`) where 1.69 left both to the playback resource. The library's entries hold `title`, `savedAt`, `outcome`, `recordingStatus` and `reason` in place of `study` and `recording`, `workspaceKey` is gone, and `total` and `nextUri` are new. The rest is additive: `codebook_explain` accepts `explainers` beside `learningSummary`, so the summary of a browser run is saved with figures too. A record cites a pause by its number (1 for the first one the run made). Figures without a learning summary are refused (`INVALID_REFERENCE`) and nothing is saved then; a summary without the field keeps the figures of the run's last one, and `[]` takes them away. The answer's `explainers` say what each figure shows. Both save tools draw five more kinds: `state-machine-replay`, `place-your-bets`, `scenario-switch`, `operation-state-chain` and `flow-dots`; their records carry version 2, so 1.65 to 1.69 show “this figure needs a newer Codebook” in their place. The figures of a browser study stand beside its archive as `<studyId>.explainers.v1.json`; an older Codebook shows the study without them and leaves that file behind when it removes the study.
  * 1.78 is additive: a run of the same kind follows a path over another site that leads back by itself, such as a sign-in service that knows the visitor (the next operation names its page or opens an address). A stop on the application's server can pause while the other site still stands. Nothing of that site is recorded; `withheldImages` gains `anotherSite`, and a stop's `withheldReason` can read `another-site`.
+ * 1.82 is additive but for one meaning: in the stop of a test (`node-stops/<index>`, `source.line`) and of an extension (`chromeExtension.stops.captured[].line`), `line` is where the program stood, and `declaredLine` beside it is the declared one where the debugger moved the stop within its statement. Every stop of one operation of a version 3 run is watched from its input on: `observations` and `recordedStops` come in the order in which the code ran, `declaredIndex` names each, and a stop that never runs costs no other. While a run is `preparing`, `message` says what it waits for and `waitedSeconds` for how long; the wait for a development server that compiles has a limit of its own (`limits.serverAnswerTimeoutMs`), so `deadlineAt` and `preparationDeadlineAt` stand later while it works. The playback resource names a replay that waits for the learner's press (`waitsForPress`: `studyId`, `button`, `note`). `BUSY` names the run that was not released.
  * 1.81 changed one answer: `codebook_status` answers `booksListed` and `revisionsPerBook` in place of `booksPerWorkspace`, since a library holds any number of books. The rest is additive: an action of a chrome-extension run may be a right click (`contextmenu`), a drag (`drag`, `selector` and `to`) or a press of the extension's button when it has no popup (`toolbar`); `valueNotes` also says what the page did not get of one. A run in which no stop paused is saved once it performed an operation, and a step of an explanation may cite an operation. `codebook://<instance>/library` lists a recording of a newer Codebook as such. A run saves as history format 7.
  * 1.80 is additive: a chrome-extension run may start the extension's own Node server (`apiServer`) and pause in its routes (`stops[].context: "api-server"`); `servesRequest` at such a pause tells which request of the extension the server was answering, `chromeExtension.apiServer` how the server stands, and `stopsMissed` can read `server-ended`. A text or a choice that the app changes (`valueCheck` reads `failed`), or that a number field's limits do not allow, ends no run any more: `conditionNotes` of a page run and `valueNotes` of an extension run say so. `seed.secrets` names storage keys whose values the learner types in the editor. A run with a server saves as history format 6.
  * 1.79 is additive: a chrome-extension run of a popup or an extension page opens it under the debugger, from the first statement of the page and of its service worker on. `stops[].afterClick` names the operation a stop belongs to (0 is the opening), `tab` puts a page behind the popup, `stopsMissed` says why a stop was not reached, and `requests` tells what the popup or page and the service worker sent, at each stop and in each operation. Such a run saves as history format 5.
@@ -88,7 +89,7 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.81'
+export const API_VERSION = '1.82'
 /** The MCP API that first accepts `page` on a stop and on an operation, and more than eight operations. */
 export const SEVERAL_PAGES_API = '1.76'
 /** The API version from which an operation can open an address (`open`) and a stop can stand in the project's `proxy` or `middleware` file. */
@@ -324,8 +325,8 @@ export const REVERSE_PROXY_PROBE_PROFILE_REMOVE_RETRIES = 20
 export const REVERSE_PROXY_PROBE_PROFILE_REMOVE_RETRY_DELAY_MS = 100
 /** How long the `ps` query that binds the proof's answering process to the spawned process group may take. */
 export const REVERSE_PROXY_PROCESS_QUERY_TIMEOUT_MS = 5_000
-/** How many redirects the readiness request of a reverse proxy run follows by hand before it gives up. */
-export const REVERSE_PROXY_OWN_REDIRECT_HOP_LIMIT = 5
+/** How many redirects of the root page {@link followOwnRedirects} follows by hand before it gives up: as many as `fetch` follows by itself. */
+export const OWN_REDIRECT_HOP_LIMIT = 20
 /** The room the child that prints the operating system's trust store gets for its output (a few hundred certificates are well under it). */
 export const REVERSE_PROXY_SYSTEM_CERTIFICATES_MAX_BUFFER_BYTES =
   16 * 1024 * 1024
@@ -629,7 +630,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When the app the question names is not listed (the list ends at a limit and a depth), declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.212'
+export const EXTENSION_VERSION = '0.2.213'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -1287,9 +1288,33 @@ export const CHAT_OPEN_WAITS_MESSAGE =
   'Your chat opened a replay. Placing it in this window takes the keyboard for a moment, so Codebook waits until you are ready.'
 /** The one button of {@link CHAT_OPEN_WAITS_MESSAGE}: the replay may take its place now. */
 export const OPEN_REPLAY_ACTION = 'Open Replay'
+/**
+ * What the panes say in place of their loading lines while a chat's replay waits for {@link OPEN_REPLAY_ACTION} ({@link AwaitedReplay}): the editor hides {@link CHAT_OPEN_WAITS_MESSAGE} behind its bell after some seconds, and the panes went on reading "Loading".
+ * `loading` for the panes that show this replay already, `ahead` for those that still show something else.
+ */
+export const AWAITED_REPLAY_SENTENCES = {
+  loading: 'Your chat opened this replay. Press Open Replay to place it here.',
+  ahead: 'Your chat opened a replay. Press Open Replay to place it here.',
+} as const
+/** What a chat reads of a waiting replay in the playback state ({@link PlaybackController.state}). */
+export const AWAITED_REPLAY_NOTE =
+  'This replay does not load now. It waits, without a limit, until the learner presses Open Replay, because placing it takes their keyboard for a moment. The button stands in a notice, in the panes of Codebook and in the status bar.'
+/** The command that the status bar's entry of a waiting replay runs: the press on {@link OPEN_REPLAY_ACTION}. It is registered and not contributed, because outside that wait it does nothing. */
+export const OPEN_AWAITED_REPLAY_COMMAND = 'codebook.openAwaitedReplay'
+/** The status bar entry of a waiting replay ({@link showAwaitedReplayStatus}): its identifier, the name the status bar's own menu lists, its text, and the tooltip a screen reader reads as well. */
+export const AWAITED_REPLAY_STATUS = {
+  id: 'codebook.awaitedReplay',
+  name: 'Codebook replay that waits for you',
+  text: '$(bell-dot) Your chat opened a replay · Open Replay',
+  tooltip:
+    'Your chat opened a replay. Placing it in this window takes the keyboard for a moment, so it waits. Press here to open it.',
+} as const
 /** Why a chat's open ended when the learner closed {@link CHAT_OPEN_WAITS_MESSAGE}; the chat reads it. */
 export const CHAT_OPEN_DECLINED_REASON =
   'The learner closed the notice that asks before the replay takes the keyboard, so it was not opened. They can open it from the Learning Library.'
+/** Why a chat's open that waited for the press ended when the same chat, or another one, opened a replay that has to ask too; the chat reads it, and the panes of a replay that had begun to load show it. */
+export const CHAT_OPEN_REPLACED_REASON =
+  'The chat opened another replay while this one waited for Open Replay, so this one was not opened. The learner can open it from the Learning Library.'
 /** The one button of {@link LEARNING_SUMMARY_KEPT_BEHIND_CHAT_MESSAGE}, {@link LEARNING_SUMMARY_KEPT_BEHIND_AGENT_PANEL_MESSAGE} and {@link LEARNING_SUMMARY_KEPT_BEHIND_DEVIN_LOCAL_MESSAGE}: it brings the Learning summary to the front where it stands, as the learner's own Show Learning Summary does. */
 export const SHOW_LEARNING_SUMMARY_ACTION = 'Show Learning Summary'
 /** The command id of the learner's own Show Learning Summary (the title `Codebook: Show Learning Summary` in `package.json`): the extension registers it, and {@link SHOW_LEARNING_SUMMARY_ACTION} runs it, so a press reaches the reader the extension holds when it is pressed. */
@@ -4196,7 +4221,7 @@ export const REDACTED_CITATION_STUDY_VERSION = 28
 export const DEV_SERVER_STUDY_VERSION = 29
 /** The format of a study saved from a version 3 `vite-dev` configuration that declares a server stop and no `apiServer` (API 1.67, {@link declaresViteServerStop}): it wins over every other format, `devServer` (29) included, because an older strict reader refuses the stop, and it keeps every field and rule of the format the same study takes below it (formats 8 to 29), plus the `apiRequest` fact whose `basis` is `server-request`. The suffix `.study.v30.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
 export const VITE_SERVER_STUDY_VERSION = 30
-/** The format of a study that holds something the run declared and did not get, or got by another way (API 1.68): a required value no debugger read gave (at an observation the run went on from), a stop its operation did not reach (`stopsNotReached`), an operation whose own `after` did not hold in time (`afterNotMet`), or a value a proxy reported for its property (`reportedByProxy`). It wins over every other format and keeps every field and rule of the format the same study takes without them (formats 6 to 29), plus `declaredIndex` on every observation, because a stop that was not reached leaves a gap in the declared order. A study that never held one of them keeps its earlier format, and one that took format 31 keeps it, also when a corrected selector that moved it there was refused too; the suffix `.study.v31.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
+/** The format of a study that holds something the run declared and did not get, or got by another way (API 1.68): a required value no debugger read gave (at an observation the run went on from), a stop its operation did not reach (`stopsNotReached`), an operation whose own `after` did not hold in time (`afterNotMet`), or a value a proxy reported for its property (`reportedByProxy`); and of one whose page stops paused in another order than they were declared. It wins over every other format and keeps every field and rule of the format the same study takes without them (formats 6 to 29), plus `declaredIndex` on every observation, because a stop that was not reached leaves a gap in the declared order, and the stops of one operation pause in the order in which their lines run. A study that never held one of them keeps its earlier format, and one that took format 31 keeps it, also when a corrected selector that moved it there was refused too; the suffix `.study.v31.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
 export const UNMET_DECLARATION_STUDY_VERSION = 31
 /** The format of a study whose run types a text key by key (API 1.69, {@link declaresTypedText}): it wins over every other format from the run's first checkpoint on, because an older strict reader refuses the declaration, and it keeps every field and rule of the format the same study takes without it (formats 7 to 31), plus `typedCharacters` on an observation and an operation, and `declaredIndex` on every observation as format 31. The suffix `.study.v32.json` makes an older Codebook list such a study as saved by a newer one and keep it. */
 export const TYPED_TEXT_STUDY_VERSION = 32
@@ -4486,6 +4511,21 @@ export const REPOSITORY_STORAGE_VALUE_LIMIT_CHARS = 2_048
 export const REPOSITORY_STORAGE_LIMIT_BYTES = 16_384
 /** The longest a run may take from its start until it is ready: the project's own server starts, compiles the first page and is checked. It keeps a server that never answers from holding the run; the run is ended, and the refusal names the step it was at. Five minutes, because a development server compiles for minutes without a line of output the first time it serves a large application, so its silence says nothing. */
 export const REPOSITORY_SETUP_TIMEOUT_MS = 300_000
+/**
+ * The longest a run waits for the development server to answer the entry page, or to finish the first bundle, while the server lives ({@link ServerAnswerWait}).
+ * That time counts neither as preparation ({@link REPOSITORY_SETUP_TIMEOUT_MS}) nor as the run's own ({@link REPOSITORY_RUN_TIMEOUT_MS}), so a slow compile leaves the learner as long at the stops as a quick one.
+ * Why 15 minutes: on a computer busy with other work the first compile of one page went on for more than 280 s and had not ended (2026-12-30). A server that never answers is ended all the same.
+ */
+export const SERVER_ANSWER_LIMIT_MS = 900_000
+/** What the help says of that time, wherever it names the limits of a browser run. */
+export const SERVER_ANSWER_HELP = `The time in which the project's development server works on the entry page counts neither as preparation nor as the run's own: a first compile can take minutes. It has a limit of its own, ${SERVER_ANSWER_LIMIT_MS / MS_PER_MINUTE} minutes without an answer from a server that lives, and the failure then names what was waited for and the last line the server printed.`
+/** How long a single request for a page of the project's server may stay open. It is no limit of its own: it lies past every limit of the run, so that the run ends the wait and says what it waited for. */
+export const SERVER_REQUEST_CEILING_MS =
+  2 * SERVER_ANSWER_LIMIT_MS + REPOSITORY_RUN_TIMEOUT_MS
+/** The most characters of the last line a project's server printed that a run's failure quotes. */
+export const SERVER_LAST_LINE_LIMIT_CHARS = 200
+/** The folder that Next makes in the server's working folder when it starts with `CI` set, for a telemetry store that is switched off ({@link noteNextCacheFolder}). */
+export const NEXT_TELEMETRY_FOLDER = 'cache'
 /** How long {@link readNextRouteManifests} waits, after the readiness GET of the entry path, for the route to appear in Next's route manifests. A cold first compile writes them shortly after it answers; the wait counts against {@link REPOSITORY_SETUP_TIMEOUT_MS}. */
 export const NEXT_MANIFEST_POLL_MS = 10_000
 /** How often {@link readNextRouteManifests} reads the route manifests again while it waits within {@link NEXT_MANIFEST_POLL_MS}. */
@@ -4826,8 +4866,11 @@ export const NAME_THE_PAGE_RULE = `When an operation leads to the page that runs
 export const PAGE_ANSWER_LIMIT_MS = 120_000
 /** How often a wait looks again whether the application has answered the page ({@link PageWay.answerRestMs}). */
 export const PAGE_ANSWER_POLL_MS = 1_000
-/** The longest an expired deadline waits for a server hit the run is still judging, before it decides without it ({@link ConfiguredBrowserRun}): longer than the wait for the page's request ({@link ROUTE_HANDLER_REQUEST_WAIT_MS}) and the reads of the seal together, which take well under a second each. */
-export const SERVER_HIT_SETTLE_MS = 3_000
+/**
+ * The longest the run waits for what it still judges before it decides without it: at an expired deadline, at the release of stops that were not reached and at a result that was not seen ({@link ConfiguredBrowserRun}).
+ * It is longer than each judgement: the two bounds of a page pause ({@link BROWSER_STOP_REGISTRATION_ANSWER_MS} and {@link SERVER_RENDER_CLASSIFICATION_MS} for the place where it stands), the longest pause of the debugger's own ({@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS}), and the wait for the page's request ({@link ROUTE_HANDLER_REQUEST_WAIT_MS}) with the reads of the seal.
+ */
+export const PAUSE_JUDGEMENT_LIMIT_MS = 4_000
 /** How often the run looks for the pause behind a server `stopped` while the pause has not arrived yet; the two channels of one pause arrive within milliseconds of each other. */
 export const SERVER_RENDER_PAUSE_POLL_MS = 5
 /** The longest the run holds the judgment of a page pause that names a breakpoint it cannot place while the browser's adapter has yet to answer the registration of a declared server stop's breakpoint (the editor sends it to the page too, and React's copy of the module can pause at it first); past it the pause is judged as it is (Cycle 0136, F2). Shorter than {@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS}, the bound such a pause in React's copy of a declared stop's module runs against, so the judgment comes before that bound ends the run. */
@@ -5857,6 +5900,9 @@ export const EXTENSION_HISTORY_OPERATION_KINDS = [
 ] as const
 /** From which length on a text that an action still has to type is hidden in the titles of the other actions, until its field was looked at. */
 export const EXTENSION_PENDING_TEXT_MIN_CHARS = 4
+
+/** From how many characters on a text that an action typed into a field that takes a secret is hidden inside other words and numbers too; a shorter one is hidden as a word of its own. Read by {@link createTypedSecretMask}. */
+export const TYPED_SECRET_ANYWHERE_MIN_CHARS = 8
 /** The longest title of an operation that a chrome-extension history keeps: a declared title of {@link EXTENSION_CLICK_TITLE_LIMIT_CHARS} can grow where the mask is longer than what it hides. */
 export const EXTENSION_HISTORY_OPERATION_TITLE_LIMIT_CHARS = 256
 /** The most sentences about what the controls made of a run's operations that its result keeps: far more than {@link EXTENSION_CLICK_LIMIT} operations with their inputs give. */

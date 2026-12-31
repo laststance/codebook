@@ -1014,7 +1014,7 @@ export function createProtocol(service: StudyService): McpServer {
     [
       'playback',
       'codebook://{instance}/playback',
-      'Current playback revision, requested/presented positions and readiness. Reading cannot resume execution.',
+      'Current playback revision, requested/presented positions and readiness; waitsForPress names a replay that does not load until the learner presses Open Replay. Reading cannot resume execution.',
     ],
     [
       'recording',

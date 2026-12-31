@@ -6,6 +6,10 @@ import { configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { mayHoldUnmetDeclarations } from './mayHoldUnmetDeclarations'
 import { operationMomentOf } from './operationMomentOf'
+import {
+  studyFormatOfConfiguration,
+  usesServerRenderEvidence,
+} from './studyFormatOfConfiguration'
 import { unreadRequiredInspections } from './unreadRequiredInspections'
 
 /** What the format 31 rules read of a study. */
@@ -77,7 +81,31 @@ function citesPartialResult(
 }
 
 /**
- * Says whether a study is written as format 31: it lacks something the run declared, holds a value a proxy reported (`reportedByProxy`) or an operation sent to a corrected selector, or its summary cites the result of a run that is partial for another reason, such as a missing picture.
+ * Says whether the stops of a run paused in another order than they were declared, and only format 31 can say so: a study with stops of the page alone finds the stop of an observation by its position, while one with a server stop names it anyway.
+ * Why it exists: the stops of one operation pause in the order in which their lines run. Called by {@link holdsUnmetDeclarations}.
+ * @param study - The study, or one being written, its observations with their `declaredIndex`.
+ * @returns `true` when an observation of such a study stands at another position than its stop.
+ * @example pausesOutOfDeclaredOrder({ configuration, observations: [{ ...observation, declaredIndex: 1 }] }) // => true
+ */
+function pausesOutOfDeclaredOrder({
+  configuration,
+  observations,
+}: Pick<UnmetSubject, 'configuration' | 'observations'>): boolean {
+  const namesStops = usesServerRenderEvidence({
+    version: studyFormatOfConfiguration(configuration),
+    configuration,
+  })
+  return (
+    !namesStops &&
+    observations.some(
+      ({ declaredIndex }, position) =>
+        declaredIndex !== undefined && declaredIndex !== position,
+    )
+  )
+}
+
+/**
+ * Says whether a study is written as format 31: it lacks something the run declared, its stops paused in another order than the declared one ({@link pausesOutOfDeclaredOrder}), it holds a value a proxy reported (`reportedByProxy`) or an operation sent to a corrected selector, or its summary cites the result of a run that is partial for another reason, such as a missing picture.
  * Called by {@link projectCapturedStudy} for {@link studyFormatOfEvidence}.
  * @param study - The study being written, its observations with their `declaredIndex`.
  * @returns `true` for a study only format 31 keeps.
@@ -86,6 +114,7 @@ function citesPartialResult(
 export function holdsUnmetDeclarations(study: UnmetSubject): boolean {
   return (
     lacksDeclaredEvidence(study) ||
+    pausesOutOfDeclaredOrder(study) ||
     citesPartialResult(study) ||
     Boolean(study.operations?.some((record) => record.correctedSelector)) ||
     study.observations.some(

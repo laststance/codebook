@@ -51,6 +51,7 @@ import {
 } from './constants'
 import { ERROR_RECOVERY } from './errors'
 import { PROJECT_BUILD_LIMIT_HELP } from './libraryBuildHelp'
+import { MOVED_EXTENSION_STOP_HELP } from './movedStopHelp'
 import {
   CHROME_EXTENSION_EVENT_TYPES,
   chromeExtensionEventFieldNames,
@@ -916,6 +917,7 @@ export function chromeExtensionHelp() {
       "Static loads are followed through <script src>, import, export … from and literal importScripts, resolving relative and root-absolute specifiers, chrome-extension:// URLs of the run's own id and a <base href> inside the extension.",
       'Not followed: import.meta.url paths, import maps, conditional or computed imports, dynamic imports and bare package specifiers. A stop reached only through them is refused with STOP_FILE_NOT_LOADED naming the form.',
       'A stop in an inline <script> is refused with STOP_FILE_NOT_LOADED; declare it in a script file.',
+      MOVED_EXTENSION_STOP_HELP,
       `afterClick (MCP API ${EXTENSION_OPENING_API}): the operation in which a stop pauses: 0 the opening, n click n; without it, the first time the line is reached once the run is ready. Reached in another operation, the line runs on and the stop stays set. Name it whenever the line runs in the opening too, or in several clicks. One line can be a stop of one operation per run (two of them are STOP_DUPLICATE): a second run shows it in the other.`,
       'The opening is how the popup or page and the service worker start, once: top-level code, DOMContentLoaded and load handlers, and what they do next. A content-script surface has none: use a reload action.',
       'chrome.runtime.onInstalled cannot pause: Chrome runs it at the install, before any page of the extension exists to which a debugger could attach. Explain it from source; what it stored stands when the popup or page opens.',
@@ -948,7 +950,7 @@ export function chromeExtensionHelp() {
       `An observed read is at most ${EXTENSION_OBSERVE_READ_LIMIT_BYTES} bytes; a larger value reads unavailable.`,
       `At most ${EXTENSION_OUTPUT_EVENT_LIMIT} console lines are journaled per run.`,
       'One run is active at a time; a run that completed or failed is released at once.',
-      "A click's input into a control that reads as a secret (type password, or a name, id or autocomplete such as current-password or one-time-code) is masked where Codebook stores or serves it, also where the title of its action repeats it; the recorded frames show it as the browser draws it (dots in an input of type password, the text itself in any other control), and a chrome-extension run's frames are not gated against a page that reveals a password (a show-password toggle), so use a test value.",
+      "A click's input into a control that reads as a secret (type password, or a name, id or autocomplete such as current-password or one-time-code) is masked where Codebook stores or serves it, also where the title of its action repeats it, and by its value at every stop, in the observed result and in an explanation or a figure saved in the same session (from 8 characters on wherever it stands, one of 4 to 7 characters where it stands as a word of its own); the recorded frames show it as the browser draws it (dots in an input of type password, the text itself in any other control), and a chrome-extension run's frames are not gated against a page that reveals a password (a show-password toggle), so use a test value.",
       'A chrome-extension run records a durable history: stop the run with codebook_stop, read chromeExtension.historyUri, then save its explanation with codebook_explain_node_history; codebook_explain redirects there.',
     ],
     save: chromeExtensionSaveHelp(),

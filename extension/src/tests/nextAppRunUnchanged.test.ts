@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { REPOSITORY_SETUP_TIMEOUT_MS } from '../constants'
+import {
+  REPOSITORY_SETUP_TIMEOUT_MS,
+  SERVER_ANSWER_LIMIT_MS,
+} from '../constants'
 import { StudyError } from '../errors'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
@@ -73,7 +76,7 @@ test('a both-routers run whose entry resolved as App keeps the uncoded Repositor
 })
 
 // Value: protects=a both-routers run whose entry the manifests resolved as App keeps the uncoded deadline text when the budget expires during the App verdict itself, and its resource names the App route; fails_when=the App resolution is recorded only after confirmAppEntry, so the deadline carries NEXT_SETUP_DEADLINE; why_new=Cycle 0066 task 47 (deadline during confirmAppEntry coded as a Pages-path step); seam=appEntryConfirmationHangs keeps the App verdict open until the run is cancelled; no_claim=a real redirected root
-test('a both-routers run whose budget expires during the App verdict of an entry resolved as App keeps the uncoded Repository setup deadline exceeded', async (context) => {
+test('a both-routers run whose server does not answer the App verdict of an entry resolved as App keeps the uncoded Repository setup deadline exceeded', async (context) => {
   // Arrange
   const harness = await configuredRuntimeHarness(context, undefined, NO_STOPS, {
     appEntryConfirmationHangs: true,
@@ -94,12 +97,12 @@ test('a both-routers run whose budget expires during the App verdict of an entry
     'the App verdict',
   )
   // Act
-  harness.advance(REPOSITORY_SETUP_TIMEOUT_MS)
+  harness.advance(SERVER_ANSWER_LIMIT_MS)
   await preparing
   // Assert
-  assert.equal(
-    harness.run.view().failures[0],
-    'Repository setup deadline exceeded',
+  assert.match(
+    harness.run.view().failures[0]!,
+    /^Repository setup deadline exceeded\. The development server was still running and had not answered \/ after 15 minutes/,
   )
   // The run lives in its own module realm, so its object is compared by value.
   assert.deepEqual(JSON.parse(JSON.stringify(harness.run.view().nextRoute)), {

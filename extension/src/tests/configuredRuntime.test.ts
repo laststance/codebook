@@ -1264,8 +1264,15 @@ test('a pending stack refresh is not renewed as a pause hold while a replay is r
 })
 
 test('a late action cannot reset the original ten-minute run deadline', async (context) => {
-  // Arrange
-  const { run, advance } = await configuredRuntimeHarness(context)
+  // Arrange: only the run's own clock moves, so its end is ten minutes after its start to the millisecond.
+  const startedAtMs = Date.now()
+  context.mock.method(Date, 'now', () => startedAtMs)
+  const { run, advance } = await configuredRuntimeHarness(
+    context,
+    undefined,
+    undefined,
+    { sharedDate: true },
+  )
   await run.prepare()
   advance(500000)
   run.action('late', 'repository-click')

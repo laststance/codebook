@@ -86,6 +86,7 @@ test('the baseline popup run resolves with the id of its real path, pinned hashe
       context: 'page',
       sha256:
         'c8a803d31e97738f6220aecce820bfab876ec32c0f02271b6c104cb6c6f180f5',
+      text: "import './helper.js'\nconst first = 1\nconsole.log(first)\n",
     },
     {
       index: 2,
@@ -95,6 +96,7 @@ test('the baseline popup run resolves with the id of its real path, pinned hashe
       context: 'service-worker',
       sha256:
         'e347716ef1aa564360034e705bbdf597c8af01cd12370e68554657a1209ad305',
+      text: 'self.library = 1\nself.library += 1\n',
     },
   ])
   assert.deepEqual(run.pinnedHashes, {

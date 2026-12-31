@@ -19,6 +19,7 @@ export interface ReplayOpeningHost {
   readonly recordingActive: StudyWorkspace['recordingActive']
   selection: StudyWorkspace['selection']
   readonly playback: StudyWorkspace['playback']
+  readonly awaitedReplay: StudyWorkspace['awaitedReplay']
   readonly browserReplayShown: StudyWorkspace['browserReplayShown']
   readonly assertPresentationIdle: StudyWorkspace['assertPresentationIdle']
   readonly assertStudyNotMoving: StudyWorkspace['assertStudyNotMoving']
@@ -187,6 +188,9 @@ export function createReplayOpeningHost(
     },
     get playback() {
       return workspace['playback']
+    },
+    get awaitedReplay() {
+      return workspace['awaitedReplay']
     },
     browserReplayShown: (...args) => workspace['browserReplayShown'](...args),
     assertPresentationIdle: (...args): void =>

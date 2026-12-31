@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
+import { setTimeout } from 'node:timers/promises'
 
 import {
   OperationRefusal,
@@ -65,6 +66,7 @@ function portOf(
     isPaused: () => boolean
     isCancelled?: () => boolean
     mayShowOtherSite?: () => boolean
+    sleep?: OperationPort['sleep']
   },
 ): OperationPort {
   return {
@@ -77,8 +79,25 @@ function portOf(
     ...NEVER_HELD,
     isPagePaused: () => state.isPaused(),
     mayShowOtherSite: () => state.mayShowOtherSite?.() ?? false,
-    sleep: async (): Promise<void> => {},
+    sleep: state.sleep ?? (async (): Promise<void> => {}),
     readClickPoint: async () => ({ x: 0, y: 0 }),
+  }
+}
+
+/**
+ * Lets each look at a paused page take a second of the clock that the press reads, so a wait for its end passes at once.
+ * @returns The seconds that passed, and the way back to the real clock.
+ * @example const clock = clockOfLooks(); await press().finally(clock.restore)
+ */
+function clockOfLooks() {
+  let nowMs = 0
+  const clock = mock.method(performance, 'now', () => nowMs)
+  return {
+    sleep: async (): Promise<void> => {
+      nowMs += 1_000
+    },
+    passedSeconds: (): number => nowMs / 1_000,
+    restore: (): void => clock.mock.restore(),
   }
 }
 
@@ -99,6 +118,13 @@ const PRESS = {
   kind: 'press',
   title: 'Open palette',
   key: 'Control+k',
+} as const
+
+const PRESS_WITH_SELECTOR = {
+  kind: 'press',
+  title: 'Open palette',
+  key: 'Control+k',
+  selector: '#opener',
 } as const
 
 // Value: protects=a key press is a keyDown then one keyUp, and the run is told of the input before the key and of the acknowledgement after the release; fails_when=the order changes, a text field appears on a chord, or the acknowledgement comes before keyUp returns; no_claim=what a real page receives (pressOperation.test.ts)
@@ -206,17 +232,22 @@ test('a press whose key leads to another site sends no keyUp there', async () =>
 })
 
 // Value: protects=a press is never sent into a paused page, where the key is acknowledged and lost; fails_when=a paused page receives keyDown or the run is told the input began; no_claim=how the run reads its pause state
-test('a press into a paused page is refused with nothing sent', async () => {
+test('a press into a page that stays paused is refused with nothing sent', async () => {
   // Arrange
+  const clock = clockOfLooks()
   const page = fakePage({})
   const recorded = recordingHooks()
   const prepared = await prepareOperation(
-    portOf(page.cdp, { isPaused: () => true }),
+    portOf(page.cdp, { isPaused: () => true, sleep: clock.sleep }),
     { index: 2, total: 2, operation: PRESS },
   )
   // Act
-  const failure = await prepared.send(recorded.hooks).catch((error) => error)
+  const failure = await prepared
+    .send(recorded.hooks)
+    .catch((error) => error)
+    .finally(clock.restore)
   // Assert
+  assert.equal(clock.passedSeconds(), 3)
   assert.ok(failure instanceof OperationRefusal)
   assert.equal(failure.code, 'RUN_FAILED_UNEXPECTEDLY')
   assert.equal(failure.sent, 'not-sent')
@@ -226,6 +257,234 @@ test('a press into a paused page is refused with nothing sent', async () => {
   )
   assert.deepEqual(page.keyRequests, [])
   assert.deepEqual(recorded.moments, [])
+})
+
+// Value: protects=a pause that ends by itself, as one of the debugger's own or a hit that Codebook lets go on, costs the learner no press: the key goes out once the page runs, and only once; fails_when=the press is refused at the first look, or the key goes into the paused page; no_claim=which pauses end by themselves
+test('a press that meets a pause which ends in a moment is sent once the page runs', async () => {
+  // Arrange: the page stands for 100 ms as the press begins, and again right after its focus was read for it.
+  let nowMs = 0
+  let isStandingUntilMs = 0
+  let focusReads = 0
+  const clock = mock.method(performance, 'now', () => nowMs)
+  const page = fakePage({
+    reading: () => {
+      focusReads += 1
+      if (focusReads <= 2) isStandingUntilMs = nowMs + 100
+      return BODY_READING
+    },
+  })
+  const recorded = recordingHooks()
+  const prepared = await prepareOperation(
+    portOf(page.cdp, {
+      isPaused: () => nowMs < isStandingUntilMs,
+      sleep: async (delayMs): Promise<void> => {
+        nowMs += delayMs
+      },
+    }),
+    { index: 1, total: 1, operation: PRESS },
+  )
+  // Act
+  await prepared.send(recorded.hooks).finally(() => clock.mock.restore())
+  // Assert
+  assert.deepEqual(
+    page.keyRequests.map(({ type }) => type),
+    ['keyDown', 'keyUp'],
+  )
+  assert.deepEqual(recorded.moments, ['before-input', 'acknowledged'])
+})
+
+const FIRST_BUTTON = { ...BODY_READING, tagName: 'button', id: 'keep' }
+const DELETE_BUTTON = { ...BODY_READING, tagName: 'button', id: 'delete' }
+
+/**
+ * Sends a press on a page whose focus stands on {@link FIRST_BUTTON} until a moment of the press; from then on it stands on {@link DELETE_BUTTON}, as after code of the page that ran on.
+ * @param press - The press.
+ * @param when - `during-the-wait`: the page stands from the moment right before the key, and its code moves the focus as it goes on. `during-the-look`: the page paused and went on while it was read, so no look finds it paused. `every-look`: it does so in each look, and the focus never moves.
+ * @returns What the press ended with, the keys that went out, and how often the press's own `after` was read.
+ * @example const { failure, keys } = await pressWhileFocusMoves(PRESS, 'during-the-wait')
+ */
+async function pressWhileFocusMoves(
+  press: typeof PRESS | typeof PRESS_WITH_SELECTOR,
+  when: 'during-the-wait' | 'during-the-look' | 'every-look',
+) {
+  let nowMs = 0
+  let standsUntilMs = 0
+  let pauses = 0
+  let afterReads = 0
+  let hasFocusMoved = false
+  const clock = mock.method(performance, 'now', () => nowMs)
+  const page = fakePage({
+    reading: () => {
+      nowMs += 10
+      return hasFocusMoved ? DELETE_BUTTON : FIRST_BUTTON
+    },
+  })
+  const prepared = await prepareOperation(
+    {
+      ...portOf(page.cdp, {
+        isPaused: () => nowMs < standsUntilMs,
+        sleep: async (delayMs): Promise<void> => {
+          nowMs += delayMs
+          if (nowMs >= standsUntilMs) hasFocusMoved = true
+        },
+      }),
+      pagePauseCount: () => pauses,
+    },
+    { index: 1, total: 1, operation: press },
+  )
+  const failure: unknown = await prepared
+    .send({
+      ...recordingHooks().hooks,
+      beforeKey: async () => {
+        afterReads += 1
+        if (when === 'every-look') pauses += 1
+        if (afterReads > 1 || when === 'every-look') return
+        pauses += 1
+        if (when === 'during-the-wait') standsUntilMs = nowMs + 200
+      },
+    })
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    .finally(() => clock.mock.restore())
+  return {
+    failure,
+    afterReads,
+    keys: page.keyRequests.map(({ type }) => type),
+  }
+}
+
+for (const [what, press, path] of [
+  ['the focused element', PRESS, 'operations[0]'],
+  ['a declared element', PRESS_WITH_SELECTOR, 'operations[0].selector'],
+] as const)
+  // Value: protects=a learner whose page runs on after a short pause and moves the focus to another button, such as one that deletes: the key meant for the first one goes nowhere; fails_when=the press reads its recipient only before the wait and sends the key to whatever has the focus by then; no_claim=focus that moves in the milliseconds between the last read and the key
+  test(`a key for ${what} is refused when the page moves the focus as a pause ends`, async () => {
+    // Act
+    const { failure, keys, afterReads } = await pressWhileFocusMoves(
+      press,
+      'during-the-wait',
+    )
+    // Assert
+    assert.ok(failure instanceof OperationRefusal)
+    assert.equal(failure.code, 'INPUT_NOT_ACCEPTED')
+    assert.equal(failure.reason, 'press-focus-changed')
+    assert.equal(failure.path, path)
+    assert.equal(failure.sent, 'not-sent')
+    assert.match(
+      failure.message,
+      /focus moved from <button id="keep"> to <button id="delete">/,
+    )
+    assert.deepEqual(keys, [])
+    assert.equal(afterReads, 2)
+  })
+
+// Value: protects=the result that the app shows by itself after a pause is not taken for the key's: what was read before a pause that came and went is read again; fails_when=the key goes out on reads from before the pause because the page runs again by the last look; no_claim=how often a page is that quick
+test('a pause that came and went while the page was read has it read again before the key', async () => {
+  // Act
+  const { failure, keys, afterReads } = await pressWhileFocusMoves(
+    PRESS,
+    'during-the-look',
+  )
+  // Assert
+  assert.equal(failure, undefined)
+  assert.deepEqual(keys, ['keyDown', 'keyUp'])
+  assert.equal(afterReads, 2)
+})
+
+/** The moments of a press at which the page can pause while it is read, each with the read that then has no answer. */
+const PAUSES_DURING_A_READ = [
+  {
+    when: 'as the last look at the result ends',
+    press: PRESS,
+    pausesAt: 'after',
+    sideEffects: 'none',
+  },
+  {
+    when: 'as the last look at the result ends, with the focus on a declared element',
+    press: PRESS_WITH_SELECTOR,
+    pausesAt: 'after',
+    sideEffects: 'unknown',
+  },
+  {
+    when: 'as the page is asked to focus a declared element',
+    press: PRESS_WITH_SELECTOR,
+    pausesAt: 'focus',
+    sideEffects: 'unknown',
+  },
+  {
+    when: 'as the page is asked for its focused element',
+    press: PRESS,
+    pausesAt: 'focus',
+    sideEffects: 'none',
+  },
+] as const
+
+for (const { when, press, pausesAt, sideEffects } of PAUSES_DURING_A_READ)
+  // Value: protects=a learner whose page pauses while Codebook reads it for a key, and stays paused: they read after 3 s that the page was paused at the press, as the help says; fails_when=the press waits on for an answer that the paused page does not give, and ends after 20 s with the timeout of a request; no_claim=whether a paused page of a real browser answers
+  test(`a press into a page that pauses ${when} is refused as paused after 3 s`, async () => {
+    // Arrange
+    const clock = clockOfLooks()
+    let isPaused = false
+    let reads = 0
+    const { cdp, keyRequests } = fakePage({})
+    const prepared = await prepareOperation(
+      portOf(
+        {
+          request: async (...request: Parameters<Cdp['request']>) => {
+            reads += 1
+            if (pausesAt === 'focus' && reads === 2) isPaused = true
+            if (!isPaused) return cdp.request(...request)
+            // The request of a paused page ends with its own timeout, long after the looks at the pause.
+            await setTimeout(500)
+            throw new Error('Runtime.evaluate timed out after 20000 ms')
+          },
+        } as unknown as Cdp,
+        { isPaused: () => isPaused, sleep: clock.sleep },
+      ),
+      { index: 1, total: 1, operation: press },
+    )
+    const recorded = recordingHooks()
+
+    // Act
+    const failure: unknown = await prepared
+      .send({
+        ...recorded.hooks,
+        beforeKey: async () => {
+          if (pausesAt === 'after') isPaused = true
+        },
+      })
+      .catch((error: unknown) => error)
+      .finally(clock.restore)
+
+    // Assert
+    assert.ok(failure instanceof OperationRefusal, String(failure))
+    assert.equal(
+      failure.message,
+      'Operation 1 (Open palette) was not sent: the page was paused at the press.',
+    )
+    assert.equal(failure.code, 'RUN_FAILED_UNEXPECTEDLY')
+    assert.deepEqual(
+      [failure.sent, failure.sideEffects],
+      ['not-sent', sideEffects],
+    )
+    assert.equal(clock.passedSeconds(), 3)
+    assert.deepEqual(keyRequests, [])
+    assert.deepEqual(recorded.moments, [])
+  })
+
+// Value: protects=a page whose line pauses again and again does not hold the press for ever; fails_when=the press looks without end, or sends a key into what it never saw standing still; no_claim=none beyond protects
+test('a press into a page that pauses in every look is refused after 3 s', async () => {
+  // Act
+  const { failure, keys } = await pressWhileFocusMoves(PRESS, 'every-look')
+  // Assert
+  assert.ok(failure instanceof OperationRefusal)
+  assert.equal(
+    failure.message,
+    'Operation 1 (Open palette) was not sent: the page was paused at the press.',
+  )
+  assert.deepEqual(keys, [])
 })
 
 // Value: protects=a failed keyDown is released once with a short bound and the original error reaches the run; fails_when=no release is tried, the release uses the run's long bound, or the error is replaced; no_claim=the browser's handling of the late keyUp
@@ -337,6 +596,41 @@ test('a press is refused with nothing sent when focus moved since the check', as
 })
 
 // Value: protects=refusal messages name an element by tag, type, id and name only, cut at 64 characters, and carry the path to fix; fails_when=a value or text leaks, a long attribute is not cut, or a path is wrong; no_claim=the page's attributes (real Chrome tests)
+// Value: protects=a chat whose key was refused because the focus moved: it reads which element to name, also when it had named one already; fails_when=the advice for a press without a selector stands there for one with a selector, or the other way round; no_claim=when the focus moved
+test('a key refused because the focus moved says what to name instead', () => {
+  // Arrange
+  const moved = {
+    index: 1,
+    title: 'Open',
+    element: { tagName: 'body' },
+    focusBefore: { tagName: 'button', id: 'menu' },
+    focusAfter: { tagName: 'input', id: 'search' },
+  }
+
+  // Act
+  const refusals = [
+    describePressRefusal('press-focus-changed', moved),
+    describePressRefusal('press-focus-changed', {
+      ...moved,
+      selector: '#menu',
+    }),
+  ]
+
+  // Assert
+  assert.deepEqual(refusals, [
+    {
+      message:
+        'Operation 1 (Open) was not sent: focus moved from <button id="menu"> to <input id="search"> between the check and the send. Nothing was sent. Name the element the key is meant for with operations[0].selector; Codebook then focuses it right before the key.',
+      path: 'operations[0]',
+    },
+    {
+      message:
+        'Operation 1 (Open) was not sent: focus moved from <button id="menu"> to <input id="search"> between the check and the send. Nothing was sent. Codebook had focused #menu, and the page moved the focus on: if the key is meant for the element that has it then, name that one with operations[0].selector.',
+      path: 'operations[0].selector',
+    },
+  ])
+})
+
 test('press refusal messages name elements without values and point at the field to fix', () => {
   // Arrange
   const longId = 'x'.repeat(80)
@@ -445,13 +739,6 @@ test('a secret control inside a shadow host is refused naming the host', () => {
   )
 })
 
-const PRESS_WITH_SELECTOR = {
-  kind: 'press',
-  title: 'Open palette',
-  key: 'Control+k',
-  selector: '#opener',
-} as const
-
 /** The refusal a run's `beforeKey` hook raises when the press's own after already holds. */
 function afterAlreadyHolds(): OperationRefusal {
   return new OperationRefusal(
@@ -469,7 +756,7 @@ function afterAlreadyHolds(): OperationRefusal {
 async function sendFailureOf(
   operation: typeof PRESS | typeof PRESS_WITH_SELECTOR,
   hooks: OperationSendHooks,
-  state: { isPaused: () => boolean } = { isPaused: () => false },
+  state: Parameters<typeof portOf>[1] = { isPaused: () => false },
 ) {
   const prepared = await prepareOperation(portOf(fakePage({}).cdp, state), {
     index: 1,
@@ -529,27 +816,29 @@ test('a refusal after the focus step of a declared selector reports side effects
 
 // Value: protects=B4: a page paused right before the key, after the focus step, is refused with side effects unknown; fails_when=the late pause claims none although the focus handlers ran; no_claim=the run's pause state
 test('a pause that begins after the focus step reports side effects unknown', async () => {
-  // Arrange
-  let pauseReads = 0
-  // The check at the start of the send passes; the guard right before the key sees the pause.
-  const isPaused = (): boolean => {
-    pauseReads += 1
-    return pauseReads >= 2
+  // Arrange: the page stands from the moment right before the key.
+  const clock = clockOfLooks()
+  let isPaused = false
+  const hooks: OperationSendHooks = {
+    ...recordingHooks().hooks,
+    beforeKey: async (): Promise<void> => {
+      isPaused = true
+    },
   }
   // Act
-  const failure = await sendFailureOf(
-    PRESS_WITH_SELECTOR,
-    recordingHooks().hooks,
-    { isPaused },
-  )
+  const failure = await sendFailureOf(PRESS_WITH_SELECTOR, hooks, {
+    isPaused: () => isPaused,
+    sleep: clock.sleep,
+  }).finally(clock.restore)
   // Assert
   assert.equal(failure.code, 'RUN_FAILED_UNEXPECTEDLY')
   assert.deepEqual([failure.sent, failure.sideEffects], ['not-sent', 'unknown'])
 })
 
-// Value: protects=L3: a page that is paused when the press is sent is refused before the focus read, which would wait for the request timeout on a paused page; fails_when=the focus read is still issued on a paused page; no_claim=the wording of the refusal
-test('a press into a page paused before the send issues no focus read', async () => {
+// Value: protects=L3: a page that is paused when the press is sent is refused before it is asked anything, which would wait for the request timeout on a paused page; fails_when=the focus read, or the look at the page's address before it, is still issued on a paused page; no_claim=the wording of the refusal
+test('a press into a page paused before the send asks the page nothing', async () => {
   // Arrange
+  const clock = clockOfLooks()
   let isPaused = false
   let focusReads = 0
   const page = fakePage({
@@ -558,8 +847,16 @@ test('a press into a page paused before the send issues no focus read', async ()
       return BODY_READING
     },
   })
+  let asksWhilePaused = 0
   const prepared = await prepareOperation(
-    portOf(page.cdp, { isPaused: () => isPaused }),
+    {
+      ...portOf(page.cdp, { isPaused: () => isPaused, sleep: clock.sleep }),
+      // The run's own port asks the page for its address each time.
+      pageCdp: async () => {
+        if (isPaused) asksWhilePaused += 1
+        return page.cdp
+      },
+    },
     { index: 1, total: 1, operation: PRESS },
   )
   isPaused = true
@@ -567,10 +864,12 @@ test('a press into a page paused before the send issues no focus read', async ()
   const failure = await prepared
     .send(recordingHooks().hooks)
     .catch((error) => error)
+    .finally(clock.restore)
   // Assert
   assert.equal(failure.code, 'RUN_FAILED_UNEXPECTEDLY')
   assert.deepEqual([failure.sent, failure.sideEffects], ['not-sent', 'none'])
   assert.equal(focusReads, 1)
+  assert.equal(asksWhilePaused, 0)
 })
 
 // Value: protects=L2: an unready reading with a reason no rule lists never falls through to a send; fails_when=a key is sent although the page said the target is not ready; no_claim=the reasons the page can give

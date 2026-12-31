@@ -79,7 +79,7 @@ test('a Node test replay reopened after a window reload says what became of the 
         })
       const page = readTestEventsPage(
         `codebook://node-history/${studyId}`,
-        shown.entries,
+        shown,
         undefined,
         readJsonPage,
       )

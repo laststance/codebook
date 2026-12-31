@@ -181,6 +181,9 @@ export function projectChromeExtensionState(
           stopIndex: capture.stopIndex,
           path: capture.path,
           line: capture.line,
+          ...(capture.declaredLine === undefined
+            ? {}
+            : { declaredLine: capture.declaredLine }),
           context: capture.context,
           workerGeneration: capture.workerGeneration,
           targetUrl: capture.targetUrl,

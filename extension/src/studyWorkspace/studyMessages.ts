@@ -1,4 +1,5 @@
 import {
+  AWAITED_REPLAY_SENTENCES,
   REPOSITORY_BROWSER_PROFILE,
   UNRETRYABLE_READER_ERROR_KINDS,
 } from '../constants'
@@ -29,6 +30,7 @@ import {
 } from '../utils/projectPauseNames'
 import { projectPlaybackStudy } from '../utils/projectPlaybackStudy'
 import { stripTerminalControls } from '../utils/stripTerminalControls'
+import { waitOfRun } from '../utils/waitOfRun'
 import { withoutErrorName } from '../utils/withoutErrorName'
 
 import { replayMomentField, shownStepField } from './shownReplayMoment'
@@ -626,6 +628,7 @@ export class StudyMessages {
     | 'liveState'
     | 'liveRunHasNoPage'
     | 'deadlineAt'
+    | 'preparationWait'
     | 'nextAction'
     | 'liveProfile'
     | 'liveTitle'
@@ -639,6 +642,14 @@ export class StudyMessages {
       liveState: shownLiveState(record, live),
       ...runWithoutPageField(record),
       deadlineAt: live?.deadlineAt,
+      ...(record?.profile === REPOSITORY_BROWSER_PROFILE &&
+        live?.state === 'preparing' && {
+          preparationWait: waitOfRun(
+            record.createdAt,
+            !record.prepared,
+            record.runtime?.view(),
+          ),
+        }),
       nextAction,
       // A test, server, script, Rust test or extension run has no browser Study to show.
       liveProfile:
@@ -682,8 +693,10 @@ export class StudyMessages {
     | 'errors'
     | 'unretryableErrorCount'
     | 'readerClosed'
+    | 'awaitedReplay'
   > {
     return {
+      ...this.awaitedReplayField(),
       busy: this.host.busy !== undefined,
       saving: this.host.saving,
       // A covered recording is not loading: its moment is retired until the pane is in front again, and the pane says so.
@@ -707,6 +720,21 @@ export class StudyMessages {
       ).length,
       // A closed reader keeps its selection for the next Open Study Workspace, but Saved studies must not name it (task 31).
       ...(this.host.opened ? {} : { readerClosed: true as const }),
+    }
+  }
+
+  /** Asks for the learner's press on Open Replay in the panes while a chat's replay waits for it; part of {@link readerFields}. @example this.awaitedReplayField() // => {} while none waits */
+  private awaitedReplayField(): Pick<StudyViewMessage, 'awaitedReplay'> {
+    const { awaitedReplay } = this.host,
+      studyId = awaitedReplay.studyId()
+    if (studyId === undefined) return {}
+    const isLoading = awaitedReplay.isLoading()
+    return {
+      awaitedReplay: {
+        studyId,
+        isLoading,
+        sentence: AWAITED_REPLAY_SENTENCES[isLoading ? 'loading' : 'ahead'],
+      },
     }
   }
 

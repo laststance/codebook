@@ -282,6 +282,41 @@ test('a key refused because it would go to a text field leaves the run open, and
   assert.equal(run.view().operations?.[1]?.correctedSelector, '#q')
 })
 
+// Value: protects=the chance to correct a refused operation when the page stands for a moment at a pause of the debugger's own just then; fails_when=that moment ends the run as failed, and the chat starts the whole flow again; no_claim=how long the debugger holds a page
+test('a refused key leaves the run open also when the page stood paused for a moment then', async (context) => {
+  // Arrange
+  const harness = await configuredRuntimeHarness(context, undefined, [], {
+    operations: {
+      operations: [palette, submit],
+      stopOperations: [2],
+      press: { focus: focusedSearchField },
+    },
+  })
+  const { run } = harness
+  await run.prepare()
+  const reopen = run['reopenRefusedOperation'].bind(run)
+  run['reopenRefusedOperation'] = (...refusal): Promise<boolean> => {
+    harness.emitCdpPauseAt({
+      scriptId: 'other',
+      lineNumber: 5,
+      columnNumber: 0,
+      functionName: 'timer',
+      hitBreakpoints: [],
+    })
+    setTimeout(harness.manualResume, 300)
+    return reopen(...refusal)
+  }
+
+  // Act
+  run.action('op-1', OPERATION_ACTION)
+  await waitUntil(() => run.view().status !== 'acting', 'the refusal')
+
+  // Assert
+  assert.deepEqual(plain(run.view().failures), [])
+  assert.equal(run.view().status, 'ready')
+  assert.equal(run.view().operationRefused?.operationIndex, 1)
+})
+
 // Protects from: a correction that sends an operation the run never refused somewhere else than the learner's chat declared it.
 test('a corrected selector is refused while no refused operation waits for one', async (context) => {
   // Arrange

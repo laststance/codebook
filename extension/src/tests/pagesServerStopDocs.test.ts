@@ -766,22 +766,24 @@ test('the README and the help say a setup deadline after the readiness request r
   // Assert
   assert.ok(
     section.includes(
-      'a setup deadline after the request was sent, while it waits for the answer or after it, keeps its own code (`NEXT_SETUP_DEADLINE`, or `RUNTIME_FAILED` with "Repository setup deadline exceeded" where it carries no Next code) and also carries `details.sideEffects: "unknown"` and `details.readinessRequest` (closed with `outcome: "timeout"` when the deadline came before an answer), `details.router: "pages"` once the entry resolved as a Pages route',
+      'after the answer the setup deadline goes on with the time that was left. The end of either keeps its own code (`NEXT_SETUP_DEADLINE`, or `RUNTIME_FAILED` with "Repository setup deadline exceeded" where it carries no Next code) and also carries `details.sideEffects: "unknown"` and `details.readinessRequest` (closed with `outcome: "timeout"` when no answer came in time), `details.router: "pages"` once the entry resolved as a Pages route',
     ),
   )
   assert.ok(section.includes('no answer (`connection-lost`)'))
   assert.ok(
     anchor.includes(
-      'A setup deadline after the request was sent, while it waits for the answer or after it, keeps its own code (NEXT_SETUP_DEADLINE, or RUNTIME_FAILED with Repository setup deadline exceeded where it carries no Next code) and carries details.sideEffects unknown and details.readinessRequest too',
+      'No answer within 15 minutes, and a setup deadline after the answer, keep their own code (NEXT_SETUP_DEADLINE, or RUNTIME_FAILED with Repository setup deadline exceeded where it carries no Next code) and carry details.sideEffects unknown and details.readinessRequest too',
     ),
   )
   assert.ok(
     sideEffects.includes(
-      "The setup deadline comes before the request's own time limit: a setup deadline after the request was sent, while it waits for the answer or after it, fails with NEXT_SETUP_DEADLINE",
+      'its own 15 minutes count and the setup deadline stands still; after the answer the setup deadline goes on with the time that was left. The end of either fails with NEXT_SETUP_DEADLINE',
     ),
   )
   assert.ok(
-    readiness.includes('timeout when the setup deadline came before an answer'),
+    readiness.includes(
+      "timeout when the server's time for an answer passed first",
+    ),
   )
   assert.ok(
     deadlineMeaning.includes(

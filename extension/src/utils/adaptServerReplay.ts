@@ -4,6 +4,7 @@ import type {
   ServerReplayEvent,
   ServerReplayModel,
 } from './buildServerReplayModel'
+import { declaredLineIfMoved } from './declaredLineIfMoved'
 import { findServerReplayTerminal } from './findServerReplayTerminal'
 import {
   indexNodeTestOutput,
@@ -234,6 +235,10 @@ function toTestShapedHistory(model: ServerReplayModel): NodeTestHistoryIndex {
         ...base,
         index: event.declaredStopIndex,
         source: event.source,
+        ...declaredLineIfMoved(
+          model.header.declaredStops[event.declaredStopIndex],
+          event.source,
+        ),
         frame: {
           name: event.frame.name,
           line: event.source.line,

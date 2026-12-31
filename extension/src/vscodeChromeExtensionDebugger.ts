@@ -64,6 +64,7 @@ import { captureReplayDebugSnapshot } from './utils/captureReplayDebugSnapshot'
 import { CHROME_EXTENSION_RECOVERY } from './utils/chromeExtensionRecovery'
 import { extensionContextLabel } from './utils/extensionContextLabel'
 import { extensionFileUrl } from './utils/extensionFileUrl'
+import { extensionStopPlace } from './utils/extensionStopPlace'
 import { hasLearnerBreakpointOn } from './utils/hasLearnerBreakpointOn'
 import { isDebugSessionOfRun } from './utils/isDebugSessionOfRun'
 import { isExtensionStopDue, sideOfOperation } from './utils/isExtensionStopDue'
@@ -1130,7 +1131,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     return {
       stopIndex: stop.index,
       path: stop.path,
-      line: stop.line,
+      ...extensionStopPlace(stop, frame.line),
       context: pause.context,
       workerGeneration:
         pause.context === 'service-worker' ? this.generation : 0,

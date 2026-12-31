@@ -12,6 +12,7 @@ import type {
   ExtensionReplayOperation,
   ExtensionReplayPause,
 } from './buildExtensionReplayModel'
+import { declaredLineText } from './declaredLineText'
 import { describeExtensionObservedChange } from './describeExtensionObservedChange'
 import { NODE_TEST_REPLAY_TEXT } from './describeNodeTestReplay'
 import type { ReplayMomentPlace } from './describeReplayMoment'
@@ -298,7 +299,7 @@ export function describeExtensionEventRow(
   if (event.type === 'pause-open' && pause)
     return {
       heading,
-      body: `${stripTerminalControls(pause.path)}:${pause.line}${describeExtensionStopGap(pause)}`,
+      body: `${stripTerminalControls(pause.path)}:${pause.line}${declaredLineText(pause)}${describeExtensionStopGap(pause)}`,
     }
   if (event.type === 'frame' && event.frame)
     return { heading, body: `${event.frame.width} × ${event.frame.height} px` }

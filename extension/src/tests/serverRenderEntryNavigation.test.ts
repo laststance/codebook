@@ -22,7 +22,8 @@ test('a pause before the shell flush holds the navigation answer past 20 s and t
   assert.equal(harness.heldNavigationCount(), 1)
   assert.equal(harness.run.view().status, 'paused-server')
   assert.deepEqual([...harness.run.view().failures], [])
-  assert.equal(harness.navigateTimeouts[0], 600_000)
+  // Past every limit of the run, which end the wait instead.
+  assert.equal(harness.navigateTimeouts[0], 2_400_000)
   // Act: the learner continues; the headers, the commit and the load follow
   harness.setDocumentReadyState('complete')
   await harness.run.continue('server', pause.pause)

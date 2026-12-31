@@ -1,14 +1,20 @@
 import {
+  AWAITED_REPLAY_SENTENCES,
   SUMMARY_PART_MAX_SHARE,
   SUMMARY_PART_MIN_SHARE,
   SUMMARY_PART_SHARE_STEP,
 } from '../constants'
+import type { StudyId } from '../domainTypes'
 import { escapeHtml } from '../utils/escapeHtml'
 import { installSummaryFrame } from '../utils/installSummaryFrame'
 import {
   installSummaryPart,
   type SummaryPartOptions,
 } from '../utils/installSummaryPart'
+import {
+  OPEN_REPLAY_BUTTON_SCRIPT,
+  openReplayButtonHtml,
+} from '../utils/openReplayButton'
 
 import { STUDY_UI_OPTIONS } from './constants'
 import { shortcutRequestScript } from './shortcutHelpScript'
@@ -35,6 +41,8 @@ body.has-summary>#application-part>:is(p,details){margin-inline:16px}body.has-su
 body.has-summary>#application-part{container-type:size}body.has-summary>#application-part:focus{outline:none}
 body.has-summary #test-output{flex:1 0 0;min-height:calc(6lh + 18px)}body.has-summary #test-output-request-claim{max-height:20cqh}body.has-summary #test-output-response-body{max-height:30cqh}
 body.has-summary>#summary-part{display:flex;flex-direction:column;flex:none;height:clamp(120px,calc(var(--summary-share,.5)*100vh),calc(100vh - 120px))}
+/* The summary asks for the press itself, right below: one button in the pane while the learner has it open. */
+body.has-summary:not(.summary-hidden) [data-open-replay]{display:none}
 body.summary-hidden>#summary-part{height:auto}body.summary-hidden #summary-place,body.summary-hidden #summary-divider{display:none}
 #summary-divider{flex:none;height:7px;margin-bottom:-3px;z-index:1;cursor:row-resize;touch-action:none}#summary-divider:hover,#summary-divider:focus-visible{outline:none;background:var(--vscode-sash-hoverBorder,var(--vscode-focusBorder,#007fd4))}
 #summary-bar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;padding:0 8px 0 16px;border-top:1px solid var(--vscode-panel-border,#444);border-bottom:1px solid var(--vscode-panel-border,#444);font-size:12px;font-weight:600}
@@ -138,6 +146,10 @@ function viewSentenceHtml(
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'"><style nonce="${nonce}">${extras.styles}</style></head><body><p>${escapeHtml(sentence)}</p>${extras.markup}<script nonce="${nonce}">const api = acquireVsCodeApi();${shortcutRequestScript()}${extras.script}</script></body></html>`
 }
 
+/** Gives the button below a sentence the editor's look. @param background - The theme color it stands on. @param foreground - The one of its words. @example sentenceButtonStyles('button-background', 'button-foreground') */
+const sentenceButtonStyles = (background: string, foreground: string): string =>
+  `body{padding:8px 16px}button{min-height:32px;padding:4px 12px;border:1px solid var(--vscode-button-border,transparent);border-radius:4px;background:var(--vscode-${background});color:var(--vscode-${foreground});font:inherit;cursor:pointer}button:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:2px}`
+
 /**
  * Writes what the Learning summary's own view in Cursor's side bar says while the summary stands in the Application pane; {@link SummarySurfaces} shows it.
  * Its button is the learner's choice to have the summary in this view from now on.
@@ -150,8 +162,10 @@ export function summaryElsewhereHtml(nonce: string): string {
     nonce,
     'During a replay, the Learning summary stands below the application.',
     {
-      styles:
-        'body{padding:8px 16px}button{min-height:32px;padding:4px 12px;border:1px solid var(--vscode-button-border,transparent);border-radius:4px;background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);font:inherit;cursor:pointer}button:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:2px}',
+      styles: sentenceButtonStyles(
+        'button-secondaryBackground',
+        'button-secondaryForeground',
+      ),
       markup: '<button type="button">Show it here</button>',
       script:
         "document.querySelector('button').addEventListener('click', () => api.postMessage({ type: 'summary-here' }))",
@@ -159,10 +173,25 @@ export function summaryElsewhereHtml(nonce: string): string {
   )
 }
 
-/** Writes what the Learning summary's own view says while no replay is open, in every editor; {@link SummarySurfaces} shows it. @example view.webview.html = summaryWithoutReplayHtml(randomUUID()) */
-export function summaryWithoutReplayHtml(nonce: string): string {
-  return viewSentenceHtml(
-    nonce,
-    'Open a replay from the Learning Library to view its summary.',
-  )
+/**
+ * Writes what the Learning summary's own view says while no replay is open, in every editor; {@link SummarySurfaces} shows it.
+ * @param nonce - The page's nonce.
+ * @param awaitedStudyId - The study whose replay waits for the learner's press; the page asks for that then.
+ * @returns The page.
+ * @example view.webview.html = summaryWithoutReplayHtml(randomUUID())
+ */
+export function summaryWithoutReplayHtml(
+  nonce: string,
+  awaitedStudyId?: StudyId,
+): string {
+  return awaitedStudyId === undefined
+    ? viewSentenceHtml(
+        nonce,
+        'Open a replay from the Learning Library to view its summary.',
+      )
+    : viewSentenceHtml(nonce, AWAITED_REPLAY_SENTENCES.ahead, {
+        styles: sentenceButtonStyles('button-background', 'button-foreground'),
+        markup: openReplayButtonHtml(awaitedStudyId),
+        script: OPEN_REPLAY_BUTTON_SCRIPT,
+      })
 }

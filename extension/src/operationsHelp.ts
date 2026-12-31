@@ -7,6 +7,7 @@ import {
   PAGE_ANSWER_LIMIT_MS,
   REPLAY_DEBUG_ENGINE_INTERNAL_NAMES,
   REPLAY_DEBUG_INTERNALS_NOT_RECORDED,
+  REPOSITORY_ADAPTER_PAUSE_LIMIT_MS,
   REPOSITORY_OPERATION_ACTION,
   REPOSITORY_OPERATION_LIMIT,
   PRESS_MINIMUM_API,
@@ -227,7 +228,7 @@ const OPERATIONS_QUICK_START_COPY_FROM = {
   'source.line, source.column':
     'one-based position in the numberedText of that codebook_source answer, on a line that the operation named by afterOperation makes run',
   'afterOperation (the configuration and every additionalStops entry)':
-    'the one-based number of the operation after whose input the stop is armed; the numbers never decrease along the declared stops',
+    'the one-based number of the operation from whose input on the stop is watched; the numbers never decrease along the declared stops',
   entryPath:
     'the path of the page the flow starts on, as the browser address bar shows it',
   'before, after':
@@ -282,7 +283,7 @@ const PRESS_REFUSAL_ROWS: Record<
   'press-focus-changed': {
     when: 'Focus moved between the check and the send, so nothing was sent.',
     path: 'operations[i], or operations[i].selector when the press declares a selector',
-    fix: 'Name the element the key is meant for with operations[i].selector; Codebook then focuses it right before the key.',
+    fix: 'Name the element the key is meant for with operations[i].selector; Codebook then focuses it right before the key. With a selector declared, the page itself moved the focus on after that: name the element that has it then, if the key is meant for that one.',
   },
   'press-focus-in-frame': {
     when: 'The focus or the declared target is a frame (iframe, frame, object or embed) whose content Codebook cannot read.',
@@ -386,7 +387,7 @@ export function operationsHelp() {
       firstSuccess:
         'The chat knows the first operation took effect only when the run resource shows operations[0].state done with ack yes and, if you claim its result, effect after-verified. A receipt or a ready state is not that evidence. The whole flow succeeded when every operation reads done and observed.afterVerified is true.',
       stops:
-        "Every stop declares afterOperation, the one-based operation after whose input the stop is armed; Codebook arms a stop only in its operation's turn. The declared stops stay in order and afterOperation never decreases from one to the next.",
+        'Every stop declares afterOperation, the one-based operation from whose input on it is watched; afterOperation never decreases from one stop to the next. All stops of one operation are watched together, in the page and on the server: each pauses once, the first time its line runs, and they come in the order in which the code runs, not in the declared one. declaredIndex of a pause says which stop it is (the top-level stop is 0, additionalStops[i] is i + 1). A stop that never runs costs no other one. To see a line a second time, declare it twice: the second stop is watched once the first one was continued. The same holds for a line that the page and the server both run, with a stop for each side: declare the side first that runs it first.',
       goesOnWithout: {
         minimumApi: UNMET_DECLARATION_MINIMUM_API,
         summary: `From API ${UNMET_DECLARATION_MINIMUM_API} the run goes on without what you declared and it did not get. unmetDeclarations in the run resource holds one sentence for each; tell the learner each one. finalOutcome is then partial, and the summary of the result can still be saved.`,
@@ -394,7 +395,7 @@ export function operationsHelp() {
           "A required value that cannot be read (a getter, a reactive store's proxy, a name the stop does not hold): the stop stays paused with its other values, and unavailableValues of its inspection says why. Explain the stop with what it has and continue. reportedByProxy lists, by index, the declared values a proxy reported for its own property; Codebook did not run its get trap.",
         after:
           'The own after of an operation before the last did not hold in 20 s: operations[i] is done with afterNotMet, and the run is ready. The operation is not sent again and its effect is not proven. Go on only when the next operation does not need that effect; otherwise stop the run. While the page or the server still stands paused, the run ends instead. A key may then have been ignored: read the handler of the app.',
-        stop: 'A stop its operation did not reach in 20 s, while nothing was paused: stopsNotReached names it with the reason, the run checks the after of the operation and, after the last one, records the final screen. That the line did not run is often the answer. Say only that it did not run in this time, never that it cannot run. A page stop is named there too when the page has not loaded its file: a component that only the server renders is no page stop, and the reason names the server declaration where the run may take one.',
+        stop: 'A stop its operation did not reach in 20 s, while nothing was paused: stopsNotReached names it with the reason, the run checks the after of the operation and, after the last one, records the final screen. That the line did not run is often the answer. Say only that it did not run in this time, never that it cannot run. The reason of a stop that could only be watched from a continuation on names that continuation; the line may have run before it. A page stop is named there too when the page had not loaded its file: a component that only the server renders is no page stop, and the reason names the server declaration where the run may take one. A file that comes with the operation itself is watched from the first continuation after the page has loaded it. A continuation before that, as in the handler that asks for the file, gives the stop up when no other stop of the operation is left: declare such a stop after a later operation, for which the file is there from the start.',
         result:
           'The declared result (the run-level after, or the own after of the last operation) was not seen in 20 s: the run takes its last picture and reads completed with finalOutcome not-demonstrated and operationStatus Completed · declared result not seen, a continuation answers next result-not-seen, and afterNotMet of the last operation says what did not hold. The app may have refused the change, or the condition was a wrong guess. Look at the last picture (captures, phase after), tell the learner what the page shows instead, and save the summary as saveLearningSummary says. Never claim the result, and do not start again unasked. OPERATION_AFTER_NOT_MET stays for a run without operations and for one where something was still paused.',
         picture:
@@ -413,7 +414,7 @@ export function operationsHelp() {
         whenToRecord:
           "Declare record for a stop inside a request that the app bounds with its own deadline or timeout, which you find by reading the code around the request on both sides: the target's own clocks keep running while a held stop waits, so a long explanation ends the request before the next stop or the result. Never declare record merely to avoid explaining; a stop in code without a deadline stays held.",
         whatHappens:
-          "Codebook captures a recorded stop's observation (values, scopes, call stack and image) as for a held stop, then continues at once without the chat. The run never shows it paused; the run resource lists the zero-based declared stop indexes recorded in recordedStops, in order (the top-level stop is 0, additionalStops[i] is i + 1). Held and recorded stops may be mixed.",
+          "Codebook captures a recorded stop's observation (values, scopes, call stack and image) as for a held stop, then continues at once without the chat. The run never shows it paused; the run resource lists the zero-based declared stop indexes recorded in recordedStops, in the order in which they ran (the top-level stop is 0, additionalStops[i] is i + 1). Held and recorded stops may be mixed.",
         explaining:
           "After the operation's result, explain each recorded stop in order from its recorded observation (its values and call stack). Tell the learner that the program did not wait at a recorded stop. Live inspection at a recorded stop is not available; its recorded values are available in the saved replay's native debugger.",
         stalePause:
@@ -513,7 +514,7 @@ export function operationsHelp() {
         'participant "browser" for a client component, a hook and an event handler; participant "server" for a server component, a server action, getServerSideProps and getStaticProps. A server action belongs to the page whose form sends it. The page that the action leads to is a page of its own.',
         'Next compiles a page when it is first opened, so Codebook finds the line then: cite the whole function around a stop, since the debugger may pause on a later line than the one you name (return ( pauses on the first element).',
         'A line that runs for another page first (a component that two pages share) is let go on. A stop in a route handler or an API route needs no page.',
-        'Declare the stops in the order of the operations. Several stops of one operation are shown as they happen. One line takes one stop for each operation, in the browser or on the server.',
+        'Declare the stops in the order of the operations. The stops of one operation are shown in the order in which they run, whatever the declared one. One line of a later page takes one stop for each operation, in the browser or on the server.',
       ],
       configuration: SEVERAL_PAGES_CONFIGURATION,
       copyFrom:
@@ -586,8 +587,7 @@ export function operationsHelp() {
             PRESS_REFUSAL_ROWS[reason],
           ]),
         ),
-        pausedPage:
-          'A press sent while the page is paused fails with RUN_FAILED_UNEXPECTEDLY, sent "not-sent", and a message that names the page as paused at the press.',
+        pausedPage: `A press that meets a paused page waits up to ${REPOSITORY_ADAPTER_PAUSE_LIMIT_MS / MILLISECONDS_PER_SECOND} s for a pause that ends by itself, and then looks again at the element that has the focus and at the after conditions of the press. On a page that stays paused it fails with RUN_FAILED_UNEXPECTEDLY, sent "not-sent", and a message that names the page as paused at the press.`,
       },
       recovery:
         'An invalid declaration (rejected at start, nothing sent) is repaired with one corrected codebook_start. While the run resource shows operationRefused, send the operation corrected in the same run. After another refusal or a failure once earlier operations were sent, sideEffects reads unknown: tell the learner what ran and the exact fix, and run the flow again only when the learner asks.',

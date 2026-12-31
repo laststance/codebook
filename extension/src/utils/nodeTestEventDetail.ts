@@ -115,6 +115,10 @@ const NODE_TEST_EVENT_FIELDS: ReadonlyMap<
       path: input.path,
       line: input.line,
       column: input.column,
+      // Only a stop that the debugger put on a later line of its statement names the line it was declared on.
+      ...(input.declaredLine === undefined
+        ? {}
+        : { declaredLine: input.declaredLine }),
       variableNames: Array.isArray(input.variableNames)
         ? input.variableNames.slice(0, VARIABLE_NAMES_LIMIT)
         : [],

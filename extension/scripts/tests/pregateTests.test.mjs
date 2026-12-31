@@ -934,8 +934,8 @@ test('the pre-gate allows a run that holds the package test a silence longer tha
   assert.deepEqual(limits, {
     // pregate-literal: WIKI_CURSOR_REQUEST_TIMEOUT_MS=120_000 the pre-gate runner's own default silence limit, not the Wiki request bound
     product: 120_000,
-    package: 300_000,
-    windowsPath: 300_000,
+    package: 720_000,
+    windowsPath: 720_000,
     productGiven: 3_000,
     packageGiven: 3_000,
   })
@@ -959,7 +959,7 @@ test('the pre-gate runner lets package.test.mjs stay silent longer than the defa
   )
   await shorten(
     'packageConstants.mjs',
-    'PACKAGE_COMMAND_TIMEOUT_MS = 180_000',
+    'PACKAGE_COMMAND_TIMEOUT_MS = 600_000',
     // The silence watch counts from the child's spawn, start-up and module load included: 22 s (20 s plus the 2 s default) keeps a loaded runner's slow start from ending the package run.
     'PACKAGE_COMMAND_TIMEOUT_MS = 20_000',
   )

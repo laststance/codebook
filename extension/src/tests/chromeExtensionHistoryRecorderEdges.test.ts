@@ -11,6 +11,7 @@ import fsPromises, {
 import { join } from 'node:path'
 import { before, mock, test } from 'node:test'
 
+import type { CapturedExtensionStop } from '../chromeExtensionContracts'
 import type { ExtensionPauseView } from '../chromeExtensionDebugger'
 import type { ExtensionFrameBudget } from '../chromeExtensionHistoryFrames'
 import { ExtensionHistoryPauseTracker } from '../chromeExtensionHistoryPauseTracker'
@@ -21,7 +22,9 @@ import { createExtensionStorageDescriptor } from '../chromeExtensionStorageDescr
 import { NODE_TEST_HISTORY_WRITER_FILE } from '../constants'
 import { NodeHistoryStore } from '../nodeTestHistoryStore'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { adaptExtensionReplay } from '../utils/adaptExtensionReplay'
 import { buildExtensionReplayModel } from '../utils/buildExtensionReplayModel'
+import { describeExtensionEventRow } from '../utils/describeExtensionReplay'
 
 import {
   capturedStop,
@@ -998,4 +1001,46 @@ test('a result read that cannot be serialized still leaves the seal to record an
     results.map((entry) => entry.outcome),
     ['unavailable'],
   )
+})
+
+// protects=the replay of a stop that the debugger put on a later line of its statement: it opens with its source at the line that ran, and says both lines; fails_when=the capture is compared with the declared line, so the history reads partial and the stop has no source; no_claim=the live run (vscodeChromeExtensionDebugger)
+test('a stop that stood on a later line than declared is replayed there with its source and both lines', async (context) => {
+  // Arrange
+  const { recorder, store, header } = await recorderOver(context)
+  const atDeclaredLine = capturedStop({ stopIndex: 1, context: 'page' })
+  const [frame] = atDeclaredLine.snapshot.frames
+  assert.ok(frame?.source)
+  const moved: CapturedExtensionStop = {
+    ...atDeclaredLine,
+    line: 3,
+    declaredLine: 2,
+    snapshot: {
+      ...atDeclaredLine.snapshot,
+      frames: [{ ...frame, line: 3, source: { ...frame.source, line: 3 } }],
+    },
+  }
+  const pause = { ...declaredPauseView(1, 'page'), captured: moved }
+
+  // Act
+  newTracker().sync([pause], 1, recorder, () => true)
+  await recorder.seal({}, 5_000)
+  const { model, history } = adaptExtensionReplay(
+    await store.read(header.studyId),
+  )
+
+  // Assert
+  const [stop] = [...model.pauses.values()]
+  assert.deepEqual(
+    [stop?.line, stop?.declaredLine, stop?.hasSource],
+    [3, 2, true],
+  )
+  const opened = model.events.find(({ type }) => type === 'pause-open')
+  assert.ok(opened)
+  assert.equal(
+    describeExtensionEventRow(opened, model).body,
+    'popup.js:3 (declared on line 2)',
+  )
+  const entry = history.entries.find(({ type }) => type === 'stop')
+  assert.ok(entry?.type === 'stop')
+  assert.deepEqual([entry.source.line, entry.declaredLine], [3, 2])
 })

@@ -108,6 +108,7 @@ test('an unpacked stop in a statically loaded file resolves with the file hash',
     line: 2,
     context: 'page',
     sha256: 'c8a803d31e97738f6220aecce820bfab876ec32c0f02271b6c104cb6c6f180f5',
+    text: "import './helper.js'\nconst first = 1\nconsole.log(first)\n",
   })
 })
 
@@ -186,7 +187,7 @@ test('a wxt-build page stop resolves to the project source with the executed tex
     stop.absolutePath,
     join(built.projectRoot, 'src/entrypoints/options/App.ts'),
   )
-  assert.equal(stop.executedText, OPTIONS_APP_SOURCE)
+  assert.equal(stop.text, OPTIONS_APP_SOURCE)
   assert.equal(
     stop.sha256,
     'b77ad3ab755acc74ca0c55ef558ea4186622d4fe692cfd7bb0f6d346f57136af',
@@ -216,7 +217,7 @@ test('a wxt-build service-worker stop resolves through the worker chunk map', as
   )
   // Assert
   assert.equal(stop.context, 'service-worker')
-  assert.equal(stop.executedText, BACKGROUND_SOURCE)
+  assert.equal(stop.text, BACKGROUND_SOURCE)
 })
 
 // protects=a wxt-build stop in a project file no loaded chunk lists is refused with the sources the context does list, so the chat can correct the path; fails_when=the refusal lacks contextSources or lists the worker's sources for the page; no_claim=the sentence wording

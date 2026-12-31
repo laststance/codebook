@@ -5,6 +5,8 @@ import type {
   ServerReplayEvent,
   ServerReplayModel,
 } from './buildServerReplayModel'
+import { declaredLineIfMoved } from './declaredLineIfMoved'
+import { declaredLineText } from './declaredLineText'
 import { describeRecordedHold } from './describeRecordedHold'
 import type { ReplayMomentPlace } from './describeReplayMoment'
 import { describeRunEndHeadline, describeRunEndRegion } from './describeRunEnd'
@@ -535,6 +537,26 @@ export function listByRequest(
 }
 
 /**
+ * Words the line a stop was declared on, where the debugger put it on a later line of its statement.
+ * Called by {@link describeServerEventRow} for a stop's heading.
+ * @param stop - The recorded stop.
+ * @param model - The replay, whose header holds the declared stops.
+ * @returns The words with a space before them; an empty text for a stop that stood where it was declared.
+ * @example declaredLineOf(stopAtLine15, model) // => ' (declared on line 14)'
+ */
+function declaredLineOf(
+  stop: Extract<ServerReplayEvent, { type: 'stop' }>,
+  { header }: Partial<Pick<ServerReplayModel, 'header'>>,
+): string {
+  return declaredLineText(
+    declaredLineIfMoved(
+      header?.declaredStops[stop.declaredStopIndex],
+      stop.source,
+    ),
+  )
+}
+
+/**
  * Words one event of the server replay's event list: its heading with the time, and its body (the request line, the output text, a stop's frame, data set and inspected values, the response's content type and body, the failure's message).
  * The event comes from the shown model, so every text is free of terminal controls already.
  * @param event - The event.
@@ -576,7 +598,7 @@ export function describeServerEventRow(
       }
     case 'stop':
       return {
-        heading: `${describeServerStopOf(event, model)} · ${event.source.path}:${event.source.line}:${event.source.column}${place}`,
+        heading: `${describeServerStopOf(event, model)} · ${event.source.path}:${event.source.line}:${event.source.column}${declaredLineOf(event, model)}${place}`,
         body: [
           event.frame.name,
           ...dataSetLinesOf(event),

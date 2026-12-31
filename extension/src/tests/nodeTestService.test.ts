@@ -1270,7 +1270,7 @@ test('a Node test run goes on to the stop after the one that could not be placed
   const leftOut = (declaredIndex: number) => ({
     declaredIndex,
     stop: 'src/theme.ts:1',
-    reason: `The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:1 is bound at ${declaredIndex + 8}:3; this stop is captured on its declared line, so declare ${declaredIndex + 8}:3 or another statement.`,
+    reason: `The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:1 is bound at ${declaredIndex + 8}:3; this stop is captured only in its own statement, so declare ${declaredIndex + 8}:3 or another statement.`,
   })
   const stopsNotReached: ReturnType<typeof leftOut>[] = []
   const runtime: NodeTestRuntime = {
@@ -1356,7 +1356,7 @@ test('a Node test run goes on to the stop after the one that could not be placed
         historyStatus: 'partial',
         stopsNotReached: [leftOut(1), leftOut(3)],
         reason:
-          'The test passed, but the run has no pause at src/theme.ts:1, src/theme.ts:1. The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:1 is bound at 9:3; this stop is captured on its declared line, so declare 9:3 or another statement. The debugger could not … [cut]',
+          'The test passed, but the run has no pause at src/theme.ts:1, src/theme.ts:1. The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:1 is bound at 9:3; this stop is captured only in its own statement, so declare 9:3 or another statement. The debugger could… [cut]',
         studyOutcome: 'partial',
       },
     )

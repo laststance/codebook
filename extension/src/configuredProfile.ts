@@ -19,6 +19,7 @@ import {
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
   REPOSITORY_SETUP_TIMEOUT_MS,
+  SERVER_ANSWER_LIMIT_MS,
   REPOSITORY_SOURCE_LIMIT_BYTES,
 } from './constants'
 import { sha256 } from './runtimeSupport/utils/sha256'
@@ -52,6 +53,7 @@ const contract = {
   limits: {
     runTimeoutMs: REPOSITORY_RUN_TIMEOUT_MS,
     setupTimeoutMs: REPOSITORY_SETUP_TIMEOUT_MS,
+    serverAnswerTimeoutMs: SERVER_ANSWER_LIMIT_MS,
     activeTimeoutMs: ACTIVE_TIMEOUT_MS,
     pauseHoldTimeoutMs: REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
     activeBudget: 'per-action',

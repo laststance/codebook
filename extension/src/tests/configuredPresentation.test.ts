@@ -136,6 +136,79 @@ test('a configured title containing quotes and markup stays literal in the captu
   )
 })
 
+// Value: protects=the learner is told why the pane shows no picture: the recording cannot be read, a replay still loads, or nothing ran yet; fails_when=one of them reads as another one, or an old picture stands there; no_claim=how each looks
+test('the Application pane says whether a recording failed, still loads or was never made', () => {
+  // Arrange
+  const message: Parameters<typeof capturedAppHtml>[0] = {
+    type: 'study',
+    revision: 1,
+    model: projectStudy({
+      ...configuredProjectionInput(),
+      observationId: 'missing-capture',
+    }),
+    busy: false,
+    saving: false,
+    loading: false,
+    errors: [],
+    canClick: false,
+    canRun: false,
+    profiles: [],
+    moments: [],
+    studies: [],
+  }
+  const failed = {
+    readiness: 'failed',
+    reason: 'The <video> is cut.',
+  } as NonNullable<typeof message.recording>
+  const statusOf = (html: string) =>
+    /<p class="status">(.*?)<\/p>/.exec(html)?.[1]
+
+  // Act
+  const never = capturedAppHtml(message)
+  const loads = capturedAppHtml({ ...message, loading: true })
+  const cannotBeRead = capturedAppHtml({
+    ...message,
+    loading: true,
+    recording: failed,
+  })
+
+  // Assert
+  assert.deepEqual([never, loads, cannotBeRead].map(statusOf), [
+    'No application observation yet',
+    'Loading selected observation…',
+    'Recorded playback unavailable',
+  ])
+  assert.ok(cannotBeRead.includes('The &lt;video&gt; is cut.'))
+  assert.equal(loads.includes('<img'), false)
+})
+
+// Value: protects=a study that is shown with its picture; fails_when=the picture gives way to what a run on its way waits for; no_claim=none
+test('a study that is shown with its picture keeps it while a run is on its way', () => {
+  // Arrange
+  const model = projectStudy(configuredProjectionInput())
+  // Act
+  const html = capturedAppHtml({
+    type: 'study',
+    revision: 1,
+    model,
+    busy: false,
+    saving: false,
+    loading: false,
+    errors: [],
+    canClick: false,
+    canRun: false,
+    profiles: [],
+    moments: [],
+    studies: [],
+    preparationWait: {
+      text: 'The development server is starting.',
+      startedAtMs: 0,
+    },
+  })
+  // Assert
+  assert.doesNotMatch(html, /The development server is starting/)
+})
+
 test('a configured study displays one declared browser item and actual false/null facts without inventing checkout progress', () => {
   // Arrange / Act
   const model = projectStudy(configuredProjectionInput())

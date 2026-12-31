@@ -36,6 +36,47 @@ test('a stop in the page a link opens pauses while that page is drawn, and the p
   assert.equal(pause.values['value:nextTheme'], 'dark')
 })
 
+// Value: protects=a stop in the code of the page that the press leads to, at whose place the debugger has a server stop's breakpoint of the same file too and names only that one; fails_when=the pause is taken for the page's hit of the server's breakpoint and let go on, and the learner loses the stop without a word; no_claim=which breakpoint a real debugger names
+test("a stop in the next page is shown also when the debugger names a server stop's breakpoint at its place", async (context) => {
+  // Arrange
+  const run = await pageStopsRun(
+    context,
+    {
+      operations: [OPEN],
+      stopOperations: [1, 1],
+      stopParticipants: ['browser', 'server'],
+      stopPages: ['/orders/new', '/orders/new'],
+    },
+    {
+      serverSeal: 'rsc',
+      serverRuntime: { route: '/orders/new' },
+      entryPath: '/sign-in',
+      fixture: {
+        source: 'setTheme(nextTheme);\nsetTheme(nextTheme);\n',
+        citationEndLine: 2,
+      },
+    },
+    [
+      {
+        line: 2,
+        column: 1,
+        inspections: [{ path: 'nextTheme', mode: 'value', required: true }],
+      },
+    ],
+  )
+  await run.operate()
+
+  // Act
+  run.follow('22', '/orders/new').answer()
+  await run.pauseInForm('form', { named: 1 })
+  const pause = await run.pauseOf('browser')
+
+  // Assert
+  assert.equal(pause.declaredIndex, 0)
+  assert.equal(pause.page?.path, '/orders/new')
+  assert.deepEqual([...run.run.view().failures], [])
+})
+
 // Value: protects=a component both pages draw: the list's drawing is let go on and counted, and the form's is shown; fails_when=the first hit is taken, or the resumed one ends the run
 test('a pause for the page before is let go on, and the next one, for the declared page, is shown', async (context) => {
   // Arrange

@@ -151,6 +151,13 @@ export type ApiBeforeInputVerdict = {
   declaredIndex: StopIndex
 }
 
+/** The verdict for a hit of a stop that was armed with its operation and came before the input of that operation was sent. */
+export type BeforeOperationVerdict = {
+  action: 'resume'
+  event: 'breakpoint.before-operation'
+  declaredIndex: StopIndex
+}
+
 /** The verdict for a server pause in a server library stop's file that is nobody's stop. */
 export type LibraryCopyVerdict = {
   action: 'resume'
@@ -322,6 +329,8 @@ export type ModuleStop = DeclaredStop & {
   unusableInstances: Map<CdpScriptId, { url: string; reason: string }>
   sealedLayer?: DevelopmentServerLayer
   breakpoint?: OwnedRepositoryBreakpoint
+  /** The place of the stop at whose Continue this one was armed, for a stop that could not be armed with its operation: the page had not loaded its file, or another stop had its place. Nothing is known of its line before that. */
+  armedAtContinueOf?: string
   scan: MappedPositionsScan
   armed: { line: OneBasedLine; column: OneBasedColumn }
   earliestRequestLine: number
@@ -426,7 +435,8 @@ export type DebugParticipant = {
   hitBreakpointIds?: readonly number[]
   unannouncedPause?: {
     event: Protocol.Debugger.PausedEvent
-    expectedStop: ModuleStop | undefined
+    /** The stops the pause could belong to when it came; none for one that came before their turn. */
+    expectedStops: readonly ModuleStop[]
     heldAtMs: number
     journaled: boolean
     resumedByRun?: ServerStopPlace
@@ -444,6 +454,8 @@ export type DebugParticipant = {
   deferredRefresh?: PauseIdentity
   scriptUrls: Map<CdpScriptId, string>
   runtimePaused?: boolean
+  /** Since when it stands paused, on the clock of the waits for the server ({@link ServerAnswerWait}). */
+  pausedSinceMs?: number
   /** Whether its last pause came while another site stood: such a pause, and its end, are nobody's of the run. */
   isPausedElsewhere?: boolean
   pauseObservedAtMs?: number

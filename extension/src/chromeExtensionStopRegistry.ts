@@ -11,6 +11,10 @@ import {
 } from './constants'
 import type { OneBasedLine, StopNumber } from './domainTypes'
 import { OwnedRepositoryBreakpoint } from './ownedRepositoryBreakpoint'
+import {
+  createStatementLineRule,
+  type StatementLineRule,
+} from './utils/createStatementLineRule'
 import { hasLearnerBreakpointOn } from './utils/hasLearnerBreakpointOn'
 import { isPlainBreakpoint } from './utils/isPlainBreakpoint'
 
@@ -61,6 +65,8 @@ const lineOf = ({ location }: vscode.SourceBreakpoint): number =>
 export class ExtensionStopRegistry {
   readonly logical: LogicalExtensionStop[] = []
   private readonly physicals = new Map<string, OwnedRepositoryBreakpoint>()
+  /** Each place's rule for the lines on which the debugger may put its stop: the declared one, or a later one of the same statement. */
+  private readonly lineRules = new Map<string, StatementLineRule>()
   /** The last id each session's adapter acknowledged per physical breakpoint; kept while a replacement `setBreakpoints` of its file is unanswered, so a live stop's hit is not taken for a foreign one. */
   private readonly lastIds = new Map<
     OwnedRepositoryBreakpoint,
@@ -84,12 +90,18 @@ export class ExtensionStopRegistry {
       const key = `${stop.absolutePath}:${stop.line}:${EXTENSION_STOP_COLUMN}`
       let physical = this.physicals.get(key)
       if (!physical) {
+        const rule = createStatementLineRule(stop, {
+          line: stop.line,
+          column: EXTENSION_STOP_COLUMN,
+        })
         physical = new OwnedRepositoryBreakpoint(
           stop.absolutePath,
           stop.line,
           EXTENSION_STOP_COLUMN,
+          rule.accepts,
         )
         this.physicals.set(key, physical)
+        this.lineRules.set(key, rule)
       }
       this.logical.push({ stop, physical, retired: false })
     }
@@ -178,7 +190,7 @@ export class ExtensionStopRegistry {
   }
 
   /**
-   * Sets each live stop anew that was moved off its line, at most {@link EXTENSION_STOP_REPLACE_LIMIT} times, and notes where it was moved to.
+   * Sets each live stop anew that was moved out of its statement, at most {@link EXTENSION_STOP_REPLACE_LIMIT} times, and notes where it was moved to.
    *
    * Why it exists: an editor or its debugger can move a breakpoint while the file is opened or its other breakpoints change. The run would then pause at a line that nobody declared, and nobody could continue it.
    * Called by {@link VscodeChromeExtensionDebugger} after each answer and each news of an adapter.
@@ -244,6 +256,7 @@ export class ExtensionStopRegistry {
       physical.path,
       physical.line,
       physical.column,
+      this.lineRules.get(key)?.accepts,
     )
     this.physicals.set(key, fresh)
     this.lastIds.set(fresh, new Map(rightIds))

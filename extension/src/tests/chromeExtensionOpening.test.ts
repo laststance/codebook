@@ -24,6 +24,7 @@ const OPENING_STOP: ResolvedExtensionStop = {
   context: 'page',
   afterClick: 0,
   sha256: 'aa',
+  text: 'openBookmarks()\n',
 }
 
 /** Builds a run whose popup pauses at its first statement as soon as it goes to its own page. */

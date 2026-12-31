@@ -236,6 +236,30 @@ test('an open that is taken back before its recording was read gives the replay 
   await controller.dispose()
 })
 
+// Value: protects=a chat that reads the playback state while a replay waits for the learner's press: it can tell that from a load that goes on, before the load and in the middle of it, and the field goes with the wait; fails_when=the state says only that the replay loads; no_claim=who presses (studyWorkspaceAwaitedReplay.test.ts)
+test('the playback state names the replay that waits for the learner’s press while it waits', async () => {
+  // Arrange
+  let awaited: string | undefined
+  const player = playbackHarness({ awaitedReplay: () => awaited }),
+    { controller, studyId } = player
+  player.open()
+  await controller.settle()
+  const before = controller.state().waitsForPress
+
+  // Act
+  awaited = studyId
+  const waiting = controller.state().waitsForPress
+  awaited = undefined
+
+  // Assert
+  assert.equal(before, undefined)
+  assert.equal(waiting?.studyId, studyId)
+  assert.equal(waiting?.button, 'Open Replay')
+  assert.match(waiting?.note ?? '', /^This replay does not load now\./)
+  assert.equal(controller.state().waitsForPress, undefined)
+  await controller.dispose()
+})
+
 // protects=a learner whose replay was read already: a refusal that comes late changes nothing they look at; fails_when=the earlier replay comes back over the one that is loaded
 test('an open whose recording was read is not taken back any more', async () => {
   // Arrange

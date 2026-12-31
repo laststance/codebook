@@ -545,6 +545,44 @@ test('a result that is not seen while the page stands paused still ends the run 
   await run.stop()
 })
 
+// Value: protects=the end of a run whose result was not seen, when the page stands for a moment at a pause of the debugger's own just then: the run takes its last picture and says what did not hold; fails_when=that moment ends the run as failed; no_claim=how long the debugger holds a page
+test('a result that is not seen ends the run without it also when the page stood paused for a moment then', async (context) => {
+  // Arrange
+  const { run, failAfterWith, emitCdpPauseAt, manualResume } =
+    await configuredRuntimeHarness(context, undefined, [], {
+      operations: { operations: [submit], stopOperations: [1] },
+    })
+  await run.prepare()
+  run.action('op-1', OPERATION_ACTION)
+  const stop = await waitUntil(
+    () => run.view().participants.browser.snapshot,
+    'the stop',
+  )
+  failAfterWith({ conditionIndex: 0, reason: 'not-visible' }, () => {
+    emitCdpPauseAt({
+      scriptId: 'other',
+      lineNumber: 5,
+      columnNumber: 0,
+      functionName: 'timer',
+      hitBreakpoints: [],
+    })
+    setTimeout(manualResume, 300)
+  })
+
+  // Act
+  await run.continue('browser', stop.pause)
+  await waitUntil(
+    () => ['completed', 'failed'].includes(run.view().status),
+    'the end',
+  )
+  await run.stop()
+
+  // Assert
+  const view = run.view()
+  assert.deepEqual(plain(view.failures), [])
+  assert.equal(view.finalOutcome, 'not-demonstrated')
+})
+
 // Value: protects=the learner from the same words while the page still works on the last click: whether it took the click is not known; fails_when=the run reads the declared result before the click was answered and completes without it; why_new=the run with an unanswered click (the test of the click that is never answered) has a result that holds; seam=the stand-in page, which never answers the click and never shows the result; no_claim=a real handler that hangs
 test('a result that is not seen before the page answered the last click still ends the run as failed, for the click', async (context) => {
   // Arrange

@@ -255,6 +255,8 @@ console.log(
     apiServer: end.apiServer,
     cleanup: end.cleanup,
     isLeftAsWritten,
+    // Why the run went on without its Application view, and so without pictures.
+    viewUnavailable: end.viewUnavailable,
   }).slice(0, 2400),
 )
 console.log(
@@ -313,6 +315,13 @@ const isSame = {
     scenario.operations === undefined ||
     (isDeepStrictEqual(kept?.operations, scenario.operations) &&
       isDeepStrictEqual(kept.notes, end.valueNotes ?? [])),
+  // Without its Application view a run keeps no picture; END says why the view was missing.
+  pictures:
+    scenario.kept !== undefined ||
+    end.history !== 'sealed' ||
+    // A kept history that could not be read shows no picture either.
+    (Array.isArray(kept?.missing) &&
+      !kept.missing.includes('EXTENSION_HISTORY_FILMSTRIP_MISSING')),
   kept:
     scenario.kept === undefined ||
     (end.history === 'sealed' &&

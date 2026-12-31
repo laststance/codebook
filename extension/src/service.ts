@@ -52,6 +52,7 @@ import {
   MAX_RUNS,
   MAX_SECRET_EPOCH_RETRIES,
   MAX_UI_TEXT_CHARS,
+  MILLISECONDS_PER_SECOND,
   MS_PER_MINUTE,
   EXTENSION_CLICK_ACTION,
   NODE_SERVER_ACTION,
@@ -200,6 +201,7 @@ import type {
   NodeServerRuntime,
   NodeTestRuntime,
   OperationFailure,
+  PreparationWait,
   RunPrerequisites,
   RuntimeSnapshot,
   RuntimeView,
@@ -273,15 +275,18 @@ import { buildRecordingContext } from './utils/buildRecordingContext'
 import { canonicalDefinition } from './utils/canonicalDefinition'
 import { canonicalPackageRootOfConfiguration } from './utils/canonicalPackageRootOfConfiguration'
 import { causeRootsFor } from './utils/causeRootsFor'
+import { changeEveryString } from './utils/changeEveryString'
 import { configuredStops } from './utils/configuredStops'
 import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
 import { createChromeExtensionJournal } from './utils/createChromeExtensionJournal'
 import { createNodeServerJournal } from './utils/createNodeServerJournal'
 import { createNodeTestJournal } from './utils/createNodeTestJournal'
+import { createTypedSecretMask } from './utils/createTypedSecretMask'
 import { cutCauseForDisplay } from './utils/cutCauseForDisplay'
 import { cutTextToFit } from './utils/cutTextToFit'
 import { cutTextToLength } from './utils/cutTextToLength'
 import { declaredInspectionsByStop } from './utils/declaredInspectionsByStop'
+import { declaredLineIfMoved } from './utils/declaredLineIfMoved'
 import { declaredOperationsOf } from './utils/declaredOperationsOf'
 import { declaredStopOfSnapshot } from './utils/declaredStopOfSnapshot'
 import { describeBoundPlace, type BoundPlace } from './utils/describeBoundPlace'
@@ -431,6 +436,7 @@ import {
   recordedStudyOutcomeOf,
   studyOutcomeOf,
 } from './utils/savedStudyOutcomes'
+import { secretInputTexts } from './utils/secretInputTexts'
 import {
   SecretWriteGate,
   StaleSecretSnapshotError,
@@ -457,6 +463,7 @@ import { testStopNotesOf } from './utils/testStopNotesOf'
 import { thrownMessage } from './utils/thrownMessage'
 import { typedSoFarOf } from './utils/typedTextWords'
 import { waitForNextRunState } from './utils/waitForNextRunState'
+import { waitOfRun } from './utils/waitOfRun'
 import { waitWithin } from './utils/waitWithin'
 import { withApiOutputTail } from './utils/withApiOutputTail'
 import { withKnownNodeHistory } from './utils/withKnownNodeHistory'
@@ -958,6 +965,14 @@ const SERVICE_PARSED_DECLARATIONS = {
   [PHP_TEST_PROFILE]: phpTestConfigSchema,
 }
 
+/** Gives what the actions of an extension run typed into fields that take a secret; nothing before its preparation. Called by {@link StudyService.explainNodeHistory}, and as the service forgets a run. @example typedSecretsOf(record) // => ['hunter2'] */
+function typedSecretsOf({ chromeExtension }: StudyRecord): string[] {
+  return secretInputTexts(
+    chromeExtension?.prepared?.configuration.clicks ?? [],
+    chromeExtension?.run?.view().inputStates ?? [],
+  )
+}
+
 /**
  * Says whether a start names a profile whose declaration the service parses itself ({@link SERVICE_PARSED_DECLARATIONS}).
  * @param profile - The profile the start names.
@@ -1364,6 +1379,27 @@ function assertRustTestPrerequisitesReady(prerequisites: {
     )
 }
 
+/**
+ * Words the refusal of a start while an earlier run still holds what it started.
+ *
+ * Why it exists: a run whose Chrome or server was not seen to end in time stays unreleased, and only another stop looks again; a chat that read "another run" alone did not know which one, or that it had to be stopped once more.
+ * Called by {@link StudyService.start}.
+ * @param holder - The run that is not released.
+ * @returns The `BUSY` refusal, which names the run and the stop to send when its release failed.
+ * @example runInTheWay(record).message // => 'Another run still owns resources.' while that run is under way
+ */
+function runInTheWay(holder: StudyRecord): StudyError {
+  if (!holder.cleanupError || holder.stopping)
+    return new StudyError('BUSY', 'Another run still owns resources.')
+  const message = `Run ${holder.id} is over, but Codebook did not see everything end that it had started for it. Nothing was started.`
+  return new StudyError(
+    'BUSY',
+    message,
+    holder.cleanupError.causeDetail,
+    `Call codebook_stop for run ${holder.id} once more: it looks again, and releases the run when all of it has ended. Then start again. When that stop fails too, tell the learner what its cause names, so that they can end it.`,
+  )
+}
+
 /** How long a run may take in all: one that builds the project's code first gets the time of that build on top, so a first build of minutes leaves the learner as long at the stops as any other. @example wholeRunLimitMs({ profile: 'rust-test', configuration }) // => 1_800_000 */
 function wholeRunLimitMs(
   run: Pick<StartIntent, 'profile' | 'configuration'>,
@@ -1557,18 +1593,36 @@ function isWindowAwaited({ record, runtime }: RunReading): boolean {
 }
 
 /**
- * Words what a run waits for: a library's build, the editor window, or the next stop of a server render.
+ * Words what a run waits for: the editor window, the next stop of a server render, and what stands between a browser run and its entry page ({@link waitOfRun}), such as the answer that the next stop comes with.
  * Called by {@link StudyService.state} for the run's `message`.
  * @param reading - The run as it was read ({@link StudyService.readRun}).
  * @returns The sentence; `undefined` when the run waits for nothing it has a sentence for.
  * @example waitingMessageOf(reading) // => 'Building @demo/lib for the Example…'
  */
 function waitingMessageOf(reading: RunReading): string | undefined {
-  const { runtime } = reading
-  if (runtime?.libraryPhase === 'building' && runtime.library)
-    return `Building ${runtime.library.package} for the Example…`
   if (isWindowAwaited(reading)) return WINDOW_AWAITED_MESSAGE
-  return runtime?.renderMessage
+  const sentences = [
+    reading.runtime?.renderMessage,
+    preparationWaitOf(reading)?.text,
+  ].filter(Boolean)
+  return sentences.length ? sentences.join(' ') : undefined
+}
+
+/**
+ * Tells what a browser run waits for on its way to its entry page, and since when.
+ * Called by {@link StudyService.state}: the words are the run's `message`, the seconds its `waitedSeconds`.
+ * @param reading - The run as it was read ({@link StudyService.readRun}).
+ * @returns The wait; `undefined` for a run that waits for nothing of this kind, has ended, or is of another profile.
+ * @example preparationWaitOf(reading)?.text // => 'The development server has not answered /shop yet.'
+ */
+function preparationWaitOf({
+  record,
+  runtime,
+  canControl,
+}: RunReading): PreparationWait | undefined {
+  if (record.profile !== REPOSITORY_BROWSER_PROFILE || !canControl)
+    return undefined
+  return waitOfRun(record.createdAt, !record.prepared, runtime)
 }
 
 /**
@@ -1808,6 +1862,11 @@ export class StudyService {
   readonly records = new Map<RunId, StudyRecord>()
   /** The learner secrets of runs this service forgot; kept in memory only, so texts about those runs stay masked. */
   private readonly forgottenLearnerSecrets = new Set<string>()
+  /** What the actions of a forgotten extension run typed into fields that take a secret, by its study; its replay can still be explained ({@link extensionExplanationMask}). */
+  private readonly typedSecretsOfForgotten = new Map<
+    StudyId,
+    readonly string[]
+  >()
   /** Learner secrets registered through {@link registerLearnerSecrets}; kept for the service's lifetime alongside {@link forgottenLearnerSecrets}. */
   private readonly registeredLearnerSecrets = new Set<string>()
   /** Coordinates exclusive learner-secret registration against shared checkpoint publication permits. */
@@ -3421,8 +3480,8 @@ export class StudyService {
     }
     this.assertReaderIdleFor(intent.profile)
     this.refuseWhileScriptConfirmationIsOpen()
-    if ([...this.records.values()].some((record) => !record.stopped))
-      throw new StudyError('BUSY', 'Another run still owns resources.')
+    const holder = [...this.records.values()].find((record) => !record.stopped)
+    if (holder) throw runInTheWay(holder)
     this.reserveRunSlot(refusal)
     const createdAt = this.now()
     const timeout = wholeRunLimitMs(intent)
@@ -3631,6 +3690,12 @@ export class StudyService {
       if (typeof secret === 'string') this.forgottenLearnerSecrets.add(secret)
     for (const secret of record.nodeServer?.run?.learnerSecrets ?? [])
       this.forgottenLearnerSecrets.add(secret)
+    // The history of an extension run stays, and can still be explained.
+    if (record.profile === CHROME_EXTENSION_PROFILE)
+      this.typedSecretsOfForgotten.set(
+        `${this.instanceId}_${record.id}`,
+        typedSecretsOf(record),
+      )
     this.records.delete(record.id)
     for (const [key, keyedRecord] of this.startKeys)
       if (keyedRecord === record) this.startKeys.delete(key)
@@ -4809,14 +4874,19 @@ export class StudyService {
               parseExplanation(
                 chromeExtensionLearningMaterialContentSchema,
                 // The chat can have read a typed value on the page itself.
-                maskExplanation(withoutStopIndexes(content), (value) =>
-                  this.maskLearnerSecretsInData(value),
+                maskExplanation(
+                  withoutStopIndexes(content),
+                  this.extensionExplanationMask(studyId),
                 ),
               ),
-              await this.maskedFigures(explainers, async () => {
-                const { entries } = await extensionStore.read(studyId)
-                return entries.filter((entry) => entry.type === 'capture')
-              }),
+              await this.maskedFigures(
+                explainers,
+                async () => {
+                  const { entries } = await extensionStore.read(studyId)
+                  return entries.filter((entry) => entry.type === 'capture')
+                },
+                this.extensionExplanationMask(studyId),
+              ),
             ),
         )
         await this.refreshExtensionSummary(studyId)
@@ -4881,6 +4951,7 @@ export class StudyService {
    * Called by {@link StudyService.explainNodeHistory}.
    * @param offered - The figures as the chat sent them.
    * @param readStops - Reads what the recording holds of its stops, the inspected values by `<mode>:<path>`; called only when something was hidden.
+   * @param mask - Hides it; for an extension's replay also what its actions typed ({@link extensionExplanationMask}).
    */
   private async maskedFigures(
     offered: ExplainNodeHistoryInput['explainers'],
@@ -4890,8 +4961,9 @@ export class StudyService {
         debuggerSnapshot: ReplayDebugSnapshot
       }[]
     >,
+    mask = <Value>(value: Value): Value => this.maskLearnerSecretsInData(value),
   ): Promise<ExplainNodeHistoryInput['explainers']> {
-    const masked = this.maskLearnerSecretsInData(offered)
+    const masked = mask(offered)
     if (!offered || !masked || masked === offered) return masked
     const stops = await readStops()
     const inspected = new Set(
@@ -4958,12 +5030,42 @@ export class StudyService {
     profile?: NodeHistoryProfile,
   ): void {
     if (profile && profile !== CHROME_EXTENSION_PROFILE) return
-    const extensionRun = [...this.records.values()].find(
-      (record) =>
+    const extensionRun = this.extensionRunOf(studyId)
+    if (extensionRun) this.assertExtensionHistorySavable(extensionRun)
+  }
+
+  /** Finds the extension run of this window whose history a study id names. Called before an explanation of it is saved. @example this.extensionRunOf(studyId)?.id // => undefined for a replay of an earlier session */
+  private extensionRunOf(
+    studyId: StudyId,
+  ): ChromeExtensionStudyRecord | undefined {
+    return [...this.records.values()].find(
+      (record): record is ChromeExtensionStudyRecord =>
         record.profile === CHROME_EXTENSION_PROFILE &&
         studyId === `${this.instanceId}_${record.id}`,
     )
-    if (extensionRun) this.assertExtensionHistorySavable(extensionRun)
+  }
+
+  /**
+   * Makes the mask of an explanation of an extension run: it hides what the learner typed, and what the run's actions typed into fields that take a secret, which the chat can repeat in a sentence.
+   * Called by {@link explainNodeHistory} for its sentences and its figures. A replay of an earlier session has no run here any more, so nothing knows what its actions typed.
+   * @param studyId - The history that is explained.
+   * @returns The mask.
+   * @example this.extensionExplanationMask(studyId)('It keeps hunter2') // => 'It keeps [masked]'
+   */
+  private extensionExplanationMask(
+    studyId: StudyId,
+  ): <Value>(value: Value) => Value {
+    const run = this.extensionRunOf(studyId)
+    const typed = run
+      ? typedSecretsOf(run)
+      : (this.typedSecretsOfForgotten.get(studyId) ?? [])
+    const maskTyped = createTypedSecretMask(() => typed)
+    return (value) => {
+      const shown = this.maskLearnerSecretsInData(value)
+      return typed.length === 0 || shown === undefined
+        ? shown
+        : changeEveryString(shown, maskTyped)
+    }
   }
 
   /**
@@ -6858,6 +6960,7 @@ export class StudyService {
           hash: stop.source.hash,
           line: stop.frame.line,
           column: stop.frame.column,
+          ...declaredLineIfMoved(stop.source, stop.frame),
           ...testStopNotesOf(stop),
         }
       }),
@@ -7035,7 +7138,7 @@ export class StudyService {
    * Tells the chat how long a browser run may still prepare, by Codebook's own clock; read by {@link StudyService.state}. A fresh clock reading guides preparation polling without changing durable evidence identity, so it is no part of the material.
    * @param reading - The run as it was read ({@link StudyService.readRun}).
    * @param isPreparing - Whether the resource reads `preparing`.
-   * @returns When the state was read and the time left; neither for a run that does not prepare, or of another profile.
+   * @returns When the state was read and the time left while the run prepares, and for how long it has waited for what its `message` says, also between two stops of the entry page; none for a run of another profile.
    * @example this.preparationClock(reading, false) // => { observedAt: undefined, preparationRemainingMs: undefined }
    */
   private preparationClock(
@@ -7044,16 +7147,29 @@ export class StudyService {
   ): {
     observedAt: string | undefined
     preparationRemainingMs: number | undefined
+    waitedSeconds?: number
   } {
-    if (reading.record.profile !== REPOSITORY_BROWSER_PROFILE || !isPreparing)
-      return { observedAt: undefined, preparationRemainingMs: undefined }
+    const isBrowserRun = reading.record.profile === REPOSITORY_BROWSER_PROFILE
     const observedAtMs = this.now()
+    const wait = preparationWaitOf(reading)
     return {
-      observedAt: new Date(observedAtMs).toISOString(),
-      preparationRemainingMs: Math.max(
-        0,
-        this.preparationDeadlineMs(reading) - observedAtMs,
-      ),
+      ...(isBrowserRun && isPreparing
+        ? {
+            observedAt: new Date(observedAtMs).toISOString(),
+            preparationRemainingMs: Math.max(
+              0,
+              this.preparationDeadlineMs(reading) - observedAtMs,
+            ),
+          }
+        : { observedAt: undefined, preparationRemainingMs: undefined }),
+      ...(wait && {
+        waitedSeconds: Math.max(
+          0,
+          Math.floor(
+            (observedAtMs - wait.startedAtMs) / MILLISECONDS_PER_SECOND,
+          ),
+        ),
+      }),
     }
   }
 
@@ -8236,6 +8352,9 @@ export class StudyService {
         signal: record.cancellation.signal,
         deadlineAt: record.deadlineAt,
         preparationDeadlineAt: record.createdAt + REPOSITORY_SETUP_TIMEOUT_MS,
+        moveDeadline: (milliseconds) => {
+          record.deadlineAt += milliseconds
+        },
         // A version 3 run names its operations by the service's run id in its log lines and failure fields.
         runId: record.id,
         privateRoots: this.causeRoots,

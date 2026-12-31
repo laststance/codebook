@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 
+import { ServerAnswerWait } from '../configuredBrowserRun/serverAnswerWait'
 import { StudyError } from '../errors'
 import type * as OwnedRepositoryBreakpointModule from '../ownedRepositoryBreakpoint'
 import { CdnImportRedirect } from '../utils/cdnImportRedirect'
@@ -39,6 +40,55 @@ async function bareRun(
   Object.assign(run, fields)
   return run
 }
+
+/** What the run asks of a page's channel to hear of its requests. */
+type RequestListener = (event: Record<string, unknown>) => void
+
+// Value: protects=the learner who starts a plain page: Codebook serves its files, so no development server owes them; fails_when=the run waits for one at the browser's request, and every look at it fails because a plain page has no server output; no_claim=how long a real page loads
+test('while a plain page loads, the run says that the browser loads it', async () => {
+  // Arrange
+  const listeners = new Map<string, RequestListener>()
+  const run = await bareRun({
+    definition: {
+      configuration: {
+        ...configurationOf('examples/page/app.js'),
+        entryPath: '/',
+      },
+    },
+    status: 'preparing',
+    acceptedStop: false,
+    viteStep: { step: 'loading the entry page', sinceMs: 1_000 },
+    serverAnswer: new ServerAnswerWait({
+      moveDeadlines: () => undefined,
+      printedBytes: () => 0,
+    }),
+    awaitedDocument: { isOtherSite: () => false },
+    app: {},
+    entryLoad: {},
+    maskRunText: (text: unknown) => text,
+  })
+  run['watchEntryRequest']!({
+    on: (name: string, listener: RequestListener) => {
+      listeners.set(name, listener)
+    },
+  })
+
+  // Act
+  listeners.get('Network.requestWillBeSent')!({
+    type: 'Document',
+    requestId: 'entry-page',
+    request: { url: 'http://localhost:4310' },
+  })
+  const view = run['preparationWaitView']!()
+
+  // Assert
+  assert.deepEqual(structuredClone(view), {
+    preparationWait: {
+      text: 'The browser is loading /.',
+      startedAtMs: 1_000,
+    },
+  })
+})
 
 /** A version 3 static-page configuration with one browser stop. */
 function configurationOf(

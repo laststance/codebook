@@ -162,6 +162,11 @@ export async function servePhp(
     () => /Server \((http:[^)]+)\) started/.exec(output()),
     'PHP’s web server',
   )
+  // PHP and each worker say so in a line of their own, which can come between two parts of a later line.
+  await untilTrue(
+    () => output().split(') started').length > WORKERS + 1,
+    'the start of every worker',
+  )
   return {
     server,
     dap,

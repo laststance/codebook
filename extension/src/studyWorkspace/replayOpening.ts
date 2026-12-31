@@ -2263,7 +2263,7 @@ export class ReplayOpening {
     if (tried !== 'needs-press') return tried.result
     await this.untilOvertaken(
       () => this.host.leavePlayback(),
-      () => askToPlaceReplay(signal),
+      () => askToPlaceReplay(this.host.awaitedReplay, load.studyId, signal),
     )
     signal.throwIfAborted()
     this.notePress(load)
@@ -2287,7 +2287,7 @@ export class ReplayOpening {
    * @param wait - The wait.
    * @returns What `wait` returns.
    * @throws What `wait` throws.
-   * @example await this.untilOvertaken(() => this.host.leavePlayback(), () => askToPlaceReplay(signal))
+   * @example await this.untilOvertaken(() => this.host.leavePlayback(), () => askToPlaceReplay(this.host.awaitedReplay, studyId, signal))
    */
   private async untilOvertaken<Result>(
     withdraw: () => void,

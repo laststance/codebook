@@ -169,6 +169,49 @@ test('an operation whose after does not hold while the page is still paused ends
   assert.equal(harness.inputsSeen(), 1)
 })
 
+// Value: protects=the same wait while the page stands for a moment at a pause that the debugger makes for itself: the run waits for its end and stays ready before the next operation; fails_when=that moment ends the run as failed; no_claim=how long the debugger holds a page
+test('an operation whose after does not hold leaves the run ready also when the page stood paused for a moment then', async (context) => {
+  // Arrange
+  const harness = await configuredRuntimeHarness(context, undefined, [], {
+    operations: {
+      operations: [
+        { ...typeTodo, after: [{ kind: 'visible', selector: '#typed' }] },
+        showCompleted,
+      ],
+      stopOperations: [2],
+    },
+  })
+  const { run } = harness
+  await run.prepare()
+  harness.failOperationAfterWith(
+    1,
+    { conditionIndex: 0, reason: 'not-visible' },
+    () => {
+      harness.emitCdpPauseAt({
+        scriptId: 'other',
+        lineNumber: 5,
+        columnNumber: 0,
+        functionName: 'timer',
+        hitBreakpoints: [],
+      })
+      setTimeout(harness.manualResume, 300)
+    },
+  )
+
+  // Act
+  run.action('type', OPERATION_ACTION)
+  await waitUntil(() => run.view().status !== 'acting', 'the end of the wait')
+
+  // Assert
+  const view = run.view()
+  assert.deepEqual(plain(view.failures), [])
+  assert.equal(view.status, 'ready')
+  assert.match(
+    view.operations?.[0]?.afterNotMet ?? '',
+    /its own after did not hold/,
+  )
+})
+
 // Value: protects=the answer to "how is the list rebuilt?" when the framework reuses its rows: a last stop that is not reached is a finding, and the final screen and the after conditions are still observed; fails_when=the run ends as failed or stopped, the after is not checked, no after image is taken, the stop is missing from stopsNotReached, or the text says the line cannot run; no_claim=a real page that reuses its rows: the harness page answers the click without a pause
 test('a declared stop the last operation does not reach is listed as not reached, and the run still observes its result', async (context) => {
   // Arrange

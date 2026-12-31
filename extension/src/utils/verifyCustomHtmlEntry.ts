@@ -6,6 +6,7 @@ import {
 } from '../constants'
 import { StudyError } from '../errors'
 
+import { askOwnedPage } from './askOwnedPage'
 import { isHtmlContentType } from './isHtmlContentType'
 import { readCappedBody } from './readCappedBody'
 import { redactSecretText } from './redactSecretText'
@@ -66,6 +67,8 @@ function customHtmlRefusal(
  * @param listening - Owned loopback origin (`http://127.0.0.1:<port>`).
  * @param entryPath - Declared entry path (`/` or `/...`).
  * @param signal - Combined cancellation and readiness timeout signal.
+ * @param mask - Hides what the server's own answer may hold of secrets.
+ * @param observed - Sends the request, so the run can keep a record of it.
  * @throws `VITE_UNSUPPORTED` (`details.reason: "custom-app-not-html"`, `details.sideEffects: "unknown"`) when the response redirects, is not HTTP 200, is not `text/html`, is empty, or exceeds the entry-page cap.
  * @example
  * await verifyCustomHtmlEntry('http://127.0.0.1:5173', '/', signal)
@@ -75,13 +78,12 @@ export async function verifyCustomHtmlEntry(
   entryPath: string,
   signal: AbortSignal,
   mask: (text: string) => string = redactSecretText,
-  fetchResponse: (url: string, init: RequestInit) => Promise<Response> = fetch,
+  observed: (ask: () => Promise<Response>) => Promise<Response> = (ask) =>
+    ask(),
 ): Promise<void> {
-  const response = await fetchResponse(`${listening}${entryPath}`, {
-    redirect: 'manual',
-    headers: { accept: 'text/html' },
-    signal,
-  })
+  const response = await observed(() =>
+    askOwnedPage(`${listening}${entryPath}`, signal, 'text/html'),
+  )
   if (
     response.status >= HTTP_REDIRECT_STATUS_MIN &&
     response.status < HTTP_REDIRECT_STATUS_END

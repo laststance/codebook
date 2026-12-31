@@ -10,6 +10,7 @@ import {
   isPhpStop,
   type domResultSchema,
   type EventReceipt,
+  type ModuleStop,
   type PreparedStop,
 } from './configuredBrowserRunHelpers'
 import type { ConfiguredStop } from './configuredStops'
@@ -18,7 +19,7 @@ import { type FrameDocument } from './isSameFrameDocument'
 
 /**
  * Tells whether a stop's turn has begun once a number of operations were sent: a version 3 stop is armed once the operation it follows was sent (ENG-1); the stops of versions 1 and 2 are due as soon as any input is.
- * Called by {@link nextStopToPause}, {@link isBeforeFirstInput}, {@link armStopsOfOperation} and {@link prepareOwned}.
+ * Called by {@link expectedStops}, {@link isBeforeFirstInput} and {@link stopsArmedAtOpening}.
  * @param stop - The declared stop.
  * @param operationsSent - How many operations had their input sent.
  * @returns `true` when the stop's operation is among the sent ones.
@@ -44,8 +45,60 @@ export function isRenderStopAfterOperation(stop: PreparedStop): boolean {
     stop.participant === 'server' &&
     !isPhpStop(stop) &&
     (stop.sealedLayer === 'rsc' || stop.sealedLayer === 'pages-dir-node') &&
-    (afterOperationOf(stop) ?? 0) >= 1
+    isStopOfOperation(stop)
   )
+}
+
+/**
+ * Tells whether a stop follows an operation: a version 3 stop declared after operation 1 or later, and no stop of the entry load or of versions 1 and 2.
+ * Called wherever the stops of one operation are watched together, and by {@link isRenderStopAfterOperation}.
+ * @param stop - A declared stop.
+ * @returns `true` for `afterOperation` 1 or more.
+ * @example isStopOfOperation({ ...stop, afterOperation: 2 }) // => true
+ */
+export function isStopOfOperation(stop: PreparedStop): boolean {
+  return (afterOperationOf(stop) ?? 0) >= 1
+}
+
+/**
+ * Names the stop an arming entry of the journal is about, for {@link journaledBindingOfSnapshot} and {@link plannedStopLine}: the stops of an operation are armed together, so the time of an entry no longer tells.
+ * Called by {@link StopBinding} for each entry it writes while it arms a stop.
+ * @param stop - The stop being armed.
+ * @returns Its `declaredIndex` in version 3; nothing in versions 1 and 2, which arm one stop at a time.
+ * @example stopNameOf({ ...stop, afterOperation: 1, declaredIndex: 2 }) // => { declaredIndex: 2 }
+ */
+export function stopNameOf(
+  stop: PreparedStop,
+): Partial<Pick<PreparedStop, 'declaredIndex'>> {
+  return isStopOfOperation(stop) ? { declaredIndex: stop.declaredIndex } : {}
+}
+
+/**
+ * Says from when on a stop is watched, for the sentence of a run that ends without its pause.
+ * Called by {@link StopBinding} where a deadline passed after a continuation.
+ * @param stop - A declared stop.
+ * @returns The input of its operation in version 3, or the pause at whose Continue it could only be armed; the continuation before it in versions 1 and 2, which arm one stop at a time.
+ * @example turnWordsOf({ ...stop, afterOperation: 2 }) // => 'after the input of operation 2'
+ */
+export function turnWordsOf(stop: ModuleStop): string {
+  if (stop.armedAtContinueOf !== undefined)
+    return `after the pause at ${stop.armedAtContinueOf} was continued`
+  return isStopOfOperation(stop)
+    ? `after the input of operation ${afterOperationOf(stop)}`
+    : 'after the preceding continuation'
+}
+
+/**
+ * Says of a stop that was armed only at a Continue that nothing is known of its line before that, so that the sentence about a stop that was not reached claims no more than the run saw.
+ * Called by {@link ConfiguredBrowserRun} wherever it words such a sentence.
+ * @param stop - A declared stop that was armed.
+ * @returns One sentence with a leading space; nothing for a stop that was armed with its operation.
+ * @example lateArmingNote({ ...stop, armedAtContinueOf: 'src/cart.ts:9' }) // => ' Its breakpoint stood only once the pause at src/cart.ts:9 was continued, so this says nothing of an earlier run of its line.'
+ */
+export function lateArmingNote(stop: ModuleStop): string {
+  return stop.armedAtContinueOf === undefined
+    ? ''
+    : ` Its breakpoint stood only once the pause at ${stop.armedAtContinueOf} was continued, so this says nothing of an earlier run of its line.`
 }
 
 /**

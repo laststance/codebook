@@ -10,6 +10,8 @@ const registeredEntrySchema = z.object({
   movedTo: journaledLineSchema.optional(),
 })
 const armedAfterEntrySchema = z.object({ armed: journaledLineSchema })
+/** The declared stop an entry is about; absent in a journal written before the stops of an operation were armed together. */
+const namedEntrySchema = z.object({ declaredIndex: z.number().optional() })
 
 /** The journal entries that name the line a stop's breakpoint is requested at: the first request when it differs from the declared line, and a second request on the requested line. */
 const REQUEST_ENTRY_TYPES = [
@@ -67,6 +69,7 @@ function acknowledgedLineOf(
 
 /**
  * Reads from a live run's journal the line its first stop is expected to pause on while that stop has not paused yet, so the Study pane's source highlight starts there instead of on a declared line the debugger cannot pause on; called by {@link StudyWorkspace} when it builds the pane's message for the current run.
+ * The stops of an operation are armed together, so entries that name another stop than the first are left out.
  * What the adapter acknowledged for the last request counts first: `breakpoint.bound` of a browser stop, or a `breakpoint.registered` of a server stop that names the line it moved to. A registration on the requested line names no line, and an acknowledgement of an earlier request is not read: a stop requested a second time (`breakpoint.rearmed-on-requested-line`) replaced the breakpoint that acknowledgement answered. Without an acknowledged line, the line of the last request stands (`breakpoint.armed-after-declared-line`, written only when it differs from the declared line, or the second request).
  * @param events - The run's journal in sequence order.
  * @returns
@@ -82,16 +85,19 @@ export function plannedStopLine(
 ): number | undefined {
   if (events.some((event) => event.type === 'snapshot.committed'))
     return undefined
-  const lastRequestIndex = events.findLastIndex((event) =>
+  const ofFirstStop = events.filter(
+    ({ detail }) => !namedEntrySchema.safeParse(detail).data?.declaredIndex,
+  )
+  const lastRequestIndex = ofFirstStop.findLastIndex((event) =>
     REQUEST_ENTRY_TYPES.includes(event.type),
   )
   // Only the answer to the last request counts; without a journaled request every entry is of the one request on the declared line.
-  const acknowledged = events
+  const acknowledged = ofFirstStop
     .slice(lastRequestIndex + 1)
     .findLast((event) => ACKNOWLEDGEMENT_ENTRY_TYPES.includes(event.type))
   return (
     acknowledgedLineOf(acknowledged) ??
-    armedAfterEntrySchema.safeParse(events[lastRequestIndex]?.detail).data
+    armedAfterEntrySchema.safeParse(ofFirstStop[lastRequestIndex]?.detail).data
       ?.armed.line
   )
 }

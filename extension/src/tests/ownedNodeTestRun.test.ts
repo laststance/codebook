@@ -100,6 +100,14 @@ async function nodeRunHarness({
   declaredColumn = 14,
   pausedColumn,
   verifiedByNews,
+  sourcePath = 'theme.ts',
+  sourceText = 'export const nextTheme = "dark";\n',
+  declaredLine = 1,
+  learnerBreakpointLine,
+  learnerCondition,
+  secondLearnerLine,
+  hitBreakpointIds = [OWNED_BREAKPOINT_ID],
+  hitsBeforeTheTest = 0,
   openDocumentText,
   typedWhileRunning,
   closeFailures = 0,
@@ -132,6 +140,21 @@ async function nodeRunHarness({
   /** How long after js-debug's root session the target child session starts; the root is announced first, as in the real tree. */
   childStartDelayMs?: number
   observedLine?: number
+  /** The name of the cited source, and its text. */
+  sourcePath?: string
+  sourceText?: string
+  /** One-based line every stop is declared on. */
+  declaredLine?: number
+  /** The editor lists an enabled breakpoint of the learner on this line of the cited source; the adapter names it by {@link LEARNER_BREAKPOINT_ID}. Only with `acknowledgements`. */
+  learnerBreakpointLine?: number
+  /** The condition of that breakpoint. */
+  learnerCondition?: string
+  /** One more enabled breakpoint of the learner, without a condition, on this line. */
+  secondLearnerLine?: number
+  /** The breakpoints that the adapter names at each pause on a declared stop; Codebook's own by default. */
+  hitBreakpointIds?: number[]
+  /** How often the test process runs the stop's line before the cited test does, as another test that loads the same file. */
+  hitsBeforeTheTest?: number
   /** The required facts, as `<mode>:<path>`, that the inspector reports it could not read at each stop. */
   unavailableFacts?: string[]
   /** Runs while the inspector reads a stop's facts, after the capture's first read of the stopped source. */
@@ -177,7 +200,7 @@ async function nodeRunHarness({
   declaredColumn?: number
   /** The column the debugger reports for the paused frame when it is not the declared one: the debugger bound the declared line at another column. */
   pausedColumn?: number
-  /** Where the adapter verifies a registration it answered as pending, by a `breakpoint` event with the reason `changed`, and when that news arrives. The editor stand-in then answers the binding from that news and, as VS Code and Cursor do, without its column for a breakpoint that has none of its own. Sent after the continuation, the news stands in for the stop: the bound place does not run. */
+  /** Where the adapter verifies a registration it answered as pending, by a `breakpoint` event with the reason `changed`, and when that news arrives. The editor stand-in then answers the binding from that news and, as VS Code and Cursor do, without its column for a breakpoint that has none of its own. Sent after the continuation, the news stands in for the stop: the bound place does not run. Before the pause, the module loads and the stop is hit; during the capture, the pause comes first and the news after it was judged. */
   verifiedByNews?: {
     line: number
     column?: number
@@ -186,6 +209,8 @@ async function nodeRunHarness({
       | 'at the binding read'
       | 'right after the binding read'
       | 'after the continuation'
+      | 'before the pause'
+      | 'during the capture'
   }
   openDocumentText?: string
   typedWhileRunning?: { continueRequest: number; text: string }
@@ -217,13 +242,12 @@ async function nodeRunHarness({
   const reportDirectory = await mkdtemp(
     join(tmpdir(), 'codebook-owned-node-report-'),
   )
-  const sourceText = 'export const nextTheme = "dark";\n',
-    sourceFile = join(directory, 'theme.ts')
+  const sourceFile = join(directory, sourcePath)
   await writeFile(sourceFile, sourceText)
   const source = {
-    path: 'theme.ts',
+    path: sourcePath,
     hash: sha256(sourceText),
-    line: 1,
+    line: declaredLine,
     column: declaredColumn,
   }
   const testTitles = ['theme', 'loads the dark theme']
@@ -458,8 +482,12 @@ async function nodeRunHarness({
             }),
           )
         // Each continuation before a declared stop reaches the line again; the final one lets the test finish.
-        if (++continued <= declaredStops)
-          queueMicrotask(() => stopped('breakpoint', [OWNED_BREAKPOINT_ID]))
+        if (++continued <= declaredStops + hitsBeforeTheTest)
+          queueMicrotask(() => {
+            // The module is loaded before its line runs, so a pending breakpoint gets its place first.
+            if (verifiedByNews?.when === 'before the pause') announceVerified()
+            stopped('breakpoint', hitBreakpointIds)
+          })
         // The test process exits before the adapter answers the final one, which the adapter then refuses, when a test says so.
         else if (finalContinueRefusedAfterExit) {
           testExited = true
@@ -479,6 +507,9 @@ async function nodeRunHarness({
             },
           ],
         } satisfies DebugProtocol.StackTraceResponse['body']
+      // The pause was judged before its scopes are read.
+      if (command === 'scopes' && verifiedByNews?.when === 'during the capture')
+        announceVerified()
       if (command === 'scopes')
         return {
           scopes: [{ name: 'Local', variablesReference: 1, expensive: false }],
@@ -528,7 +559,11 @@ async function nodeRunHarness({
   let nextEditorBreakpointId = 0
   class SourceBreakpoint {
     readonly id = String(++nextEditorBreakpointId)
-    constructor(readonly location: Location) {}
+    enabled = true
+    constructor(
+      readonly location: Location,
+      readonly condition?: string,
+    ) {}
   }
   const editorBreakpoints: SourceBreakpoint[] = [],
     adapterReplies = new Map<SourceBreakpoint, DebugProtocol.Breakpoint>(),
@@ -537,6 +572,37 @@ async function nodeRunHarness({
       SourceBreakpoint,
       { line: number; column?: number }
     >()
+  if (learnerBreakpointLine !== undefined) {
+    const learners = new SourceBreakpoint(
+      new Location(
+        { fsPath: sourceFile },
+        new Position(learnerBreakpointLine - 1, 0),
+      ),
+      learnerCondition,
+    )
+    editorBreakpoints.push(learners)
+    if (secondLearnerLine !== undefined) {
+      const second = new SourceBreakpoint(
+        new Location(
+          { fsPath: sourceFile },
+          new Position(secondLearnerLine - 1, 0),
+        ),
+      )
+      editorBreakpoints.push(second)
+      adapterReplies.set(second, {
+        id: LEARNER_BREAKPOINT_ID + 100,
+        verified: true,
+        line: secondLearnerLine,
+        column: 1,
+      })
+    }
+    adapterReplies.set(learners, {
+      id: LEARNER_BREAKPOINT_ID,
+      verified: true,
+      line: observedLine,
+      column: pausedColumn ?? declaredColumn,
+    })
+  }
   /** Tells whether the editor holds a breakpoint the adapter answered as pending and has sent no news about. */
   const hasPendingBreakpoint = (): boolean =>
     editorBreakpoints.some(
@@ -1025,7 +1091,14 @@ async function nodeRunHarness({
       events.push({ type, detail })
       eventTimes.push({ type, at: Date.now() })
     },
-    [{ path: 'theme.ts', hash: source.hash, text: sourceText, lineCount: 2 }],
+    [
+      {
+        path: sourcePath,
+        hash: source.hash,
+        text: sourceText,
+        lineCount: sourceText.split('\n').length,
+      },
+    ],
     ROOT_MODE_EXECUTION_PLAN,
     privateRoots,
     keepsOutput || refusesOutputColumn
@@ -3157,7 +3230,7 @@ test('a second Node test stop answered as pending and then bound on another line
         declaredIndex: 1,
         stop: 'theme.ts:1',
         reason:
-          'The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:14 is bound at 2:1; this stop is captured on its declared line, so declare 2:1 or another statement.',
+          'The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:14 is bound at 2:1; this stop is captured only in its own statement, so declare 2:1 or another statement.',
       },
     ])
     // Only the continuation from the entry pause to the first stop was sent.
@@ -3183,7 +3256,7 @@ test('a test goes on to the stop after the one the debugger cannot place, and th
     declaredIndex: 1,
     stop: 'theme.ts:1',
     reason:
-      'The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:14 is bound at 2:1; this stop is captured on its declared line, so declare 2:1 or another statement.',
+      'The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:14 is bound at 2:1; this stop is captured only in its own statement, so declare 2:1 or another statement.',
   }
   try {
     const first = await harness.run.prepare()
@@ -3265,7 +3338,7 @@ test('a next stop that can neither be placed nor removed ends the run with the p
     // Assert
     assert.equal(
       refusal,
-      'Error: Declared breakpoint 1:14 is bound at 2:1; this stop is captured on its declared line, so declare 2:1 or another statement.',
+      'Error: Declared breakpoint 1:14 is bound at 2:1; this stop is captured only in its own statement, so declare 2:1 or another statement.',
     )
     assert.deepEqual(structuredClone(harness.run.stopsNotReached), [])
     await assert.rejects(
@@ -3586,7 +3659,7 @@ for (const when of [
   'at the binding read',
   'right after the binding read',
 ] as const)
-  // Value: protects=a second stop answered pending and then verified by news on another line is refused before the test continues, with the sentence that names both positions and says the stop is captured on its declared line; fails_when=the news is missed (the stop ends at its budget) or the refusal names another position or the old wording; why_new=Cycle 0046 (row 130); why_changed=F299: the sentence says the stop is captured on its declared line (D16), not at its declared position; seam=the fake session's breakpoint news; no_claim=js-debug's own news timing
+  // Value: protects=a second stop answered pending and then verified by news on another line is refused before the test continues, with the sentence that names both positions and says the stop is captured only in its own statement; fails_when=the news is missed (the stop ends at its budget) or the refusal names another position or the old wording; why_new=Cycle 0046 (row 130); why_changed=F299: the sentence says the stop is captured only in its own statement (D16), not at its declared position; seam=the fake session's breakpoint news; no_claim=js-debug's own news timing
   // Cycle 0046 (row 130): red while the read of a binding had to name its column and the adapter's news never reached the owned breakpoint: both editors drop the column from the news about a breakpoint requested at column 1, so nothing was refused and the test was resumed towards a stop that could not be captured at its declared position.
   test(`a second Node test stop declared at column 1 that the adapter answers as pending and verifies by news on another line ${when} is left out before the test continues, naming both positions`, async () => {
     // Arrange: both stops are declared at 1:1. The first is acknowledged there; the next one is answered pending and then verified by news at 2:14, and the editor answers its binding without a column.
@@ -3612,7 +3685,7 @@ for (const when of [
           ({ reason }) => reason,
         ),
         [
-          'The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:1 is bound at 2:14; this stop is captured on its declared line, so declare 2:14 or another statement.',
+          'The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:1 is bound at 2:14; this stop is captured only in its own statement, so declare 2:14 or another statement.',
         ],
       )
       // Only the continuation from the entry pause to the first stop was sent.
@@ -3626,7 +3699,7 @@ for (const when of [
     }
   })
 
-// Value: protects=news that names another line and no column refuses the stop before the test continues, naming that line and saying the stop is captured on its declared line; fails_when=a binding without a column decides nothing, or the refusal keeps the old wording; why_new=Cycle 0046 (row 130); why_changed=F299: the sentence says the stop is captured on its declared line (D16); seam=the fake session's breakpoint news; no_claim=which editor drops the column
+// Value: protects=news that names another line and no column refuses the stop before the test continues, naming that line and saying the stop is captured only in its own statement; fails_when=a binding without a column decides nothing, or the refusal keeps the old wording; why_new=Cycle 0046 (row 130); why_changed=F299: the sentence says the stop is captured only in its own statement (D16); seam=the fake session's breakpoint news; no_claim=which editor drops the column
 // Cycle 0046 (row 130): without a column from the editor or from the adapter, the line decides. Red while a binding without a column decided nothing, also on another line.
 test('a second Node test stop declared at column 1 whose news names another line and no column is left out before the test continues, naming that line', async () => {
   // Arrange: the next stop is answered pending and then verified by news that names line 2 and no column.
@@ -3650,7 +3723,7 @@ test('a second Node test stop declared at column 1 whose news names another line
     assert.deepEqual(
       structuredClone(harness.run.stopsNotReached).map(({ reason }) => reason),
       [
-        'The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:1 is bound on line 2; this stop is captured on its declared line, so declare a statement of line 2 or another statement.',
+        'The debugger could not place this stop, so the run went on without it. Declared breakpoint 1:1 is bound on line 2; this stop is captured only in its own statement, so declare a statement of line 2 or another statement.',
       ],
     )
     assert.equal(harness.calls.filter((call) => call === 'continue').length, 1)
@@ -3690,7 +3763,7 @@ test('a second Node test stop declared at column 1 whose news names its declared
   }
 })
 
-// Value: protects=news on another line that arrives after the test was resumed ends the wait for the stop at once with the refusal, which says the stop is captured on its declared line; fails_when=the wait runs to the stop's budget, or the refusal keeps the old wording; why_new=Cycle 0046 (row 130); why_changed=F299: the sentence says the stop is captured on its declared line (D16); seam=the fake session's breakpoint news and a 300 ms stop budget; no_claim=js-debug's own news timing
+// Value: protects=news on another line that arrives after the test was resumed ends the wait for the stop at once with the refusal, which says the stop is captured only in its own statement; fails_when=the wait runs to the stop's budget, or the refusal keeps the old wording; why_new=Cycle 0046 (row 130); why_changed=F299: the sentence says the stop is captured only in its own statement (D16); seam=the fake session's breakpoint news and a 300 ms stop budget; no_claim=js-debug's own news timing
 // Cycle 0046 (row 130): news that arrives only after the test was resumed ends the wait for the stop at once; red while the adapter's news never reached the owned breakpoint, so a stop bound where the test does not run ended as "Timed out waiting for checked Node source stop".
 test('a second Node test stop that the adapter verifies by news on another line after the test was resumed ends the wait for it with the refusal, not with the timeout', async () => {
   // Arrange: the next stop is answered pending and stays so until the test is resumed; then the adapter verifies it at 2:14, which the test does not run. The stop's budget is 300 ms.
@@ -3716,7 +3789,7 @@ test('a second Node test stop that the adapter verifies by news on another line 
     // Assert
     assert.equal(
       refusal,
-      'Error: Declared breakpoint 1:1 is bound at 2:14; this stop is captured on its declared line, so declare 2:14 or another statement.',
+      'Error: Declared breakpoint 1:1 is bound at 2:14; this stop is captured only in its own statement, so declare 2:14 or another statement.',
     )
   } finally {
     await harness.run.stop()
@@ -4160,6 +4233,307 @@ test('a test run given the service’s private roots publishes a storage path it
       '    at <storage>/learning/run.json\n',
     )
   } finally {
+    await harness.cleanup()
+  }
+})
+
+/** A component whose element begins on the line below its `return (`, with a hook of its own above and a callback in the element. */
+const COMPONENT = [
+  'export function Table({ label, rows }: { label: string; rows: string[] }) {',
+  '  const count = rows.length',
+  '  return (',
+  '    <table aria-label={label}>',
+  '      {rows.map((row) => (',
+  '        <tr key={row}>',
+  '          <td>{count}</td>',
+  '        </tr>',
+  '      ))}',
+  '    </table>',
+  '  )',
+  '}',
+  '',
+].join('\n')
+
+/** A run whose stops are declared on the component's `return (`, 3:3, and whose debugger pauses where the element begins, 4:5. */
+const STOP_AT_RETURN = {
+  sourcePath: 'table.tsx',
+  sourceText: COMPONENT,
+  declaredLine: 3,
+  declaredColumn: 3,
+  observedLine: 4,
+  pausedColumn: 5,
+} as const
+
+/** The places at which the run journaled a stop. */
+const stoppedPlacesOf = (
+  events: readonly { type: string; detail: unknown }[],
+) =>
+  events.flatMap(({ type, detail }) =>
+    type === 'node-test.source-stopped' &&
+    typeof detail === 'object' &&
+    detail !== null
+      ? [
+          {
+            line: Reflect.get(detail, 'line'),
+            column: Reflect.get(detail, 'column'),
+            declaredLine: Reflect.get(detail, 'declaredLine'),
+          },
+        ]
+      : [],
+  )
+
+for (const { when, acknowledgement, verifiedByNews } of [
+  {
+    when: 'as it answers for a file that is loaded',
+    acknowledgement: { verified: true, line: 4, column: 5 },
+    verifiedByNews: undefined,
+  },
+  {
+    when: 'as the test loads the file',
+    acknowledgement: { verified: false },
+    verifiedByNews: { line: 4, column: 5, when: 'before the pause' },
+  },
+  {
+    when: 'only after the pause',
+    acknowledgement: { verified: false },
+    verifiedByNews: { line: 4, column: 5, when: 'during the capture' },
+  },
+] as const) {
+  // Value: protects=a learner who asks to see a component test run: the stop on the component's `return (` pauses, and the run says both lines; fails_when=a test's stop is taken on its declared line alone, whatever moment the debugger tells where it put it; why_new=a real run lost three of eight stops to it; seam=the fake session's answers and news, the real breakpoint and the real rule; no_claim=where js-debug puts a given breakpoint
+  test(`the first stop of a test that the debugger moves to the next line of its statement ${when} pauses there and names both lines`, async () => {
+    // Arrange
+    const harness = await nodeRunHarness({
+      ...STOP_AT_RETURN,
+      acknowledgements: [acknowledgement],
+      ...(verifiedByNews ? { verifiedByNews } : {}),
+    })
+    try {
+      // Act
+      const stop = await harness.run.prepare()
+
+      // Assert
+      assert.deepEqual(
+        [stop.source.line, stop.frame.line, stop.frame.column],
+        [3, 4, 5],
+      )
+      assert.deepEqual(stoppedPlacesOf(harness.events), [
+        { line: 4, column: 5, declaredLine: 3 },
+      ])
+      assert.deepEqual(structuredClone(harness.run.stopsNotReached), [])
+    } finally {
+      await harness.run.stop()
+      await harness.cleanup()
+    }
+  })
+
+  // Value: protects=the same for a stop behind the first one, which is set while the test stands: it is not given up before the test runs on; fails_when=a later stop is left out with "is bound at" although the debugger only moved it within its statement; why_new=these were the stops the real run lost; seam=as above
+  test(`two stops of a test on one statement both pause, the second one also when the debugger moves it ${when}`, async () => {
+    // Arrange: the statement runs twice, as a component that renders again.
+    const harness = await nodeRunHarness({
+      ...STOP_AT_RETURN,
+      declaredStops: 2,
+      acknowledgements: [
+        { verified: true, line: 4, column: 5 },
+        acknowledgement,
+      ],
+      ...(verifiedByNews ? { verifiedByNews } : {}),
+    })
+    try {
+      const first = await harness.run.prepare()
+
+      // Act
+      const second = await harness.run.advance()
+
+      // Assert
+      assert.deepEqual([first.index, first.frame.line], [0, 4])
+      assert.deepEqual([second?.index, second?.frame.line], [1, 4])
+      assert.deepEqual(structuredClone(harness.run.stopsNotReached), [])
+    } finally {
+      await harness.run.stop()
+      await harness.cleanup()
+    }
+  })
+}
+
+// Value: protects=a stop never being told as one of another statement: the callback inside the element is a function of its own; fails_when=any later line of the declared one's source, or any line within the brackets, is taken for the stop; why_new=a test's stop takes other lines now; seam=as above
+test('a later stop of a test that the debugger puts into a callback of its statement is left out with both places', async () => {
+  // Arrange
+  const harness = await nodeRunHarness({
+    ...STOP_AT_RETURN,
+    declaredStops: 2,
+    acknowledgements: [
+      { verified: true, line: 4, column: 5 },
+      { verified: true, line: 6, column: 9 },
+    ],
+  })
+  try {
+    await harness.run.prepare()
+
+    // Act
+    const next = await harness.run.advance()
+
+    // Assert
+    assert.equal(next, undefined)
+    assert.deepEqual(structuredClone(harness.run.stopsNotReached), [
+      {
+        declaredIndex: 1,
+        stop: 'table.tsx:3',
+        reason:
+          'The debugger could not place this stop, so the run went on without it. Declared breakpoint 3:3 is bound at 6:9; this stop is captured only in its own statement, so declare 6:9 or another statement.',
+      },
+    ])
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
+
+for (const { named, hitBreakpointIds, acknowledgement } of [
+  {
+    named: 'names both breakpoints',
+    hitBreakpointIds: [LEARNER_BREAKPOINT_ID, OWNED_BREAKPOINT_ID],
+    acknowledgement: { verified: true, line: 4, column: 5 },
+  },
+  {
+    named: 'set the learner’s alone',
+    hitBreakpointIds: [LEARNER_BREAKPOINT_ID],
+    acknowledgement: { verified: false },
+  },
+] as const)
+  // Value: protects=a learner who has a breakpoint of their own on the same `return (`: the stop is captured with its values, as it is where nothing moves; fails_when=the pause is taken for the learner's alone, so that the run waits for them and the stop is never reached; why_new=Node refuses a second breakpoint for one place of the running code, so Codebook's stays without a place; seam=the fake session's hits; no_claim=which of the two js-debug sets first
+  test(`a stop of a test on a line with the learner’s own breakpoint is captured where the debugger moved both, when it ${named}`, async () => {
+    // Arrange
+    const harness = await nodeRunHarness({
+      ...STOP_AT_RETURN,
+      learnerBreakpointLine: 3,
+      hitBreakpointIds: [...hitBreakpointIds],
+      acknowledgements: [acknowledgement],
+    })
+    try {
+      // Act
+      const stop = await within(harness.run.prepare(), 5_000)
+
+      // Assert
+      assert.ok(typeof stop === 'object', 'the run captured its stop')
+      assert.deepEqual([stop.source.line, stop.frame.line], [3, 4])
+      assert.equal(
+        harness.events.some(({ type }) => type === 'node-test.learner-paused'),
+        false,
+      )
+    } finally {
+      await harness.run.stop()
+      await harness.cleanup()
+    }
+  })
+
+// Value: protects=a learner's breakpoint on the element's own line, where Codebook's stop on `return (` was moved to: their pause stays theirs; fails_when=every pause at the moved place counts as the stop; why_new=a stop has a second line now; seam=the fake session's hits
+test('a pause that only a learner’s breakpoint on the next line made is theirs although the stop was moved there', async () => {
+  // Arrange
+  const harness = await nodeRunHarness({
+    ...STOP_AT_RETURN,
+    learnerBreakpointLine: 4,
+    acknowledgements: [{ verified: true, line: 4, column: 5 }],
+    firstPause: { line: 4, hitBreakpointIds: [LEARNER_BREAKPOINT_ID] },
+  })
+  try {
+    // Act
+    const preparing = harness.run.prepare()
+    await waitUntil(
+      () =>
+        harness.events.some(({ type }) => type === 'node-test.learner-paused'),
+      'the learner’s pause',
+      5_000,
+    )
+    const continuesAtTheirPause = harness.calls.filter(
+      (call) => call === 'continue',
+    ).length
+    harness.learnerContinues()
+    const stop = await preparing
+
+    // Assert: only the entry pause was continued by Codebook.
+    assert.equal(continuesAtTheirPause, 1)
+    assert.equal(stop.frame.line, 4)
+  } finally {
+    await harness.run.stop()
+    await harness.cleanup()
+  }
+})
+
+for (const { theirs, secondLearnerLine, isTheirs } of [
+  {
+    theirs: 'on `return (` alone has one with a condition',
+    secondLearnerLine: undefined,
+    isTheirs: false,
+  },
+  {
+    theirs: 'on `return (` has one with a condition, and one on the next line',
+    secondLearnerLine: 4,
+    isTheirs: true,
+  },
+] as const)
+  // Value: protects=a learner whose breakpoint on `return (` has a condition: a pause that their other breakpoint made is theirs, and one that only this breakpoint can have made is the stop; fails_when=any breakpoint of theirs on the declared line makes a pause of the statement the stop; why_new=the lines were compared, not whether the breakpoint can have paused; seam=the fake session's hits; no_claim=that the condition held
+  test(`a pause below a stop of a test is ${isTheirs ? 'the learner’s' : 'the stop'} when the learner ${theirs}`, async () => {
+    // Arrange
+    const harness = await nodeRunHarness({
+      ...STOP_AT_RETURN,
+      learnerBreakpointLine: 3,
+      learnerCondition: 'rows.length > 9',
+      secondLearnerLine,
+      acknowledgements: [{ verified: false }],
+      firstPause: { line: 4, hitBreakpointIds: [LEARNER_BREAKPOINT_ID] },
+    })
+    try {
+      // Act
+      const preparing = harness.run.prepare().then(() => 'captured', String)
+      const outcome = await Promise.race([
+        preparing,
+        waitUntil(
+          () =>
+            harness.events.some(
+              ({ type }) => type === 'node-test.learner-paused',
+            ),
+          'the learner’s pause',
+          5_000,
+        ).then(
+          () => 'left to the learner',
+          () => 'no pause',
+        ),
+      ])
+
+      // Assert
+      assert.equal(outcome, isTheirs ? 'left to the learner' : 'captured')
+    } finally {
+      await harness.run.stop()
+      await harness.cleanup()
+    }
+  })
+
+// Value: protects=a file that two tests load: the other test's run of the statement is no observation of the cited one, also where the stop was moved; fails_when=the moved pause of the other test is captured, or is left standing as the learner's; why_new=the judgment of who made a pause read the declared line alone; seam=the fake session's window
+test('a moved stop that another test reaches first runs on, and pauses in the cited test', async () => {
+  // Arrange
+  let reads = 0
+  const harness = await nodeRunHarness({
+    ...STOP_AT_RETURN,
+    acknowledgements: [{ verified: true, line: 4, column: 5 }],
+    hitsBeforeTheTest: 1,
+    vitestWindow: () => {
+      reads += 1
+      return reads === 1
+        ? { kind: 'outside', phase: 'outside' }
+        : { kind: 'test', titlePath: ['theme', 'loads the dark theme'] }
+    },
+  })
+  try {
+    // Act
+    const stop = await within(harness.run.prepare(), 5_000)
+
+    // Assert
+    assert.ok(typeof stop === 'object', 'the run captured its stop')
+    assert.equal(stop.frame.line, 4)
+    assert.equal(reads, 2)
+    assert.equal(stoppedPlacesOf(harness.events).length, 1)
+  } finally {
+    await harness.run.stop()
     await harness.cleanup()
   }
 })

@@ -75,6 +75,24 @@ test('a secret split across two chunks is masked whole', async () => {
   assert.ok(tail.endsWith('[masked] END\n'))
 })
 
+// Value: protects=the learner who is told of a compile only while it can go on: what the server printed before its present work is left out, also once older output was dropped; fails_when=an earlier compile is read as one of the present work, or a new line is lost; no_claim=which lines tell of a compile
+test('output is read from a place in it, also after the oldest part was dropped', async (context) => {
+  // Arrange
+  const { app } = launch(
+    `process.stdout.write('a'.repeat(300000) + 'first\\nsecond\\n');setInterval(()=>{},1000)`,
+  )
+  context.after(() => app.close())
+  await until(() => app.outputTail(), 'second')
+  // Act
+  const printedBytes = app.printedBytes()
+  const afterFirst = app.judgeRawOutput((raw) => raw, 300_006)
+  const afterAll = app.judgeRawOutput((raw) => raw, 300_013)
+  // Assert
+  assert.equal(printedBytes, 300_013)
+  assert.equal(afterFirst, 'second\n')
+  assert.equal(afterAll, '')
+})
+
 // Value: protects=project code flooding process.send cannot grow memory; fails_when=every IPC message is queued; why_new=the queue is bounded and only protocol messages are kept; seam=none; no_claim=which messages are dropped
 test('drops non-protocol messages and keeps at most the queue limit', async () => {
   // Arrange

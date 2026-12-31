@@ -9,6 +9,7 @@ import {
   PAGES_STOP_RESUMED_HIT_LIMIT,
   PAGES_UNANNOUNCED_SCRIPT_READ_LIMIT,
   REPOSITORY_SETUP_TIMEOUT_MS,
+  SERVER_ANSWER_LIMIT_MS,
 } from '../constants'
 import { StudyError } from '../errors'
 import { LearningLibrary } from '../learningLibrary'
@@ -2076,7 +2077,7 @@ test('a setup deadline during an unanswered readiness request closes it timeout 
     'the sent readiness request',
   )
   // Act
-  run.harness.advance(REPOSITORY_SETUP_TIMEOUT_MS)
+  run.harness.advance(SERVER_ANSWER_LIMIT_MS)
   await run.service.record(run.receipt).preparation
   // Assert
   const error = run.state().error!
@@ -2084,9 +2085,9 @@ test('a setup deadline during an unanswered readiness request closes it timeout 
     readinessRequest: { sentAtMs: number }
   }
   assert.equal(error.code, 'NEXT_SETUP_DEADLINE')
-  assert.equal(
-    withSetupBudgetSeconds(error.message),
-    'Repository setup deadline (90 s) exceeded while waiting for the server to answer the entry page. Codebook stopped the server it started; the browser was not opened.',
+  assert.match(
+    error.message,
+    /^Repository setup deadline \(900 s\) exceeded while waiting for the server to answer the entry page\. Codebook stopped the server it started; the browser was not opened\. The development server was still running and had not answered \/[^ ]* after 15 minutes/,
   )
   assert.deepEqual(plain(error.details ?? null), {
     sideEffects: 'unknown',

@@ -2,6 +2,9 @@ import type { OperationNumber } from '../domainTypes'
 
 import type { PagesResumedHitCount } from './pagesHitLedger'
 
+/** What the time of a stop of the entry render counts from: a server that answers late moves it on. */
+export type EntryTimeStart = 'the entry navigation' | "the server's answer"
+
 /** What {@link pagesNotReachedMessage} words. */
 type PagesNotReachedWordingFacts = {
   /** The declared stop, `<path>:<line>`. */
@@ -14,6 +17,8 @@ type PagesNotReachedWordingFacts = {
   operationIndex?: OperationNumber
   /** The active bound, in seconds; the `hit-limit` wording does not name it. */
   seconds: number
+  /** What the bound of an `entry-render` stop counted from; the entry navigation by default. */
+  since?: EntryTimeStart
   /** The hits of this stop the run resumed, by reason. */
   resumedHits: readonly PagesResumedHitCount[]
 }
@@ -65,7 +70,7 @@ function notReachedSentence(facts: PagesNotReachedWordingFacts): string {
     return `Declared stop ${facts.place} was not reached inside the entry page's data function (getServerSideProps or getStaticProps) for the request operation ${facts.operationIndex} made within ${facts.seconds} s after it.`
   return facts.how === 'load-first'
     ? `The page finished without reaching declared stop ${facts.place} inside the entry page's data function (getServerSideProps or getStaticProps) for the observed request.`
-    : `The page did not reach declared stop ${facts.place} inside the entry page's data function (getServerSideProps or getStaticProps) for the observed request within ${facts.seconds} s of the entry navigation.`
+    : `The page did not reach declared stop ${facts.place} inside the entry page's data function (getServerSideProps or getStaticProps) for the observed request within ${facts.seconds} s of ${facts.since ?? 'the entry navigation'}.`
 }
 
 /**

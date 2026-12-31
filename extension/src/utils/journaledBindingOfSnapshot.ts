@@ -13,7 +13,9 @@ const journaledPlaceSchema = z.object({
 const bindingEntrySchema = z.object({ armed: journaledPlaceSchema.optional() })
 const registrationEntrySchema = z.object({
   status: z.enum(['pending', 'bound']),
-  /** The declared stop the registration answers; absent in a journal written before the stops of a set were armed together. */
+})
+/** The declared stop an entry is about; absent in an entry written at a stop's own pause, and in a journal written before stops were armed together. */
+const namedEntrySchema = z.object({
   declaredIndex: z.number().int().nonnegative().optional(),
 })
 const slideEntrySchema = z.object({
@@ -55,12 +57,11 @@ function previousCommitSequence(
   committedSnapshots: readonly { id: string }[],
   index: number,
 ): number {
-  // A later stop is armed inside the continuation of the stop before it, after that stop's commit.
   return commitSequenceOf(events, committedSnapshots[index - 1]?.id) ?? 0
 }
 
 /**
- * Picks the journal entries of one committed snapshot's stop: those between the commit of the snapshot before it and its own commit; called by {@link journaledBindingOfSnapshot}.
+ * Picks the journal entries of one committed snapshot's stop; called by {@link journaledBindingOfSnapshot}. The stops of an operation are armed together, so an entry that names its stop counts wherever it lies before the stop's commit; one that names none counts only after the commit of the snapshot before it.
  * @param events - The run's journal in sequence order.
  * @param committedSnapshots - The run's committed snapshots in commit order.
  * @param snapshotId - The snapshot whose stop is asked for.
@@ -70,7 +71,7 @@ function previousCommitSequence(
  */
 function journalEntriesOfStop(
   events: readonly RecordedEvent[],
-  committedSnapshots: readonly { id: string }[],
+  committedSnapshots: readonly { id: string; declaredIndex?: StopIndex }[],
   snapshotId: string,
 ): RecordedEvent[] {
   const index = committedSnapshots.findIndex(
@@ -79,13 +80,17 @@ function journalEntriesOfStop(
     ownCommit = commitSequenceOf(events, snapshotId)
   if (index < 0 || ownCommit === undefined) return []
   const previousCommit = previousCommitSequence(
-    events,
-    committedSnapshots,
-    index,
-  )
-  return events.filter(
-    (event) => event.sequence > previousCommit && event.sequence < ownCommit,
-  )
+      events,
+      committedSnapshots,
+      index,
+    ),
+    // A snapshot names its declared stop; earlier ones follow the declared order by position.
+    ownStop = committedSnapshots[index]?.declaredIndex ?? index
+  return events.filter(({ sequence, detail }) => {
+    if (sequence >= ownCommit) return false
+    const named = namedEntrySchema.safeParse(detail).data?.declaredIndex
+    return named === undefined ? sequence > previousCommit : named === ownStop
+  })
 }
 
 /**
@@ -103,57 +108,37 @@ function armedPlaceOf(
 
 /**
  * Says whether a server stop's registration was acknowledged as bound while the stop was armed; called by {@link acknowledgementOf} for a binding that was not journaled as `breakpoint.bound`.
- * The stops of a set are armed together, so a registration answer lies anywhere before the stop's commit and is matched by the declared stop it names; an entry that names none (an older journal) is read only inside the stop's own interval.
  * @param ownEntries - The stop's journal entries.
- * @param earlierEntries - Every journal entry before the stop's commit.
- * @param declaredIndex - The declared position of the stop.
  * @returns Whether the stop's last `breakpoint.registered` entry has the status `bound`; `false` without such an entry.
  * @example
- * wasRegisteredAsBound([], [{ type: 'breakpoint.registered', detail: { status: 'pending', declaredIndex: 1 }, ... }], 1) // => false
+ * wasRegisteredAsBound([{ type: 'breakpoint.registered', detail: { status: 'pending', declaredIndex: 1 }, ... }]) // => false
  */
-function wasRegisteredAsBound(
-  ownEntries: readonly RecordedEvent[],
-  earlierEntries: readonly RecordedEvent[],
-  declaredIndex: StopIndex,
-): boolean {
-  const registrations = (entries: readonly RecordedEvent[]) =>
-    entries
-      .filter((event) => event.type === 'breakpoint.registered')
-      .flatMap((event) => {
-        const parsed = registrationEntrySchema.safeParse(event.detail)
-        return parsed.success ? [parsed.data] : []
-      })
-  const named = registrations(earlierEntries).filter(
-      (entry) => entry.declaredIndex === declaredIndex,
-    ),
-    // Only an entry that names no stop is read by interval, as before sets were armed together.
-    unnamed = registrations(ownEntries).filter(
-      (entry) => entry.declaredIndex === undefined,
-    )
-  return (named.at(-1) ?? unnamed.at(-1))?.status === 'bound'
+function wasRegisteredAsBound(ownEntries: readonly RecordedEvent[]): boolean {
+  const registrations = ownEntries
+    .filter((event) => event.type === 'breakpoint.registered')
+    .flatMap((event) => {
+      const parsed = registrationEntrySchema.safeParse(event.detail)
+      return parsed.success ? [parsed.data] : []
+    })
+  return registrations.at(-1)?.status === 'bound'
 }
 
 /**
  * Says when the run first knew where the debugger bound a stop; called by {@link journaledBindingOfSnapshot} with the stop's binding entry.
  * @param binding - The stop's last binding entry (`breakpoint.bound` or `breakpoint.pause-binding`).
  * @param ownEntries - The stop's journal entries.
- * @param earlierEntries - Every journal entry before the stop's commit.
- * @param declaredIndex - The declared position of the stop.
  * @returns
  * - `'before-pause'` for a browser stop (`breakpoint.bound`) and for a server stop whose registration was acknowledged as bound while it was armed
  * - `'at-pause'` for a server stop whose registration was still pending then
  * @example
- * acknowledgementOf({ type: 'breakpoint.bound', ... }, ownEntries, events, 0) // => 'before-pause'
+ * acknowledgementOf({ type: 'breakpoint.bound', ... }, ownEntries) // => 'before-pause'
  */
 function acknowledgementOf(
   binding: RecordedEvent,
   ownEntries: readonly RecordedEvent[],
-  earlierEntries: readonly RecordedEvent[],
-  declaredIndex: StopIndex,
 ): BindingAcknowledgement {
   const wasAcknowledgedWhileArmed =
-    binding.type === 'breakpoint.bound' ||
-    wasRegisteredAsBound(ownEntries, earlierEntries, declaredIndex)
+    binding.type === 'breakpoint.bound' || wasRegisteredAsBound(ownEntries)
   return wasAcknowledgedWhileArmed ? 'before-pause' : 'at-pause'
 }
 
@@ -184,7 +169,7 @@ function pausablePlaceOf(
 
 /**
  * Reads from a live run's journal where the breakpoint of a committed snapshot's stop was requested and when its binding became known, for {@link StudyService.boundPlace}; the runtime's view holds no stop state, so the journal is the one source of the requested column.
- * The entries of a stop lie between the commit of the snapshot before it and its own commit: a browser stop journals `breakpoint.bound` while it is armed, a server stop `breakpoint.registered` while it is armed and `breakpoint.pause-binding` at its pause. The last binding entry counts, so a stop requested a second time is read at its final place ({@link declaredAndArmedPlace} writes `armed`).
+ * The entries of a stop name it, or lie between the commit of the snapshot before it and its own commit: a browser stop journals `breakpoint.bound` while it is armed, a server stop `breakpoint.registered` while it is armed and `breakpoint.pause-binding` at its pause. The last binding entry counts, so a stop requested a second time is read at its final place ({@link declaredAndArmedPlace} writes `armed`).
  * @param events - The run's journal in sequence order.
  * @param committedSnapshots - The run's committed snapshots in commit order.
  * @param snapshotId - The snapshot whose stop is asked for.
@@ -217,23 +202,11 @@ export function journaledBindingOfSnapshot(
         event.type === 'breakpoint.pause-binding',
     )
   if (!binding) return {}
-  const position = committedSnapshots.findIndex(
-      (committed) => committed.id === snapshotId,
-    ),
-    // A format 8 snapshot names its declared stop; earlier ones follow the declared order by position.
-    declaredIndex = committedSnapshots[position]?.declaredIndex ?? position,
-    ownCommit = commitSequenceOf(events, snapshotId) ?? 0,
-    earlierEntries = events.filter((event) => event.sequence < ownCommit)
   const armed = armedPlaceOf(binding),
     pausable = pausablePlaceOf(ownEntries)
   return {
     ...(armed && { armed }),
-    acknowledged: acknowledgementOf(
-      binding,
-      ownEntries,
-      earlierEntries,
-      declaredIndex,
-    ),
+    acknowledged: acknowledgementOf(binding, ownEntries),
     ...(pausable && { pausable }),
   }
 }

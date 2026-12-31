@@ -12,6 +12,7 @@ import {
   NEXT_PACKAGE_DISCOVERY_APP_LIMIT,
   REPOSITORY_OPERATION_ACTION,
   REPOSITORY_SETUP_TIMEOUT_MS,
+  SERVER_ANSWER_LIMIT_MS,
   SINGLE_BUNDLE_SIZE_LIMIT_NOTE,
 } from './constants'
 import {
@@ -94,7 +95,7 @@ const EXPO_WEB_REFUSAL_REASON_TEXTS = {
       "The port the app's web script declares (else 8081) is in use (details.port; details.source is pre-start-check or expo-exit). Ask the learner to stop the process that listens (it may be their own expo start), or to declare another port with --port N in the web script; Codebook never moves the port and never ends that process. Nothing started for pre-start-check; the owned server was stopped for expo-exit.",
   },
   EXPO_WEB_SETUP_DEADLINE: {
-    'setup-deadline': `Preparation (the first Metro bundle included) outlasted ${REPOSITORY_SETUP_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s at details.step. Start once more with a new key (Metro's cache is warm); a second failure means the app is too slow to start for Codebook. The owned server was stopped and no input was sent.`,
+    'setup-deadline': `Preparation (without the first Metro bundle) outlasted ${REPOSITORY_SETUP_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s at details.step, or Metro was at the first bundle for ${SERVER_ANSWER_LIMIT_MS / MILLISECONDS_PER_SECOND} s. Start once more with a new key (Metro's cache is warm); a second failure means the app is too slow to start for Codebook. The owned server was stopped and no input was sent.`,
   },
   EXPO_WEB_SEAL_FAILED: {
     'outside-package':

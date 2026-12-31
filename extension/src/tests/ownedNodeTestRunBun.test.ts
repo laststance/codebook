@@ -45,6 +45,11 @@ const HOLD_ID = '0f3c'.repeat(8)
 /** The library the stops are declared in: `slugify`'s body, below an import of the module it calls. */
 const LIBRARY_TEXT =
   'import { lower } from "./lower"\nexport function slugify(title: string, separator: string): string {\n  const words = lower(title).split(" ")\n  return words.join(separator)\n}\n'
+/** The same library with the value of `slugify`'s first statement on the line below its name, where the debugger puts a stop declared on line 3 ({@link VALUE_PLACE}). */
+const LIBRARY_WITH_VALUE_BELOW_TEXT =
+  'import { lower } from "./lower"\nexport function slugify(title: string, separator: string): string {\n  const words =\n    lower(title).split(" ")\n  return words.join(separator)\n}\n'
+/** Where that value begins. */
+const VALUE_PLACE = { line: 4, column: 5 }
 /** The cited test file as the launch's checks verified it, whose SHA-256 the configuration declares as its testHash: the `slug` suite's `joins lowercase words` test. */
 const TEST_TEXT =
   "import { describe, expect, test } from 'bun:test'\nimport { slugify } from '../src/slug'\n\ndescribe('slug', () => {\n  test('joins lowercase words', () => {\n    expect(slugify('A B', '-')).toBe('a-b')\n  })\n})\n"
@@ -91,6 +96,8 @@ type BunRunSteps = {
   declaredColumn?: number
   /** The debugger verifies a breakpoint's line without naming a column, so only the line of its place is known. */
   bindsAtLineOnly?: boolean
+  /** The first stop's statement has its value on the next line ({@link LIBRARY_WITH_VALUE_BELOW_TEXT}), where the debugger puts the stop and the test pauses. */
+  stopMovesToNextLine?: boolean
   /** What Bun's report check throws, instead of answering the status. */
   reportProblem?: Error
   /** What Bun's report check answers. */
@@ -126,6 +133,8 @@ type BunRunSteps = {
   learnerPausesFirstOnStopLineAtColumn?: number
   /** The editor lists an enabled breakpoint of the learner on the first stop's line, as {@link BunRunSteps.learnerPausesFirstOnStopLineAtColumn} does, while the test pauses where the other steps say. */
   learnerBreakpointOnStopLine?: boolean
+  /** The line on which that breakpoint of the learner stands, where it is not the first stop's ({@link BunRunSteps.learnerBreakpointOnStopLine}). */
+  learnerBreakpointLine?: number
   /** The editor lists an enabled logpoint of the learner on the first stop's line: a breakpoint with a log message, which logs that message instead of pausing, so no pause is ever its. */
   learnerLogpointOnStopLine?: boolean
   /** How the editor names the file of that breakpoint of the learner ({@link BunRunSteps.learnerPausesFirstOnStopLineAtColumn}, {@link BunRunSteps.learnerBreakpointOnStopLine}), while the run's stops keep the repository's real path: through a symbolic link to the repository, as in a workspace the learner opened through one, or with other letter case than the disk has, as in a folder opened so on a volume that ignores case; by the real path without it. */
@@ -325,7 +334,10 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   )
   if (steps.bunfigWhenPlanned !== undefined)
     await writeFile(join(workingFolder, 'bunfig.toml'), steps.bunfigWhenPlanned)
-  await writeFile(sourceFile, LIBRARY_TEXT)
+  const libraryText = steps.stopMovesToNextLine
+    ? LIBRARY_WITH_VALUE_BELOW_TEXT
+    : LIBRARY_TEXT
+  await writeFile(sourceFile, libraryText)
   await writeFile(testFile, TEST_TEXT)
   /** The folder the test process answers that it runs in when the binding reads its identity: the one a step names (created, so its real path can be read), else the working folder it was started in. */
   const answeredFolder =
@@ -349,9 +361,16 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
   /** The folder the test process runs in from the hold on: {@link folderAtHold}, until a timer of the test file moves it while the first stop is armed. */
   let folderNow = folderAtHold
   const testTitles = ['slug', 'joins lowercase words']
-  const source = { ...STOP, column: steps.declaredColumn ?? STOP.column }
-  // Where the test pauses for each declared stop: the debugger binds and pauses at column 3 of the stop's line.
-  const stopPlaces = steps.declaresSecondStop ? [STOP, SECOND_STOP] : [STOP]
+  const source = {
+    ...STOP,
+    hash: sha256(libraryText),
+    column: steps.declaredColumn ?? STOP.column,
+  }
+  // Where the test pauses for each declared stop: the debugger binds and pauses at column 3 of the stop's line, or where the first stop's value begins.
+  const firstPlace = steps.stopMovesToNextLine ? VALUE_PLACE : STOP
+  const stopPlaces = steps.declaresSecondStop
+    ? [firstPlace, SECOND_STOP]
+    : [firstPlace]
   const launch = {
     runner: 'bun-test' as const,
     workspace: directory,
@@ -1376,7 +1395,12 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
       : [
           new SourceBreakpoint('learner-breakpoint', {
             uri: { fsPath: learnerBreakpointFile },
-            range: { start: { line: STOP.line - 1, character: 0 } },
+            range: {
+              start: {
+                line: (steps.learnerBreakpointLine ?? STOP.line) - 1,
+                character: 0,
+              },
+            },
           }),
         ]
   // The learner's logpoint on the first stop's line, when a step lists one.
@@ -1426,9 +1450,9 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
         return
       setTimeout(() => {
         calls.push('bound')
-        this.boundAt = steps.bindsAtLineOnly
-          ? { line }
-          : { line, column: STOP.column }
+        const place =
+          armIndex === 0 ? firstPlace : { line, column: STOP.column }
+        this.boundAt = steps.bindsAtLineOnly ? { line: place.line } : place
         // A timer the test file set runs the first stop's line once it verified, while the hold keeps the tests waiting.
         if (armIndex === 0 && steps.firstStopRunsWhileHeld)
           pauseAtStopWhileHeld()
@@ -1772,7 +1796,14 @@ async function bunRunHarness(t: TestContext, steps: BunRunSteps = {}) {
           detail === undefined ? undefined : JSON.parse(JSON.stringify(detail)),
       })
     },
-    [{ path: STOP.path, hash: STOP.hash, text: LIBRARY_TEXT, lineCount: 6 }],
+    [
+      {
+        path: STOP.path,
+        hash: source.hash,
+        text: libraryText,
+        lineCount: libraryText.split('\n').length,
+      },
+    ],
     plan,
   )
   return {
@@ -2421,7 +2452,7 @@ test('a Bun test’s next stop that the debugger moves while a refreshed pause i
       declaredIndex: 1,
       stop: 'packages/app/src/slug.ts:4',
       reason:
-        'The debugger could not place this stop, so the run went on without it. Declared breakpoint 4:3 is bound at 6:3; this stop is captured on its declared line, so declare 6:3 or another statement.',
+        'The debugger could not place this stop, so the run went on without it. Declared breakpoint 4:3 is bound at 6:3; this stop is captured only in its own statement, so declare 6:3 or another statement.',
     },
   ])
   assert.equal(harness.calls.includes('continue'), false)
@@ -6481,3 +6512,70 @@ test('a learner’s pause whose Continue the adapter refuses after its callers w
     ],
   )
 })
+
+// Value: protects=a learner who asks to see a Bun test run: a stop on `const words =` pauses where its value begins, on the next line, and the journal names both lines; fails_when=the stop is refused as bound elsewhere, or its pause, which names no breakpoint on Bun, is taken for the learner's; why_new=a Bun test took its declared line alone, as every test did; seam=the harness's debugger; no_claim=where js-debug puts a stop on Bun
+test('a Bun test’s stop that the debugger moves to the next line of its statement is captured there, also when the pause names no breakpoint', async (t) => {
+  // Arrange
+  const harness = await bunRunHarness(t, {
+    bindsAfterMs: 0,
+    stopMovesToNextLine: true,
+    pauseWithoutIds: true,
+  })
+
+  // Act
+  const stop = await within(harness.run.prepare(), 5_000)
+  await harness.run.stop()
+
+  // Assert
+  assert.ok(typeof stop === 'object', 'the run captured its first stop')
+  assert.deepEqual(
+    [stop.source.line, stop.frame.line, stop.frame.column],
+    [3, 4, 5],
+  )
+  const [stopped] = eventsOf(harness.events, 'node-test.source-stopped')
+  assert.ok(typeof stopped?.detail === 'object' && stopped.detail !== null)
+  assert.deepEqual(
+    [
+      Reflect.get(stopped.detail, 'line'),
+      Reflect.get(stopped.detail, 'declaredLine'),
+    ],
+    [4, 3],
+  )
+})
+
+for (const [place, learnerBreakpointLine] of [
+  ['on the declared line, which the debugger moves as well', 3],
+  ['on the line where it was moved to', 4],
+] as const)
+  // Value: protects=the learner's own breakpoint on either line of a moved stop: a pause outside the cited test that names no breakpoint can be theirs, so Codebook leaves it to them; fails_when=one of the two lines is not compared with their breakpoints, so Codebook continues their pause; why_new=a stop has a second line now; seam=the harness's debugger and editor list
+  test(`an id-less Bun pause at a moved stop stays the learner’s while their breakpoint stands ${place}`, async (t) => {
+    // Arrange
+    const harness = await bunRunHarness(t, {
+      bindsAfterMs: 0,
+      stopMovesToNextLine: true,
+      pausesOutsideTest: 'afterAll',
+      pauseWithoutIds: true,
+      learnerBreakpointOnStopLine: true,
+      learnerBreakpointLine,
+    })
+    const preparation = rejectionOf(harness.run.prepare())
+
+    // Act
+    // Bounded either way: a run that continues the learner's pause never reports it.
+    await waitUntil(
+      () =>
+        harness.calls.includes('continue') ||
+        harness.events.some(
+          (event) => event.type === 'node-test.learner-paused',
+        ),
+      'the learner pause the run reports, or a Continue the run sends',
+      5_000,
+    )
+    const continuedByCodebook = harness.calls.includes('continue')
+    harness.learnerContinues()
+    const ending = await within(preparation, 5_000)
+
+    // Assert
+    assert.equal(continuedByCodebook, false)
+    assert.notEqual(ending, 'still waiting')
+  })

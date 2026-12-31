@@ -35,6 +35,7 @@ import {
   isPauseInModuleOf,
   moduleOf,
 } from '../utils/stopPlacementRules'
+import { isStopOfOperation } from '../utils/stopTurnRules'
 
 import type { PauseBindingHost } from './pauseBindingHost'
 
@@ -170,7 +171,7 @@ export class PauseBinding {
         scriptId === undefined
           ? undefined
           : stop.unusableInstances.get(scriptId)
-    if (!held || held.expectedStop !== stop || !unusable) return undefined
+    if (!held?.expectedStops.includes(stop) || !unusable) return undefined
     return new Error(
       `Declared stop ${this.host.stopBinding.declaredAt(stop)} paused at ${this.host.placeOf(stop.participant, held.event)} in script ${scriptId} (${unusable.url}), another webpack layer's copy of its module that Codebook could not use: ${unusable.reason}. That pause is no observation of this stop; start a new run`,
     )
@@ -282,12 +283,14 @@ export class PauseBinding {
     return this.isHeldBeforeTurnOf(stop, held) ? held : undefined
   }
 
-  /** Tells {@link pauseHeldBeforeTurn} whether a held pause lies in a stop's module and was held while that stop was not the expected one. @example this.isHeldBeforeTurnOf(stop, held) // true for the pause of a re-render that ran while the stop was being armed */
+  /** Tells {@link pauseHeldBeforeTurn} whether a held pause lies in a stop's module and was held while that stop was not expected. @example this.isHeldBeforeTurnOf(stop, held) // true for the pause of a re-render that ran while the stop was being armed */
   private isHeldBeforeTurnOf(
     stop: ModuleStop,
     held: NonNullable<DebugParticipant['unannouncedPause']>,
   ): boolean {
-    return held.expectedStop !== stop && isPauseInModuleOf(held.event, stop)
+    return (
+      !held.expectedStops.includes(stop) && isPauseInModuleOf(held.event, stop)
+    )
   }
 
   /** Words the failure of an accepted stop whose only pause came before its turn, so the agent learns that the line ran early instead of reading a timeout. @example this.earlyPauseFailure(stop, held).message // 'Declared stop app/components/form.tsx:22 paused at app/components/form.tsx:22 before its turn: …' */
@@ -295,9 +298,9 @@ export class PauseBinding {
     stop: ModuleStop,
     held: NonNullable<DebugParticipant['unannouncedPause']>,
   ): Error {
-    // A later stop is armed inside the continuation, before its resume is requested, so its line can run in that window as well as earlier.
+    // The stops of an operation are watched from its input on. A later stop of versions 1 and 2 is armed inside the continuation, before its resume is requested, so its line can run in that window as well as earlier.
     const [turn, remedy] =
-      this.host.stopIndex === 0
+      this.host.stopIndex === 0 || isStopOfOperation(stop)
         ? ['the input was sent', 'the input']
         : [
             'the preceding continuation was requested (while this stop was being armed, or earlier)',
@@ -350,7 +353,7 @@ export class PauseBinding {
    */
   pauseHeldForStop(stop: ModuleStop): DebugParticipant['unannouncedPause'] {
     const held = this.host.participants[stop.participant].unannouncedPause
-    return held?.expectedStop === stop &&
+    return held?.expectedStops.includes(stop) &&
       this.isPauseInOriginalOf(held.event, stop)
       ? held
       : undefined

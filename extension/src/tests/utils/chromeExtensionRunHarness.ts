@@ -76,6 +76,7 @@ export function resolvedHarnessRun(
         line: 3,
         context: 'page',
         sha256: 'aa',
+        text: '',
       },
       {
         index: 2,
@@ -84,6 +85,7 @@ export function resolvedHarnessRun(
         line: 5,
         context: 'service-worker',
         sha256: 'bb',
+        text: '',
       },
     ],
     clicks: [

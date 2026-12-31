@@ -85,5 +85,6 @@ export async function resolveUnpackedExtensionStop(options: {
     context: stop.context,
     ...(stop.afterClick === undefined ? {} : { afterClick: stop.afterClick }),
     sha256: sha256(bytes),
+    text: source,
   }
 }

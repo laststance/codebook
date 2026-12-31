@@ -232,6 +232,7 @@ test('the repository-browser help keeps its existing top keys and leads with sta
     'sourceBinding',
     'initialState',
     'sequence',
+    'serverAnswer',
     'recovery',
     'retainedFormats',
   ])
@@ -538,11 +539,16 @@ test('the help and the README say a Next run in a workspace with a Pages folder 
   )
   assert.equal(
     setupBudget,
-    'Preparation has 300 s in all, with no override: starting Next, the entry page, the route manifests, sealing the stops, the browser and the page router. A Next run in a workspace with a Pages folder (pages/ or src/pages/) past it is refused with NEXT_SETUP_DEADLINE at its early steps (starting Next, waiting for the server to answer the entry page, reading the route manifests), before its route is known, and at every step once its entry path resolved as a Pages route; any other Next run past it fails with Repository setup deadline exceeded, with no Next code.',
+    "Preparation has 300 s in all, with no override: starting Next, the route manifests, sealing the stops, the browser and the page router. The server's work on the entry page comes on top, up to 900 s. A Next run in a workspace with a Pages folder (pages/ or src/pages/) past either is refused with NEXT_SETUP_DEADLINE at its early steps (starting Next, waiting for the server to answer the entry page, reading the route manifests), before its route is known, and at every step once its entry path resolved as a Pages route; any other Next run past either fails with Repository setup deadline exceeded, with no Next code.",
   )
   assert.ok(
     readmeBullet.startsWith(
       '- `NEXT_SETUP_DEADLINE`: a Next run in a workspace with a Pages folder (`pages/` or `src/pages/`) did not get ready within 5 minutes, at its early steps (starting Next, waiting for the server to answer the entry page, reading the route manifests), before its route is known, or at any step once its entry path resolved as a Pages route (once it resolved as an App route, as in a workspace without a Pages folder, the run fails with "Repository setup deadline exceeded" and no Next code), and the message names the step it reached',
+    ),
+  )
+  assert.ok(
+    readmeBullet.endsWith(
+      'It also ends a run whose server lived and did not answer the entry page in 15 minutes, which count apart from the 5; the message then gives the last line that the server printed.',
     ),
   )
 })

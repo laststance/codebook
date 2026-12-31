@@ -676,6 +676,127 @@ test('repository preparation reports its remaining time without changing evidenc
   assert.equal(service.state(record).preparationRemainingMs, undefined)
 })
 
+// Value: protects=the chat, which else starts the run again while the server compiles; fails_when=the run resource does not say what is waited for and for how long, its limits do not move by the server's time, or the seconds change the evidence's identity; no_claim=what a chat does with it
+test('the run resource says that the server compiles the page, for how long, and moves the limits by that time', async (context) => {
+  // Arrange
+  let currentTimeMs = Date.now()
+  const { service, configuration, environment } =
+    await configuredServiceHarness(context, () => currentTimeMs)
+  const createRuntime = environment.createRuntime
+  let releasePreparation = (): void => {}
+  let enteredPreparation = (): void => {}
+  const preparationStarted = new Promise<void>((resolve) => {
+    enteredPreparation = resolve
+  })
+  environment.createRuntime = async (directory, definition, control) => {
+    const runtime = await createRuntime(directory, definition, control),
+      view = runtime.view.bind(runtime),
+      startedAtMs = currentTimeMs
+    runtime.view = () => ({
+      ...view(),
+      preparationHeldMs: 900_000,
+      preparationWait: {
+        text: 'The development server has not answered /shop yet.',
+        startedAtMs,
+      },
+    })
+    runtime.prepare = async (): Promise<void> => {
+      control?.moveDeadline?.(900_000)
+      enteredPreparation()
+      await new Promise<void>((resolve) => {
+        releasePreparation = resolve
+      })
+    }
+    return runtime
+  }
+  const receipt = service.start({
+    instanceId: service.instanceId,
+    profile: 'repository-browser',
+    key: 'compile',
+    configuration,
+  })
+  await preparationStarted
+  const record = service.record(receipt)
+  const before = service.state(record)
+
+  // Act
+  currentTimeMs += 610_000
+  const after = service.state(record)
+  releasePreparation()
+  await service.stop(receipt)
+
+  // Assert
+  assert.equal(after.state, 'preparing')
+  assert.equal(
+    after.message,
+    'The development server has not answered /shop yet.',
+  )
+  assert.equal(before.waitedSeconds, 0)
+  assert.equal(after.waitedSeconds, 610)
+  assert.equal(after.preparationRemainingMs, 590_000)
+  assert.equal(
+    Date.parse(after.deadlineAt) - Date.parse(after.createdAt),
+    1_500_000,
+  )
+  assert.equal(before.materialSignature, after.materialSignature)
+})
+
+// Value: protects=the next question after a run whose Chrome was still ending when Codebook stopped looking (a busy computer, 2026-12-31); fails_when=the refused start names neither that run nor the stop that releases it; no_claim=how long a Chrome takes to end
+test('a start beside a run whose release failed names that run and the stop that lets the next one start', async (context) => {
+  // Arrange
+  const { service, configuration, environment } =
+    await configuredServiceHarness(context)
+  const createRuntime = environment.createRuntime
+  let isChromeGone = false
+  environment.createRuntime = async (...arguments_) => {
+    const runtime = await createRuntime(...arguments_),
+      stop = runtime.stop.bind(runtime)
+    runtime.stop = async (): Promise<void> => {
+      if (!isChromeGone)
+        throw new Error('owned browser close: Chrome is still there')
+      await stop()
+    }
+    return runtime
+  }
+  const start = (key: string) =>
+    service.start({
+      instanceId: service.instanceId,
+      profile: 'repository-browser',
+      key,
+      configuration,
+    })
+  const first = start('first')
+  await service.record(first).preparation
+  await assert.rejects(service.stop(first))
+
+  // Act
+  let refusal: unknown
+  try {
+    start('second')
+  } catch (error) {
+    refusal = error
+  }
+  isChromeGone = true
+  await service.stop(first)
+  const second = start('second')
+
+  // Assert
+  assert.ok(refusal instanceof StudyError)
+  const { code, message, recovery } = refusal.describe()
+  assert.equal(code, 'BUSY')
+  assert.equal(
+    message,
+    `Run ${first.runId} is over, but Codebook did not see everything end that it had started for it. Nothing was started.`,
+  )
+  assert.match(
+    recovery,
+    new RegExp(`^Call codebook_stop for run ${first.runId} once more`),
+  )
+  assert.equal(service.state(service.record(second)).state, 'preparing')
+  await service.record(second).preparation
+  await service.stop(second)
+})
+
 test('repository entry rejects missing configuration and unknown profiles without input', async (context) => {
   // Arrange
   const { service, configuration, runtimes } =
@@ -1906,7 +2027,7 @@ test('configured help says that a study saved in a newer format is refused as sa
   )
 })
 
-test('configured help tells an agent that only the next stop is armed and where its binding may lie', async (context) => {
+test('configured help tells an agent that versions 1 and 2 arm only the next stop, and where its binding may lie', async (context) => {
   // Arrange
   const { service } = await configuredServiceHarness(context)
   // Act
@@ -1925,7 +2046,7 @@ test('configured help tells an agent that only the next stop is armed and where 
     .parse(JSON.parse(help.text))
   assert.match(
     contract.additionalStops,
-    /Codebook arms only the next expected stop: the first stop before input, and each later stop inside the codebook_continue that follows the stop before it\. A later stop's line can therefore execute earlier without pausing; declare stops in the order the action executes them\./,
+    /In versions 1 and 2 Codebook arms only the next expected stop: the first stop before input, and each later stop inside the codebook_continue that follows the stop before it\. A later stop's line can therefore execute earlier without pausing; declare stops in the order the action executes them\./,
   )
   assert.match(
     contract.additionalStops,
@@ -2157,7 +2278,7 @@ test('the configured help says that Codebook resumes a page pause at a server st
     .parse(JSON.parse(help.text))
   assert.equal(
     additionalStops.includes(
-      'Server stops use the owned Next worker and sealed action-browser modules; pending breakpoint registration is not a verified pause. The editor sets a server stop\'s breakpoint in the page too; when the page pauses there, in its stub of a "use server" module, Codebook resumes the page itself and goes on waiting for the stop in the server. Codebook arms only the next expected stop:',
+      'Server stops use the owned Next worker and sealed action-browser modules; pending breakpoint registration is not a verified pause. The editor sets a server stop\'s breakpoint in the page too; when the page pauses there, in its stub of a "use server" module, Codebook resumes the page itself and goes on waiting for the stop in the server. In versions 1 and 2 Codebook arms only the next expected stop:',
     ),
     true,
   )
@@ -2303,7 +2424,7 @@ test('configured help tells an agent that a continuation that sends no resume, b
     .parse(JSON.parse(help.text))
   assert.equal(
     contract.additionalStops.includes(
-      " declare stops in the order the action executes them. If a later stop is not hit within 20 seconds of the preceding continuation, the run fails with 'Repository continuation reached no next declared pause' and names that stop. If a later stop cannot be armed, or that stop is the other participant's and that participant's earlier pauses cannot be read, that codebook_continue answers 'Continue was not confirmed.' with the error as its cause and sends no resume; the run ends with a reason that begins 'Next declared stop was not armed and no resume was sent' or 'Next declared stop could not be continued to' (read the run resource), and earlier observations stay. The second reason names no declaration to change: start a new run. In a version 3 run (API 1.68) a stop of an operation that is not hit, or that the debugger cannot place, does not end the run: stopsNotReached names it, and the run goes on. Explain each committed pause",
+      " declare stops in the order the action executes them. If a later stop is not hit within 20 seconds of the preceding continuation, the run fails with 'Repository continuation reached no next declared pause' and names that stop. If a later stop cannot be armed, or that stop is the other participant's and that participant's earlier pauses cannot be read, that codebook_continue answers 'Continue was not confirmed.' with the error as its cause and sends no resume; the run ends with a reason that begins 'Next declared stop was not armed and no resume was sent' or 'Next declared stop could not be continued to' (read the run resource), and earlier observations stay. The second reason names no declaration to change: start a new run. In a version 3 run all stops of one operation are watched from its input on and pause in the order in which they run; one that is not hit, or that the debugger cannot place, does not end the run (API 1.68): stopsNotReached names it, and the run goes on. Explain each committed pause",
     ),
     true,
   )

@@ -230,7 +230,7 @@ test('a stop the debugger bound on another line is refused naming both positions
   // Assert
   await assert.rejects(
     refusal,
-    /Declared breakpoint 14:3 is bound at 15:3; this stop is captured on its declared line/,
+    /Declared breakpoint 14:3 is bound at 15:3; this stop is captured only in its own statement/,
   )
   await debug.release()
 })

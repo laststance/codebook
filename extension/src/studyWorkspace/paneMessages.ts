@@ -40,9 +40,9 @@ type PaneReport = PaneMessageOf<
   | 'presentation-pose-invalidated'
   | 'rendered'
 >
-/** What a page tells of itself and not of a study: its keyboard and its size. It is taken before the reader is initialized. */
+/** What a page tells of itself and not of the study it shows: its keyboard, its size, and the press on Open Replay, which answers a chat's open whatever stands. It is taken before the reader is initialized. */
 type PageReport = PaneMessageOf<
-  'codebook-focus-receipt' | 'pane-focus' | 'strip-size'
+  'codebook-focus-receipt' | 'pane-focus' | 'strip-size' | 'open-replay'
 >
 /** What the learner, or a pane for them, asks the reader to do. */
 type PaneControl = Exclude<PaneMessage, PaneReport | PageReport>
@@ -237,6 +237,9 @@ export class PaneMessages {
     switch (message.type) {
       case 'pane-focus':
         this.notePaneFocus(message.focused, owner)
+        return true
+      case 'open-replay':
+        this.host.openAwaitedReplay(message.studyId)
         return true
       case 'strip-size': {
         const { type: _type, ...size } = message

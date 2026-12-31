@@ -61,8 +61,8 @@ export interface ResolvedExtensionStop {
   afterClick?: number
   /** SHA-256 of the file's bytes when the run started. */
   sha256: string
-  /** Only a stop of a built extension: the text the build's source map embedded, which equals the file on disk. */
-  executedText?: string
+  /** The file's text when the run started; for a stop of a built extension the text that the build's source map embedded, which equals it. */
+  text: string
   /** Only when the build's map counts the source from its bundler's folder and not from the map (`webpack://app/./src/a.ts`, or `src/a.ts` beside a map in `dist/`): that name, which the debugger is told to read as {@link ResolvedExtensionStop.absolutePath}. */
   mapSource?: string
 }
@@ -70,11 +70,9 @@ export interface ResolvedExtensionStop {
 /** One declared stop in the extension's own server, found in a file below its package. */
 export type ResolvedExtensionServerStop = Pick<
   ResolvedExtensionStop,
-  'index' | 'path' | 'absolutePath' | 'line' | 'afterClick' | 'sha256'
+  'index' | 'path' | 'absolutePath' | 'line' | 'afterClick' | 'sha256' | 'text'
 > & {
   context: typeof EXTENSION_SERVER_CONTEXT
-  /** The file's text when the run started. */
-  text: string
 }
 
 /** The extension's own server as a run starts it. Made by {@link resolveExtensionServer} before anything starts. */
@@ -415,8 +413,10 @@ export interface CapturedExtensionStop {
   stopIndex: StopNumber
   /** The declared stop's file, relative to the extension root, so an explanation cites where it paused without guessing. */
   path: string
-  /** The declared stop's 1-based line. */
+  /** The 1-based line on which the stop stood ({@link extensionStopPlace}). */
   line: OneBasedLine
+  /** The line it was declared on, only where the debugger put it on a later line of its statement. */
+  declaredLine?: OneBasedLine
   context: ExtensionStopContext
   /** Incremented for each new worker child session; 0 for page stops. */
   workerGeneration: number

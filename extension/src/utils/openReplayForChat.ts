@@ -202,6 +202,20 @@ function isSettled(service: ReplayService, studyId: StudyId): boolean {
 }
 
 /**
+ * Tells the chat what the learner has to do before the replay stands on the screen; asked by {@link openReplayForChat} once its wait is over.
+ * @param isPressAwaited - Whether Codebook asks the learner for the press on Open Replay now. It asks only in the front window, so a learner elsewhere comes back first.
+ * @param uri - The playback resource.
+ * @returns The next step.
+ * @example nextStepOfOpen(true, uri) // => 'The replay does not load now: it waits for the learner. …'
+ */
+function nextStepOfOpen(isPressAwaited: boolean, uri: string): string {
+  const need = isPressAwaited
+    ? 'The replay does not load now: it waits for the learner. Placing it takes their keyboard for a moment, so Codebook asks them to press Open Replay, in a notice, in its panes and in the status bar. Ask them to press it when they are ready.'
+    : 'The replay is not on the screen yet. Ask the learner to bring this window and its Application pane to the front. Codebook may ask them there to press Open Replay, because placing the replay takes their keyboard for a moment.'
+  return `${need} The replay then opens by itself, so send no other open. Read ${uri} after that: only readiness ready with cleared false and no waitingOpen means that the replay is open.`
+}
+
+/**
  * Opens a replay for a chat with one call, whose answer says whether the chat can tell the learner that the replay is open.
  *
  * Why it exists: a chat asked to open the replay of its run read the help, the whole library and the playback state first, and then told the learner that the replay was open before it was. Called by `codebook_playback` for every `open`.
@@ -242,6 +256,6 @@ export async function openReplayForChat(
     nextStep:
       state && isOnScreen(state, studyId)
         ? undefined
-        : `The replay is not on the screen yet. Codebook may show the learner a notice with the button Open Replay, because placing the replay would take their keyboard: ask them to press it when they are ready. Without that notice, ask them to bring this window and its Application pane to the front. The replay then opens by itself, so send no other open. Read ${uri} after that: only readiness ready with cleared false and no waitingOpen means that the replay is open.`,
+        : nextStepOfOpen(state?.waitsForPress?.studyId === studyId, uri),
   }
 }

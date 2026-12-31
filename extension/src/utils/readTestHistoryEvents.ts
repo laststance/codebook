@@ -5,6 +5,8 @@ import type {
 } from '../nodeTestHistorySchemas'
 import type { ResourceContent } from '../resources'
 
+import { declaredLineIfMoved } from './declaredLineIfMoved'
+import { declaredTestStops } from './declaredTestStops'
 import { stopWithdrawalOf } from './listMissingNodeLearning'
 import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
 import { maskSavedFacts } from './maskSavedFacts'
@@ -22,16 +24,20 @@ type LeanTestEvent = Record<string, unknown> & {
 }
 
 /**
- * Reduces one test journal entry to the lean form a learning step cites: a stop keeps its sequence, index, source path, line and hash, the attribution of one that counts by its timing ({@link testStopNotesOf}) and its facts, masked again by {@link maskSavedFacts} so a history saved before the shape rules serves no Cookie, Authorization or secret URL query value; an output keeps its channel and text (the journal bounds one output entry); the result keeps its exit code and signal, and the `reportStatus: 'failed'` a Bun run's entry holds when its report showed the cited test failed although Bun exited with code 0; both name the declared stops the run went on without right before them (`stopsNotReached`).
+ * Reduces one test journal entry to the lean form a learning step cites: a stop keeps its sequence, index, source path, line (with the declared one where the debugger moved the stop) and hash, the attribution of one that counts by its timing ({@link testStopNotesOf}) and its facts, masked again by {@link maskSavedFacts} so a history saved before the shape rules serves no Cookie, Authorization or secret URL query value; an output keeps its channel and text (the journal bounds one output entry); the result keeps its exit code and signal, and the `reportStatus: 'failed'` a Bun run's entry holds when its report showed the cited test failed although Bun exited with code 0; both name the declared stops the run went on without right before them (`stopsNotReached`).
  * Called by {@link readTestEventsPage}; the whole entry (snapshot, frame, output tail) is {@link readTestEntryDetail}'s answer.
  * @param entry - A test journal entry whose output was masked again ({@link maskSavedOutputEntries}).
+ * @param declared - The declared stops in their order ({@link declaredTestStops}).
  * @returns The lean event; `undefined` for the storage-only `stops-unattributed` entry, which no step cites (the history's `nodeTest.captureMissing` names the withdrawal).
  * @example
- * leanTestEvent(stopEntry) // => { sequence: 2, type: 'stop', elapsedMs: 5, index: 0, path: 'src/theme.ts', line: 1, sourceHash: '…', facts: [...] }
- * leanTestEvent(failedAtExitZeroResult) // => { sequence: 3, type: 'result', elapsedMs: 400, exitCode: 0, signal: null, reportStatus: 'failed' }
- * leanTestEvent(stopsUnattributedEntry) // => undefined
+ * leanTestEvent(stopEntry, declared) // => { sequence: 2, type: 'stop', elapsedMs: 5, index: 0, path: 'src/theme.ts', line: 1, sourceHash: '…', facts: [...] }
+ * leanTestEvent(failedAtExitZeroResult, declared) // => { sequence: 3, type: 'result', elapsedMs: 400, exitCode: 0, signal: null, reportStatus: 'failed' }
+ * leanTestEvent(stopsUnattributedEntry, declared) // => undefined
  */
-function leanTestEvent(entry: NodeTestHistoryEntry): LeanTestEvent | undefined {
+function leanTestEvent(
+  entry: NodeTestHistoryEntry,
+  declared: ReturnType<typeof declaredTestStops>,
+): LeanTestEvent | undefined {
   const head = {
     sequence: entry.sequence,
     type: entry.type,
@@ -44,6 +50,7 @@ function leanTestEvent(entry: NodeTestHistoryEntry): LeanTestEvent | undefined {
         index: entry.index,
         path: entry.source.path,
         line: entry.source.line,
+        ...declaredLineIfMoved(declared[entry.index], entry.source),
         sourceHash: entry.source.hash,
         ...testStopNotesOf(entry),
         ...(entry.stopsNotReached && {
@@ -76,22 +83,23 @@ function leanTestEvent(entry: NodeTestHistoryEntry): LeanTestEvent | undefined {
  * Answers a test history's events list: every entry a learning step may cite, lean, in pages (a Bun run's storage-only `stops-unattributed` entry is left out); the output is masked again as one stream per channel ({@link maskSavedOutputEntries}) so a history saved before the shape rules serves no Cookie line, Authorization value or `rawHeaders` list its test logged.
  * Called by {@link readTestHistory} for `codebook://node-history/<studyId>/events` of a test history, with the cursor of a later page when one is asked.
  * @param baseUri - `codebook://node-history/<studyId>`.
- * @param entries - The journal entries as stored.
+ * @param history - The verified history: its entries as stored, and its header's declaration of the stops.
  * @param page - The page cursor `pages/<hash>/<offset>`, absent for the first page.
  * @param pageJson - The service's pager, which masks the learner's secrets before it cuts and hashes a page.
  * @returns One page of the lean list.
- * @example readTestEventsPage('codebook://node-history/a_b', history.entries, undefined, pageJson)
+ * @example readTestEventsPage('codebook://node-history/a_b', history, undefined, pageJson)
  */
 export function readTestEventsPage(
   baseUri: string,
-  entries: readonly NodeTestHistoryEntry[],
+  { header, entries }: Pick<NodeTestHistoryIndex, 'header' | 'entries'>,
   page: string | undefined,
   pageJson: HistoryJsonPager,
 ): ResourceContent {
+  const declared = declaredTestStops(header.configuration)
   return pageJson(
     `${baseUri}/events`,
     maskSavedOutputEntries(entries).flatMap(
-      (entry) => leanTestEvent(entry) ?? [],
+      (entry) => leanTestEvent(entry, declared) ?? [],
     ),
     page,
   )
@@ -158,6 +166,10 @@ function maskedTestEntry(
   const withdrawal = stopWithdrawalOf(history)
   const masked = {
     ...stop,
+    ...declaredLineIfMoved(
+      declaredTestStops(history.header.configuration)[stop.index],
+      stop.source,
+    ),
     ...testStopNotesOf(stop),
     ...(withdrawal !== undefined && { unattributed: { reason: withdrawal } }),
     facts: maskSavedFacts(stored.facts),

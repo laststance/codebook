@@ -834,7 +834,7 @@ test('the test replay and the events list of a Bun history leave out its journal
   const replay = testReplayHistoryOf(history)
   const events = readTestEventsPage(
     `codebook://node-history/${header.studyId}`,
-    history.entries,
+    history,
     undefined,
     readJsonPage,
   )

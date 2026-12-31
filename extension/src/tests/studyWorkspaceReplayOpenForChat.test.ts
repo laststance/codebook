@@ -87,7 +87,7 @@ test('a replay a chat opens while the learner is in another program opens by its
     assert.equal(answer.readiness, 'loading')
     assert.equal(
       answer.nextStep,
-      `The replay is not on the screen yet. Codebook may show the learner a notice with the button Open Replay, because placing the replay would take their keyboard: ask them to press it when they are ready. Without that notice, ask them to bring this window and its Application pane to the front. The replay then opens by itself, so send no other open. Read codebook://${service.instanceId}/playback after that: only readiness ready with cleared false and no waitingOpen means that the replay is open.`,
+      `The replay is not on the screen yet. Ask the learner to bring this window and its Application pane to the front. Codebook may ask them there to press Open Replay, because placing the replay takes their keyboard for a moment. The replay then opens by itself, so send no other open. Read codebook://${service.instanceId}/playback after that: only readiness ready with cleared false and no waitingOpen means that the replay is open.`,
     )
     assert.equal(whileAway, 'loading')
     assert.equal(shownWhileAway, 0)

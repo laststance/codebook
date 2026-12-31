@@ -8,6 +8,7 @@ import type { StudyWorkspace } from '../studyWorkspace'
 export interface SummarySurfacesHost {
   readonly context: StudyWorkspace['context']
   readonly app: StudyWorkspace['app']
+  readonly awaitedReplay: StudyWorkspace['awaitedReplay']
   readonly summaryComposition: StudyWorkspace['summaryComposition']
   readonly isCursorHost: StudyWorkspace['isCursorHost']
   readonly bindSummarySurface: StudyWorkspace['bindSummarySurface']
@@ -38,6 +39,9 @@ export function createSummarySurfacesHost(
     },
     get app() {
       return workspace['app']
+    },
+    get awaitedReplay() {
+      return workspace['awaitedReplay']
     },
     get summaryComposition() {
       return workspace['summaryComposition']

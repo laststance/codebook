@@ -19,15 +19,16 @@ import {
 const SECRET = 'typed-by-learner'
 
 /**
- * Announces the route file as a script of its own, carrying its own source map, and sends the route handler's hit, as the mixed-run tests of the route-handler stops do.
+ * Announces the route file as a script of its own, carrying its own source map, and readies the route handler's hit, as the mixed-run tests of the route-handler stops do.
  * @param harness - The run's harness.
  * @param routeFile - The route file the stop is declared in.
- * @example await hitRouteFile(harness, 'app/api/todos/route.ts')
+ * @returns Sends the hit.
+ * @example const hit = await readyRouteFile(harness, 'app/api/todos/route.ts')
  */
-async function hitRouteFile(
+async function readyRouteFile(
   harness: RouteHandlerRunHarness,
   routeFile: string,
-): Promise<void> {
+): Promise<() => void> {
   const server = harness.server!
   const routeUrl = `webpack-internal:///(rsc)/./${routeFile}`
   const routePath = join(await realpath(harness.directory), routeFile)
@@ -44,11 +45,22 @@ async function hitRouteFile(
     'route-script',
     `"use strict";\n${routeText}\n//# sourceURL=${routeUrl}\n//# sourceMappingURL=data:application/json;base64,${Buffer.from(routeMap).toString('base64')}`,
   )
-  routeHandlerHit(harness, {
-    scriptId: 'route-script',
-    generated: { line: 1, column: 6 },
-    source: { line: 1, column: 7 },
-  })
+  return (): void => {
+    routeHandlerHit(harness, {
+      scriptId: 'route-script',
+      generated: { line: 1, column: 6 },
+      source: { line: 1, column: 7 },
+    })
+  }
+}
+
+/** Readies such a hit and sends it at once. @example await hitRouteFile(harness, 'app/api/todos/route.ts') */
+async function hitRouteFile(
+  harness: RouteHandlerRunHarness,
+  routeFile: string,
+): Promise<void> {
+  const hit = await readyRouteFile(harness, routeFile)
+  hit()
 }
 
 // Value: protects=a route-handler hit that arrives while a browser stop of the same operation is still paused (the page's fetch was dispatched before the stop's line) holds the server paused and is published after the browser stop is continued; fails_when=the hit fails the run with "Unexpected or additional server stop", takes the browser stop's place in the order, or is resumed; no_claim=a real fetch (the harness page answers the click once the stops were continued)
@@ -115,6 +127,60 @@ test('a route-handler hit that arrives while a browser stop is paused is publish
       ],
       server: { method: 'POST', route: '/api/todos', path: '/api/todos' },
     },
+  )
+})
+
+// Value: protects=the page and a route handler both reach their stops in the moment the run stops waiting: both are shown, and neither is named as missed; fails_when=the handler's stop is told as not reached while the server stands at it and waits for its turn; no_claim=how often two sides are that late
+test('a route-handler stop that is reached as the wait ends, behind a page stop, is not named as missed', async (context) => {
+  // Arrange
+  const routeFile = 'app/api/todos/route.ts'
+  const harness = await routeHandlerRunHarness(context, {
+    stopOperations: [1, 1],
+    stopParticipants: ['browser', 'server'],
+    operations: [ADD],
+    additionalStops: [
+      {
+        line: 1,
+        column: 7,
+        inspections: [{ path: 'nextTheme', mode: 'value', required: true }],
+      },
+    ],
+    extra: {
+      participant: 'browser',
+      sourcePath: 'components/TodoListCache.tsx',
+      additionalStopFile: routeFile,
+    },
+  })
+  harness.suppressInputPause()
+  harness.suppressNextPause()
+  await harness.run.prepare()
+  await sendOperation(harness, 1)
+  await waitUntil(
+    () => harness.run.view().operations?.[0]?.ack === 'yes',
+    "the page's answer",
+  )
+  sendRequest(harness, '9', 'POST', '/api/todos')
+  const hitHandler = await readyRouteFile(harness, routeFile)
+
+  // Act
+  harness.advance(20_000)
+  harness.setPausedFrame(1)
+  harness.emitCdpPause()
+  harness.emitStopped()
+  hitHandler()
+  const browserPause = await waitUntil(
+    () => harness.run.view().participants.browser?.snapshot,
+    'the page stop',
+  )
+  await harness.run.continue('browser', browserPause.pause)
+  await publishedPause(harness)
+
+  // Assert
+  assert.deepEqual([...harness.run.view().failures], [])
+  assert.deepEqual([...(harness.run.view().stopsNotReached ?? [])], [])
+  assert.deepEqual(
+    [...harness.run.view().snapshots].map(({ participant }) => participant),
+    ['browser', 'server'],
   )
 })
 

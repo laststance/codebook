@@ -11,6 +11,7 @@ import {
   REACT_SCRIPTS_SUPPORTED_MAJORS,
   REPOSITORY_OPERATION_ACTION,
   REPOSITORY_SETUP_TIMEOUT_MS,
+  SERVER_ANSWER_LIMIT_MS,
   SINGLE_BUNDLE_SIZE_LIMIT_NOTE,
   START_OPTIONS_API,
 } from './constants'
@@ -223,7 +224,7 @@ const REACT_SCRIPTS_REFUSAL_REASONS = {
       'The port react-scripts needs is in use (details.port; details.source is pre-start-check or react-scripts-exit). Ask the learner to stop the process that listens, or declare another port with devServer.env { "PORT": "4000" }. That and a PORT= assignment in the app\'s start script (PORT=4000 react-scripts start) are the only port settings Codebook reads: a PORT in .env or in the editor\'s environment is ignored because Codebook sets PORT itself. Never end that process yourself.',
   },
   REACT_SCRIPTS_SETUP_DEADLINE: {
-    'setup-deadline': `Preparation (the first compile included) outlasted ${REPOSITORY_SETUP_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s at details.step. Start once more with a new key (the compile cache is warm); a second failure means the app is too slow to start for Codebook.`,
+    'setup-deadline': `Preparation (without the first compile) outlasted ${REPOSITORY_SETUP_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s at details.step, or the first compile ${SERVER_ANSWER_LIMIT_MS / MILLISECONDS_PER_SECOND} s. Start once more with a new key (the compile cache is warm); a second failure means the app is too slow to start for Codebook.`,
   },
   REACT_SCRIPTS_SEAL_FAILED: {
     'outside-package':

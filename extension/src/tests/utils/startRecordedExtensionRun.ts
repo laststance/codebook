@@ -39,6 +39,7 @@ export class HistoryFakeExtensionRuntime extends FakeChromeExtensionRuntime {
  * @param context - The test whose end closes the service and removes the learning directory.
  * @param repositoryOptions - The repository's limit, for a full library.
  * @param identity - What the declaration told; the popup without a server when omitted.
+ * @param declared - Fields that replace or extend the declaration, such as `clicks`.
  * @returns The harness, the service, the run, its record and the repository.
  * @example const { run, record, service } = await startRecordedExtensionRun(context)
  */
@@ -46,6 +47,7 @@ export async function startRecordedExtensionRun(
   context: TestContext,
   repositoryOptions: Parameters<typeof openServerRepository>[1] = {},
   identity = extensionIdentity(),
+  declared: Record<string, unknown> = {},
 ) {
   const harness = await createHarness()
   context.after(() => harness.close())
@@ -62,7 +64,7 @@ export async function startRecordedExtensionRun(
     instanceId: harness.service.instanceId,
     profile: CHROME_EXTENSION_PROFILE,
     key: 'save',
-    configuration: chromeExtensionConfigurationOf(harness),
+    configuration: { ...chromeExtensionConfigurationOf(harness), ...declared },
   })
   const record = harness.service.record(receipt)
   await record.preparation

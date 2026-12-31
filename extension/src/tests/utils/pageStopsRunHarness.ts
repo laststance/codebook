@@ -365,19 +365,25 @@ export async function pageStopsRun(
         },
       }
     },
-    /** The page pauses in its own module of the form: the runtime's report, then the debugger's. With `movedToLine` the debugger placed the breakpoint there when the module loaded. */
+    /** The page pauses in its own module of the form: the runtime's report, then the debugger's. With `movedToLine` the debugger placed the breakpoint there when the module loaded; `named` is the breakpoint of the form that it names, by its position among them, where several stand at one place. */
     async pauseInForm(
       scriptId = 'form',
-      { movedToLine }: { movedToLine?: number } = {},
+      { movedToLine, named = 0 }: { movedToLine?: number; named?: number } = {},
     ): Promise<void> {
       const url = `webpack-internal:///(app-pages-browser)/./${FORM_FILE}`
       harness.replaceExecutedModule(await moduleText(harness, FORM_FILE, url))
       harness.announceScript(scriptId, url.replace('/./', '/'))
       const path = join(await realpath(harness.directory), FORM_FILE)
-      const position = harness.breakpoints
-        .filter((breakpoint) => breakpoint.id.startsWith('owned-breakpoint'))
-        .findIndex(({ location }) => location.uri.fsPath === path)
-      const id = harness.acknowledgeOwnedBreakpointsInPage()[position]
+      const paths = harness.breakpoints
+        .filter(({ id: name }) => name.startsWith('owned-breakpoint'))
+        .map(({ location }) => location.uri.fsPath)
+      // The ids come file by file, in the order in which the files come first.
+      const pathsOfIds = [...new Set(paths)].flatMap((each) =>
+        paths.filter((other) => other === each),
+      )
+      const id = harness
+        .acknowledgeOwnedBreakpointsInPage()
+        .filter((_id, position) => pathsOfIds[position] === path)[named]
       if (movedToLine !== undefined)
         harness.emitDap('breakpoint', {
           reason: 'changed',

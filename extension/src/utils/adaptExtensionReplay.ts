@@ -57,6 +57,9 @@ function toStopEntry(
     sequence: pause.openSequence,
     elapsedMs: pause.openMs,
     index: pause.stopIndex - 1,
+    ...(pause.declaredLine === undefined
+      ? {}
+      : { declaredLine: pause.declaredLine }),
     source: {
       path,
       hash: pause.capture?.sourceHash ?? '0'.repeat(64),

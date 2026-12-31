@@ -81,6 +81,7 @@ function setupServerStandIns(scenario: StandInScenario = {}) {
     },
     exitStatus: () => ({ exitCode: null, signal: null }),
     outputTail: () => '',
+    printedBytes: () => 0,
     judgeRawOutput: (judge) => judge(''),
     declarePort: () => {
       throw unusedBySetup('declarePort')

@@ -45,7 +45,8 @@ test('a Metro 500 for the entry page ends the run as bundle-failed with the mask
     abort: controller,
     definition: { configuration: {} },
     preparationDeadlineAt: Date.now() + 60_000,
-    setupStep: 'waiting-for-server',
+    viteStep: { step: 'waiting-for-server', sinceMs: 0 },
+    serverAnswer: { isOpen: false },
     session: 'fresh',
     readiness: { wasSent: false },
   })

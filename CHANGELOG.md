@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.2.213.0] - 2026-12-31 (development candidate)
+
+Cycle 0229 ([Issue #560](https://github.com/laststance/codebook/issues/560)). **Ask what a press in your Next site does, and see every place where it pauses, also while the site compiles its first page.** Built after a trial of [laststance.io](https://github.com/laststance/laststance.io) in VS Code and Cursor, for every application of its kind.
+
+### Added
+
+- **All stops of one operation are watched together,** in the page and on the server, from its input on. Each pauses once, in the order in which your code runs, and one that never runs costs no other.
+- **A slow first compile says what it waits for** and for how long, in the Application view and in the chat, and no longer ends the run: Codebook waits up to 15 minutes for a server that lives, and that time counts against none of the run's limits.
+- **A stop on `return (`** of a component pauses in tests, scripts and extensions as it does in pages, and both lines are named where the debugger moved it within its statement.
+- **A replay that waits for your press** says so in the Learning summary, the replay's controls, the Application pane and the status bar, each with **Open Replay**, since Cursor hides the notice after some seconds.
+
+### Changed
+
+- A stop inside a component or another function no longer slows the first compile of its page. One in code that runs while its file loads still does.
+- In the stop of a test or of an extension `line` is where the program stood, and `declaredLine` beside it is the declared one. MCP API 1.82, skill 1.1.28.
+- A start beside a run that was not released names that run and how to end it.
+
+### Fixed
+
+- A password that the chat typed into a form of an extension could be read at a stop in a variable with a plain name. It is hidden by its value now, also in the replay, in an explanation and in its figures.
+- A key of a `press` operation could go to another control when the page paused for a moment right before it. Codebook waits up to 3 s for such a pause, looks at the focus again, and refuses the key when it moved.
+- A run left an empty folder `cache` in a project on Next 16.
+
 ## [0.2.212.0] - 2026-12-31 (development candidate)
 
 Cycle 0214 ([Issue #518](https://github.com/laststance/codebook/issues/518)), a feature cycle, last of three parts. **Ask about a right click, a drag or the button of your extension, and see it done and paused like a click.** A run in which nothing paused is kept too, and the 65th question about a project starts its run as the first one did. MCP API 1.81, skill 1.1.27.
