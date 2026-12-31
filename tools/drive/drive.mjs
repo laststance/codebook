@@ -86,6 +86,10 @@ try {
   while (Date.now() - started < LIMIT) {
     const t1 = Date.now()
     const run = await read(runUri, 20)
+    if (run.message && run.message !== out.told?.at(-1)) {
+      console.log(at(), 'SAYS', run.message, run.waitedSeconds ?? '')
+      out.told = [...(out.told ?? []), run.message]
+    }
     if (Date.now() - t1 > 3000)
       console.log('   read took', Date.now() - t1, 'ms', run.state)
     const actions = JSON.stringify(run.nextActions ?? [])
@@ -260,6 +264,7 @@ console.log(
       outcome: final.finalOutcome,
       study: final.studyOutcome,
       failures: final.failures ?? final.failure,
+      reason: final.terminalReason,
       notReached: final.stopsNotReached?.map((s) => s.reason),
       operations: final.operations?.map((o) => [
         o.state,
@@ -286,6 +291,7 @@ const reasons = JSON.stringify([
 ])
 // `outcome` names another end than a demonstrated one, for a path on which pictures are missing on purpose.
 // A scenario names in `pauses` how often it pauses when not every stop is reached, and in `endsWith` what the run then says.
+// `misses` names how many of its stops the run says it did not reach, and `tells` what it has to say while it waits.
 // `sees` names what the first value of each pause has to read, and `traces` what may stand nowhere in what the run tells.
 const isSeenAsWritten =
   scenario.sees === undefined ||
@@ -297,8 +303,14 @@ const traces = (scenario.traces ?? []).filter((trace) =>
   JSON.stringify([out, final]).includes(trace),
 )
 if (traces.length > 0) console.log('TOLD', traces)
+const isToldAsWritten =
+  scenario.tells === undefined ||
+  (out.told ?? []).some((message) => message.includes(scenario.tells))
 const isAsWritten =
   isSeenAsWritten &&
+  isToldAsWritten &&
+  (final.stopsNotReached?.length ?? 0) ===
+    (scenario.misses ?? final.stopsNotReached?.length ?? 0) &&
   traces.length === 0 &&
   out.pauses.length === (scenario.pauses ?? stops.length) &&
   (scenario.endsWith
