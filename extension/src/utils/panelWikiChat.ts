@@ -22,6 +22,14 @@ export interface PanelWikiChat {
   describeHandOver: (runKind: WikiRunKind) => string
   /** Hands over the request of a generation or an update. */
   handOver: (options: PanelHandOverOptions) => Promise<PanelWikiHandOver>
+  /** Copies the request of a run that goes on once more; `undefined` where the chat holds the request itself. */
+  copyRequestAgain:
+    | ((
+        request: Pick<PanelHandOverOptions, 'query' | 'runKind'>,
+      ) => Promise<{ isCopied: boolean; message: string }>)
+    | undefined
+  /** From how many characters on the chat takes a question for a file, in which it calls no skill; `undefined` for a chat without such a limit. */
+  questionLimitChars: number | undefined
   /** Hands over a question of the Wiki page; answers the sentence that the page shows. */
   handOverQuestion: (
     options: PanelQuestionPrefillInput,

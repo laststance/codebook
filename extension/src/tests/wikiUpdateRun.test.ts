@@ -30,6 +30,48 @@ test('a second Wiki update start is refused while the first run is active', () =
   })
 })
 
+// Value: protects=the learner who has to paste the request into Codex: the run says when it was last copied, for as long as no sign of Codex's work was seen; fails_when=the page and the LLM Wiki view offer no second copy, offer one beside a run that Codex already works on, or keep "preparing" after the copy
+test('a copied request can be copied again until the chat stages a site', () => {
+  // Arrange
+  const times = [
+    '2026-10-03T12:00:00.000Z',
+    '2026-10-03T12:00:02.000Z',
+    '2026-10-03T12:07:00.000Z',
+  ]
+  const run = new WikiUpdateRun(() => new Date(times.shift() ?? NaN))
+  run.markRequestCopied()
+  const beforeTheRun = run.status()
+  run.begin('codex', output, 1_200_000, false, 'update', true)
+  // Act
+  run.markRequestCopied()
+  const copied = run.status()
+  run.markRequestCopied()
+  const copiedAgain = run.status()
+  run.markCandidateStaged()
+  run.markRequestCopied()
+  const atWork = run.status()
+  // Assert
+  const running = {
+    state: 'running',
+    host: 'codex',
+    startedAt: '2026-10-03T12:00:00.000Z',
+    timeoutMs: 1_200_000,
+    candidateStaged: false,
+    outputDirectory: '/repo/.codebook/wiki',
+    outputLabel: '.codebook/wiki',
+  }
+  assert.deepEqual(beforeTheRun, { state: 'idle' })
+  assert.deepEqual(copied, {
+    ...running,
+    requestCopiedAt: '2026-10-03T12:00:02.000Z',
+  })
+  assert.deepEqual(copiedAgain, {
+    ...running,
+    requestCopiedAt: '2026-10-03T12:07:00.000Z',
+  })
+  assert.deepEqual(atWork, { ...running, candidateStaged: true })
+})
+
 test('a published Wiki update shows the new identity and its host, and lets the next run start', () => {
   // Arrange
   const run = new WikiUpdateRun(fixedClock)

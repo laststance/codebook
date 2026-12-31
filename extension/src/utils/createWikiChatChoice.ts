@@ -59,7 +59,7 @@ const COPILOT_ITEM: vscode.QuickPickItem = {
  * @returns
  * - `choose`: the chat for one generation or update: the chosen one, else the one that is ready, and the answer to a question where several are; `undefined` when the learner dismissed it. A chosen chat is named ready or not: the caller refuses with the reason instead of sending the request elsewhere
  * - `chooseWithoutModel`: the chat for a question of the reader page, whose caller found that the editor offers no model. The learner looks at the browser then, so this never asks: `undecided` when several chats could take it. It lists no models again
- * - `expected`: the chat that a sentence means which tells the learner to ask "the editor chat"; it never asks, and names Copilot Chat when several chats could get the request
+ * - `expected`: the chat whose request a sentence quotes; it never asks. Where several chats could get the request it is Copilot Chat if that has a model, whose request the Claude Code extension knows too, else Codex, whose request names its chat
  * - `refusalOf`: why a chat cannot take a request in this window now, with the next step; `undefined` when it can
  * @example
  * const wikiChatChoice = createWikiChatChoice({ editor: vscode, sideChats: [claudeWikiChat(claude), codexWikiChat(codex)] })
@@ -152,8 +152,9 @@ export function createWikiChatChoice(options: WikiChatChoiceOptions): {
       chosenBefore() ??
       onlyOne(await candidates(async () => false)) ??
       'undecided',
+    // The last candidate is Copilot Chat where it is ready, else the last side chat.
     expected: async () =>
-      chosenBefore() ?? onlyOne(await candidates(hasEditorModel)) ?? 'copilot',
+      chosenBefore() ?? (await candidates(hasEditorModel)).at(-1) ?? 'copilot',
     choose: async () => {
       const chosen = chosenBefore()
       if (chosen) return chosen

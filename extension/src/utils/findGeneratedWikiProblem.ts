@@ -26,13 +26,13 @@ export async function findGeneratedWikiProblem(
   const isOwned = await checks.isOwnedByProject().catch(() => undefined)
   // A manifest that cannot be read is a publish to recover, not another checkout's, and never a success.
   if (isOwned === undefined)
-    return `An LLM Wiki was published in ${outputLabel}, but Codebook cannot read its manifest. Ask the editor chat "${requests.recover}".`
+    return `An LLM Wiki was published in ${outputLabel}, but Codebook cannot read its manifest. Ask ${requests.recover.inChat}.`
   if (!isOwned)
     return `The LLM Wiki published in ${outputLabel} does not identify this opened project. Set codebook.wikiOutputDirectory to a folder of this project, then press Generate LLM Wiki again.`
   try {
     await checks.readEntryPage()
   } catch {
-    return `The LLM Wiki published in ${outputLabel} has no entry page Codebook can open (index.html). Ask the editor chat "${requests.generate}" to publish it again.`
+    return `The LLM Wiki published in ${outputLabel} has no entry page Codebook can open (index.html). Ask ${requests.generate.inChat} to publish it again.`
   }
   return undefined
 }

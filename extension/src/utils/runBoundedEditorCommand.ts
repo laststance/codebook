@@ -73,7 +73,7 @@ export type PanelQuestionPrefillInput = {
  * Starts one step of a hand-over (an editor command, or the copy of a request) synchronously after checking `wait.signal.aborted` under a bounded wait without letting late rejections escape unhandled.
  *
  * Why: starting the step synchronously right after checking `signal.aborted` closes the microtask gap where an abort queued before dispatch could still execute a send or prefill command, and derives `wasInvoked` directly from whether the step actually ran.
- * Trigger: called by {@link runBoundedPanelHandOver} for each editor panel command.
+ * Trigger: called by {@link runBoundedPanelHandOver} for each editor panel command, and by {@link copyCodexRequestAgain}.
  *
  * @param start - Runs the step's command.
  * @param wait - Timeout and abort controls.
@@ -85,7 +85,7 @@ export type PanelQuestionPrefillInput = {
  * // => { state: 'ok', wasInvoked: true }
  * ```
  */
-async function runBoundedEditorCommand(
+export async function runBoundedEditorCommand(
   start: () => PromiseLike<unknown>,
   wait: BoundedWait,
 ): Promise<BoundedCommandOutcome> {

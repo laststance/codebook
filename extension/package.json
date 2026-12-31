@@ -376,6 +376,11 @@
         "icon": "$(comment-discussion)"
       },
       {
+        "command": "codebook.llmWiki.copyRequest",
+        "title": "Copy Request Again",
+        "icon": "$(copy)"
+      },
+      {
         "command": "codebook.llmWiki.changeLocation",
         "title": "Change Location",
         "icon": "$(edit)"
@@ -449,7 +454,7 @@
           "default": false,
           "scope": "application",
           "ignoreSync": true,
-          "description": "Allow Codebook on local macOS and Linux windows to follow user-owned parent directory symlinks inside your home directory (such as a dotfiles-managed ~/.config, ~/.cursor, ~/.claude, ~/.agents or ~/.gemini) when installing, refreshing, verifying or removing its managed skill. Remote windows (SSH, WSL, containers), symlinks leaving your home directory, world-writable directories, Windows symlinks/junctions, symlinks at the managed codebook skill folder or files, and independent MCP config symlink checks remain refused. Only your machine-local user setting counts; workspace settings and Settings Sync are ignored."
+          "description": "Allow Codebook on local macOS and Linux windows to follow user-owned parent directory symlinks inside your home directory (such as a dotfiles-managed ~/.config, ~/.cursor, ~/.claude, ~/.agents or ~/.gemini) when installing, refreshing, verifying or removing its managed skill. Remote windows (SSH, WSL, containers), symlinks leaving your home directory, world-writable directories, Windows symlinks/junctions, symlinks at the managed codebook skill folder or files, and independent MCP config symlink checks remain refused. A config.toml of Codex that is a link is an exception: Codebook follows and changes it, whether this is on or off. Only your machine-local user setting counts; workspace settings and Settings Sync are ignored."
         }
       }
     },
@@ -522,7 +527,12 @@
     "viewsWelcome": [
       {
         "view": "codebook.learningLibrary",
-        "when": "codebook.learningLibrary.state == empty && codebook.host != devin",
+        "when": "codebook.learningLibrary.state == empty && codebook.host != vscode && codebook.host != devin",
+        "contents": "No learning replay is saved in this project yet.\nAsk the chat about your code with /codebook. When it has explained a run, press Save learning replay in the status bar: the replay is listed here, and one click opens it.\nIs the chat not connected yet? [Set up AI chat](command:codebook.setupAiChat)"
+      },
+      {
+        "view": "codebook.learningLibrary",
+        "when": "codebook.learningLibrary.state == empty && codebook.host == vscode",
         "contents": "No learning replay is saved in this project yet.\nAsk the chat about your code with /codebook ($codebook in Codex). When it has explained a run, press Save learning replay in the status bar: the replay is listed here, and one click opens it.\nIs the chat not connected yet? [Set up AI chat](command:codebook.setupAiChat)"
       },
       {
@@ -706,6 +716,10 @@
           "when": "false"
         },
         {
+          "command": "codebook.llmWiki.copyRequest",
+          "when": "false"
+        },
+        {
           "command": "codebook.llmWiki.changeLocation",
           "when": "false"
         },
@@ -757,6 +771,16 @@
         {
           "command": "codebook.updateDeepWiki",
           "when": "view == codebook.llmWiki && viewItem =~ /\\[update\\]/",
+          "group": "llmWiki@0"
+        },
+        {
+          "command": "codebook.llmWiki.copyRequest",
+          "when": "view == codebook.llmWiki && viewItem =~ /\\[copy-request\\]/",
+          "group": "inline@0"
+        },
+        {
+          "command": "codebook.llmWiki.copyRequest",
+          "when": "view == codebook.llmWiki && viewItem =~ /\\[copy-request\\]/",
           "group": "llmWiki@0"
         },
         {

@@ -25,7 +25,7 @@ type WikiUpdateWording = {
   reasonLimitChars: number
   /** Milliseconds in one minute, for naming a bound in minutes; the function is embedded into the page and cannot import the constant. */
   msPerMinute: number
-  /** The requests that the learner can paste into the chat that had the run ({@link wikiRequestsOf}); the function is embedded into the page and cannot call it. */
+  /** The requests that the learner can send in the chat that had the run, each with that chat's name ({@link wikiRequestsOf}); the function is embedded into the page and cannot call it. */
   requests: Pick<WikiRequests, 'generate' | 'recover'>
   /** Why VS Code's chat asks to approve each step of an update whose output lies outside the project, as the editor's confirmation says it ({@link WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE}); the function is embedded into the page and cannot import the constant. */
   outsideOutputApprovalsNote: string
@@ -60,7 +60,7 @@ type WikiUpdateStatusOf<State extends WikiUpdateStatus['state']> = Extract<
  * ```ts
  * describeWikiUpdate(
  *   { state: 'cancelled', host: 'cursor', finishedAt: '2026-10-03T12:10:00.000Z', site: 'kept', outputDirectory: '/repo/.codebook/wiki', outputLabel: '.codebook/wiki' },
- *   { formatTime: () => '21:10', pathLimit: 3, reasonLimitChars: 200, msPerMinute: 60_000, requests: { generate: '/codebook Generate the LLM Wiki for this project', recover: '/codebook Recover the unfinished LLM Wiki publish for this project' }, outsideOutputApprovalsNote: 'This Wiki’s output lies outside the project, so the chat will ask to approve each step there; an output inside the project (codebook.wikiOutputDirectory) needs none.', refusedStepAdvice: 'If you refuse a step of the chat, press Stop watching', freshnessLabelPlace: 'above' },
+ *   { formatTime: () => '21:10', pathLimit: 3, reasonLimitChars: 200, msPerMinute: 60_000, requests: WIKI_REQUESTS.cursor, outsideOutputApprovalsNote: 'This Wiki’s output lies outside the project, so the chat will ask to approve each step there; an output inside the project (codebook.wikiOutputDirectory) needs none.', refusedStepAdvice: 'If you refuse a step of the chat, press Stop watching', freshnessLabelPlace: 'above' },
  * )
  * // => { lead: 'Update cancelled', rest: ' at 21:10. Cursor Agent was stopped. The last usable site is kept.', detail: [], output: 'Output: .codebook/wiki', offerReload: false }
  * ```
@@ -101,9 +101,9 @@ export function describeWikiUpdate(
   }
   // The step that names the publisher's recovery request, after the first letter of "Ask" or "ask"; the request is the caller's, so page, notice and failure reasons name one request.
   const recoveryStep =
-    'sk the editor chat "' +
-    wording.requests.recover +
-    '", then press Update LLM Wiki again.'
+    'sk ' +
+    wording.requests.recover.inChat +
+    ', then press Update LLM Wiki again.'
   const freshnessStep =
     'check the freshness label ' + wording.freshnessLabelPlace + '.'
   /**
@@ -201,10 +201,14 @@ export function describeWikiUpdate(
     notSentYet: (since: string) => string
     /** What lets the chat publish after a stopped watch. */
     laterSend: string
-    /** The step of a learner who finds after a passed limit that they never sent it. */
+    /** After a passed limit, the step for a learner who never sent the request, up to the next step; empty where they start the update again for it. */
     sendNow: string
+    /** After a passed limit, when the update is started again. */
+    startAgainIf: string
+    /** What starting it again gives a learner who never sent the request. */
+    startAgainGives: string
   }
-  /** Words a request that waits in the prompt of a chat. @example inPrompt('Claude Code').sendNow // => 'press Enter if you have not sent the request yet' */
+  /** Words a request that waits in the prompt of a chat. @example inPrompt('Claude Code').sendNow // => 'press Enter if you have not sent the request yet, ' */
   const inPrompt = (name: string): DraftChatWords => ({
     name,
     opening: (since) =>
@@ -223,7 +227,9 @@ export function describeWikiUpdate(
       name +
       ' to start it;',
     laterSend: 'if you press Enter on that draft later',
-    sendNow: 'press Enter if you have not sent the request yet',
+    sendNow: 'press Enter if you have not sent the request yet, ',
+    startAgainIf: 'you cleared or stopped it',
+    startAgainGives: '',
   })
   /** The chats that {@link wikiDraftChatOf} names, with their words; the browser page runs this function alone, so it can call nothing outside itself. A chat without a line here does not compile. */
   const draftChats: Record<
@@ -235,7 +241,7 @@ export function describeWikiUpdate(
     antigravity: undefined,
     devin: inPrompt('Devin Local'),
     claude: inPrompt('Claude Code'),
-    // Nothing fills the prompt of Codex, so the request is on the clipboard and the learner pastes it.
+    // Nothing fills the prompt of Codex, so the learner pastes the request. The page cannot know what is on the clipboard by the time it is read, so it never says "paste" without the press that copies the request again.
     codex: {
       name: 'Codex',
       opening: (since) =>
@@ -246,9 +252,11 @@ export function describeWikiUpdate(
       notSentYet: (since) =>
         ' Copied for Codex (at ' +
         since +
-        ') — if you have not sent the request yet, paste it into a new Codex chat and press Enter;',
+        ') — if you have not sent the request yet, press Copy Request Again, paste it into a new Codex chat and press Enter;',
       laterSend: 'if you paste and send it later',
-      sendNow: 'paste the request and press Enter if you have not sent it yet',
+      sendNow: '',
+      startAgainIf: 'you have not sent the request yet, stopped it',
+      startAgainGives: ': that copies the request again',
     },
   }
   /**
@@ -279,7 +287,12 @@ export function describeWikiUpdate(
           ' is preparing a new site (' +
           chat.placed(since) +
           '). Codebook watches for the publish until nothing is written for '
-        : chat.notSentYet(since) +
+        : chat.notSentYet(
+            // A copied request names its last copy, so the learner sees that a press copied it again.
+            running.requestCopiedAt === undefined
+              ? since
+              : wording.formatTime(running.requestCopiedAt),
+          ) +
           ' if you already sent it, Codebook watches for the new site until nothing is written for ') +
         limit +
         '. This site stays readable. If you do not send it or stop it in ' +
@@ -517,8 +530,11 @@ export function describeWikiUpdate(
         draftChat.name +
         ': ' +
         draftChat.sendNow +
-        ', answer it if it waits for you, or let it finish if it is still working (it can still publish, and the Wiki page says when it has). If you cleared or stopped it, or it reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for ' +
+        'answer it if it waits for you, or let it finish if it is still working (it can still publish, and the Wiki page says when it has). If ' +
+        draftChat.startAgainIf +
+        ', or it reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for ' +
         draftChat.name +
+        draftChat.startAgainGives +
         '.'
       )
     const isAntigravity = host === 'antigravity'
@@ -616,9 +632,9 @@ export function describeWikiUpdate(
     named +
     '). Restore ' +
     (many ? 'them' : 'it') +
-    ' from Git or the editor’s local history; if you cannot, move the Wiki folder aside and ask the editor chat "' +
-    wording.requests.generate +
-    '".'
+    ' from Git or the editor’s local history; if you cannot, move the Wiki folder aside and ask ' +
+    wording.requests.generate.inChat +
+    '.'
   /**
    * Words why links or special files in the Wiki folder keep an update from starting; called by {@link describePageRefusal}.
    * @param named - The paths as the sentence names them.
@@ -680,7 +696,7 @@ export function describeWikiUpdate(
     return undefined
   }
   /**
-   * Words a start refused because of the Wiki's manifest, an unfinished publish or a publish that holds the Wiki's publish lock, each ending with the recovery request for the editor chat; called by {@link describeConflict} after {@link describePageRefusal}.
+   * Words a start refused because of the Wiki's manifest, an unfinished publish or a publish that holds the Wiki's publish lock, each ending with the recovery request and its chat; called by {@link describeConflict} after {@link describePageRefusal}.
    * The lock's sentence is true of a publish that still runs and of one that was stopped, as the publisher's own refusal of the lock is: the start does not judge the lock's owner, and the recovery refuses while that owner runs (Cycle 0047 row 253).
    * @param cause - The cause of the conflict.
    * @param named - The paths as the sentence names them.
@@ -716,9 +732,9 @@ export function describeWikiUpdate(
       return (
         'a publish of this Wiki holds its publish lock (' +
         named +
-        '). It may still be running: press Update LLM Wiki again once it ends. If it was stopped, ask the editor chat "' +
-        wording.requests.recover +
-        '" once its process exits, then press Update LLM Wiki again.'
+        '). It may still be running: press Update LLM Wiki again once it ends. If it was stopped, ask ' +
+        wording.requests.recover.inChat +
+        ' once its process exits, then press Update LLM Wiki again.'
       )
     return undefined
   }

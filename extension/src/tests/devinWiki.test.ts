@@ -31,6 +31,7 @@ import { readLiveWikiUpdateMarker } from '../utils/readLiveWikiUpdateMarker'
 import { readLlmWikiViewState } from '../utils/readLlmWikiViewState'
 import { wikiGenerateNotice } from '../utils/wikiGenerateNotice'
 import { wikiMarkerHostOf } from '../utils/wikiMarkerHostOf'
+import { WIKI_REQUESTS } from '../utils/wikiRequestsOf'
 import { wikiUpdateNotice } from '../utils/wikiUpdateNotice'
 
 import { createManualClock } from './utils/createManualClock'
@@ -679,11 +680,7 @@ test('Devin Desktop status, notice, leftover, view, and browser reader wording c
     pathLimit: 3,
     reasonLimitChars: 200,
     msPerMinute: 60_000,
-    requests: {
-      generate: '/devin:codebook Generate the LLM Wiki for this project',
-      recover:
-        '/devin:codebook Recover the unfinished LLM Wiki publish for this project',
-    },
+    requests: WIKI_REQUESTS.devin,
     outsideOutputApprovalsNote: 'outside-note',
     refusedStepAdvice: 'refused-advice',
     freshnessLabelPlace: 'above',

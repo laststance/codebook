@@ -14,7 +14,7 @@ type Manifest = {
     configuration: {
       properties: Record<
         string,
-        { enum?: string[]; enumDescriptions?: string[] }
+        { enum?: string[]; enumDescriptions?: string[]; description?: string }
       >
     }
     commands: Array<{
@@ -215,6 +215,24 @@ test('the LLM Wiki view follows Repository Wiki and every row action is a contri
   )
 })
 
+// Value: protects=the text of the setting on links for a learner whose config.toml of Codex is a link into a dotfiles folder; fails_when=it says that links at the settings of MCP servers are refused and leaves out the one file that Codebook follows and writes
+test('the setting on links says that a linked config.toml of Codex is followed all the same', async () => {
+  // Arrange
+  const manifest = await readManifest()
+
+  // Act
+  const setting =
+    manifest.contributes.configuration.properties[
+      'codebook.skill.allowHomeDirectorySymlinks'
+    ]
+
+  // Assert
+  assert.match(
+    setting?.description ?? '',
+    /independent MCP config symlink checks remain refused\. A config\.toml of Codex that is a link is an exception: Codebook follows and changes it, whether this is on or off\./,
+  )
+})
+
 // Value: protects=the Command Palette of an editor that offers no tree view; fails_when=Refresh LLM Wiki, Copy LLM Wiki Recovery Request or Reveal LLM Wiki Folder is listed in the palette without the view that registers it (the view sets codebook.llmWiki.state), so choosing one says "command not found"; no_claim=that the editor hides them (host trial); seam=the packaged manifest
 test('the palette lists the commands that exist only with the LLM Wiki view only while the view has set its state key', async () => {
   // Arrange
@@ -255,6 +273,7 @@ test('the LLM Wiki view’s inline actions carry the decided icons and Title Cas
     'codebook.llmWiki.stopWatching',
     'codebook.llmWiki.cancelRun',
     'codebook.llmWiki.openChat',
+    'codebook.llmWiki.copyRequest',
     'codebook.showWikiOutput',
     'codebook.llmWiki.changeLocation',
     'codebook.llmWiki.openFolder',
@@ -270,6 +289,7 @@ test('the LLM Wiki view’s inline actions carry the decided icons and Title Cas
     ['codebook.llmWiki.stopWatching', 'Stop Watching', '$(eye-closed)'],
     ['codebook.llmWiki.cancelRun', 'Cancel', '$(debug-stop)'],
     ['codebook.llmWiki.openChat', 'Open Chat', '$(comment-discussion)'],
+    ['codebook.llmWiki.copyRequest', 'Copy Request Again', '$(copy)'],
     ['codebook.showWikiOutput', 'Show Output', '$(output)'],
     ['codebook.llmWiki.changeLocation', 'Change Location', '$(edit)'],
     ['codebook.llmWiki.openFolder', 'Open Folder', '$(folder-opened)'],

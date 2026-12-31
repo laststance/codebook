@@ -16,6 +16,30 @@ const ENDED = {
 /** The learner's clock of these tests. */
 const at = (): string => '14:06'
 
+// Value: protects=a learner who comes back after 20 minutes and never pasted the request into Codex: the notice says how to copy it again; fails_when=it says only that Codex may still publish, so the learner waits for a request that is no longer on the clipboard; seam=none
+test('a generation in Codex that passed its limit says how to copy the request again', () => {
+  // Arrange
+  const timedOut: WikiUpdateStatus = {
+    ...ENDED,
+    host: 'codex',
+    state: 'timed-out',
+    timeoutMs: 1_200_000,
+    wasSilent: true,
+    site: 'kept',
+  }
+
+  // Act
+  const notice = wikiGenerateNotice(timedOut, at)
+
+  // Assert
+  assert.deepEqual(notice, {
+    severity: 'error',
+    message:
+      'Codebook stopped waiting for the LLM Wiki generation, because nothing was written for 20 minutes. Codex may still publish if the request is running or sent later; Codebook: Open LLM Wiki in Browser opens the Wiki once it does. To stop it, stop or clear the request in Codex. If you have not sent it yet, press Generate LLM Wiki, then Generate anyway: that copies the request again.',
+    actions: [],
+  })
+})
+
 // Value: protects=D5, every generation ending the editor tells; fails_when=a sentence calls the generation an update, names no next step, or offers a button that cannot help; no_claim=the page, which shows no line for a generation (describeWikiUpdate tests); seam=none
 test('each ended generation is told in its own sentence with the next step, and its buttons start that step', () => {
   // Arrange

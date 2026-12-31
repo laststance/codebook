@@ -7,6 +7,7 @@ import {
   LLM_WIKI_CODEX_OPENING_MESSAGE,
   LLM_WIKI_CODEX_RESERVATION_MESSAGE,
   LLM_WIKI_CODEX_WATCHING_MESSAGE,
+  LLM_WIKI_CODEX_WORKING_MESSAGE,
   LLM_WIKI_DEVIN_OPENING_MESSAGE,
   LLM_WIKI_DEVIN_RESERVATION_MESSAGE,
   LLM_WIKI_DEVIN_WATCHING_MESSAGE,
@@ -40,6 +41,8 @@ const DRAFT_CHAT_MESSAGES: Record<
     reservation: string
     openingTooltip: string
     waiting: string
+    /** The words once the chat works on the request; only where the learner pastes it, since then nothing is left to paste. */
+    atWork?: { watching: string; waiting: string }
   }
 > = {
   'Devin Local': {
@@ -65,7 +68,25 @@ const DRAFT_CHAT_MESSAGES: Record<
     openingTooltip:
       'Codebook is opening Codex and copying the LLM Wiki request. Paste it there once the editor says that it is copied.',
     waiting: 'Copied for Codex',
+    atWork: {
+      watching: LLM_WIKI_CODEX_WORKING_MESSAGE,
+      waiting: 'In Codex',
+    },
   },
+}
+
+/** This window's run, as the facts hold it. */
+type LlmWikiRunFacts = NonNullable<
+  Extract<LlmWikiViewFacts, { kind: 'ready' }>['run']
+>
+
+/** Picks the words of a watched run whose request the learner sends: those of a chat at work once no copied request waits any more. Called for the run row and for the message above the tree. @example draftRunWords('Codex', { ...run, isRequestCopied: true }).waiting // => 'Copied for Codex' */
+const draftRunWords = (
+  draftChat: WikiDraftChat,
+  run: LlmWikiRunFacts,
+): { watching: string; waiting: string } => {
+  const words = DRAFT_CHAT_MESSAGES[draftChat]
+  return (run.isRequestCopied ? undefined : words.atWork) ?? words
 }
 
 /** The key of one inline action of a row ({@link LLM_WIKI_ROW_ACTIONS}); the manifest shows the command of each key on the rows whose context value names it. */
@@ -177,6 +198,8 @@ export type LlmWikiViewFacts =
         kind: WikiRunKind
         startedAtMs: number
         isAwaitingChat: boolean
+        /** Set while the request waits to be pasted, so the row offers to copy it once more ({@link WikiUpdateRun.markRequestCopied}). */
+        isRequestCopied?: true
       }
       /** A live marker of another window; `kind` is absent while the marker is being written. */
       elsewhere?: { kind?: WikiRunKind; startedAtMs: number }
@@ -424,9 +447,10 @@ function wikiRow(
 /** Words the description and tooltip of row 2 for one host; called by {@link runRow}. */
 function runRowCopy(
   host: WikiUpdateHost,
-  isAwaitingChat: boolean,
+  run: LlmWikiRunFacts,
   progress: string,
 ): { description: string; tooltip: string } {
+  const { isAwaitingChat } = run
   if (host === 'cursor')
     return {
       description: `cursor-agent${progress}`,
@@ -441,16 +465,18 @@ function runRowCopy(
         'Codebook is watching Antigravity’s Agent panel for the new Wiki. Stop watching ends Codebook’s watch, not the Agent panel.',
     }
   const draftChat = wikiDraftChatOf(host)
-  if (draftChat)
-    return isAwaitingChat
-      ? {
-          description: `Opening ${draftChat}`,
-          tooltip: DRAFT_CHAT_MESSAGES[draftChat].openingTooltip,
-        }
-      : {
-          description: `${DRAFT_CHAT_MESSAGES[draftChat].waiting}${progress}`,
-          tooltip: DRAFT_CHAT_MESSAGES[draftChat].watching,
-        }
+  if (draftChat) {
+    if (isAwaitingChat)
+      return {
+        description: `Opening ${draftChat}`,
+        tooltip: DRAFT_CHAT_MESSAGES[draftChat].openingTooltip,
+      }
+    const words = draftRunWords(draftChat, run)
+    return {
+      description: `${words.waiting}${progress}`,
+      tooltip: words.watching,
+    }
+  }
   return {
     description: isAwaitingChat
       ? 'Waiting for the chat to start'
@@ -464,12 +490,12 @@ function runRowCopy(
  * Builds row 2, this window's run, with the actions that fit its host.
  * @param facts - The ready facts that hold a run.
  * @param run - This window's run.
- * @returns The run row: Stop watching, Open Chat and Show Output in VS Code and Antigravity; Cancel and Show Output in Cursor.
+ * @returns The run row: Stop watching, Open Chat and Show Output in VS Code and Antigravity, before them Copy Request Again while a copied request waits to be pasted; Cancel and Show Output in Cursor.
  * @example runRow(facts, run).label // => 'Generating…'
  */
 function runRow(
   facts: Extract<LlmWikiViewFacts, { kind: 'ready' }>,
-  run: NonNullable<Extract<LlmWikiViewFacts, { kind: 'ready' }>['run']>,
+  run: LlmWikiRunFacts,
 ): LlmWikiRow {
   const isCursor = facts.host === 'cursor'
   // A start that could not be read leaves the minutes out rather than showing NaN.
@@ -477,11 +503,7 @@ function runRow(
     ? ` · ${wholeMinutes(facts.nowMs - run.startedAtMs)} min`
     : ''
   const chatHost = run.host ?? facts.host
-  const { description, tooltip } = runRowCopy(
-    chatHost,
-    run.isAwaitingChat,
-    progress,
-  )
+  const { description, tooltip } = runRowCopy(chatHost, run, progress)
   return {
     id: 'run',
     label: `${runWord(run.kind)}…`,
@@ -490,7 +512,15 @@ function runRow(
     icon: 'sync~spin',
     ...(isCursor
       ? { actions: ['cancel-run', 'show-output'] }
-      : { actions: ['stop-watching', 'open-chat', 'show-output'], chatHost }),
+      : {
+          actions: [
+            ...(run.isRequestCopied ? (['copy-request'] as const) : []),
+            'stop-watching',
+            'open-chat',
+            'show-output',
+          ],
+          chatHost,
+        }),
   }
 }
 
@@ -805,7 +835,7 @@ function watchMessageOf(
       return {
         message: facts.run.isAwaitingChat
           ? DRAFT_CHAT_MESSAGES[draftChat].opening
-          : DRAFT_CHAT_MESSAGES[draftChat].watching,
+          : draftRunWords(draftChat, facts.run).watching,
       }
     return { message: LLM_WIKI_WATCHING_MESSAGE }
   }

@@ -53,7 +53,7 @@ export function antigravityWikiUnavailableReason(
     (command) => !editorCommands.includes(command),
   )
   if (missing.length === 0) return undefined
-  return `This version of Antigravity does not expose the Agent panel commands Codebook needs (${missing.join(', ')}). Open the Agent panel and ask it: ${wikiRequestsOf('antigravity')[runKind]}`
+  return `This version of Antigravity does not expose the Agent panel commands Codebook needs (${missing.join(', ')}). Open the Agent panel and ask it: ${wikiRequestsOf('antigravity')[runKind].text}`
 }
 
 /**

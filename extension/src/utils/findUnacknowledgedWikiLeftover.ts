@@ -22,12 +22,14 @@ const watchedChatSurface = (host: WikiUpdateHost | undefined): string => {
   return wikiDraftChatOf(host) ?? 'The VS Code chat'
 }
 
-/** Words the override guidance sentence at the end of a stopped-watch refusal; Devin Local and Claude Code also mention clearing an unsent draft so a replacement run never races a late Enter press. */
+/** Words the override guidance sentence at the end of a stopped-watch refusal; Devin Local and Claude Code also mention clearing an unsent draft so a replacement run never races a late Enter press, and for Codex, which holds no draft, that the override copies the request again. */
 const overrideGuidanceSentence = (
   host: WikiUpdateHost | undefined,
   overrideAction: string,
 ): string => {
   const draftChat = wikiDraftChatOf(host)
+  if (draftChat === 'Codex')
+    return `If you have not sent the request in Codex, or have stopped it there, then choose ${overrideAction} in the editor’s notification: that copies the request again.`
   if (draftChat)
     return `Clear any unsent draft in ${draftChat} or stop the running session there, then choose ${overrideAction} in the editor’s notification.`
   const actor = host === 'antigravity' ? 'agent' : 'chat'

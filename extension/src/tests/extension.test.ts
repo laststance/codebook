@@ -3290,7 +3290,7 @@ test('a failed Open LLM Wiki in Browser whose error quotes a command link shows 
 
     // Assert
     assert.deepEqual(errors, [
-      `Codebook could not open DeepWiki: Error: No Wiki was found at ${projectRoot}/[Open] (command:x): its entry page (index.html) does not exist. Run Codebook: Generate LLM Wiki in this project, then retry.`,
+      `Codebook could not open DeepWiki: Error: No Wiki was found at ${projectRoot}/[Open] (command:x): its entry page (index.html) does not exist. Run Codebook: Update LLM Wiki in this project, then retry.`,
     ])
     assert.equal(errors[0]!.includes(']('), false)
   } finally {

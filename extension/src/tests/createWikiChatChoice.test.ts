@@ -182,23 +182,37 @@ test('a question of the Wiki page goes to the one chat that can take it, and is 
   )
 })
 
-// Value: protects=a sentence that quotes a request for "the editor chat" quoting the call that the learner's chat knows; fails_when=a learner whose only chat is Codex reads /codebook, or reading a sentence opens a question
-test('a sentence that quotes a request means the chosen chat, else the only ready one, else Copilot Chat, without a question', async () => {
+// Value: protects=a sentence that quotes a request quoting the call of the chat that it names; fails_when=a learner whose only chat is Codex reads /codebook, one with Claude Code and Codex and no model reads a request for "the editor chat", which Codex does not know, or reading a sentence opens a question
+test('a sentence that quotes a request means the chosen chat, else the only ready one, else Copilot Chat with a model, else Codex, without a question', async () => {
   // Arrange
   const windows = [
     choiceIn({ codex: READY }),
     choiceIn({ codex: READY, hasModel: true }),
     choiceIn({ codex: READY, hasModel: true, setting: 'codex' }),
+    choiceIn({ claude: READY, codex: READY, hasModel: true }),
+    choiceIn({ claude: READY, codex: READY }),
+    choiceIn({ claude: READY, codex: READY, setting: 'claude-code' }),
+    choiceIn({ claude: READY }),
+    choiceIn({}),
   ]
   // Act
   const chats = await Promise.all(
     windows.map(({ choice }) => choice.expected()),
   )
   // Assert
-  assert.deepEqual(chats, ['codex', 'copilot', 'codex'])
+  assert.deepEqual(chats, [
+    'codex',
+    'copilot',
+    'codex',
+    'copilot',
+    'codex',
+    'claude-code',
+    'claude-code',
+    'copilot',
+  ])
   assert.deepEqual(
     windows.map(({ questions }) => questions.length),
-    [0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0],
   )
 })
 

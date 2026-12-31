@@ -2261,9 +2261,9 @@ export const WIKI_DEVIN_WATCH_TOOLTIP =
 /** The tooltip and accessible name of the watch's status bar entry while the request is in the Claude Code extension's chat. */
 export const WIKI_CLAUDE_WATCH_TOOLTIP =
   'Watching Claude Code for the LLM Wiki. Press Enter in Claude Code if you have not sent the request yet. Stop watching stops Codebook’s watch, not Claude Code.'
-/** The tooltip and accessible name of the watch's status bar entry while the request is on the clipboard for Codex, or in its chat. */
+/** The tooltip and accessible name of the watch's status bar entry while a request was copied for Codex, or runs in its chat; it stays for the whole watch, so it names the press that copies the request again and never says that the request is on the clipboard. */
 export const WIKI_CODEX_WATCH_TOOLTIP =
-  'Watching Codex for the LLM Wiki. Paste the request into a new Codex chat and press Enter if you have not sent it yet. Stop watching stops Codebook’s watch, not Codex.'
+  'Watching Codex for the LLM Wiki. If you have not sent the request yet, press Copy Request Again in the LLM Wiki view, paste it into a new Codex chat and press Enter. Stop watching stops Codebook’s watch, not Codex.'
 /** The command a press on the watch's status bar entry runs: it stops the VS Code watch this window shows, not the chat. Registered at activation and not contributed to the Command Palette: the entry is its one way in. */
 export const WIKI_CHAT_WATCH_CANCEL_COMMAND = 'codebook.cancelWikiChatWatch'
 /** The identifier of the watch's status bar entry, under which the editor keeps whether the learner hid it. */
@@ -2383,6 +2383,9 @@ export const GENERATE_CONFIRM_ACTION = 'Generate'
 export const CHANGE_WIKI_LOCATION_ACTION = 'Change location'
 /** The button of a refusal that names an earlier chat's leftover before a generation: it starts the generation with that leftover ignored. */
 export const GENERATE_ANYWAY_ACTION = 'Generate anyway'
+/** What a press on Stop LLM Wiki Run, or on a row of the LLM Wiki view that is out of date, says while nothing runs. */
+export const WIKI_NO_RUN_SENTENCE =
+  'No LLM Wiki run is going on in this window.'
 /** The button of the offer a Generate gives where an LLM Wiki already exists: it starts {@link WIKI_UPDATE_CHAT_REQUEST}'s update instead. */
 export const UPDATE_WIKI_ACTION = 'Update LLM Wiki'
 /** The button of a generation's notices that opens the new Wiki in the browser. */
@@ -2409,12 +2412,16 @@ export const DEVIN_NEW_CONVERSATION_COMMAND =
 export const CLAUDE_SIDE_BAR_OPEN_COMMAND = 'claude-vscode.sidebar.open'
 /** The first version of the Claude Code extension whose {@link CLAUDE_SIDE_BAR_OPEN_COMMAND} takes a prompt. */
 export const CLAUDE_PROMPT_MIN_VERSION = '2.1.330'
-/** The Codex extension's command that opens a new chat in its side bar; it takes no text. */
+/** The Codex extension's command that opens a new chat in its side bar; it takes no text, and it answers also when the side bar could not be opened, which the extension only logs. */
 export const CODEX_NEW_CHAT_COMMAND = 'chatgpt.newChat'
 /** The Codex extension's command that opens its side bar with the chat that is there. */
 export const CODEX_OPEN_COMMAND = 'chatgpt.openSidebar'
-/** The editor's own command that focuses the Codex view of the secondary side bar, used by Open Chat of the LLM Wiki view; unlike {@link CODEX_OPEN_COMMAND}, it fails where the view is gone, so the learner is told. */
+/** The editor's own command that focuses the Codex view of the secondary side bar, used by Open Chat of the LLM Wiki view. It fails only where the editor has no such view, as after Codex was turned off; {@link CODEX_OPEN_COMMAND} is gone then too. It answers before the view is opened (`registerFocusViewAction` of VS Code 1.151.1 waits for nothing), so its answer is no proof that Codex is shown. */
 export const CODEX_VIEW_FOCUS_COMMAND = 'chatgpt.sidebarSecondaryView.focus'
+/** The step of a hand-over to Codex that writes the clipboard. No editor knows it as a command: the guard over Codex runs it as `vscode.env.clipboard.writeText`, so that a copy which ends late holds the guard like a late command. */
+export const CODEX_COPY_STEP = 'codebook.copyForCodex'
+/** From how many characters on Codex turns a pasted text into the attachment "Pasted text.txt", in which `$codebook` calls no skill (the composer of `openai.chatgpt` 26.1218.102019). */
+export const CODEX_PASTED_FILE_MIN_CHARS = 5_000
 /** The editor's own command that focuses the Claude Code view of the secondary side bar, used by Open Chat of the LLM Wiki view; {@link CLAUDE_SIDE_BAR_OPEN_COMMAND} without a prompt would also change the learner's `claudeCode.preferredLocation`. */
 export const CLAUDE_VIEW_FOCUS_COMMAND = 'claudeVSCodeSidebarSecondary.focus'
 /** The key below `codebook` of the setting that names the VS Code chat for LLM Wiki requests ({@link createWikiChatChoice}). */
@@ -2543,9 +2550,12 @@ export const LLM_WIKI_CLAUDE_RESERVATION_MESSAGE =
 /** The message above the LLM Wiki tree while Codebook opens Codex and copies the request, before there is something to paste. */
 export const LLM_WIKI_CODEX_OPENING_MESSAGE =
   'Preparing the LLM Wiki request for Codex…'
-/** The message above the LLM Wiki tree while a run is watched whose request the learner pastes into Codex, or that runs there. */
+/** The message above the LLM Wiki tree while a run is watched whose request the learner pastes into Codex. The clipboard may hold something else by the time it is read, so it names the press that copies the request again first. */
 export const LLM_WIKI_CODEX_WATCHING_MESSAGE =
-  'Codebook copied the request for Codex — paste it into a new chat there and press Enter if you have not sent it yet. Stop watching ends Codebook’s watch, not Codex.'
+  'Codebook copied the request for Codex. If you have not sent it yet, press Copy Request Again, paste it into a new chat there and press Enter. Stop watching ends Codebook’s watch, not Codex.'
+/** The message above the LLM Wiki tree once Codex works on the request, when nothing is left to paste. */
+export const LLM_WIKI_CODEX_WORKING_MESSAGE =
+  'Codex is preparing the LLM Wiki. Stop watching ends Codebook’s watch, not Codex.'
 /** The LLM Wiki view's wrapping message while only the reservation of a stopped watch of Codex stands. */
 export const LLM_WIKI_CODEX_RESERVATION_MESSAGE =
   'Codebook stopped watching Codex, which may still publish this Wiki if the request is running or sent later. To stop it, stop or clear the request in Codex.'
@@ -2571,6 +2581,10 @@ export const LLM_WIKI_ROW_ACTIONS = {
   },
   'cancel-run': { command: 'codebook.llmWiki.cancelRun', title: 'Cancel' },
   'open-chat': { command: 'codebook.llmWiki.openChat', title: 'Open Chat' },
+  'copy-request': {
+    command: 'codebook.llmWiki.copyRequest',
+    title: 'Copy Request Again',
+  },
   'show-output': { command: SHOW_WIKI_OUTPUT_COMMAND, title: 'Show Output' },
   'try-again': { command: GENERATE_DEEP_WIKI_COMMAND, title: 'Try Again' },
   'change-location': {
@@ -2608,9 +2622,14 @@ export const LLM_WIKI_MANAGE_TRUST_FALLBACK_NOTICE =
 export const LLM_WIKI_MANAGE_TRUST_FAILED_NOTICE =
   'Manage Workspace Trust could not open. Try "Workspaces: Manage Workspace Trust" from the Command Palette; the cause is in Output › Codebook.'
 
-/** What the LLM Wiki view says once the recovery request is copied. */
-export const LLM_WIKI_RECOVERY_REQUEST_COPIED_NOTICE =
-  'Copied the recovery request. Paste it into the editor chat.'
+/**
+ * What the LLM Wiki view says once the recovery request is copied.
+ * @param chat - The chat that knows the request ({@link wikiRequestsOf}).
+ * @returns The sentence that names it.
+ * @example llmWikiRecoveryRequestCopiedNotice('Codex') // => 'Copied the recovery request. Paste it into Codex.'
+ */
+export const llmWikiRecoveryRequestCopiedNotice = (chat: string): string =>
+  `Copied the recovery request. Paste it into ${chat}.`
 
 /**
  * Sentence for a Wiki folder that does not exist, so Reveal Wiki Folder opens nothing.

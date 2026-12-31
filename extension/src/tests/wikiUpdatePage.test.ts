@@ -1550,12 +1550,70 @@ test('the page quotes the recovery request as the chat of the run calls it', asy
   // Assert
   assert.equal(
     inCodex,
-    'Update not started (11:58): an earlier publish did not finish (wiki.publish-journal.json). Ask the editor chat "$codebook Recover the unfinished LLM Wiki publish for this project", then press Update LLM Wiki again.',
+    'Update not started (11:58): an earlier publish did not finish (wiki.publish-journal.json). Ask Codex "$codebook Recover the unfinished LLM Wiki publish for this project", then press Update LLM Wiki again.',
   )
   assert.match(
     inUnknownChat ?? '',
     /Ask the editor chat "\/codebook Recover the unfinished LLM Wiki publish/,
   )
+})
+
+// Value: protects=the learner on the Wiki page whose request for Codex left the clipboard before they pasted it (their own copy, or a question of this page): the button copies it again, the line names that press before the paste and the time of the last copy, and once Codex works the button is held back as for every run; fails_when=the button is held back while the request waits, a press makes the page wait for a confirmation that never comes, or the line says "paste it" about whatever the clipboard holds
+test('while a request for Codex waits to be pasted, the page’s button reads Copy Request Again and stays free', async () => {
+  // Arrange
+  const running = {
+    state: 'running',
+    host: 'codex',
+    startedAt: '2026-10-03T12:03:00.000Z',
+    timeoutMs: 1_200_000,
+    candidateStaged: false,
+    ...output,
+  } as const
+  const page = await openFakeWikiPage(
+    await readServedWikiScript(),
+    'published-before-the-group',
+    {
+      updateStatus: { ...running, isAwaitingPlacement: true },
+      freshness: 'changed',
+    },
+  )
+  const link = page.find('.wiki-update')
+  const status = page.find('[data-codebook-update-status]')
+  /** What the learner sees of the button: its text and whether it is held back. */
+  const button = (): Array<string | null | undefined> => [
+    link?.textContent,
+    link?.getAttribute('aria-disabled'),
+  ]
+  const whileOpening = button()
+
+  // Act
+  page.reader.updateStatus = {
+    ...running,
+    requestCopiedAt: '2026-10-03T12:04:00.000Z',
+  }
+  await page.advance(2_000)
+  const whileWaiting = button()
+  const press = await page.click(link)
+  const lineAfterPress = status?.textContent
+  page.reader.updateStatus = {
+    ...running,
+    requestCopiedAt: '2026-10-03T12:09:00.000Z',
+  }
+  await page.advance(2_000)
+  const lineAfterCopy = status?.textContent
+  page.reader.updateStatus = { ...running, candidateStaged: true }
+  await page.advance(2_000)
+
+  // Assert
+  assert.deepEqual(whileOpening, ['Updating…', 'true'])
+  assert.deepEqual(whileWaiting, ['Copy Request Again', null])
+  assert.equal(press.wasSwallowed, false)
+  assert.match(
+    lineAfterPress ?? '',
+    /^Updating LLM Wiki… Copied for Codex \(at 12:04\) — if you have not sent the request yet, press Copy Request Again, paste it into a new Codex chat and press Enter;/,
+  )
+  assert.match(lineAfterCopy ?? '', /Copied for Codex \(at 12:09\)/)
+  assert.deepEqual(button(), ['Updating…', 'true'])
 })
 
 // Value: protects=the page's running line of a VS Code update whose output lies outside the project; fails_when=the page writes its own copy of the note the editor shows in its confirmation, so a change of that note leaves the page saying something else; why_new=Cycle 0045 pre-landing review PL-14 (row 22 of Cycle 0046); seam=the constants of the loaded reader, whose note is reworded

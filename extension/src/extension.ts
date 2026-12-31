@@ -56,7 +56,9 @@ import {
   CANCEL_WIKI_RUN_COMMAND,
   CHANGE_WIKI_LOCATION_ACTION,
   CLAUDE_CODE_EXTENSION_ID,
+  CODEX_COPY_STEP,
   CODEX_EXTENSION_ID,
+  CODEX_PASTED_FILE_MIN_CHARS,
   CONNECTION_DESCRIPTOR_SUFFIX,
   EXTENSION_VERSION,
   GENERATE_ANYWAY_ACTION,
@@ -91,6 +93,7 @@ import {
   WIKI_DEVIN_WATCH_TOOLTIP,
   WIKI_ENTRY_FILE,
   WIKI_MANIFEST_FILE,
+  WIKI_NO_RUN_SENTENCE,
   WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE,
   WIKI_QUESTION_CHAT_UNDECIDED_SENTENCE,
   WIKI_RUN_SILENCE_LIMIT_MS,
@@ -309,6 +312,7 @@ import {
 } from './utils/handWikiRequestToClaude'
 import {
   codexPasteNotice,
+  copyCodexRequestAgain,
   describeCodexWikiHandOver,
   handWikiRequestToCodex,
 } from './utils/handWikiRequestToCodex'
@@ -593,10 +597,13 @@ export function activate(
     WIKI_CLAUDE_PANEL_BUSY_SENTENCE,
     WIKI_CLAUDE_PANEL_STALLED_SENTENCE,
   )
-  /** Shared window-local guard over the Codex extension and the clipboard, so a Wiki run and a Wiki question never replace each other's request before it is pasted. */
+  /** Shared window-local guard over the Codex extension and the clipboard, so a Wiki run and a Wiki question never open a chat and write the clipboard at the same time. It holds only while one of them is handed over: a later copy replaces an earlier request that is not pasted yet, which is why the request of a run can be copied again ({@link answerPressDuringWikiRun}). */
   const codexPanelGuard = createExclusiveEditorPanelGuard(
+    // The copy runs like a command, so one that ends late holds the guard until it has landed. The clipboard is never read.
     (command, ...argument) =>
-      vscode.commands.executeCommand(command, ...argument),
+      command === CODEX_COPY_STEP
+        ? vscode.env.clipboard.writeText(String(argument[0]))
+        : vscode.commands.executeCommand(command, ...argument),
     WIKI_CODEX_PANEL_BUSY_SENTENCE,
     WIKI_CODEX_PANEL_STALLED_SENTENCE,
   )
@@ -737,16 +744,13 @@ export function activate(
       }),
     ],
   })
-  /** Names the chat that a sentence means which quotes a request for "the editor chat": the window's own, or in VS Code the one that Wiki requests go to. It never asks. @example await wikiRequestHost() // => 'codex' for a learner who chose Codex */
+  /** Names the chat whose request a sentence quotes: the window's own, or in VS Code the one that Wiki requests go to. It never asks. @example await wikiRequestHost() // => 'codex' for a learner who chose Codex */
   const wikiRequestHost = async (): Promise<WikiUpdateHost> =>
     wikiHost === 'vscode'
       ? WIKI_CHAT_HOSTS[await wikiChatChoice.expected()]
       : wikiHost
   /** Lists every command of this editor, for the hand-overs that look for a chat's own. */
   const listEditorCommands = () => vscode.commands.getCommands(true)
-  /** Writes a request to the clipboard for Codex, whose prompt nothing can fill; the clipboard is never read. */
-  const copyForCodex = (text: string): Thenable<void> =>
-    vscode.env.clipboard.writeText(text)
   /** Names the keys that paste on the learner's computer. */
   const pasteKeys = (): string =>
     pasteKeysOf(process.platform, vscode.env.remoteName !== undefined)
@@ -763,6 +767,8 @@ export function activate(
         }),
       describeHandOver: describeAntigravityWikiHandOver,
       handOver: handWikiRequestToAntigravity,
+      copyRequestAgain: undefined,
+      questionLimitChars: undefined,
       handOverQuestion: prefillAntigravityWikiQuestion,
       watchTooltip: WIKI_ANTIGRAVITY_WATCH_TOOLTIP,
     },
@@ -777,6 +783,8 @@ export function activate(
         }),
       describeHandOver: describeDevinWikiHandOver,
       handOver: handWikiRequestToDevin,
+      copyRequestAgain: undefined,
+      questionLimitChars: undefined,
       handOverQuestion: prefillDevinWikiQuestion,
       watchTooltip: WIKI_DEVIN_WATCH_TOOLTIP,
     },
@@ -786,6 +794,8 @@ export function activate(
       refusal: async () => wikiChatChoice.refusalOf('claude-code'),
       describeHandOver: describeClaudeWikiHandOver,
       handOver: handWikiRequestToClaude,
+      copyRequestAgain: undefined,
+      questionLimitChars: undefined,
       handOverQuestion: prefillClaudeWikiQuestion,
       watchTooltip: WIKI_CLAUDE_WATCH_TOOLTIP,
     },
@@ -796,10 +806,7 @@ export function activate(
       describeHandOver: (runKind) =>
         describeCodexWikiHandOver(runKind, pasteKeys()),
       handOver: async (options) => {
-        const handOver = await handWikiRequestToCodex({
-          ...options,
-          copyText: copyForCodex,
-        })
+        const handOver = await handWikiRequestToCodex(options)
         // The learner has to act now: nothing on the screen but this says that a request waits on the clipboard.
         if (handOver.outcome === 'working')
           void showNotice(
@@ -808,12 +815,18 @@ export function activate(
           )
         return handOver
       },
+      copyRequestAgain: (request) =>
+        codexPanelGuard.runExclusive((runCommand) =>
+          copyCodexRequestAgain({
+            ...request,
+            runCommand,
+            commandTimeoutMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
+            pasteKeys: pasteKeys(),
+          }),
+        ),
+      questionLimitChars: CODEX_PASTED_FILE_MIN_CHARS,
       handOverQuestion: (options) =>
-        handWikiQuestionToCodex({
-          ...options,
-          copyText: copyForCodex,
-          pasteKeys: pasteKeys(),
-        }),
+        handWikiQuestionToCodex({ ...options, pasteKeys: pasteKeys() }),
       watchTooltip: WIKI_CODEX_WATCH_TOOLTIP,
     },
   }
@@ -999,9 +1012,14 @@ export function activate(
   const wikiConversationOf = createWikiConversations(
     () => context.workspaceState,
   )
-  // The active run of either host: its one abort, and a promise that settles once its watch or its agent has stopped. `awaitsChat` marks a VS Code update that still waits for the chat's first sign, whose watch is not shown yet.
+  // The active run of either host: its one abort, and a promise that settles once its watch or its agent has stopped. `awaitsChat` marks a VS Code update that still waits for the chat's first sign, whose watch is not shown yet. `copyRequest` copies the run's request once more, for a chat whose prompt nothing can fill.
   let activeWikiRun:
-    | { controller: AbortController; settled: Promise<void>; awaitsChat?: true }
+    | {
+        controller: AbortController
+        settled: Promise<void>
+        awaitsChat?: true
+        copyRequest?: () => Promise<{ isCopied: boolean; message: string }>
+      }
     | undefined
   // The Cancel of the VS Code watch whose status bar entry is shown: a press on the entry stops that watch, not the chat; nothing while no entry is shown.
   let cancelShownWikiChatWatch: (() => void) | undefined
@@ -4065,16 +4083,17 @@ export function activate(
     await readWikiFileToOpen(entry, 'entry page')
     return { projectRoot, outputDirectory, entry }
   }
+  /** Says whether a manifest file stands in a Wiki folder, also one that cannot be read at this moment; a link or a pipe at its place is none, as for a start. Asked before a missing Wiki is told and for the step that a failed open names. @example await hasWikiManifest('/repo/.codebook/wiki') // => false before the first generation */
+  const hasWikiManifest = async (outputDirectory: string): Promise<boolean> =>
+    (await readWikiPublishToken(outputDirectory).catch(() => 'unreadable')) !==
+    undefined
   /** Says whether the Wiki folder holds no Wiki at all: no manifest, and nothing a publish left that a start would refuse (a publish swaps the folder with its journal beside it); called by Open LLM Wiki in Browser before it opens the Wiki. @returns The folder and its label when it holds no Wiki; `undefined` otherwise. @throws The refusal of a link or a file on the folder's path in the project ({@link assertNoLinkOnWikiPath}). @example await findMissingWiki() // => { outputDirectory: '/repo/.codebook/wiki', outputLabel: '.codebook/wiki' } */
   const findMissingWiki = async (): Promise<WikiUpdateOutput | undefined> => {
     const { projectRoot, outputDirectory } = await wikiLocation()
     // Nothing of the Wiki is read through a link on its folder's path in the project.
     await assertNoLinkOnWikiPath(outputDirectory, projectRoot)
-    // A manifest that is there, or one that cannot be read at this moment, is no missing Wiki: the open's own checks name what is wrong with it.
-    const token = await readWikiPublishToken(outputDirectory).catch(
-      () => 'unreadable',
-    )
-    if (token !== undefined) return undefined
+    // A Wiki that is there is no missing one: the open's own checks name what is wrong with it.
+    if (await hasWikiManifest(outputDirectory)) return undefined
     // A publish in progress or stopped is no missing Wiki: the open's own failure names it.
     if (await findWikiUpdateStartBlock(outputDirectory, projectRoot))
       return undefined
@@ -4257,6 +4276,32 @@ export function activate(
         running.state === 'running' ? running.runKind : undefined,
       ),
     )
+  }
+  /**
+   * Answers a press of Generate, Update or Copy Request Again while a run of this window goes on: a request that still waits to be pasted is copied once more, every other run is told as going on ({@link showWikiUpdateRunning}).
+   * Why: the clipboard holds the request only until the next copy, Codebook's own of a page question included, and nothing else brings it back.
+   * @example await answerPressDuringWikiRun()
+   */
+  const answerPressDuringWikiRun = async (): Promise<void> => {
+    const running = wikiUpdateRun.status()
+    const pressedRun = activeWikiRun
+    // Once the chat works on the request, another copy could only start a second run beside it.
+    if (
+      running.state !== 'running' ||
+      running.requestCopiedAt === undefined ||
+      !pressedRun?.copyRequest
+    ) {
+      showWikiUpdateRunning()
+      return
+    }
+    const copy = await pressedRun.copyRequest().catch((error: unknown) => ({
+      isCopied: false,
+      message: thrownMessage(error),
+    }))
+    // A copy that ends after its run must not mark the run after it.
+    if (copy.isCopied && activeWikiRun === pressedRun)
+      wikiUpdateRun.markRequestCopied()
+    void showNotice(copy.isCopied ? 'information' : 'error', copy.message)
   }
   /** What a run's Output record names besides its end ({@link wikiRunRecord}): its kind, its start and the Cursor agent's exit. @example wikiRunRecordDetails(run) // => { runKind: 'generate', startedAt: '2026-10-26T04:30:04.000Z', agentExit: undefined } */
   const wikiRunRecordDetails = (
@@ -5260,9 +5305,12 @@ export function activate(
     run: WikiRun,
     buildQuery: () => string,
   ): Promise<void> => {
-    /** Makes the run reachable for the closing window until its watch or agent has stopped. */
-    const track = (settled: Promise<void>): Promise<void> => {
-      const tracked = { controller: run.controller, settled }
+    /** Makes the run reachable for the closing window, and for a press that copies its request again, until its watch or agent has stopped. */
+    const track = (
+      settled: Promise<void>,
+      copyRequest?: NonNullable<typeof activeWikiRun>['copyRequest'],
+    ): Promise<void> => {
+      const tracked = { controller: run.controller, settled, copyRequest }
       activeWikiRun = tracked
       return settled.finally(() => {
         if (activeWikiRun === tracked) activeWikiRun = undefined
@@ -5306,8 +5354,14 @@ export function activate(
       if (panelTarget) {
         if (!(await handOffPanelWikiRun(run, query, panelTarget))) return
         endOpening()
-        wikiUpdateRun.markRequestPlaced()
-        void track(watchVsCodeWikiUpdate(run))
+        const { copyRequestAgain } = panelTarget
+        if (copyRequestAgain) wikiUpdateRun.markRequestCopied()
+        else wikiUpdateRun.markRequestPlaced()
+        void track(
+          watchVsCodeWikiUpdate(run),
+          copyRequestAgain &&
+            (() => copyRequestAgain({ query, runKind: run.kind })),
+        )
         return
       }
       const chatStart = await handOffVsCodeWikiRun(run, query)
@@ -5361,7 +5415,7 @@ export function activate(
     const attempt = (async () => {
       // A run that outlives this call (the VS Code watch) still blocks a second start from any entry.
       if (wikiUpdateRun.isRunning()) {
-        showWikiUpdateRunning()
+        await answerPressDuringWikiRun()
         return
       }
       await startRun()
@@ -6060,10 +6114,7 @@ export function activate(
             (await lstat(outputDirectory).then(
               (stat) => stat.isDirectory(),
               () => false,
-            )) &&
-            (await readWikiPublishToken(outputDirectory).catch(
-              () => 'unreadable',
-            )) === undefined,
+            )) && !(await hasWikiManifest(outputDirectory)),
           offerUpdate: () => {
             // The generation that offers the update, which the update waits for, and only for it.
             const offeringAttempt = wikiStart?.attempt
@@ -6168,7 +6219,7 @@ export function activate(
     )
     // Check after async lookup right before opening the modal so a learner who confirms is never told afterwards that a run was already active.
     if (wikiUpdateRun.isRunning()) {
-      showWikiUpdateRunning()
+      await answerPressDuringWikiRun()
       return
     }
     const choice = await vscode.window.showWarningMessage(
@@ -6189,9 +6240,9 @@ export function activate(
   ): Promise<void> => {
     if (!isOwnLink)
       throw new Error('The Wiki update link belongs to another checkout.')
-    // Asked before the chat question, so nobody chooses a chat for a run that cannot start.
+    // Asked before the chat question, so nobody chooses a chat for a run that cannot start. The learner confirmed the run whose request is copied again.
     if (wikiUpdateRun.isRunning()) {
-      showWikiUpdateRunning()
+      await answerPressDuringWikiRun()
       return
     }
     const host = await chooseWikiRunHost()
@@ -6299,10 +6350,12 @@ export function activate(
       void showNotice('information', WIKI_RUN_STARTING_SENTENCE)
       return
     }
-    void showNotice(
-      'information',
-      'No LLM Wiki run is going on in this window.',
-    )
+    void showNotice('information', WIKI_NO_RUN_SENTENCE)
+  }
+  /** Copies the request of this window's run once more, or tells what goes on; called by Copy Request Again of the LLM Wiki view, whose row may be older than the run's end. @example await copyWikiRequestAgain() */
+  const copyWikiRequestAgain = async (): Promise<void> => {
+    if (wikiUpdateRun.isRunning()) await answerPressDuringWikiRun()
+    else void showNotice('information', WIKI_NO_RUN_SENTENCE)
   }
   // Saved sessions (Set Up / Remove, the status item) on the window's one store, which every window has.
   savedSessionInstall = installSavedSessions({
@@ -6545,6 +6598,7 @@ export function activate(
                     join(wikiDirectory, WIKI_MANIFEST_FILE),
                     question,
                     earlierQuestionsOf(run.earlierTurns),
+                    chat.questionLimitChars,
                   ),
                   getCommands: listEditorCommands,
                   runCommand,
@@ -6674,7 +6728,17 @@ export function activate(
         } catch (error) {
           await deepWikiReader?.close()
           deepWikiReader = undefined
-          void showNotice('error', deepWikiOpenFailureNotice(error))
+          void showNotice(
+            'error',
+            deepWikiOpenFailureNotice(
+              error,
+              // Without an opened folder there is no Wiki either.
+              await wikiLocation().then(
+                ({ outputDirectory }) => hasWikiManifest(outputDirectory),
+                () => false,
+              ),
+            ),
+          )
           throw error
         }
       }),
@@ -6927,6 +6991,7 @@ export function activate(
         showNotice,
         view: llmWikiView,
         cancelRun: cancelWikiRun,
+        copyRequestAgain: copyWikiRequestAgain,
         findWikiLocation: wikiLocation,
         recordFailure: recordLlmWikiFailure,
         host: wikiHost,

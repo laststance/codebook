@@ -183,10 +183,10 @@ function describeUnverifiedPublish(
     facts.publicationAtEnd === undefined ||
     facts.publicationAtEnd === facts.publicationAtStart
   )
-    return `The Wiki’s manifest changed during the update, but not through a publish of the Codebook publisher, so Codebook cannot call it a new site. Ask the editor chat "${wikiRequestsOf(facts.host).recover}", then press Update LLM Wiki again.`
+    return `The Wiki’s manifest changed during the update, but not through a publish of the Codebook publisher, so Codebook cannot call it a new site. Ask ${wikiRequestsOf(facts.host).recover.inChat}, then press Update LLM Wiki again.`
   const { published } = facts
   if (!published)
-    return `${agent} published a new Wiki, but Codebook cannot read its manifest. Ask the editor chat "${wikiRequestsOf(facts.host).recover}", then press Update LLM Wiki again.`
+    return `${agent} published a new Wiki, but Codebook cannot read its manifest. Ask ${wikiRequestsOf(facts.host).recover.inChat}, then press Update LLM Wiki again.`
   return describeUnverifiedFreshness(
     agent,
     published.freshness,
@@ -209,7 +209,7 @@ function missingSiteEnd(facts: WikiUpdateEndFacts): WikiUpdateEnd | undefined {
   if (facts.tokenAtEnd === undefined && facts.tokenAtStart !== undefined)
     return {
       state: 'failed',
-      reason: `The Wiki is missing after a publish that did not finish. Ask the editor chat "${wikiRequestsOf(facts.host).recover}", then press Update LLM Wiki again.`,
+      reason: `The Wiki is missing after a publish that did not finish. Ask ${wikiRequestsOf(facts.host).recover.inChat}, then press Update LLM Wiki again.`,
       isCodebookSentence: true,
       site: 'missing',
     }
@@ -471,7 +471,7 @@ function generatedEnd(
   if (!published)
     return {
       state: 'failed',
-      reason: `An LLM Wiki was published in ${facts.outputLabel ?? 'the Wiki folder'}, but Codebook cannot read its manifest. Ask the editor chat "${wikiRequestsOf(facts.host).recover}".`,
+      reason: `An LLM Wiki was published in ${facts.outputLabel ?? 'the Wiki folder'}, but Codebook cannot read its manifest. Ask ${wikiRequestsOf(facts.host).recover.inChat}.`,
       isCodebookSentence: true,
       site: 'replaced',
     }
@@ -501,13 +501,13 @@ function unpublishedGenerationEnd(
   if (site === 'replaced')
     return {
       state: 'failed',
-      reason: `A manifest appeared in ${folder} during the generation, but not through a publish of the Codebook publisher, so Codebook cannot call it a generated Wiki. Ask the editor chat "${wikiRequestsOf(facts.host).recover}".`,
+      reason: `A manifest appeared in ${folder} during the generation, but not through a publish of the Codebook publisher, so Codebook cannot call it a generated Wiki. Ask ${wikiRequestsOf(facts.host).recover.inChat}.`,
       isCodebookSentence: true,
       site,
     }
   let reason = `The editor chat finished its reply without publishing an LLM Wiki in ${folder}. Read its reply in the Chat view, then press Generate LLM Wiki again.`
   if (facts.host === 'cursor')
-    reason = `Cursor Agent finished without publishing an LLM Wiki in ${folder}. Press Generate LLM Wiki to try again, or ask the editor chat "${wikiRequestsOf(facts.host).generate}" to see what it says.`
+    reason = `Cursor Agent finished without publishing an LLM Wiki in ${folder}. Press Generate LLM Wiki to try again, or ask ${wikiRequestsOf(facts.host).generate.inChat} to see what it says.`
   else if (facts.host === 'antigravity')
     reason = `Antigravity’s Agent panel finished without publishing an LLM Wiki in ${folder}. Read its reply in the Agent panel, then press Generate LLM Wiki again.`
   else if (draftChat)

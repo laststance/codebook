@@ -177,7 +177,7 @@ type EditorModels = Array<{ id: string; name: string }>
  * @param options.cursorSkill - Stands in for the managed Cursor skill a generation readies ({@link verifyManagedCursorSkill}, {@link deployCursorSkill}): each resolves without touching the learner's home unless the test says otherwise; `skillCalls` records which ran.
  * @param options.answerConfirmation - Answers a modal confirmation with the button the test chooses: it gets the confirmation's title and its buttons; the first button is chosen when omitted, none with `declineConfirmation`.
  * @param options.claude - Puts the Claude Code extension of this version into the window, with Codebook's skill set up for it unless `isSkillInstalled` is `false`; `readySkill` stands in for the skill step of a Wiki request ({@link ensureClaudeWikiSkill}), which `skillCalls` records.
- * @param options.codex - Puts the Codex extension into the window, with Codebook's skill set up for it unless `isSkillInstalled` is `false`; `readySkill` stands in for its skill step ({@link ensureCodexWikiSkill}), which `skillCalls` records, and `clipboardFails` makes every write of the clipboard fail with that message.
+ * @param options.codex - Puts the Codex extension into the window, with Codebook's skill set up for it unless `isSkillInstalled` is `false`; `readySkill` stands in for its skill step ({@link ensureCodexWikiSkill}), which `skillCalls` records, `clipboardFails` makes every write of the clipboard fail with that message, and `clipboardAnswers` is waited for before a write lands.
  * @param options.wikiChat - The value of `codebook.wikiChat` in the user settings; `ask`, its default, when omitted.
  * @param options.workspaceWikiChat - The value of `codebook.wikiChat` in the workspace settings, which wins over the user's; none when omitted.
  * @param options.answerWikiChatQuestion - The label the learner picks when asked which chat writes the LLM Wiki; dismissed when omitted.
@@ -206,6 +206,7 @@ export async function openWikiUpdateWindow(options: {
     isSkillInstalled?: boolean
     readySkill?: () => Promise<void>
     clipboardFails?: string
+    clipboardAnswers?: () => Promise<void>
   }
   wikiChat?: string
   workspaceWikiChat?: string
@@ -369,11 +370,12 @@ export async function openWikiUpdateWindow(options: {
   status(): WikiUpdateStatus
   /** Returns the monotonic status sequence exposed to the DeepWiki reader (`wikiUpdateRun.sequence()`). */
   statusSequence(): number
-  /** Invokes the DeepWiki reader's question callback with a grounded repository question, an optional abort signal and whether a page still shows the question; one does when omitted. */
+  /** Invokes the DeepWiki reader's question callback with a grounded repository question, an optional abort signal, whether a page still shows the question (one does when omitted) and the questions before it, oldest first. */
   askReaderQuestion(
     question: string,
     signal?: AbortSignal,
     isWatched?: () => Promise<boolean>,
+    earlierQuestions?: string[],
   ): Promise<unknown>
   /** Changes `codebook.wikiOutputDirectory` from now on, as the learner does in the settings; the next update resolves its Wiki folder from it. */
   setOutputSetting(value: string): void
@@ -880,6 +882,7 @@ export async function openWikiUpdateWindow(options: {
             writeText: async (text: string) => {
               if (options.codex?.clipboardFails !== undefined)
                 throw new Error(options.codex.clipboardFails)
+              await options.codex?.clipboardAnswers?.()
               clipboard.push(text)
             },
           },
@@ -1507,13 +1510,32 @@ export async function openWikiUpdateWindow(options: {
       question: string,
       signal: AbortSignal = new AbortController().signal,
       isWatched?: () => Promise<boolean>,
+      earlierQuestions: string[] = [],
     ): Promise<unknown> {
       if (!answerReaderQuestion)
         throw new Error('The browser reader was not opened in this window.')
       return answerReaderQuestion(
         question,
         [],
-        questionRun(signal, [], isWatched),
+        questionRun(
+          signal,
+          earlierQuestions.map((earlier, index) => ({
+            id: index + 1,
+            question: earlier,
+            askedAt: '2026-10-03T12:00:00.000Z',
+            state: 'handed-over',
+            text: '',
+            citations: {},
+            readSources: [],
+            notSeen: {
+              names: [],
+              withheldNames: [],
+              changedPaths: [],
+              droppedMarks: 0,
+            },
+          })),
+          isWatched,
+        ),
       )
     },
     setOutputSetting(value: string): void {

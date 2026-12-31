@@ -225,6 +225,9 @@ function readRunFacts(
         kind: status.runKind ?? 'update',
         startedAtMs: Date.parse(status.startedAt),
         isAwaitingChat: dependencies.isAwaitingChat(),
+        ...(status.requestCopiedAt === undefined
+          ? {}
+          : { isRequestCopied: true as const }),
       },
     }
   if (
@@ -316,7 +319,7 @@ async function readManifestFacts(
       : {
           attention: {
             cause: 'unreadable-manifest',
-            sentence: `The manifest in ${outputLabel} cannot be read as an LLM Wiki of this project. Ask the editor chat "${wikiRequestsOf(await dependencies.requestHost()).recover}" to recover it.`,
+            sentence: `The manifest in ${outputLabel} cannot be read as an LLM Wiki of this project. Ask ${wikiRequestsOf(await dependencies.requestHost()).recover.inChat} to recover it.`,
           },
         }
   }

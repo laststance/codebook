@@ -31,6 +31,6 @@ export const WIKI_RUN_KIND_WORDS: Record<WikiRunKind, WikiRunKindWords> = {
     noun: 'generation',
     verb: 'generating',
     button: 'Generate',
-    chatRequest: wikiRequestsOf('cursor').generate,
+    chatRequest: wikiRequestsOf('cursor').generate.text,
   },
 }

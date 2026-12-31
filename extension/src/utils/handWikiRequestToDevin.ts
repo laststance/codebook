@@ -47,7 +47,7 @@ export function devinWikiUnavailableReason(
     (command) => !editorCommands.includes(command),
   )
   if (missing.length === 0) return undefined
-  return `This version of Devin Desktop does not expose the Devin Local commands Codebook needs (${missing.join(', ')}). If ${DEVIN_SKILL_COMMAND} is not installed in Devin Local yet, run Codebook: Set Up AI Chat first, then open Devin Local and ask it: ${wikiRequestsOf('devin')[runKind]}`
+  return `This version of Devin Desktop does not expose the Devin Local commands Codebook needs (${missing.join(', ')}). If ${DEVIN_SKILL_COMMAND} is not installed in Devin Local yet, run Codebook: Set Up AI Chat first, then open Devin Local and ask it: ${wikiRequestsOf('devin')[runKind].text}`
 }
 
 /**

@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, realpath } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -36,7 +44,7 @@ const CANCEL_COMMAND = 'codebook.cancelWikiRun'
 const REMOVE_COMMAND = 'codebook.removeManagedCodexSetup'
 /** The view's message while the learner's paste is waited for. */
 const WATCHING =
-  'Codebook copied the request for Codex — paste it into a new chat there and press Enter if you have not sent it yet. Stop watching ends Codebook’s watch, not Codex.'
+  'Codebook copied the request for Codex. If you have not sent it yet, press Copy Request Again, paste it into a new chat there and press Enter. Stop watching ends Codebook’s watch, not Codex.'
 
 /** Opens a VS Code window on a project without a Wiki, with the Codex extension set up for Codebook beside Copilot Chat. */
 const openVsCodeWithCodex = async (
@@ -73,6 +81,28 @@ const openPublishedWikiWithCodex = async (
     await removeTestFolder(projectDirectory)
   })
   return { ...window, projectRoot, outputDirectory }
+}
+
+/** Prepares a new site beside a published Wiki, as the publisher does for a chat that works on the request. */
+const prepareCandidate = async (outputDirectory: string): Promise<void> => {
+  const folder = `${outputDirectory}.stage-3f6c`
+  const receiptPath = join(folder, 'codebook-publication.json')
+  const manifest = await readFile(join(outputDirectory, 'codebook-wiki.json'))
+  await mkdir(folder)
+  await writeFile(
+    receiptPath,
+    JSON.stringify({
+      schemaVersion: 1,
+      kind: 'candidate',
+      output: outputDirectory,
+      baseline: {
+        manifestSha256: createHash('sha256').update(manifest).digest('hex'),
+      },
+    }),
+  )
+  // The clock of the file system can lag behind the run's start by a tick.
+  const oneSecondLater = new Date(Date.now() + 1_000)
+  await utimes(receiptPath, oneSecondLater, oneSecondLater)
 }
 
 /** The commands of the Codex extension that a window ran, in order. */
@@ -185,7 +215,7 @@ test('a question on the Wiki page of a window without a model is copied for Code
   // Assert
   assert.match(
     (answer as { handoff: string }).handoff,
-    /^Codebook copied your question, which replaced what was on the clipboard, and opened Codex\. Paste it into a new chat there \((⌘V|Ctrl\+V)\) and press Enter\. The answer appears in that chat, not on this page\.$/,
+    /^Codebook copied your question, which replaced what was on the clipboard, and opened Codex\. Paste it into a new chat there \((⌘V|Ctrl\+V)\) and press Enter; if something else is on the clipboard by then, ask here again first\. The answer appears in that chat, not on this page\.$/,
   )
   assert.match(
     window.clipboard[0] ?? '',
@@ -216,8 +246,8 @@ test('a question that two chats could take is refused on the page with the setti
   assert.deepEqual(window.questions, [])
 })
 
-// Value: protects=a learner whose Codex does not open a chat, or whose clipboard refuses the text: they read what happened, their clipboard is as it was, and the next press starts at once; fails_when=the text is copied for a chat that never opened, or a request that nobody can send holds the next start back for 20 minutes
-test('a Codex that opens no chat and a clipboard that takes no text end the run, and the next start is free', async (context) => {
+// Value: protects=a learner whose Codex extension fails its command, or whose clipboard refuses the text: they read what happened, their clipboard is as it was, and the next press starts at once; fails_when=the text is copied after a command that failed, or a request that nobody can send holds the next start back for 20 minutes; no_claim=a side bar that could not be opened, which the extension only logs
+test('a command of Codex that fails and a clipboard that takes no text end the run, and the next start is free', async (context) => {
   // Arrange
   const withoutChat = await openVsCodeWithCodex(context, {
     wikiChat: 'codex',
@@ -250,6 +280,144 @@ test('a Codex that opens no chat and a clipboard that takes no text end the run,
     ],
     [false, false],
   )
+})
+
+// Value: protects=a learner whose request left the clipboard before they pasted it, here through a question of the same page: each way to press again brings the same request back and says so, and none asks, opens another chat or starts a second run; fails_when=a press answers only that an update runs, copies another text, or the page's button asks for a confirmation
+test('while a request for Codex waits to be pasted, the page’s button, the command and the view copy it again', async (context) => {
+  // Arrange
+  const window = await openPublishedWikiWithCodex(context, {
+    editorModels: [],
+    wikiChat: 'codex',
+  })
+  await window.clickUpdate()
+  await waitUntil(
+    () => window.llmWiki.message() === WATCHING,
+    'the watch of Codex',
+    6_000,
+  )
+  await window.askReaderQuestion('Where is the total computed?')
+  const row = window.llmWiki.rows().find(({ id }) => id === 'run')
+  const noticesBefore = window.notices.length
+  // Act
+  await window.clickUpdate()
+  await window.runUpdateCommand()
+  await window.runCommand(LLM_WIKI_ROW_ACTIONS['copy-request'].command)
+  const status = window.status()
+  // Assert
+  const request = window.clipboard[0] ?? ''
+  assert.match(
+    request,
+    /^\$codebook Update LLM Wiki for this opened repository\./,
+  )
+  assert.match(window.clipboard[1] ?? '', /^\$codebook Answer this repository/)
+  assert.deepEqual(window.clipboard.slice(2), [request, request, request])
+  assert.match(row?.contextValue ?? '', /\[copy-request\]/)
+  const notices = window.notices.slice(noticesBefore)
+  assert.equal(notices.length, 3)
+  for (const notice of notices)
+    assert.match(
+      notice,
+      /^Codebook copied the update request again, which replaced what was on the clipboard\. If you have not sent it yet, paste it into a new Codex chat \((⌘V|Ctrl\+V)\) and press Enter to start it\.$/,
+    )
+  // The run's own chat and the question's: a press opens none.
+  assert.deepEqual(codexCommandsOf(window), [
+    'chatgpt.newChat',
+    'chatgpt.newChat',
+  ])
+  assert.equal(window.confirmations.length, 1)
+  assert.equal(
+    status.state === 'running' && status.requestCopiedAt !== undefined,
+    true,
+  )
+})
+
+// Value: protects=a learner who presses again while Codex works on the request: no second copy that could start a second run beside it; fails_when=the request is copied although Codex already prepares the site, or the row still offers the copy
+test('once Codex prepares the site, a press says that the update goes on and copies nothing', async (context) => {
+  // Arrange
+  const window = await openPublishedWikiWithCodex(context, {
+    wikiChat: 'codex',
+  })
+  await window.clickUpdate()
+  await waitUntil(
+    () => window.llmWiki.message() === WATCHING,
+    'the watch of Codex',
+    6_000,
+  )
+  await prepareCandidate(window.outputDirectory)
+  await waitUntil(
+    () =>
+      window.llmWiki.message() ===
+      'Codex is preparing the LLM Wiki. Stop watching ends Codebook’s watch, not Codex.',
+    'the sign that Codex works',
+    6_000,
+  )
+  const row = window.llmWiki.rows().find(({ id }) => id === 'run')
+  // Act
+  await window.runUpdateCommand()
+  await window.runCommand(LLM_WIKI_ROW_ACTIONS['copy-request'].command)
+  // Assert
+  assert.equal(window.clipboard.length, 1)
+  assert.doesNotMatch(row?.contextValue ?? '', /copy-request/)
+  assert.deepEqual(window.notices.slice(-2), [
+    'Codebook is already updating this project’s LLM Wiki. Its progress is in the browser reader and in the status bar here.',
+    'Codebook is already updating this project’s LLM Wiki. Its progress is in the browser reader and in the status bar here.',
+  ])
+})
+
+// Value: protects=a learner who presses Copy Request Again on a row that is older than the run's end; fails_when=the press starts a run, copies a request that nobody watches, or says nothing
+test('Copy Request Again without a run says that none is going on', async (context) => {
+  // Arrange
+  const project = await openVsCodeWithCodex(context, { wikiChat: 'codex' })
+  // Act
+  await project.runCommand(LLM_WIKI_ROW_ACTIONS['copy-request'].command)
+  // Assert
+  assert.deepEqual(project.notices, [
+    'No LLM Wiki run is going on in this window.',
+  ])
+  assert.deepEqual(project.clipboard, [])
+})
+
+// Value: protects=a learner whose clipboard answers late: they are told that the request may still arrive and replace what they copied since, nothing else is copied for Codex meanwhile, and since they can still paste it the next start is held back; fails_when=the sentence says that Codex has no request to run, the guard is free while the copy is on its way, or the next start begins beside a request that can still be sent
+test('a copy that does not answer in time may still arrive, and Codebook says so and waits for it', async (context) => {
+  // Arrange
+  let answerClipboard = (): void => {}
+  const project = await openVsCodeWithCodex(context, {
+    wikiChat: 'codex',
+    constants: { WIKI_CHAT_SESSION_START_TIMEOUT_MS: 50 },
+    codex: {
+      clipboardAnswers: () =>
+        new Promise((resolve) => {
+          answerClipboard = resolve
+        }),
+    },
+    // The learner goes on although Codebook waits for the first request.
+    chooseAction: (_message, actions) =>
+      actions.find((action) => action === 'Generate anyway'),
+  })
+  // Act
+  await project.runCommand(GENERATE_COMMAND)
+  const isHeldBack = await exists(project.markerPath)
+  await project.runCommand(GENERATE_COMMAND)
+  await waitUntil(
+    () => project.errors.length === 3,
+    'the start that was pressed anyway',
+    6_000,
+  )
+  const clipboardMeanwhile = [...project.clipboard]
+  answerClipboard()
+  await waitUntil(() => project.clipboard.length === 1, 'the late copy', 6_000)
+  // Assert
+  assert.match(
+    project.errors[0] ?? '',
+    /: The clipboard did not answer within .+ seconds?, so the generate request may still arrive there and replace what you copied since\. If it does, you can paste it into a new Codex chat; if not, press Generate LLM Wiki again, then Generate anyway if Codebook still waits for Codex\.$/,
+  )
+  assert.equal(isHeldBack, true)
+  assert.match(project.errors[1] ?? '', /Codex this window asked at/)
+  assert.match(
+    project.errors[2] ?? '',
+    /An earlier Codebook request to Codex has not finished responding\. Check Codex and reload this window/,
+  )
+  assert.deepEqual(clipboardMeanwhile, [])
 })
 
 // Value: protects=a learner with a Codex extension that cannot open a new chat by command: its side bar opens, the request is copied, and the words stay true; fails_when=the run is refused although the learner could paste, or nothing is said when the extension offers no command at all
@@ -318,7 +486,7 @@ test('after Stop watching, the LLM Wiki view waits for Codex and Open Chat shows
   )
   assert.match(
     project.errors[0] ?? '',
-    /Codex this window asked at .* then choose Generate anyway in the editor’s notification\./,
+    /Codex this window asked at .* If you have not sent the request in Codex, or have stopped it there, then choose Generate anyway in the editor’s notification: that copies the request again\.$/,
   )
 })
 
@@ -378,6 +546,78 @@ test('a question that meets the removal of the Codex setup while the editor list
   assert.match(outcome, /Codebook is removing the managed Codex skill/)
 })
 
+// Value: protects=a learner who removes the Codex setup while Codex opens for a run: nothing is copied that names a skill which is going away; fails_when=a Codex run does not look for a removal once more right before the copy
+test('a removal of the Codex setup that begins while Codex opens ends the run before the copy', async (context) => {
+  // Arrange
+  let removal: Promise<void> | undefined
+  const project = await openVsCodeWithCodex(context, {
+    wikiChat: 'codex',
+    editorCommand: (name) => {
+      if (name === 'chatgpt.newChat')
+        removal = project.runCommand(REMOVE_COMMAND)
+      return undefined
+    },
+  })
+  // Act
+  await project.runCommand(GENERATE_COMMAND)
+  await removal
+  // Assert
+  assert.deepEqual(project.clipboard, [])
+  assert.match(
+    project.errors[0] ?? '',
+    /Codebook is removing the managed Codex skill in this window\. Try again when the removal has finished\.$/,
+  )
+  assert.deepEqual(project.skillCalls, ['ensure-codex', 'remove-codex'])
+})
+
+// Value: protects=a learner with Claude Code and Codex in one window: a request that still goes to Claude Code holds back nothing for Codex, and two for Codex at once are told in Codex's name; fails_when=Codex shares the guard of Claude Code, so a question for Codex is refused with "Claude Code is receiving another Codebook request"
+test('a request for Codex waits for no other chat, and a second one for Codex is refused in the name of Codex', async (context) => {
+  // Arrange
+  const openings: Record<string, () => void> = {}
+  const window = await openPublishedWikiWithCodex(context, {
+    claude: { version: '2.1.352' },
+    editorModels: [],
+    wikiChat: 'claude-code',
+    constants: { WIKI_CHAT_SESSION_START_TIMEOUT_MS: 5_000 },
+    editorCommand: (name) =>
+      name === 'claude-vscode.sidebar.open' || name === 'chatgpt.newChat'
+        ? new Promise<void>((resolve) => {
+            openings[name] = resolve
+          })
+        : undefined,
+  })
+  const ask = (): Promise<string> =>
+    window
+      .askReaderQuestion('Where is the total computed?')
+      .then(() => 'handed over', thrownMessage)
+  const inClaude = ask()
+  await waitUntil(
+    () => openings['claude-vscode.sidebar.open'] !== undefined,
+    'Claude Code that opens',
+    6_000,
+  )
+  window.setWikiChat('codex')
+  // Act
+  const inCodex = ask()
+  await waitUntil(
+    () => openings['chatgpt.newChat'] !== undefined,
+    'Codex that opens',
+    6_000,
+  )
+  const second = await ask()
+  openings['chatgpt.newChat']?.()
+  const first = await inCodex
+  openings['claude-vscode.sidebar.open']?.()
+  // Assert
+  assert.equal(
+    second,
+    'Codex is receiving another Codebook request right now. Wait a moment and try again.',
+  )
+  assert.equal(first, 'handed over')
+  assert.equal(await inClaude, 'handed over')
+  assert.equal(window.clipboard.length, 1)
+})
+
 // Value: protects=a learner who chose Codex and turned it off: nothing goes to another chat by itself, and both ways out are named; fails_when=the request falls through to Copilot Chat
 test('with Codex chosen but turned off, Generate LLM Wiki starts nothing and names both ways out', async (context) => {
   // Arrange
@@ -393,24 +633,79 @@ test('with Codex chosen but turned off, Generate LLM Wiki starts nothing and nam
   assert.deepEqual(project.clipboard, [])
 })
 
-// Value: protects=a Codex learner who copies the recovery request from the LLM Wiki view: Codex knows its first word; fails_when=the view hands out /codebook, which Codex answers with "No commands"
-test('Copy Recovery Request copies the request as the chat of the learner calls it', async (context) => {
+// Value: protects=a Codex learner who copies the recovery request from the LLM Wiki view: Codex knows its first word; fails_when=the view hands out /codebook, which Codex answers with "No commands", or sends a learner with $codebook to "the editor chat"
+test('Copy Recovery Request copies the request as the chat of the learner calls it, and names that chat', async (context) => {
   // Arrange
   const chosen = await openVsCodeWithCodex(context, { wikiChat: 'codex' })
   const onlyCodex = await openVsCodeWithCodex(context, { editorModels: [] })
+  const besideClaude = await openVsCodeWithCodex(context, {
+    claude: { version: '2.1.352' },
+    editorModels: [],
+  })
   const copilot = await openVsCodeWithCodex(context, { wikiChat: 'copilot' })
+  const windows = [chosen, onlyCodex, besideClaude, copilot]
   // Act
-  for (const window of [chosen, onlyCodex, copilot])
+  for (const window of windows)
     await window.runCommand('codebook.copyWikiRecoveryRequest')
   // Assert
+  const forCodex = [
+    '$codebook Recover the unfinished LLM Wiki publish for this project',
+    'Copied the recovery request. Paste it into Codex.',
+  ]
   assert.deepEqual(
-    [chosen, onlyCodex, copilot].map(({ clipboard }) => clipboard),
+    windows.map(({ clipboard, notices }) => [...clipboard, ...notices]),
     [
-      ['$codebook Recover the unfinished LLM Wiki publish for this project'],
-      ['$codebook Recover the unfinished LLM Wiki publish for this project'],
-      ['/codebook Recover the unfinished LLM Wiki publish for this project'],
+      forCodex,
+      forCodex,
+      forCodex,
+      [
+        '/codebook Recover the unfinished LLM Wiki publish for this project',
+        'Copied the recovery request. Paste it into the editor chat.',
+      ],
     ],
   )
+})
+
+// Value: protects=the next step of a Codex learner whose Wiki cannot be read, in the LLM Wiki view: the sentence sends them to Codex with a request that Codex knows; fails_when=the window hands the view its own chat instead of the one that Wiki requests go to, so the row quotes /codebook
+test('the LLM Wiki view quotes the request of the chosen chat and names that chat', async (context) => {
+  // Arrange
+  const window = await openPublishedWikiWithCodex(context, {
+    wikiChat: 'codex',
+  })
+  await writeFile(
+    join(window.outputDirectory, 'codebook-wiki.json'),
+    'not a manifest',
+  )
+  // Act
+  await window.runCommand('codebook.refreshLlmWiki')
+  await waitUntil(
+    () => window.llmWiki.rows().some(({ id }) => id === 'attention'),
+    'the row of the manifest',
+    6_000,
+  )
+  await window.runCommand('codebook.showLlmWikiAttention', 'attention')
+  // Assert
+  assert.match(
+    window.warnings[0] ?? '',
+    /Codebook cannot read the Wiki’s manifest \(codebook-wiki\.json\)\. Ask Codex "\$codebook Recover the unfinished LLM Wiki publish for this project", then press Update LLM Wiki again\.$/,
+  )
+})
+
+// Value: protects=a learner with several long questions behind them who asks one more for Codex: the text stays short enough that Codex reads $codebook instead of taking it for a file; fails_when=the window hands Codex's limit to nobody
+test('a question for Codex with long earlier questions is copied below the size that Codex turns into a file', async (context) => {
+  // Arrange
+  const window = await openPublishedWikiWithCodex(context, {
+    editorModels: [],
+  })
+  const earlier = Array.from({ length: 4 }, (_, index) =>
+    `${index} `.repeat(900),
+  )
+  // Act
+  await window.askReaderQuestion('And why?', undefined, undefined, earlier)
+  // Assert
+  const copied = window.clipboard[0] ?? ''
+  assert.equal(copied.length < 5_000, true)
+  assert.match(copied, /oldest first: \["2 2 .*"3 3 .*Question: "And why\?"$/)
 })
 
 // Value: protects=a Copilot Chat run in a window that is also set up for Codex: VS Code's chat reads ~/.agents/skills by default and may open that copy of the skill, which counts as the chat's first sign; fails_when=only Claude Code's copy is known, so Codebook says after 30 seconds that the chat did not start although it works

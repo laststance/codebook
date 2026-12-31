@@ -204,6 +204,43 @@ test('a VS Code generation row shows the chat progress and carries Stop watching
   })
 })
 
+// Value: protects=a learner whose request for Codex left the clipboard before they pasted it: the run's row offers Copy Request Again and its words name that press before the paste, until Codex works; fails_when=the row offers no copy, offers one beside a run that Codex works on, or still says "paste" then; seam=the pure row function
+test('a run in Codex offers Copy Request Again while its request waits to be pasted, and says nothing of a paste once Codex works', () => {
+  // Arrange
+  const run = { ...generationRun, host: 'codex' as const }
+  const waiting = ready({ run: { ...run, isRequestCopied: true } })
+  const working = ready({ run })
+
+  // Act
+  const shown = [waiting, working].map((facts) => {
+    const { rows, message } = readLlmWikiViewState(facts, wording)
+    return {
+      description: rows[0]?.description,
+      actions: rows[0]?.actions,
+      isMessageTheHover: rows[0]?.tooltip === message,
+      message,
+    }
+  })
+
+  // Assert
+  assert.deepEqual(shown, [
+    {
+      description: 'Copied for Codex · 12 min',
+      actions: ['copy-request', 'stop-watching', 'open-chat', 'show-output'],
+      isMessageTheHover: true,
+      message:
+        'Codebook copied the request for Codex. If you have not sent it yet, press Copy Request Again, paste it into a new chat there and press Enter. Stop watching ends Codebook’s watch, not Codex.',
+    },
+    {
+      description: 'In Codex · 12 min',
+      actions: ['stop-watching', 'open-chat', 'show-output'],
+      isMessageTheHover: true,
+      message:
+        'Codex is preparing the LLM Wiki. Stop watching ends Codebook’s watch, not Codex.',
+    },
+  ])
+})
+
 // Value: protects=AC 2 row 2 before the first sign; fails_when=a VS Code run that waits for the chat shows the minutes instead of the waiting text; no_claim=the first-sign detection; seam=the pure row function
 test('a VS Code run that waits for the chat reads Waiting for the chat to start', () => {
   // Arrange
