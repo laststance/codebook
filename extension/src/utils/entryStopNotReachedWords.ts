@@ -1,5 +1,6 @@
 import { ACTIVE_TIMEOUT_MS, MILLISECONDS_PER_SECOND } from '../constants'
 import type { Participant, StopIndex } from '../domainTypes'
+import type { OwnedRepositoryBreakpoint } from '../ownedRepositoryBreakpoint'
 
 /** A stop of the entry load that did not pause yet, whether it was sealed before the browser opened or waits for its script. */
 export type EntryStopAhead = {
@@ -9,6 +10,8 @@ export type EntryStopAhead = {
   place: string
   /** Whether it stands in the server code of a page of the Pages Router, which has words of its own. */
   isPagesStop: boolean
+  /** The stop's own breakpoint, once it was armed. */
+  breakpoint?: OwnedRepositoryBreakpoint | undefined
   /** Tells what the run saw of it, as sentences, and whether they are the reason, so that nothing has to be guessed; absent for a stop that was sealed before. Asked for once the stop is missed, since the answer reads the source. */
   known?: () => { isExplained: boolean; words: readonly string[] }
 }
@@ -41,7 +44,7 @@ export function entryStopCauseWords(
 }
 
 /**
- * Words the failure of a browser stop of the entry load that the page never reached: a sentence without a code, since the public one for a stop that was not reached carries facts of a server.
+ * Words why a browser stop of the entry load was not reached, or the failure where the run cannot go on without it: a sentence without a code, since the public one for a stop that was not reached carries facts of a server.
  * Called by {@link ConfiguredBrowserRun} once the wait after the page's load is over.
  * @param stop - The browser stop that was not reached.
  * @returns The failure text.

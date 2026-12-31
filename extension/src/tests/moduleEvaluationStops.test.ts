@@ -680,10 +680,9 @@ test('a run whose server stop paused in the readiness request keeps the pause im
 })
 
 // Value: protects=AC 4 / DX-10 (not reached after the window): a stop the preparation window covered that never paused names the candidates that remain (the entry route not importing the module, an earlier evaluation, a cache, a render that did not reach it) and no longer blames module scope as such; fails_when=the text still says the stop ran only at module scope while Codebook prepared the page, or states a cause as established; no_claim=which candidate applied
-test('a covered stop the page never reaches fails with the module-evaluation candidates, not the module-scope cause', async (context) => {
+test('a covered stop the page never reaches is told with the module-evaluation candidates, not the module-scope cause', async (context) => {
   // Arrange: the readiness request ends without any evaluation of the stop's module
   const { harness, prepared } = await heldReadiness(context)
-  prepared.catch(() => undefined)
   // Act
   harness.releaseReadiness()
   await waitUntil(
@@ -691,17 +690,14 @@ test('a covered stop the page never reaches fails with the module-evaluation can
     'the entry navigation started',
   )
   harness.setDocumentReadyState('complete')
-  await waitUntil(
-    () => harness.run.view().failures.length > 0,
-    'the run failed',
-  )
+  await prepared
   // Assert
-  const failure = harness.run.view().failures[0]!
+  const { reason } = harness.run.view().stopsNotReached![0]!
   assert.match(
-    failure,
-    /^SERVER_STOP_NOT_REACHED: The page finished without reaching declared stop [^ ]+\. It may have run only while Codebook prepared the page \(a module Next evaluated before the stop could be armed, a call by another module as that one loaded, or a cached result\), the entry route may not import its module, or this render did not reach it\. Check that the entry route imports the module/,
+    reason,
+    /^The page finished without reaching declared stop [^ ]+\. It may have run only while Codebook prepared the page \(a module Next evaluated before the stop could be armed, a call by another module as that one loaded, or a cached result\), the entry route may not import its module, or this render did not reach it\. Check that the entry route imports the module/,
   )
-  assert.equal(failure.includes('code at module scope'), false)
+  assert.equal(reason.includes('code at module scope'), false)
 })
 
 // Value: protects=native C86-1 (module-scope stop bound before its module runs): a run with a preparation window attaches the server debugger with pauseForSourceMap, so js-debug binds the provisional breakpoint before the module is evaluated; fails_when=the attach leaves js-debug to bind after the script parsed, which a module whose dependencies are loaded already loses (run d1b48df0 never paused); no_claim=js-debug's own pause timing

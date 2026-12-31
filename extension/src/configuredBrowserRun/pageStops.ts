@@ -456,6 +456,7 @@ export class PageStops {
         participant: entry.stop.participant,
         place: `${entry.stop.source.path}:${entry.stop.source.line}`,
         isPagesStop: false,
+        breakpoint: entry.breakpoint,
         known: () => ({
           isExplained:
             entry.resumed.size > 0 ||
@@ -463,6 +464,18 @@ export class PageStops {
           words: [...this.knownOf(entry), ...this.leftEntryWords()],
         }),
       }))
+  }
+
+  /**
+   * Passes over stops that the run goes on without: no hit is theirs any more, and no script is held for them.
+   * Called by {@link ConfiguredBrowserRun} once their breakpoints are gone and the reasons told.
+   * @param indexes - The declared indexes of the stops, those of other stops of the run included.
+   * @example await pageStops.passOver(new Set([2]))
+   */
+  async passOver(indexes: ReadonlySet<StopIndex>): Promise<void> {
+    for (const entry of this.entries)
+      if (indexes.has(entry.index) && isWaiting(entry)) entry.givenUp = 'gone'
+    await this.endStarts()
   }
 
   /**

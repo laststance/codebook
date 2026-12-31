@@ -456,15 +456,20 @@ test('a hit of another route leaves the page its 20 s after a late answer', asyn
   // Act
   browserNetwork.hasAnswer(run)
   run.pass(19)
-  const failuresBefore = [...harness.run.view().failures]
+  const missedBefore = harness.run.view().stopsNotReached
   run.pass(2)
+  const [missed] = await waitUntil(
+    () => harness.run.view().stopsNotReached,
+    'the stop was given up',
+  )
+  harness.setDocumentReadyState('complete')
+  await prepared
 
   // Assert
-  await assert.rejects(prepared)
-  assert.deepEqual(failuresBefore, [])
+  assert.equal(missedBefore, undefined)
   assert.match(
-    harness.run.view().failures[0]!,
-    /^SERVER_STOP_NOT_REACHED: The page did not reach declared stop src\/theme\.ts:1 within 20 s of the server's answer\./,
+    missed!.reason,
+    /^The page did not reach declared stop src\/theme\.ts:1 within 20 s of the server's answer\./,
   )
 })
 

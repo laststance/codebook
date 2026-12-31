@@ -9,6 +9,7 @@ import { LearningLibrary } from '../learningLibrary'
 import { readResource } from '../resources'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { captureStudy } from '../utils/captureStudy'
+import { describeRunGaps } from '../utils/describeRunGaps'
 import { snapshotSourceHashes } from '../utils/snapshotSourceHashes'
 import { baseStudyFormatOf } from '../utils/studyFormatOfConfiguration'
 
@@ -79,6 +80,39 @@ test('a completed run with no operation is saved and reopened with its entry pau
     ]),
     [['server-render', 'entry-load']],
   )
+})
+
+// Value: protects=a replay whose first page never ran a declared line opens again and names it: the answer to "why does nothing happen" is that very line; fails_when=the saved study is refused because no operation's turn came, or it reopens as a failed run or without the stop's reason; no_claim=a real Next dev server
+test('a run whose page load missed its stop is saved and reopened as partial, with the reason', async (context) => {
+  // Arrange
+  const run = await serviceHostedEntryRun(context, {
+    documentReadyState: 'complete',
+  })
+  const { service, receipt, state } = run
+  run.holdMaintenance()
+  await waitUntil(() => state().state === 'completed', 'the completed run')
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-entry-missed-'))
+  context.after(() => removeTestFolder(directory))
+  // Act
+  const saved = await captureStudy(
+    service,
+    service.record(receipt),
+    WORKSPACE_KEY,
+  )
+  const library = new LearningLibrary(directory, WORKSPACE_KEY)
+  await library.saveStudy(saved!)
+  const reopened = await library.readStudy(saved!.id)
+  // Assert
+  assert.ok(reopened.profile === 'repository-browser')
+  assert.equal(reopened.version, 31)
+  assert.deepEqual(reopened.observations, [])
+  const [missed] = reopened.stopsNotReached ?? []
+  assert.equal(missed?.declaredIndex, 0)
+  assert.match(
+    missed.reason,
+    /^The page finished without reaching declared stop src\/theme\.ts:1\./,
+  )
+  assert.equal(describeRunGaps(reopened), 'Went on without 1 declared stop')
 })
 
 // Value: protects=API 1.16 the run resource's observation and the inspection resource each say what the entry-render pause is (execution, attribution, declaredIndex, executionIndex) so the chat names the pause as the run labels it; fails_when=either resource drops those fields and only the bare snapshot resource carries them; why_new=no service-level test read the run resource or the inspection for a server-render pause; seam=none; no_claim=a real Next dev server or the wording the chat gives the pause
@@ -362,7 +396,7 @@ test('a completed run with no operation gives a terminal reference that a learni
 test('an auto-resumed hit of another route leaves the 20 s bound to reach the stop in force', async (context) => {
   // Arrange
   const harness = await entryRenderHarness(context)
-  const prepared = harness.run.prepare().catch((error: unknown) => error)
+  const prepared = harness.run.prepare()
   await armedEntry(harness)
   harness.server!.hit({ route: '/reception/bookings' })
   await waitUntil(
@@ -371,14 +405,15 @@ test('an auto-resumed hit of another route leaves the 20 s bound to reach the st
   )
   // Act
   harness.advance(20_000)
-  await waitUntil(
-    () => harness.run.view().failures.length > 0,
-    'the run failed 20 s after the arming',
+  const [missed] = await waitUntil(
+    () => harness.run.view().stopsNotReached,
+    'the stop was given up 20 s after the arming',
   )
+  harness.setDocumentReadyState('complete')
   await prepared
   // Assert
   assert.match(
-    harness.run.view().failures[0] ?? '',
-    /^SERVER_STOP_NOT_REACHED|^ENTRY_LOAD_TIMEOUT/,
+    missed!.reason,
+    /^The page did not reach declared stop src\/theme\.ts:1 within 20 s of the entry navigation\./,
   )
 })

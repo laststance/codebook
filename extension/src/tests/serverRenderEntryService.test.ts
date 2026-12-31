@@ -350,33 +350,33 @@ test('an entry page that does not load after the last continue fails with ENTRY_
   assert.equal(sinks.includes('sekret-q-91'), false)
 })
 
-// Value: protects=AC 7a SERVER_STOP_NOT_REACHED (entry-render): a page that loads without the stop being hit fails the run with the code, phase, stop lists, firstExecutionObserved false, the "may" sentence and sent not-sent; fails_when=the phase, a list or the possibility wording is missing, or the failure names an operation; no_claim=why Next skipped the code
-test('an entry page that loads without reaching the stop fails with SERVER_STOP_NOT_REACHED in the entry-render phase', async (context) => {
+// Value: protects=a chat reads that the line did not run as the page loaded, with the stop, the phase and the "may" sentence, and the run ends as partial with its result; fails_when=the run ends as failed, the phase, a list or the possibility wording is missing, or the outcome claims everything declared; no_claim=why Next skipped the code
+test('an entry page that loads without reaching the stop ends partial and names the stop', async (context) => {
   // Arrange
   const run = await serviceHostedEntryRun(context, {
     documentReadyState: 'complete',
   })
   const { state } = run
   // Act
-  await waitUntil(() => state().error, 'the failed run')
+  await waitUntil(() => state().state === 'completed', 'the completed run')
   // Assert
-  const error = state().error!
-  assert.equal(error.code, 'SERVER_STOP_NOT_REACHED')
+  const [missed] = state().stopsNotReached ?? []
+  assert.equal(state().error, undefined)
   assert.match(
-    error.message,
+    missed!.reason,
     /^The page finished without reaching declared stop src\/theme\.ts:1\. It may have run only while Codebook prepared the page/,
   )
-  assert.deepEqual(JSON.parse(JSON.stringify(error.details)), {
-    phase: 'entry-render',
+  assert.deepEqual(JSON.parse(JSON.stringify(missed)), {
+    declaredIndex: 0,
+    afterOperation: 0,
     stop: 'src/theme.ts:1',
-    pausedStops: [],
-    notReachedStops: ['src/theme.ts:1'],
-    firstExecutionObserved: false,
-    sent: 'not-sent',
-    sideEffects: 'none',
-    runUri: error.details?.runUri,
-    retry: error.details?.retry,
-    logId: 'service-run-71#start',
+    reason: missed!.reason,
+    serverRender: {
+      phase: 'entry-render',
+      stop: 'src/theme.ts:1',
+      pausedStops: [],
+      notReachedStops: ['src/theme.ts:1'],
+    },
   })
 })
 

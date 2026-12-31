@@ -988,9 +988,9 @@ test('the bundled skill scopes the not-reached possibilities to App Router and g
   const paragraph = await readServerRendersSkillParagraph()
   // Act
   const appRouterAdvice =
-    "say the stop was not reached and that the render was not observed (`firstExecutionObserved: false`); for an App Router page give the message's own possibilities (a cache, a module that the entry route does not import or that Next evaluated before the stop was armed, a line that did not run), never one of them as the cause."
+    "say that the line was not reached, often the answer itself, and not observed (`firstExecutionObserved: false`); for an App Router page give the message's own possibilities (a cache, a module that the entry route does not import or that Next evaluated before the stop was armed, a line that did not run), never one of them as the cause."
   const pagesNotReached =
-    "When `SERVER_STOP_NOT_REACHED` ends a Pages run, the module-scope and cache causes do not apply: say what its message says, that the line did not run inside the entry page's data function for the observed request, and read the help's `SERVER_STOP_NOT_REACHED` section for the recovery."
+    "When a stop of a Pages run is not reached, the module-scope and cache causes do not apply: say what its message says, that the line did not run inside the entry page's data function for the observed request, and read the help's `SERVER_STOP_NOT_REACHED` section for the recovery."
   const pagesUnconfirmed =
     'Never count an `unconfirmed` pause as proof; when every pause of a Pages run is `unconfirmed`, stop and tell the learner (`serverRenderQuickStart.pagesUnconfirmed`).'
   // Assert

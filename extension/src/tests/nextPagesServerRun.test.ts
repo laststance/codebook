@@ -746,38 +746,33 @@ test('an after-operation stop whose operation makes no request ends not reached 
   assert.deepEqual(plain(view.failures), [])
 })
 
-// Value: protects=AC 12 entry-render not reached: a page that loads without the entry-render server stop being hit ends SERVER_STOP_NOT_REACHED with phase entry-render, the Pages wording, details router pages, resumedHits, attributionMode and nextVersion, and sideEffects unknown (Codebook's readiness request already ran the data function), with the entry request offered to the learner, not started again; fails_when=the App Router advice is given, sideEffects says none, or a detail is missing from the error the service gives the agent; no_claim=why a real Next skipped the function
-test('an entry page that loads without the data-function stop ends not reached with sideEffects unknown', async (context) => {
+// Value: protects=AC 12 entry-render not reached: a page that loads without the entry-render server stop being hit names it with the phase entry-render, the Pages wording, resumedHits, attributionMode and nextVersion, and the run ends with its result; fails_when=the run ends as failed, the App Router advice is given, or a fact is missing from what the service gives the agent; no_claim=why a real Next skipped the function
+test('an entry page that loads without the data-function stop names it in the words of the Pages Router', async (context) => {
   // Arrange
   const run = await pagesServerService(context, {
     documentReadyState: 'complete',
   })
   // Act
-  await waitUntil(() => run.state().error, 'the failed run')
+  run.holdMaintenance()
+  await waitUntil(() => run.state().state === 'completed', 'the completed run')
   // Assert
-  const error = run.state().error!
-  assert.equal(error.code, 'SERVER_STOP_NOT_REACHED')
+  const [missed] = run.state().stopsNotReached ?? []
+  assert.equal(run.state().error, undefined)
   assert.equal(
-    error.message,
+    missed!.reason,
     "The page finished without reaching declared stop src/pages/index.tsx:6 inside the entry page's data function (getServerSideProps or getStaticProps) for the observed request. The line did not run there for this request. Declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs, then start a new run.",
   )
-  assert.deepEqual(plain(error.details), {
+  assert.deepEqual(plain(missed!.serverRender), {
     phase: 'entry-render',
     stop: 'src/pages/index.tsx:6',
     pausedStops: [],
     notReachedStops: ['src/pages/index.tsx:6'],
-    firstExecutionObserved: false,
-    router: 'pages',
-    resumedHits: [],
-    attributionMode: 'async-chain',
-    nextVersion: '16.4.3',
-    sent: 'not-sent',
-    sideEffects: 'unknown',
-    runUri: error.details?.runUri,
-    retry: 'Never retry automatically; ask the learner.',
-    logId: 'service-run-73#start',
+    pages: {
+      resumedHits: [],
+      attributionMode: 'async-chain',
+      nextVersion: '16.4.3',
+    },
   })
-  assert.match(error.recovery, /In a Pages run: the line did not run inside/)
 })
 
 // Value: protects=AC 12 ENTRY_LOAD_TIMEOUT: a Pages entry-render stop that paused and was continued, after which the page does not finish loading within 20 s, ends ENTRY_LOAD_TIMEOUT keeping its meaning, with details.sideEffects unknown, router pages, and the readiness sentence in its recovery; fails_when=sideEffects says none or the recovery omits that the data function ran during the readiness request; no_claim=a real page that hangs after its data function
@@ -1155,17 +1150,13 @@ test("a hit that only the page component's render makes is resumed as outside-da
   await resumesReceived(harness, 1)
   harness.setDocumentReadyState('complete')
   await prepared
-  await waitUntil(
-    () => harness.run.view().failures.length > 0,
-    'the run failed',
-  )
   // Assert
   const view = harness.run.view()
   assert.deepEqual(journaled(harness, 'breakpoint.outside-data-function'), [{}])
   assert.equal(view.snapshots.length, 0)
   assert.match(
-    view.failures[0]!,
-    /^SERVER_STOP_NOT_REACHED: The page finished without reaching declared stop src\/lib\/helper\.ts:6 inside the entry page's data function .*Codebook resumed 1 hit\(s\) of this line \(1 outside every data function\): the line may have run outside the entry page's data function\./,
+    view.stopsNotReached![0]!.reason,
+    /^The page finished without reaching declared stop src\/lib\/helper\.ts:6 inside the entry page's data function .*Codebook resumed 1 hit\(s\) of this line \(1 outside every data function\): the line may have run outside the entry page's data function\./,
   )
   assert.deepEqual(plain(view.attributionSummary), {
     taken: { frame: 0, request: 0 },
@@ -1239,10 +1230,6 @@ test('a component line with an unreadable client mapping is accepted, its render
   await resumesReceived(harness, 1)
   harness.setDocumentReadyState('complete')
   await prepared
-  await waitUntil(
-    () => harness.run.view().failures.length > 0,
-    'the run failed',
-  )
   // Assert
   assert.deepEqual(journaled(harness, 'seal.evidence'), [
     { stop: 'src/pages/index.tsx:2', evidence: 'client-mapping-unverified' },
@@ -1250,8 +1237,8 @@ test('a component line with an unreadable client mapping is accepted, its render
   assert.deepEqual(journaled(harness, 'breakpoint.outside-data-function'), [{}])
   assert.equal(harness.run.view().snapshots.length, 0)
   assert.match(
-    harness.run.view().failures[0]!,
-    /^SERVER_STOP_NOT_REACHED: The page finished without reaching declared stop src\/pages\/index\.tsx:2/,
+    harness.run.view().stopsNotReached![0]!.reason,
+    /^The page finished without reaching declared stop src\/pages\/index\.tsx:2/,
   )
 })
 

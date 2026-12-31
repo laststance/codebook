@@ -166,34 +166,15 @@ test('the execution label follows the layer of the paused script', () => {
   )
 })
 
-// Value: protects=every stop of one operation is watched from its input on, of the page and of the server alike, and the next operation's are not; fails_when=a browser stop ends the set, so a stop that never runs costs the ones declared behind it, or a set spans two operations; no_claim=how the run arms the set
-test('all stops of one operation form one set, whichever side runs them', () => {
+// Value: protects=every stop of the entry load or of one operation is watched together, and the next operation's are not; fails_when=a stop that never runs costs the ones declared behind it, or a set spans two operations; no_claim=how the run arms the set
+test('all stops of the entry load, and all of one operation, form one set', () => {
   // Arrange
-  const stops = [
-    { participant: 'browser', group: 1 },
-    { participant: 'server', group: 1 },
-    { participant: 'browser', group: 1 },
-    { participant: 'server', group: 2 },
-  ] as const
-  // Act, Assert
-  assert.deepEqual(stopSetOf(stops, 0), [0, 1, 2])
-  assert.deepEqual(stopSetOf(stops, 1), [1, 2])
-  assert.deepEqual(stopSetOf(stops, 3), [3])
-  assert.deepEqual(stopSetOf(stops, 4), [])
-})
-
-// Value: protects=D15: the entry load keeps its order: the server stops of the entry render form one set, a browser stop of the page load comes after them alone; fails_when=a browser stop of the page load is expected while the render still holds the page; no_claim=none beyond protects
-test('at the entry load only the server stops form a set', () => {
-  // Arrange
-  const stops = [
-    { participant: 'server', group: 0 },
-    { participant: 'server', group: 0 },
-    { participant: 'browser', group: 0 },
-    { participant: 'browser', group: 0 },
-  ] as const
+  const stops = [{ group: 0 }, { group: 0 }, { group: 1 }, { group: 2 }]
   // Act, Assert
   assert.deepEqual(stopSetOf(stops, 0), [0, 1])
-  assert.deepEqual(stopSetOf(stops, 2), [2])
+  assert.deepEqual(stopSetOf(stops, 1), [1])
+  assert.deepEqual(stopSetOf(stops, 3), [3])
+  assert.deepEqual(stopSetOf(stops, 4), [])
 })
 
 // Value: protects=AC 19/C3: the adapter's quoted string result is the route, and an absent store, an error or no answer is an unreadable route; fails_when=undefined or an error text is taken for a route; no_claim=a real adapter (spike s07-cdg printed the store values as quoted strings)

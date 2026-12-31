@@ -74,8 +74,8 @@ test('a held entry pause fails nothing, and the next stop and the page load are 
   assert.deepEqual([...harness.run.view().failures], [])
 })
 
-// Value: protects=AC 6 (a) and AC 5: a stop of the entry render that is not hit within 20 s of the previous continue fails the run as SERVER_STOP_NOT_REACHED (entry-render) naming the paused and the missing stop; fails_when=the bound is missing, counts from the arming, or the lists are wrong; no_claim=why the stop was not reached
-test('the second entry stop not hit within 20 s of the first continue fails as SERVER_STOP_NOT_REACHED', async (context) => {
+// Value: protects=AC 6 (a) and AC 5: a stop of the entry render that is not hit within 20 s of the previous continue is told with the paused and the missing stop, and the page may still load; fails_when=the bound is missing or counts from the arming, the lists are wrong, or the run ends there; no_claim=why the stop was not reached
+test('the second entry stop not hit within 20 s of the first continue is given up, and the page loads on', async (context) => {
   // Arrange
   const harness = await twoStopHarness(context)
   const prepared = harness.run.prepare()
@@ -84,16 +84,24 @@ test('the second entry stop not hit within 20 s of the first continue fails as S
   await harness.run.continue('server', first.pause)
   // Act
   harness.advance(20_000)
+  const [missed] = await waitUntil(
+    () => harness.run.view().stopsNotReached,
+    'the stop was given up',
+  )
+  harness.setDocumentReadyState('complete')
+  await prepared
   // Assert
-  await assert.rejects(prepared)
-  const failure = harness.run.view().operationFailure
-  assert.match(harness.run.view().failures[0]!, /^SERVER_STOP_NOT_REACHED: /)
+  assert.deepEqual([...harness.run.view().failures], [])
+  assert.match(
+    missed!.reason,
+    /^The page did not reach declared stop src\/theme\.ts:1 \(stop 2 of 2\) within 20 s of the entry navigation\./,
+  )
   assert.deepEqual(
     JSON.parse(
       JSON.stringify({
-        phase: failure?.serverRender?.phase,
-        pausedStops: failure?.serverRender?.pausedStops,
-        notReachedStops: failure?.serverRender?.notReachedStops,
+        phase: missed?.serverRender?.phase,
+        pausedStops: missed?.serverRender?.pausedStops,
+        notReachedStops: missed?.serverRender?.notReachedStops,
       }),
     ),
     {
@@ -101,6 +109,27 @@ test('the second entry stop not hit within 20 s of the first continue fails as S
       pausedStops: ['src/theme.ts:1 (stop 1 of 2)'],
       notReachedStops: ['src/theme.ts:1 (stop 2 of 2)'],
     },
+  )
+})
+
+// Value: protects=a page that never loads ends the run: nothing can be sent into it, and a missed stop is no reason to wait for ever; fails_when=the run counts as ready without its page, or the failure names a pause that never was
+test('a page that does not load either ends the run 20 s after its only stop was given up', async (context) => {
+  // Arrange
+  const harness = await entryRenderHarness(context)
+  const prepared = harness.run.prepare()
+  await armedEntry(harness)
+  harness.advance(20_000)
+  await waitUntil(
+    () => harness.run.view().stopsNotReached,
+    'the stop was given up',
+  )
+  // Act
+  harness.advance(20_000)
+  // Assert
+  await assert.rejects(prepared)
+  assert.equal(
+    harness.run.view().failures[0],
+    "ENTRY_LOAD_TIMEOUT: The entry page did not finish loading within 20 s after Codebook went on without its declared stops. Start a new run; if it repeats, check the app's own output.",
   )
 })
 

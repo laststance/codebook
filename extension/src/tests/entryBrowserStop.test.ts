@@ -123,6 +123,42 @@ test('a server stop and a browser stop at the entry load pause in that order, an
   assert.equal(journaled(harness, 'breakpoint.registered').length, 2)
 })
 
+// Value: protects=a wrong guess about the server's code costs only that stop: the page's own code runs its line before anybody can say that the server never will; fails_when=the page's pause ends the run as one out of turn, or the server's stop is not told; no_claim=when a real page runs the line
+test('a browser stop of the entry load pauses although the server stop declared before it never runs, which is told', async (context) => {
+  // Arrange
+  const harness = await serverThenBrowserHarness(context)
+  harness.suppressNextPause()
+  const prepared = harness.run.prepare()
+  await armedServerThenBrowser(harness)
+  harness.commitMainFrame('/reception')
+  // Act
+  harness.emitPause(1, 3)
+  const pause = await waitUntil(
+    () => harness.run.view().participants.browser.snapshot,
+    'the published entry-load browser pause',
+  )
+  harness.setDocumentReadyState('complete')
+  await harness.run.continue('browser', pause.pause)
+  await prepared
+  // Assert
+  const view = harness.run.view()
+  assert.deepEqual([...view.failures], [])
+  assert.deepEqual(
+    Array.from(view.snapshots, ({ declaredIndex, attribution }) => [
+      declaredIndex,
+      attribution,
+    ]),
+    [[1, 'entry-load']],
+  )
+  assert.deepEqual(
+    Array.from(
+      view.stopsNotReached ?? [],
+      ({ declaredIndex, afterOperation }) => [declaredIndex, afterOperation],
+    ),
+    [[0, 0]],
+  )
+})
+
 // Value: protects=Cycle 0158 Task 24 (Devin Desktop native check, run ed33c253): a server stop of the entry render holds the response the page's navigation waits for, and Chrome then holds each command for the page's renderer main thread until that navigation commits; the continuation from the server stop to the browser stop after it reads the page's earlier pauses with a command Chrome answers meanwhile, so the server resumes, the page commits and the browser stop pauses; fails_when=that read waits for a command Chrome holds, so no resume reaches the server and the run fails (natively "Next declared stop could not be continued to: the earlier pauses of the browser could not be read (CDP Runtime.evaluate timed out)" after 20 s); why_new=no harness held the page's commands during a navigation, so every test answered that read at once; seam=holdNavigation with navigationHoldsRendererCommands, which holds Runtime and Debugger commands outside Chrome's IO channel list while Page.navigate is unanswered, as Chrome 154.0.8037.58 did in the QA VM experiment; no_claim=js-debug's proxy forwarding that command, other Chrome versions, or a navigation the page starts by itself (the native rerun covers the first)
 test('a server stop of the entry render that holds the page’s navigation continues to the browser stop after it, which pauses once the page commits', async (context) => {
   // Arrange: the page's navigation waits for the server's response, and the page holds its renderer's commands meanwhile
@@ -184,11 +220,11 @@ test('a server stop of the entry render that holds the page’s navigation conti
   ])
 })
 
-// Value: protects=a browser stop at the entry load that the page never reaches is not failed when the document completes: the run waits 20 s from then and ends with an uncoded sentence that names the stop and the recovery, never SERVER_STOP_NOT_REACHED; fails_when=the run fails at readyState complete, ends before the 20 s, carries the public server code or an operationFailure, or names no stop; no_claim=real time (the harness clock stands for it) or a real page whose code runs later
-test('a browser stop at the entry load that the page never reaches fails 20 s after the page loaded with an uncoded sentence naming the stop', async (context) => {
+// Value: protects=a line of the page that never runs as it loads is an answer to the learner's question: the run waits 20 s from the completed document, names the stop with what to declare, and goes on; fails_when=the stop is given up at readyState complete or before the 20 s, the run ends, or the reason carries the server's code or names no stop; no_claim=real time (the harness clock stands for it) or a real page whose code runs later
+test('a browser stop at the entry load that the page never reaches is told 20 s after the page loaded, and the run goes on', async (context) => {
   // Arrange
   const harness = await entryBrowserHarness(context)
-  const prepared = harness.run.prepare().catch((error: unknown) => error)
+  const prepared = harness.run.prepare()
   await armedBrowserEntry(harness)
   harness.commitMainFrame('/reception')
   // Act: the document completes and the page's code never runs the stop's line
@@ -200,22 +236,29 @@ test('a browser stop at the entry load that the page never reaches fails 20 s af
   )
   // The manual clock stands at the moment the poll saw the page loaded (the 20 s count starts there): one millisecond short of the bound the run is still waiting.
   harness.advance(19_999)
-  const failuresBeforeBound = harness.run.view().failures.length
+  const missedBeforeBound = harness.run.view().stopsNotReached
   harness.advance(1)
-  const failuresAtBound = harness.run.view().failures.length
   await prepared
   // Assert
   const view = harness.run.view()
+  assert.equal(missedBeforeBound, undefined)
+  assert.deepEqual([...view.failures], [])
+  assert.equal(view.operationFailure, undefined)
   assert.deepEqual(
-    { failuresBeforeBound, failuresAtBound },
-    { failuresBeforeBound: 0, failuresAtBound: 1 },
+    Array.from(
+      view.stopsNotReached ?? [],
+      ({ declaredIndex, afterOperation, stop }) => [
+        declaredIndex,
+        afterOperation,
+        stop,
+      ],
+    ),
+    [[0, 0, 'src/theme.ts:1']],
   )
   assert.match(
-    view.failures[0]!,
+    view.stopsNotReached![0]!.reason,
     /^The entry load reached no verified pause at the declared browser stop src\/theme\.ts:1 within 20 s after the page finished loading\. Move the stop to a line that runs while the page loads/,
   )
-  assert.doesNotMatch(view.failures[0]!, /SERVER_STOP_NOT_REACHED/)
-  assert.equal(view.operationFailure, undefined)
 })
 
 // Value: protects=the server's own render of a client component, which pauses at the browser stop's file and line in the server session, is resumed and journaled and never recorded as a stop; fails_when=the server-session pause fails the run as an unexpected stop, is published as a pause, or is left paused; no_claim=that Next renders the component on the server in this order (native H1)

@@ -153,10 +153,10 @@ function assertReportedByProxy(
 }
 
 /**
- * Says whether the run can have given a stop up: it does so while the stop's operation is under way, or before its input, when the debugger cannot place the stop ({@link operationMomentOf}).
+ * Says whether the run can have given a stop up: it does so while the page loads for a stop of the entry load, while the stop's operation is under way, or before its input, when the debugger cannot place the stop ({@link operationMomentOf}).
  * @param stop - The declared stop, if the index names one.
  * @param operations - The study's operation records.
- * @returns `false` for an unknown stop, one of the entry load and one whose operation's turn never came.
+ * @returns `false` for an unknown stop, one of a run without operations' order (versions 1 and 2) and one whose operation's turn never came.
  * @example hasHadItsTurn({ afterOperation: 2 }, records) // => true once operation 1 is done
  */
 function hasHadItsTurn(
@@ -164,13 +164,12 @@ function hasHadItsTurn(
   operations: UnmetSubject['operations'],
 ): boolean {
   const operation = stop && afterOperationOf(stop)
-  return operation
-    ? operationMomentOf(operations, operation) !== 'ahead'
-    : false
+  if (operation === undefined) return false
+  return operation === 0 || operationMomentOf(operations, operation) !== 'ahead'
 }
 
 /**
- * Checks the stops a study says were not reached: each is declared after an operation whose turn came, is named once, and has no observation.
+ * Checks the stops a study says were not reached: each is declared for the entry load or after an operation whose turn came, is named once, and has no observation.
  * @param study - The saved study.
  * @throws When an entry contradicts the configuration, the operations or the observations.
  * @example assertStopsNotReached(study) // throws 'Configured stop is both observed and not reached.'

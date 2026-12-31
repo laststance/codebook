@@ -69,13 +69,6 @@ async function renderSetAfterOperation(context: TestContext) {
   return harness
 }
 
-/** Reads the run's failure record as plain data. @example failureOf(harness) */
-function failureOf(
-  harness: Awaited<ReturnType<typeof renderSetAfterOperation>>,
-) {
-  return JSON.parse(JSON.stringify(harness.run.view().operationFailure))
-}
-
 // Value: protects=AC 5 and X1/X9: a render stop that the entry route never reaches after its operation is named as not reached, phase after-operation, naming the stop, the paused and not-reached stops and its sentence offers the run-once causes as possibilities ("may"); fails_when=the failure keeps the generic operation sentence, loses its fields, states a run-once cause as established, or the bound is not 20 s; no_claim=the learner-facing wording of the service answer (service tests)
 test('the stops of a render not reached after its operation are named with the run-once causes as possibilities, and the run goes on', async (context) => {
   // Arrange
@@ -270,8 +263,8 @@ test('a render pause held past the pause hold fails with the pause-hold reason',
   )
 })
 
-// Value: protects=AC 5: an entry-render stop that is not hit when the entry page has loaded fails the run with SERVER_STOP_NOT_REACHED, phase entry-render, no input sent, and the "may" sentence; fails_when=the run completes, the phase is another, or the cause is stated as established; no_claim=the entry-load poll's timing (entry-load tests)
-test('an entry-render stop not hit before the page loads fails with phase entry-render', async (context) => {
+// Value: protects=AC 5: an entry-render stop that is not hit when the entry page has loaded is told in the phase entry-render with the "may" sentence; fails_when=the run ends as failed, the phase is another, or the cause is stated as established; no_claim=the entry-load poll's timing (entry-load tests)
+test('an entry-render stop not hit before the page loads is told in the phase entry-render', async (context) => {
   // Arrange: the page reports a loaded document at once and no hit is sent
   const harness = await configuredRuntimeHarness(
     context,
@@ -289,18 +282,14 @@ test('an entry-render stop not hit before the page loads fails with phase entry-
       },
     },
   )
-  const prepared = harness.run.prepare()
-  prepared.catch(() => undefined)
   // Act
-  await waitUntil(
-    () => harness.run.view().failures.length > 0,
-    'the run failed',
-  )
+  await harness.run.prepare()
   // Assert
+  const [missed] = harness.run.view().stopsNotReached ?? []
+  assert.deepEqual([...harness.run.view().failures], [])
   assert.match(
-    harness.run.view().failures[0]!,
-    /^SERVER_STOP_NOT_REACHED: The page finished without reaching declared stop src\/theme\.ts:1\. It may have run only while Codebook prepared the page/,
+    missed!.reason,
+    /^The page finished without reaching declared stop src\/theme\.ts:1\. It may have run only while Codebook prepared the page/,
   )
-  assert.equal(failureOf(harness).serverRender.phase, 'entry-render')
-  assert.equal(failureOf(harness).sent, 'not-sent')
+  assert.equal(missed!.serverRender?.phase, 'entry-render')
 })

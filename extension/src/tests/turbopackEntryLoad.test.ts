@@ -276,17 +276,16 @@ test('a function that another file calls as that one is loaded goes on, and the 
   await run.untilPageAsked()
   run.showPage()
   run.endLoad()
-  await run.prepared.catch(() => undefined)
+  await run.prepared
 
   // Assert
+  assert.deepEqual(run.misses(), [
+    'The page finished without reaching declared stop lib/tables.ts:1. Its line ran in a request that Codebook made itself to prepare the page, which counts for no stop, and not again for the page: Next can keep the result in a cache, and what runs as a file is loaded runs once. Declare the stop inside the component or function that runs on every render, or on the line of the call where another file calls its function as that file is loaded.',
+  ])
   assert.deepEqual(
-    [...run.run.view().failures],
-    [
-      'SERVER_STOP_NOT_REACHED: The page finished without reaching declared stop lib/tables.ts:1. Its line ran in a request that Codebook made itself to prepare the page, which counts for no stop, and not again for the page: Next can keep the result in a cache, and what runs as a file is loaded runs once. Declare the stop inside the component or function that runs on every render, or on the line of the call where another file calls its function as that file is loaded.',
-    ],
-  )
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(run.run.view().operationFailure?.serverRender)),
+    JSON.parse(
+      JSON.stringify(run.run.view().stopsNotReached?.[0]?.serverRender),
+    ),
     {
       phase: 'entry-render',
       stop: 'lib/tables.ts:1',
@@ -399,7 +398,7 @@ test('a late part of the server’s answer pauses after the component that ran b
   assert.deepEqual([...run.run.view().failures], [])
 })
 
-// Value: protects=two server stops of one load: after the first the chat reads that the run waits for the second, and one that never comes ends the run 20 s later with its name; fails_when=the first continuation ends the pauses of the load, so the second one reads as an additional stop or as a page that does not load
+// Value: protects=two server stops of one load: after the first the chat reads that the run waits for the second, and one that never comes is given up 20 s later with its name, while the page loads on; fails_when=the first continuation ends the pauses of the load, so the second one reads as an additional stop or as a page that does not load
 test('after the first server stop of the load the run waits for the second one, and names it when it does not come', async (context) => {
   // Arrange
   const run = await turbopackEntryRun(context, ['page', 'first-run'])
@@ -423,7 +422,10 @@ test('after the first server stop of the load the run waits for the second one, 
   const shownMeanwhile = run.run.view().participants.server?.snapshot
   run.answerPage()
   run.pass(20)
-  await run.prepared.catch(() => undefined)
+  await waitUntil(() => run.misses().length > 0, 'the stop was given up')
+  run.showPage()
+  run.endLoad()
+  await run.prepared
 
   // Assert
   assert.equal(shownMeanwhile, undefined)
@@ -435,14 +437,13 @@ test('after the first server stop of the load the run waits for the second one, 
     messageAfter,
     'Waiting for the next stop of this render (2 of 2).',
   )
+  assert.deepEqual(run.misses(), [
+    "The page did not reach declared stop lib/tables.ts:1 within 20 s of the server's answer. The server loaded no script with this file while the page loaded, and the debugger found no code of the line in those from before. It may have run only while Codebook prepared the page (a module Next evaluated before the stop could be armed, a call by another module as that one loaded, or a cached result), the entry route may not import its module, or this render did not reach it. Check that the entry route imports the module and that the line runs when the module loads, declare the stop on the line of that call, or declare it inside the component or function that runs on every render, then start a new run.",
+  ])
   assert.deepEqual(
-    [...run.run.view().failures],
-    [
-      "SERVER_STOP_NOT_REACHED: The page did not reach declared stop lib/tables.ts:1 within 20 s of the server's answer. The server loaded no script with this file while the page loaded, and the debugger found no code of the line in those from before. It may have run only while Codebook prepared the page (a module Next evaluated before the stop could be armed, a call by another module as that one loaded, or a cached result), the entry route may not import its module, or this render did not reach it. Check that the entry route imports the module and that the line runs when the module loads, declare the stop on the line of that call, or declare it inside the component or function that runs on every render, then start a new run.",
-    ],
-  )
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(run.run.view().operationFailure?.serverRender)),
+    JSON.parse(
+      JSON.stringify(run.run.view().stopsNotReached?.[0]?.serverRender),
+    ),
     {
       phase: 'entry-render',
       stop: 'lib/tables.ts:1',
@@ -452,8 +453,8 @@ test('after the first server stop of the load the run waits for the second one, 
   )
 })
 
-// Value: protects=a stop that the page passes without running it: the run waits 20 s after the page has loaded, then says what the debugger knew of it; fails_when=the run ends as the document is complete, waits for ever, or names only what to declare
-test('a component the page never runs ends the run 20 s after the load, with what was seen of it', async (context) => {
+// Value: protects=a stop that the page passes without running it: the run waits 20 s after the page has loaded, then goes on and says what the debugger knew of it; fails_when=the stop is given up as the document is complete, the run waits for ever or ends, or it names only what to declare
+test('a component the page never runs is given up 20 s after the load, with what was seen of it', async (context) => {
   // Arrange
   const run = await turbopackEntryRun(context, ['component'])
   await run.untilPageAsked()
@@ -465,20 +466,17 @@ test('a component the page never runs ends the run 20 s after the load, with wha
     () => run.readyStateReads() > readsBefore + 1,
     'the run saw the page complete',
   )
-  const failuresAtLoad = run.run.view().failures.length
+  const missedAtLoad = run.misses()
 
   // Act
   run.pass(20)
-  await run.prepared.catch(() => undefined)
+  await run.prepared
 
   // Assert
-  assert.equal(failuresAtLoad, 0)
-  assert.deepEqual(
-    [...run.run.view().failures],
-    [
-      'The entry load reached no verified pause at the declared browser stop components/order-form.tsx:1 within 20 s after the page finished loading. The debugger found no code of the line in the scripts that the page loaded. Move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it, then start a new run.',
-    ],
-  )
+  assert.deepEqual(missedAtLoad, [])
+  assert.deepEqual(run.misses(), [
+    'The entry load reached no verified pause at the declared browser stop components/order-form.tsx:1 within 20 s after the page finished loading. The debugger found no code of the line in the scripts that the page loaded. Move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it, then start a new run.',
+  ])
 })
 
 for (const { says, next } of [
@@ -550,15 +548,12 @@ test('a miss names first the hit of the page that nothing proved', async (contex
   await run.untilJournaled('page-stop.unproven')
   run.showPage()
   run.endLoad()
-  await run.prepared.catch(() => undefined)
+  await run.prepared
 
   // Assert
-  assert.deepEqual(
-    [...run.run.view().failures],
-    [
-      'SERVER_STOP_NOT_REACHED: The page finished without reaching declared stop app/orders/page.tsx:2. Codebook let its breakpoint go on 1 time (caller-unknown). Nothing that Next keeps beside a request tells that the line ran for the drawing of a page, a Server Action or a route handler. Its line ran 1 time for another page, where Codebook let it go on.',
-    ],
-  )
+  assert.deepEqual(run.misses(), [
+    'The page finished without reaching declared stop app/orders/page.tsx:2. Codebook let its breakpoint go on 1 time (caller-unknown). Nothing that Next keeps beside a request tells that the line ran for the drawing of a page, a Server Action or a route handler. Its line ran 1 time for another page, where Codebook let it go on.',
+  ])
 })
 
 // Value: protects=the chat reads what was seen of a missed stop and no more: the page can have run the line before its breakpoint came; fails_when=the drawing on the server is told as the only run
@@ -593,15 +588,12 @@ test('a component that only the server was seen to draw is missed with what was 
 
   // Act
   run.pass(20)
-  await run.prepared.catch(() => undefined)
+  await run.prepared
 
   // Assert
-  assert.deepEqual(
-    [...run.run.view().failures],
-    [
-      'The entry load reached no verified pause at the declared browser stop components/order-form.tsx:1 within 20 s after the page finished loading. The server ran the line as Next drew the component there, and no run of it in the page was seen. Move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it, then start a new run.',
-    ],
-  )
+  assert.deepEqual(run.misses(), [
+    'The entry load reached no verified pause at the declared browser stop components/order-form.tsx:1 within 20 s after the page finished loading. The server ran the line as Next drew the component there, and no run of it in the page was seen. Move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it, then start a new run.',
+  ])
 })
 
 // Value: protects=a stop that the chat declared for the server in a client component: the reason names what to declare, and nothing that might have been; fails_when=the drawing on the server is shown as the page's own code, or the miss offers causes that are known to be wrong; no_claim=the refusal before the start that webpack gives
@@ -621,15 +613,12 @@ test('a server stop that only Next’s drawing of a component runs is missed wit
   await run.untilJournaled('breakpoint.page-stop-resumed')
   run.showPage()
   run.endLoad()
-  await run.prepared.catch(() => undefined)
+  await run.prepared
 
   // Assert
-  assert.deepEqual(
-    [...run.run.view().failures],
-    [
-      'SERVER_STOP_NOT_REACHED: The page finished without reaching declared stop app/orders/page.tsx:2. Only client components ran the line, as Next drew them on the server: declare participant "browser" for it.',
-    ],
-  )
+  assert.deepEqual(run.misses(), [
+    'The page finished without reaching declared stop app/orders/page.tsx:2. Only client components ran the line, as Next drew them on the server: declare participant "browser" for it.',
+  ])
 })
 
 // Value: protects=a stop on a line without code: nothing was sent yet, so the run ends with the line to declare instead of going on without the stop; fails_when=the pause at another line is shown, or the learner waits for the whole load; no_claim=a refusal before the start
@@ -1135,18 +1124,15 @@ test('after a server stop the run waits for the page to load before it gives a c
     'the run saw the page complete',
   )
   run.pass(15)
-  const failuresAfter15Seconds = run.run.view().failures.length
+  const missedAfter15Seconds = run.misses()
   run.pass(5)
-  await run.prepared.catch(() => undefined)
+  await run.prepared
 
   // Assert
-  assert.equal(failuresAfter15Seconds, 0)
-  assert.deepEqual(
-    [...run.run.view().failures],
-    [
-      'The entry load reached no verified pause at the declared browser stop components/order-form.tsx:1 within 20 s after the page finished loading. The debugger found no code of the line in the scripts that the page loaded. Move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it, then start a new run.',
-    ],
-  )
+  assert.deepEqual(missedAfter15Seconds, [])
+  assert.deepEqual(run.misses(), [
+    'The entry load reached no verified pause at the declared browser stop components/order-form.tsx:1 within 20 s after the page finished loading. The debugger found no code of the line in the scripts that the page loaded. Move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it, then start a new run.',
+  ])
 })
 
 // Value: protects=two files that the same request loads one after the other, as a data file and the client that uses it: both first runs are shown; fails_when=the second pause comes before the first continue is answered and ends the run as a stop nobody declared
@@ -1566,8 +1552,9 @@ test('a load that reaches none of its server stops names each of them', async (c
 
   // Assert
   assert.deepEqual(
-    JSON.parse(JSON.stringify(run.run.view().operationFailure?.serverRender))
-      .notReachedStops,
+    JSON.parse(
+      JSON.stringify(run.run.view().stopsNotReached?.[0]?.serverRender),
+    ).notReachedStops,
     ['app/orders/page.tsx:2', 'lib/tables.ts:1'],
   )
 })
@@ -1686,15 +1673,12 @@ test('a stop on the page that the first one goes on to is missed with how to sta
   await run.untilJournaled('breakpoint.page-stop-resumed')
   run.landOn('/orders', 'within-document')
   run.endLoad()
-  await run.prepared.catch(() => undefined)
+  await run.prepared
 
   // Assert
-  assert.deepEqual(
-    [...run.run.view().failures],
-    [
-      'SERVER_STOP_NOT_REACHED: The page finished without reaching declared stop app/orders/page.tsx:2. Its line ran 1 time for another page, where Codebook let it go on. The page went on to /orders as it loaded: to pause in what runs there, start a new run with that page as its entryPath.',
-    ],
-  )
+  assert.deepEqual(run.misses(), [
+    'The page finished without reaching declared stop app/orders/page.tsx:2. Its line ran 1 time for another page, where Codebook let it go on. The page went on to /orders as it loaded: to pause in what runs there, start a new run with that page as its entryPath.',
+  ])
 })
 
 // Value: protects=an application whose server sends the first address on: the run ends with the page it led to, whose recovery says to start there, on Turbopack as on webpack; fails_when=it ends as a stop that was missed
@@ -1828,13 +1812,10 @@ test('a missed stop in generateStaticParams is told with its reason alone', asyn
   // Act
   run.showPage()
   run.endLoad()
-  await run.prepared.catch(() => undefined)
+  await run.prepared
 
   // Assert
-  assert.deepEqual(
-    [...run.run.view().failures],
-    [
-      'SERVER_STOP_NOT_REACHED: The page finished without reaching declared stop app/orders/page.tsx:2. Next runs generateStaticParams in a process of its own, which a run does not watch: declare the stop in the page, which gets the values as params.',
-    ],
-  )
+  assert.deepEqual(run.misses(), [
+    'The page finished without reaching declared stop app/orders/page.tsx:2. Next runs generateStaticParams in a process of its own, which a run does not watch: declare the stop in the page, which gets the values as params.',
+  ])
 })

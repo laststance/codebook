@@ -230,6 +230,13 @@ export async function turbopackEntryRun(
     },
     /** The page has loaded whole. */
     endLoad: (): void => run.setDocumentReadyState('complete'),
+    /** Gives the reasons of the stops that the run went on without; a run that ended says why. */
+    misses(): string[] {
+      const { failures, stopsNotReached = [] } = run.run.view()
+      if (failures.length > 0) throw new Error(failures.join(' | '))
+      // The run's own lists come from another realm, whose arrays no strict comparison takes for these.
+      return Array.from(stopsNotReached, ({ reason }) => reason)
+    },
     /** Waits for a pause and lets the program go on from it, as the learner does; gives what was shown. */
     async read(participant: 'browser' | 'server') {
       const pause = await pauseOf(participant)

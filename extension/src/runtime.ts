@@ -667,11 +667,11 @@ export type OperationRefused = {
   /** What the chat can do now without a new run. */
   next: string
 }
-/** A declared stop of a version 3 run that its operation did not reach in time (API 1.68): the page went on without pausing there, which says nothing about later runs of the line. */
+/** A declared stop of a version 3 run that its operation (API 1.68), or the load of the entry page (API 1.84), did not reach in time: the page went on without pausing there, which says nothing about later runs of the line. */
 export type StopNotReached = {
   /** The stop's position in the declared stop list. */
   declaredIndex: StopIndex
-  /** The operation (1-based) the stop was declared after. */
+  /** The operation (1-based) the stop was declared after; 0 for a stop of the entry load. */
   afterOperation: number
   /** `<path>:<line>` as declared. */
   stop: string
@@ -736,7 +736,8 @@ export type PagesNotReachedFacts = {
 /** The fields `ENTRY_LOAD_TIMEOUT` carries. */
 type EntryLoadFailure = {
   entryRoute: string
-  lastPausedStop: string
+  /** The stop of the load that paused last; absent when none did. */
+  lastPausedStop?: string
   elapsedMs: number
   /** Set only for a Pages run. */
   router?: 'pages'
@@ -946,7 +947,7 @@ export type ConfiguredRuntimeView = {
   operations?: OperationRecord[]
   /** Zero-based declared stop indexes of a version 3 run that were recorded without a hold (`hold: "record"`), in recording order (the top-level stop is 0, `additionalStops[i]` is i + 1); empty when none, absent for versions 1 and 2. */
   recordedStops?: number[]
-  /** The declared stops their operation did not reach in time, in declared order; absent when every awaited stop was reached (API 1.68). */
+  /** The declared stops that their operation or the entry load did not reach in time, in declared order; absent when every awaited stop was reached (API 1.68). */
   stopsNotReached?: StopNotReached[]
   /** One sentence for each thing the run declared and did not get (a required value, an operation's `after`, a stop), in the order it was found; absent when none is missing. While it is present the outcome is at most `partial` (API 1.68). */
   unmetDeclarations?: string[]

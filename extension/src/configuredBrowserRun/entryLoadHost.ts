@@ -14,9 +14,10 @@ export interface EntryLoadHost {
   readonly armedStops: ConfiguredBrowserRun['armedStops']
   readonly cleaning: ConfiguredBrowserRun['cleaning']
   readonly definition: ConfiguredBrowserRun['definition']
-  readonly fail: ConfiguredBrowserRun['fail']
+  readonly endExpiredWait: ConfiguredBrowserRun['endExpiredWait']
   readonly holdingPause: ConfiguredBrowserRun['holdingPause']
   readonly isJudgingPause: ConfiguredBrowserRun['isJudgingPause']
+  readonly isNothingPaused: ConfiguredBrowserRun['isNothingPaused']
   readonly isPagesServerStop: ConfiguredBrowserRun['isPagesServerStop']
   /** The id of the structured Output > Codebook line of a failure before the first operation. */
   readonly logIdOfStart: string
@@ -25,6 +26,8 @@ export interface EntryLoadHost {
   readonly navigateToEntry: ConfiguredBrowserRun['navigateToEntry']
   /** Records the fields of a failure, unless one is recorded already. */
   noteOperationFailure(failure: OperationFailure): void
+  /** Has the run show that only the page still loads, where a stop of the load had paused before. */
+  noteStopsOfLoadPassed(): void
   readonly openCausalWindow: ConfiguredBrowserRun['openCausalWindow']
   readonly openCausalWindowOfStop: ConfiguredBrowserRun['openCausalWindowOfStop']
   readonly pageStops: ConfiguredBrowserRun['pageStops']
@@ -38,11 +41,13 @@ export interface EntryLoadHost {
   readonly status: ConfiguredBrowserRun['status']
   readonly stopBinding: ConfiguredBrowserRun['stopBinding']
   readonly stopIndex: ConfiguredBrowserRun['stopIndex']
+  readonly stopRelease: ConfiguredBrowserRun['stopRelease']
   readonly stops: ConfiguredBrowserRun['stops']
   readonly stopsPausedSoFar: ConfiguredBrowserRun['stopsPausedSoFar']
   readonly track: ConfiguredBrowserRun['track']
   readonly unansweredServerWords: ConfiguredBrowserRun['unansweredServerWords']
   readonly viteCustomEntryRan: ConfiguredBrowserRun['viteCustomEntryRan']
+  readonly withServerFacts: ConfiguredBrowserRun['withServerFacts']
 }
 
 /**
@@ -74,11 +79,12 @@ export function createEntryLoadHost(run: ConfiguredBrowserRun): EntryLoadHost {
     get definition() {
       return run['definition']
     },
-    fail: (...args): void => run['fail'](...args),
+    endExpiredWait: (...args): void => run['endExpiredWait'](...args),
     get holdingPause() {
       return run['holdingPause']
     },
     isJudgingPause: (...args) => run['isJudgingPause'](...args),
+    isNothingPaused: (...args) => run['isNothingPaused'](...args),
     isPagesServerStop: (...args) => run['isPagesServerStop'](...args),
     get logIdOfStart() {
       return `${run['options'].control?.runId ?? run['id']}#start`
@@ -90,6 +96,9 @@ export function createEntryLoadHost(run: ConfiguredBrowserRun): EntryLoadHost {
       run['navigateToEntry'](...args),
     noteOperationFailure: (failure): void => {
       run['operationFailure'] ??= failure
+    },
+    noteStopsOfLoadPassed: (): void => {
+      if (run['status'] === 'acting') run['status'] = 'resuming'
     },
     openCausalWindow: (...args): void => run['openCausalWindow'](...args),
     openCausalWindowOfStop: (...args): void =>
@@ -121,6 +130,9 @@ export function createEntryLoadHost(run: ConfiguredBrowserRun): EntryLoadHost {
     get stopIndex() {
       return run['stopIndex']
     },
+    get stopRelease() {
+      return run['stopRelease']
+    },
     get stops() {
       return run['stops']
     },
@@ -130,5 +142,6 @@ export function createEntryLoadHost(run: ConfiguredBrowserRun): EntryLoadHost {
     get viteCustomEntryRan() {
       return run['viteCustomEntryRan']
     },
+    withServerFacts: (...args) => run['withServerFacts'](...args),
   }
 }

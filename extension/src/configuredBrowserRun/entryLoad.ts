@@ -5,6 +5,7 @@ import {
   SERVER_ANSWER_LIMIT_MS,
   SERVER_REQUEST_CEILING_MS,
 } from '../constants'
+import type { StopIndex } from '../domainTypes'
 import type { Cdp } from '../runtimeSupport/cdp'
 import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 import { afterOperationOf } from '../utils/afterOperationOf'
@@ -28,16 +29,22 @@ import {
 } from '../utils/pagesNotReachedMessage'
 import { redactNextEntryPath } from '../utils/redactNextEntryPath'
 import { isEntryBrowserStop } from '../utils/stopTurnRules'
+import { withoutRefusalCode } from '../utils/withoutRefusalCode'
 
 import type { EntryLoadHost } from './entryLoadHost'
+import type { UnreachedStop } from './missedStops'
 
 /** How an entry-render stop was missed: `load-first` when the page finished loading before it was hit, `not-hit` when its time was over first, `hit-limit` when the resumed hits of a Pages stop reached {@link PAGES_STOP_RESUMED_HIT_LIMIT}. */
-export type EntryStopMiss = 'load-first' | 'not-hit' | 'hit-limit'
+type EntryStopMiss = 'load-first' | 'not-hit' | 'hit-limit'
+
+const isInServer = ({ participant }: EntryStopAhead): boolean =>
+  participant === 'server'
 
 /**
- * The entry-load phase of a version 3 run that declares stops of the entry load (`afterOperation: 0`, X14): arms them all, drives the entry navigation and ends once the entry page has loaded after the last of them was continued.
+ * The entry-load phase of a version 3 run that declares stops of the entry load (`afterOperation: 0`, X14): arms them all, drives the entry navigation and ends once the entry page has loaded after the last of them was continued or given up.
  *
  * Why it exists: a server render stop pauses the response of the entry page, so the page cannot load before the learner continues; the phase is its own, not an operation 0. The pause pipeline publishes each pause as for a server action.
+ * A stop that the load does not reach is told as after an operation (API 1.84): the run goes on without it, since a line that did not run is an answer to the learner's question. A page that does not load ends the run.
  * Created by {@link ConfiguredBrowserRun}, which keeps its own position among the stops and tells the phase of each continue.
  * @example if (this.entryLoad.stopsAhead().length) await this.entryLoad.run(cdp)
  */
@@ -67,6 +74,7 @@ export class EntryLoad {
       participant: stop.participant,
       place: this.host.stopBinding.declaredAt(stop),
       isPagesStop: this.host.isPagesServerStop(stop),
+      breakpoint: this.host.armedStops.has(stop) ? stop.breakpoint : undefined,
     }
   }
 
@@ -74,7 +82,7 @@ export class EntryLoad {
    * Loads the entry page with its stops. They are armed and acknowledged before the navigation starts, the first load is the armed render, and `Page.navigate`'s answer, which a pause before the shell flush holds, is awaited under the run's deadlines (X17). A poll of the main frame's document ends the phase.
    * Called once, by {@link ConfiguredBrowserRun.loadEntryPage}.
    * @param cdp - The page's channel.
-   * @throws The run's failure (via {@link ConfiguredBrowserRun.alive}) when a stop is not hit, the page loads without it, or the page does not load after the last continue.
+   * @throws The run's failure (via {@link ConfiguredBrowserRun.alive}) when a stop cannot be placed, or the page does not load.
    * @example await this.entryLoad.run(cdp)
    */
   async run(cdp: Cdp): Promise<void> {
@@ -162,8 +170,60 @@ export class EntryLoad {
   }
 
   /**
+   * Lists the stops of the load that the run can go on without, once their wait is over: those on the server, whose time ends with the load of the page, else those of the page, which have 20 s more.
+   * Called by {@link ConfiguredBrowserRun.stopsToGiveUp} for a deadline that expired, and by {@link noteCompleted}.
+   * @param how - How the stops on the server were missed.
+   * @returns The stops, each with the way to say why; none while anything is paused, and for a page that the server never answered or that never loaded, which ends the run.
+   * @example entryLoad.stopsToGiveUp('load-first')[0]?.place // => 'app/shop/page.tsx:12'
+   */
+  stopsToGiveUp(how: Exclude<EntryStopMiss, 'hit-limit'>): UnreachedStop[] {
+    const { host, state } = this
+    if (
+      !state ||
+      host.stopRelease ||
+      host.serverAnswer.isOverdue ||
+      !host.isNothingPaused()
+    )
+      return []
+    const ahead = this.stopsAhead(),
+      onServer = ahead.filter(isInServer)
+    const isOfPageDue = !onServer.length && state.completedAtMs !== undefined
+    return (isOfPageDue ? ahead : onServer).map((stop): UnreachedStop => {
+      const { declaredIndex, participant, place, breakpoint } = stop
+      return {
+        declaredIndex,
+        participant,
+        place,
+        breakpoint,
+        waitsBehind: undefined,
+        explain: (givenUp) =>
+          host.withServerFacts(() =>
+            isInServer(stop)
+              ? withoutRefusalCode(this.notReachedText(how, stop, givenUp))
+              : entryBrowserStopNotReachedText(stop),
+          ),
+      }
+    })
+  }
+
+  /** Goes on with the load once the run has given stops of it up: to those of the page, which wait until it has loaded, else to the end of the load. A stop that was reached after all is the learner's, whose continue goes on with it. Called by {@link ConfiguredBrowserRun.releaseUnreachedStops}. @example entryLoad.goOnWithoutMissed() */
+  goOnWithoutMissed(): void {
+    const { host, state } = this
+    if (!state || !host.isNothingPaused()) return
+    if (this.stopsAhead().length > 0) {
+      host.openCausalWindowOfStop(host.stops[host.stopIndex])
+      this.openWindowsOfWaiting()
+      this.waitForBrowserStop()
+      return
+    }
+    host.noteStopsOfLoadPassed()
+    state.finishing = true
+    host.progressDeadline(ACTIVE_TIMEOUT_MS, () => this.timeoutText())
+  }
+
+  /**
    * Starts a 20 s wait for a browser stop of the entry load now, for {@link noteCompleted} (the page completed) and {@link ConfiguredBrowserRun.beginAfter} (an earlier entry stop was continued): D4 counts the wait from the later of the two, and the setup budget never bounds it, because it is not credited for the compile before the first pause.
-   * At expiry a page that never completed fails with {@link timeoutText}, a completed page with the stop unreached with {@link entryBrowserStopNotReachedText}.
+   * At expiry a page that never completed fails with {@link timeoutText}, and on a completed page the stop is given up ({@link stopsToGiveUp}).
    * @example this.entryLoad.waitForBrowserStop()
    */
   waitForBrowserStop(): void {
@@ -177,23 +237,25 @@ export class EntryLoad {
   }
 
   /**
-   * Words and records the failure of an entry-render stop that was not reached: the page loaded without it, it was not hit within the active bound, or its resumed hits reached the limit.
-   * Records the failure fields the run resource and the error carry (`SERVER_STOP_NOT_REACHED`, phase `entry-render`; no input was sent, so no side effects).
+   * Words why an entry-render stop was not reached: the page loaded without it, it was not hit within the active bound, or its resumed hits reached the limit.
+   * Records the fields that the reason, or the failure where the run cannot go on, carries (`SERVER_STOP_NOT_REACHED`, phase `entry-render`; no input was sent, so no side effects).
    * @param how - How the stop was missed.
-   * @param limitedStop - The Pages stop whose resumed hits reached the limit ({@link ConfiguredBrowserRun.endPagesStopAtResumedHitLimit}); without it the first entry-render stop not yet paused is named.
-   * @returns The coded failure text.
+   * @param missed - The stop; without it the first one that did not pause yet.
+   * @param givenUp - The stops that the run goes on without; every stop still ahead without it.
+   * @returns The coded text.
    * @example entryLoad.notReachedText('load-first') // 'SERVER_STOP_NOT_REACHED: The page finished without reaching declared stop lib/orders.ts:91. …'
    */
-  notReachedText(how: EntryStopMiss, limitedStop?: ModuleStop): string {
+  notReachedText(
+    how: EntryStopMiss,
+    missed?: EntryStopAhead,
+    givenUp?: ReadonlySet<StopIndex>,
+  ): string {
     const { host } = this
     const remaining = this.stopsAhead(),
-      [firstAhead] = remaining,
       stop =
-        limitedStop || !firstAhead
-          ? this.aheadOf(
-              limitedStop ?? requireModuleStop(host.stops[host.stopIndex]),
-            )
-          : firstAhead,
+        missed ??
+        remaining[0] ??
+        this.aheadOf(requireModuleStop(host.stops[host.stopIndex])),
       { place, isPagesStop: isPages } = stop,
       time = this.time()
     host.noteOperationFailure({
@@ -206,7 +268,9 @@ export class EntryLoad {
         phase: 'entry-render',
         stop: place,
         pausedStops: [...(this.state?.pausedStops ?? [])],
-        notReachedStops: remaining.map((other) => other.place),
+        notReachedStops: remaining
+          .filter(({ declaredIndex }) => givenUp?.has(declaredIndex) ?? true)
+          .map((other) => other.place),
         ...(isPages ? { pages: host.pagesFailureFacts(place) } : {}),
       },
     })
@@ -338,6 +402,7 @@ export class EntryLoad {
       this.state === entry &&
       entry.loaderId !== undefined &&
       status !== 'failed' &&
+      !this.host.stopRelease &&
       !status.startsWith('paused-') &&
       !this.isPauseAcceptedOrHeld()
     )
@@ -350,8 +415,11 @@ export class EntryLoad {
     if (host.pageStops && host.isJudgingPause()) return
     const remaining = this.stopsAhead()
     // The page loaded while a server entry-render stop was never hit.
-    if (remaining.some(({ participant }) => participant !== 'browser')) {
-      host.fail(this.notReachedText('load-first'))
+    if (remaining.some(isInServer)) {
+      const missed = this.stopsToGiveUp('load-first')
+      // While anything still stands for a moment, the next look decides.
+      if (missed.length > 0)
+        host.endExpiredWait(this.notReachedText('load-first'), missed)
       return
     }
     // A browser stop at the entry load may still run: the page's code that fetches on mount runs after the document completes. Its 20 s count from the later of this moment and the last continue of an earlier stop; a pause's own time is never counted, since the hold deadline replaces it.
@@ -404,11 +472,16 @@ export class EntryLoad {
   }
 
   /**
-   * Words and records `ENTRY_LOAD_TIMEOUT`: the entry page did not load within the active bound after the last entry-render stop was continued, or after the server's answer when that came later.
+   * Words and records `ENTRY_LOAD_TIMEOUT`: the entry page did not load within the active bound after the last entry-render stop was continued or given up, or after the server's answer when that came later.
    * @returns The coded failure text, such as 'ENTRY_LOAD_TIMEOUT: The entry page did not finish loading within 20 s after its last entry-load pause. …'.
    */
   private timeoutText(): string {
     const { host, state } = this
+    const lastPausedStop = state?.pausedStops.at(-1)
+    const since =
+      lastPausedStop === undefined
+        ? 'after Codebook went on without its declared stops'
+        : 'after its last entry-load pause'
     host.noteOperationFailure({
       code: 'ENTRY_LOAD_TIMEOUT',
       operationIndex: 0,
@@ -421,18 +494,18 @@ export class EntryLoad {
         entryRoute: host.maskRunText(
           redactNextEntryPath(host.definition.configuration.entryPath ?? '/'),
         ),
-        lastPausedStop: state?.pausedStops.at(-1) ?? '',
+        ...(lastPausedStop === undefined ? {} : { lastPausedStop }),
         elapsedMs: Math.round(performance.now() - (state?.startedAtMs ?? 0)),
       },
     })
     return formatRefusalFailure(
       'ENTRY_LOAD_TIMEOUT',
       host.serverAnswer.isOverdue
-        ? `The entry page did not finish loading after its last entry-load pause. ${host.unansweredServerWords()}`
+        ? `The entry page did not finish loading ${since}. ${host.unansweredServerWords()}`
         : `The entry page did not finish loading within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s ${
             host.serverAnswer.wasAnsweredFor(ACTIVE_TIMEOUT_MS)
               ? "of the server's answer"
-              : 'after its last entry-load pause'
+              : since
           }. Start a new run; if it repeats, check the app's own output.`,
     )
   }

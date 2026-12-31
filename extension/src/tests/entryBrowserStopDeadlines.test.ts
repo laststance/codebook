@@ -165,12 +165,12 @@ test('a browser entry stop after a server entry stop still pauses within 20 s of
 })
 
 // Value: protects=with two browser entry stops and the page complete before the first, the second stop is not reached 20 s after the first continue (not 1 ms after it from a spent setup budget, not 20 s after the earlier completion); fails_when=the second wait ends at 1 ms with the setup-budget sentence or counts from the page's earlier completion; no_claim=a real page whose code reaches the second stop later
-test('with two browser entry stops and the page complete before the first, the second stop fails only 20 s after the first stop was continued', async (context) => {
+test('with two browser entry stops and the page complete before the first, the second stop is given up only 20 s after the first stop was continued', async (context) => {
   // Arrange
   const harness = await twoBrowserStopsHarness(context)
   // The test sends the second stop's pause itself: the continuation of the first stop must not send another.
   harness.suppressNextPause()
-  const prepared = harness.run.prepare().catch((error: unknown) => error)
+  const prepared = harness.run.prepare()
   // The run arms the stops one after the other: each is acknowledged before the next is requested.
   for (const requested of [1, 2]) {
     await waitUntil(
@@ -206,6 +206,7 @@ test('with two browser entry stops and the page complete before the first, the s
   harness.advance(19_999)
   // One millisecond before the bound the run still waits (a spent setup budget would have ended it 1 ms after the continue).
   assert.equal(harness.run.view().failures.length, 0)
+  assert.equal(harness.run.view().stopsNotReached, undefined)
   // The poll sees the completed page again after the continue; it must not move the wait that the continue started.
   const readsAfterContinue = harness.readyStateReads()
   await waitUntil(
@@ -215,9 +216,10 @@ test('with two browser entry stops and the page complete before the first, the s
   harness.advance(1)
   await prepared
   // Assert
-  assert.equal(harness.run.view().failures.length, 1)
+  assert.equal(harness.run.view().failures.length, 0)
+  assert.equal(harness.run.view().stopsNotReached?.length, 1)
   assert.match(
-    harness.run.view().failures[0]!,
+    harness.run.view().stopsNotReached![0]!.reason,
     /^The entry load reached no verified pause at the declared browser stop src\/theme\.ts:3 within 20 s after the page finished loading\./,
   )
 })

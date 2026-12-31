@@ -101,8 +101,8 @@ test('a saved session whose second entry load lands on sign-in ends the zero-ope
   )
 })
 
-// Value: protects=X22 and AC 19: a stop that Next does not reach on the saved-session second load (a cached result) fails with SERVER_STOP_NOT_REACHED, phase entry-render, no input sent; fails_when=the run waits for a pause that cannot come, completes, or names another code or phase; no_claim=what makes Next skip the code (the stand-in loads the page without a hit)
-test('a stop that the saved-session second entry load never reaches fails with SERVER_STOP_NOT_REACHED in the entry-render phase', async (context) => {
+// Value: protects=X22 and AC 19: a stop that Next does not reach on the saved-session second load (a cached result) is told in the phase entry-render, and the run goes on to its result; fails_when=the run waits for a pause that cannot come, ends, or names another phase; no_claim=what makes Next skip the code (the stand-in loads the page without a hit)
+test('a stop that the saved-session second entry load never reaches is told, and the run completes', async (context) => {
   // Arrange
   const harness = await entryRenderHarness(context, {
     savedSession: { admission: 'saved' },
@@ -112,26 +112,24 @@ test('a stop that the saved-session second entry load never reaches fails with S
     operations: signInOperations(),
   })
   // Act
-  const prepared = harness.run.prepare()
+  await harness.run.prepare()
+  await waitUntil(
+    () => harness.run.view().status === 'completed',
+    'the run completed',
+  )
   // Assert
-  await assert.rejects(prepared)
   const view = harness.run.view()
-  assert.match(view.failures[0]!, /^SERVER_STOP_NOT_REACHED: /)
+  const [missed] = view.stopsNotReached ?? []
+  assert.deepEqual([...view.failures], [])
   assert.deepEqual(
     JSON.parse(
-      JSON.stringify({
-        code: view.operationFailure?.code,
-        sent: view.operationFailure?.sent,
-        phase: view.operationFailure?.serverRender?.phase,
-        notReached: view.operationFailure?.serverRender?.notReachedStops,
-      }),
+      JSON.stringify([
+        missed?.afterOperation,
+        missed?.serverRender?.phase,
+        missed?.serverRender?.notReachedStops,
+      ]),
     ),
-    {
-      code: 'SERVER_STOP_NOT_REACHED',
-      sent: 'not-sent',
-      phase: 'entry-render',
-      notReached: ['src/theme.ts:1'],
-    },
+    [0, 'entry-render', ['src/theme.ts:1']],
   )
   assert.deepEqual(harness.inputRequests, [])
 })

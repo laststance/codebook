@@ -1098,7 +1098,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private entryPattern?: string
   /** What the run declared and did not get, one sentence each in the order it was found (API 1.68): a required value, an operation's own `after`, a stop its operation did not reach. The run goes on without it, and its outcome is at most `partial`. */
   private readonly unmetDeclarations: string[] = []
-  /** The declared stops their operation did not reach in time ({@link releaseUnreachedStops}). */
+  /** The declared stops that their operation, or the load of the entry page, did not reach in time ({@link releaseUnreachedStops}). */
   private readonly stopsNotReached: StopNotReached[] = []
   /** The breakpoints the run removed itself, because the wait for their stop was over ({@link disarmUnreachedStops}): a pause made before the removal is read after it, however late. */
   private readonly givenUpBreakpoints = new Set<OwnedRepositoryBreakpoint>()
@@ -7838,7 +7838,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // The stop that reached the limit is named, not the first unpaused stop of its set: a hit of another member can take the set's expected place meanwhile.
     this.fail(
       afterOperationOf(stop) === 0
-        ? this.entryLoad.notReachedText('hit-limit', stop)
+        ? this.entryLoad.notReachedText(
+            'hit-limit',
+            this.entryLoad.aheadOf(stop),
+          )
         : this.afterOperationNotReachedText(stop, 'hit-limit'),
     )
   }
@@ -15040,7 +15043,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Lists the stops that are watched together from the stop at an index on ({@link stopSetOf}): all of one operation, or the server stops of the entry load.
+   * Lists the stops that are watched together from the stop at an index on ({@link stopSetOf}): all of one operation, or of the entry load.
    * Called where the stops are armed and by the pause intake ({@link expectedStops}).
    * @param startIndex - The index in {@link stops} of the first stop of the set.
    * @returns The set's stops in their current order; empty when `startIndex` is past the end.
@@ -15052,10 +15055,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       return moduleStopsOf(this.stops.slice(startIndex, startIndex + 1))
     return moduleStopsOf(
       stopSetOf(
-        this.stops.map((stop) => ({
-          participant: stop.participant,
-          group: afterOperationOf(stop) ?? 0,
-        })),
+        this.stops.map((stop) => ({ group: afterOperationOf(stop) ?? 0 })),
         startIndex,
       ).map((index) => this.stops[index]!),
     )
@@ -15521,7 +15521,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
 
   /**
    * Writes one structured line to Output > Codebook for an operation event; the line holds the run, the operation and the event, never a typed value.
-   * @param index - The operation (1-based).
+   * @param index - The operation (1-based), 0 for the load of the entry page.
    * @param level - `error` for a refusal or failure.
    * @param text - The event.
    * @example this.logOperation(1, 'info', 'sending (click)')
@@ -15534,7 +15534,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.options.control?.outputLog?.({
         level,
         text: this.maskRunText(
-          `Run ${this.options.control.runId ?? this.id}: operation ${index}/${total} ${text} [log ${this.operationLogId(index)}]`,
+          `Run ${this.options.control.runId ?? this.id}: ${index === 0 ? 'entry load' : `operation ${index}/${total}`} ${text} [log ${this.operationLogId(index)}]`,
         ),
       })
     } catch {
@@ -20064,12 +20064,14 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.track(this.stopRelease)
   }
   /**
-   * Lists the declared stops of the operation under way that the run can go on without, once their wait is over: its input was sent, acknowledged and checked, nothing is paused or being resumed, and only its stops are missing.
+   * Lists the declared stops of the operation under way, or of the load of the entry page ({@link EntryLoad.stopsToGiveUp}), that the run can go on without, once their wait is over: its input was sent, acknowledged and checked, nothing is paused or being resumed, and only its stops are missing.
    * Why it exists: a line that did not run is an answer to the learner's question, not a failure of the run (Cycle 0204); while anything is paused the page did not go on, so nothing can be said and the run ends as before. Called by {@link expireProgressDeadline}.
    * @returns The stops of that operation not reached yet, each with the way to say why; empty when the wait was for something else, or in a run of version 1 or 2.
    * @example this.stopsToGiveUp()[0]?.explain(new Set([3])) // { reason: 'Declared stop src/item-row.tsx:8 was not reached …' }
    */
   private stopsToGiveUp(): UnreachedStop[] {
+    if (this.entryLoad.isUnderWay)
+      return this.entryLoad.stopsToGiveUp('not-hit')
     const index = this.operationsAccepted,
       record = this.operationRecords[index - 1]
     if (
@@ -20198,7 +20200,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       : missedStopReason(stop, facts, this.participants.browser.scriptUrls)
   }
   /**
-   * Gives up the stops their operation did not reach and goes on with the operation: retires their breakpoints, asks each participant once more for a pause made before that, then lists the stops as not reached and lets {@link settleOperation} check the operation's `after`.
+   * Gives up the stops their operation did not reach and goes on with the operation: retires their breakpoints, asks each participant once more for a pause made before that, then lists the stops as not reached and lets {@link settleOperation} check the operation's `after`, or the page load to its end.
    * A stop that is hit during the release was reached after all, also while the run stands at another one or has yet to find out whose the pause is ({@link untilPausesAreJudged}): only the others are listed, with what is true once that is known, and its pause is handled as usual. A stop that waits for one of them on its line keeps its turn. A server stop's pause needs its registration, so a hit in the moment the release removes it ends the run, which says why ({@link StopBinding.registrationFailure}). A pause that is no declared stop's leaves nothing to say about the others, whose breakpoints are gone, so the run fails as the deadline said.
    * @param unreached - The stops, from {@link stopsToGiveUp}.
    * @param failureText - Records the failure's fields and gives its text, used when the release cannot be confirmed.
@@ -20251,12 +20253,14 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.routeHandlerStops = this.routeHandlerStops.filter(
       (entry) => !givenUp.has(entry.index) || entry.prepared,
     )
+    await this.pageStops?.passOver(givenUp)
     this.logOperation(
       index,
       'info',
       `goes on without ${left.length} declared stop${left.length === 1 ? '' : 's'} not reached`,
     )
-    this.settleOperation(index)
+    if (this.entryLoad.isUnderWay) this.entryLoad.goOnWithoutMissed()
+    else this.settleOperation(index)
   }
   /** Names the stops ahead whose pause has come: the one the run stands at, those that a pause which waits for its turn may belong to ({@link stopsAtPause}), and the ones whose hit waits like it ({@link waitingHitsOf}). Called while the run gives the stops of its operation up ({@link releaseUnreachedStops}). @example (await this.stopsReached()).has(1) // true once the second declared stop paused after all */
   private async stopsReached(): Promise<Set<StopIndex>> {
