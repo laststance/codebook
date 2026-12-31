@@ -461,6 +461,124 @@ test("a page pause at the place of a page stop is that stop, also when the debug
   assert.equal(shown, 2)
 })
 
+// Value: protects=the same place when the debugger's word comes before the page's own pause, as it does natively: the pause is the page's stop in both orders; fails_when=the run lets the pause go on by the breakpoint's id alone before it knows where the page stands, and the learner loses the stop; no_claim=how far apart the two events come
+test("a page pause at the place of a page stop is that stop, also when the debugger's word comes before the page's own", async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { line: 1 },
+    { side: 'server', line: 2 },
+    { line: 3 },
+  ])
+  await press(harness, 1)
+  const [, idOfServerStop] = harness.acknowledgeOwnedBreakpointsInPage()
+
+  // Act
+  harness.emitStopped({
+    hitBreakpointIds: [idOfServerStop!],
+    source: { line: 3, column: 1 },
+  })
+  harness.emitCdpPauseAt({
+    scriptId: 'actual',
+    lineNumber: 2,
+    columnNumber: 0,
+    functionName: 'press',
+    hitBreakpoints: ['mapped-source'],
+  })
+  const shown = await nextPause(harness, 0)
+
+  // Assert
+  assert.equal(shown, 2)
+})
+
+for (const order of ['the page first', 'the debugger first'] as const)
+  // Value: protects=the page's hit of a server stop's breakpoint in a file that also holds a page stop is let go on, whichever event comes first, and the page stop is still shown; fails_when=the hit is taken for the page stop, or holds the page, in one of the two orders; no_claim=none beyond protects
+  test(`the page's hit of a server stop beside a page stop is let go on (${order})`, async (context) => {
+    // Arrange
+    const harness = await openRun(context, [
+      { line: 1 },
+      { side: 'server', line: 5 },
+    ])
+    await press(harness, 1)
+    const [, idOfServerStop] = harness.acknowledgeOwnedBreakpointsInPage()
+    const pageSays = (): void =>
+      harness.emitCdpPauseAt({
+        scriptId: 'actual',
+        lineNumber: 4,
+        columnNumber: 0,
+        functionName: 'press',
+        hitBreakpoints: ['mapped-source'],
+      })
+    const debuggerSays = (): void =>
+      harness.emitStopped({
+        hitBreakpointIds: [idOfServerStop!],
+        source: { line: 5, column: 1 },
+      })
+
+    // Act
+    const events =
+      order === 'the page first'
+        ? [pageSays, debuggerSays]
+        : [debuggerSays, pageSays]
+    for (const happens of events) happens()
+    await waitUntil(
+      () =>
+        harness.run.view().status === 'failed' ||
+        harness.run
+          .view()
+          .events.some(
+            ({ type }) => type === 'dap.server-breakpoint-browser-stop-resumed',
+          ),
+      'the hit was let go on',
+    )
+    pageRunsLine(harness, 1)
+    const shown = await nextPause(harness, 0)
+
+    // Assert
+    assert.equal(shown, 0)
+  })
+
+// Value: protects=the page runs into a server stop's breakpoint right after the learner's Continue, and the debugger tells of it before the page has said that it went on: the hit is let go on; fails_when=the pause that has just been continued counts as the one the debugger tells of, so the hit ends the run as an unexpected stop; no_claim=how late the page's word comes natively
+test("the page's hit of a server stop right after a Continue is let go on", async (context) => {
+  // Arrange
+  const harness = await openRun(context, [
+    { line: 1 },
+    { side: 'server', line: 5 },
+  ])
+  const { run } = harness
+  await press(harness, 1)
+  const [, idOfServerStop] = harness.acknowledgeOwnedBreakpointsInPage()
+  pageRunsLine(harness, 1)
+  const first = await nextPause(harness, 0)
+  const receipts = harness.holdContinuation()
+  const continued = run.continue('browser', run.view().snapshots[0]!.pause)
+  await receipts.started
+
+  // Act
+  receipts.dap()
+  receipts.response()
+  await continued
+  harness.emitStopped({
+    hitBreakpointIds: [idOfServerStop!],
+    source: { line: 5, column: 1 },
+  })
+  receipts.cdp()
+  harness.emitCdpPauseAt({
+    scriptId: 'actual',
+    lineNumber: 4,
+    columnNumber: 0,
+    functionName: 'press',
+    hitBreakpoints: ['mapped-source'],
+  })
+  receipts.response()
+  receipts.dap()
+  receipts.cdp()
+  serverRunsLine(harness, 5)
+  const second = await nextPause(harness, 1)
+
+  // Assert
+  assert.deepEqual([first, second], [0, 1])
+})
+
 // Value: protects=of two stops on one line, the server's is watched while the page has not loaded the file of the page's; fails_when=the server's stop waits for one that cannot be watched yet, so neither is and both are lost; no_claim=none beyond protects
 test('a server stop is watched although the page has not loaded its file for the stop declared before it', async (context) => {
   // Arrange: the page's stop lies in a file that the press loads.

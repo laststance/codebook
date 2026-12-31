@@ -1076,7 +1076,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readonly eventReceipts = new WeakMap<object, EventReceipt>()
   /** How many events the run has noted a first receipt of ({@link firstReceiptOf}). */
   private receiptCount = 0
-  /** Each page `stopped` held for registration answers, with the declared server stops whose page answer it awaits and its judgment ({@link holdsBrowserStopForRegistration}); a retirement of one of those stops' breakpoints waits for that judgment ({@link judgeHeldBrowserStopsOf}). */
+  /** Each page `stopped` of which the run does not know enough yet, with the declared server stops it may be about and its judgment ({@link holdsBrowserStopForRegistration}); a retirement of one of those stops' breakpoints waits for that judgment ({@link judgeHeldBrowserStopsOf}). */
   private readonly heldBrowserStops = new Set<{
     awaiting: readonly PageBreakpointStop[]
     judged: Promise<void>
@@ -16487,12 +16487,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Holds a page pause that names a breakpoint the run cannot place yet while the browser's adapter has still to answer the registration of a declared server stop's breakpoint; {@link releaseHeldBrowserStop} judges it once that answer arrives or {@link BROWSER_STOP_REGISTRATION_ANSWER_MS} passes.
+   * Holds a page pause of which the run does not know enough yet; {@link releaseHeldBrowserStop} judges it once the rest is there or {@link BROWSER_STOP_REGISTRATION_ANSWER_MS} passes. Two things can be missing: the answer of the browser's adapter to the registration of a declared server stop's breakpoint, while the pause names a breakpoint the run cannot place yet; and the page's own pause, while only its place can tell a page stop from the page's hit of a server stop's breakpoint ({@link serverStopsToTellApart}).
    * Why it exists: the editor sends each server stop's breakpoint to the browser session as well, and a page that gets source maps for server code pauses at it in React's copy of the module (`about://React/Server/…`) as soon as the adapter has set it, while the adapter's reply that names its id there can come later. Judged at once, that pause names an id no stop owns yet and ends the run as an unowned browser stop (Cycle 0135 run 22ed260d and Cycle 0136 E-F2: the last of four server stops' breakpoints, registered while the entry load ran). Called by {@link onStopped}, before every rule that places a page pause by its ids.
    * @param session - The session that sent the `stopped` event.
    * @param name - The participant that paused.
    * @param event - The `stopped` event; once released it is marked settled, so it is judged and never held again.
-   * @returns `true` when the event is held; `false` for a server pause, an event held once already, a pause that names no breakpoint, a pause whose every id a declared stop's breakpoint already has in this session, and while no declared server stop's registration in this session awaits its answer.
+   * @returns `true` when the event is held; `false` for a server pause, an event held once already, a pause that names no breakpoint, and a pause of which both are known, or of which neither can come any more.
    * @example if (this.holdsBrowserStopForRegistration(session, name, event)) return
    */
   private holdsBrowserStopForRegistration(
@@ -16507,9 +16507,14 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       [...this.moduleStops, ...this.waitingServerStops()].some(
         (stop) => stop.breakpoint?.wasAnsweredWith(session, id) === true,
       )
+    if (body.reason !== 'breakpoint') return false
     // Only a pause at a breakpoint the run cannot place yet may be waiting for an answer; a pause that names none never is.
-    if (body.reason !== 'breakpoint' || hitIds.every(isPlaced)) return false
-    const awaiting = this.awaitingBrowserRegistrations(session)
+    const unanswered = hitIds.every(isPlaced)
+      ? []
+      : this.awaitingBrowserRegistrations(session)
+    const awaiting = unanswered.length
+      ? unanswered
+      : this.serverStopsToTellApart(session, hitIds)
     if (awaiting.length === 0) return false
     const held = {
       awaiting,
@@ -16526,10 +16531,58 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Waits for the browser adapter's answers to the registrations {@link holdsBrowserStopForRegistration} found unanswered, journals `breakpoint.browser-stop-held` (the pause's ids, the declared stops it waited for, whether every answer came and whether the page resumed meanwhile) and hands the `stopped` event back to {@link onEvent}, which judges it by the ordinary rules: a pause whose ids now all name server stops' breakpoints is resumed as their copy, any other still ends the run. An event whose pause the page resumed meanwhile is dropped.
+   * Lists the server stops whose breakpoints a page pause names while only the page's own pause can say whether it is theirs or a page stop's: a page stop that can pause now lies in the same file. The debugger can put the breakpoints of both at one place of the page and then names only the one it set first; either of the two events can come first, so the run waits for the page's own.
+   * Called by {@link holdsBrowserStopForRegistration} and {@link releaseHeldBrowserStop}.
+   * @param session - The browser session that sent the event.
+   * @param hitIds - The adapter's ids of the breakpoints the pause hit.
+   * @returns The server stops; none once the page's own pause was read, and for a pause that names another breakpoint too.
+   * @example this.serverStopsToTellApart(session, [12]).map((stop) => stop.declaredIndex) // [1] for the server stop src/slots.ts:2 while the page stop src/slots.ts:3 is watched
+   */
+  private serverStopsToTellApart(
+    session: vscode.DebugSession,
+    hitIds: readonly number[],
+  ): PageBreakpointStop[] {
+    // A pause that the run is letting go already is the one before.
+    const held = this.announcedPagePause()
+    if (
+      this.browserHoldsOwnPause() ||
+      this.standsAtPageStop() ||
+      (held && !held.resumedByRun)
+    )
+      return []
+    const named = this.serverStopsInPage().filter((stop) =>
+      hitIds.some((id) => stop.breakpoint?.wasAnsweredWith(session, id)),
+    )
+    const isServersAlone = hitIds.every((id) =>
+      named.some((stop) => stop.breakpoint?.wasAnsweredWith(session, id)),
+    )
+    const isFileShared = this.expectedStops('browser').some((stop) =>
+      named.some((other) => other.source.path === stop.source.path),
+    )
+    return isServersAlone && isFileShared ? named : []
+  }
+
+  /** Lists the server stops whose breakpoints the editor has set in the page too, those that wait in the Vite dev server's process among them. Called where a page pause names a breakpoint. @example this.serverStopsInPage()[0]?.source.path // 'app/actions.ts' */
+  private serverStopsInPage(): PageBreakpointStop[] {
+    return [...this.moduleStops, ...this.waitingServerStops()].filter(
+      (stop) => stop.participant === 'server',
+    )
+  }
+
+  /** Says whether the page's own pause told that it stands at the place of a page stop: one that was admitted and waits for the debugger's word, or one that waits for its turn. A pause that is being continued is the one before. Called by {@link serverStopOfBrowserPause} and {@link serverStopsToTellApart}. @example this.standsAtPageStop() // false while the page's word is still on its way */
+  private standsAtPageStop(): boolean {
+    const { stopped } = this.participants.browser
+    return (
+      (stopped !== undefined && stopped.generation === undefined) ||
+      this.pendingCdpStops.has('browser')
+    )
+  }
+
+  /**
+   * Waits for what {@link holdsBrowserStopForRegistration} found missing, the browser adapter's answers to the registrations or the page's own pause, journals `breakpoint.browser-stop-held` (the pause's ids, the declared stops it waited for, whether every answer came and whether the page resumed meanwhile) and hands the `stopped` event back to {@link onEvent}, which judges it by the ordinary rules: a pause whose ids now all name server stops' breakpoints is resumed as their copy, any other still ends the run. An event whose pause the page resumed meanwhile is dropped.
    * @param session - The browser session that sent the event.
    * @param event - The held `stopped` event.
-   * @param awaiting - The declared server stops whose registration in this session awaited its answer.
+   * @param awaiting - The declared server stops whose registration in this session awaited its answer, or whose breakpoints the pause names.
    * @param continuedAtHold - The session's count of `continued` events when the event was held ({@link continuedCount}). js-debug sends a `continued` for every resume of its thread, on the channel and in the order of its `stopped` events, so one counted since then ended the pause the event announced (or announced a refresh of it, whose new `stopped` is judged on its own), and the event is journaled and dropped, never judged. The resume of a pause before the held one, the debugger's own pauses included, was announced before the held `stopped` and is not counted, however late the page's own events arrive (natively they come after the adapter's, Cycle 0046; Cycle 0136 review).
    * @example this.track(this.releaseHeldBrowserStop(session, event, awaiting, this.continuedCount(session)))
    */
@@ -16539,11 +16592,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     awaiting: readonly PageBreakpointStop[],
     continuedAtHold: number,
   ): Promise<void> {
-    let isEveryAnswerIn = true
+    const body: DebugProtocol.StoppedEvent['body'] = event.body
+    const isEveryAnswerIn = (): boolean =>
+      awaiting.every((stop) => !stop.breakpoint?.awaitsAnswer(session))
     try {
       await waitUntil(
-        () => awaiting.every((stop) => !stop.breakpoint?.awaitsAnswer(session)),
-        'the browser adapter’s answer to a server stop’s breakpoint registration',
+        () =>
+          isEveryAnswerIn() &&
+          !this.serverStopsToTellApart(session, body.hitBreakpointIds ?? [])
+            .length,
+        'the browser adapter’s answer to a server stop’s breakpoint registration, or the page’s own pause',
         BROWSER_STOP_REGISTRATION_ANSWER_MS,
         this.abort.signal,
         SERVER_RENDER_PAUSE_POLL_MS,
@@ -16552,16 +16610,14 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       if (this.abort.signal.aborted) return
       if (!(error instanceof WaitTimeoutError)) throw error
       // Past the bound the pause is judged as it is: an id still unplaced keeps the failure.
-      isEveryAnswerIn = false
     }
     if (this.cleaning) return
-    const body: DebugProtocol.StoppedEvent['body'] = event.body
     const isResumedMeanwhile = this.continuedCount(session) !== continuedAtHold
     this.evidence.record('breakpoint.browser-stop-held', {
       sessionId: session.id,
       hitBreakpointIds: body.hitBreakpointIds,
       awaitedStops: awaiting.map((stop) => stop.declaredIndex),
-      answered: isEveryAnswerIn,
+      answered: isEveryAnswerIn(),
       resumedMeanwhile: isResumedMeanwhile,
     })
     // The page ran on while the event was held: its pause is over, and judging it now would resume or fail on a pause that no longer exists.
@@ -16597,10 +16653,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private awaitingBrowserRegistrations(
     session: vscode.DebugSession,
   ): PageBreakpointStop[] {
-    return [...this.moduleStops, ...this.waitingServerStops()].filter(
-      (stop) =>
-        stop.participant === 'server' &&
-        stop.breakpoint?.awaitsAnswer(session) === true,
+    return this.serverStopsInPage().filter(
+      (stop) => stop.breakpoint?.awaitsAnswer(session) === true,
     )
   }
 
@@ -16609,7 +16663,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * The editor sends every breakpoint to every debug session, so a server stop's breakpoint is set in the browser session as well. The page holds a stub of a `"use server"` module (the client's reference to each exported action), and when the stub's source map maps the stop's line, the debugger pauses the page there when the stub is evaluated and reports a `stopped` whose breakpoint ids name that breakpoint. A pause that names no id, or also a breakpoint that is not a server stop's, is left to the run's own rules.
    * @param session - The browser session that sent the event.
    * @param body - The event's body: its thread and the adapter's ids of the breakpoints it hit.
-   * @returns The server stop whose breakpoint every hit id names, while the browser holds no pause, queued stop or unacknowledged continuation of its own; `undefined` otherwise, also for a pause that was admitted at the place of a page stop: the debugger may have put both breakpoints there and name only the one it set first.
+   * @returns The server stop whose breakpoint every hit id names, while the browser holds no pause, queued stop or unacknowledged continuation of its own; `undefined` otherwise, also for a pause at the place of a page stop, where the debugger may have put both breakpoints. The page's own pause was read by then, whichever of the two events came first ({@link holdsBrowserStopForRegistration}).
    * @example
    * ```ts
    * this.serverStopOfBrowserPause(session, { reason: 'breakpoint', threadId: 1, hitBreakpointIds: [12] }) // the server stop declared at app/actions.ts:27 whose breakpoint the browser adapter calls 12
@@ -16623,8 +16677,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (
       !Number.isInteger(body.threadId) ||
       this.browserHoldsOwnPause() ||
-      this.participants.browser.stopped ||
-      this.pendingCdpStops.has('browser')
+      this.standsAtPageStop()
     )
       return undefined
     return this.serverStopOfEveryBreakpoint(
@@ -16862,10 +16915,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   ): ServerStopPlace | undefined {
     // An id the page's adapter gave a server stop's breakpoint names it also where the page bound it at a place the stop refuses (F2).
     const serverStopOf = (id: number): ServerStopPlace | undefined =>
-      [...this.moduleStops, ...this.waitingServerStops()].find(
-        (stop) =>
-          stop.participant === 'server' &&
-          stop.breakpoint?.wasAnsweredWith(session, id) === true,
+      this.serverStopsInPage().find(
+        (stop) => stop.breakpoint?.wasAnsweredWith(session, id) === true,
       )
     // Every breakpoint the pause hit must be a server stop's, so a breakpoint of the page's own is never resumed past.
     return hitIds.length > 0 && hitIds.every((id) => serverStopOf(id))
