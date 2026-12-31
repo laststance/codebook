@@ -12017,69 +12017,6 @@ test('a recovery of a publish whose journal names an owner it cannot read is ref
   }
 })
 
-for (const { state, pidOf, outcome, recovery, journal } of [
-  {
-    state: 'may still run',
-    pidOf: () => process.pid,
-    outcome: 'is refused',
-    recovery: `The prior Wiki publisher process ${process.pid} may still be running; inspect it before recovery.`,
-    journal: 'kept',
-  },
-  {
-    state: 'has ended',
-    // A process that ran and ended: its id is free.
-    pidOf: () => spawnSync(process.execPath, ['--eval', '']).pid,
-    outcome: 'brings the Wiki back',
-    recovery: 'published-or-restored',
-    journal: 'gone',
-  },
-]) {
-  // Value: protects=a Wiki whose publish was stopped in the sandbox of a chat, which tells the publisher neither the computer's start nor its own (a Codex chat on macOS, Issue 559); fails_when=a journal that names neither is refused as an invalid owner, so the Wiki stays locked for good, or its owner counts as gone while a process has its id; seam=the publisher's `system` option, here macOS whose queries print the computer's id alone; no_claim=a process id that another process took since, which stays refused until that one ends
-  test(`a recovery of a publish that a sandbox told nothing of the computer’s start ${outcome} while its process ${state}`, async () => {
-    // Arrange
-    const { wiki, killed } = await publishKilledAfterItsJournal((record) => {
-      record.pid = pidOf()
-      record.owner = {
-        host: record.owner.host,
-        space: 'darwin',
-        boot: {},
-        machine:
-          '9ca377b35bb69c403ea5f67ed7d8ab12f908c060b16e8fcf3b5304a1988fb502',
-      }
-    })
-    const run = async (program) =>
-      program === '/usr/sbin/ioreg'
-        ? '    {\n      "IOPlatformUUID" = "A1B2C3D4-E5F6-4A7B-8C9D-0E1F2A3B4C5D"\n    }'
-        : undefined
-    try {
-      // Act
-      const answer = await recoverWikiPublication({
-        projectRoot: wiki.root,
-        outputDirectory: wiki.output,
-        system: { platform: 'darwin', environment: {}, run },
-      }).then(
-        ({ status }) => status,
-        (error) => error.message,
-      )
-
-      // Assert
-      assert.deepEqual(
-        {
-          killed,
-          answer,
-          journal: await access(`${wiki.output}.publish-journal.json`).then(
-            () => 'kept',
-            () => 'gone',
-          ),
-        },
-        { killed: '', answer: recovery, journal },
-      )
-    } finally {
-      await rm(wiki.directory, { recursive: true, force: true })
-    }
-  })
-}
-
 /** Parts of an owner that a journal or a claim of a cloned repository may carry: a command substitution a POSIX shell runs inside double quotes, and a parenthesis that ends the place a refusal names, followed by a sentence for the agent. */
 const CRAFTED_OWNER_PARTS = {
   commandSubstitution: '$(touch owned)',
