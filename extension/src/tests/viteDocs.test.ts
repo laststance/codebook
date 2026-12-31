@@ -75,6 +75,7 @@ test('the Vite quick start gives the call order, the copy sources and the limits
     'Poll the run resource it names until the run reads ready, paused or an error',
     'codebook_action repository-click',
     'At each pause read inspectionUri and sourceUri',
+    'A stop with hold set to record (API 1.43, configuration version 3) never pauses',
   ])
   assert.ok(limits.some((line) => line.includes('Vite major 4 to 8')))
   assert.ok(limits.some((line) => line.includes('not honored')))

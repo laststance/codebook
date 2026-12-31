@@ -584,7 +584,8 @@ export function viteHelp() {
         'codebook_start: profile repository-browser, the configuration above with the copied values and a stable key; the answer is a receipt with a run id.',
         'Poll the run resource it names until the run reads ready, paused or an error: preparation starts Vite, seals the stops and opens the app.',
         'codebook_action repository-click: copy the run id and revision from the run resource (its nextActions), send it once with a stable action key.',
-        `At each pause read inspectionUri and sourceUri and ${EXPLAIN_A_STOP}. Then codebook_continue with the continueArguments of the current run resource. A stop with hold set to record (API 1.43) never pauses: do not wait for it and do not call codebook_continue for it; after the operation's result read recordedStops and the recorded observations, then explain them.`,
+        `At each pause read inspectionUri and sourceUri and ${EXPLAIN_A_STOP}. Then codebook_continue with the continueArguments of the current run resource.`,
+        "A stop with hold set to record (API 1.43, configuration version 3) never pauses: do not wait for it and do not call codebook_continue for it; after the operation's result read recordedStops and the recorded observations, then explain them.",
       ],
     },
     viteSupport: {

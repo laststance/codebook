@@ -402,7 +402,16 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       SOURCE_RANGE_RULE,
     ],
     tellTheLearnerFirst: BROWSER_DUTIES,
-    callsToFirstStop: [{ from: 'viteQuickStart.callOrder' }],
+    // Every call but the last entry: it is about recorded stops, which a version 1 configuration as the example refuses, and stands in operationsQuickStart too.
+    callsToFirstStop: [
+      { from: 'viteQuickStart.callOrder', beginning: 'codebook_status:' },
+      { from: 'viteQuickStart.callOrder', beginning: 'codebook_sources, then' },
+      { from: 'viteQuickStart.callOrder', beginning: 'codebook_publish_book:' },
+      { from: 'viteQuickStart.callOrder', beginning: 'codebook_start:' },
+      { from: 'viteQuickStart.callOrder', beginning: 'Poll the run resource' },
+      { from: 'viteQuickStart.callOrder', beginning: 'codebook_action' },
+      { from: 'viteQuickStart.callOrder', beginning: 'At each pause' },
+    ],
   },
 }
 
@@ -568,6 +577,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   sequence: 'the run in detail',
   servers:
     'the two servers Codebook starts for the page, their addresses and variables',
+  serverAnswer: 'how long a first compile may take',
   serverRenderErrors: 'errors of a server render, each with its fix',
   serverRenderMigration: 'server renders with an older configuration',
   serverRenderQuickStart:
