@@ -2795,6 +2795,26 @@ export async function deployAntigravitySkill(
 }
 
 /**
+ * Installs or updates only a receipted user skill in the open skill folder that Codex reads, when its setup is requested; the same work as {@link deployCursorSkill}, for `~/.agents/skills/codebook/SKILL.md` and the `codex-skill` receipt. Called by the Codex setup of **Codebook: Set Up AI Chat** and by the skill step of an LLM Wiki request that goes to Codex.
+ * Other agents read that folder too, so a skill another installation placed stays untouched and the setup refuses with the same sentence as for any skill Codebook does not own.
+ * @param extensionPath - The running installation, whose bundled skill is deployed.
+ * @param storageRoot - Codebook's private storage, which holds the receipt (`codex-skill`) and the storage lock.
+ * @param homeRoot - The home folder whose `.agents/skills/codebook/SKILL.md` is managed, whatever `CODEX_HOME` says; tests pass a temporary one.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
+ * @returns What was done ({@link CursorSkillResult}): `installed`, `updated`, `restored` or `current`.
+ * @throws As {@link deployCursorSkill}, with sentences that name Codex.
+ * @example await deployCodexSkill('/ext', '/private', '/home') // => { status: 'installed', path, sha256, version }
+ */
+export async function deployCodexSkill(
+  extensionPath: string,
+  storageRoot: string,
+  homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
+): Promise<CursorSkillResult> {
+  return deployForHost('codex', extensionPath, storageRoot, homeRoot, options)
+}
+
+/**
  * Runs the learner's setup of the skill for one host, for {@link deployCursorSkill} and {@link deployDevinSkill}.
  * @param host - The editor the setup is for.
  * @returns What was done ({@link CursorSkillResult}).
@@ -3445,6 +3465,25 @@ export async function verifyManagedAntigravitySkill(
 }
 
 /**
+ * Checks a prior Codex setup before it is relied on again; the same work as {@link verifyManagedCursorSkill}, for the Codex skill and its `codex-skill` receipt. Called by the window-load refresh of the Codex setup and by the skill step of an LLM Wiki request that goes to Codex.
+ * @param extensionPath - The running installation.
+ * @param storageRoot - Codebook's private storage.
+ * @param homeRoot - The home folder whose `.agents/skills/codebook/SKILL.md` is managed.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
+ * @returns `current` for this installation's or a newer window's skill, `updated` after the implicit update.
+ * @throws As {@link verifyManagedCursorSkill}, with sentences that name Codex.
+ * @example await verifyManagedCodexSkill('/ext', '/private', '/home')
+ */
+export async function verifyManagedCodexSkill(
+  extensionPath: string,
+  storageRoot: string,
+  homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
+): Promise<CursorSkillResult> {
+  return verifyForHost('codex', extensionPath, storageRoot, homeRoot, options)
+}
+
+/**
  * Tells whether the receipt of the Claude Code skill says Codebook has the skill installed, so the refresh at window load checks the skill only when there is one: a removal leaves the receipt with `installed: false`, and checking then would warn about a skill the learner removed on purpose.
  * @param storageRoot - Codebook's private storage, which holds the `claude-skill` receipt.
  * @param homeRoot - The home folder whose `.claude/skills/codebook/SKILL.md` is managed.
@@ -3490,7 +3529,22 @@ export function hasInstalledDevinSkill(
 }
 
 /**
- * Reads the receipt of one host's skill for {@link hasInstalledClaudeSkill}, {@link hasInstalledAntigravitySkill} and {@link hasInstalledDevinSkill}.
+ * Tells whether the receipt of the Codex skill says Codebook has the skill installed, so the refresh at window load checks the skill only when there is one, as {@link hasInstalledClaudeSkill} does for Claude Code.
+ * @param storageRoot - Codebook's private storage, which holds the `codex-skill` receipt.
+ * @param homeRoot - The home folder whose `.agents/skills/codebook/SKILL.md` is managed.
+ * @returns `true` when the receipt says `installed`; `false` without a receipt and after a removal.
+ * @throws With the sentence of an invalid record, as the reconnect does for a receipt it cannot read.
+ * @example await hasInstalledCodexSkill('/private', '/home') // => false after Codebook: Remove Managed Codex Setup
+ */
+export function hasInstalledCodexSkill(
+  storageRoot: string,
+  homeRoot = homedir(),
+): Promise<boolean> {
+  return hasInstalledForHost('codex', storageRoot, homeRoot)
+}
+
+/**
+ * Reads the receipt of one host's skill for {@link hasInstalledClaudeSkill}, {@link hasInstalledAntigravitySkill}, {@link hasInstalledDevinSkill} and {@link hasInstalledCodexSkill}.
  * @param host - The editor whose receipt is read.
  * @returns Whether the receipt says `installed`.
  * @example await hasInstalledForHost('antigravity', '/private', '/home')
@@ -3900,6 +3954,23 @@ export async function removeManagedAntigravitySkill(
   options?: SkillDeploymentOptions,
 ): Promise<CursorSkillRemoval> {
   return removeForHost('antigravity', storageRoot, homeRoot, options)
+}
+
+/**
+ * Removes only the exact receipted Codex skill after an explicit user command; the same work as {@link removeManagedCursorSkill}, for the Codex skill and its `codex-skill` receipt. Called by **Codebook: Remove Managed Codex Setup**.
+ * @param storageRoot - Codebook's private storage, which holds the receipt and the storage lock.
+ * @param homeRoot - The home folder whose `.agents/skills/codebook/SKILL.md` is managed.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
+ * @returns How the removal ended ({@link CursorSkillRemoval}): `removed`, `already-removed` or `not-installed`.
+ * @throws As {@link removeManagedCursorSkill}, with sentences that name Codex.
+ * @example await removeManagedCodexSkill('/private', '/home') // => { status: 'removed', path, sha256, version }
+ */
+export async function removeManagedCodexSkill(
+  storageRoot: string,
+  homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
+): Promise<CursorSkillRemoval> {
+  return removeForHost('codex', storageRoot, homeRoot, options)
 }
 
 /**

@@ -21,10 +21,12 @@ import type * as CursorSkillModule from '../cursorSkillDeployment'
 import {
   deployAntigravitySkill,
   deployClaudeSkill,
+  deployCodexSkill,
   deployCursorSkill,
   deployDevinSkill,
   removeManagedAntigravitySkill,
   removeManagedClaudeSkill,
+  removeManagedCodexSkill,
   removeManagedCursorSkill,
   removeManagedDevinSkill,
   SKILL_REFERENCE_MAX_BYTES,
@@ -278,6 +280,18 @@ test('all four managed user-skill hosts deploy byte-exact sibling references wit
         ),
       remove: () =>
         removeManagedAntigravitySkill(paths.storageRoot, paths.homeRoot),
+    },
+    {
+      name: 'codex',
+      skillDir: join(paths.homeRoot, '.agents', 'skills', 'codebook'),
+      storageDir: join(paths.storageRoot, 'codex-skill'),
+      deploy: () =>
+        deployCodexSkill(
+          paths.extensionPath,
+          paths.storageRoot,
+          paths.homeRoot,
+        ),
+      remove: () => removeManagedCodexSkill(paths.storageRoot, paths.homeRoot),
     },
   ] as const
 
