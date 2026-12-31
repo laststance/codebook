@@ -22,11 +22,12 @@ type ServerAnswerWaitOptions = {
 export class ServerAnswerWait {
   private open?: {
     startedAtMs: number
-    heldSinceMs?: number
     /** How much the server had printed when it began this work, or went on with it after a pause. */
     printedBefore: number
   }
   private endedAtMs?: number
+  /** Since when the program stands at a pause, whether or not the server owes something: the browser can tell of its request after the debugger told of the pause that the request led to. */
+  private heldSinceMs?: number
 
   constructor(private readonly options: ServerAnswerWaitOptions) {}
 
@@ -48,35 +49,38 @@ export class ServerAnswerWait {
   /** The moment from which the seconds of the open wait count, moved on by the time at pauses; `undefined` while none is open. */
   get startedAtMs(): number | undefined {
     if (!this.open) return undefined
-    const { startedAtMs, heldSinceMs } = this.open
-    return heldSinceMs === undefined
-      ? startedAtMs
-      : startedAtMs + Date.now() - heldSinceMs
+    const heldMs =
+      this.heldSinceMs === undefined ? 0 : Date.now() - this.heldSinceMs
+    return this.open.startedAtMs + heldMs
   }
 
-  /** Begins the wait, right before the request; a request that follows from the same one (a redirect) changes nothing. @example wait.begin() */
+  /** Begins the wait, right before the request; a request that follows from the same one (a redirect) changes nothing. At a pause it begins standing still, and its time is given when the pause is continued. @example wait.begin() */
   begin(): void {
     if (this.open) return
     this.open = {
       startedAtMs: Date.now(),
       printedBefore: this.options.printedBytes(),
     }
-    this.options.moveDeadlines(SERVER_ANSWER_LIMIT_MS)
+    // What the pause had lasted before is no part of this wait.
+    if (this.heldSinceMs !== undefined) this.heldSinceMs = Date.now()
+    else this.options.moveDeadlines(SERVER_ANSWER_LIMIT_MS)
   }
 
   /** Stops the clock and gives back the time that was not needed so far: the learner reads at a pause. A second call while it stands still does nothing. @example wait.hold() */
   hold(): void {
-    if (!this.open || this.open.heldSinceMs !== undefined) return
+    if (this.heldSinceMs !== undefined) return
     const leftMs = this.leftMs()
-    this.open.heldSinceMs = Date.now()
-    this.options.moveDeadlines(-leftMs)
+    this.heldSinceMs = Date.now()
+    if (this.open) this.options.moveDeadlines(-leftMs)
   }
 
   /** Starts the clock again with the time that was left, when the pause is continued. @example wait.release() */
   release(): void {
-    if (this.open?.heldSinceMs === undefined) return
-    this.open.startedAtMs += Date.now() - this.open.heldSinceMs
-    this.open.heldSinceMs = undefined
+    if (this.heldSinceMs === undefined) return
+    const heldMs = Date.now() - this.heldSinceMs
+    this.heldSinceMs = undefined
+    if (!this.open) return
+    this.open.startedAtMs += heldMs
     // Code of the page ran up to the pause, so what was compiled for it is compiled.
     this.open.printedBefore = this.options.printedBytes()
     this.options.moveDeadlines(this.leftMs())
@@ -84,8 +88,9 @@ export class ServerAnswerWait {
 
   /** Ends the wait and gives back the time that was not needed, unless a pause did already. @example wait.end() */
   end(): void {
-    this.hold()
     if (!this.open) return
+    if (this.heldSinceMs === undefined)
+      this.options.moveDeadlines(-this.leftMs())
     this.open = undefined
     this.endedAtMs = Date.now()
   }

@@ -1583,7 +1583,7 @@ function isWindowAwaited({ record, runtime }: RunReading): boolean {
 }
 
 /**
- * Words what a run waits for: the editor window, the next stop of a server render, or what stands between a browser run and its entry page ({@link waitOfRun}).
+ * Words what a run waits for: the editor window, the next stop of a server render, and what stands between a browser run and its entry page ({@link waitOfRun}), such as the answer that the next stop comes with.
  * Called by {@link StudyService.state} for the run's `message`.
  * @param reading - The run as it was read ({@link StudyService.readRun}).
  * @returns The sentence; `undefined` when the run waits for nothing it has a sentence for.
@@ -1591,7 +1591,11 @@ function isWindowAwaited({ record, runtime }: RunReading): boolean {
  */
 function waitingMessageOf(reading: RunReading): string | undefined {
   if (isWindowAwaited(reading)) return WINDOW_AWAITED_MESSAGE
-  return reading.runtime?.renderMessage ?? preparationWaitOf(reading)?.text
+  const sentences = [
+    reading.runtime?.renderMessage,
+    preparationWaitOf(reading)?.text,
+  ].filter(Boolean)
+  return sentences.length ? sentences.join(' ') : undefined
 }
 
 /**
@@ -7106,7 +7110,7 @@ export class StudyService {
    * Tells the chat how long a browser run may still prepare, by Codebook's own clock; read by {@link StudyService.state}. A fresh clock reading guides preparation polling without changing durable evidence identity, so it is no part of the material.
    * @param reading - The run as it was read ({@link StudyService.readRun}).
    * @param isPreparing - Whether the resource reads `preparing`.
-   * @returns When the state was read, the time left, and for how long the run has waited for what its `message` says; none for a run that does not prepare, or of another profile.
+   * @returns When the state was read and the time left while the run prepares, and for how long it has waited for what its `message` says, also between two stops of the entry page; none for a run of another profile.
    * @example this.preparationClock(reading, false) // => { observedAt: undefined, preparationRemainingMs: undefined }
    */
   private preparationClock(
@@ -7117,16 +7121,19 @@ export class StudyService {
     preparationRemainingMs: number | undefined
     waitedSeconds?: number
   } {
-    if (reading.record.profile !== REPOSITORY_BROWSER_PROFILE || !isPreparing)
-      return { observedAt: undefined, preparationRemainingMs: undefined }
+    const isBrowserRun = reading.record.profile === REPOSITORY_BROWSER_PROFILE
     const observedAtMs = this.now()
     const wait = preparationWaitOf(reading)
     return {
-      observedAt: new Date(observedAtMs).toISOString(),
-      preparationRemainingMs: Math.max(
-        0,
-        this.preparationDeadlineMs(reading) - observedAtMs,
-      ),
+      ...(isBrowserRun && isPreparing
+        ? {
+            observedAt: new Date(observedAtMs).toISOString(),
+            preparationRemainingMs: Math.max(
+              0,
+              this.preparationDeadlineMs(reading) - observedAtMs,
+            ),
+          }
+        : { observedAt: undefined, preparationRemainingMs: undefined }),
       ...(wait && {
         waitedSeconds: Math.max(
           0,

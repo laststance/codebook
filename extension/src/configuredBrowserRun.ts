@@ -3559,19 +3559,21 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Tells what the run waits for while it is on its way to the entry page, and since when.
    * Called by {@link view}.
    * @returns
-   * - While the server owes the page or the first bundle: that, counted from the request, the time at pauses left out
+   * - While the server owes the page or the first bundle: that, counted from the request, the time at pauses left out; also between two stops of the entry page, whichever side the next one is on
    * - While the run prepares otherwise: its setup step
-   * - Nothing at a pause, and once the entry page stands there
+   * - Nothing at a pause, once the entry page stands there, and once the run failed
    * @example this.preparationWaitView() // => { preparationWait: { text: 'The development server has not answered /shop yet.', startedAtMs: 1767139200000 } }
    */
   private preparationWaitView(): Pick<
     ConfiguredRuntimeView,
     'preparationWait'
   > {
+    // The wait itself knows whether the server owes something: the status names a stop that is waited for, too.
     const isWaiting =
+      this.serverAnswer.isOpen ||
       this.status === 'preparing' ||
       (this.entryLoad !== undefined && this.status === 'resuming')
-    if (!isWaiting || this.acceptedStop) return {}
+    if (!isWaiting || this.acceptedStop || this.status === 'failed') return {}
     const { step, sinceMs } =
       this.definition.configuration.adapter === 'next-dev-webpack'
         ? this.nextStep

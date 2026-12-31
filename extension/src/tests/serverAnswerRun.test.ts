@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 
+import type { RuntimeControl } from '../runtime'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
+import {
+  armedServerThenBrowser,
+  serverThenBrowserHarness,
+} from './utils/entryBrowserStopHarness'
 import {
   armedEntry,
   entryControl,
@@ -17,18 +22,22 @@ const COMPILING = '○ Compiling /reception/page ...\n'
  * Opens a run with one stop in the render of its entry page, whose clock the test drives, with the limits that the service gives every run: 300 s to prepare and 600 s in all.
  * @param context - The test, which owns the clock.
  * @param extra - Harness options beside those.
+ * @param openHarness - Opens the harness; one with a single stop on the server without it.
  * @returns The harness; `pass` to let time go by for the run's clock and its timers; `print` for what the server has said; and `movedMs`, by how much the service's end of the run stands later than at first.
  */
 async function runWithClock(
   context: TestContext,
   extra: Parameters<typeof entryRenderHarness>[1] = {},
+  openHarness = (
+    options: Parameters<typeof entryRenderHarness>[1],
+    control: RuntimeControl,
+  ) => entryRenderHarness(context, options, control),
 ) {
   let nowMs = Date.now()
   context.mock.method(Date, 'now', () => nowMs)
   let output = READY
   let movedMs = 0
-  const harness = await entryRenderHarness(
-    context,
+  const harness = await openHarness(
     { sharedDate: true, serverOutput: () => output, ...extra },
     {
       ...entryControl(context),
@@ -456,4 +465,66 @@ test('a hit of another route leaves the page its 20 s after a late answer', asyn
     harness.run.view().failures[0]!,
     /^SERVER_STOP_NOT_REACHED: The page did not reach declared stop src\/theme\.ts:1 within 20 s of the server's answer\./,
   )
+})
+
+// Value: protects=the end of the run that the learner reads at a stop of the entry page, when the debugger tells of the pause before the browser tells of its request: the time they read is no work of the server, and the server has its whole time from the Continue on; fails_when=the run's end stands 15 minutes too late at the pause, or the minutes at the stop are taken from the server and added to the run; no_claim=which of the two channels is quicker in a real editor
+test('a request that the browser reports only at a pause gives the server its time from the Continue on', async (context) => {
+  // Arrange
+  const run = await runWithClock(context)
+  const { harness } = run
+  const prepared = harness.run.prepare()
+  const { pause } = await heldEntryPause(harness)
+
+  // Act
+  browserNetwork.asks(run)
+  const movedAtStopMs = run.movedMs()
+  run.pass(60)
+  await harness.run.continue('server', pause)
+  const movedAfterStopMs = run.movedMs()
+  run.pass(100)
+  browserNetwork.hasAnswer(run)
+  harness.setDocumentReadyState('complete')
+  await prepared
+
+  // Assert
+  assert.equal(movedAtStopMs, 0)
+  assert.equal(movedAfterStopMs, 900_000)
+  assert.equal(run.movedMs(), 100_000)
+})
+
+// Value: protects=a learner who has continued the server's stop of the entry page and waits for the page's: they read what the run waits for and for how long; fails_when=the Application view and the chat have nothing to say for minutes because the run waits for a stop, not for the page; no_claim=how the view draws it
+test('between a stop of the server and one of the page the run says that the server still owes the page', async (context) => {
+  // Arrange
+  const run = await runWithClock(context, {}, (options, control) =>
+    serverThenBrowserHarness(context, control, options),
+  )
+  const { harness } = run
+  harness.suppressNextPause()
+  const prepared = harness.run.prepare().catch(() => undefined)
+  await armedServerThenBrowser(harness)
+  browserNetwork.asks(run)
+  harness.server!.hit({ route: '/reception' })
+  const { pause } = await waitUntil(
+    () => harness.run.view().participants.server?.snapshot,
+    'the pause on the server',
+  )
+  run.pass(30)
+
+  // Act
+  await harness.run.continue('server', pause)
+  const continuedAtMs = run.nowMs()
+  run.pass(120)
+  const { status, preparationWait } = harness.run.view()
+
+  // Assert
+  assert.equal(status, 'acting')
+  assert.deepEqual(
+    { ...preparationWait },
+    {
+      text: 'The development server has not answered /reception yet.',
+      startedAtMs: continuedAtMs,
+    },
+  )
+  await harness.run.stop()
+  await prepared
 })

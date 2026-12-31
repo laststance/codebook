@@ -115,3 +115,44 @@ test('a late answer is waited for, and the page then has its usual time', (conte
     },
   )
 })
+
+// Value: protects=the server's whole time, and the end of the run that the learner reads, when the news of the request comes after the news of the pause it led to; fails_when=a wait that begins at a pause runs while the learner reads, or moves the run's end there; no_claim=which news comes first
+test('a wait that begins at a pause stands still until the pause is continued', (context) => {
+  // Arrange
+  const { wait, pass, moved } = waitWithClock(context)
+  wait.hold()
+  pass(40)
+
+  // Act
+  wait.begin()
+  pass(60)
+  const movedAtPause = moved()
+  const leftAtPause = wait.leftMs()
+  wait.release()
+  const startedAtMs = wait.startedAtMs
+  pass(10)
+  wait.end()
+
+  // Assert
+  assert.equal(movedAtPause, 0)
+  assert.equal(leftAtPause, 900_000)
+  assert.equal(startedAtMs, 1_000_000 + 100_000)
+  assert.equal(moved(), 10_000)
+})
+
+// Value: protects=the request after a pause that no wait was open for; fails_when=a pause that is over still holds the next wait, so the run's limits run out while the server works; no_claim=none
+test('a pause that was continued before the request holds nothing back', (context) => {
+  // Arrange
+  const { wait, pass, moved } = waitWithClock(context)
+  wait.hold()
+  pass(40)
+  wait.release()
+
+  // Act
+  wait.begin()
+  pass(30)
+  wait.end()
+
+  // Assert
+  assert.equal(moved(), 30_000)
+})
