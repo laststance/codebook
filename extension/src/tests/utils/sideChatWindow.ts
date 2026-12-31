@@ -35,7 +35,7 @@ type CodexCall = Pick<
  * Loads the real activation boundary as one editor window whose Claude Code and Codex steps are recorders, so a test reads what the window asked of them and what the learner was told, without touching a user profile.
  * The Copilot Chat setup runs as in the editor with the server, the studies and the readers replaced; the Claude Code extension's folder is `/claude-code` when it is installed, the Codex extension's `/codex`.
  * @param context - The test, which deactivates the window and removes its temporary folder afterwards.
- * @param options - `appName` the editor's name (VS Code when left out); `uriScheme` its URI scheme (`devin` makes a Devin Desktop window); `isClaudeCodeInstalled` whether the Claude Code extension is installed; `isCodexInstalled` the same for the Codex extension; `codexSetUp` what the Codex setup does instead of ending at once without a notice; `nodeSetting` the value of `codebook.nodeExecutable`; `openedFolders` the paths of the folders the window has open; `setUpFailure` what the Claude Code setup throws; `projectServerNotice` the notice the Claude Code setup resolves with; `serverStartHold` holds the Copilot Chat part of Set Up AI Chat at its server start (`reached` is called when it got there, it goes on once `released` settles).
+ * @param options - `appName` the editor's name (VS Code when left out); `uriScheme` its URI scheme (`devin` makes a Devin Desktop window); `isClaudeCodeInstalled` whether the Claude Code extension is installed; `isCodexInstalled` the same for the Codex extension; `codexSetUp` what the Codex setup does instead of ending at once without a notice; `claudeSetUpHold` holds the Claude Code setup, as `serverStartHold` does the Copilot Chat part; `refreshFailure` what the refresh of both chats throws at window load; `nodeSetting` the value of `codebook.nodeExecutable`; `openedFolders` the paths of the folders the window has open; `setUpFailure` what the Claude Code setup throws; `projectServerNotice` the notice the Claude Code setup resolves with; `serverStartHold` holds the Copilot Chat part of Set Up AI Chat at its server start (`reached` is called when it got there, it goes on once `released` settles).
  * @returns The window's commands and folders, what its Claude Code steps were asked, the order those steps ran in (`claudeSteps`), the same for the Codex extension (`codexCalls`, and `chatSteps` for the order of both), the context keys it set, what the learner was shown (also in order), `answerRemovalWith`, which sets the button the removal's modal question answers (none at first), and `withdrawMcpProviderRegistration`, after which every Set Up AI Chat run that starts ends at once with a failure.
  * @example const window = await sideChatWindow(context, { isClaudeCodeInstalled: true })
  */
@@ -47,6 +47,8 @@ export async function sideChatWindow(
     isClaudeCodeInstalled?: boolean
     isCodexInstalled?: boolean
     codexSetUp?: () => Promise<{ configPath: string; useNotices: string[] }>
+    claudeSetUpHold?: { reached: () => void; released: Promise<void> }
+    refreshFailure?: Error
     nodeSetting?: string
     openedFolders?: string[]
     setUpFailure?: Error
@@ -271,6 +273,8 @@ export async function sideChatWindow(
         claudeRemovalMessage,
         setUpClaudeCode: async (input: ClaudeCodeSetupInput) => {
           await recordCall(setUpCalls, input)
+          options.claudeSetUpHold?.reached()
+          await options.claudeSetUpHold?.released
           claudeSteps.push('set up')
           chatSteps.push('set up Claude Code')
           setUpWorkspaceFolders.push(input.workspaceFolders)
@@ -279,6 +283,7 @@ export async function sideChatWindow(
         },
         refreshClaudeCode: async (input: ClaudeCodeSetupInput) => {
           await recordCall(refreshCalls, input)
+          if (options.refreshFailure) throw options.refreshFailure
           return 'refreshed'
         },
         removeClaudeCodeSetup: async (input: ClaudeCodeSetupInput) => {
@@ -302,6 +307,7 @@ export async function sideChatWindow(
         },
         refreshCodex: async (input: CodexSetupInput) => {
           await recordCodexCall(codexCalls.refresh, input)
+          if (options.refreshFailure) throw options.refreshFailure
           return 'refreshed'
         },
         removeCodexSetup: async (input: CodexSetupInput) => {

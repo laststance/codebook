@@ -8,6 +8,8 @@ export interface SideChatWords {
   setUpRefused: string
   /** The start of the warning for a setup that could not follow this installation at window load; the reason follows it. */
   refreshRefused: string
+  /** The end of that warning in a window without the chat's extension, where the setup command skips the chat and the removal command is hidden. */
+  extensionGone: string
   /** The modal question of the removal: what goes, who else uses it and what stays. */
   removalQuestion: string
   /** The button that confirms it. */
@@ -64,7 +66,7 @@ interface SideChatSetup {
  * @param window - See {@link SideChatWindow}.
  * @returns
  * - `setUpIfInstalled`: never rejects. A refusal is one warning, so it neither fails the setup of the chat before it nor stops the one after it
- * - `refreshAtLoad`: never rejects; does nothing outside VS Code
+ * - `refreshAtLoad`: never rejects; does nothing outside VS Code. It also runs without the chat's extension, because the chat's command line program uses the same files
  * - `remove`: asks first; then ends the Wiki skill steps and waits for every running setup, so that the removal is the last step
  * @example
  * const codexSetup = createSideChatSetup(CODEX_WORDS, { isInstalled, setUp, refresh, remove }, window)
@@ -77,16 +79,12 @@ export function createSideChatSetup(
 ): SideChatSetup {
   let removalsBegun = 0
   let removalsInFlight = 0
-  const warnOf = (whatHappened: string, error: unknown): void => {
-    void window.showNotice(
-      'warning',
-      noticeWithSetupStep(
-        whatHappened,
-        error,
-        `Run ${SET_UP_AI_CHAT_COMMAND} again.`,
-      ),
+  const noticeOf = (whatHappened: string, error: unknown): string =>
+    noticeWithSetupStep(
+      whatHappened,
+      error,
+      `Run ${SET_UP_AI_CHAT_COMMAND} again.`,
     )
-  }
   return {
     removalsBegun: () => removalsBegun,
     isRemoving: () => removalsInFlight > 0,
@@ -98,7 +96,7 @@ export function createSideChatSetup(
         for (const warning of warnings)
           void window.showNotice('warning', warning)
       } catch (error) {
-        warnOf(words.setUpRefused, error)
+        void window.showNotice('warning', noticeOf(words.setUpRefused, error))
       }
     },
     refreshAtLoad: async (): Promise<void> => {
@@ -106,7 +104,11 @@ export function createSideChatSetup(
       try {
         await steps.refresh()
       } catch (error) {
-        warnOf(words.refreshRefused, error)
+        const notice = noticeOf(words.refreshRefused, error)
+        void window.showNotice(
+          'warning',
+          steps.isInstalled() ? notice : `${notice} ${words.extensionGone}`,
+        )
       }
     },
     remove: async (): Promise<void> => {

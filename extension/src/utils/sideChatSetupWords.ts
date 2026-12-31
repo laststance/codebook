@@ -4,6 +4,8 @@ import type { SideChatWords } from './createSideChatSetup'
 export const CLAUDE_SETUP_WORDS: SideChatWords = {
   setUpRefused: 'Codebook could not set up the Claude Code extension',
   refreshRefused: 'Codebook could not refresh its Claude Code setup',
+  extensionGone:
+    'The Claude Code extension is uninstalled or turned off here, so bring it back first: then Codebook: Set Up AI Chat repairs the setup, and Codebook: Remove Managed Claude Code Setup takes the skill away and says how the server goes.',
   removalQuestion:
     'Remove the Codebook skill from the Claude Code extension? Every Claude Code session of yours shares it. Codebook never removes its MCP server; the result names the command that does.',
   removalAction: 'Remove Claude Code setup',
@@ -15,6 +17,8 @@ export const CLAUDE_SETUP_WORDS: SideChatWords = {
 export const CODEX_SETUP_WORDS: SideChatWords = {
   setUpRefused: 'Codebook could not set up the Codex extension',
   refreshRefused: 'Codebook could not refresh its Codex setup',
+  extensionGone:
+    'The Codex extension is uninstalled or turned off here, so bring it back first: then Codebook: Set Up AI Chat repairs the setup, and Codebook: Remove Managed Codex Setup takes it away.',
   removalQuestion:
     'Remove the Codebook skill and MCP server from Codex? The skill is in ~/.agents/skills, which other agents read too, and every Codex session of yours shares the server. Codebook removes only what it placed.',
   removalAction: 'Remove Codex setup',

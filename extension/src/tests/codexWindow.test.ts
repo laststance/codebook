@@ -27,7 +27,7 @@ function setCodexHome(
   context.after(() => write(before))
 }
 
-// Value: protects=criterion "Setup" of Issue 559: one run of Set Up AI Chat prepares all three chats of a VS Code window, one after the other, and tells the learner how to start in Codex; fails_when=Codex is left out, runs beside Claude Code (both ask for the same Node and write notices into each other), gets other folders than the window's, ignores the CODEX_HOME that Codex itself uses, or its message sends the learner to /codebook, which is no command there; no_claim=the setup's own work (codexSetup tests; a stand-in here)
+// Value: protects=criterion "Setup" of Issue 559: one run of Set Up AI Chat prepares all three chats of a VS Code window, one after the other, and tells the learner how to start in Codex; fails_when=Codex is left out, gets other folders than the window's, ignores the CODEX_HOME that Codex itself uses, or its message sends the learner to /codebook, which is no command there; no_claim=the setup's own work (codexSetup tests; a stand-in here)
 test('Set Up AI Chat sets up Copilot Chat, Claude Code and Codex in this order and names the next step in each', async (context) => {
   // Arrange
   setCodexHome(context, '/work/codex-home')
@@ -59,6 +59,72 @@ test('Set Up AI Chat sets up Copilot Chat, Claude Code and Codex in this order a
     'Codebook skill and MCP server saved for the Codex extension. Start a new Codex chat in this window, then type $codebook with your question. A chat that was already open may not find the new server. The server stands in /home/me/.codex/config.toml.',
   )
   assert.deepEqual(window.warnings, [])
+})
+
+// Value: protects=the order in which Set Up AI Chat works on the chats: Codex begins once Claude Code's setup has ended; fails_when=both are set up at the same time, so both ask for the same Node and their messages come mixed
+test('Set Up AI Chat begins with Codex only after the setup of Claude Code has ended', async (context) => {
+  // Arrange
+  let didClaudeCodeBegin = false
+  const releasedClaudeCode = defer<void>()
+  const window = await sideChatWindow(context, {
+    isClaudeCodeInstalled: true,
+    isCodexInstalled: true,
+    claudeSetUpHold: {
+      reached: () => {
+        didClaudeCodeBegin = true
+      },
+      released: releasedClaudeCode.promise,
+    },
+  })
+  // Act
+  const setup = window.commands.get(SET_UP)!()
+  let codexCallsWhileHeld: unknown[] | undefined
+  try {
+    await waitUntil(
+      () => didClaudeCodeBegin,
+      'the setup of Claude Code to begin',
+    )
+    await window.settle()
+    codexCallsWhileHeld = [...window.codexCalls.setUp]
+  } finally {
+    // A wait that failed must not leave the setup parked at the gate.
+    releasedClaudeCode.resolve()
+    await Promise.allSettled([setup])
+  }
+  await setup
+  // Assert
+  assert.deepEqual(codexCallsWhileHeld, [])
+  assert.deepEqual(window.chatSteps, ['set up Claude Code', 'set up Codex'])
+})
+
+// Value: protects=a learner who uninstalled the chat's extension and still has its setup: Set Up AI Chat skips that chat and the removal command is hidden, so the warning says that the extension has to come back first; fails_when=the warning names only a step that changes nothing, and comes back at every window load
+test('a window load whose Codex setup is broken says to bring the Codex extension back when it is gone', async (context) => {
+  // Arrange
+  const refreshFailure = new Error('The Node.js program is no longer there.')
+  const warningsOf = async (areExtensionsInstalled: boolean) => {
+    const window = await sideChatWindow(context, {
+      isClaudeCodeInstalled: areExtensionsInstalled,
+      isCodexInstalled: areExtensionsInstalled,
+      refreshFailure,
+    })
+    await waitUntil(
+      () => window.warnings.length === 2,
+      'the warnings of both chats',
+    )
+    return window.warnings
+  }
+  // Act
+  const withExtensions = await warningsOf(true)
+  const withoutExtensions = await warningsOf(false)
+  // Assert
+  assert.deepEqual(withExtensions, [
+    'Codebook could not refresh its Claude Code setup: The Node.js program is no longer there. Run Codebook: Set Up AI Chat again.',
+    'Codebook could not refresh its Codex setup: The Node.js program is no longer there. Run Codebook: Set Up AI Chat again.',
+  ])
+  assert.deepEqual(withoutExtensions, [
+    'Codebook could not refresh its Claude Code setup: The Node.js program is no longer there. Run Codebook: Set Up AI Chat again. The Claude Code extension is uninstalled or turned off here, so bring it back first: then Codebook: Set Up AI Chat repairs the setup, and Codebook: Remove Managed Claude Code Setup takes the skill away and says how the server goes.',
+    'Codebook could not refresh its Codex setup: The Node.js program is no longer there. Run Codebook: Set Up AI Chat again. The Codex extension is uninstalled or turned off here, so bring it back first: then Codebook: Set Up AI Chat repairs the setup, and Codebook: Remove Managed Codex Setup takes it away.',
+  ])
 })
 
 // Value: protects=criterion "Not installed, unsupported" of Issue 559: a learner without the Codex extension gets no skill, no entry and no word about Codex, and Cursor and Devin Desktop never touch it although the extension can be installed there; fails_when=the setup places a skill in the home folder of a learner who has no Codex, or another editor's window refreshes or removes the setup of VS Code

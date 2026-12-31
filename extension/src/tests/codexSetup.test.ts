@@ -7,7 +7,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
 import {
@@ -285,6 +285,31 @@ test(
       "The Node.js program that Codebook's MCP server in Codex runs on is no longer there. Run Codebook: Set Up AI Chat again.",
     )
     assert.equal(afterReplacement, 'refreshed')
+  },
+)
+
+// Value: protects=a learner who took the setup away by hand, as the README describes: the removal command, its last step, ends the warning of every window load; fails_when=Codebook's records stay after the command, so each window warns about a skill that the learner deleted
+test(
+  'after a removal by hand, Remove Managed Codex Setup ends the warning of the window load',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const codex = await createCodexSetup(context)
+    await setUpCodex(codex.input)
+    await codex.setConfig('')
+    await rm(dirname(codex.skillPath), { recursive: true })
+    // Act
+    const warning = await refreshCodex(codex.input).then(
+      () => 'fine',
+      thrownMessage,
+    )
+    const removal = await removeCodexSetup(codex.input)
+    const afterwards = await refreshCodex(codex.input)
+    // Assert
+    assert.match(warning, /Nothing stands at that path\./)
+    assert.equal(removal.mcpEntry.entry, 'gone')
+    assert.equal(afterwards, 'refreshed')
+    assert.equal(await isThere(codex.skillPath), false)
   },
 )
 
