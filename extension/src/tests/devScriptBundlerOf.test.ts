@@ -293,6 +293,19 @@ for (const { says, scripts } of [
     },
   },
   {
+    says: 'nothing beside two starts of its own, one of them without a bundler',
+    scripts: {
+      dev: 'concurrently "next dev -p 4100" "next dev --webpack -p 4200"',
+    },
+  },
+  {
+    says: 'a script with two such starts',
+    scripts: {
+      dev: 'npm run dev:all -- --verbose',
+      'dev:all': 'next dev -p 4100 & next dev --webpack -p 4200',
+    },
+  },
+  {
     // `next` is the program here; nobody runs the script of that name.
     says: 'other scripts beside a `next dev` of its own',
     scripts: {

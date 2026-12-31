@@ -59,23 +59,38 @@ function bundlerOptionsInText(text: string): NextBundlerOption[] {
   return [...new Set(named)].filter(isBundlerOption)
 }
 
+/** What stands between the commands of a script. */
+const BETWEEN_COMMANDS = /["'`;&|()\n]+/
+
+/** Whether a text starts Next more than once and names a bundler for some of them alone: nobody can say which one is the learner's. Called by {@link bundlerInTexts}. @example isBundlerOpen('next dev & next dev --webpack', (command) => /next dev/.test(command)) // => true */
+function isBundlerOpen(
+  text: string,
+  startsNext: (command: string) => boolean,
+): boolean {
+  const starts = text.split(BETWEEN_COMMANDS).filter(startsNext)
+  return (
+    starts.length > 1 &&
+    starts.some((command) => bundlerOptionsInText(command).length === 0)
+  )
+}
+
 /** Gives the bundler of the one option that a script names which Codebook cannot follow. Without one the project's scripts that it names decide, when those that start Next agree on one option. Called by {@link devScriptBundlerOf}. @example bundlerInTexts({ state: 'unread', text: 'run-p dev:*', named: [{ name: 'dev:next', text: 'next dev --webpack' }] })?.option // => '--webpack' */
 function bundlerInTexts({
   text = '',
   named = [],
 }: Extract<NextDevScript, { state: 'unread' }>): NextBundler | undefined {
+  const isNextAScript = named.some(({ name }) => name === 'next')
+  const startsNext = (script: string): boolean =>
+    NEXT_DEV_IN_TEXT.test(script) ||
+    (!isNextAScript && NEXT_WITH_OPTIONS_IN_TEXT.test(script))
   const [own, ...others] = bundlerOptionsInText(text)
   if (own !== undefined)
-    return others.length > 0
+    return others.length > 0 || isBundlerOpen(text, startsNext)
       ? undefined
       : bundlerOfOption(
           own,
           `Codebook cannot follow the dev script, and its text names \`${own}\`.`,
         )
-  const isNextAScript = named.some(({ name }) => name === 'next')
-  const startsNext = (script: string): boolean =>
-    NEXT_DEV_IN_TEXT.test(script) ||
-    (!isNextAScript && NEXT_WITH_OPTIONS_IN_TEXT.test(script))
   // A `next dev` of its own without an option starts what Next chooses, whatever the scripts beside it start.
   if (startsNext(text)) return undefined
   const starts = named
@@ -88,7 +103,10 @@ function bundlerInTexts({
   const option = first?.options[0]
   // A script without an option, or with several, agrees with none.
   const isAgreed = starts.every(
-    ({ options }) => options.length === 1 && options[0] === option,
+    ({ text: script, options }) =>
+      options.length === 1 &&
+      options[0] === option &&
+      !isBundlerOpen(script, startsNext),
   )
   return first !== undefined && option !== undefined && isAgreed
     ? bundlerOfOption(
