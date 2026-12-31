@@ -58,6 +58,8 @@ const UNVERIFIED_REMEDIES: Record<
     'Updating again will not change this; ask the editor chat to republish with that file listed by a path inside the project and its full-file SHA-256, or without it.',
   'no-revision':
     'Updating again will not change this; ask the editor chat to republish with the full commit hash in generated.revision.',
+  'unread-exclusions':
+    'Updating again will not change this; ask the editor chat to republish with excludedPaths that name files, folders or patterns of *, **, ?, {a,b} and [a-z].',
   'git-missing':
     'Install Git, or put it on the PATH of the editor, then press Update LLM Wiki again.',
   'git-timeout': 'Press Update LLM Wiki again.',

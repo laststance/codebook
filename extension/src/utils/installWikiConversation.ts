@@ -83,6 +83,9 @@ export function installWikiConversation(
     'Codebook does not answer. Run Codebook: Open LLM Wiki in Browser in your editor to go on.'
   /** How far below the upper edge of the article a heading may stand and count as reached: a link leaves 16 px above it, and a line of text goes along. */
   const HEADING_REACH_PX = 40
+  // A published page may bring text in the field, and a button over the whole window that sends it: a question is only what the learner writes, or gets back.
+  if (field.value === field.defaultValue) field.value = ''
+  field.defaultValue = ''
   const askLabel = submit.textContent
   // The longer label keeps the button's width while the shorter one shows, so its edge stays under the pointer.
   submit.setAttribute('data-codebook-widest-label', askLabel)

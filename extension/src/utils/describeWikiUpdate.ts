@@ -604,21 +604,21 @@ export function describeWikiUpdate(
     }
   }
   /**
-   * Words why generated pages edited by hand keep an update from starting; called by {@link describePageRefusal}.
+   * Words why generated pages that changed since they were published, by hand or by a tool, keep an update from starting: the publisher does not overwrite them. The rail of the page at 960 x 600 has room for seven lines, three paths among them (Reader DOM check); called by {@link describePageRefusal}.
    * @param named - The paths as the sentence names them.
    * @param many - Whether more than one path is in the way.
    * @returns The sentence after the time, with the next step.
-   * @example describeEditedPages('index.md', false) // => 'a generated page was edited by hand (index.md), and the publisher will not overwrite it. Move your change aside or restore the page, then press Update LLM Wiki again.'
+   * @example describeEditedPages('index.md', false) // => 'a generated page was changed after publishing (index.md). Move your change aside and restore it from Git …'
    */
   const describeEditedPages = (named: string, many: boolean): string =>
     (many ? 'generated pages were' : 'a generated page was') +
-    ' edited by hand (' +
+    ' changed after publishing (' +
     named +
-    '), and the publisher will not overwrite ' +
+    '). Move your change aside and restore ' +
     (many ? 'them' : 'it') +
-    '. Move your change aside or restore the ' +
-    (many ? 'pages' : 'page') +
-    ', then press Update LLM Wiki again.'
+    ' from Git or the editor’s local history; if you cannot, move the Wiki folder aside and ask ' +
+    wording.requests.generate.inChat +
+    '.'
   /**
    * Words why missing generated pages keep an update from starting; called by {@link describePageRefusal}.
    * @param named - The paths as the sentence names them.
@@ -700,7 +700,7 @@ export function describeWikiUpdate(
    * The lock's sentence is true of a publish that still runs and of one that was stopped, as the publisher's own refusal of the lock is: the start does not judge the lock's owner, and the recovery refuses while that owner runs (Cycle 0047 row 253).
    * @param cause - The cause of the conflict.
    * @param named - The paths as the sentence names them.
-   * @returns The sentence after the time for `edited-manifest`, `unreadable-manifest`, `unfinished-publish` and `held-publish-lock`; undefined for every other cause.
+   * @returns The sentence after the time for `edited-manifest`, `unreadable-manifest`, `unfinished-publish`, `journal-of-another-place` and `held-publish-lock`; undefined for every other cause.
    * @example
    * describeRecoveryRefusal('unfinished-publish', '.codebook/wiki.staging')?.slice(0, 61) // => 'an earlier publish did not finish (.codebook/wiki.staging). A'
    * describeRecoveryRefusal('held-publish-lock', 'wiki.publish-lock.json')?.slice(0, 52) // => 'a publish of this Wiki holds its publish lock (wiki.'
@@ -726,6 +726,13 @@ export function describeWikiUpdate(
     if (cause === 'unfinished-publish')
       return (
         'an earlier publish did not finish (' + named + '). A' + recoveryStep
+      )
+    if (cause === 'journal-of-another-place')
+      return (
+        'the publish journal beside the Wiki (' +
+        named +
+        ') was left by a publish in another project folder, and nothing of it is carried out here. A' +
+        recoveryStep
       )
     // A publish holds its lock while it runs, so the learner waits for it first; only a stopped one is recovered, once its process is gone.
     if (cause === 'held-publish-lock')

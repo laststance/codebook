@@ -17,6 +17,7 @@ import { promisify } from 'node:util'
 import type * as DeepWikiReaderModule from '../deepWikiReader'
 import type { WikiIncludedSource } from '../utils/answerDeepWikiQuestion'
 import type { WikiFreshness } from '../utils/inspectDeepWikiFreshness'
+import type * as ReadWikiPublicationModule from '../utils/readWikiPublication'
 import type * as ReadWikiPublicationIdentityModule from '../utils/readWikiPublicationIdentity'
 import { readWikiPublishedAt } from '../utils/readWikiPublishedAt'
 import { readWikiRegularFile } from '../utils/readWikiRegularFile'
@@ -644,23 +645,29 @@ test('a new script that holds ordinary text before the freshness check that read
 
 // Value: protects=the cost of the update state every open Wiki tab asks for every 2 to 15 seconds; fails_when=each answer reads and hashes the whole manifest (up to 64 MiB) again although neither it nor the receipt changed; why_new=Cycle 0045 pre-landing review PL-11 (row 19 of Cycle 0046); seam=the publication identity module the loaded reader requires, loaded with counting reads of the Wiki's metadata files and a counting hash
 test('three looks at the update state over an unchanged manifest read and hash the manifest once', async () => {
-  // Arrange: the identity module counts its reads of the manifest and its hashes; the served Wiki has a publisher's receipt for its manifest.
+  // Arrange: the reader of the publication counts its reads of the manifest and its hashes; the served Wiki has a publisher's receipt for its manifest.
   const counts = { manifestReads: 0, hashes: 0 }
+  const publicationModule = await loadModule<typeof ReadWikiPublicationModule>(
+    resolve(__dirname, '../utils/readWikiPublication.js'),
+    {
+      './readWikiRegularFile': {
+        readWikiRegularFile: (path: string) => {
+          if (path.endsWith('codebook-wiki.json')) counts.manifestReads += 1
+          return readWikiRegularFile(path)
+        },
+      },
+      'node:crypto': {
+        createHash: (algorithm: string) => {
+          counts.hashes += 1
+          return createHash(algorithm)
+        },
+      },
+    },
+  )
   const identityModule = await loadModule<
     typeof ReadWikiPublicationIdentityModule
   >(resolve(__dirname, '../utils/readWikiPublicationIdentity.js'), {
-    './readWikiRegularFile': {
-      readWikiRegularFile: (path: string) => {
-        if (path.endsWith('codebook-wiki.json')) counts.manifestReads += 1
-        return readWikiRegularFile(path)
-      },
-    },
-    'node:crypto': {
-      createHash: (algorithm: string) => {
-        counts.hashes += 1
-        return createHash(algorithm)
-      },
-    },
+    './readWikiPublication': publicationModule,
   })
   const { startDeepWikiReader } = await loadModule<typeof DeepWikiReaderModule>(
     resolve(__dirname, '../deepWikiReader.js'),

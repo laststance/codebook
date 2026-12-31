@@ -804,6 +804,37 @@ test('a freshness check reads several indexed sources at once and still names ch
   }
 })
 
+// Value: protects=the learner's processor and disk while the freshness of a cloned repository's Wiki is asked; fails_when=one large file is read once for each name that leads to it, a link here and another case of its letters on a Mac; why_new=review round of Cycle 0230
+test('a file that an index names many times is read once', async (context) => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-freshness-names-')),
+  )
+  context.after(() => removeTestFolder(root))
+  await writeFile(join(root, 'big.ts'), 'export {}\n')
+  const links = ['one.ts', 'two.ts', 'three.ts']
+  for (const link of links) await symlink('big.ts', join(root, link))
+  const reads: string[] = []
+
+  // Act
+  const freshness = await inspectDeepWikiFreshness(
+    root,
+    ['big.ts', ...links].map((path) => ({ path, sha256: 'a'.repeat(64) })),
+    undefined,
+    [],
+    {
+      hashFile: async (filePath) => {
+        reads.push(filePath)
+        return 'b'.repeat(64)
+      },
+    },
+  )
+
+  // Assert
+  assert.deepEqual(reads, [join(root, 'big.ts')])
+  assert.deepEqual(freshness.changedPaths, ['big.ts', ...links])
+})
+
 test(
   'an indexed source replaced by a named pipe is named as the file that could not be checked, at once instead of holding the freshness check',
   { timeout: 30_000 },

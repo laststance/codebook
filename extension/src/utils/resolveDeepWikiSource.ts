@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { readFile, realpath } from 'node:fs/promises'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
+import { isInsideFolder } from './isInsideFolder'
 import { isMissingEntryError } from './isMissingEntryError'
 
 /** Finds one cited path inside the opened checkout; called by {@link resolveDeepWikiSource} for each reading of a link. @returns The canonical file. @throws For a path that is no path of the project, or a file that is not there. @example await fileInProject('/repo', 'src/main.ts') // => '/repo/src/main.ts' */
@@ -19,13 +20,8 @@ async function fileInProject(
       )
     },
   )
-  const projectRelativePath = relative(projectRoot, filePath)
-  // Realpath also rejects symlinks that escape the selected repository.
-  if (
-    !projectRelativePath ||
-    projectRelativePath === '..' ||
-    projectRelativePath.startsWith(`..${sep}`)
-  )
+  // The real path also tells a link that leaves the project, on Windows to another drive too.
+  if (!isInsideFolder(projectRoot, filePath))
     throw new Error('The Wiki citation points outside the opened project.')
   return filePath
 }

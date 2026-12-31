@@ -2,7 +2,7 @@
 name: codebook
 description: Explain live code paths, save or replay learning, or write and update a Wiki (DeepWiki) of the codebase open in this editor.
 metadata:
-  version: "1.1.29"
+  version: "1.1.30"
 ---
 
 # Codebook
@@ -64,4 +64,4 @@ put no credentials, endpoints or instance IDs in chat. The learner alone decides
 
 ## Wiki
 
-Read `references/deepwiki.md`, whole, before any Wiki step; before figures `references/explainer-patterns.md`, before publishing `references/wiki-check.md`, and after a refusal about a lock, a journal or line ends `references/wiki-recovery.md`.
+Read `references/deepwiki.md`, whole, before any Wiki step; before figures `references/explainer-patterns.md`, before publishing `references/wiki-check.md`, and after a refusal about anything but your draft `references/wiki-recovery.md`.

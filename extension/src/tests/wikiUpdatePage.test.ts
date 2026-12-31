@@ -2188,7 +2188,7 @@ test('the freshness label of a project without a Git repository says that added 
   const label = page.find('[data-codebook-freshness]')
   assert.equal(
     label?.textContent,
-    'Wiki source current (no Git revision recorded, so added files are not checked)',
+    'Wiki source current (this folder has no Git repository, so added files are not checked)',
   )
   assert.equal(label?.getAttribute('data-status'), 'current')
 })

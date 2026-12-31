@@ -187,6 +187,7 @@ test('launch starts Chrome with its own profile and a random port, and never wit
   assert.deepEqual(chrome.spawned[0]?.args, [
     '--remote-debugging-port=0',
     '--headless=new',
+    '--disable-renderer-backgrounding',
     '--no-first-run',
     '--no-default-browser-check',
     '--password-store=basic',

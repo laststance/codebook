@@ -588,6 +588,20 @@
       "drawnAt": "2026-12-31",
       "cycle": "0228",
       "use": "Wiki written and updated through the Codex extension, VS Code"
+    },
+    {
+      "repository": "meka-im/google-trends-for-agent",
+      "revision": "d501e3ad77c58345734e7df415a64cc0954d1b9d",
+      "drawnAt": "2026-12-31",
+      "cycle": "0230",
+      "use": "Wiki of a renamed project, VS Code with the Claude Code extension"
+    },
+    {
+      "repository": "kgolid/chromotome",
+      "revision": "33cfcb0631fcf11820b98180f6a816834a50869b",
+      "drawnAt": "2026-12-31",
+      "cycle": "0230",
+      "use": "Wiki of a clone at another path, Cursor"
     }
   ]
 }

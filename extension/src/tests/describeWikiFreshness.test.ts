@@ -35,7 +35,7 @@ test('describeWikiFreshness words a current, a changed and an undecided Wiki as 
   assert.deepEqual(labels, {
     current: 'Wiki source current',
     currentWithoutGit:
-      'Wiki source current (no Git revision recorded, so added files are not checked)',
+      'Wiki source current (this folder has no Git repository, so added files are not checked)',
     changed: 'Source changed · Update available',
     unknownWithoutReason: 'Wiki freshness unknown',
     unknownWithReason: 'Wiki freshness unknown: The manifest is unreadable.',

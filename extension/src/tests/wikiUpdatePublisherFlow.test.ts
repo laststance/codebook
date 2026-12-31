@@ -92,7 +92,7 @@ test('a generated page the learner edited by hand stops the update before any ch
     assert.equal(wiki.errors.length, 1)
     assert.match(
       wiki.errors[0] ?? '',
-      /^Update not started \(\d{1,2}:\d{2}(?:\s?[AP]M)?\): a generated page was edited by hand \(index\.html\), and the publisher will not overwrite it\. Move your change aside or restore the page, then press Update LLM Wiki again\.$/,
+      /^Update not started \(\d{1,2}:\d{2}(?:\s?[AP]M)?\): a generated page was changed after publishing \(index\.html\)\. Move your change aside and restore it from Git or the editor’s local history; if you cannot, move the Wiki folder aside and ask the editor chat "\/codebook Generate the LLM Wiki for this project"\.$/,
     )
     assert.equal(
       await readFile(join(wiki.outputDirectory, 'index.html'), 'utf8'),

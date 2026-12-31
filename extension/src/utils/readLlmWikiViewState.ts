@@ -263,6 +263,15 @@ const ATTENTION_ROWS = new Map<string, AttentionRow>([
     },
   ],
   [
+    'journal-of-another-place',
+    {
+      label: 'Publish in progress or stopped',
+      shortCause: 'publish of another folder',
+      actions: ['copy-recovery', 'refresh'],
+      hidesWiki: false,
+    },
+  ],
+  [
     'edited-manifest',
     {
       label: 'Wiki manifest needs recovery',
@@ -424,7 +433,7 @@ function wikiRow(
   // The description truncates in a narrow sidebar, so the caveat is also said in full here.
   const additionLine =
     freshness.status !== 'checking' && freshness.isAdditionUnchecked
-      ? 'No Git revision is recorded for this Wiki, so added files are not checked.'
+      ? 'This folder has no Git repository, so added files are not checked.'
       : undefined
   return {
     id: 'wiki',

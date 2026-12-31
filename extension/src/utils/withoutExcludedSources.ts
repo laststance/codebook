@@ -1,3 +1,4 @@
+import { createLoopPause } from './createLoopPause'
 import { indexedWikiSourceKindOf } from './indexedWikiSourceKindOf'
 import { matchesWikiExclusion } from './matchesWikiExclusion'
 import { wikiSourceAt } from './wikiSourceAt'
@@ -22,7 +23,9 @@ export async function withoutExcludedSources<Source extends { path: string }>(
   const isExcluded = (path: string): boolean =>
     excludedPaths.some((exclusion) => matchesWikiExclusion(path, exclusion))
   const kept: Source[] = []
+  const letOthersRun = createLoopPause()
   for (const source of sources) {
+    await letOthersRun()
     if (isExcluded(source.path)) continue
     const place = await wikiSourceAt(
       projectRoot,

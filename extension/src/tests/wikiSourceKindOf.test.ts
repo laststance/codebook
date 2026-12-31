@@ -10,6 +10,7 @@ import { WIKI_CODE_EXTENSIONS } from '../constants'
 import { isAddedWikiSource } from '../utils/isAddedWikiSource'
 import { isScriptFirstLine } from '../utils/isScriptFirstLine'
 import { matchesWikiExclusion } from '../utils/matchesWikiExclusion'
+import { areWikiExclusionsReadable } from '../utils/wikiGlob'
 import { wikiSourceExtensionsOf } from '../utils/wikiSourceExtensionsOf'
 import { wikiSourceKindOf } from '../utils/wikiSourceKindOf'
 
@@ -63,7 +64,7 @@ test('the extension and the bundled renderer agree on the names of credential fi
 // Value: protects=both sides take the same first lines for a script and the same paths for excluded, so the publisher never asks for a file the question box refuses; fails_when=one side drops the shellcheck form, or reads `**/fixtures`, a brace choice or a set differently; no_claim=globs outside this table
 test('the extension and the bundled renderer agree on scripts, on installed and generated files, on names that can hold secrets and on the excluded paths of a Wiki', async (context) => {
   // Arrange
-  const { codeLeftOutOf } = await import(
+  const { codeLeftOutOf, unreadExclusionProblemOf } = await import(
     pathToFileURL(
       join(resolve(__dirname, '../..'), 'skills/codebook/render-wiki.mjs'),
     ).href
@@ -132,6 +133,20 @@ test('the extension and the bundled renderer agree on scripts, on installed and 
     'caf\u00e9/',
     '/',
     ' drafts/',
+    'internal\\deep',
+    'src/**.ts',
+    '**/{ma,a[0-9],{x,price}}*.ts',
+    'src/[!a]*.ts',
+    'src/[^m]*.ts',
+    '{src}/main.ts',
+    '*',
+    // Forms that neither reads.
+    'src/+(main|a1).ts',
+    'src/@(main).ts',
+    'src/a{0..3}.ts',
+    'src/{main,a1.ts',
+    'src/[[:alpha:]]*.ts',
+    `src/${'*'.repeat(1_000)}`,
   ]
   const scripts: Record<string, string> = {
     bash: '#!/bin/bash\n',
@@ -227,6 +242,40 @@ test('the extension and the bundled renderer agree on scripts, on installed and 
       ['internal/deep/price.ts'],
       ['cafe\u0301/menu.ts'],
       [' drafts/idea.ts'],
+      ['internal/deep/price.ts'],
+    ],
+  )
+  // What one cannot read, the publisher refuses and the reader calls not checked.
+  const unread = [
+    'src/+(main|a1).ts',
+    'src/@(main).ts',
+    'src/a{0..3}.ts',
+    'src/{main,a1.ts',
+    'src/[[:alpha:]]*.ts',
+    `src/${'*'.repeat(1_000)}`,
+  ]
+  assert.deepEqual(
+    exclusions.filter((exclusion) => unreadExclusionProblemOf([exclusion])),
+    unread,
+  )
+  assert.deepEqual(
+    exclusions.filter((exclusion) => !areWikiExclusionsReadable([exclusion])),
+    unread,
+  )
+  // Both read a list up to the same length.
+  assert.deepEqual(
+    [50, 51]
+      .map((count) => Array<string>(count).fill('a'.repeat(1_000)))
+      .map((list) => [
+        unreadExclusionProblemOf(list),
+        areWikiExclusionsReadable(list),
+      ]),
+    [
+      [undefined, true],
+      [
+        'excludedPaths holds more than 50000 characters. Name folders or patterns in place of single files.',
+        false,
+      ],
     ],
   )
   assert.deepEqual(scriptsByRenderer, ['bash', 'sourced'])

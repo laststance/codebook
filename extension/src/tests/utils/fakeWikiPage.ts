@@ -59,8 +59,9 @@ class PageElement {
   hidden = false
   /** Whether a `details` element is open; a closed one draws its summary alone. */
   open = false
-  /** The text of a `textarea` or an `input`. */
+  /** The text of a `textarea` or an `input`, and the text that the page itself wrote there. */
   value = ''
+  defaultValue = ''
   /** The inline style a script set, by property name. */
   readonly style: Record<string, string> = {}
   /** How often the content of this element was written, so a test can tell a repeated announcement from one. */
@@ -350,6 +351,8 @@ export type FakeWikiPageLoad = {
   headingIdsOutsideTheOutline?: string[]
   /** The question form below the article, with the shell's theme button in the header; neither when omitted. */
   composer?: FakeWikiPageComposer
+  /** The text that the published page wrote into its question field; none when omitted, as in every page the publisher writes. */
+  questionOfThePage?: string
   /** The address of a started reader that answers the page's requests about the conversation; without one the conversation is empty. */
   readerUrl?: string
   /** Installs a part of the page script by calling it with the page's window, in this process, where the served text would run as a script of its own. */
@@ -374,8 +377,8 @@ export type FakeWikiPage = {
   injectedStyles(): string
   /** Clicks an element the way a learner does. @returns Whether the page swallowed the click. @throws When the element is undefined, so a selector that found nothing fails the test. */
   click(element: PageElement | undefined): Promise<{ wasSwallowed: boolean }>
-  /** Types a question into the page's form and submits it the way the learner's press of Ask Codebook does, then lets every request the page started and that is not held back finish. @returns Whether the page kept the browser from submitting the form itself. @throws When the page has no question form. */
-  ask(question: string): Promise<{ wasSubmissionPrevented: boolean }>
+  /** Types a question into the page's form and submits it the way the learner's press of Ask Codebook does, then lets every request the page started and that is not held back finish. @param question - What is typed; the field keeps what it holds when omitted, as for a press alone. @returns Whether the page kept the browser from submitting the form itself. @throws When the page has no question form. */
+  ask(question?: string): Promise<{ wasSubmissionPrevented: boolean }>
   /** Waits until the page shows what a started reader answered. @throws When it does not within two seconds. */
   until(isShown: () => boolean): Promise<void>
   /** Moves the clock by exactly the time given and lets every timer and request due by then finish. */
@@ -397,7 +400,10 @@ export type FakeWikiPage = {
 }
 
 /** Builds the question form of one composer, as the shell writes it, and the connection note after it. */
-function buildComposer(composer: FakeWikiPageComposer): PageElement {
+function buildComposer(
+  composer: FakeWikiPageComposer,
+  questionOfThePage: string,
+): PageElement {
   return new PageElement(
     'section',
     { class: 'composer', 'aria-label': 'Repository questions' },
@@ -407,13 +413,16 @@ function buildComposer(composer: FakeWikiPageComposer): PageElement {
           'Ask about this repository',
         ]),
         new PageElement('div', { class: 'question-row' }, [
-          new PageElement('textarea', {
-            id: 'qa-input',
-            name: 'question',
-            rows: '1',
-            required: '',
-            placeholder: 'Ask about this repository…',
-          }),
+          Object.assign(
+            new PageElement('textarea', {
+              id: 'qa-input',
+              name: 'question',
+              rows: '1',
+              required: '',
+              placeholder: 'Ask about this repository…',
+            }),
+            { value: questionOfThePage, defaultValue: questionOfThePage },
+          ),
           new PageElement('button', { type: 'submit' }, ['Ask Codebook']),
         ]),
         ...(composer === 'current-shell'
@@ -601,7 +610,9 @@ export async function openFakeWikiPage(
           (id) => new PageElement('h2', { id }, [`Section ${id}`]),
         ),
       ]),
-      ...(load.composer ? [buildComposer(load.composer)] : []),
+      ...(load.composer
+        ? [buildComposer(load.composer, load.questionOfThePage ?? '')]
+        : []),
     ]),
     ...buildRail(
       layout,
@@ -864,7 +875,7 @@ export async function openFakeWikiPage(
         throw new Error(
           'The fake page has no question form: open it with a composer.',
         )
-      field.value = question
+      if (question !== undefined) field.value = question
       const event = await dispatch(form.listeners.get('submit'))
       return { wasSubmissionPrevented: event.defaultPrevented }
     },

@@ -26,6 +26,8 @@ export function describeWikiGenerateBlock(
     case 'held-publish-lock':
     case 'unfinished-publish':
       return `A publish of the LLM Wiki in ${outputLabel} may still be running or was stopped (${firstPath}). Once it ends, press Generate LLM Wiki again; if it was stopped, ask ${wikiRequestsOf(host).recover.inChat} once its process exits.`
+    case 'journal-of-another-place':
+      return `The publish journal beside ${outputLabel} (${firstPath}) was left by a publish in another project folder, and nothing of it is carried out here. Ask ${wikiRequestsOf(host).recover.inChat}, then press Generate LLM Wiki again.`
     case 'not-a-folder':
       return `${outputLabel} is a link or a file, not a folder of its own, so the publisher cannot write the Wiki there. Remove it, or set codebook.wikiOutputDirectory to another folder, then press Generate LLM Wiki again.`
     case 'linked-parent':

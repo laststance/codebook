@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import { setTimeout as sleepFor } from 'node:timers/promises'
 
 import {
@@ -15,6 +15,8 @@ import {
 import { findLinkOnWikiPath } from './findLinkOnWikiPath'
 import { hashFileSha256 } from './hashFileSha256'
 import { isFolderOfItsOwn } from './isFolderOfItsOwn'
+import { isPlainWikiPath } from './isPlainWikiPath'
+import { isWikiJournalOfAnotherPlace } from './isWikiJournalOfAnotherPlace'
 import { listFolderTreeWithoutFollowing } from './listFolderTreeWithoutFollowing'
 import { readWikiRegularFile } from './readWikiRegularFile'
 import { systemErrorCode } from './systemErrorCode'
@@ -26,17 +28,6 @@ export type WikiUpdateStartBlock = Pick<
   Extract<WikiUpdateRefusal, { kind: 'conflict' }>,
   'cause' | 'paths'
 >
-
-/** The publisher's own rule for a path of the manifest: relative, without a backslash or control character, and without an empty, `.` or `..` part. */
-function isSafeOwnedPath(path: string): boolean {
-  return (
-    path !== '' &&
-    !isAbsolute(path) &&
-    // The publisher refuses exactly these characters: a backslash and every control character.
-    !/[\\\x00-\x1f]/.test(path) &&
-    path.split('/').every((part) => part && part !== '.' && part !== '..')
-  )
-}
 
 /**
  * Lists the entries of a manifest's `ownedFiles` record; called by {@link readOwnedFileHashes} before any entry is checked.
@@ -57,7 +48,7 @@ function ownedFileEntries(manifest: object): Array<[string, unknown]> {
 /**
  * Reads the `ownedFiles` hashes the publisher wrote into a manifest; called by {@link findWikiUpdateStartBlock} for the files it compares with the disk.
  * @param manifest - The parsed manifest.
- * @returns Each published path with its recorded hash, in the manifest's order; empty for a manifest published before hashes were recorded. An entry whose hash is no string, or whose path is not one the publisher accepts ({@link isSafeOwnedPath}), is left out.
+ * @returns Each published path with its recorded hash, in the manifest's order; empty for a manifest published before hashes were recorded. An entry whose hash is no string, or whose path is not one the publisher accepts ({@link isPlainWikiPath}), is left out.
  * @example
  * readOwnedFileHashes({ ownedFiles: { 'index.html': 'a1b2…', '../outside': 'c3d4…' } }) // => [['index.html', 'a1b2…']]
  */
@@ -67,7 +58,7 @@ function readOwnedFileHashes(
   const hashes: Array<[string, string]> = []
   for (const [path, sha256] of ownedFileEntries(manifest))
     // Only paths inside the output are read; a manifest cannot point the check elsewhere.
-    if (typeof sha256 === 'string' && isSafeOwnedPath(path))
+    if (typeof sha256 === 'string' && isPlainWikiPath(path))
       hashes.push([path, sha256])
   return hashes
 }
@@ -181,14 +172,16 @@ async function findEntriesBlock(
  * Why the lock has a cause of its own, named before the journal: a publish holds its lock from before its first page until after its journal is removed, minutes for a large Wiki, so a lock, with or without a journal, is a publish that may still run as often as one that was stopped, and the recovery refuses while its process runs. Its cause words both ({@link describeWikiUpdate}), as the publisher's own refusal of the lock does; the start check does not judge the lock's owner (Cycle 0047 row 253). A journal without a lock is a run of an earlier version or a recovery's, which did not finish.
  * A record written within the last {@link WIKI_PUBLISH_JOURNAL_FRESH_MS} belongs to a run that may be ending right now, so both are looked at once more after {@link WIKI_UPDATE_WATCH_POLL_MS}, one wait for both.
  * @param outputDirectory - Resolved Wiki output folder.
+ * @param projectRoot - The opened project, which a journal of this place names.
  * @param now - Clock in epoch milliseconds.
  * @param wait - Waits before the second look.
- * @returns At the last look: cause `held-publish-lock` with the lock's file name while the lock stands, with or without the journal; else cause `unfinished-publish` with the journal's file name while the journal stands; undefined when neither does.
+ * @returns At the last look: cause `held-publish-lock` with the lock's file name while the lock stands, with or without the journal; else cause `unfinished-publish` with the journal's file name while the journal stands, or `journal-of-another-place` for one that came here with a moved project ({@link isWikiJournalOfAnotherPlace}); undefined when neither does.
  * @example
- * await findUnfinishedPublishBlock('/repo/.codebook/wiki', Date.now, wait) // => { cause: 'held-publish-lock', paths: ['wiki.publish-lock.json'] } beside the lock of a running or a stopped publish
+ * await findUnfinishedPublishBlock('/repo/.codebook/wiki', '/repo', Date.now, wait) // => { cause: 'held-publish-lock', paths: ['wiki.publish-lock.json'] } beside the lock of a running or a stopped publish
  */
 async function findUnfinishedPublishBlock(
   outputDirectory: string,
+  projectRoot: string,
   now: () => number,
   wait: (delayMs: number) => Promise<unknown>,
 ): Promise<WikiUpdateStartBlock | undefined> {
@@ -224,9 +217,14 @@ async function findUnfinishedPublishBlock(
     standing = await standingRecords()
   }
   const [first] = standing
-  return first
-    ? { cause: first.cause, paths: [basename(first.path)] }
-    : undefined
+  if (!first) return undefined
+  const isOfAnotherPlace =
+    first.cause === 'unfinished-publish' &&
+    (await isWikiJournalOfAnotherPlace(first.path, projectRoot))
+  return {
+    cause: isOfAnotherPlace ? 'journal-of-another-place' : first.cause,
+    paths: [basename(first.path)],
+  }
 }
 
 /**
@@ -242,7 +240,7 @@ async function findUnfinishedPublishBlock(
  * @returns
  * - A folder on the Wiki folder's path, after the path entered the project, is a link, a file or leads out of the project: cause `linked-parent` with that folder's project-relative path; nothing at or below the Wiki folder is looked at
  * - The Wiki folder's own path holds a link, a file or anything else that is no folder of its own, at the check's first look or when it lists the folder after the look at the journal and the lock: cause `not-a-folder` with the folder's name; nothing below that path is listed
- * - `<output>.publish-lock.json` exists, with or without the journal: cause `held-publish-lock` with the lock's file name, a publish that may still run or was stopped; else `<output>.publish-journal.json` exists: cause `unfinished-publish` with the journal's file name ({@link findUnfinishedPublishBlock}). One written within the last {@link WIKI_PUBLISH_JOURNAL_FRESH_MS} belongs to a publish or a preview that may be finishing right now, so both are looked at once more after {@link WIKI_UPDATE_WATCH_POLL_MS}; when neither is there then, the check goes on
+ * - `<output>.publish-lock.json` exists, with or without the journal: cause `held-publish-lock` with the lock's file name, a publish that may still run or was stopped; else `<output>.publish-journal.json` exists: cause `unfinished-publish` with the journal's file name, or `journal-of-another-place` when it came here with a moved project ({@link findUnfinishedPublishBlock}). One written within the last {@link WIKI_PUBLISH_JOURNAL_FRESH_MS} belongs to a publish or a preview that may be finishing right now, so both are looked at once more after {@link WIKI_UPDATE_WATCH_POLL_MS}; when neither is there then, the check goes on
  * - A link, pipe, socket or device anywhere under the Wiki folder: cause `special-file` with the paths, sorted
  * - A manifest that is there and is not a JSON object Codebook can read: cause `unreadable-manifest` with the manifest's file name
  * - The manifest's bytes differ from the hash in the publication receipt: cause `edited-manifest` with the manifest's file name
@@ -272,6 +270,7 @@ export async function findWikiUpdateStartBlock(
   // A publish lock or an unfinished publish's journal is reported before any edited page: the publisher refuses the journal at `--prepare`, and the lock before a preview or a publish writes anything.
   const unfinishedBlock = await findUnfinishedPublishBlock(
     outputDirectory,
+    projectRoot,
     now,
     wait,
   )

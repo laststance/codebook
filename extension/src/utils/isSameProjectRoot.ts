@@ -4,7 +4,7 @@ import { statSync } from 'node:fs'
  * Tells whether a project root that a chat wrote names the opened project.
  *
  * Why not by comparing the texts: macOS keeps a folder's name as it was made, often with an accent as a character of its own, and a chat writes the same name in one character. The texts differ, the folder does not. Linux can hold both names side by side, so a folder that stands at the written root decides.
- * Called by {@link isWikiManifestOf}, {@link readDeepWikiManifest} and {@link isLinkOfProject}; the bundled publisher compares the same way.
+ * Called by {@link isWikiManifestOf}, {@link readDeepWikiManifest} and {@link isLinkOfProject}, always with the opened project on one side: two roots that a repository wrote are compared by {@link isSameWrittenRoot}. The bundled publisher compares the same way.
  *
  * @param writtenRoot - The root as a Wiki's manifest or a link of a page holds it.
  * @param projectRoot - Canonical opened folder.
@@ -22,6 +22,24 @@ export function isSameProjectRoot(
     !isAnotherFolder(writtenRoot, projectRoot)
   )
 }
+
+/**
+ * Tells whether two project roots that a Wiki wrote are one text, in whatever Unicode form.
+ *
+ * Why without the disk: a cloned repository can write both, and neither names a folder of this computer. On Windows a look at `\\host\share` alone opens a connection to that host.
+ * Called by {@link manifestOfProjectWiki} for the manifest's root and the record's, and by {@link withMovedWikiRoot} for a link's root and the manifest's.
+ *
+ * @param writtenRoot - One root, as the manifest or a link holds it.
+ * @param otherRoot - The other one.
+ * @returns Whether both are the same text.
+ * @example isSameWrittenRoot('/old/caf\u00e9', '/old/cafe\u0301') // => true
+ */
+export const isSameWrittenRoot = (
+  writtenRoot: unknown,
+  otherRoot: string,
+): boolean =>
+  typeof writtenRoot === 'string' &&
+  writtenRoot.normalize('NFC') === otherRoot.normalize('NFC')
 
 /**
  * Tells whether something else than the project stands at a root that a chat or an older Codebook wrote.

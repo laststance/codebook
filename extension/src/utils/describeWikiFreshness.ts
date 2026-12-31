@@ -28,7 +28,7 @@ export function describeWikiFreshness(
   if (status === 'changed') return 'Source changed · Update available'
   if (status === 'current')
     return isAdditionUnchecked
-      ? 'Wiki source current (no Git revision recorded, so added files are not checked)'
+      ? 'Wiki source current (this folder has no Git repository, so added files are not checked)'
       : 'Wiki source current'
   if (!reason) return 'Wiki freshness unknown'
   // The label sits above the outline in a narrow rail: a long reason is cut at the last space before the limit and stays whole in the tooltip.

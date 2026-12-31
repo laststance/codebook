@@ -1,6 +1,7 @@
 import { escapeHtml } from './escapeHtml'
 import { rebindDeepWikiEditorLinks } from './rebindDeepWikiEditorLinks'
 import type { WikiEditorScheme } from './wikiEditorSchemeOf'
+import type { MovedWikiRoot } from './withMovedWikiRoot'
 
 /**
  * Prints a published page as the Wiki reader serves it: with Codebook's addresses bound to the serving editor ({@link rebindDeepWikiEditorLinks}), and the reader's own script file at the end of the body.
@@ -15,6 +16,7 @@ import type { WikiEditorScheme } from './wikiEditorSchemeOf'
  * @param options.editorScheme - The scheme registered by the editor serving this request.
  * @param options.clientAddress - Where the reader serves its own script (`codebook-qa.js` under the reader's path).
  * @param options.publication - The publication the page is served from, which the reader's script compares with the one on disk; `undefined` when none could be read.
+ * @param options.movedRoot - For a Wiki whose project was renamed, moved or cloned since it was published: the folder its links name and the opened one ({@link withMovedWikiRoot}).
  * @returns The page as served.
  * @example
  * servedWikiPageHtml('<body><script>theme()</script></body>', { editorScheme: 'vscode', clientAddress: '/w/t/codebook-qa.js', publication: undefined })
@@ -28,9 +30,16 @@ export function servedWikiPageHtml(
     publication: string | undefined
     /** Monotonic update-status sequence when the page was served, so an early Update LLM Wiki click before the first poll resolves distinguishes unchanged pre-existing states from fast post-click responses. */
     statusSequence?: number
+    movedRoot?: MovedWikiRoot
   },
 ): string {
-  const { editorScheme, clientAddress, publication, statusSequence } = options
+  const {
+    editorScheme,
+    clientAddress,
+    publication,
+    statusSequence,
+    movedRoot,
+  } = options
   // The page carries the publication it was served from, so it can tell when newer pages are on disk.
   const publicationAttribute = publication
     ? ` data-codebook-publication="${escapeHtml(publication)}"`
@@ -41,5 +50,5 @@ export function servedWikiPageHtml(
       : ''
   const clientTag = `<script src="${escapeHtml(clientAddress)}"${publicationAttribute}${sequenceAttribute}></script>`
   // The filter puts the tag in at the body's end after the rail's edits, as it is: no text of the tag is read as a pattern.
-  return rebindDeepWikiEditorLinks(html, editorScheme, clientTag)
+  return rebindDeepWikiEditorLinks(html, editorScheme, clientTag, movedRoot)
 }

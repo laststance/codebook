@@ -11,6 +11,7 @@ import {
 } from '../constants'
 
 import type { WikiIncludedSource } from './answerDeepWikiQuestion'
+import { createLoopPause } from './createLoopPause'
 import { fullCommitHash } from './fullCommitHash'
 import { generatedByAttributes } from './generatedByAttributes'
 import { gitExecutablePath } from './gitExecutablePath'
@@ -19,14 +20,16 @@ import { isAddedWikiSource } from './isAddedWikiSource'
 import { isWikiSourceCandidate } from './isWikiSourceCandidate'
 import { mapWithConcurrencyLimit } from './mapWithConcurrencyLimit'
 import { systemErrorCode } from './systemErrorCode'
+import { areWikiExclusionsReadable } from './wikiGlob'
 import { wikiSourceExtensionsOf } from './wikiSourceExtensionsOf'
 
 const runGit = promisify(execFile)
 
-/** Why a freshness check could not decide: an indexed source it could not compare, a manifest without a usable Git revision, or a Git check that did not run to its end. */
+/** Why a freshness check could not decide: an indexed source it could not compare, a manifest without a usable Git revision or with exclusions that cannot be read ({@link areWikiExclusionsReadable}), or a Git check that did not run to its end. */
 export type WikiFreshnessUnknownCause =
   | 'unchecked-source'
   | 'no-revision'
+  | 'unread-exclusions'
   | 'git-missing'
   | 'git-timeout'
   | 'git-output-limit'
@@ -61,6 +64,8 @@ type AdditionCheck =
 const UNKNOWN_REASONS: Record<AdditionCheckFailure, string> = {
   'no-revision':
     'Added source files could not be checked against the generated revision.',
+  'unread-exclusions':
+    'The Wiki leaves files out in a form that Codebook does not read, so added source files could not be checked.',
   'git-missing':
     'Git is not installed, so added source files could not be checked.',
   'git-timeout':
@@ -188,9 +193,9 @@ function listingFailure(error: unknown): AdditionCheck {
  * @param outputDirectory - Resolved Wiki output folder, whose own files are no added source; `undefined` when the caller named none.
  * @returns The uncovered paths, each once, sorted.
  * @example
- * uncoveredAddedPaths('src/new.ts\0src/gone.ts\0', 'src/gone.ts\0', '', '/repo', [], [], wikiSourceExtensionsOf([]), '/repo/.codebook/wiki') // => ['src/new.ts']
+ * await uncoveredAddedPaths('src/new.ts\0src/gone.ts\0', 'src/gone.ts\0', '', '/repo', [], [], wikiSourceExtensionsOf([]), '/repo/.codebook/wiki') // => ['src/new.ts']
  */
-function uncoveredAddedPaths(
+async function uncoveredAddedPaths(
   committedListing: string,
   deletedListing: string,
   untrackedListing: string,
@@ -199,32 +204,31 @@ function uncoveredAddedPaths(
   excludedPaths: string[],
   sourceExtensions: ReadonlySet<string>,
   outputDirectory: string | undefined,
-): string[] {
+): Promise<string[]> {
   const indexedPaths = new Set(includedSources.map((source) => source.path))
   const outputPath =
     outputDirectory === undefined
       ? ''
       : relative(projectRoot, outputDirectory).split(sep).join('/')
   const deletedPaths = new Set(deletedListing.split('\0'))
-  return [
-    ...new Set([
-      // A file of the index the working tree no longer holds was added and removed again: no source of the folder.
-      ...committedListing.split('\0').filter((path) => !deletedPaths.has(path)),
-      ...untrackedListing.split('\0'),
-    ]),
-  ]
-    .filter(
-      (path) =>
-        path &&
-        !indexedPaths.has(path) &&
-        isWikiSourceCandidate(
-          path,
-          outputPath,
-          excludedPaths,
-          sourceExtensions,
-        ),
+  const listedPaths = new Set([
+    // A file of the index the working tree no longer holds was added and removed again: no source of the folder.
+    ...committedListing.split('\0').filter((path) => !deletedPaths.has(path)),
+    ...untrackedListing.split('\0'),
+  ])
+  const uncoveredPaths: string[] = []
+  const letOthersRun = createLoopPause()
+  // Many files against many exclusions take a while, on the thread of every extension of the window.
+  for (const path of listedPaths) {
+    await letOthersRun()
+    if (
+      path &&
+      !indexedPaths.has(path) &&
+      isWikiSourceCandidate(path, outputPath, excludedPaths, sourceExtensions)
     )
-    .sort()
+      uncoveredPaths.push(path)
+  }
+  return uncoveredPaths.sort()
 }
 
 /**
@@ -238,7 +242,7 @@ function uncoveredAddedPaths(
  * @returns
  * - `checked` with the uncovered added paths, sorted
  * - `no-repository` when the folder is in no Git repository
- * - `unverified` with the cause when Git is missing, did not finish, or the manifest has no full commit hash
+ * - `unverified` with the cause when Git is missing, did not finish, or the manifest has no full commit hash or exclusions that cannot be read
  * @example
  * await findAddedSources('/repo', [], commit, [], '/repo/.codebook/wiki') // => { kind: 'checked', addedPaths: ['src/new.ts'] }
  */
@@ -272,6 +276,9 @@ async function findAddedSources(
   } catch (error) {
     return repositoryFailure(error)
   }
+  // An exclusion that nobody can read may cover any added file.
+  if (!areWikiExclusionsReadable(excludedPaths))
+    return { kind: 'unverified', cause: 'unread-exclusions' }
   const revision = fullCommitHash(generatedRevision)
   if (!revision) return { kind: 'unverified', cause: 'no-revision' }
   try {
@@ -300,7 +307,7 @@ async function findAddedSources(
       includedSources.map((source) => source.path),
       indexedKinds,
     )
-    const candidatePaths = uncoveredAddedPaths(
+    const candidatePaths = await uncoveredAddedPaths(
       committed.stdout,
       deleted.stdout,
       untracked.stdout,
@@ -434,6 +441,8 @@ export async function inspectDeepWikiFreshness(
   } = {},
 ): Promise<WikiFreshness> {
   const hashFile = options.hashFile ?? hashFileSha256
+  /** The hash of each file by its canonical path: names that differ only in case, or links, can lead a manifest's many names to one file. */
+  const hashByFile = new Map<string, Promise<string>>()
   /**
    * Compares one indexed source with the file on disk; run for every indexed source by {@link mapWithConcurrencyLimit}.
    * @param source - One indexed source of the manifest.
@@ -452,7 +461,9 @@ export async function inspectDeepWikiFreshness(
       if (isOutsideProject(relative(projectRoot, canonicalFile)))
         return 'unchecked'
       // A source of any size is compared: the question composer's size limit is no reason to call a large lockfile or image unchecked.
-      return sourceCheckOfHash(await hashFile(canonicalFile), source.sha256)
+      const hash = hashByFile.get(canonicalFile) ?? hashFile(canonicalFile)
+      hashByFile.set(canonicalFile, hash)
+      return sourceCheckOfHash(await hash, source.sha256)
     } catch (error) {
       return sourceCheckOfFailure(error)
     }

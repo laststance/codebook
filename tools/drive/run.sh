@@ -2,13 +2,14 @@
 # run.sh <scenario> [Code|Cursor|Devin]: drives one scenario of scenarios/ with the build that the QA machine's editor has installed.
 # run.sh --prepare [Code|Cursor|Devin]: once per editor, trusts ~/trials/drive, which holds these made-up applications alone.
 #
+# TURBOPACK=1 runs a Next scenario in a copy of its application whose dev script starts Turbopack instead of webpack.
 # TYPE=<text> types that into the box with which a scenario of typed values asks the learner.
 # It copies the client, the scenario and the made-up applications into the machine, makes the application when it is missing or renews its files, opens
 # it in the editor and runs. The last line and the exit code say whether the run went as the scenario is written. RELOAD=1 reloads
 # the window first, which a newly installed build needs. LOOK=1 opens the saved replay afterwards, as a learner does, and prints the path of
 # a picture of it: the event on which it opens stands there. PRINT, EXPLAIN and HOLD_MS go to drive.mjs or drive-extension.mjs. Install a build with tools/qa-vm/install-build.sh; read a run's journal there with ~/qa/scripts/read-run.py.
 set -eu
-[ $# -gt 0 ] || { sed -n '2,9p' "$0"; ls "$(dirname "$0")/scenarios"; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,10p' "$0"; ls "$(dirname "$0")/scenarios"; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"; scenario=$1; editor=${2:-Code}; vm=${QA_VM:-local:codebook-qa}
 export CUA_HOME; CUA_HOME="$("$here/../qa-vm/cua-home.sh")"
 case $editor in
@@ -24,6 +25,7 @@ fi
 # A scenario of the chrome-extension profile takes its words from scenarios/shared/linkSaver.mjs and has a drive of its own.
 drive=drive.mjs; case $scenario in extension-*) drive=drive-extension.mjs;; esac
 application=$(sed -n "s/^  application: '\(.*\)',$/\1/p" "$here/scenarios/$scenario.mjs")
+[ -z "${TURBOPACK:-}" ] || application=$application-turbopack
 bundle=$(mktemp -t codebook-drive); said=$(mktemp -t codebook-drive-said); typist=; trap 'rm -f "$bundle" "$said"; [ -z "$typist" ] || { kill $typist; wait $typist; } 2>/dev/null || :' EXIT
 COPYFILE_DISABLE=1 tar --exclude '.env*' --exclude node_modules --exclude .next -czf "$bundle" -C "$here" client.mjs history.mjs drive.mjs drive-extension.mjs make-app.sh apps scenarios
 cua sb cp "$bundle" "$vm:/tmp/codebook-drive.tgz" >/dev/null
