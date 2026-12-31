@@ -32,7 +32,7 @@ cua sb cp "$bundle" "$vm:/tmp/codebook-drive.tgz" >/dev/null
 cua sb exec --timeout 280 "$vm" -- "mkdir -p ~/qa/drive && tar -xzf /tmp/codebook-drive.tgz -C ~/qa/drive && rm /tmp/codebook-drive.tgz && bash ~/qa/drive/make-app.sh $application"
 # A run waits until the learner's window stands in front. Starting the server again where it runs changes nothing.
 # A cold editor takes keys long before it knows its commands, and what is typed then lands in a file: the extension host has to stand for a while first.
-"$here/../qa-vm/vm.sh" "sh:zsh -lic \"$open ~/trials/drive/$application\" >/dev/null 2>&1; for i in \$(seq 60); do pgrep -f '$app.app/.*Plugin' >/dev/null && break; sleep 1; done; until [ \"\$(ps -o etime= -p \$(pgrep -nf '$app.app/.*Plugin') | tr -dc 0-9)\" -gt 12 ]; do sleep 1; done; sleep 2" "app:$app" wait:3 ${RELOAD:+"pal:Developer: Reload Window" wait:9} "pal:Codebook: Start Agent Server" wait:4
+"$here/../qa-vm/vm.sh" "sh:zsh -lic \"$open ~/trials/drive/$application\" >/dev/null 2>&1; for i in \$(seq 60); do pgrep -f '$app.app/.*Plugin' >/dev/null && break; sleep 1; done; for i in \$(seq 60); do [ \"\$(ps -o etime= -p \$(pgrep -nf '$app.app/.*Plugin') | tr -dc 0-9)\" -gt 12 ] && break; sleep 1; done; sleep 2" "app:$app" wait:3 ${RELOAD:+"pal:Developer: Reload Window" wait:9} "pal:Codebook: Start Agent Server" wait:4
 # The value is typed once the run says that the box stands there, and never into whatever else is in front.
 if [ -n "${TYPE:-}" ]; then
   # The sign is this run's own, and whoever waits for it ends with the run: a value never goes into the box of the next one.
