@@ -594,8 +594,8 @@ async function runScriptTests({ head, logPath, silenceMs, readBuild }) {
     if (own.code !== 0) return { code: own.code }
     const installed = await own.run({
       file: 'pnpm',
-      // Every package is in pnpm's store, since the gated checkout is installed from the same lockfile.
-      args: ['install', '--offline', '--frozen-lockfile'],
+      // Every package is in pnpm's store, since the gated checkout is installed from the same lockfile. What pnpm knows of their releases may have been cleaned away, and it does not install without that.
+      args: ['install', '--prefer-offline', '--frozen-lockfile'],
       cwd: packageRoot,
       // The commit hook belongs to all checkouts together; this one is gone in a few minutes.
       environment: { CODEBOOK_SKIP_GIT_HOOKS: '1' },
