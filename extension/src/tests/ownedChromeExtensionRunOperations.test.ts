@@ -641,3 +641,37 @@ test('an operation waits its turn behind a pause whose page is still being ident
     'ended 1 done',
   ])
 })
+
+// Value: protects=a password that an action typed is read at no stop, whatever the variable is called, while the text of a plain field stays readable; fails_when=a value is hidden by its name alone, so `const field = 'river lantern'` shows it to the chat and in the replay; seam=the mask that the run gives its debugger; no_claim=how a debugger's values go through that mask (captureReplayDebugSnapshot.test.ts)
+test('a stop hides a password that an action typed in a variable with a plain name', async (context) => {
+  // Arrange
+  const { harness } = recordingHarness({
+    createExecutor: createChromeExtensionActionExecutor,
+    resolved: resolvedHarnessRun({
+      clicks: [
+        {
+          index: 1,
+          title: 'Sign in',
+          selector: '#go',
+          kind: 'click',
+          inputs: [
+            { selector: '#user', text: 'annabel' },
+            { selector: '#pw', text: 'river lantern' },
+          ],
+        },
+      ],
+    }),
+    surfaceAnswers: SIGN_IN_FORM,
+  })
+  context.after(() => harness.run.stop())
+  await harness.run.prepare()
+
+  // Act
+  await harness.run.click()
+  const shown = harness.debuggerState.input?.maskKnownText?.(
+    "{who: 'annabel', field: 'river lantern'}",
+  )
+
+  // Assert
+  assert.equal(shown, "{who: 'annabel', field: '[masked]'}")
+})

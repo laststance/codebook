@@ -434,6 +434,7 @@ import {
   recordedStudyOutcomeOf,
   studyOutcomeOf,
 } from './utils/savedStudyOutcomes'
+import { secretInputTexts } from './utils/secretInputTexts'
 import {
   SecretWriteGate,
   StaleSecretSnapshotError,
@@ -4848,8 +4849,9 @@ export class StudyService {
               parseExplanation(
                 chromeExtensionLearningMaterialContentSchema,
                 // The chat can have read a typed value on the page itself.
-                maskExplanation(withoutStopIndexes(content), (value) =>
-                  this.maskLearnerSecretsInData(value),
+                maskExplanation(
+                  withoutStopIndexes(content),
+                  this.extensionExplanationMask(studyId),
                 ),
               ),
               await this.maskedFigures(explainers, async () => {
@@ -4997,12 +4999,41 @@ export class StudyService {
     profile?: NodeHistoryProfile,
   ): void {
     if (profile && profile !== CHROME_EXTENSION_PROFILE) return
-    const extensionRun = [...this.records.values()].find(
-      (record) =>
+    const extensionRun = this.extensionRunOf(studyId)
+    if (extensionRun) this.assertExtensionHistorySavable(extensionRun)
+  }
+
+  /** Finds the extension run of this window whose history a study id names. Called before an explanation of it is saved. @example this.extensionRunOf(studyId)?.id // => undefined for a replay of an earlier session */
+  private extensionRunOf(
+    studyId: StudyId,
+  ): ChromeExtensionStudyRecord | undefined {
+    return [...this.records.values()].find(
+      (record): record is ChromeExtensionStudyRecord =>
         record.profile === CHROME_EXTENSION_PROFILE &&
         studyId === `${this.instanceId}_${record.id}`,
     )
-    if (extensionRun) this.assertExtensionHistorySavable(extensionRun)
+  }
+
+  /**
+   * Makes the mask of an explanation of an extension run: it hides what the learner typed, and what the run's actions typed into fields that take a secret, which the chat can repeat in a sentence.
+   * Called by {@link explainNodeHistory}. A replay of an earlier session has no run here any more, so nothing knows what its actions typed.
+   * @param studyId - The history that is explained.
+   * @returns The mask.
+   * @example this.extensionExplanationMask(studyId)('It keeps hunter2') // => 'It keeps [masked]'
+   */
+  private extensionExplanationMask(
+    studyId: StudyId,
+  ): <Value>(value: Value) => Value {
+    const { prepared, run } =
+      this.extensionRunOf(studyId)?.chromeExtension ?? {}
+    const typed = new Set(
+      secretInputTexts(
+        prepared?.configuration.clicks ?? [],
+        run?.view().inputStates ?? [],
+      ),
+    )
+    return (value) =>
+      maskLearnerSecretData(this.maskLearnerSecretsInData(value), typed)
   }
 
   /**

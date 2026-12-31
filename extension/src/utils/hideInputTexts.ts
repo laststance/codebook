@@ -11,7 +11,7 @@ export type ExtensionAction =
   ChromeExtensionConfiguration['clicks'][number] | ResolvedExtensionClick
 
 /** Gives the texts that an action types, in the order in which a run keeps their states. @example typedTextsOf({ kind: 'text', title: 'Search', selector: '#search', text: 'tea' }) // => ['tea'] */
-function typedTextsOf(action: ExtensionAction): string[] {
+export function typedTextsOf(action: ExtensionAction): string[] {
   if (action.kind === 'text') return [action.text]
   const inputs: readonly { text: string }[] =
     ('inputs' in action ? action.inputs : undefined) ?? []

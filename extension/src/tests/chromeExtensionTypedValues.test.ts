@@ -335,6 +335,48 @@ test('an explanation that quotes a typed value is saved without it', async (cont
   )
 })
 
+// Value: protects=a saved explanation holds no password that the chat typed into a form of the extension and then repeats in a sentence, and keeps the name that a plain field shows; fails_when=the sentence is saved as it was written, or the plain text is hidden too; seam=the service with a recorded run that says which field took a secret; no_claim=a replay that is explained in a later session
+test('an explanation that quotes a password that an action typed is saved without it', async (context) => {
+  // Arrange
+  const started = await startRecordedExtensionRun(context, {}, undefined, {
+    clicks: [
+      {
+        title: 'Sign in',
+        selector: '#ping',
+        inputs: [
+          { selector: '#user', text: 'annabel' },
+          { selector: '#pw', text: 'river lantern' },
+        ],
+      },
+    ],
+  })
+  const { service, record, run, studyId } = started
+  const view = run.view.bind(run)
+  run.view = () => ({ ...view(), inputStates: [['plain', 'secret']] })
+  recordTwoStops(run, record)
+  await service.stop({ instanceId: service.instanceId, runId: record.id })
+  const content = extensionMaterial(await readExtensionEvents(service, studyId))
+
+  // Act
+  await service.explainNodeHistory({
+    studyId,
+    expectedRevision: 0,
+    content: {
+      ...content,
+      summary:
+        'annabel signs in, and the worker stores river lantern as it is.',
+    },
+  })
+
+  // Assert
+  const saved =
+    await started.repository.extensionHistories.readLearningMaterial(studyId)
+  assert.equal(
+    saved?.content.summary,
+    'annabel signs in, and the worker stores [masked] as it is.',
+  )
+})
+
 // Value: protects=an explanation without a fault is saved whatever the learner typed; fails_when=a typed value that spells one of Codebook's own words for evidence hides that word, or one that stands in a participant's id makes it no id, and the save refuses the step; seam=the service with a recorded run; no_claim=a server's history, which goes the same way
 test('an explanation is saved when typed values spell the word for what a step stands on and the id of a participant', async (context) => {
   // Arrange

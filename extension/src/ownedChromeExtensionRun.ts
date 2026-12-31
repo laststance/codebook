@@ -117,6 +117,7 @@ import { redactSecretText } from './utils/redactSecretText'
 import { resolveExtensionServer } from './utils/resolveExtensionServer'
 import type { RunClock } from './utils/runningTimeLimit'
 import { hidePrivateRoots } from './utils/sanitizeCause'
+import { secretInputTexts } from './utils/secretInputTexts'
 import { shownActionTitles } from './utils/shownActionTitles'
 import {
   startContentScriptHostServer,
@@ -520,11 +521,12 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     }
   }
 
-  /** The values that nobody may read: what the learner typed, and what the server's `.env` files hold. */
+  /** The values that nobody may read: what the learner typed, what the server's `.env` files hold, and what an action typed into a field that takes a secret. */
   private hiddenValues(): ReadonlySet<string> {
     return new Set([
       ...this.serverValues,
       ...[...this.typedValues.values()].flatMap(withTrimmedForm),
+      ...secretInputTexts(this.actions(), this.inputStates),
     ])
   }
 
