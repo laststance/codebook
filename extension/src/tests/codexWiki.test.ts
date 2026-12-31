@@ -149,7 +149,7 @@ test('Generate LLM Wiki copies the request for Codex, opens a new chat, says to 
   assert.deepEqual(project.chatRequests, [])
   assert.match(
     project.notices[0] ?? '',
-    /^Codebook copied the generate request, which replaced what was on the clipboard, and opened Codex\. Paste it into a new chat there \((⌘V|Ctrl\+V)\) and press Enter to start it\.$/,
+    /^Codebook copied the generate request, which replaced what was on the clipboard, and opened Codex in VS Code\. Paste it into a new chat there \((⌘V|Ctrl\+V)\) and press Enter to start it\.$/,
   )
   assert.equal(row?.description, 'Copied for Codex · 0 min')
   assert.equal(statusBar, 1)
@@ -215,7 +215,7 @@ test('a question on the Wiki page of a window without a model is copied for Code
   // Assert
   assert.match(
     (answer as { handoff: string }).handoff,
-    /^Codebook copied your question, which replaced what was on the clipboard, and opened Codex\. Paste it into a new chat there \((⌘V|Ctrl\+V)\) and press Enter; if something else is on the clipboard by then, ask here again first\. The answer appears in that chat, not on this page\.$/,
+    /^Codebook copied your question, which replaced what was on the clipboard, and opened Codex in VS Code\. Paste it into a new chat there \((⌘V|Ctrl\+V)\) and press Enter; if something else is on the clipboard by then, ask here again first\. The answer appears in that chat, not on this page\.$/,
   )
   assert.match(
     window.clipboard[0] ?? '',

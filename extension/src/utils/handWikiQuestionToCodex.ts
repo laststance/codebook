@@ -21,7 +21,7 @@ const ASK_IN_CODEX = `Open Codex and ask your question there with ${CODEX_SKILL_
  * @throws When the page closed the question, the opened repository changed, the skill cannot be readied, or Codex or the clipboard did not answer.
  * @example
  * await handWikiQuestionToCodex({ query: '$codebook Answer this …', getCommands, runCommand, verifyStillValid, pasteKeys: '⌘V', signal, commandTimeoutMs: 5_000 })
- * // => { handoff: 'Codebook copied your question, which replaced what was on the clipboard, and opened Codex. Paste it into a new chat there (⌘V) and press Enter; if something else is on the clipboard by then, ask here again first. The answer appears in that chat, not on this page.' }
+ * // => { handoff: 'Codebook copied your question, which replaced what was on the clipboard, and opened Codex in VS Code. Paste it into a new chat there (⌘V) and press Enter; if something else is on the clipboard by then, ask here again first. The answer appears in that chat, not on this page.' }
  */
 export async function handWikiQuestionToCodex(
   options: PanelQuestionPrefillInput & { pasteKeys: string },
@@ -47,7 +47,7 @@ export async function handWikiQuestionToCodex(
   })
   if (handOver.outcome === 'working')
     return {
-      handoff: `Codebook copied your question, which replaced what was on the clipboard, and opened Codex. Paste it into a new chat there (${options.pasteKeys}) and press Enter; if something else is on the clipboard by then, ask here again first. The answer appears in that chat, not on this page.`,
+      handoff: `Codebook copied your question, which replaced what was on the clipboard, and opened Codex in VS Code. Paste it into a new chat there (${options.pasteKeys}) and press Enter; if something else is on the clipboard by then, ask here again first. The answer appears in that chat, not on this page.`,
     }
   if (handOver.outcome === 'failed') throw new Error(handOver.reason)
   options.signal.throwIfAborted()
