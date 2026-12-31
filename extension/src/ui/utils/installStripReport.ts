@@ -27,9 +27,20 @@ export function installStripReport(
   aims: StripAims,
   settledOpen: () => string | undefined,
 ): () => void {
+  /** Measures how far the question of a replay that waits for a press stands above the controls; 0 while none is asked. */
+  const askedPx = (): number => {
+    const question = document.getElementById('awaited-replay')
+    return question?.checkVisibility()
+      ? Math.max(
+          0,
+          transport.getBoundingClientRect().top -
+            question.getBoundingClientRect().top,
+        )
+      : 0
+  }
   /** Measures from the page's top edge to the lowest of some controls that are drawn, with the page's own edges. */
   const heightDownTo = (selector: string): number => {
-    const { top } = transport.getBoundingClientRect(),
+    const top = transport.getBoundingClientRect().top - askedPx(),
       { paddingTop, paddingBottom } = getComputedStyle(document.body)
     const bottoms = Array.from(transport.querySelectorAll(selector))
       .filter((control) => control.checkVisibility())
@@ -46,12 +57,13 @@ export function installStripReport(
       rowsPx = heightDownTo(
         ':is(.playback-row,.playback-status-row) :is(button,input,summary)',
       ),
-      marks = transport.querySelector('.operation-mark')
+      marks = transport.querySelector('.operation-mark'),
+      limitPx = marks?.checkVisibility() ? aims.limitWithMarksPx : aims.limitPx
     return {
       open,
       neededPx,
       roomyPx: Math.max(neededPx, rowsPx + aims.sentencePx),
-      limitPx: marks?.checkVisibility() ? aims.limitWithMarksPx : aims.limitPx,
+      limitPx: Math.ceil(limitPx + askedPx()),
     }
   }
   const report = (): void => {

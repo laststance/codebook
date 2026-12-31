@@ -318,7 +318,10 @@ const isSame = {
   // Without its Application view a run keeps no picture; END says why the view was missing.
   pictures:
     scenario.kept !== undefined ||
-    !kept?.missing?.includes('EXTENSION_HISTORY_FILMSTRIP_MISSING'),
+    end.history !== 'sealed' ||
+    // A kept history that could not be read shows no picture either.
+    (Array.isArray(kept?.missing) &&
+      !kept.missing.includes('EXTENSION_HISTORY_FILMSTRIP_MISSING')),
   kept:
     scenario.kept === undefined ||
     (end.history === 'sealed' &&

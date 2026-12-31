@@ -668,6 +668,25 @@ test('a stop in a file that the press loads is watched after the first pause and
   assert.deepEqual(plain(harness.run.view().failures), [])
 })
 
+// Value: protects=a stop whose file is still on its way as the press begins, beside one that the debugger cannot place: the press waits for that file as it does for the file of a stop alone; fails_when=a stop that was given up counts as one that is watched, so nobody waits; no_claim=that the file comes in time
+test('a stop that cannot be placed does not keep the press from waiting for the file of the one beside it', async (context) => {
+  // Arrange
+  const harness = await openRunWithFileOfPress(context, 2)
+  await press(harness, 1)
+  await waitUntil(() => harness.run.view().status === 'ready', 'operation 1')
+  harness.rejectBreakpointBinding()
+
+  // Act
+  await press(harness, 2)
+  const waits = plain([...harness.moduleWaitBudgetsMs])
+  const { failures, notReached } = await endOf(harness)
+
+  // Assert
+  assert.deepEqual(waits, [20_000])
+  assert.deepEqual(failures, [])
+  assert.equal(notReached.length, 2)
+})
+
 // Value: protects=a learner whose press draws a component from a new file: the component ran before a breakpoint could stand there, and the run says only from when on it watched; fails_when=the chat and the saved study read that the line did not run before the pause, which the run cannot know; no_claim=none beyond protects
 test('a stop in a file that the press loads is not said to have been missed before it was watched', async (context) => {
   // Arrange

@@ -27,7 +27,10 @@ import {
 } from '../../skills/codebook/explainer-families.mjs'
 import { buildPackage } from '../utils/buildPackage.mjs'
 import { loadBuiltExtension } from '../utils/loadBuiltExtension.mjs'
-import { COMPILED_DIRECTORIES } from '../utils/packageConstants.mjs'
+import {
+  COMPILED_DIRECTORIES,
+  PACKAGE_COMMAND_TIMEOUT_MS,
+} from '../utils/packageConstants.mjs'
 import { readVsixEntries } from '../utils/readVsixEntries.mjs'
 import { runPackageCommand } from '../utils/runPackageCommand.mjs'
 import { verifyPackageContent } from '../utils/verifyPackageContent.mjs'
@@ -35,27 +38,31 @@ import { writeProgressWhileRunning } from '../utils/writeProgressWhileRunning.mj
 
 const repository = fileURLToPath(new URL('../../../', import.meta.url))
 let directory, artifact, original, receipt
-before(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'codebook VSIX $() `literal` '))
-  artifact = join(directory, 'installed codebook.vsix')
-  // These absent-source compiler leftovers must be deleted, including declarations that could hide build errors.
-  for (const path of COMPILED_DIRECTORIES) {
-    await mkdir(join(repository, path), { recursive: true })
-    await writeFile(
-      join(repository, path, 'obsolete-package-probe.js'),
-      'throw new Error("stale compiler output");',
+before(
+  async () => {
+    directory = await mkdtemp(join(tmpdir(), 'codebook VSIX $() `literal` '))
+    artifact = join(directory, 'installed codebook.vsix')
+    // These absent-source compiler leftovers must be deleted, including declarations that could hide build errors.
+    for (const path of COMPILED_DIRECTORIES) {
+      await mkdir(join(repository, path), { recursive: true })
+      await writeFile(
+        join(repository, path, 'obsolete-package-probe.js'),
+        'throw new Error("stale compiler output");',
+      )
+      await writeFile(
+        join(repository, path, 'obsolete-package-probe.d.ts'),
+        'export declare const obsolete: string;',
+      )
+    }
+    // The build runs several commands in turn and prints nothing; the lines keep the pre-gate's silence watch from ending the run.
+    receipt = await writeProgressWhileRunning(() =>
+      buildPackage(repository, artifact),
     )
-    await writeFile(
-      join(repository, path, 'obsolete-package-probe.d.ts'),
-      'export declare const obsolete: string;',
-    )
-  }
-  // The build runs several commands in turn and prints nothing; the lines keep the pre-gate's silence watch from ending the run.
-  receipt = await writeProgressWhileRunning(() =>
-    buildPackage(repository, artifact),
-  )
-  original = await readVsixEntries(artifact)
-})
+    original = await readVsixEntries(artifact)
+    // Longer than one command of the build may take, so that its own limit ends it and names it.
+  },
+  { timeout: 2 * PACKAGE_COMMAND_TIMEOUT_MS },
+)
 after(async () => {
   // Failed builds still retire the exact stale-output probes owned by this suite; later builds recreate compiled outputs normally.
   await Promise.all(

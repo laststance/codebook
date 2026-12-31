@@ -378,6 +378,42 @@ test('an explanation that quotes a password that an action typed is saved withou
   )
 })
 
+// Value: protects=an explanation whose steps cite stops, after an action typed the word `stop` into a password field; fails_when=the kind of the cited entry is hidden like a sentence, so the save is refused; no_claim=other words of Codebook
+test('an explanation is saved when a password that an action typed spells the kind of the entry a step cites', async (context) => {
+  // Arrange
+  const started = await startRecordedExtensionRun(context, {}, undefined, {
+    clicks: [
+      {
+        title: 'Sign in',
+        selector: '#ping',
+        inputs: [{ selector: '#pw', text: 'stop' }],
+      },
+    ],
+  })
+  const { service, record, run, studyId } = started
+  const view = run.view.bind(run)
+  run.view = () => ({ ...view(), inputStates: [['secret']] })
+  recordTwoStops(run, record)
+  await service.stop({ instanceId: service.instanceId, runId: record.id })
+  const content = extensionMaterial(await readExtensionEvents(service, studyId))
+
+  // Act
+  await service.explainNodeHistory({
+    studyId,
+    expectedRevision: 0,
+    content: { ...content, summary: 'They typed stop.' },
+  })
+
+  // Assert
+  const saved =
+    await started.repository.extensionHistories.readLearningMaterial(studyId)
+  assert.equal(saved?.content.summary, 'They typed [masked].')
+  assert.deepEqual(
+    saved?.content.steps.map(({ reference }) => reference?.type),
+    ['stop', 'stop', 'result'],
+  )
+})
+
 // Value: protects=a figure of an extension's replay shows no password that the chat typed and then repeats in it, also once the service has forgotten the run to make room for others; fails_when=the figures are hidden by other rules than the sentences, or a forgotten run takes along what its actions typed; no_claim=a replay that is explained after the editor was restarted
 test('a figure that quotes a password that an action typed is saved without it, also after sixteen later runs', async (context) => {
   // Arrange
@@ -753,9 +789,11 @@ test('a short password is hidden where it stands alone, and changes no other wor
 // Value: protects=a password of eight characters or more is read nowhere, also where the application joined it to other letters or wrote it into an address; fails_when=a long text is taken as a word of its own, or a sign of it is read as a pattern
 test('a longer password is hidden inside other text and in an address too', () => {
   // Arrange
-  const mask = createTypedSecretMask(() => ['river(+)lantern', 'a.b?'])
+  const mask = createTypedSecretMask(() => ['river(+)lantern', 'a.b?', 'c-d/e'])
   // Act
-  const shown = mask('anriver(+)lanterns /in?p=river(%2B)lantern a.b? axb?')
+  const shown = mask(
+    'anriver(+)lanterns /in?p=river(%2B)lantern a.b? axb? c-d/e',
+  )
   // Assert
-  assert.equal(shown, 'an[masked]s /in?p=[masked] [masked] axb?')
+  assert.equal(shown, 'an[masked]s /in?p=[masked] [masked] axb? [masked]')
 })

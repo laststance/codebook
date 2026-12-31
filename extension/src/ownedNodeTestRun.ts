@@ -209,7 +209,12 @@ import { VITEST_WORKER_CALL_RELEASE_EXPRESSION } from './utils/vitestWorkerCallD
 import { withoutBunTestBootstrapFrames } from './utils/withoutBunTestBootstrapFrames'
 
 /** The place of one source breakpoint the learner set: its file as the editor names it, resolved (compared with the declared source in one path form, {@link canonicalFsPath}), and the one-based line. */
-type LearnerBreakpointPlace = { file: string; line: OneBasedLine }
+type LearnerBreakpointPlace = {
+  file: string
+  line: OneBasedLine
+  /** It has a condition or a hit count, so it can stand there without pausing. */
+  isConditional?: true
+}
 
 /** A place in a source, both counted from 1. */
 type SourcePlace = { line: OneBasedLine; column: OneBasedColumn }
@@ -1179,6 +1184,9 @@ export class OwnedNodeTestRun {
             {
               file: resolve(candidate.location.uri.fsPath),
               line: candidate.location.range.start.line + 1,
+              ...((candidate.condition || candidate.hitCondition) && {
+                isConditional: true as const,
+              }),
             },
           ]
         : [],
@@ -2613,7 +2621,8 @@ export class OwnedNodeTestRun {
       )
     return (
       isOwnedHit ||
-      (verified === undefined && this.learnerStandsInForStop(selected, pause))
+      (verified === undefined &&
+        this.learnerStandsInForStop(selected, paused.line, pause))
     )
   }
 
@@ -2622,17 +2631,28 @@ export class OwnedNodeTestRun {
    * Why it exists: Node keeps one breakpoint for each place in the running code, so where the learner's `return (` was set first, the run's own on the same line stays without a place and is never hit. The pause is the declared stop, as a learner's pause at the declared position is (F220); taken for the learner's alone, the test ran past its stop.
    * Called by {@link standsAtStop} for a pause in the stop's statement while the debugger has no place for the owned breakpoint.
    * @param selected - The declared stop.
+   * @param pausedLine - The line where the top frame stands.
    * @param pause - The pause, which names the breakpoints that were hit.
-   * @returns `true` when the pause names a breakpoint, and the learner had one on the declared line as it arrived.
-   * @example this.learnerStandsInForStop(stopAtReturnOnLine46, { hitBreakpointIds: [12], learnerBreakpoints: [{ file, line: 46 }] }) // => true
+   * @returns `true` when the pause names a breakpoint, and the learner had one on the declared line as it arrived; `false` when that one has a condition or a hit count and another one of theirs lies on the paused line, since the first can have let the program pass.
+   * @example this.learnerStandsInForStop(stopAtReturnOnLine46, 47, { hitBreakpointIds: [12], learnerBreakpoints: [{ file, line: 46 }] }) // => true
    */
   private learnerStandsInForStop(
     { file, source }: DeclaredStopPlace,
+    pausedLine: OneBasedLine,
     pause: Pick<NativePause, 'hitBreakpointIds' | 'learnerBreakpoints'>,
   ): boolean {
-    return (
-      Boolean(pause.hitBreakpointIds?.length) &&
-      this.learnerHeldBreakpointAt(pause, file, source.line)
+    if (!pause.hitBreakpointIds?.length) return false
+    const isAnotherPossible =
+      pausedLine !== source.line &&
+      this.learnerHeldBreakpointAt(pause, file, pausedLine)
+    return this.learnerHeldBreakpointAt(
+      {
+        learnerBreakpoints: pause.learnerBreakpoints?.filter(
+          ({ isConditional }) => !isConditional || !isAnotherPossible,
+        ),
+      },
+      file,
+      source.line,
     )
   }
 

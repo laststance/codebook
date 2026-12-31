@@ -7373,6 +7373,19 @@ async function check(page, options, collected) {
           { 1300: 138, 720: 138, 420: 198 },
         ],
         ['a test’s replay', stripTest, { 1300: 138, 720: 138, 420: 138 }],
+        // The question stands above the controls, so all of them need more room for as long as it is asked.
+        [
+          'a page’s replay under the question whether to open another one',
+          {
+            ...stripRecording,
+            awaitedReplay: {
+              studyId: 'another-study',
+              sentence:
+                'A chat opened another replay. Press Open Replay to show it.',
+            },
+          },
+          { 1300: 205, 720: 205, 420: 260 },
+        ],
       ])
         for (const [width, height] of Object.entries(heights)) {
           // Act
@@ -7394,8 +7407,11 @@ async function check(page, options, collected) {
               strip.reported.widthPx === Number(width) &&
               (width !== '540' || strip.reported.replay?.neededPx > 111) &&
               strip.reported.replay?.neededPx <= height &&
-              strip.reported.replay.limitPx ===
-                (kind.includes('operations') ? 205 : 145),
+              (kind.includes('question')
+                ? strip.reported.replay.neededPx > 111 &&
+                  strip.reported.replay.limitPx > 145
+                : strip.reported.replay.limitPx ===
+                  (kind.includes('operations') ? 205 : 145)),
           })
         }
       // protects=the strip says how a recording is stored instead of which moment is shown, or a learner cannot find the exact time; fails_when=the moment's name, the clock, its exact seconds or the name of the striped part is missing, or an earlier word is back; no_claim=the host's choice of the name (describeReplayMoment.test.ts).

@@ -374,14 +374,16 @@ export async function pageStopsRun(
       harness.replaceExecutedModule(await moduleText(harness, FORM_FILE, url))
       harness.announceScript(scriptId, url.replace('/./', '/'))
       const path = join(await realpath(harness.directory), FORM_FILE)
+      const paths = harness.breakpoints
+        .filter(({ id: name }) => name.startsWith('owned-breakpoint'))
+        .map(({ location }) => location.uri.fsPath)
+      // The ids come file by file, in the order in which the files come first.
+      const pathsOfIds = [...new Set(paths)].flatMap((each) =>
+        paths.filter((other) => other === each),
+      )
       const id = harness
         .acknowledgeOwnedBreakpointsInPage()
-        .filter(
-          (_id, position) =>
-            harness.breakpoints.filter((breakpoint) =>
-              breakpoint.id.startsWith('owned-breakpoint'),
-            )[position]?.location.uri.fsPath === path,
-        )[named]
+        .filter((_id, position) => pathsOfIds[position] === path)[named]
       if (movedToLine !== undefined)
         harness.emitDap('breakpoint', {
           reason: 'changed',

@@ -104,6 +104,7 @@ export async function openRun(
 /** Opens a run whose second stop lies in a file that the page loads only with the press (`harness.loadStopFile('dialog')`). @example const harness = await openRunWithFileOfPress(context) */
 export async function openRunWithFileOfPress(
   context: TestContext,
+  operation: 1 | 2 = 1,
 ): Promise<ConfiguredRuntimeHarness> {
   const harness = await configuredRuntimeHarness(
     context,
@@ -113,7 +114,13 @@ export async function openRunWithFileOfPress(
       adapter: 'vite-dev',
       additionalStopFile: 'src/dialog.tsx',
       isStopFileUnloaded: true,
-      operations: { operations: [SUBMIT], stopOperations: [1, 1] },
+      operations: {
+        operations: [SUBMIT, { ...SUBMIT, title: 'Create another' }].slice(
+          0,
+          operation,
+        ),
+        stopOperations: [operation, operation],
+      },
     },
   )
   harness.suppressInputPause()

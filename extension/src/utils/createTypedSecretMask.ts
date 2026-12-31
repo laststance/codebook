@@ -3,9 +3,9 @@ import { REDACTION_MASK, TYPED_SECRET_ANYWHERE_MIN_CHARS } from '../constants'
 import { createKnownValueMask } from './createKnownValueMask'
 import { expandLearnerSecretForms } from './expandLearnerSecretForms'
 
-/** Takes every sign of a text as itself in a regular expression. */
+/** Takes every sign of a text as itself in a regular expression with the `u` flag, which refuses an escape of any other sign (`\-`). */
 const literally = (text: string): string =>
-  text.replace(/[\\^$.*+?()[\]{}|/-]/g, String.raw`\$&`)
+  text.replace(/[\\^$.*+?()[\]{}|/]/g, String.raw`\$&`)
 
 /**
  * Makes the mask of the texts that a run's actions typed into fields that take a secret.

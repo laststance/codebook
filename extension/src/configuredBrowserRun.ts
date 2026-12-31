@@ -14980,7 +14980,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     stops: readonly ModuleStop[],
   ): Promise<ModuleStop | undefined> {
     const isAnyWatched = stops.some(
-      (stop) => this.armedStops.has(stop) || this.isStopFileLoaded(stop),
+      (stop) =>
+        !this.wentOnWithout(stop) &&
+        (this.armedStops.has(stop) || this.isStopFileLoaded(stop)),
     )
     for (const stop of stops) {
       if (this.armedStops.has(stop) || this.wentOnWithout(stop)) continue

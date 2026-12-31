@@ -104,6 +104,8 @@ async function nodeRunHarness({
   sourceText = 'export const nextTheme = "dark";\n',
   declaredLine = 1,
   learnerBreakpointLine,
+  learnerCondition,
+  secondLearnerLine,
   hitBreakpointIds = [OWNED_BREAKPOINT_ID],
   hitsBeforeTheTest = 0,
   openDocumentText,
@@ -145,6 +147,10 @@ async function nodeRunHarness({
   declaredLine?: number
   /** The editor lists an enabled breakpoint of the learner on this line of the cited source; the adapter names it by {@link LEARNER_BREAKPOINT_ID}. Only with `acknowledgements`. */
   learnerBreakpointLine?: number
+  /** The condition of that breakpoint. */
+  learnerCondition?: string
+  /** One more enabled breakpoint of the learner, without a condition, on this line. */
+  secondLearnerLine?: number
   /** The breakpoints that the adapter names at each pause on a declared stop; Codebook's own by default. */
   hitBreakpointIds?: number[]
   /** How often the test process runs the stop's line before the cited test does, as another test that loads the same file. */
@@ -554,7 +560,10 @@ async function nodeRunHarness({
   class SourceBreakpoint {
     readonly id = String(++nextEditorBreakpointId)
     enabled = true
-    constructor(readonly location: Location) {}
+    constructor(
+      readonly location: Location,
+      readonly condition?: string,
+    ) {}
   }
   const editorBreakpoints: SourceBreakpoint[] = [],
     adapterReplies = new Map<SourceBreakpoint, DebugProtocol.Breakpoint>(),
@@ -569,8 +578,24 @@ async function nodeRunHarness({
         { fsPath: sourceFile },
         new Position(learnerBreakpointLine - 1, 0),
       ),
+      learnerCondition,
     )
     editorBreakpoints.push(learners)
+    if (secondLearnerLine !== undefined) {
+      const second = new SourceBreakpoint(
+        new Location(
+          { fsPath: sourceFile },
+          new Position(secondLearnerLine - 1, 0),
+        ),
+      )
+      editorBreakpoints.push(second)
+      adapterReplies.set(second, {
+        id: LEARNER_BREAKPOINT_ID + 100,
+        verified: true,
+        line: secondLearnerLine,
+        column: 1,
+      })
+    }
     adapterReplies.set(learners, {
       id: LEARNER_BREAKPOINT_ID,
       verified: true,
@@ -4433,6 +4458,55 @@ test('a pause that only a learner’s breakpoint on the next line made is theirs
     await harness.cleanup()
   }
 })
+
+for (const { theirs, secondLearnerLine, isTheirs } of [
+  {
+    theirs: 'on `return (` alone has one with a condition',
+    secondLearnerLine: undefined,
+    isTheirs: false,
+  },
+  {
+    theirs: 'on `return (` has one with a condition, and one on the next line',
+    secondLearnerLine: 4,
+    isTheirs: true,
+  },
+] as const)
+  // Value: protects=a learner whose breakpoint on `return (` has a condition: a pause that their other breakpoint made is theirs, and one that only this breakpoint can have made is the stop; fails_when=any breakpoint of theirs on the declared line makes a pause of the statement the stop; why_new=the lines were compared, not whether the breakpoint can have paused; seam=the fake session's hits; no_claim=that the condition held
+  test(`a pause below a stop of a test is ${isTheirs ? 'the learner’s' : 'the stop'} when the learner ${theirs}`, async () => {
+    // Arrange
+    const harness = await nodeRunHarness({
+      ...STOP_AT_RETURN,
+      learnerBreakpointLine: 3,
+      learnerCondition: 'rows.length > 9',
+      secondLearnerLine,
+      acknowledgements: [{ verified: false }],
+      firstPause: { line: 4, hitBreakpointIds: [LEARNER_BREAKPOINT_ID] },
+    })
+    try {
+      // Act
+      const preparing = harness.run.prepare().then(() => 'captured', String)
+      const outcome = await Promise.race([
+        preparing,
+        waitUntil(
+          () =>
+            harness.events.some(
+              ({ type }) => type === 'node-test.learner-paused',
+            ),
+          'the learner’s pause',
+          5_000,
+        ).then(
+          () => 'left to the learner',
+          () => 'no pause',
+        ),
+      ])
+
+      // Assert
+      assert.equal(outcome, isTheirs ? 'left to the learner' : 'captured')
+    } finally {
+      await harness.run.stop()
+      await harness.cleanup()
+    }
+  })
 
 // Value: protects=a file that two tests load: the other test's run of the statement is no observation of the cited one, also where the stop was moved; fails_when=the moved pause of the other test is captured, or is left standing as the learner's; why_new=the judgment of who made a pause read the declared line alone; seam=the fake session's window
 test('a moved stop that another test reaches first runs on, and pauses in the cited test', async () => {

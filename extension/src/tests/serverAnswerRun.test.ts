@@ -109,9 +109,10 @@ test('a compile of 400 s is waited for, and the learner has the whole time at th
   const failuresAtStop = [...run.harness.run.view().failures]
   await run.harness.run.continue('server', pause)
   run.harness.setDocumentReadyState('complete')
-  await prepared
+  const failure = await prepared
 
   // Assert
+  assert.equal(failure, undefined)
   assert.deepEqual(failuresDuringCompile, [])
   assert.deepEqual(failuresAtStop, [])
   assert.equal(run.movedMs(), 400_000)

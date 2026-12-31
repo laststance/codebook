@@ -26,7 +26,10 @@ if (!final?.openReplayArguments) {
 }
 const opening = tool('codebook_playback', final.openReplayArguments).then(
   (answer) => console.log('ANSWER', JSON.stringify(answer).slice(0, 600)),
-  (error) => console.log('REFUSED', error.message.slice(0, 600)),
+  (error) => {
+    console.log('REFUSED', error.message.slice(0, 600))
+    process.exitCode = 1
+  },
 )
 let told
 for (let look = 0; look < 40; look += 1) {
@@ -38,4 +41,4 @@ for (let look = 0; look < 40; look += 1) {
   await delay(1_000)
 }
 await opening
-process.exit(0)
+process.exit()

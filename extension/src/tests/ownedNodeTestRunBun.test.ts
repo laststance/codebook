@@ -6573,8 +6573,9 @@ for (const [place, learnerBreakpointLine] of [
     )
     const continuedByCodebook = harness.calls.includes('continue')
     harness.learnerContinues()
-    await within(preparation, 5_000)
+    const ending = await within(preparation, 5_000)
 
     // Assert
     assert.equal(continuedByCodebook, false)
+    assert.notEqual(ending, 'still waiting')
   })

@@ -6,7 +6,7 @@ import { startStandInNext } from './utils/startStandInNext'
 /** A server whose page answers after a moment, whose root leads there by the name `localhost`, and that listens as Next does. */
 const SERVER = `require('node:http').createServer((request, response) => {
   if (request.url === '/') return response.writeHead(307, { location: 'http://localhost:' + port + '/en' }).end()
-  if (request.url === '/en') return setTimeout(() => response.end('page'), 50)
+  if (request.url === '/en') return setTimeout(() => process.stdout.write('answered /en\\n', () => response.end('page')), 50)
   if (request.url === '/headers') return response.writeHead(request.headers.accept === '*/*' && request.headers.host === '127.0.0.1:' + port ? 200 : 406).end()
 }).listen(port, () => console.log('Local: http://localhost:' + port))`
 
@@ -21,12 +21,18 @@ for (const [entryPath, words] of [
       Promise.reject(new TypeError('fetch failed')),
     )
     const { app } = await startStandInNext(context, SERVER)
+    const endings: unknown[] = []
 
     // Act
-    const origin = await app.ready(new AbortController().signal, entryPath)
+    const origin = await app.ready(new AbortController().signal, entryPath, {
+      sent: () => undefined,
+      closed: (ending) => endings.push(ending),
+    })
 
     // Assert
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
+    assert.match(app.outputTail(), /answered \/en/)
+    assert.equal(endings.length, 1)
   })
 
 // Value: protects=an application that answers by the request's headers, for which this request must look as it did before; fails_when=the server is asked without them; no_claim=headers of a browser
