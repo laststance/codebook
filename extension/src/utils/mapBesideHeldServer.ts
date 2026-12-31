@@ -1,5 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 
+import { REPOSITORY_MAP_LIMIT_BYTES } from '../constants'
+
+import { readCappedBody } from './readCappedBody'
 import {
   isMapOfPageRequest,
   turbopackMapOfRequest,
@@ -8,14 +11,24 @@ import {
 /** How often it is looked at whether the server stands by now. */
 const HELD_POLL_MS = 25
 
-/** Asks the application's server for a map, as the debugger would. @returns `undefined` for every other answer than the map. */
+/** Gives the address of a path at the application's server; nothing for one that leads elsewhere (`//other.example/…`) or cannot be read. */
+function addressAt(serverOrigin: string, path: string): string | undefined {
+  const address = URL.parse(path, serverOrigin)
+  return address?.origin === new URL(serverOrigin).origin
+    ? address.href
+    : undefined
+}
+
+/** Asks the application's server for a map, as the debugger would. @returns `undefined` for every other answer than the map, and for one that is too large to be held. */
 async function mapOfServer(
   url: string,
   signal: AbortSignal,
 ): Promise<string | undefined> {
   try {
     const response = await fetch(url, { redirect: 'manual', signal })
-    return response.status === 200 ? await response.text() : undefined
+    return response.status === 200
+      ? await readCappedBody(response, REPOSITORY_MAP_LIMIT_BYTES)
+      : undefined
   } catch {
     return undefined
   }
@@ -45,7 +58,8 @@ export async function mapBesideHeldServer(
     signal: AbortSignal
   },
 ): Promise<string | undefined> {
-  if (!isMapOfPageRequest(path)) return undefined
+  const address = addressAt(serverOrigin, path)
+  if (address === undefined || !isMapOfPageRequest(path)) return undefined
   const asking = new AbortController()
   const asked = AbortSignal.any([signal, asking.signal])
   const keptMap = async (): Promise<{ text?: string } | undefined> => {
@@ -54,9 +68,9 @@ export async function mapBesideHeldServer(
     // A server that went on meanwhile sends the map itself.
     return text !== undefined && isServerHeld() ? { text } : undefined
   }
-  const answer = mapOfServer(new URL(path, serverOrigin).href, asked).then(
-    async (text) => ({ text: text ?? (await keptMap())?.text }),
-  )
+  const answer = mapOfServer(address, asked).then(async (text) => ({
+    text: text ?? (await keptMap())?.text,
+  }))
   try {
     for (;;) {
       const isAskedOfDisk = isServerHeld()

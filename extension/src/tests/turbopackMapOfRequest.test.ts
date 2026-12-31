@@ -82,6 +82,25 @@ test('a map that a rebuild is about to replace is waited for', async (context) =
   assert.equal(await asked, '{"version":3,"names":["runAnew"]}')
 })
 
+// Value: protects=the page goes on beside a held server when its script was built a moment ago; fails_when=a map that Turbopack has not written yet is taken for one that is not there, and the held server is asked
+test('a map that comes a moment after its script is waited for', async (context) => {
+  // Arrange
+  const buildFolder = await builtShop(context)
+  const script = join(buildFolder, 'static/chunks/_new.js')
+  await writeFile(script, 'run()')
+
+  // Act
+  const asked = turbopackMapOfRequest(
+    '/_next/static/chunks/_new.js.map',
+    buildFolder,
+  )
+  await sleep(100)
+  await writeFile(`${script}.map`, '{"version":3}')
+
+  // Assert
+  assert.equal(await asked, '{"version":3}')
+})
+
 // Value: protects=the page goes on beside a held server in every later run of an application, too; fails_when=age alone speaks against a map; seam=Next 16.0.11 writes a script again at its second start and leaves its map, whose content is the same
 test('a map that stayed as it was is given although its script is younger', async (context) => {
   // Arrange

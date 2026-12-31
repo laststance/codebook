@@ -25,9 +25,9 @@ const scriptWrittenAtMs = async (scriptPath: string): Promise<number> => {
 }
 
 /**
- * Waits while a rebuild has replaced a script and not yet its map, which then is the one of the build before.
+ * Waits while a build has written a script and not yet its map, which then is not there, or is the one of the build before.
  * A map that stays older is right: Turbopack leaves it where its content is the same (seen with 16.0.11 at a second start, whose script was three hours younger). Called by {@link turbopackMapOfRequest}.
- * @throws When the map or its script is not there, or the run ends.
+ * @throws When the script is not there, or the run ends.
  */
 async function waitUntilWritten(
   mapPath: string,
@@ -35,13 +35,16 @@ async function waitUntilWritten(
 ): Promise<void> {
   const scriptPath = mapPath.slice(0, -'.map'.length)
   for (;;) {
-    const [map, scriptMs] = await Promise.all([
-      stat(mapPath),
+    const [mapMs, scriptMs] = await Promise.all([
+      stat(mapPath).then(
+        ({ mtimeMs }) => mtimeMs,
+        () => 0,
+      ),
       scriptWrittenAtMs(scriptPath),
     ])
     // A script from another clock can lie ahead of this one.
     const scriptAgeMs = Math.abs(Date.now() - scriptMs)
-    if (map.mtimeMs >= scriptMs || scriptAgeMs >= WRITTEN_TOGETHER_MS) return
+    if (mapMs >= scriptMs || scriptAgeMs >= WRITTEN_TOGETHER_MS) return
     await sleep(WRITTEN_POLL_MS, undefined, { signal })
   }
 }
