@@ -23,7 +23,7 @@ type OwnedChromeArgumentOptions = {
  * @returns The arguments after the executable.
  * @example
  * ownedChromeArguments({ profile: '/p', debugging: 'port', headless: true, startUrl: 'about:blank' })
- * // => ['--remote-debugging-port=0', '--headless=new', '--no-first-run', '--no-default-browser-check', '--password-store=basic', '--user-data-dir=/p', 'about:blank']
+ * // => ['--remote-debugging-port=0', '--headless=new', '--disable-renderer-backgrounding', '--no-first-run', '--no-default-browser-check', '--password-store=basic', '--user-data-dir=/p', 'about:blank']
  */
 export function ownedChromeArguments(
   options: OwnedChromeArgumentOptions,
@@ -32,7 +32,13 @@ export function ownedChromeArguments(
     options.debugging === 'port'
       ? '--remote-debugging-port=0'
       : '--remote-debugging-pipe',
-    ...(options.headless ? ['--headless=new'] : []),
+    ...(options.headless
+      ? [
+          '--headless=new',
+          // A page that Codebook opens behind another one, as the one that presses an extension's button, gets the computer's time like one in front: on a busy Mac it did not open within 5 s otherwise.
+          '--disable-renderer-backgrounding',
+        ]
+      : []),
     '--no-first-run',
     '--no-default-browser-check',
     // Chrome never waits on a locked Linux keyring for its cookie key (Cycle 0139).
