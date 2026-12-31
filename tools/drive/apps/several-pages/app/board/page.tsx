@@ -25,6 +25,9 @@ async function LateSeats() {
 export default async function BoardPage() {
   const seats = seatsOf('window')
   const free = seats.length
+  if (free === 0) {
+    return <p id="full">Every seat is taken</p>
+  }
   return (
     <main>
       <h1>Board</h1>
