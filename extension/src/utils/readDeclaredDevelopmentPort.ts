@@ -54,7 +54,7 @@ type DevelopmentCommand = {
 /**
  * Reads one project file whole; `undefined` when it is absent or unreadable.
  *
- * Called by {@link readDeclaredDevelopmentPort}, {@link readNextDevPreparation} and {@link devScriptRequestsWebpack} for `package.json`, and by {@link readPreScriptRules} for each `.npmrc`. The path is `stat`ed first (a `stat` does not block on a FIFO, an `open` does and cannot be cancelled), so a path that is not a regular file or is larger than {@link DEVELOPMENT_PORT_SOURCE_LIMIT_BYTES} is refused instead of read or cut (F556).
+ * Called by {@link readDeclaredDevelopmentPort} and {@link readNextDevScript} for `package.json`, and by {@link readPreScriptRules} for each `.npmrc`. The path is `stat`ed first (a `stat` does not block on a FIFO, an `open` does and cannot be cancelled), so a path that is not a regular file or is larger than {@link DEVELOPMENT_PORT_SOURCE_LIMIT_BYTES} is refused instead of read or cut (F556).
  *
  * @returns The text, `undefined` for an absent or unreadable file, or the reason the file is refused.
  *
@@ -484,6 +484,24 @@ function readDelegation(
   return inner && { ...inner, delegate: inner.delegate ?? name }
 }
 
+/**
+ * Enters a quoted command of `concurrently`, one level deeper: it runs in the platform shell, not in the shell that started it (F524).
+ *
+ * Called by {@link readConcurrently} for the port and by {@link readNextDevScript}, so both readers read such a command under the same shell.
+ *
+ * @param scope - The scope of the line that runs `concurrently`.
+ * @returns The scope of each quoted command.
+ * @throws {@link UnreadScriptError} At {@link DEVELOPMENT_SCRIPT_NESTING_LIMIT}.
+ *
+ * @example
+ * ```ts
+ * concurrentCommandScope(devScriptScope({}, false, true, false)).windows // true
+ * ```
+ */
+export function concurrentCommandScope(scope: LineScope): LineScope {
+  return { ...descend(scope), windows: scope.win32, yarnBerry: false }
+}
+
 /** Reads `concurrently` with only quoted commands, each read by the grammar; exactly one of them must run `next dev`. */
 function readConcurrently(
   args: string[],
@@ -493,12 +511,7 @@ function readConcurrently(
   // A quoted command holds a blank; a flag, a name or a reference (`npm:dev`) is outside the grammar.
   if (!args.length || args.some((arg) => !/\s/.test(arg)))
     throw new UnreadScriptError()
-  // `concurrently` runs each quoted command in the platform shell, not in the shell that started it (F524).
-  const inner = {
-    ...descend(scope),
-    windows: scope.win32,
-    yarnBerry: false,
-  }
+  const inner = concurrentCommandScope(scope)
   const found = args
     .map((arg) => readLine(arg, env, inner))
     .filter((command) => command !== undefined)

@@ -181,3 +181,45 @@ test('a copy hit on the same line at another column is not resumed as a react co
   assert.deepEqual(journaled(harness, 'breakpoint.react-copy'), [])
   assert.equal(harness.server!.continues.length, 1)
 })
+
+// Value: protects=the values a learner reads belong to the page they opened, on webpack too: the server goes on with a late part of Codebook's own request after that was given up; fails_when=that part is shown as the load of the page; seam=run with Next 16.5.3, whose late part read no cookie there
+test('a late part that the server still draws for Codebook’s own request goes on, and the page’s own pauses', async (context) => {
+  // Arrange
+  const harness = await entryRenderHarness(context)
+  harness.run.prepare().catch(() => undefined)
+  await armedEntry(harness)
+
+  // Act
+  harness.server!.hit({ sender: 'codebook' })
+  await resumesReceived(harness, 1)
+  const shownBefore = harness.run.view().snapshots.length
+  harness.server!.hit()
+  const pause = await publishedPause(harness)
+
+  // Assert
+  assert.equal(shownBefore, 0)
+  assert.equal(
+    journaled(harness, 'breakpoint.preparation-hit-resumed').length,
+    1,
+  )
+  assert.equal(pause.attribution, 'entry-load')
+})
+
+for (const { says, sender } of [
+  { says: 'the project left unnamed', sender: 'unnamed' },
+  { says: 'nobody could read', sender: null },
+] as const)
+  // Value: protects=a pause is called the load of the page only where that is known: a proxy can write the headers of a request anew, and a busy debugger can give no answer in time; fails_when=the pause is called the load of the page
+  test(`a pause whose request ${says} is unconfirmed`, async (context) => {
+    // Arrange
+    const harness = await entryRenderHarness(context)
+    harness.run.prepare().catch(() => undefined)
+    await armedEntry(harness)
+
+    // Act
+    harness.server!.hit({ sender })
+    const pause = await publishedPause(harness)
+
+    // Assert
+    assert.equal(pause.attribution, 'unconfirmed')
+  })

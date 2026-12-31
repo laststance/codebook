@@ -11,6 +11,7 @@ import {
   readExpoWebPackageReadiness,
   type ExpoWebPackageReadiness,
 } from './readExpoWebPackageReadiness'
+import { readNextBundlerReadiness } from './readNextBundlerReadiness'
 import { readNextRouterKind } from './readNextRouterKind'
 import { readNodeVersion } from './readNodeVersion'
 import {
@@ -111,7 +112,7 @@ export function describeReadFailure(error: unknown): string {
  * @param signal - Ends the checks.
  * @param ownedLock - The lock Codebook's own running app holds, permitted at its own package.
  * @returns The entry.
- * @example await readNextPackageReadiness('/repo', 'apps/web', signal) // => { packageRoot: 'apps/web', routerKind: 'app', installed: true, ready: true, version: '16.0.1', missing: [] }
+ * @example await readNextPackageReadiness('/repo', 'apps/web', signal) // => { packageRoot: 'apps/web', routerKind: 'app', installed: true, ready: true, version: '16.0.1', nextBundler: { bundler: 'turbopack', reason: '…' }, missing: [] }
  */
 async function readNextPackageReadiness(
   repositoryRoot: string,
@@ -145,17 +146,17 @@ async function readNextPackageReadiness(
       (error: unknown) => [describeReadFailure(error)],
     ),
   ])
-  // Both reads word an old Next version with the same sentence; the learner reads it once.
-  const missing = [...new Set([...installation.missing, ...gaps])]
+  const { ready, missing, ...next } = await readNextBundlerReadiness(
+    resolved,
+    installation,
+  )
   return {
     packageRoot,
     routerKind,
-    installed: installation.installed,
-    ready: installation.ready && gaps.length === 0,
-    ...(installation.version === undefined
-      ? {}
-      : { version: installation.version }),
-    missing,
+    ...next,
+    ready: ready && gaps.length === 0,
+    // Two reads word an old Next version with the same sentence; the learner reads it once.
+    missing: [...new Set([...missing, ...gaps])],
   }
 }
 

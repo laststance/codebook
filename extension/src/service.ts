@@ -6865,9 +6865,11 @@ export class StudyService {
     if (record.stopped) return 'stopped'
     if (record.stopping) return 'stopping'
     if (terminalReason) return 'failed'
-    // An entry-render pause is published before preparation ends (X14): the learner continues it, then the run reads ready.
-    if (!record.prepared && runtime?.status !== 'paused-server')
-      return 'preparing'
+    // A pause in the load of the first page is published before preparation ends (X14), on the server or in the page: the learner continues it, then the run reads ready. A chat that waits for news is told of it at once.
+    const isPaused =
+      runtime?.status === 'paused-server' ||
+      runtime?.status === 'paused-browser'
+    if (!record.prepared && !isPaused) return 'preparing'
     return runtime?.status ?? record.nodePhase ?? 'preparing'
   }
 

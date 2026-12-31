@@ -1,3 +1,5 @@
+import type { RequestSender } from './requestSenderOf'
+
 /** What the classification found out about the rendering route of a hit. */
 export type RenderedRoute =
   { state: 'read'; route: string } | { state: 'unreadable' }
@@ -10,6 +12,7 @@ export type ServerRenderHitVerdict =
   | { action: 'resume'; event: 'breakpoint.repeat-hit' }
   | { action: 'resume'; event: 'breakpoint.other-route'; route: string }
   | { action: 'resume'; event: 'breakpoint.unattributed-resumed' }
+  | { action: 'resume'; event: 'breakpoint.preparation-hit-resumed' }
 
 /** The facts a hit is judged by. */
 export type ServerRenderHit = {
@@ -64,4 +67,29 @@ export function serverRenderHitVerdictOf(
   return hit.browserOnEntryRoute
     ? { action: 'pause', attribution: 'unconfirmed' }
     : { action: 'resume', event: 'breakpoint.unattributed-resumed' }
+}
+
+/**
+ * Holds a pause against whose request the server answers there: the rest of Codebook's own request has the page's route too, and can come as late as after an operation.
+ * Called by {@link ConfiguredBrowserRun} for a pause that {@link serverRenderHitVerdictOf} gave.
+ * @param verdict - That verdict.
+ * @param sender - Who sent the request; `undefined` where nobody could read it.
+ * @param isOfEntryLoad - Whether the stop belongs to the load of the first page, for which Codebook's own request asked too.
+ * @returns
+ * - resume `breakpoint.preparation-hit-resumed` for Codebook's own request
+ * - pause `unconfirmed` at the load of the first page where the project left out who sent it, or nobody could read it
+ * - the verdict as it was for every other one
+ * @example senderVerdictOf({ action: 'pause', attribution: 'entry-load' }, 'codebook', true) // => { action: 'resume', event: 'breakpoint.preparation-hit-resumed' }
+ */
+export function senderVerdictOf(
+  verdict: ServerRenderHitVerdict,
+  sender: RequestSender | undefined,
+  isOfEntryLoad: boolean,
+): ServerRenderHitVerdict {
+  if (verdict.action === 'resume') return verdict
+  if (sender === 'codebook')
+    return { action: 'resume', event: 'breakpoint.preparation-hit-resumed' }
+  return isOfEntryLoad && sender !== 'other'
+    ? { action: 'pause', attribution: 'unconfirmed' }
+    : verdict
 }

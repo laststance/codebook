@@ -1,5 +1,7 @@
 import type { CdpScriptId } from '../domainTypes'
 
+import { isCallerLost } from './isCallerLost'
+
 /** The part of a `Debugger.paused` call frame that {@link routeHandlerStackOf} reads. */
 interface RouteHandlerFrame {
   functionName?: string
@@ -14,6 +16,7 @@ interface RouteHandlerAsyncFrame {
 
 /** The part of `Debugger.paused`'s `asyncStackTrace` that {@link routeHandlerStackOf} reads: one segment's frames and the segment before it. */
 interface RouteHandlerAsyncStack {
+  description?: string
   callFrames: readonly RouteHandlerAsyncFrame[]
   parent?: RouteHandlerAsyncStack
 }
@@ -30,9 +33,9 @@ export interface RouteHandlerCaller {
 
 /** The async-context frame Next puts between the handler and its route module: CDP's `run` (`AsyncLocalStorage.run` in a debugger's display). */
 const ASYNC_CONTEXT_METHOD = 'run'
-/** The App Router caller: the route module behind `run` frames, in Next's compiled `app-route` runtime (`next/dist/compiled/next-server/app-route.runtime.dev.js`) or its source module (`route-modules/app-route/module`); its method is `do`, and `renderToResponse` since Next 16.5. */
+/** The App Router caller: the route module behind `run` frames, in Next's compiled `app-route` runtime (`next/dist/compiled/next-server/app-route.runtime.dev.js`) or its source module (`route-modules/app-route/module`); its method is `do`, `renderToResponse` since Next 16.5 and `renderToResponseSyncOrAsync` in 16.6 canary. */
 export const APP_ROUTE_CALLER: RouteHandlerCaller = {
-  methods: ['do', 'renderToResponse'],
+  methods: ['do', 'renderToResponse', 'renderToResponseSyncOrAsync'],
   script: /[\\/]next[\\/]dist[\\/].*(?:app-route|route-modules)/,
   skipsAsyncContext: true,
 }
@@ -210,6 +213,40 @@ export function routeHandlerStackOf(
   return segment.routeFrameName === undefined
     ? handler
     : { handlerName: segment.routeFrameName }
+}
+
+/**
+ * Reads the handler frame of a stack that has lost Next's caller behind awaits: V8 keeps 32 asynchronous stacks, and a handler that reads a request part by part (`for await`) adds one with each part.
+ *
+ * Why it exists: {@link routeHandlerStackOf} knows no caller then, although Next's store names the route of the handler. So this is no proof by itself: it only says that nobody else called the code, as far as the debugger tells.
+ * Called by {@link ConfiguredBrowserRun} for a hit whose request Next's store names.
+ * @param frames - The paused event's call frames, top frame first.
+ * @param moduleScriptId - The id of the route file's script.
+ * @param asyncStack - The event's `asyncStackTrace`.
+ * @param urlOf - Gives a synchronous frame's script address by its script id.
+ * @returns The outermost frame of the route file on the running stack; `undefined` for a stack that lost no caller ({@link isCallerLost}), such as a timer's, or on which another file stands.
+ * @example routeHandlerWithoutCaller(frames, '12', asyncStack, urlOf) // => { handlerName: 'POST' }
+ */
+export function routeHandlerWithoutCaller(
+  frames: readonly RouteHandlerFrame[],
+  moduleScriptId: string,
+  asyncStack: RouteHandlerAsyncStack | undefined,
+  urlOf: (scriptId: CdpScriptId) => string | undefined,
+): { handlerName: string } | undefined {
+  if (frames[0]?.location?.scriptId !== moduleScriptId) return undefined
+  const handlerIndex = handlerFrameIndexOf(frames, moduleScriptId)
+  const isResumed = frames
+    .slice(handlerIndex + 1)
+    .every(({ functionName, location }) =>
+      isContinuationFrame(
+        functionName,
+        location ? urlOf(location.scriptId) : '',
+      ),
+    )
+  const callers = firstCallerSegment(asyncStack, urlOf(moduleScriptId)).frames
+  return isResumed && isCallerLost(asyncStack) && callers.length === 0
+    ? { handlerName: frames[handlerIndex]?.functionName ?? '' }
+    : undefined
 }
 
 /**

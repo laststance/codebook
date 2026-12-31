@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test'
 
 import { assertDevelopmentPortFree } from '../utils/assertDevelopmentPortFree'
 import { describeNextLaunchFailure } from '../utils/describeNextLaunchFailure'
+import type { NextBundler } from '../utils/devScriptBundlerOf'
 import { launchDevelopmentServer } from '../utils/launchDevelopmentServer'
 import { maskNextServerOutput } from '../utils/maskNextServerOutput'
 import { readDeclaredDevelopmentPort } from '../utils/readDeclaredDevelopmentPort'
@@ -14,6 +15,16 @@ import { readRepositoryAdapterReadiness } from '../utils/readRepositoryAdapterRe
 import { rootNextPackage } from '../utils/resolveNextPackage'
 
 import { removeTestFolder } from './utils/removeTestFolder'
+
+/** The bundler of a run that a stop in the project's proxy keeps on webpack. */
+const KEPT_ON_WEBPACK: NextBundler = {
+  bundler: 'webpack',
+  option: '--webpack',
+  reason:
+    "The dev script names no bundler, and Next 16.4.3 starts with Turbopack by itself. Codebook still needs webpack here: the stop at proxy.ts:12 runs in the project's proxy or middleware.",
+  instead:
+    'Put the stop in the page that the visit leads to and start once more.',
+}
 
 /**
  * Creates a temporary project whose `package.json` has this `dev` script.
@@ -32,23 +43,26 @@ async function projectWithDevScript(
   return workspace
 }
 
-// Value: protects=a Pages launch or compile failure tells the learner the preparation Codebook skipped and that Codebook ran Next with webpack (version and command) when the dev script runs Turbopack; fails_when=either sentence is missing, or the command differs from the launcher's; why_new=Cycle 0065 Turbopack hint and skipped preparation at failure; seam=temporary package.json; no_claim=the readiness notes (repositoryAdapterReadiness tests)
-test('a Pages launch failure of a Turbopack dev script with a preparation step names the skipped step and the webpack command', async (context) => {
+// Value: protects=a launch or compile failure of a run that one of its stops kept on webpack tells the learner the skipped preparation, that stop, what to declare instead and the command Codebook ran; fails_when=a sentence is missing, or the command differs from the launcher's; seam=temporary package.json; no_claim=which form keeps a run on webpack (nextBundlerOf tests)
+test('a launch failure of a run kept on webpack names the skipped step, the form that kept it, what to declare instead and the command', async (context) => {
   // Arrange
   const workspace = await projectWithDevScript(context, {
     dev: 'prisma generate && next dev',
   })
   // Act
   const notes = await describeNextLaunchFailure({
-    nextPackage: rootNextPackage(workspace),
+    nextPackage: {
+      ...rootNextPackage(workspace),
+      nextBundler: KEPT_ON_WEBPACK,
+    },
     nextVersion: '16.4.3',
     port: 3000,
   })
   // Assert
   assert.deepEqual(notes, [
-    'Codebook starts Next itself, with webpack, and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
-    'Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.',
-    'When the app works with its own `next dev`, this difference can be the cause: an app that only Turbopack can build does not run in Codebook yet, and is not at fault.',
+    'Codebook starts Next itself and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
+    "The dev script names no bundler, and Next 16.4.3 starts with Turbopack by itself. Codebook still needs webpack here: the stop at proxy.ts:12 runs in the project's proxy or middleware.",
+    'That can be why it failed: when the application works with its own `next dev`, it is not at fault. Put the stop in the page that the visit leads to and start once more.',
     'Codebook ran Next 16.4.3 as `next dev --webpack --hostname localhost --port 3000`.',
   ])
 })
@@ -61,33 +75,80 @@ test('a Pages launch failure of a dev script that only sets NODE_OPTIONS names t
   })
   // Act
   const notes = await describeNextLaunchFailure({
-    nextPackage: rootNextPackage(workspace),
+    nextPackage: {
+      ...rootNextPackage(workspace),
+      nextBundler: KEPT_ON_WEBPACK,
+    },
     nextVersion: '16.4.3',
     port: 3000,
   })
   // Assert
   assert.deepEqual(notes, [
     'Codebook does not apply these environment settings from scripts.dev: NODE_OPTIONS.',
-    'Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.',
-    'When the app works with its own `next dev`, this difference can be the cause: an app that only Turbopack can build does not run in Codebook yet, and is not at fault.',
+    "The dev script names no bundler, and Next 16.4.3 starts with Turbopack by itself. Codebook still needs webpack here: the stop at proxy.ts:12 runs in the project's proxy or middleware.",
+    'That can be why it failed: when the application works with its own `next dev`, it is not at fault. Put the stop in the page that the visit leads to and start once more.',
     'Codebook ran Next 16.4.3 as `next dev --webpack --hostname localhost --port 3000`.',
   ])
 })
 
-// Value: protects=a dev script that already asks for webpack and prepares nothing adds no note; fails_when=the compatibility sentence or a preparation sentence appears; why_new=Cycle 0065 Turbopack hint only without --webpack; seam=temporary package.json; no_claim=none
-test('a Pages launch failure of a plain webpack dev script adds no note', async (context) => {
+for (const { dev, nextBundler } of [
+  {
+    dev: 'next dev --webpack -p 3000',
+    nextBundler: {
+      bundler: 'webpack',
+      option: '--webpack',
+      reason: 'The dev script runs `next dev --webpack`.',
+    },
+  },
+  {
+    dev: 'next dev --turbopack',
+    nextBundler: {
+      bundler: 'turbopack',
+      option: '--turbopack',
+      reason: 'The dev script runs `next dev --turbopack`.',
+    },
+  },
+] satisfies { dev: string; nextBundler: NextBundler }[])
+  // Value: protects=a learner whose application fails as it fails for its author reads Next's own message alone; fails_when=the bundler is named as a cause although the run used the application's own; seam=temporary package.json
+  test(`a launch failure of a run with the bundler of "${dev}" adds no note`, async (context) => {
+    // Arrange
+    const workspace = await projectWithDevScript(context, { dev })
+    // Act
+    const notes = await describeNextLaunchFailure({
+      nextPackage: { ...rootNextPackage(workspace), nextBundler },
+      nextVersion: '16.4.3',
+      port: 3000,
+    })
+    // Assert
+    assert.deepEqual(notes, [])
+  })
+
+// Value: protects=a learner whose dev script Codebook could not follow reads which bundler it took instead, when the application then fails; fails_when=the failure reads as the application's own; seam=temporary package.json
+test('a launch failure of a run whose bundler was assumed says so and names the command', async (context) => {
   // Arrange
   const workspace = await projectWithDevScript(context, {
-    dev: 'next dev --webpack -p 3000',
+    dev: 'node scripts/dev.mjs',
   })
   // Act
   const notes = await describeNextLaunchFailure({
-    nextPackage: rootNextPackage(workspace),
+    nextPackage: {
+      ...rootNextPackage(workspace),
+      nextBundler: {
+        bundler: 'turbopack',
+        reason:
+          'Codebook can read no single bundler from the dev script, and Next 16.4.3 starts with Turbopack by itself.',
+        isAssumed: true,
+      },
+    },
     nextVersion: '16.4.3',
     port: 3000,
   })
   // Assert
-  assert.deepEqual(notes, [])
+  assert.deepEqual(notes.slice(1), [
+    'Codebook can read no single bundler from the dev script, and Next 16.4.3 starts with Turbopack by itself.',
+    'That can be why it failed: when the application works with its own `next dev`, it is not at fault.',
+    'Codebook ran Next 16.4.3 as `next dev --hostname localhost --port 3000`.',
+  ])
 })
 
 /**
@@ -195,9 +256,6 @@ test('a secret passed in a dev script flag reaches no port refusal, readiness no
   assert.equal(JSON.stringify(readiness).includes('SECRET-VALUE'), false)
   assert.deepEqual(launchFailure, [
     'Codebook does not apply these environment settings from scripts.dev: NEXT_TELEMETRY_DISABLED.',
-    'Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.',
-    'When the app works with its own `next dev`, this difference can be the cause: an app that only Turbopack can build does not run in Codebook yet, and is not at fault.',
-    'Codebook ran Next 16.0.1 as `next dev --webpack --hostname localhost --port 3000`.',
   ])
   assert.deepEqual(
     journal.find((entry) => entry.type === 'application.acquired')?.detail,
@@ -208,7 +266,6 @@ test('a secret passed in a dev script flag reaches no port refusal, readiness no
         '--dns-result-order=ipv4first',
         join(workspace, 'node_modules/next/dist/bin/next'),
         'dev',
-        '--webpack',
         '--hostname',
         'localhost',
         '--port',
@@ -224,7 +281,7 @@ test('a secret passed in a dev script flag reaches no port refusal, readiness no
         log: string
       }
     ).log,
-    'next dev --webpack --hostname localhost --port 3000\n',
+    'next dev --hostname localhost --port 3000\n',
   )
   assert.equal(JSON.stringify(journal).includes('SECRET-VALUE'), false)
 })

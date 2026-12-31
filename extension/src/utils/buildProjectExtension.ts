@@ -7,7 +7,6 @@ import {
 } from '../constants'
 import type { StudyError } from '../errors'
 
-import { libraryBuildPath } from './assertLibraryRouteSupported'
 import { buildProcessEnvironment } from './buildProcessEnvironment'
 import type { BuildSpawnRequest } from './buildProcessTypes'
 import { createExtensionBuildError } from './createExtensionBuildError'
@@ -16,6 +15,7 @@ import type {
   ProjectBuildResult,
 } from './extensionBuildTypes'
 import { isInsideFolder } from './isInsideFolder'
+import { pathWithNodeFirst } from './pathWithNodeFirst'
 import { readScriptPackage } from './readScriptPackage'
 import { runExtensionBuild } from './runExtensionBuild'
 
@@ -83,7 +83,7 @@ async function buildProcessesOf(
       npm_node_execpath: executable,
       NODE: executable,
       INIT_CWD: input.projectRoot,
-      PATH: libraryBuildPath(executable, process.env.PATH ?? ''),
+      PATH: pathWithNodeFirst(executable, process.env.PATH ?? ''),
     })
   return scriptSequence(script, scripts).map((name) => ({
     executable,

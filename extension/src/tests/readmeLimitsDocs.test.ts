@@ -9,6 +9,7 @@ import {
   PROJECT_BUILD_SILENCE_TIMEOUT_MS,
   PROJECT_BUILD_TIMEOUT_MS,
   REPOSITORY_CHUNK_LIMIT_BYTES,
+  REPOSITORY_DISCOVERY_LIMIT_BYTES,
   REPOSITORY_GIT_LIMIT_BYTES,
   REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
   REPOSITORY_LISTING_TIMEOUT_MS,
@@ -138,6 +139,11 @@ const LIMITS: readonly {
     limit: 'the size of a chunk',
     places: /webpack chunks ≤(\S+) MiB each/g,
     is: REPOSITORY_CHUNK_LIMIT_BYTES / MIB,
+  },
+  {
+    limit: 'the size of all chunks of one search',
+    places: /MiB each, ≤(\S+) MiB total/g,
+    is: REPOSITORY_DISCOVERY_LIMIT_BYTES / MIB,
   },
   {
     limit: 'the list of names of a repository',

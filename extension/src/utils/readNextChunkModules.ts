@@ -1,8 +1,12 @@
 import type { BigIntStats } from 'node:fs'
 import { lstat } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 
-import { REPOSITORY_CHUNK_LIMIT_BYTES } from '../constants'
+import {
+  NEXT_CHUNK_DECODING_TURN_CHARS,
+  REPOSITORY_CHUNK_LIMIT_BYTES,
+} from '../constants'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import type {
@@ -17,7 +21,7 @@ import type {
 } from './spendNextPagesDiscovery'
 
 /**
- * Reads one chunk of the Next build and decodes its eval modules, once per run and chunk generation: a second stop in the same unchanged chunk takes the cached modules without reading the file again.
+ * Reads one chunk of the Next build and decodes its eval modules, once per run and chunk generation, as far as the run keeps them: a second stop in the same unchanged chunk takes the cached modules without reading the file again.
  * Called by {@link readPagesDevelopmentBundle} for the page and `_app` chunks (with the owned server as fallback when no file exists), by {@link readNextServerOnlyReason} for the page's server compile and by {@link readPagesServerBundle} for the compile and the server chunks it requires.
  * @param step - The discovery step, which charges reads to the run's budget; its root is the Next package root, so the chunk is read from the package's own build folder.
  * @param cache - The run's discovery cache.
@@ -78,11 +82,48 @@ async function decodeOnce(
     generation,
     chunkPath: location.absolutePath,
     chunkHash: sha256(text),
-    moduleTexts: [...evaluatedModuleTexts(text, step.deadline)],
+    moduleTexts: await decodedModulesOf(step, text),
     requiredChunks: serverChunkIdsRequiredBy(text),
   }
-  cache.chunks.set(location.chunkPath, chunk)
+  keep(cache, location.chunkPath, chunk)
   return chunk
+}
+
+/** Decodes every module of a chunk, and lets the run be cancelled meanwhile. Called by {@link decodeOnce}. */
+async function decodedModulesOf(
+  { deadline, signal }: NextPagesDiscoveryStep,
+  text: string,
+): Promise<string[]> {
+  const modules: string[] = []
+  let decodedChars = 0
+  for (const moduleText of evaluatedModuleTexts(text, deadline)) {
+    modules.push(moduleText)
+    decodedChars += moduleText.length
+    if (decodedChars < NEXT_CHUNK_DECODING_TURN_CHARS) continue
+    decodedChars = 0
+    // A Cancel is heard only where other work gets its turn.
+    await setImmediate()
+    signal?.throwIfAborted()
+  }
+  return modules
+}
+
+/** Keeps a decoded chunk for the next stop, and lets the oldest go where the run would hold more than its bound. Called by {@link decodeOnce}. */
+function keep(
+  { chunks, keptLimitChars }: NextPagesDiscoveryCache,
+  chunkPath: string,
+  chunk: NextPagesChunkModules,
+): void {
+  chunks.delete(chunkPath)
+  chunks.set(chunkPath, chunk)
+  const sizeOf = ({ moduleTexts }: NextPagesChunkModules): number =>
+    moduleTexts.reduce((sum, { length }) => sum + length, 0)
+  let kept = [...chunks.values()].reduce((sum, held) => sum + sizeOf(held), 0)
+  for (const [path, held] of chunks) {
+    if (kept <= keptLimitChars) return
+    chunks.delete(path)
+    kept -= sizeOf(held)
+  }
 }
 
 /**

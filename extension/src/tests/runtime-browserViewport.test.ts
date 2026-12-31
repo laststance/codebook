@@ -1473,6 +1473,38 @@ test('recording receives a stream frame only after its CDP acknowledgement is se
   cdp.close()
 })
 
+// Value: protects=a stop shows no picture of the page before in place of its own: a frame can come late, and only its own time tells of which page it is; fails_when=a frame without a time is taken for one drawn as it came
+test('the last picture of a page is one that says when it was drawn', async () => {
+  // Arrange
+  const harness = await viewportHarness('normal')
+  const listeners = new Map<string, (event: unknown) => void>()
+  const attaching = harness.viewport.attach(
+    {
+      on: (name: string, listener: (event: unknown) => void) =>
+        void listeners.set(name, listener),
+      subscribe: async () => undefined,
+      request: async () => ({}),
+    } as unknown as Parameters<typeof harness.viewport.attach>[0],
+    new AbortController().signal,
+  )
+  await delay(0)
+  harness.ready('11111111-1111-1111-1111-111111111111')
+  await attaching
+  const draw = (data: string, metadata: { timestamp?: number }): void =>
+    listeners.get('Page.screencastFrame')!({ data, sessionId: 1, metadata })
+
+  // Act
+  draw('dGltZWQ=', { timestamp: 1234 })
+  const timed = { ...harness.viewport.lastPicture() }
+  draw('dGltZWxlc3M=', {})
+  const timeless = harness.viewport.lastPicture()
+
+  // Assert
+  assert.deepEqual(timed, { data: 'dGltZWQ=', atMs: 1_234_000 })
+  assert.equal(timeless, undefined)
+  harness.viewport.close()
+})
+
 test('recorded phase receipt precedes presentation and hidden history never earns a renderer confirmation', async () => {
   // Arrange
   const observed: Parameters<

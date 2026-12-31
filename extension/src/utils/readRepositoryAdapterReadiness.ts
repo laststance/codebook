@@ -12,6 +12,7 @@ import {
 
 import { describeDevServerStart } from './describeDevServerStart'
 import { describeNextDevPreparation } from './describeNextDevPreparation'
+import type { NextBundler } from './devScriptBundlerOf'
 import { hasNextExecutable } from './hasNextExecutable'
 import { isSemverLikeVersion } from './isSemverLikeVersion'
 import { nextVersionRefusal } from './nextVersionSupport'
@@ -20,6 +21,7 @@ import {
   type ExpoWebAppReadiness,
   type ExpoWebPackageReadiness,
 } from './readExpoWebPackageReadiness'
+import { readNextBundlerReadiness } from './readNextBundlerReadiness'
 import {
   readNextDevPreparation,
   type NextDevPreparation,
@@ -44,6 +46,7 @@ import {
   readViteWorkspaceGaps,
   type ViteDevScriptReadiness,
 } from './readViteWorkspaceGaps'
+import { rootNextPackage } from './resolveNextPackage'
 import type { NextPackageTruncationReason } from './scanNextPackages'
 import { startableWithOf } from './startableWithOf'
 
@@ -57,6 +60,8 @@ export type NextPackageReadiness = {
   /** What a start with this `packageRoot` would decide on the package alone; the environment joins the shared Node and Chrome prerequisites and a managed run. */
   ready: boolean
   version?: string
+  /** The bundler a run starts it with ({@link readNextBundlerReadiness}); absent where Next is not installed. */
+  nextBundler?: Pick<NextBundler, 'bundler' | 'reason'>
   missing: string[]
 }
 
@@ -69,6 +74,8 @@ export type NextAdapterReadiness = {
   preparation?: NextDevPreparation
   /** The `next` package version, when it is installed and readable: a semantic version of at most {@link NEXT_VERSION_MAX_CHARS} characters, since the studied repository chose the text and it is published. */
   version?: string
+  /** The bundler a run starts Next with unless it declares a form that still needs webpack, and why ({@link readNextBundlerReadiness}); present when Next is installed. */
+  nextBundler?: Pick<NextBundler, 'bundler' | 'reason'>
   missing: string[]
   /** Sentences to tell the learner that never change `ready`: the folders searched for router kind `none`, skipped or unread preparation, unapplied environment settings by name. Present when there is one. */
   notes?: string[]
@@ -288,24 +295,25 @@ export async function readNextInstallation(
 }
 
 /**
- * Reads the `next` readiness: the installation, then, for an installed Next, the router kind and the preparation of `scripts.dev` as labels with their notes.
+ * Reads the `next` readiness: the installation, then, for an installed Next, the router kind, the bundler of a run and the preparation of `scripts.dev` as labels with their notes.
  *
  * Called by {@link readRepositoryAdapterReadiness}. Without Next the adapter cannot start, so no label is read and the report stays the install sentence. The labels never change `ready`: their sentences go to `notes`, never to `missing`, because the environment turns every `missing` sentence into not ready.
  *
  * @param workspace - The package root.
- * @returns The Next report, keyed `ready`, `routerKind`, `preparation` (only when it is not a plain `none`), `version`, `missing`, `notes` (only when there is a note).
+ * @returns The Next report, keyed `ready`, `routerKind`, `preparation` (only when it is not a plain `none`), `version`, `nextBundler`, `missing`, `notes` (only when there is a note).
  * @example
  * await readNextReadiness('/repo')
- * // => { ready: true, routerKind: 'pages', preparation: { status: 'skipped', statements: 1 }, version: '16.4.3', missing: [], notes: ['Codebook starts Next with --webpack and skips 1 statement(s) …'] }
+ * // => { ready: true, routerKind: 'pages', preparation: { status: 'skipped', statements: 1 }, version: '16.4.3', nextBundler: { bundler: 'webpack', reason: '…' }, missing: [], notes: ['Codebook starts Next itself and skips 1 statement(s) …'] }
  */
 async function readNextReadiness(
   workspace: string,
 ): Promise<NextAdapterReadiness> {
   const { installed, ...installation } = await readNextInstallation(workspace)
   if (!installed) return installation
-  const [routerKind, reading] = await Promise.all([
+  const [routerKind, reading, readiness] = await Promise.all([
     readNextRouterKind(workspace),
     readNextDevPreparation(workspace),
+    readNextBundlerReadiness(rootNextPackage(workspace), installation),
   ])
   const { preparation } = reading
   const notes = [
@@ -315,13 +323,10 @@ async function readNextReadiness(
   // A plain `next dev` with no environment setting leaves nothing out, so it is not reported.
   const reportsPreparation =
     preparation.status !== 'none' || preparation.envSettings !== undefined
-  const { ready, version, missing } = installation
   return {
-    ready,
+    ...readiness,
     routerKind,
     ...(reportsPreparation ? { preparation } : {}),
-    ...(version === undefined ? {} : { version }),
-    missing,
     ...(notes.length > 0 ? { notes } : {}),
   }
 }

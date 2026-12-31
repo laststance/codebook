@@ -202,7 +202,7 @@ async function foreignListener(
 }
 
 test('an owned API launches with the inspector, the stand-in loader and the entry, and adds no variable', async (t) => {
-  // protects: the launch command and environment stay the node-server launcher's (D18/D22: no variable added); fails_when: an argument, the loader import or an added variable differs; no_claim: real tsx and js-debug attach are covered only by the native check.
+  // protects: the launch command and environment stay the node-server launcher's (D18/D22: no variable added; the Node that runs the API first on its PATH); fails_when: an argument, the loader import or an added variable differs; no_claim: real tsx and js-debug attach are covered only by the native check.
   // Arrange
   const repository = await apiRepository(t, { mode: 'api' })
   const { api, journal } = await launchApi(t, repository)
@@ -234,8 +234,11 @@ test('an owned API launches with the inspector, the stand-in loader and the entr
       })
     ).result.value as string,
   )
-  for (const [name, value] of Object.entries(childEnvironment))
+  const { PATH, ...others } = childEnvironment
+  for (const [name, value] of Object.entries(others))
     assert.equal(process.env[name], value, `${name} differs from the parent`)
+  // The folder of the Node that runs the API may stand in front ({@link withNodeFirst}).
+  assert.ok(PATH?.endsWith(process.env.PATH!), PATH)
   for (const name of ['NODE_OPTIONS', 'PORT', 'NODE_ENV', 'CI', 'HTTP_PROXY'])
     assert.equal(name in childEnvironment, false, `${name} was added`)
   assert.equal(loaderRan.result.value, true)

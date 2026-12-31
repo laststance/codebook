@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.2.216.0] - 2027-01-01 (development candidate)
+
+Cycle 0227 ([Issue #547](https://github.com/laststance/codebook/issues/547)), first of three parts. **A Next application runs in Codebook with the bundler that its own `dev` script starts,** so with Turbopack in most applications of Next 16. Before, Codebook always started webpack, which Next 17 no longer has and with which some applications cannot be built. Tried in VS Code, Cursor and Devin Desktop on macOS with applications that Codebook had never seen.
+
+### Added
+
+- **Stops on Turbopack:** in the page, in a server render with `generateMetadata`, in a Server Action and in a route handler, after a press or while the first page loads, from Next 15.5 on. Each is shown only when the built file, its source map, the source you have open and Next's own calls agree; otherwise the run goes on and says why. The React Compiler and a Babel configuration are supported.
+- **The run says which bundler it used and why,** in the chat, in `codebook_status` and in the run's own record. MCP API 1.83.
+- **What still needs webpack says so:** a proxy or middleware, the Pages Router, a library, configurations of version 1 and 2. Such a run starts webpack as long as your Next has it.
+
+### Changed
+
+- On Turbopack a line without code, or a file the page does not use, is named after the operation, no longer before the start.
+- An application whose `dev` script asks for webpack runs as before.
+- What your project starts as `node` is the Node that `codebook.nodeExecutable` names.
+
+### Fixed
+
+- An application that ends by itself while it starts tells you what it printed, instead of a word of the network.
+- A page whose built script is larger than 32 MB, and a file that a layout and its page both use, can have stops.
+- An operation is sent although the page still waits for an answer to an action of its own, such as one that counts visitors.
+- A stop in a part of the page that the server sends late no longer shows the values of Codebook's own first request.
+
 ## [0.2.215.0] - 2026-12-31 (development candidate)
 
 Cycle 0230 ([Issue #571](https://github.com/laststance/codebook/issues/571)). **A project that you rename, move or clone keeps its Wiki.** Before, each of these made it another project's, and the only way out was to write it anew. Checked in VS Code and Cursor on macOS with two projects that Codebook had never seen.

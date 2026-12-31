@@ -17,7 +17,7 @@ import type {
 import {
   EXTENSION_SERVER_CONTEXT,
   MILLISECONDS_PER_SECOND,
-  OWNED_API_SERVER_LOSS_ARBITER_MS,
+  OWNED_SERVER_LOSS_ARBITER_MS,
   NODE_TEST_EXIT_GRACE_MS,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   SERVED_REQUEST_EXPRESSION,
@@ -743,7 +743,7 @@ export class ExtensionApiServer {
     if (this.isEnding || this.exit || !this.process) return
     await Promise.race([
       this.process.whenExited(),
-      delay(OWNED_API_SERVER_LOSS_ARBITER_MS),
+      delay(OWNED_SERVER_LOSS_ARBITER_MS),
     ])
     if (this.isEnding || this.exit) return
     this.input.onFailure(

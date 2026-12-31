@@ -35,6 +35,7 @@ import {
 import { isProcessGone } from './isProcessGone'
 import { isProcessGroupGone } from './isProcessGroupGone'
 import { journaledLaunchOf, launchCommandOf } from './nodeServerLaunchCommand'
+import { withNodeFirst } from './pathWithNodeFirst'
 import { readNodeInspectorEndpoint } from './readNodeInspectorEndpoint'
 import { readProcessCwd } from './readProcessCwd'
 import { readProcessStart } from './readProcessStart'
@@ -284,7 +285,11 @@ export async function launchNodeServer(
   }
   const child = spawn(program, args, {
     cwd: launch.packageRoot,
-    env: spawnEnvironment,
+    // Bun runs without a Node of Codebook's.
+    env:
+      program === launch.node.executable
+        ? withNodeFirst(spawnEnvironment, program)
+        : spawnEnvironment,
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   })

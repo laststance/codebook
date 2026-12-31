@@ -16,6 +16,7 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { buildNodeTestEnvironment } from './buildNodeTestEnvironment'
 import { createTextEnds } from './createTextEnds'
 import { isProcessGroupGone } from './isProcessGroupGone'
+import { withNodeFirst } from './pathWithNodeFirst'
 import { signalProcessGroup } from './signalProcessGroup'
 
 /** A listing that outlived its deadline, told apart from the runner's own failure so that a root claim refuses the start instead of falling back ({@link listVitestForRootClaim}). */
@@ -101,10 +102,13 @@ export async function listWithTestRunner<Answer>(
       : undefined
     const child = spawn(request.node, request.arguments(answerFile), {
       cwd: request.folder,
-      env: {
-        ...buildNodeTestEnvironment(),
-        ...request.environment?.(answerFile),
-      },
+      env: withNodeFirst(
+        {
+          ...buildNodeTestEnvironment(),
+          ...request.environment?.(answerFile),
+        },
+        request.node,
+      ),
       detached: true,
       stdio: ['ignore', printed?.fd ?? 'ignore', 'pipe'],
     })

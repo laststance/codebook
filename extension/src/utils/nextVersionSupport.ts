@@ -1,4 +1,9 @@
-import { NEXT_MINIMUM_VERSION } from '../constants'
+import {
+  NEXT_MINIMUM_VERSION,
+  NEXT_TURBOPACK_DEFAULT_CANARY,
+  NEXT_TURBOPACK_DEFAULT_TRIAL_CANARIES,
+  NEXT_WITHOUT_WEBPACK_MAJOR,
+} from '../constants'
 
 /** The folder a Next development server writes its build to when the project sets no `distDir`, relative to the package root. */
 type DefaultNextBuildFolder = '.next' | '.next/dev'
@@ -42,15 +47,51 @@ export function nextVersionRefusal(
 }
 
 /**
- * Says whether `next dev` has to be told to use webpack, and knows the option.
+ * Says whether `next dev` without an option starts with Turbopack. The same versions know `--webpack`, the way out of it: both came with one change of Next.
  *
- * Why it exists: Turbopack became the default with `--webpack` as the way out of it; earlier versions use webpack by default and end with an unknown-option error. Called by {@link nextDevArguments}.
+ * Why it exists: earlier versions start with webpack and end with an unknown-option error when they are given `--webpack`. Called by {@link devScriptBundlerOf} for a `dev` script that names no bundler and by {@link nextBundlerOf} for a run that has to ask for webpack.
+ * Read in Next's sources (`src/bin/next.ts` and `src/lib/bundler.ts`) at every tag of 15.6.0: canary 33, 34, 37 and each from 40 on have both, the others neither. Every pre-release of 16.0.0 has both, and so has each later tag that was looked at, up to 16.6.0-canary.41.
  * @param version - The installed `next` version, when read.
- * @returns `true` from the 15.6 canaries and Next 16 on.
- * @example takesNextWebpackOption('15.5.31') // => false
+ * @returns `true` for Next 16 and later, for those canaries of 15.6 and for an unread version, which is taken for a current Next.
+ * @example startsNextWithTurbopack('15.5.31') // => false
+ * @example startsNextWithTurbopack('15.6.0-canary.38') // => false
  */
-export function takesNextWebpackOption(version: string | undefined): boolean {
-  return isNextAtLeast(version, 15, 6)
+export function startsNextWithTurbopack(version: string | undefined): boolean {
+  const canary = /^15\.6\.0-canary\.(\d+)$/.exec(version ?? '')
+  if (!canary) return isNextAtLeast(version, 15, 6)
+  const number = Number(canary[1])
+  return (
+    number >= NEXT_TURBOPACK_DEFAULT_CANARY ||
+    NEXT_TURBOPACK_DEFAULT_TRIAL_CANARIES.has(number)
+  )
+}
+
+/**
+ * Says whether the installed Next is known to be older than 15.5, below which Codebook does not follow Turbopack.
+ *
+ * Why it exists: 15.5 was the first to write the modules of a script as the list that Next 16 writes, and every stop was met with 15.5.9 (2026-12-31). The object of earlier versions was read with made-up scripts only.
+ * Called by the entry `next-below-15-5` of {@link FORMS_ON_WEBPACK}.
+ * @param version - The installed `next` version, when read.
+ * @returns `true` for a version below 15.5; `false` for an unread one, which is taken for a current Next.
+ * @example isNextBeforeModuleLists('15.4.8') // => true
+ */
+export function isNextBeforeModuleLists(version: string | undefined): boolean {
+  return !isNextAtLeast(version, 15, 5)
+}
+
+/**
+ * Says whether the installed Next still starts with webpack when it is told to.
+ *
+ * Why it exists: Next deprecated webpack in its 16.6 canaries and takes it out with Next 17 (`warnWebpackDeprecated` in Next's `src/lib/bundler.ts`), so a form that Codebook follows on webpack alone is refused there. Called by {@link nextBundlerOf}.
+ * @param version - The installed `next` version, when read; an unread one is taken for Next 16.
+ * @returns `false` from Next {@link NEXT_WITHOUT_WEBPACK_MAJOR} on, its pre-releases included.
+ * @example takesWebpack('16.5.3') // => true
+ */
+export function takesWebpack(version: string | undefined): boolean {
+  return (
+    version === undefined ||
+    !isNextAtLeast(version, NEXT_WITHOUT_WEBPACK_MAJOR, 0)
+  )
 }
 
 /**

@@ -12,6 +12,7 @@ import {
   REPOSITORY_APPLICATION_LOG_LIMIT_BYTES,
   DEVELOPMENT_SERVER_MESSAGE_QUEUE_LIMIT,
   REPOSITORY_SETUP_TIMEOUT_MS,
+  SERVER_OUTPUT_DRAIN_MS,
   SERVER_REQUEST_CEILING_MS,
 } from '../constants'
 import { repositoryEntryPathSchema } from '../repositoryConfigSchemas'
@@ -44,6 +45,7 @@ import {
   claimOwnedDevelopmentPort,
   releaseOwnedDevelopmentPort,
 } from './ownedDevelopmentPorts'
+import { withNodeFirst } from './pathWithNodeFirst'
 import {
   readinessOutcomeOfError,
   type ReadinessObserver,
@@ -191,7 +193,7 @@ export function launchDevelopmentServer(
   const afterClose = spec ? spec.afterClose : noteNextCacheFolder(target)
   const child = spawn(node, arguments_, {
     cwd: target,
-    env: environment,
+    env: withNodeFirst(environment, node),
     detached: true,
     stdio: spec?.ipc
       ? ['ignore', 'pipe', 'pipe', 'ipc']
@@ -310,6 +312,20 @@ export function launchDevelopmentServer(
   // A launcher with an IPC channel learns its port from the config it resolves, so it claims the port later ({@link declarePort}).
   let declaredPort: number | undefined = spec?.ipc ? undefined : port
   let claim = spec?.ipc ? undefined : claimOwnedDevelopmentPort(port)
+  /** Says how the process ended, with the last of what it printed; nothing while it runs. Any end counts: Next ends with code 0, too, when a package that it needs is missing. */
+  const endingOfProcess = (): Error | undefined => {
+    if (error) return error
+    // A signal kill leaves exitCode null, so the signal is the exit evidence
+    if (child.exitCode !== null)
+      return new Error(
+        `Application exited: ${child.exitCode}: ${publishedTail()}`,
+      )
+    if (child.signalCode !== null)
+      return new Error(
+        `Application exited: signal ${child.signalCode}: ${publishedTail()}`,
+      )
+    return undefined
+  }
   /**
    * Throws the launcher error, or the process's own exit (by code or by signal, e.g. an OOM kill) with its output tail; returns while it runs.
    *
@@ -318,16 +334,8 @@ export function launchDevelopmentServer(
    * @example throwWhenExited() // returns while the process runs
    */
   const throwWhenExited = (): void => {
-    if (error) throw error
-    // A signal kill leaves exitCode null, so the signal is the exit evidence
-    if (child.exitCode !== null)
-      throw new Error(
-        `Application exited: ${child.exitCode}: ${publishedTail()}`,
-      )
-    if (child.signalCode !== null)
-      throw new Error(
-        `Application exited: signal ${child.signalCode}: ${publishedTail()}`,
-      )
+    const ending = endingOfProcess()
+    if (ending) throw ending
   }
   /**
    * Waits for the owned listener on the declared port and keeps its origin; the first step of every readiness check (`ready`, `readyEntry`).
@@ -615,6 +623,29 @@ export function launchDevelopmentServer(
      */
     assertRunning(): void {
       throwWhenExited()
+    },
+    /**
+     * Says how the server ended by itself, with the last of what it printed.
+     *
+     * Why it exists: whoever talks with the server learns of its end by a closed connection, 5 to 51 ms before the process is gone (measured with Next 15.5.9 and 16.5.3), and what the server printed names the cause.
+     * Called by {@link ConfiguredBrowserRun} when a request, the server's debugger or its channel failed.
+     * @param limitMs - How long the end may take from now on.
+     * @returns The launcher's error, or `Application exited: <code>: <tail>` for any code; nothing for a server that still runs then, or that Codebook ends itself.
+     * @example await app.ownEnding(2_000) // => Error: Application exited: 1: ⨯ Failed to load next.config.js …
+     */
+    async ownEnding(limitMs: number): Promise<Error | undefined> {
+      const isRunning = await awaitResponse(
+        exited,
+        `owned ${serverName} end`,
+        undefined,
+        limitMs,
+      ).then(
+        () => false,
+        () => true,
+      )
+      if (isRunning || closing) return undefined
+      await drainDevelopmentServerOutput(handle, SERVER_OUTPUT_DRAIN_MS)
+      return endingOfProcess()
     },
     /** Waits for the listener on the declared port, then proves readiness through the configured entry page (the root page only when entryPath is "/"); called during preparation. @param entryPath - Configured first page; a non-root entry must answer 200 without a redirect. @param observer - A Next or standalone custom Vite run's record of its readiness request: told at the send and at the end ({@link ReadinessObserver}); absent for SPA/MPA Vite runs. @param declaredOrigin - The origin a `reverseProxy` run declared: a root redirect is followed by hand, only on the dev server's own origin, and a stop at this origin counts as an answer ({@link followOwnRedirects}). @example await app.ready(signal, '/login') */
     async ready(

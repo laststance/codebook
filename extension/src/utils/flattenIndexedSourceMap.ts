@@ -20,10 +20,10 @@ import {
 import type { servedMapSchema } from './readViteServedModule'
 
 /** Flat version 3 source map accepted by the single-bundle seal and verifier. */
-type FlatServedMap = z.infer<typeof servedMapSchema>
+export type FlatServedMap = z.infer<typeof servedMapSchema>
 
 /** Refusal factories needed while validating and flattening an indexed source map. */
-type FlattenRefusals = Pick<
+export type FlattenRefusals = Pick<
   SingleBundleProfile['refusals'],
   'mapLimit' | 'mapUnreadable'
 >
@@ -72,7 +72,8 @@ const indexedSourceMapSchema = z.object({
   sections: z.array(indexedSectionSchema).min(1),
 })
 
-type IndexedSection = z.infer<typeof indexedSectionSchema>
+/** One section of an indexed source map: where it begins in the script, and its flat map, which counts from there. */
+export type IndexedSection = z.infer<typeof indexedSectionSchema>
 
 /** Cumulative input and output accounting shared across all sections of one flattening pass. */
 interface FlattenCounters {
@@ -548,13 +549,13 @@ function validateSectionList(
 /**
  * Validates top-level and per-section structural constraints of a raw indexed source map before flattening.
  * Rejects mixed flat+indexed objects, nested `sections`, external `url` references, non-empty `sourceRoot`, excess `sourcesContent`, and decreasing section offsets.
- * Called by {@link flattenIndexedSourceMap}.
+ * Called by {@link flattenIndexedSourceMap}, and by {@link turbopackMapSectionAt} before it takes one section out.
  *
  * @param raw - Parsed JSON object with a top-level `sections` property.
  * @param refusals - Adapter refusal factories.
  * @returns Validated indexed source map.
  */
-function validateIndexedStructure(
+export function validateIndexedStructure(
   raw: Record<string, unknown>,
   limits: SourceMapLimits,
   refusals: FlattenRefusals,

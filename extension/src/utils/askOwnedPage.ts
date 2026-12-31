@@ -1,10 +1,12 @@
+import { OWN_REQUEST_AGENT } from '../constants'
+
 import { fetchOwnedServer } from './fetchOwnedServer'
 
-/** What the global `fetch` sends of its own, so the application answers this request as it answered that one. */
+/** What the global `fetch` sends of its own, so the application answers this request as it answered that one, and who sent it. */
 const PLAIN_REQUEST_HEADERS = {
   accept: '*/*',
   'accept-language': '*',
-  'user-agent': 'node',
+  'user-agent': OWN_REQUEST_AGENT,
 }
 
 /**

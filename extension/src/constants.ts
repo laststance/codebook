@@ -12,6 +12,7 @@ import {
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
  * 1.71 changed two answers: `codebook_playback` `open` answers once the replay is on the screen (1.69 answered at once, with `readiness: "loading"`), and `codebook://<instance>/library` lists eight recordings a page. An `open` takes the `runId` of an ended run of this window in place of its `studyId` and needs no `expectedRevision`; the ended run holds that call as `openReplayArguments`. It waits for a recording that is still being written and then for the screen; one that is not there in time has a `nextStep` and goes on by itself. A run that has not ended is refused (`BUSY`), by either name, and a load that fails is an error (`PLAYBACK_UNAVAILABLE`) where 1.69 left both to the playback resource. The library's entries hold `title`, `savedAt`, `outcome`, `recordingStatus` and `reason` in place of `study` and `recording`, `workspaceKey` is gone, and `total` and `nextUri` are new. The rest is additive: `codebook_explain` accepts `explainers` beside `learningSummary`, so the summary of a browser run is saved with figures too. A record cites a pause by its number (1 for the first one the run made). Figures without a learning summary are refused (`INVALID_REFERENCE`) and nothing is saved then; a summary without the field keeps the figures of the run's last one, and `[]` takes them away. The answer's `explainers` say what each figure shows. Both save tools draw five more kinds: `state-machine-replay`, `place-your-bets`, `scenario-switch`, `operation-state-chain` and `flow-dots`; their records carry version 2, so 1.65 to 1.69 show “this figure needs a newer Codebook” in their place. The figures of a browser study stand beside its archive as `<studyId>.explainers.v1.json`; an older Codebook shows the study without them and leaves that file behind when it removes the study.
  * 1.78 is additive: a run of the same kind follows a path over another site that leads back by itself, such as a sign-in service that knows the visitor (the next operation names its page or opens an address). A stop on the application's server can pause while the other site still stands. Nothing of that site is recorded; `withheldImages` gains `anotherSite`, and a stop's `withheldReason` can read `another-site`.
+ * 1.83 is additive but for one meaning: a `next-dev-webpack` run starts Next with the bundler of the application's own `dev` script, Turbopack for most applications from Next 16 on, where 1.82 always took webpack. A form that Codebook follows on webpack alone keeps webpack while Next has it. `nextBundler` (`bundler`, `reason`) says which and why: in the run resource, and in `codebook_status` for the root and for each Next application below it. The adapter keeps its name, and saved studies keep their formats.
  * 1.82 is additive but for one meaning: in the stop of a test (`node-stops/<index>`, `source.line`) and of an extension (`chromeExtension.stops.captured[].line`), `line` is where the program stood, and `declaredLine` beside it is the declared one where the debugger moved the stop within its statement. Every stop of one operation of a version 3 run is watched from its input on: `observations` and `recordedStops` come in the order in which the code ran, `declaredIndex` names each, and a stop that never runs costs no other. While a run is `preparing`, `message` says what it waits for and `waitedSeconds` for how long; the wait for a development server that compiles has a limit of its own (`limits.serverAnswerTimeoutMs`), so `deadlineAt` and `preparationDeadlineAt` stand later while it works. The playback resource names a replay that waits for the learner's press (`waitsForPress`: `studyId`, `button`, `note`). `BUSY` names the run that was not released.
  * 1.81 changed one answer: `codebook_status` answers `booksListed` and `revisionsPerBook` in place of `booksPerWorkspace`, since a library holds any number of books. The rest is additive: an action of a chrome-extension run may be a right click (`contextmenu`), a drag (`drag`, `selector` and `to`) or a press of the extension's button when it has no popup (`toolbar`); `valueNotes` also says what the page did not get of one. A run in which no stop paused is saved once it performed an operation, and a step of an explanation may cite an operation. `codebook://<instance>/library` lists a recording of a newer Codebook as such. A run saves as history format 7.
  * 1.80 is additive: a chrome-extension run may start the extension's own Node server (`apiServer`) and pause in its routes (`stops[].context: "api-server"`); `servesRequest` at such a pause tells which request of the extension the server was answering, `chromeExtension.apiServer` how the server stands, and `stopsMissed` can read `server-ended`. A text or a choice that the app changes (`valueCheck` reads `failed`), or that a number field's limits do not allow, ends no run any more: `conditionNotes` of a page run and `valueNotes` of an extension run say so. `seed.secrets` names storage keys whose values the learner types in the editor. A run with a server saves as history format 6.
@@ -89,13 +90,15 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.82'
+export const API_VERSION = '1.83'
 /** The MCP API that first accepts `page` on a stop and on an operation, and more than eight operations. */
 export const SEVERAL_PAGES_API = '1.76'
 /** The API version from which an operation can open an address (`open`) and a stop can stand in the project's `proxy` or `middleware` file. */
 export const GUARDED_VISIT_API = '1.77'
 /** The API version from which a run follows a path over another site that leads back by itself. */
 export const OTHER_SITE_API = '1.78'
+/** The first MCP API whose Next runs start with the bundler of the application's own `dev` script. */
+export const NEXT_BUNDLER_API = '1.83'
 /** The API since which a popup or an extension page is followed from its opening on, with the requests it sends. */
 export const EXTENSION_OPENING_API = '1.79'
 /** The API from which the operations of a chrome-extension run stand in its history, so that a run in which no stop paused is kept too. */
@@ -630,7 +633,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When the app the question names is not listed (the list ends at a limit and a depth), declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.215'
+export const EXTENSION_VERSION = '0.2.216'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -3693,8 +3696,10 @@ export const NODE_SERVER_REQUEST_WALL_LIMIT_MS = 900_000
 export const NODE_SERVER_STOP_DEADLINE_MS = 10_000
 /** How long an owned API server's exit fact waits, after the leader's exit event, for its output pipes to close so the last output is in the fact's tail; a descendant that holds the pipes open cannot delay the fact past it. */
 export const OWNED_API_SERVER_OUTPUT_SETTLE_MS = 500
-/** How long the run's failure arbiter waits for the API's exit fact after it lost the API's session, inspector channel or transport, before it reports the loss as it saw it: a correlated loss (the API ended and took its connections with it) resolves to the exit, not to the transport error that arrived first. */
-export const OWNED_API_SERVER_LOSS_ARBITER_MS = 2_000
+/** How long the run's failure arbiter waits for the end of a server (the application's own, or its API) after it lost the server's session, inspector channel or transport, before it reports the loss as it saw it: a correlated loss (the server ended and took its connections with it) resolves to the end, not to the transport error that arrived first. */
+export const OWNED_SERVER_LOSS_ARBITER_MS = 2_000
+/** How long the words about an ended server of the application wait for the last of its output; a program that it started and that outlives it can hold the pipes open. */
+export const SERVER_OUTPUT_DRAIN_MS = 500
 /** How many hits of the declared stops one request captures; the next hit retires the owned breakpoints and continues uncaptured. */
 export const NODE_SERVER_REQUEST_CAPTURE_LIMIT = 16
 /**
@@ -4693,7 +4698,8 @@ export {
 } from './runtimeSupport/constants'
 /** The most bytes one served script may have, whichever tool built it. The script is held as text in the extension host, the process every extension of the window shares; a larger one is refused with this number. 32 MiB holds the whole development bundle of a large application, which arrives as one script. */
 export const REPOSITORY_JAVASCRIPT_LIMIT_BYTES = 33_554_432
-export const REPOSITORY_CHUNK_LIMIT_BYTES = 33_554_432
+/** The most bytes one webpack chunk of a development build may have. Each module stands twice in it, as code and in its map, so a page that imports an editor or a formatter has 50 MB and more. The file is held as text only while the one module is cut out of it: measured, 100 MB take 0.2 s and 300 MB of memory for that moment, 200 MB twice as much. */
+export const REPOSITORY_CHUNK_LIMIT_BYTES = 134_217_728
 /** The most bytes a script's source map may have, whichever tool built it. The map is parsed whole in the extension host while a stop is sealed; a larger one is refused with this number. A map of 49 MB took 150 MB of memory while it was read. */
 export const REPOSITORY_MAP_LIMIT_BYTES = 67_108_864
 /** The most segments one scan of a map reads. A scan runs without a pause in the extension host, so it bounds how long the window can stand still: 4,000,000 segments took 0.7 s, four times as many 2.5 s. Past it the scan answers "not read to the end", and a stop it did not find is refused with this number. */
@@ -4738,7 +4744,12 @@ export const SOURCE_MAP_VLQ_SIGN_DIVISOR = 2
 export const SOURCE_MAP_UNMAPPED_SEGMENT_FIELDS = 1
 export const SOURCE_MAP_SOURCE_SEGMENT_FIELDS = 4
 export const SOURCE_MAP_NAMED_SEGMENT_FIELDS = 5
-export const REPOSITORY_DISCOVERY_LIMIT_BYTES = 134_217_728
+/** The most bytes of build files that the search for one stop reads in all, one after the other; none is kept but the module of the stop. A Pages Router run counts its stops together, since it keeps what it read, up to a bound ({@link NEXT_PAGES_KEPT_MODULES_LIMIT_CHARS}). */
+export const REPOSITORY_DISCOVERY_LIMIT_BYTES = 536_870_912
+/** The most characters of decoded modules that a Pages Router run keeps for its next stop: as many as the largest chunk that is read can hold ({@link REPOSITORY_CHUNK_LIMIT_BYTES}), so that several stops in one chunk read it once. */
+export const NEXT_PAGES_KEPT_MODULES_LIMIT_CHARS = 134_217_728
+/** After how many characters of decoded modules a run looks whether it was cancelled: some 5 to 20 ms of work. */
+export const NEXT_CHUNK_DECODING_TURN_CHARS = 8_388_608
 export const REPOSITORY_DISCOVERY_CANDIDATE_LIMIT = 2_048
 export const REPOSITORY_DISCOVERY_TIMEOUT_MS = 30_000
 /** Bytes in one mebibyte, for help texts that state a byte limit in MiB. */
@@ -4952,6 +4963,47 @@ export const SERVER_RENDER_ROUTE_EXPRESSION = [
   "return pagePath && '/' + pagePath.split('/').slice(1, -1).filter((segment) => !/^(?:\\(.*\\)|@.*)$/.test(segment)).join('/')",
   '})()',
 ].join(' ')
+/**
+ * The constant expression a DAP `evaluate` on the paused top frame runs in a Turbopack run to read what Next's stores say of the running code: the kind of the request's store, its phase and the route, and nothing else of them, never the request, its headers or its cookies.
+ * It asks through the process's main module, because the paused chunk does not always have a `require` (measured with Next 16.5.3), and by `globalThis`, because it runs in the learner's scope, where a `const process` can stand. {@link turbopackStoreOf} reads the answer.
+ */
+export const TURBOPACK_STORE_EXPRESSION = [
+  '(() => {',
+  "const storeOf = (file, name) => globalThis.process.mainModule.require('next/dist/server/app-render/' + file)[name].getStore();",
+  'try {',
+  "const unit = storeOf('work-unit-async-storage.external.js', 'workUnitAsyncStorage');",
+  "const work = storeOf('work-async-storage.external.js', 'workAsyncStorage');",
+  "return [unit?.type, unit?.phase, work?.route].map(String).join(' ')",
+  '} catch { return undefined }',
+  '})()',
+].join(' ')
+/** How a request that Codebook itself sends to the application names its sender (`user-agent`): as Node's own requests do, with Codebook's name behind it. What the server runs for such a request is told by it from what it runs for the page. */
+export const OWN_REQUEST_AGENT = 'node (Codebook)'
+/**
+ * The constant expression a DAP `evaluate` on the paused top frame runs to read whose request Next answers. The server compares the sender's name with {@link OWN_REQUEST_AGENT} and answers one of three words; no header's text and no cookie leaves it. {@link requestSenderOf} reads the answer.
+ * Next 15 and later keep the request in the store of the running work, Next 13 and 14 in one of its own. The headers of a Server Action's request are left alone: before Next 16.5.3 the first look at them takes the marks of a client navigation out, which Next reads again once the action has redirected. Codebook sends no such request, so the answer is known without them.
+ */
+export const REQUEST_SENDER_EXPRESSION = [
+  '(() => {',
+  "const storeOf = (file, name) => { try { return globalThis.process.mainModule.require('next/dist/' + file)[name].getStore() } catch { return undefined } };",
+  "const action = storeOf('server/app-render/action-async-storage.external.js', 'actionAsyncStorage') ?? storeOf('client/components/action-async-storage.external.js', 'actionAsyncStorage');",
+  "if (action?.isAction) return 'other';",
+  'try {',
+  "const store = storeOf('server/app-render/work-unit-async-storage.external.js', 'workUnitAsyncStorage') ?? storeOf('client/components/request-async-storage.external.js', 'requestAsyncStorage');",
+  "if (typeof store?.headers?.get !== 'function') return undefined;",
+  "const sender = store.headers.get('user-agent');",
+  `return sender ? sender === '${OWN_REQUEST_AGENT}' ? 'codebook' : 'other' : 'unnamed'`,
+  '} catch { return undefined }',
+  '})()',
+].join(' ')
+/** Next's own scripts, in every package manager's layout. */
+export const NEXT_SCRIPT = /[\\/]next[\\/]dist[\\/]/
+/** Where the page of a Next application asks for the files of the build. */
+export const TURBOPACK_PAGE_ASSETS = '/_next/'
+/** The largest script of a Turbopack run that is parsed at a pause. Babel reads about 8 MB in 0.6 s on a loaded Mac, and holds 0.4 GB for it. Next writes a file of megabytes into a script of its own (measured with 16.5.3: tables of 11 and 13 MB), so what is refused here is data, and not the code beside it. */
+export const TURBOPACK_SCRIPT_LIMIT_BYTES = 8_388_608
+/** The longest a hit of a Turbopack run waits for the script it stands in, its map and Next's store, all together; it leaves the rest of {@link PAUSE_JUDGEMENT_LIMIT_MS} to the page's request. A script that was read before answers at once. */
+export const TURBOPACK_PROOF_LIMIT_MS = 2_500
 /** The most redirects an operation keeps of its visit; the browser itself gives up after 20 in a row. */
 export const OPERATION_REDIRECT_LIMIT = 40
 /** The layer in which Next's development server runs the project's proxy or middleware and what it imports. */
@@ -4986,8 +5038,8 @@ export const GUARD_STORE_REQUEST_EXPRESSION = [
   'return undefined',
   '})()',
 ].join(' ')
-/** The address prefix of the fabricated copies React's development server parses of server modules; a hit in one at an armed stop's position is never a stop's pause. */
-export const REACT_SERVER_COPY_URL_PREFIX = 'about://React/Server/'
+/** How the address of a fabricated copy begins that React's development server parses of a server module, with the name of what it draws for (`Server`, and `Prerender` or `Cache` with cache components); a hit in one at an armed stop's position is never a stop's pause. */
+export const REACT_SERVER_COPY_URL_START = /^about:\/\/React\/[^/]+\//
 /**
  * The source map locations the page's debugger of a Next run may resolve (js-debug's `resolveSourceMapLocations`, matched against each map's URL): every map except the development server's `/__nextjs_source-map`, where React's copies of Server Components in the page (`about://React/Server/…`) take theirs.
  * That route is served by the server process a server stop holds, so js-debug waited about 1 s on each new copy and bound server stops' breakpoints in them; the page then paused in those copies and its debugger fell so far behind that a stop's breakpoint retirement never reached the server (Cycle 0136, F2). The page's own modules keep their maps: js-debug resolves `webpack-internal:` modules and inline maps whatever the patterns say.
@@ -6386,14 +6438,13 @@ export const NEXT_QUOTED_OUTPUT_LIMIT_BYTES = 2_048
 /** How often a Pages run reads `window.next.router` while it waits for the page router to become ready, within the remaining setup budget. */
 export const NEXT_ROUTER_POLL_INTERVAL_MS = 100
 
-/** The sentence a Next launch or compile failure adds when the project's own `dev` script does not ask for webpack (Next 16 runs Turbopack by default, and many scripts for earlier versions ask for it). */
-export const NEXT_WEBPACK_COMPATIBILITY_SENTENCE =
-  'Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run.'
-
-/** The sentence that follows {@link NEXT_WEBPACK_COMPATIBILITY_SENTENCE} in a failure: without it the compiler's message reads as a fault of the learner's application. */
-export const NEXT_TURBOPACK_ONLY_SENTENCE =
-  'When the app works with its own `next dev`, this difference can be the cause: an app that only Turbopack can build does not run in Codebook yet, and is not at fault.'
-
+/** The canary of Next 15.6.0 from which each one starts `next dev` with Turbopack unless `--webpack` is given ({@link startsNextWithTurbopack}). */
+export const NEXT_TURBOPACK_DEFAULT_CANARY = 40
+/** The canaries before it that already did: the change was taken back twice. */
+export const NEXT_TURBOPACK_DEFAULT_TRIAL_CANARIES: ReadonlySet<number> =
+  new Set([33, 34, 37])
+/** The major version of Next that starts without webpack, as Next announced on 2026-12-16 (https://nextjs.org/blog/deprecating-webpack-support-as-nextjs-moves-to-turbopack). */
+export const NEXT_WITHOUT_WEBPACK_MAJOR = 17
 /** The most reloads before the inputs the run tolerates (a dependency optimizer reloads once or twice). */
 export const VITE_PAGE_GENERATION_LIMIT = 4
 

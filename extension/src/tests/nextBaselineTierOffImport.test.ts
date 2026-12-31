@@ -25,6 +25,7 @@ test('a Next launch imports its debug module first, before the identity and the 
     debugImport: 'data:text/javascript,probe',
     identity: { preloadPath: '/tmp/run/identity.cjs', secret: 'aa' },
     preloadPath: '/tmp/run/preload.cjs',
+    bundlerOption: '--webpack',
   })
   const withTheIdentityOnly = nextLaunchArguments(nextExecutable, 3000, {
     debugImport: 'data:text/javascript,probe',
@@ -74,7 +75,6 @@ test('a Next launch imports its debug module first, before the identity and the 
     '--dns-result-order=ipv4first',
     '/app/node_modules/next/dist/bin/next',
     'dev',
-    '--webpack',
     '--hostname',
     'localhost',
     '--port',

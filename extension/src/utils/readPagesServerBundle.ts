@@ -169,7 +169,7 @@ export async function compileOfRoute(
  * @param compilePath - The compile's path in the build folder, e.g. `server/pages/index.js`.
  * @param original - The source's absolute path, its verified text and its package-relative path.
  * @returns The sealed module (`undefined` when none of the files carries it) and the path of every file searched, in order.
- * @throws `Ambiguous application source chunk` for differing copies; a read, budget or decoding failure.
+ * @throws {@link AmbiguousBundleError} for differing copies; a read, budget or decoding failure.
  * @example
  * await searchServerBuild(step, request, 'server/pages/index.js', { sourcePath, source })
  * // => { bundle: BundleSource, searched: ['server/pages/index.js'] }

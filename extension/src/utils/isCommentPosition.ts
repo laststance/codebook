@@ -1,5 +1,7 @@
 import type { ZeroBasedColumn, ZeroBasedLine } from '../domainTypes'
 
+import { placedTextOf } from './placedText'
+
 /** Character offset range `[start, end)` and kind of a comment inside a JavaScript module. */
 type CommentSpan = readonly [start: number, end: number, kind: 'line' | 'block']
 
@@ -520,21 +522,6 @@ function scanComments(
   return cursor
 }
 
-/** Builds zero-based line start offsets matching `text.split(/\r\n|\r|\n/)`. */
-function lineStartOffsets(text: string): number[] {
-  const starts = [0]
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index)
-    if (code === 13) {
-      if (text.charCodeAt(index + 1) === 10) index += 1
-      starts.push(index + 1)
-    } else if (code === 10) {
-      starts.push(index + 1)
-    }
-  }
-  return starts
-}
-
 /** Finds the comment span containing `offset` via binary search, or `undefined` when none covers `offset`. */
 function findSpanAtOffset(
   spans: readonly CommentSpan[],
@@ -640,7 +627,7 @@ export function createCommentPositionChecker(
     const spans = includeBlockComments
       ? allSpans
       : allSpans.filter((span) => span[2] === 'line')
-    prepared = { starts: lineStartOffsets(text), spans }
+    prepared = { starts: placedTextOf(text).lineStarts, spans }
     return prepared
   }
   return (line: ZeroBasedLine, column: ZeroBasedColumn): boolean => {

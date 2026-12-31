@@ -52,6 +52,8 @@ async function launchAndReadStart(
     undefined,
     executable,
     {
+      // A run that declares a library still needs webpack.
+      bundlerOption: '--webpack',
       ...(options.withPreload ? { preloadPath } : {}),
       ...(options.withIdentity
         ? { identity: { preloadPath: identityPath, secret: PROOF_SECRET } }

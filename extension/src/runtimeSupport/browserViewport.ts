@@ -257,6 +257,8 @@ export class BrowserViewport {
   /** The chrome-extension header, body and accessible text; absent for every other profile (DR1). */
   private extensionPane?: ExtensionPaneState
   private lastFrameAtMs?: number
+  /** When Chrome drew the last frame, in epoch milliseconds: a frame can arrive after the page has gone on. */
+  private lastDrawnAtMs?: number
   /** Ends the picture stream and starts it anew; there once the stream of a page started. */
   private restartStream?: () => Promise<void>
   private readonly listeners: vscode.Disposable[] = []
@@ -448,6 +450,12 @@ export class BrowserViewport {
     cdp.on('Page.screencastFrame', (frame) => {
       if (this.closed) return
       this.lastFrameAtMs = Date.now()
+      const { timestamp } = frame.metadata
+      // When a frame came says not when it was drawn: a late one can show the document before.
+      this.lastDrawnAtMs =
+        timestamp === undefined
+          ? undefined
+          : timestamp * MILLISECONDS_PER_SECOND
       void cdp
         .request(
           'Page.screencastFrameAck',
@@ -539,6 +547,13 @@ export class BrowserViewport {
   /** When the last screencast frame arrived, in epoch milliseconds, for the ended view's `last captured view` time; `undefined` before any frame. @example viewport.lastFrameAt() */
   lastFrameAt(): number | undefined {
     return this.lastFrameAtMs
+  }
+
+  /** The picture that the page drew last, with the time at which it drew it: what a page that stands still shows; `undefined` before any frame. Called by {@link HostBrowser.lastPicture}. @example viewport.lastPicture()?.atMs // => 1767225600000 */
+  lastPicture(): { data: string; atMs: number } | undefined {
+    return this.latestLive && this.lastDrawnAtMs !== undefined
+      ? { data: this.latestLive.data, atMs: this.lastDrawnAtMs }
+      : undefined
   }
 
   /** Writes the document this viewport's renderer starts from: the image document of its profile. @example this.panel.webview.html = this.currentHtml() */

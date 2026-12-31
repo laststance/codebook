@@ -755,7 +755,7 @@ for (const { says, answer } of [
     await waitForSettledPage(port, 2, 1_000, {
       page: '/orders',
       isShown: () => true,
-      shownPath: () => '/orders',
+      shownWords: () => 'the browser still shows /orders',
       answerRestMs: () => 0,
       isControlThere: async () => {
         looks += 1
@@ -793,7 +793,7 @@ test('a page that answers nothing while its next document is under way is waited
   const expected = (restMs: number) => ({
     page: '/orders',
     isShown: () => true,
-    shownPath: () => '/orders',
+    shownWords: () => 'the browser still shows /orders',
     answerRestMs: () => restMs,
     isControlThere: async () => true,
   })
@@ -834,7 +834,7 @@ test('a control that cannot be looked for while the next document is under way i
   const expected = (restMs: number) => ({
     page: '/orders',
     isShown: () => true,
-    shownPath: () => '/orders',
+    shownWords: () => 'the browser still shows /orders',
     answerRestMs: () => restMs,
     isControlThere: async (): Promise<boolean> => {
       looks += 1

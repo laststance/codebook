@@ -78,6 +78,7 @@ import { inspectNodeTestVariables } from './utils/inspectNodeTestVariables'
 import { isArmingDeadline } from './utils/isArmingDeadline'
 import { isDebugSessionOfRun } from './utils/isDebugSessionOfRun'
 import { isDebugTargetSession } from './utils/isDebugTargetSession'
+import { keepPausedFileClosed } from './utils/keepPausedFileClosed'
 import { maskInspections } from './utils/maskInspections'
 import { maskedStateOf } from './utils/maskSavedDebugSnapshot'
 import { misplacedStopReason } from './utils/misplacedStopReason'
@@ -193,17 +194,6 @@ function isEntryStop(
   stop: Pick<NativeStop, 'hitBreakpointIds' | 'learnerRequested'>,
 ): boolean {
   return !stop.hitBreakpointIds?.length && !stop.learnerRequested
-}
-
-/**
- * Tells the editor to open nothing for a pause that Codebook continues by itself.
- * Why: with a loader of the project (`node --import …`) the entry pause stands in that loader's file, and the learner saw a file nobody asked for before the first stop (seen natively).
- * The extension host hands an adapter's message to its trackers before it copies it for the editor (VS Code 1.151, Cursor, Devin Desktop and Antigravity alike), so the protocol's own `preserveFocusHint` can be set here. An editor that stops doing so opens the file again; nothing else depends on it.
- * @param body - The body of the adapter's `stopped` event, changed in place.
- * @example keepPausedFileClosed(event.body) // the editor lists the pause in Call Stack and opens no file
- */
-function keepPausedFileClosed(body: DebugProtocol.StoppedEvent['body']): void {
-  body.preserveFocusHint = true
 }
 
 /** A declared stop with the owned breakpoint that arms it, and the rule for the lines the debugger may bind it on. */

@@ -1,6 +1,8 @@
 // From the App Router's list into the Pages Router and back: the made-up application's old pages stand behind the same door.
 export default {
   application: 'several-pages',
+  // Also under TURBOPACK=1, as long as the Pages Router stands in the table of forms.
+  bundler: 'webpack',
   name: 'From the home page to one old order',
   entryPath: '/',
   extra: {},

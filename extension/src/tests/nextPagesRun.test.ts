@@ -744,7 +744,7 @@ test('a Pages-capable run whose server exits before listening adds the preparati
   // The run lives in its own module realm, so its error is read by its message.
   assert.equal(
     Reflect.get(Object(failure), 'message'),
-    'Application exited: 1: boom. Codebook starts Next itself, with webpack, and could not read package.json scripts.dev; whether it runs preparation before `next dev`, or a server of its own, has not been checked. Codebook runs your Next app with webpack even when your dev script uses Turbopack. The page is built from the same source; a Turbopack-only loader or setting has no effect during the run. When the app works with its own `next dev`, this difference can be the cause: an app that only Turbopack can build does not run in Codebook yet, and is not at fault. Codebook ran Next 16.4.3 as `next dev --webpack --hostname localhost --port 4321`.',
+    'Application exited: 1: boom. Codebook starts Next itself and could not read package.json scripts.dev; whether it runs preparation before `next dev`, or a server of its own, has not been checked. Codebook can read no single bundler from the dev script, and Next 16.4.3 starts with Turbopack by itself. Codebook still needs webpack here: the configuration has version 1. That can be why it failed: when the application works with its own `next dev`, it is not at fault. Declare configuration version 3, whose operations take the place of action, and start once more. Codebook ran Next 16.4.3 as `next dev --webpack --hostname localhost --port 4321`.',
   )
 })
 

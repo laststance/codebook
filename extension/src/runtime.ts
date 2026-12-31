@@ -115,6 +115,7 @@ import type { CarriedKind } from './utils/carriedValues'
 import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
 import type { DeclaredRequestSummary } from './utils/describeDeclaredRequest'
 import type { RepositoryPackageManagerStatus } from './utils/describeRepositoryPackageManager'
+import type { NextBundler } from './utils/devScriptBundlerOf'
 import type { WxtProjectReport } from './utils/discoverWxtProjects'
 import type { ExtensionRequestsFact } from './utils/extensionRequestsFact'
 import type { CarriedValue } from './utils/fillCarriedValues'
@@ -782,7 +783,7 @@ export type RuntimeSource = {
   sourceMap: string
   /** True when `javascript` and `sourceMap` are the masked copy (env-file values replaced by the mask): their text no longer hashes to the seal's hashes, which name the executed bytes. */
   redacted?: boolean
-  /** With `redacted`: the SHA-256 of the unmasked JavaScript and map bytes the run still holds, so a resource read can check them against the seal although the served text is masked. */
+  /** With `redacted`, and for the one module of a script that holds many: the SHA-256 of the executed JavaScript and map bytes the run still holds, so a resource read can check them against the seal although the served text is another. */
   executedHashes?: { javascript: string; sourceMap: string }
 }
 export type { Participant } from './domainTypes'
@@ -852,6 +853,8 @@ export type ConfiguredRuntimeView = {
   preparationWait?: PreparationWait
   /** The route a Next run in a workspace with a Pages folder resolved its entry path to, once known: the router that serves it, the manifest key, and for a Pages route its workspace-relative source. Absent for a Vite run and a Next run in a workspace without a Pages folder. */
   nextRoute?: { router: NextRouterName; route: string; source?: string }
+  /** The bundler a Next run starts with, and why: the one of the application's own `dev` script, or webpack for a form that Codebook follows on webpack alone (API {@link NEXT_BUNDLER_API}). */
+  nextBundler?: Pick<NextBundler, 'bundler' | 'reason'>
   /** The `next` package version of a Pages run that declares server stops, once read. */
   nextVersion?: string
   /** What happened to the hits of a Pages run's server stops: the pauses taken (by evidence), the pauses published `unconfirmed` and the hits resumed (by reason). Present for a Pages run that declares a server stop. */

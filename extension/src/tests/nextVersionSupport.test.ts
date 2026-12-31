@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { assertDevelopmentWorkspace } from '../utils/assertDevelopmentWorkspace'
-import { nextLaunchArguments } from '../utils/nextLaunchArguments'
 import { readRepositoryAdapterReadiness } from '../utils/readRepositoryAdapterReadiness'
 
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -76,26 +75,6 @@ for (const version of ['13.5.1', '14.2.35', '15.5.31', '16.5.3'])
     assert.equal(readiness['next-dev-webpack'].ready, true)
     assert.deepEqual(readiness['next-dev-webpack'].missing, [])
   })
-
-test('only a Next that knows the --webpack option is started with it', () => {
-  // Arrange
-  const versions = [
-    '13.5.1',
-    '14.2.35',
-    '15.5.31',
-    '15.6.0-canary.40',
-    '16.0.0',
-    '17.1.0',
-  ]
-  // Act
-  const told = versions.filter((version) =>
-    nextLaunchArguments('/app/node_modules/next/dist/bin/next', 3000, {
-      nextVersion: version,
-    }).includes('--webpack'),
-  )
-  // Assert
-  assert.deepEqual(told, ['15.6.0-canary.40', '16.0.0', '17.1.0'])
-})
 
 test('the lock of another next dev refuses the start in the build folder of the project, wherever its distDir puts it', async (context) => {
   // Arrange

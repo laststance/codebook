@@ -31,6 +31,7 @@ import type {
 import { createNoticeLineDetector } from './createNoticeLineDetector'
 import { isProcessGone } from './isProcessGone'
 import { isProcessGroupGone } from './isProcessGroupGone'
+import { withNodeFirst } from './pathWithNodeFirst'
 import type { PreparedBunTestLaunch } from './prepareBunTestLaunch'
 import type { PreparedNodeTestLaunch } from './prepareNodeTestLaunch'
 import type { PreparedFollowedTestLaunch } from './preparePackageTestLaunch'
@@ -428,7 +429,11 @@ export async function launchNodeTest(
   // The owned test receives basic process settings without inheriting unrelated account credentials, exactly as its file-listing preflight did.
   const child = spawn(command.program, command.args, {
     cwd: command.cwd,
-    env: command.environment,
+    // Bun runs without a Node of Codebook's.
+    env:
+      command.program === node
+        ? withNodeFirst(command.environment, node)
+        : command.environment,
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   })

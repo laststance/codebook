@@ -46,6 +46,7 @@ import type { RouteHandlerKind } from './routeHandlerProfile'
 import type { SfcStopRegion } from './runtimeComponentScriptRange'
 import type { ServerRenderHitVerdict } from './serverRenderHitVerdictOf'
 import type { MappedPositionsScan } from './sourceMapMappedPositions'
+import type { UnprovenReason } from './unprovenHitWords'
 
 /** The state of the entry-load phase. */
 export type EntryLoadState = {
@@ -229,7 +230,7 @@ export type ProvisionalStop = {
   sourceText: string
   packageRelative: string
   requestedLine: number
-  prepared?: ModuleStop
+  prepared?: PreparedStop
 }
 
 /** What every server stop has that waits for a request of the page: its declaration, the operation the request follows, the declared file, and the stop itself once it paused. */
@@ -251,6 +252,8 @@ export type RouteHandlerStop = WaitingRequestStop & {
   kind: Exclude<RouteHandlerKind, 'php-request'>
   breakpoint?: OwnedRepositoryBreakpoint
   resumed: Map<RouteHandlerResumeReason, number>
+  /** Of the hits that were let go on as `unclassified` in a run on Turbopack, why nothing proves what ran. */
+  unproven: Map<UnprovenReason, number>
 }
 
 /** One stop in the PHP that serves a request of the page. PHP's debugger holds its breakpoint from the start and tells the hits that ran on, so nothing is armed at an operation and nothing is counted here. */
@@ -275,6 +278,10 @@ export type PageStop = WaitingRequestStop & {
   /** Set once the run goes on without the stop: `leaving` while its breakpoint can still stop the program, which is let go on then, `gone` once the removal was confirmed. */
   givenUp?: 'leaving' | 'gone'
   resumed: Map<PageStopResumeReason, number>
+  /** Of the hits that were let go on, those of which nothing proves what ran, by the reason. */
+  unproven: Map<UnprovenReason, number>
+  /** Whether the declaration names no page, so that the stop waits for the one that answers the entry path: `page` and `route` are known once it answered. */
+  isOfEntryPage: boolean
 }
 
 /** What a hit of a {@link PageStop} was found to be, kept on the stop that was sealed from it. */
@@ -283,6 +290,12 @@ export type PageStopPause = {
   isGuard: boolean
   router: NextRouterName
   classified: Extract<ServerHitVerdict, { action: 'pause' }>
+  /** What the server ran, where the judgement tells it and not the script's address. */
+  execution?: 'server-render' | 'server-action' | 'proxy'
+  /** Set where the line ran as its own file was loaded, once and for no page. */
+  scope?: 'module'
+  /** Set where that happened in a request of Codebook's own, before the page was asked for. */
+  preparationRequest?: PreparationWindow['request']
 }
 
 /** A pause the runtime reported and nobody decided on yet. */

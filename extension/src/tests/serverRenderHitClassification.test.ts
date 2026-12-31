@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 
 import {
   ACTIVE_TIMEOUT_MS,
-  REPOSITORY_CHUNK_LIMIT_BYTES,
+  REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
   SERVER_RENDER_CLASSIFICATION_MS,
   SERVER_RENDER_RESUMED_HIT_JOURNAL_LIMIT,
 } from '../constants'
@@ -374,7 +374,7 @@ test('a route manifest over the size limit leaves the route unreadable and resum
     beforePrepare: (directory) =>
       writeFile(
         join(directory, APP_PATHS_MANIFEST),
-        `{"/reception/page":"app/reception/page.js"}${' '.repeat(REPOSITORY_CHUNK_LIMIT_BYTES)}`,
+        `{"/reception/page":"app/reception/page.js"}${' '.repeat(REPOSITORY_JAVASCRIPT_LIMIT_BYTES)}`,
       ),
   })
   // Act

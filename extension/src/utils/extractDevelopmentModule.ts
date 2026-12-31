@@ -1,5 +1,4 @@
 import {
-  REPOSITORY_CHUNK_LIMIT_BYTES,
   REPOSITORY_DISCOVERY_TIMEOUT_MS,
   REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
   REPOSITORY_MAP_LIMIT_BYTES,
@@ -18,9 +17,8 @@ export function extractDevelopmentModule(
   scriptUrl: string,
   deadline = performance.now() + REPOSITORY_DISCOVERY_TIMEOUT_MS,
 ): BundleSource | undefined {
-  // The generator decodes one literal at a time, so each module is read right after its own literal, as before the split.
   return selectEvaluatedModule(
-    evaluatedModuleTexts(chunk, deadline),
+    evaluatedModuleTexts(chunk, deadline, [scriptUrl]),
     { sourcePath, source, chunkPath, chunkHash: sha256(chunk) },
     scriptUrl,
     deadline,
@@ -28,27 +26,43 @@ export function extractDevelopmentModule(
 }
 
 /**
- * Decodes every webpack eval literal of a built chunk into the module text it would evaluate, without executing any of it.
- * Called by {@link extractDevelopmentModule} for one stop, and by {@link readNextChunkModules}, which keeps a Pages chunk's decoded modules for every stop of a run.
- * @param chunk - The built chunk's text.
+ * Decodes the webpack eval literals of a built chunk into the module texts they would evaluate, without executing any of it.
+ *
+ * Why the wanted addresses: a page that imports an editor or a formatter has a chunk of 50 MB and more, in which each module stands twice, as code and in its map; only the one that is looked for is worth decoding.
+ * Called by {@link extractDevelopmentModule} for one stop, by {@link readDevelopmentBundle} for the two server layers, and by {@link readNextChunkModules}, which keeps a Pages chunk's decoded modules for every stop of a run.
+ * @param chunk - The built chunk's text, read within its limit.
  * @param deadline - The `performance.now()` time after which decoding stops.
- * @returns The module texts, one per eval literal, in chunk order (lazily, as a generator).
- * @throws When the chunk exceeds {@link REPOSITORY_CHUNK_LIMIT_BYTES}, a literal is no JSON string, or the deadline passes.
+ * @param scriptUrls - The addresses of the modules that are wanted; every module without it.
+ * @returns The module texts, in chunk order (lazily, as a generator).
+ * @throws When a literal is no JSON string, or the deadline passes.
  * @example
  * [...evaluatedModuleTexts('eval("work();");', performance.now() + 1000)] // => ['work();']
  */
 export function* evaluatedModuleTexts(
   chunk: string,
   deadline: number,
+  scriptUrls?: readonly string[],
 ): Generator<string> {
-  if (Buffer.byteLength(chunk) > REPOSITORY_CHUNK_LIMIT_BYTES)
-    throw new Error('Application chunk exceeds byte limit')
   // Scan the two webpack eval literal forms without recursive regexp matching on large chunks.
   for (const literal of webpackEvalLiterals(chunk)) {
     if (performance.now() >= deadline)
       throw new Error('Module discovery deadline exceeded')
-    yield JSON.parse(literal)
+    if (!scriptUrls || namesOneOf(literal, scriptUrls))
+      yield JSON.parse(literal)
   }
+}
+
+/** An address that a module names, in the JSON string that holds the module: up to the escaped end of the line. */
+const ESCAPED_SOURCE_URL = /\/\/# sourceURL=((?:[^\\"]|\\[^n])*)/g
+
+/** Says whether the module in a literal names one of the addresses, without decoding the module. Called by {@link evaluatedModuleTexts}; {@link bundleOfEvaluatedModule} judges the decoded text. @example namesOneOf('"work();\\n//# sourceURL=webpack-internal:///./a.ts\\n"', ['webpack-internal:///./a.ts']) // => true */
+function namesOneOf(literal: string, scriptUrls: readonly string[]): boolean {
+  return [...literal.matchAll(ESCAPED_SOURCE_URL)].some(([, escaped]) => {
+    // Next writes this placeholder into every module.
+    if (escaped === '[module]') return false
+    const address: string = JSON.parse(`"${escaped}"`)
+    return scriptUrls.some((scriptUrl) => sameScriptUrl(scriptUrl, address))
+  })
 }
 
 /** The error {@link selectEvaluatedModule} throws when one chunk holds the address twice; callers match on this class, not on the message. */
@@ -233,7 +247,21 @@ function decodeInlineMap(encodedMap: string): string {
   )
 }
 
-/** Scans large webpack chunks for {@link extractDevelopmentModule} without executing payloads or recursive regexp matching. @example [...webpackEvalLiterals('eval("work()");')] */
+/** Finds the quote that ends a string literal: the first one with an even number of backslashes before it. Called by {@link webpackEvalLiterals}. @example endOfLiteral('"a\\"b" + c', 1) // => 5 */
+function endOfLiteral(chunk: string, from: number): number {
+  for (
+    let end = chunk.indexOf('"', from);
+    end !== -1;
+    end = chunk.indexOf('"', end + 1)
+  ) {
+    let backslashes = 0
+    while (chunk[end - 1 - backslashes] === '\\') backslashes++
+    if (backslashes % 2 === 0) return end
+  }
+  return -1
+}
+
+/** Scans large webpack chunks for {@link evaluatedModuleTexts} without executing payloads or recursive regexp matching. @example [...webpackEvalLiterals('eval("work()");')] // => ['"work()"'] */
 function* webpackEvalLiterals(chunk: string): Generator<string> {
   const trustedTypesPrefix = '__webpack_require__.ts('
   let offset = 0
@@ -242,29 +270,12 @@ function* webpackEvalLiterals(chunk: string): Generator<string> {
     const trustedTypes = chunk.startsWith(trustedTypesPrefix, offset)
     if (trustedTypes) offset += trustedTypesPrefix.length
     if (chunk[offset] !== '"') continue
-    const start = offset++
-    let escaped = false,
-      closed = false
-    while (offset < chunk.length) {
-      const character = chunk[offset++]
-      if (escaped) {
-        escaped = false
-        continue
-      }
-      if (character === '\\') {
-        escaped = true
-        continue
-      }
-      if (character === '"') {
-        closed = true
-        break
-      }
-    }
-    if (
-      !closed ||
-      chunk[offset] !== ')' ||
-      (trustedTypes && chunk[offset + 1] !== ')')
-    )
+    const start = offset,
+      end = endOfLiteral(chunk, start + 1)
+    // Nothing after a string without an end can be a module.
+    if (end === -1) return
+    offset = end + 1
+    if (chunk[offset] !== ')' || (trustedTypes && chunk[offset + 1] !== ')'))
       continue
     yield chunk.slice(start, offset)
     offset += trustedTypes ? 2 : 1

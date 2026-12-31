@@ -53,13 +53,13 @@ const FUNCTION_SCOPE_TYPES: readonly Protocol.Debugger.Scope['type'][] = [
 /**
  * Reads which variables stand in each scope of a paused frame, innermost first; the global scope is left out.
  * V8 lists every variable of the paused function and its blocks, also one that is not initialized yet, and of an outer function only those an inner one uses (measured on Node 22, 24 and 26).
- * Called by {@link renamedVariableReader}.
+ * Called by {@link renamedVariableReader} and {@link compiledNameReader}.
  * @param module - The paused module.
  * @returns The scopes; `undefined` when the debugger did not answer for one.
- * @example await scopesOf(module) // => [{ variables: Set { 'title2' }, isComplete: true }, { variables: Set { 'title' }, isComplete: false }]
+ * @example await frameScopesOf(module) // => [{ variables: Set { 'title2' }, isComplete: true }, { variables: Set { 'title' }, isComplete: false }]
  */
-async function scopesOf(
-  module: PausedModule,
+export async function frameScopesOf(
+  module: Pick<PausedModule, 'frame' | 'propertiesOf'>,
 ): Promise<FrameScope[] | undefined> {
   const { scopeChain } = module.frame
   const functionIndex = scopeChain.findIndex(({ type }) =>
@@ -216,7 +216,7 @@ export async function renamedVariableReader(
       (inspected.has(sourceName) || inspected.has(identifier)),
   )
   if (renamed.length === 0) return () => undefined
-  const scopes = await scopesOf(module)
+  const scopes = await frameScopesOf(module)
   const isAround = placesDeclaredAround(
     module.script,
     offsetOf(module.script, module.frame.location),

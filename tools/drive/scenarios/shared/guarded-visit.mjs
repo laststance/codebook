@@ -4,6 +4,8 @@
  * The third pause at `const known` has to read [masked]: only Next's server holds the new cookie then.
  */
 export const guardedVisit = (guard) => ({
+  // Also under TURBOPACK=1, as long as the proxy and middleware stand in the table of forms.
+  bundler: 'webpack',
   name: `Who may see the orders (${guard})`,
   entryPath: '/',
   before: [{ kind: 'visible', selector: '#to-orders' }],

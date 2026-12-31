@@ -23,8 +23,12 @@ export type PageStopResumeReason =
   | 'outside-guard'
   /** The page drew itself after the stop was armed and before its operation was sent. */
   | 'before-operation'
+  /** The line ran for a request that Codebook made itself while it prepared the page, and not as its own file was loaded. */
+  | 'preparation'
   /** The debugger paused past the lines that the stop's citation holds; the run goes on without the stop. */
   | 'outside-citation'
+  /** On Turbopack: nothing proves which code ran ({@link UnprovenReason}). */
+  | 'unproven'
 
 /** What a hit of a later page's stop means: the learner's pause, with the address and how it is known, or a hit the run resumes and counts. */
 export type PageStopHitVerdict =

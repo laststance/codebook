@@ -31,11 +31,18 @@ const INSPECTION_UNBOUNDED_REASON =
 const INSPECTION_RENAMED_REASON =
   'The compiler renamed a variable of this name, and nothing proves which variable stands for it at this exact frame, so none was read.'
 
+/** Reason stored for a declared inspection of an import whose compiled name the module that ran does not tell ({@link compiledNameReader}): its plain name could be another variable of the page. */
+const INSPECTION_UNKNOWN_IMPORT_REASON =
+  'The bundler gave this import another name, and the code that ran does not tell which one it has at this exact frame, so nothing was read.'
+
 /** The first name of an evaluated path: `revenue` of `revenue.length`, or the module object of a compiled import path. */
 const FIRST_NAME = /^[A-Za-z_$][\w$]*/
 
 /** How the compiled code names what an inspected path begins with: the variable the source map proves ({@link renamedVariableReader}), or an import's member of its module object, read only when the pause lacks the source's own name ({@link webpackImportPathOf}). */
-type CompiledName = RenamedVariable | { name: string; compiledPath: string }
+type CompiledName =
+  | RenamedVariable
+  | { kind: 'unknown-import' }
+  | { name: string; compiledPath: string }
 
 /** Evaluates one expression on the paused call frame, as `Debugger.evaluateOnCallFrame` does. */
 type EvaluateOnCallFrame = (
@@ -84,15 +91,16 @@ export async function inspectConfiguredValues(
   for (const [index, inspection] of inspections.entries()) {
     assertCurrent()
     const path = `${inspection.mode}:${inspection.path}`
+    const compiled = compiledNameOf(inspection.path)
     const evaluatedPath = await pathInScopeOf(
       evaluate,
       callFrameId,
       inspection.path,
-      compiledNameOf(inspection.path),
+      compiled,
     )
     assertCurrent()
     if (evaluatedPath === undefined) {
-      unavailableValues.push({ path, reason: INSPECTION_RENAMED_REASON })
+      unavailableValues.push({ path, reason: unreadNameReasonOf(compiled) })
       continue
     }
     const { response, bounded, isReported } = await readInspection(
@@ -133,6 +141,14 @@ export async function inspectConfiguredValues(
     ...(notDefinedInFrame.length ? { notDefinedInFrame } : {}),
   }
 }
+
+/** Gives the reason stored for a name that was not read, since nothing proves what it stands for. Called by {@link inspectConfiguredValues}. @example unreadNameReasonOf({ kind: 'uncertain' }) // => 'The compiler renamed a variable of this name, …' */
+const unreadNameReasonOf = (compiled: CompiledName | undefined): string =>
+  compiled !== undefined &&
+  'kind' in compiled &&
+  compiled.kind === 'unknown-import'
+    ? INSPECTION_UNKNOWN_IMPORT_REASON
+    : INSPECTION_RENAMED_REASON
 
 /**
  * Gives the reason stored for an inspection without a value; called by {@link inspectConfiguredValues}.
@@ -371,7 +387,11 @@ export function requiredInspectionReason(
   const label = `${missing.mode}:${missing.path}`
   const plain = `Required inspection ${label} could not be read at this stop.`
   // Nothing was read, so no other cause can be known.
-  if (stored === INSPECTION_RENAMED_REASON) return `${plain} ${stored}`
+  if (
+    stored === INSPECTION_RENAMED_REASON ||
+    stored === INSPECTION_UNKNOWN_IMPORT_REASON
+  )
+    return `${plain} ${stored}`
   // A binding the stop's own line declares is refused the same way, and its hint explains it better.
   if (sideEffectRefused.includes(label) && hint === '')
     return `Required inspection ${label} could not be read: reading it runs code of the app (a getter, such as a fetch Response's status or a Map's size, or a proxy, such as a reactive store), which Codebook never runs. The native debugger state of this stop shows the object it belongs to.`

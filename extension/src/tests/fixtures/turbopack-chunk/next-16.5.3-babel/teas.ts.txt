@@ -1,0 +1,21 @@
+export interface Tea {
+  name: string
+  price: number
+}
+
+const TEAS: readonly Tea[] = [
+  { name: 'Sencha', price: 12 },
+  { name: 'Assam', price: 9 },
+  { name: 'Oolong', price: 15 },
+]
+
+export const pick = <T,>(value: T | undefined, other: T): T => value ?? other
+
+export async function listTeas({ limit }: { limit?: number }): Promise<Tea[]> {
+  const count = pick(limit, TEAS.length)
+  const cheapest = [...TEAS].sort((first, second) => first.price - second.price)
+  for (const tea of cheapest) {
+    if (tea.price > 100) throw new Error(`Too dear: ${tea.name}`)
+  }
+  return cheapest.slice(0, count)
+}

@@ -65,6 +65,7 @@ import {
 } from '../../utils/readinessEntryRecord'
 import { NEXT_PAGES_STATE_EXPRESSION } from '../../utils/readNextPagesState'
 import { readPagesDevelopmentBundle } from '../../utils/readPagesDevelopmentBundle'
+import type { startIpv6LoopbackForwarder } from '../../utils/startIpv6LoopbackForwarder'
 import * as viteDevAdapter from '../../viteDevAdapter'
 import type { ViteLibraryRouteDependencies } from '../../viteLibraryRoute'
 
@@ -171,6 +172,11 @@ async function stageViteLibrary(input: {
   const server = await startViteLibraryServer(moduleRoute, servedModule)
   return { server, servedModule, moduleRoute }
 }
+
+/** What a run answers itself on `[::1]`, by the path of a request. */
+type AnswerOfListener = NonNullable<
+  NonNullable<Parameters<typeof startIpv6LoopbackForwarder>[1]>['answerOf']
+>
 
 /** What the stand-in page reports of a key's recipient unless a test says otherwise: the focused body, which is no text entry. */
 const DEFAULT_PRESS_FOCUS: PressFocusDescription = {
@@ -329,6 +335,8 @@ export async function configuredRuntimeHarness(
     sealFailure?: string
     /** Gives the editor window a focus that `bringWindowToFront` changes, and starts it behind another window; the run then shows its page in the editor. */
     startsBehindAnotherWindow?: boolean
+    /** The bundler that the application's own `dev` script names; webpack without it. On Turbopack nothing is sealed before the browser opens, and a test sends the scripts itself ({@link turbopackPageRun}). */
+    bundler?: 'webpack' | 'turbopack'
     /** Makes the stand-in seal (the Vite served-module read, or the Next `.next/dev` read) never finish, as a server that stops answering does while a stop is sealed. */
     sealHangs?: boolean
     /** Makes the stand-in server seal answer as {@link readDevelopmentBundle} does for a Next server stop: the layer it sealed (`action-browser` or `rsc`), or the client-component refusal of a `'use client'` file's reference stub. */
@@ -466,6 +474,8 @@ export async function configuredRuntimeHarness(
     listeningAfterMs?: number
     /** Makes the stand-in server's `assertRunning` throw this message, as a process that exited early with its output tail. */
     exitedWith?: string
+    /** Says how the stand-in server ended by itself (`ownEnding`), read at each question; it still runs without it. */
+    serverEnding?: () => string | undefined | Promise<string | undefined>
     /** Makes the stand-in server's structured entry check (`readyEntry`) never answer until the run is cancelled, as a first compile that is still running does. */
     entryHangs?: boolean
     /** Keeps the stand-in server's readiness request (`ready` and `readyEntry`) open after it was sent until a test calls `releaseReadiness`, as a request whose server code is paused at a module's first evaluation. */
@@ -535,6 +545,8 @@ export async function configuredRuntimeHarness(
     holdScreenshot?: boolean
     /** The screenshot requests (counted from 1 over the run) the stand-in page leaves unanswered until the request's bound, as a page paused in the middle of a frame does: each fails with the client's timeout error. */
     timedOutScreenshots?: readonly number[]
+    /** What the page drew last, with the time it arrived; nothing without it. */
+    lastPicture?: () => { data: string; atMs: number }
     /** The capture phases whose picture the Application pane does not paint in time, as while the editor window is minimized. */
     unpaintedPhases?: readonly string[]
     /** What the stand-in page answers for its paint entries ({@link PAGE_PAINT_ENTRIES_EXPRESSION}): `[]` for a page that has drawn nothing yet, `'refused'` for a read that fails, `'unanswered'` for a read the page never answers (it fails at the client's bound). Unset, the read gets the answer of any other expression, which is no list. */
@@ -814,6 +826,20 @@ export async function configuredRuntimeHarness(
     reference.configurationHash = sha256(JSON.stringify(configuration))
   for (const source of reference.descriptor!.sources)
     await repository.track(source.path, source.text)
+  // This harness stands for a Next application that its author starts with webpack, unless the test says otherwise. Versions 1 and 2 of the configuration need no word of it.
+  if (
+    options.operations &&
+    !options.adapter &&
+    !packageFolder &&
+    !options.nextPages
+  )
+    await writeFile(
+      join(repository.directory, 'package.json'),
+      JSON.stringify({
+        scripts: { dev: `next dev --${options.bundler ?? 'webpack'}` },
+      }),
+      { flag: 'wx' },
+    ).catch(() => undefined)
   // A Pages project around the cited source: its Pages folder, Next, the `.next/dev` build and the module the page executes.
   // The package folder holds the app's own files: the Next app of a nested run is written there, the root keeps a decoy.
   const packageDirectory = packageFolder
@@ -1258,6 +1284,7 @@ export async function configuredRuntimeHarness(
   let run: ConfiguredBrowserRun
   let currentColumn = 1,
     currentLine = 1,
+    currentPath: string | undefined,
     stopCount = 0,
     breakpointCount = 0
   // Where the adapter reports the first stop's verified binding when it differs from the requested position.
@@ -1403,7 +1430,7 @@ export async function configuredRuntimeHarness(
             {
               id: 1,
               name: 'configured',
-              source: { path: pageSourcePath },
+              source: { path: currentPath ?? pageSourcePath },
               line: currentLine,
               column: currentColumn,
             },
@@ -2868,6 +2895,7 @@ export async function configuredRuntimeHarness(
     }
   }
   let applicationRunning = true
+  let answerOfListener: AnswerOfListener | undefined
   const serverOutput = (): string =>
     options.serverOutput?.() ?? options.nextPages?.outputTail ?? ''
   const fakeApplication = {
@@ -2885,6 +2913,10 @@ export async function configuredRuntimeHarness(
     },
     assertRunning: (): void => {
       if (options.exitedWith) throw new Error(options.exitedWith)
+    },
+    ownEnding: async (): Promise<Error | undefined> => {
+      const ending = await options.serverEnding?.()
+      return ending === undefined ? undefined : new Error(ending)
     },
     ready: async (
       signal: AbortSignal,
@@ -3070,6 +3102,9 @@ export async function configuredRuntimeHarness(
           resumeViewport(): void {}
           drawAgain(): void {
             pictureSteps.push('drawn again')
+          }
+          lastPicture(): { data: string; atMs: number } | undefined {
+            return options.lastPicture?.()
           }
           declareGap(reason: SecretFrameWithholdReason): void {
             pictureSteps.push(`gap: ${describeWithheldImage(reason)}`)
@@ -3265,7 +3300,11 @@ export async function configuredRuntimeHarness(
         },
       },
       './utils/startIpv6LoopbackForwarder': {
-        startIpv6LoopbackForwarder: async (port: number) => {
+        startIpv6LoopbackForwarder: async (
+          port: number,
+          { answerOf }: { answerOf?: AnswerOfListener } = {},
+        ) => {
+          answerOfListener = answerOf
           if (options.ipv6Loopback === 'absent') return undefined
           if (options.ipv6Loopback === 'held')
             throw new StudyError(
@@ -3285,6 +3324,7 @@ export async function configuredRuntimeHarness(
           launchRequests.push(launchArguments[0])
           developmentServerLaunchArguments.push(launchArguments)
           developmentServerLaunches += 1
+          options.onApplicationStart?.()
           return fakeApplication
         },
       },
@@ -3747,13 +3787,14 @@ export async function configuredRuntimeHarness(
       }
       return ids
     },
-    /** Sends the debugger's `stopped` alone, for a pause the runtime reported earlier; `hitBreakpointIds` are the adapter's ids of the breakpoints it names, and `source` is the place its stack frame reports. @example harness.emitStopped({ hitBreakpointIds: [12], source: { line: 3, column: 1 } }) */
+    /** Sends the debugger's `stopped` alone, for a pause the runtime reported earlier; `hitBreakpointIds` are the adapter's ids of the breakpoints it names, and `source` is the place its stack frame reports, in the first stop's file unless it names another `path`. @example harness.emitStopped({ hitBreakpointIds: [12], source: { line: 3, column: 1 } }) */
     emitStopped(options?: {
       hitBreakpointIds?: number[]
-      source?: { line: number; column: number }
+      source?: { line: number; column: number; path?: string }
     }): void {
       if (options?.source) {
         currentLine = options.source.line
+        currentPath = options.source.path
         currentColumn = options.source.column
       }
       const hitBreakpointIds = options?.hitBreakpointIds
@@ -3827,6 +3868,8 @@ export async function configuredRuntimeHarness(
     readyEntryPaths,
     /** The entry path of each structured entry check (`app.readyEntry`) of a Pages-capable run, in order. */
     entryChecks,
+    /** What the run's listener on `[::1]` answers in place of the server, by the path of a request; nothing in a run that answers none itself. @example await harness.answerOfListener()?.('/_next/static/chunks/page.js.map') */
+    answerOfListener: (): AnswerOfListener | undefined => answerOfListener,
     /** How many times the run launched the development server (the Next adapter calls `launchDevelopmentServer`); 0 for a run refused before its server starts. */
     developmentServerLaunches: (): number => developmentServerLaunches,
     /** The arguments of each `launchDevelopmentServer` call, in order: the folder, the Node executable, the journal writer, whether the server inspector was requested, the port, and so on. */

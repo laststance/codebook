@@ -244,6 +244,13 @@ test('the caller is found in the runtimes of every Next version: named, renamed,
       undefined,
       at(`${runtimes}app-route.runtime.dev.js`),
     ),
+    // Next 16.6 calls it by a third name (read in 16.6.0-canary.41).
+    routeHandlerStackOf(
+      [handler, run, caller('renderToResponseSyncOrAsync')],
+      '12',
+      undefined,
+      at(`${runtimes}app-route-turbo.runtime.dev.js`),
+    ),
     // Another method of the same runtime is not the caller.
     routeHandlerStackOf(
       [handler, caller('render')],
@@ -268,6 +275,7 @@ test('the caller is found in the runtimes of every Next version: named, renamed,
   ]
   // Assert
   assert.deepEqual(results, [
+    { handlerName: 'GET' },
     { handlerName: 'GET' },
     { handlerName: 'GET' },
     { handlerName: 'GET' },

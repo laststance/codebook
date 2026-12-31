@@ -1,4 +1,4 @@
-import { REACT_SERVER_COPY_URL_PREFIX } from '../constants'
+import { REACT_SERVER_COPY_URL_START } from '../constants'
 
 import { isReactServerCopyUrl } from './isReactServerCopyUrl'
 import { parseDevelopmentModuleUrl } from './parseDevelopmentModuleUrl'
@@ -20,6 +20,6 @@ export function reactServerCopyModulePath(
   if (scriptUrl === undefined || !isReactServerCopyUrl(scriptUrl))
     return undefined
   return parseDevelopmentModuleUrl(
-    scriptUrl.slice(REACT_SERVER_COPY_URL_PREFIX.length),
+    scriptUrl.replace(REACT_SERVER_COPY_URL_START, ''),
   )?.path
 }

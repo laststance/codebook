@@ -18,6 +18,7 @@ import { assertDevelopmentWorkspace } from './utils/assertDevelopmentWorkspace'
 import { refuseViteMisroute } from './utils/assessViteWorkspace'
 import { isAnnouncedScriptOf } from './utils/isAnnouncedScriptOf'
 import { launchDevelopmentServer } from './utils/launchDevelopmentServer'
+import { nextBundlerOfApp } from './utils/nextBundlerOf'
 import { nextServedChunkFetcher } from './utils/nextServedChunkFetcher'
 import { readDeclaredDevelopmentPort } from './utils/readDeclaredDevelopmentPort'
 import { readDevelopmentBundle } from './utils/readDevelopmentBundle'
@@ -124,7 +125,7 @@ function readNextOrdinaryStopBundle(
 }
 
 /**
- * The Next webpack development server behind {@link DevelopmentServerAdapter}: workspace check, port reading, launch, sealing from the development build and webpack source-map paths; a browser stop of a Pages run is sealed from the page's entry chunks ({@link readNextPagesStopBundle}) and a server stop of a Pages run from the page's server build ({@link sealPagesServerStop}).
+ * The Next development server behind {@link DevelopmentServerAdapter}: workspace check, port reading, launch, sealing from the development build and webpack source-map paths; a browser stop of a Pages run is sealed from the page's entry chunks ({@link readNextPagesStopBundle}) and a server stop of a Pages run from the page's server build ({@link sealPagesServerStop}).
  * Selected by `developmentServerAdapterOf` for `adapter: "next-dev-webpack"`.
  */
 export const NEXT_DEV_WEBPACK_ADAPTER: DevelopmentServerAdapter = {
@@ -150,10 +151,18 @@ export const NEXT_DEV_WEBPACK_ADAPTER: DevelopmentServerAdapter = {
       request.nextPackage ?? rootNextPackage(request.workspace)
     // The launch re-checks the package root and the executable by real path: the folder may have changed since the preflight.
     if (!nextPackage.isRoot) await assertNextPackageUnchanged(nextPackage)
-    const { version } = await readNextInstallation(
-      request.workspace,
-      nextPackage.nextFolder,
-    )
+    // A run settled its bundler before; a sign-in declares no run, so it takes the one of the application.
+    const { option } =
+      nextPackage.nextBundler ??
+      (await nextBundlerOfApp(
+        nextPackage,
+        (
+          await readNextInstallation(
+            nextPackage.packageRoot,
+            nextPackage.nextFolder,
+          )
+        ).version,
+      ))
     // A `reverseProxy` run starts the server on the declared upstream port; every other run reads the project's own port.
     const declaredPort = request.reverseProxy
       ? {
@@ -176,7 +185,7 @@ export const NEXT_DEV_WEBPACK_ADAPTER: DevelopmentServerAdapter = {
       {
         // A server a debugger attaches to opens its inspector and runs with V8's baseline compiler off, so a stop inside a callback pauses; a server nobody debugs starts as the learner's own does.
         debugImport: request.inspectServer ? NEXT_DEBUG_IMPORT_URL : undefined,
-        nextVersion: version,
+        bundlerOption: option,
         ...(request.nextLibrary
           ? { preloadPath: request.nextLibrary.preloadPath }
           : {}),

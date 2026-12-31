@@ -538,10 +538,10 @@ function controlKindName(description: ControlDescription): string {
 type ExpectedPage = {
   /** The declared page; absent for an operation that only waits until nothing is owed to the page any more. */
   page?: string
-  /** Whether the main frame shows it and is on its way to no other page. */
+  /** Whether the main frame shows it and is on its way to no other page. A server action that has not said where it leads counts until the wait is over. */
   isShown(): boolean
-  /** The path the main frame shows, as the run may say it. */
-  shownPath(): string
+  /** Says what stands in the browser instead, as the end of a sentence. */
+  shownWords(): string
   /** How much longer to wait once the time is over: the application has not answered the page yet, or did just now. `0` for a page nobody asked for. */
   answerRestMs(boundMs: number): number
   /** Whether the operation's own control stands there, visible and enabled. */
@@ -550,11 +550,12 @@ type ExpectedPage = {
 
 /**
  * Waits until the page is `complete` and has had no main-frame navigation for a quiet window, before an operation is sent. An operation that declares its page also waits until that page is shown and its control stands there, since the App Router shows an address before the page behind it has loaded.
+ * A server action that the page sent by itself can lead away, so it is waited for; one that is never answered keeps no operation back once the time is over, as it keeps no person from the button.
  * Why: a delayed redirect after the previous operation must be seen before the next operation is sent. It watches the run's record of main-frame navigations and `document.readyState` only, so network polling and long-lived connections never delay it.
  * Called by {@link ConfiguredBrowserRun} before every operation.
  * @param port - The run's page channel and navigation clock.
  * @param operationIndex - The operation about to be sent (1-based), named in the failure.
- * @throws {@link OperationRefusal} `NAVIGATION_NOT_SETTLED` when the page is not settled within {@link OPERATION_SETTLE_BOUND_MS}, `OPERATION_PAGE_NOT_SHOWN` when another page than the declared one stands then; nothing was sent. A control that never came is left to the preparation, which names it.
+ * @throws {@link OperationRefusal} `NAVIGATION_NOT_SETTLED` when the page is not settled within {@link OPERATION_SETTLE_BOUND_MS}, `OPERATION_PAGE_NOT_SHOWN` when another page than the declared one stands then, or the application is on its way to one; nothing was sent. A control that never came is left to the preparation, which names it.
  * @param boundMs - How long the wait may last; a test passes a short one.
  * @param expected - The page the operation declares; none for one that acts on the page that stands.
  * @example await waitForSettledPage(port, 2)
@@ -580,7 +581,7 @@ export async function waitForSettledPage(
       // The control never came to the right page: the preparation says which one is missing.
       if (
         isSettled &&
-        isPageEnough(expected, isExpected) &&
+        isPageEnough(expected) &&
         port.mayShowOtherSite?.() !== true
       )
         return
@@ -607,12 +608,9 @@ function refusalOfLatePage(
     : refusalOfUnsettledPage(operationIndex, waitedMs, expected)
 }
 
-/** Whether an operation may act on what stands once its wait is over: its page is there, or it names none and only waited for what the page before still asked for. Called by {@link waitForSettledPage}. @example isPageEnough({ …, page: '/orders' }, false) // => false */
-function isPageEnough(
-  expected: ExpectedPage | undefined,
-  isExpected: boolean,
-): boolean {
-  return isExpected || expected?.page === undefined
+/** Whether an operation may act on what stands once its wait is over: its page is there, or it names none and only waited for what the page before still asked for. The page is asked again, since what counts changes with the end of the wait. Called by {@link waitForSettledPage}. @example isPageEnough({ …, page: '/orders', isShown: () => false }) // => false */
+function isPageEnough(expected: ExpectedPage | undefined): boolean {
+  return expected?.page === undefined || expected.isShown()
 }
 
 /** Whether the page is `complete` and had no navigation for the quiet window. Called by {@link waitForSettledPage}. */
@@ -701,6 +699,26 @@ function refusalAtOtherSite(
   )
 }
 
+/**
+ * Says that the page of an operation stands there while the application is leaving it, as the end of a sentence.
+ * Called by {@link ConfiguredBrowserRun} for the refusal of {@link waitForSettledPage}.
+ * @param shown - The path that stands there.
+ * @param next - The address the application is going to, absent for another site, and whether it has answered with it.
+ * @param pathOf - Gives the path of an address as the run may say it.
+ * @example leftPageWords('/', { address: 'http://localhost:3000/orders', isAnswered: false }, pathOf) // => 'the browser shows /, and the application has not answered its request for /orders yet'
+ */
+export function leftPageWords(
+  shown: string,
+  { address, isAnswered }: { address?: string; isAnswered: boolean },
+  pathOf: (address: string) => string,
+): string {
+  if (address === undefined)
+    return `the browser shows ${shown}, and the application is on its way to another site`
+  return isAnswered
+    ? `the browser shows ${shown}, and the page ${pathOf(address)} that the application answered with has not come yet`
+    : `the browser shows ${shown}, and the application has not answered its request for ${pathOf(address)} yet`
+}
+
 /** Words why an operation was not sent into the page that stands: another page than the declared one, or one that never came to rest. Called by {@link waitForSettledPage}. */
 function refusalOfUnsettledPage(
   operationIndex: OperationNumber,
@@ -711,7 +729,7 @@ function refusalOfUnsettledPage(
   return expected
     ? new OperationRefusal(
         'OPERATION_PAGE_NOT_SHOWN',
-        `Operation ${operationIndex} was not sent: it declares the page ${expected.page}, and after ${waited} the browser still shows ${expected.shownPath()}.`,
+        `Operation ${operationIndex} was not sent: it declares the page ${expected.page}, and after ${waited} ${expected.shownWords()}.`,
         { operationIndex, path: `operations[${operationIndex - 1}].page` },
       )
     : new OperationRefusal(

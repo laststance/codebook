@@ -37,6 +37,7 @@ import {
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { appReachesLibrary } from './appReachesLibrary'
+import { BuildFileTooLargeError } from './buildFileTooLargeError'
 import type { NextPagesDiscoveryCache } from './createNextPagesDiscoveryCache'
 import { isAtOrInsideFolder } from './isAtOrInsideFolder'
 import { linksToRealFolder } from './linksToRealFolder'
@@ -587,7 +588,7 @@ async function readMapText(
   } catch (error) {
     // An abort (the run's or the deadline) is decided by the caller, from the signals.
     signal.throwIfAborted()
-    if (error instanceof Error && /exceeds byte limit/.test(error.message))
+    if (error instanceof BuildFileTooLargeError)
       throw new UnmappedCause('bound')
     throw new UnmappedCause('malformed')
   }

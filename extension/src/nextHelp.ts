@@ -21,7 +21,6 @@ import {
   NEXT_DEFAULT_PAGE_EXTENSIONS,
   NEXT_MINIMUM_VERSION,
   NEXT_SETUP_STEPS,
-  NEXT_WEBPACK_COMPATIBILITY_SENTENCE,
   NODE_SCRIPT_LIBRARY_UNSUPPORTED_REASONS,
   REACT_SCRIPTS_APP_SELECTION_RULE,
   REACT_SCRIPTS_SUPPORTED_MAJORS,
@@ -39,6 +38,7 @@ import {
 } from './constants'
 import { ERROR_RECOVERY, REVERSE_PROXY_REFUSAL_RECOVERY } from './errors'
 import { LIBRARY_BUILD_HELP } from './libraryBuildHelp'
+import { nextBundlerHelp } from './nextBundlerHelp'
 import {
   NEXT_REFUSAL_CODES,
   nextHelpAnchor,
@@ -70,59 +70,6 @@ const NEXT_SETUP_DEADLINE_SCOPE = `at its early steps (${NEXT_SETUP_STEPS.starti
  * Served before both quick starts, so an agent reads it before either, and before every section that names a saved base format.
  */
 export const REPOSITORY_BROWSER_START_HERE = `Read codebook_status first: profiles[].prerequisites.adapters names the adapter that is ready for this workspace, and the next-dev-webpack readiness names routerKind (app, pages, both or none), rootIsApp and packages (the Next apps below the repository root). ${NEXT_APP_SELECTION_RULE} For a Create React App app (react-scripts ${majorRange(REACT_SCRIPTS_SUPPORTED_MAJORS)}), the react-scripts-dev readiness (API 1.25 or later) names rootIsApp and packages the same way. ${REACT_SCRIPTS_APP_SELECTION_RULE} For an Expo app (SDK ${majorRange(EXPO_WEB_SUPPORTED_MAJORS)}, served by Metro), the expo-web-dev readiness (API 1.30 or later) names supportedMajors, rootIsApp and packages the same way. ${EXPO_WEB_APP_SELECTION_RULE} Then read the matching section of this help, nextQuickStart for a Next app (App Router or Pages Router), viteQuickStart for a Vite app, reactScriptsQuickStart for a Create React App app, expoWebQuickStart for an Expo app or staticPageQuickStart for a plain HTML page whose static-page readiness (API ${STATIC_PAGE_MINIMUM_API} or later) is ready. A page of a Laravel application (a folder with artisan, API ${LARAVEL_API} or later) has a help of its own, codebook://help/laravel-dev: read that one in place of this. For a flow of several steps (type, choose an option, click) or a secret typed by the learner, read operationsQuickStart (configuration version 3) after it. For code that runs on the server of a Next app (an App Router page's server render, or a Pages Router page's getServerSideProps or getStaticProps and the code they call), read serverRenderQuickStart, which opens with the router choice and each router's own minimums. For a Next app below the repository root, read nextPackageRoot (its examples, refusals and limits); for a Vite app below the repository root (API 1.20 or later), read vitePackageRoot. For a Next app the learner opens through their own local reverse proxy instead of directly at the dev server's localhost address (API 1.40 or later), read nextReverseProxy. For a Vite app whose pages call a Node API in the same repository and a question about what that API does (API 1.38 or later), read viteApiServer. ${API_SERVER_PAGE_ROUTE_RULE} ${PAGE_REQUESTS_STUDY_FORMAT_HELP}`
-
-/**
- * A minimal valid `next-dev-webpack` configuration, generic on purpose: every identity and hash is a placeholder the agent replaces with the value the step named in {@link NEXT_QUICK_START_COPY_FROM} returned.
- * The help serves it as `nextQuickStart.configuration`, and a test parses it with the public schema so it cannot drift from the schema.
- */
-export const NEXT_QUICK_START_CONFIGURATION = {
-  version: 1,
-  adapter: 'next-dev-webpack',
-  book: {
-    bookId: 'my-article',
-    revision: 1,
-    nodeId: 'my-node',
-    anchorIndex: 0,
-  },
-  source: {
-    path: 'src/pages/index.tsx',
-    hash: '0000000000000000000000000000000000000000000000000000000000000000',
-    line: 12,
-    column: 3,
-  },
-  entryPath: '/',
-  action: {
-    title: 'Click the button',
-    selector: '[data-testid="example-button"]',
-    before: [{ kind: 'visible', selector: '[data-testid="example-button"]' }],
-    after: [
-      {
-        kind: 'text',
-        selector: '[data-testid="example-result"]',
-        equals: 'Done',
-      },
-    ],
-  },
-  inspections: [{ path: 'value', mode: 'value', required: true }],
-} as const
-
-/** Where each placeholder of {@link NEXT_QUICK_START_CONFIGURATION} is copied from. */
-const NEXT_QUICK_START_COPY_FROM = {
-  'book.bookId, book.revision, book.nodeId':
-    'the answer of codebook_publish_book (the published article); book.anchorIndex is the index of the cited anchor in that node',
-  'source.path, source.hash':
-    'the answer of codebook_source for the file the stop is in (the same path and full SHA-256 as the article cites): for a Pages Router page, the page module under pages/ or src/pages/, a client component it imports, or _app',
-  'source.line, source.column':
-    'one-based position in the numberedText of that codebook_source answer, on a line the click runs in the browser',
-  entryPath:
-    'the path of the page the question is about, as the browser address bar shows it (default "/"): the route of a Pages file (src/pages/index.tsx is "/", src/pages/posts/[id].tsx a concrete path such as "/posts/1") or of an App page',
-  'action.selector, action.before, action.after':
-    'read from the source or the rendered page; never guess a library default',
-  'inspections[].path':
-    'a primitive the stop can read at that line, found in the same source',
-  instanceId:
-    'codebook_status (copy it into every later tool call; recopy it after a restart)',
-} as const
 
 /**
  * A complete version 3 configuration for a server stop in a Next app below the repository root: the app's folder is `packageRoot`, and `source.path` is repository-relative (it starts with that folder).
@@ -191,6 +138,42 @@ export const NEXT_NESTED_BROWSER_STOP_CONFIGURATION = {
     },
   ],
   inspections: [{ path: 'enabled', mode: 'value', required: true }],
+} as const
+
+const { packageRoot: _nestedFolder, ...NEXT_ONE_CLICK_CONFIGURATION } =
+  NEXT_NESTED_BROWSER_STOP_CONFIGURATION
+
+/**
+ * A minimal valid `next-dev-webpack` configuration for an app at the repository root, generic on purpose: every identity and hash is a placeholder the agent replaces with the value the step named in {@link NEXT_QUICK_START_COPY_FROM} returned. It is {@link NEXT_NESTED_BROWSER_STOP_CONFIGURATION} without the app's folder.
+ * It has version 3 and its stop follows the click, so that a run which copies it uses the bundler of the app's own `dev` script ({@link nextBundlerHelp}).
+ * The help serves it as `nextQuickStart.configuration`, and a test parses it with the public schema so it cannot drift from the schema.
+ */
+export const NEXT_QUICK_START_CONFIGURATION = {
+  ...NEXT_ONE_CLICK_CONFIGURATION,
+  source: {
+    ...NEXT_ONE_CLICK_CONFIGURATION.source,
+    path: 'src/components/Toggle.tsx',
+  },
+} as const
+
+/** Where each placeholder of {@link NEXT_QUICK_START_CONFIGURATION} is copied from. */
+const NEXT_QUICK_START_COPY_FROM = {
+  'book.bookId, book.revision, book.nodeId':
+    'the answer of codebook_publish_book (the published article); book.anchorIndex is the index of the cited anchor in that node',
+  'source.path, source.hash':
+    'the answer of codebook_source for the file the stop is in (the same path and full SHA-256 as the article cites): a client component of the page, or for a Pages Router page also the page module under pages/ or src/pages/, or _app',
+  'source.line, source.column':
+    'one-based position in the numberedText of that codebook_source answer, on a line the click runs in the browser',
+  entryPath:
+    'the path of the page the question is about, as the browser address bar shows it (default "/"): the route of a Pages file (src/pages/index.tsx is "/", src/pages/posts/[id].tsx a concrete path such as "/posts/1") or of an App page',
+  'operations[].selector, before, after':
+    'read from the source or the rendered page; never guess a library default. before holds once the page is ready, after only once the last operation has done its work',
+  afterOperation:
+    'the number of the operation that runs the line, counted from 1; a stop with 0 belongs to the load of the first page, and nextSupport.bundler says what that changes',
+  'inspections[].path':
+    'a primitive the stop can read at that line, found in the same source',
+  instanceId:
+    'codebook_status (copy it into every later tool call; recopy it after a restart)',
 } as const
 
 /**
@@ -287,7 +270,7 @@ function nextLibraryHelp() {
       "Versions can differ from a fresh install: the library's dependencies come from its own install, not from the Example's.",
       'One library per run.',
       'The preload patches every compiler Next creates, but the edge compiler is not proven in this version; a patch failure in any compiler refuses the whole run (library-redirect-not-applied).',
-      'next dev with webpack only; Turbopack, next build and next start are not supported.',
+      'next dev on webpack only (nextSupport.bundler); next build and next start are not supported.',
     ],
     studies: `A next-dev-webpack run that declares library is saved as study format 18 (.study.v18.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with its retained configuration and the library facts; a run without library keeps the format it takes today. An older Codebook lists a format 18 study as saved by a newer Codebook; update Codebook to open it. The replay reads only the saved facts and recorded evidence.`,
     sample: NEXT_LIBRARY_CONFIGURATION,
@@ -423,7 +406,7 @@ function nextPackageRootHelp() {
     status: {
       rootIsApp:
         "next-dev-webpack readiness: true when the root package.json names next and the root has a route folder (app, src/app, pages or src/pages). Only then is the root a candidate; the root's ready keeps its meaning.",
-      packages: `Array of the Next apps below the root that tracked package.json files name, at any depth (at most ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT}, nearest to the root first): { packageRoot, routerKind, installed, ready, version?, missing[] }. packageRoot is the exact value to declare; ready and missing are what a start with that packageRoot checks. Entries carry no preparation or notes: a start reports them. Untracked apps are not listed.`,
+      packages: `Array of the Next apps below the root that tracked package.json files name, at any depth (at most ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT}, nearest to the root first): { packageRoot, routerKind, installed, ready, version?, nextBundler?, missing[] }. packageRoot is the exact value to declare; ready and missing are what a start with that packageRoot checks. Entries carry no preparation or notes: a start reports them. Untracked apps are not listed.`,
       packagesTruncated: `true when the list is incomplete; packagesTruncatedReason says why: limit (more than ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT} apps), manifest-cap (more than ${NEXT_PACKAGE_DISCOVERY_MANIFEST_LIMIT} manifests), deadline (the ${NEXT_PACKAGE_DISCOVERY_DEADLINE_SECONDS} s discovery bound), skipped-path (a path was skipped) or git-failed. A sentence in notes says it too.`,
       whenTruncated: `Whenever the app the question names is not listed, declare its packageRoot from the repository's files (the folder that holds its package.json); the start checks it, and an unlisted or untracked folder runs when it passes.`,
     },
@@ -682,7 +665,7 @@ function nextReverseProxyHelp() {
  */
 const NEXT_REFUSAL_MEANINGS: Record<NextRefusalCode, string> = {
   NEXT_UNSUPPORTED_SETTING:
-    "The project's next.config sets basePath, i18n routing in an app with Pages routes, or a distDir that is no folder inside the app (the message lists every one found, with the Next version); Codebook's browser run supports none of them and refuses before anything starts. A run that declares library can also be refused with this code when the preload did not take the redirect to the packed library (details.reason library-redirect-not-applied): the library section's own entry in nextQuickStart.library.refusals explains it.",
+    "The project's next.config sets basePath, i18n routing in an app with Pages routes, or a distDir that is no folder inside the app (the message lists every one found, with the Next version); Codebook's browser run supports none of them and refuses before anything starts. So it does when the run needs webpack and the installed Next has none (details.reason needs-webpack; details.form names what needs it, nextSupport.bundler). A next.config that changes the bundler or the build folder only while Next starts is refused before the browser opens (details.reason other-bundler or other-build-folder). A run that declares library can also be refused with this code when the preload did not take the redirect to the packed library (details.reason library-redirect-not-applied): the library section's own entry in nextQuickStart.library.refusals explains it.",
   NEXT_ENTRY_REDIRECTED:
     'The entry page did not stay at entryPath: the server answered a redirect, the loaded page ended at another path, the page router reports another route than that of the page which answered the first request of Codebook, or the path changed before the first input or before the click (also while the before conditions of the page were still awaited). The message names the final path without its origin and with query and fragment values redacted, or says the target is on another origin, which Codebook never fetches.',
   NEXT_ROUTE_NOT_COMPILED: `The development server answered, but the entry route did not appear in Next's route manifests within ${NEXT_MANIFEST_POLL_MS / MILLISECONDS_PER_SECOND} s, or no manifest exists in the build folder at all (the message names the folder). It also covers a listed Pages route whose page answered the entry request with a server error (HTTP 5xx): the page failed on the server, to build or to render. The message quotes the development server's output, masked.`,
@@ -712,7 +695,7 @@ export function nextHelp() {
   const setupSeconds = REPOSITORY_SETUP_TIMEOUT_MS / MILLISECONDS_PER_SECOND
   return {
     nextQuickStart: {
-      summary: `For a Next app, App Router or Pages Router: configure adapter "next-dev-webpack" and use the tools in this order. Use it when codebook_status reports profiles[].prerequisites.adapters["next-dev-webpack"].ready true; its routerKind names the routers the workspace holds. For a question about code that runs while the server renders an App Router page (API 1.16 or later), or about a Pages Router page's getServerSideProps or getStaticProps and the code they call (API 1.17 or later), read serverRenderQuickStart in this help instead of this configuration: it opens with the router choice. For a Next app below the repository root (API 1.18 or later) this version 1 configuration does not apply: read nextPackageRoot, whose examples are version 3 configurations that declare packageRoot. When the question follows a path to further pages (signing in, then a list, then a form), take operationsSeveralPages: one run over all of them, never one run for each page (API ${SEVERAL_PAGES_API} or later). It also holds what a visitor gets who has not signed in, and a page that is loaded again (API ${GUARDED_VISIT_API}).`,
+      summary: `For a Next app, App Router or Pages Router: configure adapter "next-dev-webpack" and use the tools in this order. Use it when codebook_status reports profiles[].prerequisites.adapters["next-dev-webpack"].ready true; its routerKind names the routers the workspace holds. For a question about code that runs while the server renders an App Router page (API 1.16 or later), or about a Pages Router page's getServerSideProps or getStaticProps and the code they call (API 1.17 or later), read serverRenderQuickStart in this help instead of this configuration: it opens with the router choice. For a Next app below the repository root (API 1.18 or later) the configuration declares packageRoot as well: read nextPackageRoot. When the question follows a path to further pages (signing in, then a list, then a form), take operationsSeveralPages: one run over all of them, never one run for each page (API ${SEVERAL_PAGES_API} or later). It also holds what a visitor gets who has not signed in, and a page that is loaded again (API ${GUARDED_VISIT_API}).`,
       prerequisites: [
         "Stop your own next dev for this workspace first: Codebook starts its own. Next 16 keeps a lock in its build folder, and a lock another process holds refuses the start with PREREQUISITE_MISSING (Codebook never removes another process's lock). An earlier Next keeps none, so Codebook cannot see another next dev or next build that writes the same folder.",
         'Before Next 16 the development server writes to the folder next build uses (.next): as with your own next dev, a run replaces a production build there.',
@@ -723,13 +706,13 @@ export function nextHelp() {
       copyFrom: NEXT_QUICK_START_COPY_FROM,
       library: nextLibraryHelp(),
       callOrder: [
-        `codebook_status: read profiles[].prerequisites.adapters["next-dev-webpack"] (ready, rootIsApp, routerKind, preparation, packages) and apply the selection rule; copy instanceId. ${NEXT_APP_SELECTION_RULE}`,
+        `codebook_status: read profiles[].prerequisites.adapters["next-dev-webpack"] (ready, rootIsApp, routerKind, nextBundler, preparation, packages) and apply the selection rule; copy instanceId. ${NEXT_APP_SELECTION_RULE}`,
         'codebook://help/repository-browser (this help): read nextSupport for the code a stop can be in and nextRefusals for the codes a start can answer.',
         'codebook_sources, then codebook_source: read the file the stop is in; copy its path, full SHA-256 and the line and column from numberedText.',
         'codebook_publish_book: publish an article whose node cites that file (one short sentence of text is enough); copy bookId, revision and nodeId.',
         'codebook_start: profile repository-browser, the configuration above with the copied values and a stable key; the answer is a receipt with a run id, not success.',
         "Poll the run resource it names until the run reads ready, or a failed state with an error code; for a code in nextRefusals, follow that code's recovery.",
-        'codebook_action repository-click: copy the run id and revision from the run resource (its nextActions), send it once with a stable action key.',
+        'codebook_action repository-operation: copy the run id and revision from the run resource (its nextActions), send each operation once with a stable action key.',
         `At each pause read inspectionUri and sourceUri and ${EXPLAIN_A_STOP}. Then codebook_continue with the continueArguments of the current run resource.`,
       ],
     },
@@ -747,11 +730,11 @@ export function nextHelp() {
       notStoppable: [
         "Pages server-side code no stop can pause in this version: _document, and, for a server stop, getStaticPaths, a page that sets runtime: 'experimental-edge' and _app (serverRenderQuickStart). A browser stop there is refused with NEXT_SERVER_ONLY_STOP when Codebook establishes that it runs only on the server (the file is _document or under pages/api, or the line maps in the page's server compile and in none of its client chunks, getServerSideProps or getStaticProps for example, also when client code follows the line, which the stop is never moved to), otherwise with NEXT_STOP_NOT_SEALED. A server stop (participant server) in _document is refused with NEXT_SERVER_ONLY_STOP before the development server starts (in a workspace with both an app and a pages folder it names no router, since the entry route is not known yet); a server stop in a version 2 Pages run is refused with NEXT_SERVER_ONLY_STOP naming configuration version 3.",
         `A module the entry page loads later, for example through next/dynamic: it is not in the chunks Codebook seals before the browser opens (NEXT_STOP_NOT_SEALED). A stop that names its page (API ${SEVERAL_PAGES_API} or later) is found once it runs, also on the entry page when an operation loads the module.`,
-        `Server components and server-side code outside the supported ones (serverRenderQuickStart): server code of another page than the entry page, without the page named (API ${SEVERAL_PAGES_API} or later: operationsSeveralPages), and the project's proxy or middleware without it (API ${GUARDED_VISIT_API} or later). A route handler (route.ts) in an App Router run takes a server stop from API 1.28 when afterOperation is 1 or more (routeHandlerStops), and a Pages API route (pages/api) from API 1.29 under the same rule (apiRouteStops). A server component of the entry route is supported when the stop is in code that runs on every render (API 1.16); a stop in a client component is refused with NEXT_STOP_NOT_SEALED (details.reason client-component). A Pages page's data functions are supported from API 1.17 (pagesServerStops).`,
+        `Server components and server-side code outside the supported ones (serverRenderQuickStart): server code of another page than the entry page, without the page named (API ${SEVERAL_PAGES_API} or later: operationsSeveralPages), and the project's proxy or middleware without it (API ${GUARDED_VISIT_API} or later). A route handler (route.ts) in an App Router run takes a server stop from API 1.28 when afterOperation is 1 or more (routeHandlerStops), and a Pages API route (pages/api) from API 1.29 under the same rule (apiRouteStops). A server component of the entry route is supported when the stop is in code that runs on every render (API 1.16); a server stop in a client component is refused with NEXT_STOP_NOT_SEALED (details.reason client-component) on webpack; on Turbopack (bundler) it is missed, with that reason. A Pages page's data functions are supported from API 1.17 (pagesServerStops).`,
       ],
-      compatibility: NEXT_WEBPACK_COMPATIBILITY_SENTENCE,
+      bundler: nextBundlerHelp(),
       preparation:
-        "Codebook starts next dev itself, with webpack, and never runs scripts.dev: a server of the project's own (node server.js) is not started, so what only that server adds is missing from the run; statements before next dev (and a predev script, or the pre<name> script of a script that dev runs through npm run, pnpm, yarn or bun run, when the package manager that runs it runs pre scripts: npm, Yarn 1 and Bun do, pnpm 9 or later by default, pnpm 7 and 8 only with enable-pre-post-scripts=true in an .npmrc, and Yarn 2 and later never) are skipped, and environment settings the script gives next dev are not applied (a PORT assignment only sets the port). codebook_status reports both on the next-dev-webpack readiness, only when there is something to report: preparation.status skipped with the statements count, or unknown for a script it could not read, preparation.envSettings with the names of the settings it does not apply, and notes that say the same in sentences (one more when a counted pre script may or may not run because the package manager or its version is unknown); values are never reported.",
+        "Codebook starts next dev itself, with the bundler that scripts.dev starts (bundler), and never runs scripts.dev: a server of the project's own (node server.js) is not started, so what only that server adds is missing from the run; statements before next dev (and a predev script, or the pre<name> script of a script that dev runs through npm run, pnpm, yarn or bun run, when the package manager that runs it runs pre scripts: npm, Yarn 1 and Bun do, pnpm 9 or later by default, pnpm 7 and 8 only with enable-pre-post-scripts=true in an .npmrc, and Yarn 2 and later never) are skipped, and environment settings the script gives next dev are not applied (a PORT assignment only sets the port). codebook_status reports both on the next-dev-webpack readiness, only when there is something to report: preparation.status skipped with the statements count, or unknown for a script it could not read, preparation.envSettings with the names of the settings it does not apply, and notes that say the same in sentences (one more when a counted pre script may or may not run because the package manager or its version is unknown); values are never reported.",
       unsupported: [
         "basePath, i18n routing in an app with Pages routes, or a distDir that is no folder inside the app: Codebook loads next.config with the project's own Next before the start and refuses with NEXT_UNSUPPORTED_SETTING while nothing has started; it never edits next.config.",
       ],

@@ -127,8 +127,15 @@ test('a React copy hit and a repeat hit are resumed whatever the route says', ()
 })
 
 // Value: protects=F1: only the fabricated copies carry the React prefix; fails_when=the real module script is taken for a copy; no_claim=none beyond protects
-test('only about://React/Server scripts are React copies', () => {
+test('only the scripts that React names after what it draws for are React copies', () => {
   // Arrange, Act, Assert
+  // With cache components Next 16.5.3 draws for `Prerender` as well (19 of 35 copies, 2027-01-01).
+  assert.equal(
+    isReactServerCopyUrl(
+      'about://React/Prerender/file:///shop/.next/dev/server/chunks/ssr/_a._.js?12',
+    ),
+    true,
+  )
   assert.equal(
     isReactServerCopyUrl(
       'about://React/Server/webpack-internal:///(rsc)/./app/view/bookings/table.tsx?107',

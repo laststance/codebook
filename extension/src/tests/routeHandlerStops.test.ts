@@ -56,6 +56,67 @@ test('a route-handler stop declared after operation 1 pauses in the POST the pag
   assert.equal(journalTypes(harness).includes('route-handler.armed'), true)
 })
 
+// Value: protects=a handler that reads its request part by part pauses on the line after the loop; fails_when=Next's caller has to stand on a stack of which the debugger keeps 32 across an await, so the hit goes on as nobody's; seam=the store of the stand-in server names the route, as Next's does; no_claim=a real stream (measured with 50 parts in Next 16.5.3, 2027-01-01)
+test('a route-handler stop behind more awaits than the debugger keeps pauses in the POST', async (context) => {
+  // Arrange
+  const harness = await routeHandlerRunHarness(context)
+  await harness.run.prepare()
+  await sendOperation(harness, 1)
+  sendRequest(harness, '9', 'POST', '/api/todos')
+
+  // Act
+  routeHandlerHit(harness, { stack: 'route-handler-after-many-awaits' })
+  const snapshot = await publishedPause(harness)
+
+  // Assert
+  assert.equal(snapshot.execution, 'route-handler')
+  assert.deepEqual(
+    { ...snapshot.routeHandler },
+    { method: 'POST', route: '/api/todos', path: '/api/todos' },
+  )
+})
+
+// Value: protects=the request of the learner's press is not claimed by a timer that the handler of another request started; fails_when=a function of the route's file without a caller is taken for the handler, and its pause for the answer
+test('a timer that a route handler started is no pause of the handler', async (context) => {
+  // Arrange
+  const harness = await routeHandlerRunHarness(context)
+  await harness.run.prepare()
+  await sendOperation(harness, 1)
+  sendRequest(harness, '9', 'POST', '/api/todos')
+
+  // Act
+  routeHandlerHit(harness, { stack: 'timer-of-route-handler' })
+  await waitUntil(
+    () => journalTypes(harness).includes('breakpoint.route-handler-resumed'),
+    'the hit went on',
+  )
+
+  // Assert
+  assert.equal(journalTypes(harness).includes('route-handler.published'), false)
+})
+
+// Value: protects=a page that awaits a function of the handler's file for long is not shown as the handler; fails_when=a stack without any caller is enough
+test('a route-handler stop whose lost caller serves another route goes on', async (context) => {
+  // Arrange
+  const harness = await routeHandlerRunHarness(context)
+  await harness.run.prepare()
+  await sendOperation(harness, 1)
+  sendRequest(harness, '9', 'POST', '/api/todos')
+
+  // Act
+  routeHandlerHit(harness, {
+    stack: 'route-handler-after-many-awaits',
+    route: '/todos',
+  })
+  await waitUntil(
+    () => journalTypes(harness).includes('breakpoint.route-handler-resumed'),
+    'the hit went on',
+  )
+
+  // Assert
+  assert.equal(journalTypes(harness).includes('route-handler.published'), false)
+})
+
 // Value: protects=AC 1 for the stop the help recommends, on a line after the handler awaited the body: the run pauses there, though Next's caller is no longer on the synchronous stack; fails_when=the hit is resumed as unclassified because the classifier reads only the synchronous frames, so the run ends SERVER_STOP_NOT_REACHED; no_claim=real Next timing (the harness answers the raw CDP stack E2 recorded after the await)
 test('a route-handler stop on a line after the handler awaited the request body pauses in the POST', async (context) => {
   // Arrange

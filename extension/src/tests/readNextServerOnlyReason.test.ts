@@ -259,7 +259,9 @@ test('an aborted run still rejects while the server compile is read', async (con
 /** A run's chunk map whose lookup fails with an unrelated error that only carries the discovery budget's words, as a failure of any other read could. */
 class BudgetWordedChunkLookup extends Map<string, NextPagesChunkModules> {
   override get(): NextPagesChunkModules | undefined {
-    throw new Error('Build discovery resource limit exceeded')
+    throw new Error(
+      'The files that Next built for this page have more than 512 MiB together, or searching them for the stops took longer than 30 seconds. Start the run at a page that loads less, or explain the code from its source and say that it was not observed.',
+    )
   }
 }
 
@@ -268,8 +270,7 @@ test('an unrelated server compile failure that carries the budget’s words esta
   // Arrange
   const { build, clientBundle } = await sealedPageWithServerCompile(context, 5)
   const cache = {
-    readBytes: 0,
-    spentMs: 0,
+    ...createNextPagesDiscoveryCache(),
     chunks: new BudgetWordedChunkLookup(),
   }
   // Act
@@ -306,7 +307,10 @@ test('a server compile larger than the run’s remaining discovery bytes ends th
   // Assert
   await assert.rejects(outcome, (error) => {
     assert.ok(error instanceof DiscoveryBudgetError)
-    assert.equal(error.message, 'Build discovery resource limit exceeded')
+    assert.equal(
+      error.message,
+      'The files that Next built for this page have more than 512 MiB together, or searching them for the stops took longer than 30 seconds. Start the run at a page that loads less, or explain the code from its source and say that it was not observed.',
+    )
     return true
   })
 })

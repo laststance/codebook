@@ -1,15 +1,19 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 
+import type { DebugProtocol } from '@vscode/debugprotocol'
 import type { DebugSession } from 'vscode'
 
 import type { ConfiguredBrowserRun } from '../../configuredBrowserRun'
 import {
   GUARD_STORE_REQUEST_EXPRESSION,
+  REQUEST_SENDER_EXPRESSION,
   SERVER_RENDER_ROUTE_EXPRESSION,
+  TURBOPACK_STORE_EXPRESSION,
 } from '../../constants'
 import type { GuardedRequest } from '../../utils/guardHitVerdictOf'
 import { isNextPagesRendererUrl } from '../../utils/isNextPagesRendererUrl'
 import type { PagesPausedEvent } from '../../utils/parsePagesPausedEvent'
+import type { RequestSender } from '../../utils/requestSenderOf'
 
 import { debuggerPausedEvent } from './debuggerPausedEvent'
 import { pagesPausedFixtureOf } from './pagesPausedFixture'
@@ -117,6 +121,8 @@ export interface ServerHit {
     | 'route-handler'
     | 'route-handler-after-await'
     | 'route-handler-after-timer'
+    | 'route-handler-after-many-awaits'
+    | 'timer-of-route-handler'
     | 'api-route'
     | 'api-route-after-await'
   /**
@@ -137,6 +143,27 @@ export interface ServerHit {
   stopReason?: string
   /** What Next's own store of the request answers on this frame, for a pause in the project's proxy; nothing by default. */
   guarded?: GuardedRequest
+  /**
+   * A pause of a Turbopack run: the functions below the paused one, and what Next's own stores say (`request render /orders`). The frames that still run carry no address, as V8 sends them, and their scripts are announced; with `isAfterAwait` they stand on the async stack instead, with their addresses.
+   */
+  next?: {
+    /** The name of the paused function itself; none by default. */
+    paused?: string
+    callers: readonly {
+      functionName: string
+      url: string
+      /** Where the frame stands, for one in a script of the run; of every other one only the function counts. */
+      at?: { scriptId: string; line: number; column: number }
+    }[]
+    isAfterAwait?: boolean
+    /** The function goes on behind so many awaits that no caller is left: as many stacks as js-debug keeps, all its own. */
+    isCallerLost?: boolean
+    store?: string
+  }
+  /** Who sent the request that the server answers there, as Next's store tells it; `other`, the page, by default, and `null` for a frame outside any request. */
+  sender?: RequestSender | null
+  /** The runtime's own ids of the breakpoints at the place; `native` by default. */
+  runtimeBreakpoints?: string[]
   /** The editor breakpoints (by their id in the harness) the DAP `stopped` names in `hitBreakpointIds`, as the adapter does for a breakpoint hit; none are named by default. */
   hitBreakpoints?: readonly string[]
 }
@@ -197,6 +224,13 @@ export function createServerParticipant(parts: ServerParticipantParts) {
   const routes = new Map<number, ServerRouteAnswer>()
   const frames = new Map<number, NonNullable<ServerHit['source']>>()
   const guardedRequests = new Map<number, GuardedRequest>()
+  /** What Next's stores answer in a Turbopack run, by hit. */
+  const nextStores = new Map<number, string>()
+  /** Who sent the request of each hit, and the hits at which the run asked for it. */
+  const senders = new Map<number, RequestSender | null>()
+  const senderReads: number[] = []
+  /** The breakpoints the run set through the inspector and did not take away, by the runtime's id. */
+  const runtimeBreakpoints = new Set<string>()
   /** The hits that stand in the module's own top-level code (`stack: 'evaluation'`); their top frame answers the module-evaluation scope chain. */
   const evaluationHits = new Set<number>()
   /** The hits that stand in a route handler (`stack: 'route-handler'`), with the handler frame's name; their top frame answers E1's recorded scope chain. */
@@ -423,6 +457,16 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       }
       if (command === 'evaluate') {
         const request = arguments_ as { expression?: string; frameId?: number }
+        if (request.expression === TURBOPACK_STORE_EXPRESSION) {
+          const store = nextStores.get(request.frameId ?? currentHit)
+          return { result: store === undefined ? 'undefined' : `'${store}'` }
+        }
+        if (request.expression === REQUEST_SENDER_EXPRESSION) {
+          const asked = request.frameId ?? currentHit
+          senderReads.push(asked)
+          const sender = senders.get(asked)
+          return { result: sender === null ? 'undefined' : `'${sender}'` }
+        }
         if (request.expression !== SERVER_RENDER_ROUTE_EXPRESSION)
           throw new Error(`Unexpected server evaluate: ${request.expression}`)
         const hit = request.frameId ?? currentHit
@@ -533,9 +577,20 @@ export function createServerParticipant(parts: ServerParticipantParts) {
         stackTraceId?: { id: string }
         objectId?: string
         ownProperties?: boolean
+        urlRegex?: string
+        breakpointId?: string
       },
     ) {
       inspectorMethods.push(method)
+      if (method === 'Debugger.setBreakpointByUrl') {
+        const breakpointId = `2:0:0:${parameters?.urlRegex}`
+        runtimeBreakpoints.add(breakpointId)
+        return { breakpointId, locations: [] }
+      }
+      if (method === 'Debugger.removeBreakpoint') {
+        runtimeBreakpoints.delete(parameters?.breakpointId ?? '')
+        return {}
+      }
       if (method === 'Runtime.evaluate') {
         if (parameters?.expression === '0') eventFlushes++
         return { result: { value: undefined } }
@@ -676,7 +731,9 @@ export function createServerParticipant(parts: ServerParticipantParts) {
     const isRouteHandlerStack =
       hit.stack === 'route-handler' ||
       hit.stack === 'route-handler-after-await' ||
-      hit.stack === 'route-handler-after-timer'
+      hit.stack === 'route-handler-after-timer' ||
+      hit.stack === 'route-handler-after-many-awaits' ||
+      hit.stack === 'timer-of-route-handler'
     const isApiRouteStack =
       hit.stack === 'api-route' || hit.stack === 'api-route-after-await'
     if (isRouteHandlerStack)
@@ -692,6 +749,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       currentHit,
       hit.route === undefined ? parts.defaultRoute : hit.route,
     )
+    senders.set(currentHit, hit.sender === undefined ? 'other' : hit.sender)
     frames.set(currentHit, hit.source ?? { line: 1, column: 1 })
     if (hit.guarded) guardedRequests.set(currentHit, hit.guarded)
     const own = debuggerPausedEvent({
@@ -699,7 +757,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       scriptId,
       lineNumber: hit.generated?.line ?? 0,
       columnNumber: hit.generated?.column ?? 0,
-      hitBreakpoints: ['native'],
+      hitBreakpoints: hit.runtimeBreakpoints ?? ['native'],
       ...(hit.stopReason === undefined ? {} : { reason: hit.stopReason }),
       ...(hit.stack === undefined
         ? {}
@@ -714,6 +772,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
                     : '',
           }),
     })
+    if (hit.next) addNextCallers(hit.next, own)
     if (hit.stack === 'route-handler') {
       const nextFrame = (functionName: string, id: number) => ({
         callFrameId: `server-next-${currentHit}-${id}`,
@@ -750,6 +809,25 @@ export function createServerParticipant(parts: ServerParticipantParts) {
               columnNumber: 0,
             },
           ],
+        },
+      })
+    }
+    if (hit.stack === 'route-handler-after-many-awaits') {
+      Object.assign(own, {
+        asyncStackTrace: ownStacks(hit.handlerName ?? 'POST', scriptId),
+      })
+    }
+    if (hit.stack === 'timer-of-route-handler') {
+      // Node's own list of timers calls the function, and the first asynchronous stack says so.
+      own.callFrames.push({
+        callFrameId: `server-next-${currentHit}-1`,
+        functionName: 'listOnTimeout',
+        location: { scriptId: 'server-node', lineNumber: 580, columnNumber: 0 },
+      })
+      Object.assign(own, {
+        asyncStackTrace: {
+          ...ownStacks(hit.handlerName ?? 'POST', scriptId),
+          description: 'Timeout',
         },
       })
     }
@@ -806,6 +884,78 @@ export function createServerParticipant(parts: ServerParticipantParts) {
       hit.pages ? pagesEventOf(hit.pages, own, currentHit) : own,
     )
     return currentHit
+  }
+
+  /** Puts Next's functions below the paused one in a Turbopack run, and keeps what its stores say of the hit. */
+  /** Writes as many asynchronous stacks as js-debug keeps, all of a function's own loop: whoever called it fell off the end. */
+  const ownStacks = (
+    functionName: string,
+    scriptId: string,
+    left = 32,
+  ): object => ({
+    description: 'await',
+    callFrames: [
+      {
+        functionName,
+        scriptId,
+        url: announced.get(scriptId) ?? '',
+        lineNumber: 0,
+        columnNumber: 0,
+      },
+      {
+        functionName: 'processTicksAndRejections',
+        scriptId: 'server-node',
+        url: 'node:internal/process/task_queues',
+        lineNumber: 104,
+        columnNumber: 0,
+      },
+    ],
+    ...(left > 1 && { parent: ownStacks(functionName, scriptId, left - 1) }),
+  })
+  const addNextCallers = (
+    {
+      paused,
+      callers,
+      isAfterAwait,
+      isCallerLost,
+      store,
+    }: NonNullable<ServerHit['next']>,
+    own: ReturnType<typeof debuggerPausedEvent>,
+  ): void => {
+    if (paused !== undefined)
+      Object.assign(own.callFrames[0]!, { functionName: paused })
+    if (store !== undefined) nextStores.set(currentHit, store)
+    const frames = callers.map(({ functionName, url, at }) => ({
+      functionName,
+      scriptId: at?.scriptId ?? `next:${url}`,
+      url,
+      lineNumber: at?.line ?? 10,
+      columnNumber: at?.column ?? 0,
+    }))
+    if (isCallerLost) {
+      const { functionName, location } = own.callFrames[0]!
+      Object.assign(own, {
+        asyncStackTrace: ownStacks(functionName ?? '', location.scriptId),
+      })
+      return
+    }
+    if (isAfterAwait) {
+      Object.assign(own, {
+        asyncStackTrace: { description: 'await', callFrames: frames },
+      })
+      return
+    }
+    for (const [
+      index,
+      { functionName, scriptId, url, lineNumber, columnNumber },
+    ] of frames.entries()) {
+      if (!announced.has(scriptId)) announce(scriptId, url)
+      own.callFrames.push({
+        callFrameId: `server-next-${currentHit}-${index}`,
+        functionName,
+        location: { scriptId, lineNumber, columnNumber },
+      })
+    }
   }
 
   /**
@@ -1046,19 +1196,24 @@ export function createServerParticipant(parts: ServerParticipantParts) {
     }
   }
 
+  /** The bodies of the `stopped` events as the editor gets them: copied once the run's tracker has read each. */
+  const stoppedBodies: DebugProtocol.StoppedEvent['body'][] = []
+
   const stopDap = (): void => {
+    const body: DebugProtocol.StoppedEvent['body'] = {
+      reason: currentStopReason,
+      threadId: 1,
+      ...(currentHitBreakpointIds
+        ? { hitBreakpointIds: currentHitBreakpointIds }
+        : {}),
+    }
     parts.run().onEvent(session, {
       type: 'event',
       seq: ++sequence,
       event: 'stopped',
-      body: {
-        reason: currentStopReason,
-        threadId: 1,
-        ...(currentHitBreakpointIds
-          ? { hitBreakpointIds: currentHitBreakpointIds }
-          : {}),
-      },
+      body,
     })
+    stoppedBodies.push({ ...body })
   }
 
   /** The requested source lines whose registration the adapter verifies in its answer; every other registration stays pending. */
@@ -1383,11 +1538,17 @@ export function createServerParticipant(parts: ServerParticipantParts) {
     continues,
     /** The hit each route read asked about, in order. */
     routeReads,
+    /** The hits at which the run asked whose request the server answers. */
+    senderReads,
     /** How many `setBreakpoints` registrations the participant acknowledged. */
     breakpointsAcknowledged: (): number => breakpointsAcknowledged,
     /** The id this session's adapter gives an editor breakpoint, as a `stopped` event's `hitBreakpointIds` names it. @example harness.server.adapterIdOf('owned-breakpoint') // 41 */
     adapterIdOf: (breakpointId: string): number =>
       adapterId({ id: breakpointId }),
+    /** The `stopped` events as the editor got them. @example harness.server.stoppedBodies()[0]?.preserveFocusHint // true: the editor opens no file */
+    stoppedBodies: () => stoppedBodies,
+    /** The breakpoints the run holds in the runtime itself, by their ids there. @example harness.server.runtimeBreakpoints() // ['2:0:0:/\\.next/dev/server/chunks/.*\\.js$'] */
+    runtimeBreakpoints: (): string[] => [...runtimeBreakpoints],
     /** Whether the run closed the server's inspector channel. */
     isClosed: (): boolean => closed,
   }

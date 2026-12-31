@@ -49,6 +49,13 @@ export const bundleSchema = z.strictObject({
       column: z.number().int().min(0),
     })
     .optional(),
+  // A Turbopack script holds many modules: where the stop's own one stands in `javascript`. The map is that module's alone, and only that piece is archived and shown.
+  ownPart: z
+    .strictObject({
+      start: z.number().int().min(0),
+      end: z.number().int().min(0),
+    })
+    .optional(),
   // When true (Vite served modules whose hires boundary maps emit mappings inside multiline block comments), the bundle verifier also excludes interior positions of multiline `/* … */` comments.
   strictCommentPositions: z.boolean().optional(),
 })

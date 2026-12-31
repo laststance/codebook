@@ -129,7 +129,7 @@ const REVIEW_OPERATIONS_AGAIN_LABEL = 'Review operations again'
 const ANOTHER_PATH_LABEL = 'Another path…'
 type SavedSessionAdapterName = (typeof SAVED_SESSION_ADAPTER_NAMES)[number]
 const ADAPTER_LABELS: Record<SavedSessionAdapterName, string> = {
-  'next-dev-webpack': 'Next.js (webpack dev server)',
+  'next-dev-webpack': 'Next.js',
   'vite-dev': 'Vite dev server',
   [LARAVEL_ADAPTER]: 'Laravel',
 }
@@ -433,7 +433,7 @@ export function installSavedSessions(
   }
 
   /**
-   * Picks the adapter of a setup at a declared reverse-proxy origin: only the Next webpack dev server declares `reverseProxy`, so there is no choice to offer.
+   * Picks the adapter of a setup at a declared reverse-proxy origin: only a Next app declares `reverseProxy`, so there is no choice to offer.
    * @returns `'next-dev-webpack'` when it is ready; otherwise `undefined` after saying what it misses.
    */
   const declaredAdapter = (

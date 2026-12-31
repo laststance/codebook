@@ -5,8 +5,8 @@ import type * as Babel from '@babel/parser' with { 'resolution-mode': 'import' }
 import { SCRIPT_SYNTAX_MAX_DEPTH } from '../constants'
 import type { OneBasedLine } from '../domainTypes'
 
-// Node24 can load this ESM package synchronously; the VSIX build bundles it as CJS.
-const { parse }: typeof Babel = require('@babel/parser')
+/** The parser itself, for {@link turbopackModuleAt}, which reads a script that ran. Node24 can load this ESM package synchronously; the VSIX build bundles it as CJS. */
+export const { parse }: typeof Babel = require('@babel/parser')
 
 /** What a file may hold beside plain JavaScript, by the parser's name for it. */
 type Plugins = readonly Babel.ParserPlugin[]

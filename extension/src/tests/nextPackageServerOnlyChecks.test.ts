@@ -5,12 +5,13 @@ import { test, type TestContext } from 'node:test'
 
 import { createNextPagesDiscoveryCache } from '../utils/createNextPagesDiscoveryCache'
 import { describeNextLaunchFailure } from '../utils/describeNextLaunchFailure'
-import { devScriptRequestsWebpack } from '../utils/devScriptRequestsWebpack'
+import { devScriptBundlerOf } from '../utils/devScriptBundlerOf'
 import { nextServerOnlyFileReasonOfStop } from '../utils/nextServerOnlyFileReason'
 import {
   projectMarkerFolders,
   readDeclaredDevelopmentPort,
 } from '../utils/readDeclaredDevelopmentPort'
+import { readNextDevScript } from '../utils/readNextDevPreparation'
 import { readNextServerOnlyReason } from '../utils/readNextServerOnlyReason'
 import { readPagesDevelopmentBundle } from '../utils/readPagesDevelopmentBundle'
 import {
@@ -70,7 +71,7 @@ async function decoyRepository(
   return { build, repository, app, nextPackage }
 }
 
-// protects=the launch-failure notes read the nested package's dev script; fails_when=the repository root's `next dev --webpack` script hides the webpack sentence or the root's missing preparation hides the app's `prisma generate`; no_claim=the wording of the sentences (describeNextLaunchFailure tests)
+// protects=the launch-failure notes read the nested package's dev script; fails_when=the root's missing preparation hides the app's `prisma generate`; no_claim=the wording of the sentences (describeNextLaunchFailure tests)
 test('a launch failure of a nested Next app is described from the app dev script, not the repository root script', async (context) => {
   // Arrange
   const { nextPackage } = await decoyRepository(context, {
@@ -84,14 +85,9 @@ test('a launch failure of a nested Next app is described from the app dev script
     port: 3000,
   })
   // Assert
-  assert.equal(notes.length, 4)
-  assert.match(notes[0]!, /prisma generate|preparation/i)
-  assert.match(notes[1]!, /webpack/)
-  assert.match(notes[2]!, /not at fault/)
-  assert.equal(
-    notes[3],
-    'Codebook ran Next 16.4.3 as `next dev --webpack --hostname localhost --port 3000`.',
-  )
+  assert.deepEqual(notes, [
+    'Codebook starts Next itself and skips 1 statement(s) before `next dev` in package.json scripts.dev. Whether that preparation is done has not been checked.',
+  ])
 })
 
 // protects=AC 6 root run unchanged; fails_when=a root Next app reads anything but its own package.json; no_claim=nested apps
@@ -111,17 +107,23 @@ test('a launch failure of a root Next app still reads the root dev script', asyn
   assert.deepEqual(notes, [])
 })
 
-// protects=the webpack check reads the nested package's dev script; fails_when=the root script is read; no_claim=Turbopack detection beyond the flag
-test('the webpack check of a nested Next app reads the app dev script, not the repository root one', async (context) => {
+// protects=a nested app starts with the bundler of its own dev script; fails_when=the root script is read; no_claim=what a run declares (nextBundlerOf tests)
+test('the bundler of a nested Next app is the one of the app dev script, not of the repository root one', async (context) => {
   // Arrange
   const { nextPackage } = await decoyRepository(context, {
     appDev: 'next dev',
     rootDev: 'next dev --webpack',
   })
   // Act
-  const asksForWebpack = await devScriptRequestsWebpack(nextPackage.packageRoot)
+  const { reason } = devScriptBundlerOf(
+    await readNextDevScript(nextPackage.packageRoot),
+    '15.5.31',
+  )
   // Assert
-  assert.equal(asksForWebpack, false)
+  assert.equal(
+    reason,
+    'The dev script names no bundler, and Next 15.5.31 starts with webpack by itself.',
+  )
 })
 
 // protects=the declared port is the nested package's own; fails_when=the root package.json's port 4000 is declared; no_claim=port availability (assertDevelopmentPortFree tests)

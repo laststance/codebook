@@ -2,15 +2,13 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 
-import {
-  REPOSITORY_CHUNK_LIMIT_BYTES,
-  REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
-} from '../constants'
+import { REPOSITORY_JAVASCRIPT_LIMIT_BYTES } from '../constants'
 import type { BundleSource } from '../repositoryBundle'
 import type * as CreateBundleVerifierModule from '../utils/createBundleVerifier'
 import { createBundleVerifier } from '../utils/createBundleVerifier'
 import {
   bundleOfEvaluatedModule,
+  evaluatedModuleTexts,
   extractDevelopmentModule,
 } from '../utils/extractDevelopmentModule'
 import { isSourcePosition } from '../utils/isSourcePosition'
@@ -366,17 +364,6 @@ test('missing, duplicate and oversized evaluated modules cannot become a sealed 
       ),
     /Ambiguous evaluated module/,
   )
-  assert.throws(
-    () =>
-      extractDevelopmentModule(
-        'a'.repeat(REPOSITORY_CHUNK_LIMIT_BYTES + 1),
-        sourcePath,
-        source,
-        '/repo/layout.js',
-        'webpack-internal:///theme.tsx',
-      ),
-    /Application chunk exceeds byte limit/,
-  )
   const oversizedModule = `work();${'x'.repeat(REPOSITORY_JAVASCRIPT_LIMIT_BYTES)}\n//# sourceURL=webpack-internal:///theme.tsx\n`
   assert.throws(
     () =>
@@ -650,4 +637,37 @@ test('webpack-internal URLs differing only in query or hash are different script
     sameScriptUrl(`${base}?x=1`, 'webpack-internal:///(ssr)/a.js?x=1'),
     true,
   )
+})
+
+// Value: protects=a page whose chunk holds thousands of other modules is searched in a moment: only the module of the stop is decoded; fails_when=every module of a chunk of 50 MB is decoded for each stop; seam=a neighbour that no decoder reads stands for those thousands
+test('the module of a stop is taken out of a chunk without decoding its neighbours', () => {
+  // Arrange
+  const script = `work();\n//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(payload)).toString('base64')}\n//# sourceURL=webpack-internal:///theme.tsx\n`
+  const neighbour =
+    'eval("broken \\x\\n//# sourceURL=webpack-internal:///other.tsx\\n");'
+
+  // Act
+  const bundle = extractDevelopmentModule(
+    `${neighbour}eval(__webpack_require__.ts(${JSON.stringify(script)}));${neighbour}`,
+    sourcePath,
+    source,
+    '/repo/layout.js',
+    'webpack-internal:///theme.tsx',
+  )
+
+  // Assert
+  assert.equal(bundle?.javascript, script)
+})
+
+// Value: protects=a stop behind a module whose code ends in a backslash or holds quotes is found; fails_when=the end of a string literal is taken at an escaped quote, or passed over
+test('modules with quotes and backslashes at the end of their text hide none behind them', () => {
+  // Arrange
+  const texts = ['path = "C:\\\\"', 'say("a \\" b")', '\\', '', 'work();']
+  const chunk = texts.map((text) => `eval(${JSON.stringify(text)});`).join('\n')
+
+  // Act
+  const decoded = [...evaluatedModuleTexts(chunk, performance.now() + 60_000)]
+
+  // Assert
+  assert.deepEqual(decoded, texts)
 })

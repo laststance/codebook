@@ -440,7 +440,7 @@ export async function createEnvironment(
             run.onResponse(session, message)
         },
         onError: (error): void =>
-          run.fail(`Debug adapter error: ${error.message}`),
+          run.adapterFailed(session, `Debug adapter error: ${error.message}`),
       }
     },
   })

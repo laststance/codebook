@@ -821,6 +821,11 @@ test('server worker exit invalidates the whole operation and releases both owned
   await harness.run.prepare()
   // Act
   harness.run.terminated(harness.sessions.server)
+  // The run first asks the server whether it ended.
+  await waitUntil(
+    () => harness.run.view().status === 'failed',
+    'the lost debugger to end the run',
+  )
   await harness.run.stop()
   // Assert
   assert.equal(harness.run.view().status, 'failed')
