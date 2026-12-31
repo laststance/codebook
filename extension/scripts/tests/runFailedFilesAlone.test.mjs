@@ -8,21 +8,22 @@ import { runFailedFilesAlone } from '../utils/runFailedFilesAlone.mjs'
  * @param name - The file's name without `dist/tests/` and `.test.js`.
  * @param result - What differs from a file whose two tests passed.
  * @returns The result.
- * @example resultOf('amount', { hasPassed: false }) // => { file: 'dist/tests/amount.test.js', hasPassed: false, unsettled: undefined, counts: { tests: 2, skipped: 0 } }
+ * @example resultOf('amount') // => { file: 'dist/tests/amount.test.js', hasPassed: true, unsettled: undefined, counts: { passed: 2, failed: 0 }, leftOut: [] }
  */
 function resultOf(name, result = {}) {
   return {
     file: `dist/tests/${name}.test.js`,
     hasPassed: true,
     unsettled: undefined,
-    counts: { tests: 2, skipped: 0 },
+    counts: { passed: 2, failed: 0 },
+    leftOut: [],
     ...result,
   }
 }
 
 /**
  * Takes the second look with a runner of the test.
- * @param names - The files that failed beside the others, each with two tests.
+ * @param names - The files that failed beside the others, each with one test that passed and one that failed.
  * @param options.alone - What the run alone answers for a file, by its name, when it does not pass: the runner's exit code and what differs in its result.
  * @param options.changedFiles - The paths the branch changed; `null` for a branch without a merge base.
  * @returns The answer, with `ran`, the names of the files that ran alone in their order.
@@ -32,7 +33,9 @@ async function lookAgainAt(names, { alone = {}, changedFiles = [] } = {}) {
   const ran = []
   let running = 0
   const answer = await runFailedFilesAlone({
-    failed: names.map((name) => resultOf(name, { hasPassed: false })),
+    failed: names.map((name) =>
+      resultOf(name, { hasPassed: false, counts: { passed: 1, failed: 1 } }),
+    ),
     sourceOf: (file) => file.replace(/^dist\/(.+)\.js$/, 'extension/src/$1.ts'),
     changedFiles: changedFiles ?? undefined,
     runAlone: async (file) => {
@@ -84,14 +87,14 @@ for (const [situation, amountAlone, note] of [
     'ended before its tests did, alone: amount.test.ts',
   ],
   [
-    'passes with fewer tests than beside the others',
-    { counts: { tests: 1, skipped: 0 } },
-    'ran 1 tests alone and 2 beside the others: amount.test.ts',
+    'passes without one of the tests that ran beside the others',
+    { counts: { passed: 1, failed: 0 }, leftOut: ['todo 4:1 adds'] },
+    'passed 1 tests alone, but ran 2 beside the others: amount.test.ts',
   ],
   [
-    'skips a test that ran beside the others',
-    { counts: { tests: 2, skipped: 1 } },
-    'skipped 1 tests alone and 0 beside the others: amount.test.ts',
+    'passes as many tests as before while it skips another one',
+    { leftOut: ['skipped 4:1 adds'] },
+    'skipped other tests alone than beside the others: amount.test.ts',
   ],
 ])
   // Value: protects=a failure from a run alone that does not show the failed test passing: it stays one, and the other files still get their answer; fails_when=the exit code alone, or the pass of another file, passes the check; no_claim=how a file comes to such an end (gateProof.test.mjs)

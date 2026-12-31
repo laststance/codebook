@@ -18,8 +18,8 @@
 // `<logs>/package-checkout`, with a copy of the build, which is taken away at every end. What ran and what failed comes
 // from the test runner's events (`testFileReporter.mjs`, in `<check>-events.jsonl`), and every file has to say itself
 // that all its tests ran. When tests of the suite or of the scripts failed, their files run once more, alone, after every
-// other check has ended (`<check>-alone.log`): one that passes then, with as many tests as before, failed for the load
-// and counts as passed, unless the branch changed it. Every run has to find the compiled files of the one build.
+// other check has ended (`<check>-alone.log`): a file whose tests all pass then, the same ones as before, failed for the
+// load and counts as passed, unless the branch changed it. Every run has to find the compiled files of the one build.
 //
 // Exit 0: every check passed and HEAD did not move. Exit 1: a check failed, or HEAD or the tree changed during the
 // run. Exit 2: refused before any check, because Node, pnpm or Bun differ from the pins or a pin file cannot be read,
@@ -566,7 +566,7 @@ async function runScriptTests({ head, logPath, silenceMs, readBuild }) {
     runStep: (step, log = logPath) =>
       runCommand(step, log, silenceMs, { isAppended: true }),
   })
-  /** Puts a copy of the build into the second checkout, in the place of the one that the package test left there; answers why it is none, or `undefined`. */
+  /** Puts a copy of the build into the second checkout, in the place of the one that the tests before left there; answers why it is none, or `undefined`. */
   const takeBuild = async (log) => {
     await rm(join(packageRoot, 'dist'), { recursive: true, force: true })
     const code = await own.run(
@@ -618,14 +618,16 @@ async function runScriptTests({ head, logPath, silenceMs, readBuild }) {
     isHeldForSecondLook = true
     const lookAgain = async () => {
       try {
-        const laterBuild = await takeBuild(aloneLog)
-        if (laterBuild !== undefined)
-          return { passed: false, notes: [`no second look: ${laterBuild}`] }
         return await runFailedFilesAlone({
           failed: judged.failed,
           sourceOf: (file) => `extension/${file}`,
           changedFiles: readChangedFiles(repository),
-          runAlone: (file) => runFiles([file], aloneLog),
+          runAlone: async (file) => {
+            // What the file before it left in `dist` must not serve this one.
+            const otherBuildNow = await takeBuild(aloneLog)
+            if (otherBuildNow !== undefined) throw new Error(otherBuildNow)
+            return runFiles([file], aloneLog)
+          },
         })
       } finally {
         await own.close()

@@ -81,6 +81,7 @@ test('will divide', { todo: true }, () => { throw new Error('not yet') })`,
         topLevel: 4,
         suites: 1,
       },
+      leftOut: ['skipped 5:1 rounds', 'todo 6:1 will divide'],
     },
   ])
   const { tests, pass, skipped, todo } = readRunSummary(report)
@@ -88,6 +89,20 @@ test('will divide', { todo: true }, () => { throw new Error('not yet') })`,
     { tests, pass, skipped, todo },
     { tests: 5, pass: 3, skipped: 1, todo: 1 },
   )
+})
+
+// Value: protects=a file whose only suite is skipped, as on a system it does not stand on: Node counts no test of it, yet it is as settled as a file with a skipped test; fails_when=it counts as a file that ran no test, so the gate fails on it every time; no_claim=a file without any test, which stays a failure (the test below)
+test('a file whose suite is skipped as a whole passes', async (context) => {
+  // Act
+  const { status, results } = await runFiles(context, {
+    'windows.test.mjs': `describe.skip('on Windows', () => { test('locks', () => {}) })`,
+  })
+
+  // Assert
+  assert.equal(status, 0)
+  assert.equal(results[0].unsettled, undefined)
+  assert.equal(results[0].hasPassed, true)
+  assert.deepEqual(results[0].leftOut, ['skipped 2:10 on Windows'])
 })
 
 // Value: protects=every file that did not show all its tests passing, each by its own name in one run: failed tests, an exception after the last test (which the readable report hangs on no file), a process that ends with 0 before its tests, a file without tests, a time that ran out, and a name the runner reads as a pattern; fails_when=one of them counts as passed, or is told as a plain failure although some of its tests never ran; no_claim=other ways a process can end
@@ -143,6 +158,7 @@ test('a last line that was cut off settles nothing', () => {
       hasPassed: false,
       unsettled: 'ended before its tests did',
       counts: undefined,
+      leftOut: [],
     },
   ])
 })

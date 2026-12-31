@@ -127,6 +127,43 @@ test('adds', () => { throw new Error('wrong sum') })
   },
 )
 
+// Value: protects=the test that failed beside the others from a run alone that passes without it: skipped there while a test that was skipped before passes, or turned into a `todo`; fails_when=equal numbers of tests pass the file; no_claim=tests of one name on one line
+test(
+  'a test that failed and is skipped or a todo when its file runs alone fails the gate',
+  { skip: isWindows },
+  async (context) => {
+    // Arrange
+    const { root, head } = await makeGatedRepository(context, ({ folder }) => {
+      const first = JSON.stringify(join(folder, 'first'))
+      const second = JSON.stringify(join(folder, 'second'))
+      return {
+        main: {
+          'extension/src/tests/amount.test.ts': `${COUNTED_TEST_HEAD}const isAlone = existsSync(${first})
+writeFileSync(${first}, '')
+test('adds', { skip: isAlone }, () => { throw new Error('wrong sum') })
+test('rounds', { skip: !isAlone }, () => {})
+`,
+          'extension/src/tests/page.test.ts': `${COUNTED_TEST_HEAD}const options = existsSync(${second}) ? { todo: true } : {}
+writeFileSync(${second}, '')
+test('opens', options, () => { throw new Error('no page') })
+`,
+        },
+      }
+    })
+
+    // Act
+    const { code } = await startGate(context, root).ended
+
+    // Assert
+    assert.equal(code, 1)
+    assert.deepEqual((await readSummary(root, head)).slice(6, 9), [
+      '04-suite skipped other tests alone than beside the others: amount.test.ts',
+      '04-suite passed 0 tests alone, but ran 1 beside the others: page.test.ts',
+      '04-suite exit=1',
+    ])
+  },
+)
+
 // Value: protects=the merge from a trial: --allow-dirty asks for no newest main, also on a clean checkout, and its summary stands where the gate's stands; fails_when=merge-pr.mjs takes it for a gate; no_claim=the other questions of merge-pr.mjs
 test(
   'merge-pr.mjs refuses what a trial on a clean checkout has passed',
@@ -191,12 +228,54 @@ test(
       '04-suite passed alone: amount.test.ts',
       '04-suite compiled files changed after the build: extension/dist/later.js',
       '04-suite exit=1',
-      '05-package-tests no second look: compiled files changed after the build: extension/dist/later.js',
+      '05-package-tests no second look: compiled files changed after the build: extension/dist/later.js.',
       '05-package-tests exit=1',
       'all checks',
       `GATE: fail (04-suite, 05-package-tests) on ${head}`,
     ])
     assert.deepEqual(leftOf(repository), { folder: false, otherCheckouts: [] })
+  },
+)
+
+// Value: protects=each script test that runs alone from what the one before it left in `dist`; fails_when=they share one copy of the build, so that a test which fails on the build passes on the changed one; no_claim=files outside `dist`
+test(
+  'a script test that fails on the build fails the gate, also when the one that ran alone before it changed the build',
+  { skip: isWindows },
+  async (context) => {
+    // Arrange
+    const { root, head } = await makeGatedRepository(context, ({ folder }) => {
+      const marker = JSON.stringify(join(folder, 'first-run'))
+      return {
+        main: {
+          'extension/src/tests/amount.test.ts': passingTest('adds'),
+          'extension/scripts/tests/builds.test.mjs': `import { existsSync, writeFileSync } from 'node:fs'
+import { test } from 'node:test'
+test('builds', () => {
+  if (existsSync(${marker})) return writeFileSync('dist/later.js', '')
+  writeFileSync(${marker}, '')
+  throw new Error('no answer within 10 s')
+})
+`,
+          'extension/scripts/tests/slot.test.mjs': `import { existsSync } from 'node:fs'
+import { test } from 'node:test'
+test('reads the build', () => {
+  if (!existsSync('dist/later.js')) throw new Error('the build lacks a file')
+})
+`,
+        },
+      }
+    })
+
+    // Act
+    const { code } = await startGate(context, root).ended
+
+    // Assert
+    assert.equal(code, 1)
+    assert.deepEqual((await readSummary(root, head)).slice(8, 11), [
+      '05-package-tests passed alone: builds.test.mjs',
+      '05-package-tests failed alone too: slot.test.mjs',
+      '05-package-tests exit=1',
+    ])
   },
 )
 
