@@ -111,6 +111,12 @@ test(
           name: 'codebook_status',
           description: `Codebook cannot serve this chat, so this is the only tool for now. ${sentence}`,
           inputSchema: { type: 'object', properties: {} },
+          // Without them Codex asks the learner to allow a call that only reads one sentence.
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
         },
       ],
       answer: { isError: true, content: [{ type: 'text', text: sentence }] },

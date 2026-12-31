@@ -90,6 +90,12 @@ test(
           name: 'codebook_status',
           description: `No Codebook server of this window is connected, so this is the only tool for now. ${NOT_SET_UP}`,
           inputSchema: { type: 'object', properties: {} },
+          // As the server's own: a chat that asks before a tool acts does not ask for this one.
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
         },
       ],
     )

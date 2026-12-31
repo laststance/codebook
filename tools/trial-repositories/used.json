@@ -574,6 +574,20 @@
       "drawnAt": "2026-12-31",
       "cycle": "0229",
       "use": "a Next application with MDX pages, the shape of laststance.io: recheck of the repairs, VS Code, Copilot Chat, MAI Code 2 High"
+    },
+    {
+      "repository": "yeahhe365/Prisma",
+      "revision": "9af402c0bd79907e52bc0fcf46c78c0fad96352a",
+      "drawnAt": "2026-12-31",
+      "cycle": "0228",
+      "use": "live question in the Codex extension, VS Code"
+    },
+    {
+      "repository": "segmentio/analytics-php",
+      "revision": "dd1f22ee6ecb79fed84eff05f694f559dbfc37f9",
+      "drawnAt": "2026-12-31",
+      "cycle": "0228",
+      "use": "Wiki written and updated through the Codex extension, VS Code"
     }
   ]
 }

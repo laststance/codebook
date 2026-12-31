@@ -163,6 +163,12 @@ export async function serveIdleWindow<Found>(
         name: 'codebook_status',
         description: `No Codebook server of this window is connected, so this is the only tool for now. ${say()}`,
         inputSchema: { type: 'object' as const, properties: {} },
+        // As the server's own: without it Codex asks the learner to allow a call that only reads one sentence.
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          openWorldHint: false,
+        },
       },
     ],
   }))

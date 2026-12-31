@@ -92,6 +92,7 @@ const serveSentence = (sentence) => {
           name: 'codebook_status',
           description: 'Codebook cannot serve this chat, so this is the only tool for now. ' + sentence,
           inputSchema: { type: 'object', properties: {} },
+          annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
         },
       ],
     }),
