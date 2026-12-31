@@ -75,6 +75,93 @@ for (const [what, text, line] of [
     assert.equal(mayRun, false)
   })
 
+/** A file whose function `boot` has its one statement on line 2, with a line below it that may call it. @example fileWith('boot()') */
+const fileWith = (code: string): string =>
+  `function boot() {\n  return 42\n}\n${code}\n`
+
+for (const [where, code] of [
+  [
+    'a default of a pattern that takes a function apart',
+    'const { value = boot() } = () => 1',
+  ],
+  [
+    'a default deep in a pattern that takes a function apart',
+    'const { prototype: { value = boot() } = {} } = (() => 1) as any',
+  ],
+  [
+    'a computed key of a pattern that takes a function apart',
+    'const { [boot()]: value } = function () {}',
+  ],
+  [
+    'a default of a list that is taken from a function',
+    'const [first = boot()] = Object.assign(() => 1, { *[Symbol.iterator]() {} })',
+  ],
+  [
+    'a default of a pattern that is assigned a function',
+    'let value\n;({ value = boot() } = (() => 1) as any)',
+  ],
+  [
+    'a default of a pattern in the head of a loop',
+    'for (const { value = boot() } of [() => 1]) break',
+  ],
+  [
+    'a default of a parameter of a function that is called at once',
+    ';((value = boot()) => {})()',
+  ],
+  [
+    'a default of a parameter of a function that the file calls',
+    'const start = (value = boot()) => {}\nstart()',
+  ],
+  ['a computed key of an object', 'const box = { [boot()]: () => 1 }'],
+  ['a computed name of a method', 'class Box { [boot()]() {} }'],
+  ['a computed name of a field', 'class Box { [boot()] = () => 1 }'],
+  [
+    'a computed name that gets a function',
+    'const box: any = () => 1\nbox[boot()] = () => 1',
+  ],
+  ['a static field', 'class Box { static size = boot() }'],
+  [
+    'a field that an instance made at once fills',
+    'class Box { size = boot() }\nnew Box()',
+  ],
+  ['a static block', 'class Box { static { boot() } }'],
+  ['an accessor field', 'class Box { static accessor size = boot() }'],
+  [
+    'the class that another one extends',
+    'class Box extends (boot() as any) {}',
+  ],
+  ['a decorator of a class', '@(boot() as any)\nclass Box {}'],
+  ['a class that the function decorates', '@boot\nclass Box {}'],
+  ['a decorator of a method', 'class Box { @(boot() as any) open() {} }'],
+  ['a decorator of a field', 'class Box { @boot size = () => 1 }'],
+  [
+    'a decorator of a parameter',
+    'class Box { constructor(@(boot() as any) size: number) {} }',
+  ],
+  ['a cast around the call', 'export const size = boot() as number'],
+  ['a cast around the function', 'export const size = (boot as any)()'],
+  [
+    'a check of the type of the function',
+    'export const size = (boot satisfies () => number)()',
+  ],
+  ['a function that is said not to be empty', 'export const size = boot!()'],
+  ['a value before a function', 'const later = (boot(), () => 1)'],
+  ['a choice between functions', 'const later = boot() ? () => 1 : () => 2'],
+  ['a template', 'export const text = `${boot()}`'],
+  ['a tag of a template', 'export const text = (boot as any)`a`'],
+  ['a member of an enum', 'enum Size { small = boot() }'],
+  ['a namespace', 'namespace Box { export const size = boot() }'],
+  ['a default export that is made by the function', 'export default boot()'],
+] as const)
+  // Value: protects=a stop that is met only while its file loads, wherever in the syntax the code stands that runs its line; fails_when=a line that runs is taken for one that only waits in a function, so the run attaches without the halt that places its stop in time and its only execution is missed; no_claim=code that only another file runs
+  test(`a function that ${where} calls may run while the file loads`, () => {
+    // Act
+    const mayRun = mayRunWhileLoading(fileWith(code), 'lib/boot.ts', 2)
+
+    // Assert
+    assert.equal(mayRun, true)
+  })
+
 for (const [what, text, path, line] of [
   ['a line outside every function', COMPONENT, 'app/shop/page.tsx', 3],
   ['the first line of a function', COMPONENT, 'app/shop/page.tsx', 5],

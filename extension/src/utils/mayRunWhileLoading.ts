@@ -37,14 +37,15 @@ const uncast = (value: SyntaxNode | undefined): SyntaxNode | undefined =>
 
 /**
  * Gives the function that a node declares and does nothing else with: `function f() {}`, `const f = () => {}`, or a default export.
- * Called by {@link mayRunWhileLoading}. Every other function is a value that is handed on: an argument, a member, what is called at once.
+ * Called by {@link mayRunWhileLoading}. Every other function is a value that is handed on: an argument, a member, what is called at once, what a pattern takes apart (`const { length = first() } = () => {}`, whose defaults and computed keys run at once).
  * @param node - A node of the file.
  * @returns The function with its name; `undefined` for any other node.
  * @example declaredFunctionOf(node)?.name // => 'Shop' for `export default function Shop() {}`
  */
 function declaredFunctionOf(node: SyntaxNode): DeclaredFunction | undefined {
   const value =
-    node.type === 'VariableDeclarator'
+    node.type === 'VariableDeclarator' &&
+    partOf(node, 'id')?.type === 'Identifier'
       ? partOf(node, 'init')
       : node.type === 'ExportDefaultDeclaration'
         ? partOf(node, 'declaration')
