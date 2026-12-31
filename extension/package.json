@@ -449,7 +449,7 @@
           "default": false,
           "scope": "application",
           "ignoreSync": true,
-          "description": "Allow Codebook on local macOS and Linux windows to follow user-owned parent directory symlinks inside your home directory (such as a dotfiles-managed ~/.config, ~/.cursor, ~/.claude or ~/.gemini) when installing, refreshing, verifying or removing its managed skill. Remote windows (SSH, WSL, containers), symlinks leaving your home directory, world-writable directories, Windows symlinks/junctions, symlinks at the managed codebook skill folder or files, and independent MCP config symlink checks remain refused. Only your machine-local user setting counts; workspace settings and Settings Sync are ignored."
+          "description": "Allow Codebook on local macOS and Linux windows to follow user-owned parent directory symlinks inside your home directory (such as a dotfiles-managed ~/.config, ~/.cursor, ~/.claude, ~/.agents or ~/.gemini) when installing, refreshing, verifying or removing its managed skill. Remote windows (SSH, WSL, containers), symlinks leaving your home directory, world-writable directories, Windows symlinks/junctions, symlinks at the managed codebook skill folder or files, and independent MCP config symlink checks remain refused. Only your machine-local user setting counts; workspace settings and Settings Sync are ignored."
         }
       }
     },
@@ -523,7 +523,7 @@
       {
         "view": "codebook.learningLibrary",
         "when": "codebook.learningLibrary.state == empty && codebook.host != devin",
-        "contents": "No learning replay is saved in this project yet.\nAsk the chat about your code with /codebook. When it has explained a run, press Save learning replay in the status bar: the replay is listed here, and one click opens it.\nIs the chat not connected yet? [Set up AI chat](command:codebook.setupAiChat)"
+        "contents": "No learning replay is saved in this project yet.\nAsk the chat about your code with /codebook ($codebook in Codex). When it has explained a run, press Save learning replay in the status bar: the replay is listed here, and one click opens it.\nIs the chat not connected yet? [Set up AI chat](command:codebook.setupAiChat)"
       },
       {
         "view": "codebook.learningLibrary",

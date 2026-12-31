@@ -2460,7 +2460,7 @@ export const SAVED_STUDY_NAMES_PER_UPDATE = 8
 export const SAVED_STUDY_NAMES_WAIT_MS = 1_500
 /** What a learner without a saved replay is told by Open Saved Replay… and Show Learning Summary. */
 export const NO_SAVED_REPLAY_MESSAGE =
-  'No learning replay is saved in this project yet. Ask the chat about your code with /codebook (/devin:codebook in Devin Local), then press Save learning replay in the status bar.'
+  'No learning replay is saved in this project yet. Ask the chat about your code with /codebook ($codebook in Codex, /devin:codebook in Devin Local), then press Save learning replay in the status bar.'
 /** Where the learner opens a saved replay of any kind, in the words a chat repeats; every help, answer and refusal names it from here. */
 export const SAVED_REPLAY_ROUTE =
   "the Learning Library (Codebook's icon in the Activity Bar) or Codebook: Open Saved Replay… (Command Palette)"

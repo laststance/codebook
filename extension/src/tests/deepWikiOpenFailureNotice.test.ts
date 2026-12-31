@@ -14,7 +14,7 @@ test('the Open DeepWiki failure notice shows a reason that ends with a full stop
   // Assert
   assert.equal(
     notice,
-    'Codebook could not open DeepWiki: Error: The Wiki folder could not be read. Generate it through /codebook in this project, then retry.',
+    'Codebook could not open DeepWiki: Error: The Wiki folder could not be read. Run Codebook: Generate LLM Wiki in this project, then retry.',
   )
 })
 
@@ -29,6 +29,6 @@ test('the Open DeepWiki failure notice ends a reason without a full stop with on
   // Assert
   assert.equal(
     notice,
-    'Codebook could not open DeepWiki: Error: Missing manifest. Generate it through /codebook in this project, then retry.',
+    'Codebook could not open DeepWiki: Error: Missing manifest. Run Codebook: Generate LLM Wiki in this project, then retry.',
   )
 })

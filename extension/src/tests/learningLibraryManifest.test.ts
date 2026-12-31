@@ -74,7 +74,7 @@ test('an empty library names the chat command of its editor and Save learning re
       contents[
         'codebook.learningLibrary.state == empty && codebook.host == devin'
       ]
-  assert.match(elsewhere ?? '', /with \/codebook\./)
+  assert.match(elsewhere ?? '', /with \/codebook \(\$codebook in Codex\)\./)
   assert.match(elsewhere ?? '', /press Save learning replay in the status bar/)
   assert.match(inDevin ?? '', /with \/devin:codebook\./)
   assert.match(inDevin ?? '', /press Save learning replay in the status bar/)

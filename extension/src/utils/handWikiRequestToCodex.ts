@@ -27,27 +27,27 @@ const requestNameOf = (runKind: WikiRunKind): string =>
  * @returns That the clipboard is replaced, that Codex opens, and the two steps that are the learner's.
  * @example
  * describeCodexWikiHandOver('update', '⌘V')
- * // => 'Codebook copies the update request for this project to the clipboard, which replaces what is there, and opens Codex. Paste it into a new chat there (⌘V) and press Enter to start it; your other chats stay in its history.'
+ * // => 'Codebook copies the update request for this project to the clipboard, which replaces what is there, and opens Codex. Paste it into a new chat there (⌘V) and press Enter to start it; your other Codex chats stay in the history.'
  */
 export const describeCodexWikiHandOver = (
   runKind: WikiRunKind,
   pasteKeys: string,
 ): string =>
-  `Codebook copies ${requestNameOf(runKind)} for this project to the clipboard, which replaces what is there, and opens Codex. Paste it into a new chat there (${pasteKeys}) and press Enter to start it; your other chats stay in its history.`
+  `Codebook copies ${requestNameOf(runKind)} for this project to the clipboard, which replaces what is there, and opens Codex. Paste it into a new chat there (${pasteKeys}) and press Enter to start it; your other Codex chats stay in the history.`
 
 /**
  * Words what the learner does once a Wiki request is on the clipboard and Codex is open.
  * Called by {@link activate} for the notice right after {@link handWikiRequestToCodex} ended as `working`.
  * @param runKind - Whether the request is for a generation or an update.
  * @param pasteKeys - The keys that paste on the learner's computer ({@link pasteKeysOf}).
- * @returns The sentence.
- * @example codexPasteNotice('generate', 'Ctrl+V') // => 'Codebook copied the generate request and opened Codex. Paste it into a new chat there (Ctrl+V) and press Enter to start it.'
+ * @returns The sentence. It says that the clipboard was replaced, because an update from the Command Palette or the LLM Wiki view asks for no confirmation that could say so before.
+ * @example codexPasteNotice('generate', 'Ctrl+V') // => 'Codebook copied the generate request, which replaced what was on the clipboard, and opened Codex. Paste it into a new chat there (Ctrl+V) and press Enter to start it.'
  */
 export const codexPasteNotice = (
   runKind: WikiRunKind,
   pasteKeys: string,
 ): string =>
-  `Codebook copied ${requestNameOf(runKind)} and opened Codex. Paste it into a new chat there (${pasteKeys}) and press Enter to start it.`
+  `Codebook copied ${requestNameOf(runKind)}, which replaced what was on the clipboard, and opened Codex. Paste it into a new chat there (${pasteKeys}) and press Enter to start it.`
 
 /**
  * Lists the two steps that bring a text to Codex: a new chat opens, then the text is copied.

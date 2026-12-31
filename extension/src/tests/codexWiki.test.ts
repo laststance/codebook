@@ -107,7 +107,7 @@ test('Generate LLM Wiki copies the request for Codex, opens a new chat, says to 
   assert.deepEqual(project.writtenSettings, ['user: wikiChat=codex'])
   assert.match(
     project.confirmationDetails[0] ?? '',
-    /Codebook copies the generate request for this project to the clipboard, which replaces what is there, and opens Codex\. Paste it into a new chat there \((⌘V|Ctrl\+V)\) and press Enter to start it; your other chats stay in its history\. Keep Codex open in case it asks you to approve a command; it uses the account you signed in to Codex with\./,
+    /Codebook copies the generate request for this project to the clipboard, which replaces what is there, and opens Codex\. Paste it into a new chat there \((⌘V|Ctrl\+V)\) and press Enter to start it; your other Codex chats stay in the history\. Keep Codex open in case it asks you to approve a command; it uses the account you signed in to Codex with\./,
   )
   assert.deepEqual(project.skillCalls, ['ensure-codex'])
   assert.equal(project.clipboard.length, 1)
@@ -119,7 +119,7 @@ test('Generate LLM Wiki copies the request for Codex, opens a new chat, says to 
   assert.deepEqual(project.chatRequests, [])
   assert.match(
     project.notices[0] ?? '',
-    /^Codebook copied the generate request and opened Codex\. Paste it into a new chat there \((⌘V|Ctrl\+V)\) and press Enter to start it\.$/,
+    /^Codebook copied the generate request, which replaced what was on the clipboard, and opened Codex\. Paste it into a new chat there \((⌘V|Ctrl\+V)\) and press Enter to start it\.$/,
   )
   assert.equal(row?.description, 'Copied for Codex · 0 min')
   assert.equal(statusBar, 1)
