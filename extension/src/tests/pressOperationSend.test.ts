@@ -596,6 +596,41 @@ test('a press is refused with nothing sent when focus moved since the check', as
 })
 
 // Value: protects=refusal messages name an element by tag, type, id and name only, cut at 64 characters, and carry the path to fix; fails_when=a value or text leaks, a long attribute is not cut, or a path is wrong; no_claim=the page's attributes (real Chrome tests)
+// Value: protects=a chat whose key was refused because the focus moved: it reads which element to name, also when it had named one already; fails_when=the advice for a press without a selector stands there for one with a selector, or the other way round; no_claim=when the focus moved
+test('a key refused because the focus moved says what to name instead', () => {
+  // Arrange
+  const moved = {
+    index: 1,
+    title: 'Open',
+    element: { tagName: 'body' },
+    focusBefore: { tagName: 'button', id: 'menu' },
+    focusAfter: { tagName: 'input', id: 'search' },
+  }
+
+  // Act
+  const refusals = [
+    describePressRefusal('press-focus-changed', moved),
+    describePressRefusal('press-focus-changed', {
+      ...moved,
+      selector: '#menu',
+    }),
+  ]
+
+  // Assert
+  assert.deepEqual(refusals, [
+    {
+      message:
+        'Operation 1 (Open) was not sent: focus moved from <button id="menu"> to <input id="search"> between the check and the send. Nothing was sent. Name the element the key is meant for with operations[0].selector; Codebook then focuses it right before the key.',
+      path: 'operations[0]',
+    },
+    {
+      message:
+        'Operation 1 (Open) was not sent: focus moved from <button id="menu"> to <input id="search"> between the check and the send. Nothing was sent. Codebook had focused #menu, and the page moved the focus on: if the key is meant for the element that has it then, name that one with operations[0].selector.',
+      path: 'operations[0].selector',
+    },
+  ])
+})
+
 test('press refusal messages name elements without values and point at the field to fix', () => {
   // Arrange
   const longId = 'x'.repeat(80)
