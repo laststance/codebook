@@ -2,7 +2,7 @@
 name: codebook
 description: Explain live code paths, save or replay learning, or write and update a Wiki (DeepWiki) of the codebase open in this editor.
 metadata:
-  version: "1.1.29"
+  version: "1.1.30"
 ---
 
 # Codebook

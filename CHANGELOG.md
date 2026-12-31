@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.2.215.0] - 2026-12-31 (development candidate)
+
+Cycle 0230 ([Issue #571](https://github.com/laststance/codebook/issues/571)). **A project that you rename, move or clone keeps its Wiki.** Before, each of these made it another project's, and the only way out was to write it anew. Checked in VS Code and Cursor on macOS with two projects that Codebook had never seen.
+
+### Fixed
+
+- **After a rename or a move, in a clone of a repository with a committed Wiki and in a second worktree** the Wiki opens in the reader, its links open your files there, and it counts as current while its sources are unchanged. The next update that has something to change writes the new path.
+- **Each checkout has its own Wiki.** What a stopped publish left at the old place is put aside and never carried out in the new one.
+- **A page that differs from what was published is named,** with the command that brings it back from Git, or with the way on where Git does not have it, instead of `The Wiki publication record is invalid`. The same after a merge of two checkouts that both updated the Wiki.
+- An extension's popup opens on a busy computer too: Codebook's browser no longer slows a page that it takes for a background one.
+
+### Changed
+
+- **The Wiki of a repository that somebody else wrote** gets no say over your editor: its page sends no question that you did not type and reaches no other site, and no path or pattern it names keeps Codebook busy or is looked up on your disk.
+- **What a Wiki leaves out** is named by a file, a folder, or a pattern with `*`, `**`, `?`, `{a,b}` and `[a-z]`. The publisher refuses any other form; a Wiki that holds one reads as "freshness unknown" and answers no question until it is updated.
+- The view's date is the day on which the Wiki was generated, also in a clone made later. Skill 1.1.30.
+
 ## [0.2.214.0] - 2026-12-31 (development candidate)
 
 Cycle 0228 ([Issue #559](https://github.com/laststance/codebook/issues/559)). **Explain code, save replays and write the Wiki from the Codex extension in VS Code,** the third chat there beside Copilot Chat and the Claude Code extension. Checked in VS Code on macOS with two projects that Codebook had never seen.
