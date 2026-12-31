@@ -283,7 +283,7 @@ const PRESS_REFUSAL_ROWS: Record<
   'press-focus-changed': {
     when: 'Focus moved between the check and the send, so nothing was sent.',
     path: 'operations[i], or operations[i].selector when the press declares a selector',
-    fix: 'Name the element the key is meant for with operations[i].selector; Codebook then focuses it right before the key.',
+    fix: 'Name the element the key is meant for with operations[i].selector; Codebook then focuses it right before the key. With a selector declared, the page itself moved the focus on after that: name the element that has it then, if the key is meant for that one.',
   },
   'press-focus-in-frame': {
     when: 'The focus or the declared target is a frame (iframe, frame, object or embed) whose content Codebook cannot read.',
@@ -587,7 +587,7 @@ export function operationsHelp() {
             PRESS_REFUSAL_ROWS[reason],
           ]),
         ),
-        pausedPage: `A press that meets a paused page waits up to ${REPOSITORY_ADAPTER_PAUSE_LIMIT_MS / MILLISECONDS_PER_SECOND} s for a pause that ends by itself. On a page that stays paused it fails with RUN_FAILED_UNEXPECTEDLY, sent "not-sent", and a message that names the page as paused at the press.`,
+        pausedPage: `A press that meets a paused page waits up to ${REPOSITORY_ADAPTER_PAUSE_LIMIT_MS / MILLISECONDS_PER_SECOND} s for a pause that ends by itself, and then looks again at the element that has the focus and at the after conditions of the press. On a page that stays paused it fails with RUN_FAILED_UNEXPECTEDLY, sent "not-sent", and a message that names the page as paused at the press.`,
       },
       recovery:
         'An invalid declaration (rejected at start, nothing sent) is repaired with one corrected codebook_start. While the run resource shows operationRefused, send the operation corrected in the same run. After another refusal or a failure once earlier operations were sent, sideEffects reads unknown: tell the learner what ran and the exact fix, and run the flow again only when the learner asks.',

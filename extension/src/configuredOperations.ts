@@ -135,7 +135,7 @@ export interface OperationPort {
 export interface OperationSendHooks {
   /** Called synchronously right before the first input event is sent; the run marks the operation dispatched here. */
   beforeInput(): void
-  /** Called by a press right after its send-time focus step and before the paused-page guard and `beforeInput`; throws the run's refusal when the press's own `after` conditions hold by then (the focus handler may have satisfied them). */
+  /** Called by a press after its send-time focus step, each time it looks at the page right before its key ({@link lookRightBeforeKey}); throws the run's refusal when the press's own `after` conditions hold by then (the focus handler may have satisfied them). */
   beforeKey?(): Promise<void>
   /** Told how far a text typed key by key got, each time before a key can pause the page ({@link typeKeyByKey}). */
   typing?(progress: TypingProgress): void
@@ -1530,7 +1530,7 @@ type PressContext = {
 
 /**
  * Reads the element a press would reach from the owned page, optionally applying the focus to the declared target first.
- * Called by {@link preparePressOperation} (`focus: false`) and by {@link sendPress} (`focus: true`).
+ * Called by {@link preparePressOperation} (`focus: false`), by {@link sendPress} (`focus: true`) and by {@link lookRightBeforeKey} (`focus: true` without a selector, which only compares).
  * @param port - What the run lets the engine use.
  * @param selector - The declared target, or `undefined` for the page's focused element.
  * @param focus - Whether the page focuses the target before it reads.
@@ -1721,24 +1721,27 @@ async function releaseWhenPageRuns(
 
 /**
  * Gives a pause that ends by itself the time to: one that the debugger makes for its own work, and a hit of a stop from before the input, which the run lets go on.
- * Called by {@link sendPress} before each look that would refuse the press. A page that still stands afterwards is refused by the caller, which looks once more in the turn of its request.
+ * Called by {@link sendPress} before it focuses, and by {@link lookRightBeforeKey}: the code of the page runs on after such a pause, so what was read before it is read again.
  * @param port - What the run lets the engine use.
- * @returns Once the page runs, or after {@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS}, the longest such a pause lasts.
- * @throws When the run ends meanwhile.
- * @example await untilPassingPauseEnds(port) // returns at once on a page that runs
+ * @param context - The press, for its refusal.
+ * @param untilMs - When the wait ends, on the clock of `performance.now()`; {@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS} from now without it, the longest such a pause lasts.
+ * @throws {@link OperationRefusal} `RUN_FAILED_UNEXPECTEDLY` when the page still stands then; the run's own error when it ended meanwhile.
+ * @example await untilPassingPauseEnds(port, context) // returns at once on a page that runs
  */
-async function untilPassingPauseEnds(port: OperationPort): Promise<void> {
-  const startedAt = performance.now()
-  while (
-    port.isPagePaused() &&
-    performance.now() - startedAt < REPOSITORY_ADAPTER_PAUSE_LIMIT_MS
-  )
+async function untilPassingPauseEnds(
+  port: OperationPort,
+  context: PressContext,
+  untilMs = performance.now() + REPOSITORY_ADAPTER_PAUSE_LIMIT_MS,
+): Promise<void> {
+  while (port.isPagePaused() && performance.now() < untilMs)
     await port.sleep(OPERATION_SETTLE_POLL_MS)
+  port.assertCurrent()
+  if (port.isPagePaused()) throw pausedPressRefusalOf(context)
 }
 
 /**
  * Builds the refusal of a press that met a paused page before its key.
- * Called by {@link sendPress} before the send-time focus read and again right before `keyDown`.
+ * Called by {@link untilPassingPauseEnds} and {@link lookRightBeforeKey}.
  * @param context - The press operation and its 1-based index.
  * @returns The `RUN_FAILED_UNEXPECTEDLY` refusal with `sent: 'not-sent'`.
  * @example throw pausedPressRefusalOf(context)
@@ -1788,10 +1791,8 @@ async function sendPress(
   hooks: OperationSendHooks,
 ): Promise<void> {
   const cdp = await port.pageCdp()
-  await untilPassingPauseEnds(port)
-  port.assertCurrent()
   // A paused page cannot answer the focus read: refuse before it waits for the request timeout.
-  if (port.isPagePaused()) throw pausedPressRefusalOf(context)
+  await untilPassingPauseEnds(port, context)
   const reading = await readPressFocus(port, context.operation.selector, true)
   // The focus step ran in the page when a declared target was resolved (focusable or refusing the focus).
   const hasFocusStepRun =
@@ -1808,7 +1809,69 @@ async function sendPress(
 }
 
 /**
- * Sends the key of a press after its send-time focus read: refusals, the recheck of `after`, the paused-page guard, `keyDown`, `keyUp`, acknowledgement.
+ * Refuses a press for what the page reports of the element its key would go to.
+ * Called by {@link sendFocusedPress} for the reading of the focus step, and by {@link lookRightBeforeKey} for each later one.
+ * @param context - The press and its index.
+ * @param reading - The page's reading.
+ * @param expected - The element that was checked before, which has to be the very same one; absent for the reading that sets the focus.
+ * @throws {@link OperationRefusal} `INPUT_NOT_ACCEPTED`; nothing was sent.
+ * @example assertPressRecipient(context, reading, checked) // throws press-focus-changed once another button has the focus
+ */
+function assertPressRecipient(
+  context: PressContext,
+  reading: PressFocusReading,
+  expected?: Required<PressElementIdentity>,
+): void {
+  const refusal = refusalReasonOfPressReading(
+    reading,
+    context.operation.selector !== undefined,
+  )
+  if (refusal !== undefined) throw pressRefusalOf(context, refusal, reading)
+  if (!expected) return
+  // The host is left out: the read of a declared target names the target there, the read of the focused element what has the focus.
+  const attributesOf = (element: PressElementIdentity): string =>
+    JSON.stringify([element.tagName, element.type, element.id, element.name])
+  // Two elements can look the same, so the page itself says whether this is the one it remembers.
+  if (
+    reading.isSameRecipient === false ||
+    attributesOf(identityOfPressReading(reading)) !== attributesOf(expected)
+  )
+    throw pressRefusalOf(context, 'press-focus-changed', reading, expected)
+}
+
+/**
+ * Looks at the page for the last time before the key: it runs, the press's own `after` does not hold yet, and the key goes to the element that was checked.
+ * Why it exists: each of these reads yields to the page, and code that runs on after a pause can move the focus or show the result. So all of them are read after the last pause, and again when one came meanwhile.
+ * Called by {@link sendFocusedPress}, which sends the key in the turn in which this returns.
+ * @param port - What the run lets the engine use.
+ * @param context - The press and its index.
+ * @param recipient - The element that was checked.
+ * @param beforeKey - The run's check of `after` ({@link OperationSendHooks.beforeKey}).
+ * @throws {@link OperationRefusal} when one of them is not so, or the page kept pausing for {@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS}; nothing was sent.
+ * @example await lookRightBeforeKey(port, context, recipient, hooks.beforeKey)
+ */
+async function lookRightBeforeKey(
+  port: OperationPort,
+  context: PressContext,
+  recipient: Required<PressElementIdentity>,
+  beforeKey: OperationSendHooks['beforeKey'],
+): Promise<void> {
+  const untilMs = performance.now() + REPOSITORY_ADAPTER_PAUSE_LIMIT_MS
+  for (;;) {
+    await untilPassingPauseEnds(port, context, untilMs)
+    const pausesBefore = port.pagePauseCount()
+    await beforeKey?.()
+    // Without a selector the page compares its focused element with the one it remembers, and moves no focus.
+    const reading = await readPressFocus(port, undefined, true)
+    assertPressRecipient(context, reading, recipient)
+    if (!port.isPagePaused() && port.pagePauseCount() === pausesBefore) return
+    // A page that pauses again and again is never seen as it is when the key comes.
+    if (performance.now() >= untilMs) throw pausedPressRefusalOf(context)
+  }
+}
+
+/**
+ * Sends the key of a press after its send-time focus read: refusals, the last look at the page, `keyDown`, `keyUp`, acknowledgement.
  * Called by {@link sendPress}.
  * @param send - The port, the page channel, the press, the identity at preparation and the send-time reading.
  * @param hooks - The run's moments of the input.
@@ -1827,17 +1890,9 @@ async function sendFocusedPress(
 ): Promise<void> {
   const { port, cdp, context, preparedFocus, reading } = send
   const { operation, event } = context
-  const hasSelector = operation.selector !== undefined
-  const refusal = refusalReasonOfPressReading(reading, hasSelector)
-  if (refusal !== undefined) throw pressRefusalOf(context, refusal, reading)
-  const identity = identityOfPressReading(reading)
-  // Without a selector the key goes to whatever holds the focus, so it must still be the element the preparation classified, not one that only looks like it.
-  if (
-    !hasSelector &&
-    (reading.isSameRecipient === false ||
-      JSON.stringify(identity) !== JSON.stringify(preparedFocus))
-  )
-    throw pressRefusalOf(context, 'press-focus-changed', reading, preparedFocus)
+  // Without a selector the key goes to whatever holds the focus, so it must still be the element the preparation classified.
+  const isFocusSet = operation.selector !== undefined
+  assertPressRecipient(context, reading, isFocusSet ? undefined : preparedFocus)
   const { text: _text, unmodifiedText: _unmodifiedText, ...keyUpFields } = event
   let isKeyUpIssued = false
   const sendEvent = (
@@ -1851,12 +1906,13 @@ async function sendFocusedPress(
       timeoutMs,
     )
   }
-  // The focus step can have satisfied the press's own after conditions: the run checks them again before any key.
-  await hooks.beforeKey?.()
-  await untilPassingPauseEnds(port)
-  port.assertCurrent()
-  // The pause read, the run's moment and the request share one synchronous turn.
-  if (port.isPagePaused()) throw pausedPressRefusalOf(context)
+  await lookRightBeforeKey(
+    port,
+    context,
+    identityOfPressReading(reading),
+    hooks.beforeKey,
+  )
+  // The last pause read, the run's moment and the request share one synchronous turn.
   hooks.beforeInput()
   try {
     await sendEvent('keyDown', REPOSITORY_RUN_TIMEOUT_MS)

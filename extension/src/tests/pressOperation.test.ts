@@ -453,3 +453,34 @@ document.addEventListener('keydown', (event) => window.events.push({ type: 'keyd
   assert.equal(failure.sent, 'not-sent')
   assert.deepEqual(await read(page, 'window.events'), [])
 })
+
+// Value: protects=the same for a key that names its control: the element that took the focus is remembered in the page itself, so a second one that looks the same gets no key; fails_when=the last look before the key compares attributes alone, or knows nothing of a declared target; no_claim=none beyond protects
+test('a press on a declared control is refused when the page moves the focus to one that looks the same', async (context) => {
+  // Arrange: the page moves the focus on a moment after the first button got it.
+  const page = await openRealChromePage(
+    context,
+    `<!doctype html><body><button class="first" type="button">Same</button><button type="button">Same</button><script>
+window.events = [];
+document.addEventListener('keydown', (event) => window.events.push(event.key), true);
+</script></body>`,
+  )
+  if (!page) return
+  const prepared = await prepareOperation(portOf(page), {
+    index: 1,
+    total: 1,
+    operation: open('Enter', '.first'),
+  })
+  // Act
+  const failure = await prepared
+    .send({
+      ...HOOKS,
+      beforeKey: async () => {
+        await read(page, 'document.querySelectorAll("button")[1].focus()')
+      },
+    })
+    .catch((error) => error)
+  // Assert
+  assert.ok(failure instanceof OperationRefusal)
+  assert.equal(failure.reason, 'press-focus-changed')
+  assert.deepEqual(await read(page, 'window.events'), [])
+})
