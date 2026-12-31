@@ -30,6 +30,13 @@ import { checkedDefinitionOf } from './configuredBrowserRun/checkedDefinitionOf'
 import { LaravelRun } from './configuredBrowserRun/laravelRun'
 import { createLaravelRunHost } from './configuredBrowserRun/laravelRunHost'
 import type { LaravelRunParts } from './configuredBrowserRun/laravelRunParts'
+import {
+  missedStopReason,
+  unwatchedStopReason,
+  type MissedStopFacts,
+  type StopExplanation,
+  type UnreachedStop,
+} from './configuredBrowserRun/missedStops'
 import { PageStops } from './configuredBrowserRun/pageStops'
 import { createPageStopsHost } from './configuredBrowserRun/pageStopsHost'
 import { PageWay, type PageRedirect } from './configuredBrowserRun/pageWay'
@@ -375,7 +382,6 @@ import {
   handlersInModulesOf,
   type HandlerStop,
   type RouteHandlerStop,
-  type StopMark,
   type ServerAttachTarget,
   type ServerHitVerdict,
   type ServerMatch,
@@ -529,7 +535,7 @@ import { nextServerOnlyStopMessage } from './utils/nextServerOnlyStopMessage'
 import { OperationAfterTimeoutError } from './utils/operationAfterTimeoutError'
 import { operationRefusalText } from './utils/operationRefusalText'
 import { operationRefusedOf } from './utils/operationRefusedOf'
-import { otherPageCopyNote, otherServerCopyNote } from './utils/otherCopyNote'
+import { otherServerCopyNote } from './utils/otherCopyNote'
 import { otherSiteWords, type SessionOfRun } from './utils/otherSiteWords'
 import { OutstandingPageRequests } from './utils/outstandingPageRequests'
 import {
@@ -846,35 +852,6 @@ interface ConfiguredBrowserOptions {
  * @example 2 // the third stop the run pauses at
  */
 type PauseOrderIndex = Named<number, 'PauseOrderIndex'>
-
-/** A declared stop the run can go on without once its wait is over ({@link StopNotReached}), with what releases it. */
-interface UnreachedStop {
-  declaredIndex: StopIndex
-  participant: Participant
-  /** `<path>:<line>` as declared. */
-  place: string
-  /** The stop's own breakpoint; absent for a later stop of the operation that was never armed, and for a stop in PHP. */
-  breakpoint: OwnedRepositoryBreakpoint | undefined
-  /** The mark of a stop in PHP: retiring it is all it takes, since PHP's debugger holds the breakpoint and no page or Node process knows of it. */
-  mark?: StopMark
-  /** The stop on the same line that this one waited for; absent once it had a breakpoint of its own. */
-  waitsBehind: StopIndex | undefined
-  /** Says why the stop was not reached, given the stops the run goes on without. Asked once the release is settled, since a stop that comes late changes what is true of the others. */
-  explain: (givenUp: ReadonlySet<StopIndex>) => StopExplanation
-}
-
-/** Why a stop was not reached, as the chat and the saved study read it. */
-type StopExplanation = Pick<StopNotReached, 'reason' | 'serverRender'>
-
-/** What a deadline knew of a declared stop, read before the release takes the breakpoint and what the debugger said of it away. */
-interface MissedStopFacts {
-  /** The stop that was continued last, from which the time that has passed counts. */
-  previous: PreparedStop | undefined
-  /** Where the debugger had moved the breakpoint to. */
-  moved: ReturnType<StopBinding['movedPlace']>
-  /** What the debugger had said of a server stop's breakpoint. */
-  registration: ReturnType<StopBinding['unboundServerRegistration']>
-}
 
 /** Owns one configured browser operation and its exact source/pause receipts through the shared Study lifecycle. @example await new ConfiguredBrowserRun(options).prepare() */
 export class ConfiguredBrowserRun implements StudyRuntime {
@@ -20387,23 +20364,29 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const stops = moduleStopsOf(this.stops.slice(this.stopIndex))
       .filter((stop) => afterOperationOf(stop) === index)
       .map((stop): UnreachedStop => {
-        const isArmed = this.armedStops.has(stop)
+        const isArmed = this.armedStops.has(stop),
+          previous = this.stopsPausedSoFar().at(-1),
+          earlier = isArmed ? undefined : this.stopsBehindSamePlace.get(stop)
         const facts: MissedStopFacts = {
-          previous: this.stopsPausedSoFar().at(-1),
+          place: this.stopBinding.declaredAt(stop),
+          index,
+          continuedPlace:
+            previous && afterOperationOf(previous) === index
+              ? this.stopBinding.declaredAt(previous)
+              : undefined,
+          earlierPlace: earlier && this.stopBinding.declaredAt(earlier),
           moved: this.stopBinding.movedPlace(stop),
           registration: this.stopBinding.unboundServerRegistration(stop),
         }
         return {
           declaredIndex: stop.declaredIndex,
           participant: stop.participant,
-          place: this.stopBinding.declaredAt(stop),
+          place: facts.place,
           breakpoint: isArmed ? stop.breakpoint : undefined,
-          waitsBehind: isArmed
-            ? undefined
-            : this.stopsBehindSamePlace.get(stop)?.declaredIndex,
+          waitsBehind: earlier?.declaredIndex,
           explain: (givenUp) =>
             this.withServerFacts(() =>
-              this.notReachedReason(stop, index, facts, givenUp),
+              this.notReachedReason(stop, facts, givenUp),
             ),
         }
       })
@@ -20475,61 +20458,26 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
   }
   /**
-   * Says what the run knows about a stop its operation did not reach, for {@link stopsToGiveUp}; it claims only the time in which the stop was watched, never that the line cannot run.
+   * Says what the run knows about a stop its operation did not reach, for {@link stopsToGiveUp}: why it had no breakpoint, what a server render may have done, or in which time it was watched.
    * @param stop - The stop.
-   * @param index - The operation (1-based) the stop was declared after.
    * @param facts - What was known when the time had passed.
    * @param givenUp - The stops the run goes on without.
    * @returns One or two sentences.
-   * @example this.notReachedReason(stop, 3, facts, new Set([3])) // 'Declared stop src/item-row.tsx:8 was not reached in the 20 s after operation 3 was accepted.'
+   * @example this.notReachedReason(stop, facts, new Set([3])) // 'Declared stop src/item-row.tsx:8 was not reached in the 20 s after operation 3 was accepted.'
    */
   private notReachedReason(
     stop: ModuleStop,
-    index: OperationNumber,
-    { previous, moved, registration }: MissedStopFacts,
+    facts: MissedStopFacts,
     givenUp: ReadonlySet<StopIndex>,
   ): string {
-    const place = this.stopBinding.declaredAt(stop)
-    if (!this.armedStops.has(stop)) return this.notWatchedReason(stop, index)
+    if (!this.armedStops.has(stop))
+      return unwatchedStopReason(stop, facts, this.definition.configuration)
     // The text of a server render names what it may have run in, and a Pages stop's the hits the run resumed.
-    if (isRenderStopAfterOperation(stop))
-      return withoutRefusalCode(
-        this.afterOperationNotReachedText(stop, 'not-hit', givenUp),
-      )
-    const isAfterStop =
-        previous !== undefined && afterOperationOf(previous) === index,
-      seconds = ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND,
-      lateNote = lateArmingNote(stop),
-      since = isAfterStop
-        ? `after the pause at ${this.stopBinding.declaredAt(previous)} was continued${lateNote ? '' : `, nor earlier in operation ${index}`}`
-        : `after operation ${index} was accepted`,
-      opening = `Declared stop ${place} was not reached in the ${seconds} s ${since}.${lateNote}${otherPageCopyNote(stop, this.participants.browser.scriptUrls)}`
-    if (moved)
-      return `${opening} Its breakpoint stood at ${moved.line}:${moved.column}.`
-    // Without a verified breakpoint the missing pause says nothing about the line.
-    return !registration || registration.status === 'bound'
-      ? opening
-      : `${opening} The debugger had not verified its breakpoint (${registration.status}), so this does not show whether the line ran.`
-  }
-  /**
-   * Says why no breakpoint of a stop stood while its operation ran ({@link nextStopToArm}), so that nothing is claimed about its line. Called by {@link notReachedReason}.
-   * @param stop - The stop, which was never armed.
-   * @param index - The operation (1-based) the stop was declared after.
-   * @returns One or two sentences.
-   * @example this.notWatchedReason(stop, 1) // 'Declared stop src/cart.ts:9 (stop 3 of 3) was not watched: declared stop src/cart.ts:9 (stop 1 of 3) on the same line comes first, and it was not reached.'
-   */
-  private notWatchedReason(stop: ModuleStop, index: OperationNumber): string {
-    const place = this.stopBinding.declaredAt(stop),
-      earlier = this.stopsBehindSamePlace.get(stop)
-    if (earlier)
-      return `Declared stop ${place} was not watched: declared stop ${this.stopBinding.declaredAt(earlier)} on the same line comes first, and it was not reached.`
-    return stop.script
-      ? `Declared stop ${place} was not watched: the page loaded its file only after operation ${index} was sent, when no breakpoint could stand there yet. This does not show whether the line ran.`
-      : moduleNotLoadedReason(
-          { place, declaredIndex: stop.declaredIndex },
-          this.definition.configuration,
-          `when operation ${index} was sent`,
+    return isRenderStopAfterOperation(stop)
+      ? withoutRefusalCode(
+          this.afterOperationNotReachedText(stop, 'not-hit', givenUp),
         )
+      : missedStopReason(stop, facts, this.participants.browser.scriptUrls)
   }
   /**
    * Gives up the stops their operation did not reach and goes on with the operation: retires their breakpoints, asks each participant once more for a pause made before that, then lists the stops as not reached and lets {@link settleOperation} check the operation's `after`.
