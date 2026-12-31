@@ -240,3 +240,25 @@ test('the PATH of Windows keeps its own name', () => {
     Path: `${dirname(process.execPath)}${delimiter}/no/node/here`,
   })
 })
+
+// Value: protects=what a build starts as `node` is the Node that runs the project, also where the PATH looks into the build's own folder first; fails_when=a relative folder is looked up from the editor's folder, which holds no node
+test('a PATH with a relative folder first gets the configured node in front', () => {
+  // Arrange
+  const nodeFolder = dirname(process.execPath)
+  const paths = [
+    ['tools/bin', nodeFolder, '/usr/bin'].join(delimiter),
+    // An empty part is the present folder.
+    ['', nodeFolder].join(delimiter),
+  ]
+
+  // Act
+  const written = paths.map((PATH) => withNodeFirst({ PATH }, process.execPath))
+
+  // Assert
+  assert.deepEqual(written, [
+    {
+      PATH: [nodeFolder, 'tools/bin', nodeFolder, '/usr/bin'].join(delimiter),
+    },
+    { PATH: [nodeFolder, '', nodeFolder].join(delimiter) },
+  ])
+})

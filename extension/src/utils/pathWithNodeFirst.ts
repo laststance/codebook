@@ -1,13 +1,14 @@
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
 
 import { realPathOf } from './realPathOf'
 
 /** The file name of Node's program. */
 const NODE_PROGRAM = process.platform === 'win32' ? 'node.exe' : 'node'
 
-/** Gives the program that the bare name `node` starts under a `PATH`, by its real path. @example firstNodeOn('/node/bin:/usr/bin') // => '/node/bin/node' */
+/** Gives the program that the bare name `node` starts under a `PATH`, by its real path; nothing behind a relative folder (an empty one is the present folder), which another process looks up from where it stands. @example firstNodeOn('/node/bin:/usr/bin') // => '/node/bin/node' */
 function firstNodeOn(pathText: string): string | undefined {
-  for (const folder of pathText.split(delimiter).filter(Boolean)) {
+  for (const folder of pathText.split(delimiter)) {
+    if (!isAbsolute(folder)) return undefined
     const program = realPathOf(join(folder, NODE_PROGRAM))
     if (program !== undefined) return program
   }
