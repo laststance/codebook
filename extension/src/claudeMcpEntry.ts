@@ -20,7 +20,6 @@ import {
   CLAUDE_CLI_TIMEOUT_MS,
   CLAUDE_CONFIG_LINK_HOPS_MAX,
   CLAUDE_MANAGED_FILE_MAX_BYTES,
-  CLAUDE_MCP_RECORD_LIMIT_BYTES,
   CLAUDE_MCP_SERVER_NAME,
   CLAUDE_PROJECT_MCP_FILE_LIMIT_BYTES,
   CLAUDE_SETUP_CHECK_ENV,
@@ -34,24 +33,19 @@ import {
   refusalOfFailure,
   type LinkedFileRefusal,
 } from './utils/readLinkedFileWithinLimit'
-import { readRegularFileWithinLimit } from './utils/readRegularFileWithinLimit'
+import { readOwnRecord } from './utils/readOwnRecord'
+import { runMcpProgram } from './utils/runMcpProgram'
+import {
+  isSameStdioEntry,
+  shellWord,
+  type StdioEntrySpec,
+} from './utils/stdioEntry'
 import { systemErrorCode } from './utils/systemErrorCode'
 
 const executeFile = promisify(execFile)
 
-/** The fields of the error `execFile` throws when a command exits non-zero, was killed or never started. */
-const execFailureSchema = z.object({
-  code: z.unknown(),
-  killed: z.boolean().optional(),
-  stdout: z.string().default(''),
-  stderr: z.string().default(''),
-})
-
-/** The command and arguments of a stdio MCP entry, as Codebook asks Claude Code to run it. */
-export interface ClaudeMcpEntrySpec {
-  command: string
-  args: string[]
-}
+/** The command and arguments of the entry, as Codebook asks Claude Code to run it. */
+export type ClaudeMcpEntrySpec = StdioEntrySpec
 
 /** What the record of the entry Codebook added holds: the entry, and the Claude Code configuration file it was added to (`configPath` as Codebook spelled it, `configTarget` with every link resolved). Both file fields are absent in a record written before they existed: that record never proves that Codebook added an entry ({@link isRecordedEntry}), because it cannot say which file it was written for; it only lets Codebook clear a record whose entry is gone from the one file it could mean ({@link receiptNamesConfig}). `pending` marks a record written before `claude mcp add` ran: it says what Codebook is about to add, not that it added it, and only a successful add with a read-back of the entry replaces it with a record without the mark ({@link settleSuccessfulAdd}); a record that still carries the mark never proves that Codebook added an entry either. */
 export interface ClaudeMcpReceipt extends ClaudeMcpEntrySpec {
@@ -120,15 +114,6 @@ export type ClaudeMcpEntryRemoval =
  */
 export const claudeEntryReceiptPath = (storageRoot: string): string =>
   join(claudeMcpFolder(storageRoot), 'entry.json')
-
-/**
- * Quotes one argument for the manual command a refusal shows, so a path with a space or a shell character still pastes into a POSIX shell.
- * @param value - One argument of the entry.
- * @returns The value, in single quotes when it holds anything but letters, digits and `_@%+=:,./-`.
- * @example shellWord("/Library/Application Support/agent") // => "'/Library/Application Support/agent'"
- */
-const shellWord = (value: string): string =>
-  /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
 
 /**
  * The command a learner can run by hand when Codebook cannot run `claude mcp add` itself.
@@ -488,38 +473,22 @@ export async function locateClaudeProgram(
  * @param program - The Claude Code program ({@link locateClaudeProgram}).
  * @param args - The arguments after `claude mcp`.
  * @param homeRoot - The folder the command runs in.
- * @returns The command's stdout and stderr, also when it exited non-zero (`claude mcp add` of a name that exists does).
+ * @returns `failed` when the command exited non-zero (`claude mcp add` of a name that exists does); its output is dropped.
  * @throws A fixed sentence naming the verb, when the command could not start or timed out.
- * @example await runClaudeMcp('claude', ['add', '--scope', 'user', 'codebook', '--', '/usr/bin/node', '/storage/claude-mcp/launcher.cjs'], '/home/me') // => { output: 'Added stdio MCP server codebook to user config', failed: false }
+ * @example await runClaudeMcp('claude', ['add', '--scope', 'user', 'codebook', '--', '/usr/bin/node', '/storage/claude-mcp/launcher.cjs'], '/home/me') // => { failed: false }
  */
 async function runClaudeMcp(
   program: string,
   args: string[],
   homeRoot: string,
-): Promise<{ output: string; failed: boolean }> {
-  try {
-    const { stdout, stderr } = await executeFile(program, ['mcp', ...args], {
-      cwd: homeRoot,
-      timeout: CLAUDE_CLI_TIMEOUT_MS,
-      killSignal: 'SIGKILL',
-      windowsHide: true,
-      env: { ...process.env, [CLAUDE_SETUP_CHECK_ENV]: '1' },
-    })
-    return { output: `${stdout}\n${stderr}`, failed: false }
-  } catch (error) {
-    const result = execFailureSchema.safeParse(error)
-    // A command that ran and exited non-zero still answered; one that never started or was killed did not.
-    if (
-      !result.success ||
-      typeof result.data.code !== 'number' ||
-      result.data.killed
-    )
-      throw new Error(cliFailedSentence(args[0] ?? ''))
-    return {
-      output: `${result.data.stdout}\n${result.data.stderr}`,
-      failed: true,
-    }
-  }
+): Promise<{ failed: boolean }> {
+  return runMcpProgram(program, ['mcp', ...args], {
+    cwd: homeRoot,
+    timeoutMs: CLAUDE_CLI_TIMEOUT_MS,
+    env: { ...process.env, [CLAUDE_SETUP_CHECK_ENV]: '1' },
+  }).catch(() => {
+    throw new Error(cliFailedSentence(args[0] ?? ''))
+  })
 }
 
 /** The user scope of Claude Code's configuration file (`.claude.json`): the top-level `mcpServers` (Claude Code's MCP documentation, "Find your configuration on disk"). A key that is present and no object makes the file unreadable here; every other key, `projects` included, is left alone. */
@@ -1115,32 +1084,8 @@ export async function readClaudeMcpEntry(
 }
 
 /**
- * Tells whether an entry read back is the one a spec describes: the same command and the same arguments, element by element, so one argument that holds two words never equals two arguments.
- * @param entry - What {@link readClaudeMcpEntry} read, or a record (none is `undefined`).
- * @param spec - The entry Codebook added or wants to add, or another record.
- * @returns `true` when both are entries with an equal command and equal argument lists; `false` for `'missing'`, `'other'` and `undefined`.
- * @example isSameEntry({ command: 'node', args: ['a b'] }, { command: 'node', args: ['a', 'b'] }) // => false
- */
-const isSameEntry = (
-  entry: ClaudeMcpEntrySpec | 'missing' | 'other' | undefined,
-  spec: ClaudeMcpEntrySpec | undefined,
-): boolean =>
-  typeof entry === 'object' &&
-  spec !== undefined &&
-  entry.command === spec.command &&
-  entry.args.length === spec.args.length &&
-  entry.args.every((argument, index) => argument === spec.args[index])
-
-/** The system errors that tell Codebook holds no record at the record's path: nothing there (`ENOENT`), a link (`ELOOP`, which is never followed) and something that is no regular file on a system that cannot refuse it at the open (`ENOTREG`). Any other failure of the read leaves the record unknown. */
-const RECORD_ABSENT_CODES: ReadonlySet<string> = new Set([
-  'ENOENT',
-  'ELOOP',
-  'ENOTREG',
-])
-
-/**
  * Words the refusal for a record that exists and cannot be read, so the command stops with the record untouched instead of treating it as no record.
- * Called by {@link readRecordBytes}. A record that read as none would let a setup in another configuration file add its entry and overwrite the confirmed record of the first (the entry there would lose its owner), and would let a removal call Codebook's own entry the learner's.
+ * Called by {@link readReceipt}. A record that read as none would let a setup in another configuration file add its entry and overwrite the confirmed record of the first (the entry there would lose its owner), and would let a removal call Codebook's own entry the learner's.
  * @param path - The record's path.
  * @param code - The system error code of the failed read; empty when the failure had none.
  * @param retryCommand - The command that ended with this refusal, which the learner runs again.
@@ -1154,28 +1099,6 @@ const unreadableRecordError = (
 ): Error =>
   new Error(
     `Codebook could not read its record of its Claude Code MCP server named ${CLAUDE_MCP_SERVER_NAME} (${path}: ${code || 'read failed'}), so it changes nothing and keeps the record. Run ${retryCommand} again; if it fails again, make that file readable by your account.`,
-  )
-
-/**
- * Reads the bytes of the record through one open that follows no link and waits on no pipe ({@link readRegularFileWithinLimit}); called by {@link readReceipt}. {@link readLinkedFileWithinLimit} reads Claude Code's own configuration file through the same bounded open, but only after it resolved a link there, because Codebook writes nothing in that file; the record is Codebook's own file, so a link at it is never followed.
- * A link at the record would let a file the learner points it at name the entry Codebook owns, and a pipe would hold the read, the window-load refresh and every setup and removal queued behind it for ever. A record that exists and cannot be read (a disk error, no read right) is no such case: reading it as no record would let a setup in another configuration file add its entry and overwrite the confirmed record, so that read stops the command and leaves the file as it is.
- * @param path - The record's path ({@link claudeEntryReceiptPath}).
- * @param retryCommand - The command the refusal of an unreadable record names as the one to run again.
- * @returns The bytes of a regular file within {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}; `undefined` for a missing file, a link, a pipe, a device, a folder and a larger file.
- * @throws The sentence of {@link unreadableRecordError} when the file system fails the read with any error but a missing path, a link or a non-regular file.
- * @example await readRecordBytes('/private/claude-mcp/entry.json', 'Codebook: Set Up AI Chat') // => <Buffer 7b 22 63 6f …> for a regular file; undefined for a link or a pipe at that path
- */
-const readRecordBytes = (
-  path: string,
-  retryCommand: RetryCommandTitle,
-): Promise<Buffer | undefined> =>
-  readRegularFileWithinLimit(path, CLAUDE_MCP_RECORD_LIMIT_BYTES).catch(
-    (error: unknown) => {
-      const code = systemErrorCode(error)
-      // Nothing at the path, a link or something that is no regular file holds no record of Codebook's.
-      if (RECORD_ABSENT_CODES.has(code)) return undefined
-      throw unreadableRecordError(path, code, retryCommand)
-    },
   )
 
 /** The shape of the record: the entry, the two fields of the configuration file it was added to, which stand together or not at all (a record of one without the other is no record), and the mark of a record written before the add ({@link ClaudeMcpReceipt}). */
@@ -1205,9 +1128,9 @@ export async function readReceipt(
   storageRoot: string,
   retryCommand: RetryCommandTitle = SET_UP_COMMAND_TITLE,
 ): Promise<ClaudeMcpReceipt | undefined> {
-  const bytes = await readRecordBytes(
-    claudeEntryReceiptPath(storageRoot),
-    retryCommand,
+  const path = claudeEntryReceiptPath(storageRoot)
+  const bytes = await readOwnRecord(path, (code) =>
+    unreadableRecordError(path, code, retryCommand),
   )
   if (bytes === undefined) return undefined
   try {
@@ -1267,7 +1190,7 @@ const isRecordedEntry = (
 ): boolean =>
   receipt?.configPath !== undefined &&
   receipt.pending !== true &&
-  isSameEntry(entry, receipt) &&
+  isSameStdioEntry(entry, receipt) &&
   receiptNamesConfig(receipt, config, homeRoot)
 
 /**
@@ -1288,7 +1211,7 @@ const isUnprovenEntry = (
 ): boolean =>
   receipt !== undefined &&
   (receipt.configPath === undefined || receipt.pending === true) &&
-  isSameEntry(entry, receipt) &&
+  isSameStdioEntry(entry, receipt) &&
   receiptNamesConfig(receipt, config, homeRoot)
 
 /**
@@ -1376,7 +1299,7 @@ async function settleFailedAdd(
     throw new Error(
       claudeManagedExclusiveSentence(standing.exclusiveManagedFile),
     )
-  if (isSameEntry(standing.entry, spec)) {
+  if (isSameStdioEntry(standing.entry, spec)) {
     // An equal entry of another file (a `.config.json` took over, or a link was moved) is no result of the add that was aimed at this one: the file the add was aimed at was never looked at, and the run again reads the file in effect on its own.
     if (!isSameConfigFile(standing.config, place.config))
       throw unreadableConfigError(
@@ -1421,7 +1344,7 @@ const holdsAddedEntry = (
   config: ClaudeConfigIdentity,
 ): boolean =>
   isSameConfigFile(reading.config, config) &&
-  isSameEntry(reading.userEntry, spec)
+  isSameStdioEntry(reading.userEntry, spec)
 
 /**
  * Settles an `add` that exited 0 by reading the configuration file back: the record is confirmed only when the entry stands, equal to `spec`, in the user scope of the file the record names, and only then are the other scopes looked at.
@@ -1516,7 +1439,7 @@ async function addRecordedEntry(
       ...spec.args,
     ],
     homeRoot,
-  ).catch(() => ({ output: '', failed: true }))
+  ).catch(() => ({ failed: true }))
   return attempt.failed
     ? settleFailedAdd(spec, storageRoot, place)
     : settleSuccessfulAdd(spec, storageRoot, place)
@@ -1540,7 +1463,7 @@ const isRecordGone = (
 ): boolean =>
   receipt !== undefined &&
   (receipt.pending === true ||
-    (!isSameEntry(existing, receipt) &&
+    (!isSameStdioEntry(existing, receipt) &&
       receiptNamesConfig(receipt, config, homeRoot)))
 
 /**
@@ -1593,7 +1516,7 @@ export async function ensureClaudeMcpEntry(
     const outcome = await addRecordedEntry(program, spec, storageRoot, place)
     return outcome === 'added' ? 'added' : 'current'
   }
-  if (isSameEntry(existing, spec)) {
+  if (isSameStdioEntry(existing, spec)) {
     // A record of another entry in this file names an entry that is not there, and a pending record never showed that one was added: it goes, and the live entry stays unrecorded, so it is the learner's and the removal keeps it.
     if (isRecordGone(existing, receipt, config, homeRoot))
       await dropReceipt(storageRoot)
@@ -1681,7 +1604,7 @@ export async function removeClaudeMcpEntry(
     }
   }
   // A confirmed record of the file in effect, and a server there that is not the entry the record names (the learner edited it or replaced it): the entry Codebook added is gone, so the record is cleared, whatever the learner's server holds. The server stays as it is and is never reported removed. Keeping the record would hold a setup in another configuration file back for as long as the learner keeps their own server.
-  if (isConfirmed && !isSameEntry(userEntry, receipt)) {
+  if (isConfirmed && !isSameStdioEntry(userEntry, receipt)) {
     await dropReceipt(storageRoot)
     return { entry: 'record-cleared-entry-kept' }
   }

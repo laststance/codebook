@@ -30,6 +30,10 @@ export interface BridgeWords {
   notRunning: (projectDir: string) => string
   /** The window marked itself as one where AI chat is not set up for its folder; takes that folder. The chat reads it as the answer of every call until the setup stands ({@link serveIdleWindow}). Left out for a session no window owns, whose bridge ends with {@link notRunning}. */
   notSetUp?: (workspaceDir: string) => string
+  /** What the learner or the chat does once the setup has run, as the end of the sentence that {@link notSetUp} begins ({@link idleWindowSentence}); left out, the chat calls `codebook_status` again. */
+  afterSetUp?: string
+  /** `false` for a chat that keeps a server's list of tools for its later chats, unless the server forbids it: the one tool of a window without a setup must not be kept. */
+  areToolsCacheable?: false
   /** The instance was found but the connection failed; fixed on purpose, because a descriptor error can carry a credential. */
   connectFailed: string
   /** The sentences the agent reads once the window behind an established connection is gone; takes the window's folder and words only its last segment. Left out, the agent gets the transport's own failure, as the Claude Code extension's does. */
@@ -135,7 +139,7 @@ async function findWindow(
   if (found !== 'idle') return found && { selection: found, wasIdle: false }
   if (!words.notSetUp) return undefined
   const selection = await serveIdleWindow(
-    idleWindowSentence(words.notSetUp(projectDir)),
+    idleWindowSentence(words.notSetUp(projectDir), words.afterSetUp),
     (signal) =>
       selectDevinDescriptor(agentDir, projectDir, hostPid, {
         ...options,
@@ -143,6 +147,8 @@ async function findWindow(
         intervalMs: options.intervalMs ?? IDLE_WINDOW_LOOK_INTERVAL_MS,
         signal,
       }),
+    undefined,
+    { areToolsCacheable: words.areToolsCacheable },
   )
   return selection ? { selection, wasIdle: true } : 'closed'
 }

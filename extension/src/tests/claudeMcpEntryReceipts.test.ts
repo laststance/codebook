@@ -178,6 +178,10 @@ async function loadEntryAroundCommands(around: {
   return loadModule<typeof ClaudeMcpEntryModule>(
     resolve(__dirname, '../claudeMcpEntry.js'),
     { 'node:child_process': { ...childProcess, execFile } },
+    {},
+    {
+      './utils/runMcpProgram': resolve(__dirname, '../utils/runMcpProgram.js'),
+    },
   )
 }
 
@@ -564,7 +568,7 @@ async function loadEntryWhoseFirstRecordReadFails(
   return loadModule<typeof ClaudeMcpEntryModule>(
     resolve(__dirname, '../claudeMcpEntry.js'),
     {
-      './utils/readRegularFileWithinLimit': {
+      './readRegularFileWithinLimit': {
         ...readRegularFile,
         readRegularFileWithinLimit: async (path: string, limit: number) => {
           if (path === recordPath && !hasFailed) {
@@ -576,6 +580,10 @@ async function loadEntryWhoseFirstRecordReadFails(
           return readRegularFile.readRegularFileWithinLimit(path, limit)
         },
       },
+    },
+    {},
+    {
+      './utils/readOwnRecord': resolve(__dirname, '../utils/readOwnRecord.js'),
     },
   )
 }

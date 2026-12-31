@@ -47,8 +47,8 @@ import {
   API_VERSION,
   CANCEL_WIKI_RUN_COMMAND,
   CHANGE_WIKI_LOCATION_ACTION,
+  CLAUDE_CODE_EXTENSION_ID,
   CONNECTION_DESCRIPTOR_SUFFIX,
-  DEVIN_SKILL_COMMAND,
   EXTENSION_VERSION,
   GENERATE_ANYWAY_ACTION,
   GENERATE_CONFIRM_ACTION,
@@ -375,6 +375,7 @@ import { settledWithin } from './utils/settledWithin'
 import { shouldRegisterMcpProvider } from './utils/shouldRegisterMcpProvider'
 import { showPlainNotice, type NoticeSeverity } from './utils/showPlainNotice'
 import { showWikiChatWatchStatus } from './utils/showWikiChatWatchStatus'
+import { skillCommandOf } from './utils/skillCommandOf'
 import { skillHostLabel, type SkillHost } from './utils/skillHost'
 import { sleepUntilAborted } from './utils/sleepUntilAborted'
 import { SET_UP_AI_CHAT_COMMAND } from './utils/startOverBy'
@@ -388,7 +389,7 @@ import {
   type WikiRunInTheWay,
 } from './utils/startWikiRun'
 import { thrownMessage } from './utils/thrownMessage'
-import { trackClaudeCodeExtension } from './utils/trackClaudeCodeExtension'
+import { trackChatExtension } from './utils/trackChatExtension'
 import { unreadWikiUpdateEnd } from './utils/unreadWikiUpdateEnd'
 import { vscodeBridgeLaunch } from './utils/vscodeBridgeLaunch'
 import { waitForWikiPublish } from './utils/waitForWikiPublish'
@@ -667,7 +668,10 @@ export function activate(
   // The Command Palette shows the Devin and the Antigravity removal only while their key is true; every other editor leaves the keys unset, which reads as false.
   setEditorHostContext(vscode, editorKind)
   // The one lookup of the Claude Code extension; it keeps the key the palette reads for its removal command.
-  const claudeCode = trackClaudeCodeExtension(vscode, editorKind)
+  const claudeCode = trackChatExtension(vscode, editorKind, {
+    extensionId: CLAUDE_CODE_EXTENSION_ID,
+    contextKey: 'codebook.hasClaudeCode',
+  })
   context.subscriptions.push(claudeCode)
   /** The editor host as the LLM Wiki code names it ({@link WikiUpdateHost}). */
   const wikiHost: WikiUpdateHost = wikiHostOf(editorKind)
@@ -5461,7 +5465,7 @@ export function activate(
             isReplyRead: !isCursorHost,
             hasGitRepository,
             uncoveredPaths: run.uncoveredAtStart,
-            skillCommand: isDevinHost ? DEVIN_SKILL_COMMAND : undefined,
+            skillCommand: skillCommandOf(host),
             draftFolder,
           }),
         )
@@ -6032,7 +6036,7 @@ export function activate(
             // Nothing shows the Cursor CLI's reply to the learner, so its report is not asked for.
             isReplyRead: !isCursorHost,
             hasGitRepository: start.hasGitRepository,
-            skillCommand: isDevinHost ? DEVIN_SKILL_COMMAND : undefined,
+            skillCommand: skillCommandOf(host),
             draftFolder,
           }),
         )
@@ -6457,11 +6461,8 @@ export function activate(
               },
             })
             if (isAntigravityHost || isDevinHost) {
-              const skillCommand = isDevinHost
-                ? DEVIN_SKILL_COMMAND
-                : '/codebook'
               const query = wikiChatQuestion(
-                skillCommand,
+                skillCommandOf(wikiHost),
                 join(outputDirectory, WIKI_MANIFEST_FILE),
                 question,
                 earlierQuestionsOf(run.earlierTurns),

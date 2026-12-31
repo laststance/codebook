@@ -251,6 +251,10 @@ async function loadEntryAroundCommands(around: {
   return loadModule<typeof ClaudeMcpEntryModule>(
     resolve(__dirname, '../claudeMcpEntry.js'),
     { 'node:child_process': { ...childProcess, execFile } },
+    {},
+    {
+      './utils/runMcpProgram': resolve(__dirname, '../utils/runMcpProgram.js'),
+    },
   )
 }
 

@@ -830,6 +830,8 @@ export const LAUNCHER_POINTER_WAIT_MS = 10_000
 export const LAUNCHER_POINTER_POLL_MS = 250
 /** How Codebook's skill is called in a Codex chat; `/codebook` is no command there. */
 export const CODEX_SKILL_COMMAND = '$codebook'
+/** The capability by which a server tells Codex whether its list of tools may be handed to later chats; without it Codex keeps the list for 30 minutes (`codex-mcp/src/tool_catalog_cache.rs`). */
+export const CODEX_TOOL_CACHE_CAPABILITY = 'codex/tool-catalog-cache'
 /** Longest wait for the receipts check the Devin Desktop bridge runs before it opens a new upstream session after the first one expired. */
 export const DEVIN_BRIDGE_RECONNECT_CHECK_MS = 3_000
 /** How many receipts checks of one bridge may hang past their deadline at once; each check starts three file reads (the descriptor and the two receipts), so one hanging check holds three of libuv's four pool threads. While one hangs, a reconnect request fails at once without starting any read. */

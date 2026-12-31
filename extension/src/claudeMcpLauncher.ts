@@ -39,6 +39,10 @@ export interface LauncherHost {
   startPhrase?: string
   /** How long, in milliseconds, the launcher reads its pointer again while the pointer names a bridge file that is gone, before it says Codebook is gone; `0` says it at the first read. Left out, {@link LAUNCHER_POINTER_WAIT_MS}, which Antigravity's launcher uses; the Claude Code launcher gives `0`, so its bytes stay as every release wrote them. */
   pointerWaitMs?: number
+  /** Why a pointer can name a bridge file that is gone for a moment, as the launcher's comment on that wait begins; left out, the comment names Antigravity ({@link DEFAULT_POINTER_WAIT_REASON}). Read only by a launcher with a wait. */
+  pointerWaitReason?: string
+  /** The editor in which the learner reinstalls Codebook when its bridge cannot load; left out, the label names it. */
+  editor?: string
 }
 
 /** What the launcher's comment on the setup-check variable names as the starter of a health check when the editor's {@link LauncherHost} gives none. */
@@ -46,6 +50,10 @@ const DEFAULT_SETUP_CHECK_STARTER = "A command of Codebook's setup"
 
 /** What the launcher's comment on the pointer read names as one start of the server when the editor's {@link LauncherHost} gives none. */
 const DEFAULT_START_PHRASE = 'a start of this server'
+
+/** Why a launcher waits for its pointer, as its comment begins when the editor's {@link LauncherHost} gives no reason. */
+const DEFAULT_POINTER_WAIT_REASON =
+  'Antigravity starts this server at window load'
 
 /** The Claude Code extension's launcher, the one every release had; its two comment phrases keep the launcher's bytes as they were, so no window load rewrites the file of a Claude Code learner. */
 const CLAUDE_LAUNCHER_HOST: LauncherHost = {
@@ -61,13 +69,13 @@ const CLAUDE_LAUNCHER_HOST: LauncherHost = {
  * The part of the launcher's text that finds the bridge file its pointer names and starts it, leaving `bridge` as the launcher's variable and ending with the line that says the host's gone sentence when there is none; called by {@link launcherText} for every host.
  * With `waitMs` of `0` it reads the pointer once and loads the bridge it names, as every release of the Claude Code launcher has, and those bytes never change. With a wait it reads the pointer again every {@link LAUNCHER_POINTER_POLL_MS} for up to `waitMs` while the pointer names a bridge file that is gone, because Antigravity starts the configured server at window load, which can come before the window's Codebook has pointed the launcher at the installation an update put in place of the removed one. The same wait covers a bridge file that the update removes after the launcher found it and before it loaded it: a load that fails because that file is gone (a missing module naming it is no such failure while the file stands) reads the pointer again for what is left of the wait. An unreadable pointer, one that names no path, or one that names something that is no regular file is not waited for: no refresh of the pointer is on its way for those, so the launcher says the host's gone sentence at once.
  * The launcher with a wait also ends a bridge that fails to load for a reason of its own (a broken bundle, a module it lost) with exit 1 and one line that names the editor and no path, because Node's own report of that error prints a require stack with this machine's folders; the Claude Code launcher lets that error surface as it always has.
- * @param waitMs - The longest wait for a pointer that names a bridge file that is gone; `0` for none.
- * @param label - The editor as the load-failure line of a launcher with a wait names it ({@link LauncherHost.label}).
+ * @param host - The editor of the launcher: its wait ({@link LauncherHost.pointerWaitMs}, `0` for none) and the words of a bridge that cannot load.
  * @returns The launcher's source lines, each ending with a line break.
- * @example bridgeStartText(0, 'Claude Code').startsWith('let bridge\n') // => true, the Claude Code launcher's lookup
+ * @example bridgeStartText(CLAUDE_LAUNCHER_HOST).startsWith('let bridge\n') // => true, the Claude Code launcher's lookup
  */
-const bridgeStartText = (waitMs: number, label: string): string =>
-  waitMs <= 0
+const bridgeStartText = (host: LauncherHost): string => {
+  const waitMs = host.pointerWaitMs ?? LAUNCHER_POINTER_WAIT_MS
+  return waitMs <= 0
     ? `let bridge
 try {
   const pointer = readPointer(path.join(__dirname, 'current.json'))
@@ -89,7 +97,7 @@ else {
   }
 }
 `
-    : `// Antigravity starts this server at window load, which can come before that window's Codebook has pointed this launcher at the installation an update put in place of the removed one: a pointer that names a bridge file that is gone is read again for a while before it reads as gone.
+    : `// ${host.pointerWaitReason ?? DEFAULT_POINTER_WAIT_REASON}, which can come before that window's Codebook has pointed this launcher at the installation an update put in place of the removed one: a pointer that names a bridge file that is gone is read again for a while before it reads as gone.
 const POINTER_WAIT_MS = ${waitMs}
 const POINTER_POLL_MS = ${LAUNCHER_POINTER_POLL_MS}
 let bridge
@@ -123,7 +131,7 @@ const lookUpBridgeWithinWait = () => {
 }
 // One line without a path, written before the exit: Node's own report of a load error prints a require stack that names this machine's folders.
 const sayLoadFailed = () => {
-  fs.writeSync(2, ${JSON.stringify(`Codebook's ${label} bridge could not load; nothing ran. Reinstall or update Codebook in ${label}, then reload the window.\n`)})
+  fs.writeSync(2, ${JSON.stringify(`Codebook's ${host.label} bridge could not load; nothing ran. Reinstall or update Codebook in ${host.editor ?? host.label}, then reload the window.\n`)})
   process.exit(1)
 }
 const startBridge = () => {
@@ -149,6 +157,7 @@ const startBridge = () => {
 lookUpBridgeWithinWait()
 startBridge()
 `
+}
 
 /**
  * The text of the launcher: plain CommonJS with no dependency, so any Node can run it and no Codebook update changes it.
@@ -189,7 +198,7 @@ const readPointer = (file) => {
     fs.closeSync(descriptor)
   }
 }
-${bridgeStartText(host.pointerWaitMs ?? LAUNCHER_POINTER_WAIT_MS, host.label)}`
+${bridgeStartText(host)}`
 
 /**
  * The bridge file one installation of Codebook lets the launcher start; the Claude Code extension's and Antigravity's launchers both start it.
