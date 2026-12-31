@@ -8,6 +8,10 @@ import { loadModule } from './loadModule'
 const PARTS = [
   'laravelRun',
   'laravelRunHost',
+  'pagePauses',
+  'pagePausesHost',
+  'pageResumes',
+  'pageResumesHost',
   'pauseBinding',
   'pauseBindingHost',
   'phpStopsHost',

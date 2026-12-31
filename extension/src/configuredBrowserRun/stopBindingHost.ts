@@ -1,5 +1,8 @@
 import type { ConfiguredBrowserRun } from '../configuredBrowserRun'
 
+import type { PagePauses } from './pagePauses'
+import type { PageResumes } from './pageResumes'
+
 /**
  * What {@link StopBinding} reads and calls on the run it was cut out of.
  *
@@ -17,8 +20,8 @@ export interface StopBindingHost {
   readonly definition: ConfiguredBrowserRun['definition']
   readonly evidence: ConfiguredBrowserRun['evidence']
   readonly givenUpBreakpoints: ConfiguredBrowserRun['givenUpBreakpoints']
-  readonly judgeHeldBrowserStopsOf: ConfiguredBrowserRun['judgeHeldBrowserStopsOf']
-  readonly openPageResume: ConfiguredBrowserRun['openPageResume']
+  readonly judgeHeldBrowserStopsOf: PagePauses['judgeHeldBrowserStopsOf']
+  readonly openPageResume: PageResumes['openPageResume']
   readonly operation: ConfiguredBrowserRun['operation']
   readonly participants: ConfiguredBrowserRun['participants']
   readonly placeOf: ConfiguredBrowserRun['placeOf']
@@ -68,8 +71,8 @@ export function createStopBindingHost(
       return run['givenUpBreakpoints']
     },
     judgeHeldBrowserStopsOf: (...args): Promise<void> =>
-      run['judgeHeldBrowserStopsOf'](...args),
-    openPageResume: (...args) => run['openPageResume'](...args),
+      run['pagePauses'].judgeHeldBrowserStopsOf(...args),
+    openPageResume: (...args) => run['pageResumes'].openPageResume(...args),
     get operation() {
       return run['operation']
     },

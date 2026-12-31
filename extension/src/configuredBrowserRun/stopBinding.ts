@@ -1510,7 +1510,7 @@ export class StopBinding {
    * Words the failure of an action whose first declared stop was not hit after the input was sent; the second half of {@link unreachedFirstStopReason}, reached when no pause of that stop is held.
    * @param stop - The first declared stop.
    * @param opening - The text every form of the failure begins with.
-   * @returns The opening alone while the page stands paused at a server stop's breakpoint under the run's own resume: the deadline's text names that pause next ({@link ConfiguredBrowserRun.withPagePauseUnderResume}), and it, not a line that did not run, is why no stop followed. Otherwise the text that names the stop and, in this order, the place a moved breakpoint is bound at, a server stop's registration ({@link notHitServerFirstStopReason}), or that its line must execute.
+   * @returns The opening alone while the page stands paused at a server stop's breakpoint under the run's own resume: the deadline's text names that pause next ({@link PageResumes.withPagePauseUnderResume}), and it, not a line that did not run, is why no stop followed. Otherwise the text that names the stop and, in this order, the place a moved breakpoint is bound at, a server stop's registration ({@link notHitServerFirstStopReason}), or that its line must execute.
    * @example
    * ```ts
    * this.notHitFirstStopReason(stop, 'Repository input reached no verified pause') // '…: declared stop app/components/sign-in-form.tsx:74 was not hit within 20 s of the accepted action; its line must execute after the input'
