@@ -356,6 +356,28 @@ test('the removal of the Codex setup ends a skill step that runs, then removes, 
   assert.deepEqual(project.clipboard, [])
 })
 
+// Value: protects=a learner who removes the Codex setup while the editor still lists its models for a question of the Wiki page: the removal holds; fails_when=the removals of the Codex setup are not counted, so the question installs the skill again and copies a request that names it
+test('a question that meets the removal of the Codex setup while the editor lists its models does not install the skill again', async (context) => {
+  // Arrange
+  let removeSetup = async (): Promise<void> => {}
+  const window = await openPublishedWikiWithCodex(context, {
+    wikiChat: 'codex',
+    editorModels: async () => {
+      await removeSetup()
+      return []
+    },
+  })
+  removeSetup = (): Promise<void> => window.runCommand(REMOVE_COMMAND)
+  // Act
+  const outcome = await window
+    .askReaderQuestion('Where is the total computed?')
+    .then(() => 'handed over', thrownMessage)
+  // Assert
+  assert.deepEqual(window.skillCalls, ['remove-codex'])
+  assert.deepEqual(window.clipboard, [])
+  assert.match(outcome, /Codebook is removing the managed Codex skill/)
+})
+
 // Value: protects=a learner who chose Codex and turned it off: nothing goes to another chat by itself, and both ways out are named; fails_when=the request falls through to Copilot Chat
 test('with Codex chosen but turned off, Generate LLM Wiki starts nothing and names both ways out', async (context) => {
   // Arrange
