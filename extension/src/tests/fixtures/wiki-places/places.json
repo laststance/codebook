@@ -1,0 +1,278 @@
+{
+  "about": "One table for the two programs that decide whose a Wiki is: the extension (src/tests/wikiPlaces.test.ts) and the bundled publisher (scripts/tests/wikiPlaces.test.mjs) read it, so neither can take a Wiki or a journal that the other refuses. {parent} is a temporary folder, {project} the opened project in it (its folder is projectFolder, else app), {projectInNfc} its path in the composed Unicode form, and {wiki} the Wiki folder, which lies at wiki in the project, else at .codebook/wiki.",
+  "wikis": [
+    {
+      "name": "names the opened project and its own folder",
+      "manifestProject": "{project}",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "{project}",
+        "output": "{wiki}"
+      },
+      "isOfProject": true
+    },
+    {
+      "name": "was published before its project was renamed, moved or cloned",
+      "manifestProject": "/work/old",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "/work/old",
+        "output": "/work/old/.codebook/wiki"
+      },
+      "isOfProject": true
+    },
+    {
+      "name": "was published on Windows",
+      "manifestProject": "C:\\work\\old",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "C:\\work\\old",
+        "output": "C:\\work\\old\\.codebook\\wiki"
+      },
+      "isOfProject": true
+    },
+    {
+      "name": "was published in a project on a Windows share",
+      "manifestProject": "\\\\host\\share\\old",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "\\\\host\\share\\old",
+        "output": "\\\\host\\share\\old\\.codebook\\wiki"
+      },
+      "isOfProject": true
+    },
+    {
+      "name": "lies in a folder whose name has another Unicode form in the record",
+      "manifestProject": "/work/old",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "/work/old",
+        "output": "/work/old/docs/caf\u00e9/wiki"
+      },
+      "wiki": "docs/cafe\u0301/wiki",
+      "isOfProject": true
+    },
+    {
+      "name": "names one old project in two Unicode forms, in its manifest and in its record",
+      "manifestProject": "/work/caf\u00e9",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "/work/cafe\u0301",
+        "output": "/work/cafe\u0301/.codebook/wiki"
+      },
+      "isOfProject": true
+    },
+    {
+      "name": "belongs to a checkout nested in this project",
+      "manifestProject": "{project}/packages/app",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "{project}/packages/app",
+        "output": "{wiki}"
+      },
+      "wiki": "packages/app/.codebook/wiki",
+      "isOfProject": false
+    },
+    {
+      "name": "was copied to another folder of the project",
+      "manifestProject": "/work/old",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "/work/old",
+        "output": "/work/old/.codebook/wiki"
+      },
+      "wiki": "docs/wiki",
+      "isOfProject": false
+    },
+    {
+      "name": "was published at another place of its project",
+      "manifestProject": "/work/old",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "/work/old",
+        "output": "/work/old/docs/wiki"
+      },
+      "isOfProject": false
+    },
+    {
+      "name": "was published in a folder outside its project",
+      "manifestProject": "/work/old",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "/work/old",
+        "output": "/shared/wiki"
+      },
+      "isOfProject": false
+    },
+    {
+      "name": "lies in a folder outside and names another project",
+      "manifestProject": "/work/old",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "/work/old",
+        "output": "{wiki}"
+      },
+      "wiki": "../shared/wiki",
+      "isOfProject": false
+    },
+    {
+      "name": "lies in a folder outside and names the opened project",
+      "manifestProject": "{project}",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "{project}",
+        "output": "{wiki}"
+      },
+      "wiki": "../shared/wiki",
+      "isOfProject": true
+    },
+    {
+      "name": "lies in a folder outside and names the opened project in another Unicode form",
+      "manifestProject": "{projectInNfc}",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "{projectInNfc}",
+        "output": "{wiki}"
+      },
+      "wiki": "../shared/wiki",
+      "projectFolder": "cafe\u0301",
+      "isOfProject": true
+    },
+    {
+      "name": "names one project in its manifest and another one in its record",
+      "manifestProject": "/work/other",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "/work/old",
+        "output": "/work/old/.codebook/wiki"
+      },
+      "isOfProject": false
+    },
+    {
+      "name": "has the record of a candidate",
+      "manifestProject": "/work/old",
+      "record": {
+        "kind": "candidate",
+        "repositoryRoot": "/work/old",
+        "output": "/work/old/.codebook/wiki"
+      },
+      "isOfProject": false
+    },
+    {
+      "name": "has a record of relative folders",
+      "manifestProject": "old",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "old",
+        "output": "old/.codebook/wiki"
+      },
+      "isOfProject": false
+    },
+    {
+      "name": "has a record of folders without the root of their drive",
+      "manifestProject": "C:old",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "C:old",
+        "output": "C:old\\.codebook\\wiki"
+      },
+      "isOfProject": false
+    },
+    {
+      "name": "has a record that names no project",
+      "manifestProject": "",
+      "record": {
+        "kind": "published",
+        "repositoryRoot": "",
+        "output": ".codebook/wiki"
+      },
+      "isOfProject": false
+    },
+    {
+      "name": "names another project and has no record",
+      "manifestProject": "/work/old",
+      "isOfProject": false
+    },
+    {
+      "name": "names the opened project and has no record",
+      "manifestProject": "{project}",
+      "isOfProject": true
+    }
+  ],
+  "journals": [
+    {
+      "name": "names the opened project and its Wiki",
+      "journal": {
+        "projectRoot": "{project}",
+        "output": "{wiki}"
+      },
+      "isOfAnotherPlace": false
+    },
+    {
+      "name": "names the project\u2019s folder before the move",
+      "journal": {
+        "projectRoot": "/work/old",
+        "output": "/work/old/.codebook/wiki"
+      },
+      "isOfAnotherPlace": true
+    },
+    {
+      "name": "names a project on Windows",
+      "journal": {
+        "projectRoot": "C:\\work\\old",
+        "output": "C:\\work\\old\\.codebook\\wiki"
+      },
+      "isOfAnotherPlace": true
+    },
+    {
+      "name": "names the folder above, opened as a project of its own, and this very Wiki",
+      "journal": {
+        "projectRoot": "{parent}",
+        "output": "{wiki}"
+      },
+      "isOfAnotherPlace": true
+    },
+    {
+      "name": "names a Wiki in another folder of the opened project",
+      "journal": {
+        "projectRoot": "{project}",
+        "output": "{project}/docs/wiki"
+      },
+      "isOfAnotherPlace": true
+    },
+    {
+      "name": "names another Wiki in the same folder of the opened project",
+      "journal": {
+        "projectRoot": "{project}",
+        "output": "{project}/.codebook/second"
+      },
+      "isOfAnotherPlace": false
+    },
+    {
+      "name": "stands in a shared folder outside and names a neighbour",
+      "journal": {
+        "projectRoot": "{parent}/neighbour",
+        "output": "{wiki}"
+      },
+      "wiki": "../shared/wiki",
+      "isOfAnotherPlace": false
+    },
+    {
+      "name": "stands in a shared folder outside and names a Wiki elsewhere",
+      "journal": {
+        "projectRoot": "{project}",
+        "output": "{parent}/elsewhere/wiki"
+      },
+      "wiki": "../shared/wiki",
+      "isOfAnotherPlace": false
+    },
+    {
+      "name": "names no folders",
+      "journal": {
+        "projectRoot": 3,
+        "output": null
+      },
+      "isOfAnotherPlace": false
+    }
+  ]
+}

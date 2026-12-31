@@ -75,6 +75,10 @@ function unusablePathClauseOf(path) {
   return control ? `its name holds the control character U+${control[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}` : undefined;
 }
 
+/** Whether a manifest's `includedSources` is a list that names each file once, by its path in plain form ({@link unusablePathClauseOf}), with a hash: `./a.ts` beside `a.ts` would have one file read as often as a cloned repository's manifest names it. Called by the publisher for a published Wiki; the reader refuses such a list too. @example isReadableIndex([{ path: './a.ts', sha256 }]) // => false */
+export const isReadableIndex = includedSources => Array.isArray(includedSources) && includedSources.every(source => unusablePathClauseOf(source?.path) === undefined && /^[a-f0-9]{64}$/i.test(source.sha256)) &&
+  new Set(includedSources.map(({ path }) => path)).size === includedSources.length;
+
 /** Whether something else than the project stands at a root a chat wrote; a place that cannot be looked at counts as something else. Called by {@link isSameProjectRoot}. @example isAnotherFolder('/work/gone', '/work/app') // => false */
 const isAnotherFolder = (writtenRoot, projectRoot) => {
   try {
@@ -715,7 +719,7 @@ const isLinkList = body => {
   return linked > 0 && linked * 2 >= textWeightOf(articleTextOf(body)) && !/<figure[\s>]/i.test(body);
 };
 /**
- * Answers whether one `excludedPaths` entry covers a path, as the extension's `matchesWikiExclusion` does (a test compares both): an entry equal to the path, a folder entry (with or without a trailing `/`) that holds it, or a glob that matches the path or a folder above it, where `**` crosses folders (a leading or inner `**` and its slash also match no folder), `*` stays within one folder name, `?` is one character, `{a,b}` is a choice and `[a-z]` a set. The skill gives `excludedPaths` no fixed syntax, so all three are accepted.
+ * Answers whether one `excludedPaths` entry covers a path, as the extension's `matchesWikiExclusion` does (a test compares both): an entry equal to the path, a folder entry (with or without a trailing `/`) that holds it, or a glob ({@link stepsOfExclusion}) that matches the path or a folder above it. The skill gives `excludedPaths` no fixed syntax, so all three are accepted.
  * Called by {@link isExcludedPath}.
  * @param path - The repository path.
  * @param entry - One `excludedPaths` entry.
@@ -724,32 +728,97 @@ const isLinkList = body => {
  * @example isExcludedEntry('background/sw.js', '*.js') // => false
  */
 function isExcludedEntry(path, entry) {
+  // An entry longer than any path covers none, and a glob of an unknown form covers nothing: the publisher refuses both ({@link unreadExclusionProblemOf}).
+  if (entry.length > MAX_EXCLUSION_CHARS) return false;
   const place = path.normalize('NFC'), written = entry.normalize('NFC');
-  // An entry may begin with `./` or `/` or have spaces around it; a folder's own name may begin with a space, so the entry counts as written too.
-  return [written, written.trim().replace(/^(?:\.?\/)+/, '')].some(spelling => {
+  // An entry may begin with `./` or `/`, have spaces around it or, from Windows, backslashes; a folder's own name may begin with a space, so the entry counts as written too.
+  return [written, written.trim().replaceAll('\\', '/').replace(/^(?:\.?\/)+/, '')].some(spelling => {
     const folder = spelling.replace(/\/+$/, '');
-    return folder !== '' && (place === folder || place.startsWith(`${folder}/`) || globPatternOf(folder).test(place));
+    if (folder === '') return false;
+    if (place === folder || place.startsWith(`${folder}/`)) return true;
+    const steps = stepsOfExclusion(folder) ?? [];
+    // A glob covers the path that it matches and every path below that one.
+    return steps.length > 0 && endsOf(steps, [0], place).some(end => end === place.length || place[end] === '/');
   });
 }
-/** The parts of a glob that {@link globPatternOf} reads, longest first; every other character stands for itself. */
-const GLOB_PART = /\*\*\/|\*\*|\*|\?|\{([^{}]*)\}|\[!?([^\]]+)\]|[^]/g;
-/** Builds the pattern of a glob: it matches the glob's own paths and every path below them. A glob that makes no valid pattern matches nothing. Called by {@link isExcludedEntry}. @example globPatternOf('packages/*\/dist').test('packages/web/dist/app.js') // => true */
-function globPatternOf(glob) {
-  const escaped = text => text.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
-  const sourceOf = text => text.replace(GLOB_PART, (part, choices, set) => {
-    if (part === '**/') return '(?:[^]*/)?';
-    if (part === '**') return '[^]*';
-    if (part === '*') return '[^/]*';
-    if (part === '?') return '[^/]';
-    if (choices !== undefined) return `(?:${choices.split(',').map(sourceOf).join('|')})`;
-    if (set !== undefined) return `[${part[1] === '!' ? '^' : ''}${set.replace(/[\\\]^]/g, '\\$&')}]`;
-    return escaped(part);
-  });
-  try {
-    return new RegExp(`^${sourceOf(glob)}(?:/[^]*)?$`);
-  } catch {
-    return /(?!)/;
+/** What makes an entry of `excludedPaths` a glob. Read by {@link stepsOfExclusion}. */
+const GLOB_SIGN = /[*?[{]|[+@!]\(/;
+/** The forms of a shell's globs that no entry may have: `+(a|b)` and its like, a range of numbers or letters in braces, and a named set of characters. Read by {@link stepsOfExclusion}. */
+const UNREAD_GLOB = /[?*+@!]\(|\{(?:-?\d+|[a-z])\.\.(?:-?\d+|[a-z])(?:\.\.-?\d+)?\}|\[\[:/i;
+/** The longest entry of `excludedPaths` that is read, in characters: no path that a Wiki reads is this long. The extension's `WIKI_EXCLUSION_LIMIT_CHARS`. Read by {@link stepsOfExclusion}. */
+const MAX_EXCLUSION_CHARS = 1000;
+/** The most characters that all entries of `excludedPaths` have together, so that a long list keeps no reader waiting either. The extension's `WIKI_EXCLUSIONS_LIMIT_CHARS`. Read by {@link unreadExclusionProblemOf}. */
+const MAX_EXCLUSIONS_CHARS = 50_000;
+/** The parts of a glob: each that stands for more than itself, each sign of braces, and the text between them. Read by {@link globStepsOf}. */
+const GLOB_PART = /\*\*\/|\*\*|\*|\?|\[([!^]?)([^\]]+)\]|[^*?[{},]+|[^]/y;
+/** The step of a glob over one character, as {@link globStepsOf} uses it: from the places in the path where it may begin to those where it may end, each list in order. A place is judged once however many ways lead there, so the time of a glob is its length times the path's, whatever a cloned repository writes: as a regular expression one took minutes for one path. @example takeOne(sign => sign === 'a')([0], 'abc') // => [1] */
+const takeOne = isTaken => (starts, path) => starts.filter(at => at < path.length && isTaken(path[at])).map(at => at + 1);
+/** The step over a text that stands for itself ({@link takeOne}). @example takeText('ab')([0, 1], 'abc') // => [2] */
+const takeText = text => (starts, path) => starts.filter(at => path.startsWith(text, at)).map(at => at + text.length);
+/** The step over any number of characters, none included ({@link takeOne}). @example takeMany(sign => sign !== '/')([0], 'ab/c') // => [0, 1, 2] */
+const takeMany = isTaken => (starts, path) => {
+  const ends = [];
+  for (const start of starts) {
+    // The run from an earlier place came by here already.
+    if (start <= ends.at(-1)) continue;
+    ends.push(start);
+    for (let at = start; at < path.length && isTaken(path[at]); at++) ends.push(at + 1);
   }
+  return ends;
+};
+/** The step over one of several sequences of steps ({@link takeOne}). */
+const takeChoice = choices => (starts, path) => [...new Set(choices.flatMap(steps => endsOf(steps, starts, path)))].sort((one, other) => one - other);
+/** The places where a sequence of steps may end. Called by {@link isExcludedEntry} and {@link takeChoice}. */
+const endsOf = (steps, starts, path) => steps.reduce((ends, step) => ends.length ? step(ends, path) : ends, starts);
+/** Whether a character is in a set of a glob, as `a-z_` lists it. Called by {@link globStepsOf}. @example isInSet('a-z', 'q') // => true */
+const isInSet = (members, sign) => {
+  for (let at = 0; at < members.length; at++) {
+    // A hyphen at either end of the set stands for itself.
+    const isRange = members[at + 1] === '-' && at + 2 < members.length, first = members[at], last = isRange ? members[at += 2] : first;
+    if (first <= sign && sign <= last) return true;
+  }
+  return false;
+};
+const isInName = sign => sign !== '/', isAny = () => true;
+/** The step of each part of a glob that stands for more than itself. Read by {@link globStepsOf}. */
+const GLOB_STEPS = { '**': takeMany(isAny), '*': takeMany(isInName), '?': takeOne(isInName), '**/': takeChoice([[], [takeMany(isAny), takeText('/')]]) };
+/** Reads a glob: `**` crosses folders (`**` with its slash also stands for no folder), `*` stays within one name, `?` is one character of a name, `{a,b}` is a choice, and `[a-z]` or `[!a-z]` a set; every other character stands for itself. The extension reads it the same way (`src/utils/wikiGlob.ts`). Called by {@link stepsOfExclusion}. @returns The steps; undefined for braces that do not pair. @example globStepsOf('a{b') // => undefined */
+function globStepsOf(glob) {
+  // One list of choices for each open brace, the glob's own first; each choice is a list of steps.
+  const open = [[[]]];
+  for (GLOB_PART.lastIndex = 0; GLOB_PART.lastIndex < glob.length;) takePart(open, GLOB_PART.exec(glob));
+  return open.length === 1 ? open[0][0] : undefined;
+}
+/** Adds a part of a glob to its steps. Called by {@link globStepsOf} for each. @param open - The open braces with their choices, which this changes. */
+function takePart(open, [part, ...set]) {
+  const isInBraces = open.length > 1, choices = open.at(-1), steps = choices.at(-1);
+  if (part === '{') open.push([[]]);
+  else if (isInBraces && part === ',') choices.push([]);
+  else if (isInBraces && part === '}') {
+    open.pop();
+    // Braces around a single choice stand for themselves, as in a shell.
+    open.at(-1).at(-1).push(...(choices.length > 1 ? [takeChoice(choices)] : [takeText('{'), ...steps, takeText('}')]));
+  }
+  else steps.push(stepOf(part, ...set));
+}
+/** The step of a part of a glob that is no sign of its braces. Called by {@link takePart}. */
+const stepOf = (part, negation, members) => members === undefined ? GLOB_STEPS[part] ?? takeText(part) : takeOne(sign => isInName(sign) && isInSet(members, sign) === (negation === ''));
+/** Reads an entry of `excludedPaths`. Called by {@link isExcludedEntry} and {@link unreadExclusionProblemOf}. @returns The steps of a glob, none for a path, and undefined for an entry that cannot be read: a glob of another form ({@link UNREAD_GLOB}, {@link globStepsOf}) and one of more than {@link MAX_EXCLUSION_CHARS} characters. @example stepsOfExclusion('+(a|aa)b') // => undefined */
+function stepsOfExclusion(entry) {
+  if (entry.length > MAX_EXCLUSION_CHARS) return undefined;
+  if (!GLOB_SIGN.test(entry)) return [];
+  return UNREAD_GLOB.test(entry) ? undefined : globStepsOf(entry);
+}
+/** Says that an entry of `excludedPaths` cannot be read ({@link stepsOfExclusion}), or that there are too many ({@link MAX_EXCLUSIONS_CHARS}), so that the chat writes them in another form: the reader would not say then what the Wiki leaves out. Called by {@link requireReadableExclusions}. @returns The sentence, for the first such entry, or undefined. @example unreadExclusionProblemOf(['dist', '+(a|b)/*.ts']) // => 'excludedPaths has “+(a|b)/*.ts”, which Codebook does not read. …' */
+export function unreadExclusionProblemOf(excludedPaths) {
+  const entries = Array.isArray(excludedPaths) ? excludedPaths.filter(entry => typeof entry === 'string') : [], unread = entries.find(entry => stepsOfExclusion(entry) === undefined);
+  if (unread === undefined && entries.reduce((sum, entry) => sum + entry.length, 0) > MAX_EXCLUSIONS_CHARS) return `excludedPaths holds more than ${MAX_EXCLUSIONS_CHARS} characters. Name folders or patterns in place of single files.`;
+  return unread === undefined ? undefined : `excludedPaths has “${excerptOf(unread)}”, which Codebook does not read. Write a file, a folder, or a pattern with *, **, ?, {a,b} and [a-z], each of at most ${MAX_EXCLUSION_CHARS} characters.`;
+}
+/** Refuses a manifest whose `excludedPaths` holds an entry that cannot be read ({@link unreadExclusionProblemOf}). Called by {@link renderWikiPages} before any source is looked at. */
+function requireReadableExclusions({ excludedPaths }) {
+  const problem = unreadExclusionProblemOf(excludedPaths);
+  if (problem !== undefined) throw new Error(problem);
 }
 /** Answers whether the Wiki manifest's `excludedPaths` covers a path ({@link isExcludedEntry}); a missing or malformed list covers nothing. Called by {@link codeLeftOutOf} and {@link closedEarlierPath}. @example isExcludedPath('dist/sw.js', ['dist']) // => true */
 export const isExcludedPath = (path, excludedPaths) => Array.isArray(excludedPaths) && excludedPaths.some(entry => typeof entry === 'string' && isExcludedEntry(path, entry));
@@ -1355,6 +1424,7 @@ async function printedPagesOf(drawn, { manifest, shell, values, indexedSources, 
  */
 export async function renderWikiPages(manifest, { projectRoot, outputDirectory, readEarlier = () => ({ problem: 'the project’s Git history cannot be read here.', isAboutCommit: true }) }) {
   requireWikiForm(manifest);
+  requireReadableExclusions(manifest);
   requireGeneratedTime(manifest);
   requireLaterThanPublished(manifest, await publishedManifestIn(outputDirectory));
   const refusals = createRefusals(), wiki = framedPagesOf(manifest.pages, refusals);

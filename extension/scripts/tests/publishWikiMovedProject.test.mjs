@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import {
   cp,
   mkdir,
@@ -14,7 +12,6 @@ import {
 } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 
 import {
   prepareWikiStage,
@@ -24,121 +21,34 @@ import {
   wikiDraftStatus,
 } from '../../skills/codebook/publish-wiki.mjs'
 
+import { draftWith, writeFiles } from './utils/draftedProject.mjs'
 import {
-  commitAll,
-  draftWith,
-  projectWith,
-  writeFiles,
-} from './utils/draftedProject.mjs'
+  AFTER_ITS_JOURNAL,
+  BETWEEN_ITS_MOVES,
+  commitWiki,
+  DRAFT,
+  filesBelow,
+  git,
+  journalOf,
+  messageOf,
+  movedAfterStoppedPublish,
+  projectAt,
+  publishedProject,
+  QUEUE,
+  readRecord,
+  rewriteRecord,
+  sha256Of,
+  stopPublish,
+  updateWiki,
+} from './utils/movedProject.mjs'
 
-const QUEUE =
-  'export function send(letter) {\n  waiting.push(letter)\n}\n\nexport function flush() {\n  post(waiting)\n}\n'
-const FILES = {
-  'README.md': '# Mailer\n\nSends letters.\n',
-  'src/queue.ts': QUEUE,
-  '.gitignore': '.codebook/scratch/\n.codebook/wiki.*\n',
-}
-const DRAFT = {
-  'wiki.json': {
-    language: 'en',
-    pages: [
-      { path: 'index.html', section: 'Start', title: 'What it sends' },
-      { path: 'queue.html', section: 'Start', title: 'The queue' },
-    ],
-  },
-  'index.html':
-    '<h2>Letters</h2><p>It <a href="source:README.md#Sends letters">sends letters</a>.</p>',
-  'queue.html':
-    '<h2>Waiting</h2><p>A letter <a href="source:src/queue.ts#waiting.push(letter)">waits</a>.</p>',
-}
-const CHANGED_PAGE_STEP =
-  '. This Wiki came here with its project, so it is taken over only as it was published. Keep a copy of a change you want, bring that file back as it was published (in a cloned project, with git checkout), then run this command again.'
+/** What the refusal of a file of a moved Wiki says after its fault: where the file lies in the project, and what to do. */
+const queuePageStepIn = ({ projectRoot }) =>
+  `.codebook/wiki/queue.html. This Wiki came here with its project, so it is taken over only as it was published. Keep a copy of a change you want, then bring that file back as it was published: in a project under Git, run git checkout HEAD -- ".codebook/wiki/queue.html" in ${projectRoot} (a change of it that is not committed is lost). Then run this command again. If Git has no such file, or this refusal comes again, the published file cannot be brought back: move the whole Wiki folder aside and prepare again, which begins a new Wiki.`
 const OTHER_PROJECT_REFUSAL =
   /^The Wiki in \S+ belongs to another project, or to another folder of this one, as its publication record says\. Nothing was changed\./
 const MOVED_JOURNAL_REFUSAL =
   /^The Wiki publication journal \S+wiki\.publish-journal\.json was left by a publish in another project folder, so it is not carried out here\. Run --recover: /
-
-/** What the publisher takes for the project in a folder. */
-const projectAt = (projectRoot) => ({
-  projectRoot,
-  outputDirectory: join(projectRoot, '.codebook/wiki'),
-})
-const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex')
-const messageOf = (error) => error.message
-
-/** Publishes the first Wiki of a project whose folder can be moved. @returns The project, in a folder of its own inside `parent`, which the test removes. */
-async function publishedProject(context, name = 'mailer') {
-  const { projectRoot: parent } = await projectWith(
-    context,
-    {},
-    { isInGit: false },
-  )
-  const project = projectAt(join(parent, name))
-  await mkdir(project.projectRoot)
-  await writeFiles(project.projectRoot, FILES)
-  commitAll(project.projectRoot)
-  const { draft } = await draftWith(project, DRAFT)
-  await publishWikiDraft({ ...project, draftDirectory: draft })
-  return { parent, ...project }
-}
-
-const git = (folder, ...command) =>
-  execFileSync('git', ['-C', folder, ...command], { stdio: 'pipe' })
-
-/** Reads every file below a folder. @returns Its text by its path. */
-async function filesBelow(folder) {
-  const files = {}
-  for (const entry of await readdir(folder, {
-    recursive: true,
-    withFileTypes: true,
-  }))
-    if (entry.isFile()) {
-      const path = join(entry.parentPath, entry.name)
-      files[path.slice(folder.length + 1)] = await readFile(path, 'utf8')
-    }
-  return files
-}
-
-const readRecord = async ({ outputDirectory }) =>
-  JSON.parse(
-    await readFile(join(outputDirectory, 'codebook-publication.json'), 'utf8'),
-  )
-
-/**
- * Rewrites the record of a published Wiki, and its manifest with it, each with a digest that fits: what a crafted Wiki or another system's publisher may hold.
- * @param project - The project.
- * @param change - Changes the record and the parsed manifest in place.
- * @example await rewriteRecord(project, (record) => { record.repositoryRoot = 'C:\\work\\mailer' })
- */
-async function rewriteRecord(project, change) {
-  const record = await readRecord(project)
-  const manifest = JSON.parse(record.manifestText)
-  change(record, manifest)
-  const manifestText = JSON.stringify(manifest)
-  const written = {
-    ...record,
-    manifestText,
-    manifestSha256: sha256Of(manifestText),
-  }
-  await writeFiles(project.outputDirectory, {
-    'codebook-wiki.json': manifestText,
-    'codebook-publication.json': JSON.stringify(written),
-  })
-}
-
-/** Updates a Wiki whose source changed, as a chat does. @returns The preparation's answer. */
-async function updateWiki(project) {
-  await writeFiles(project.projectRoot, {
-    'src/queue.ts': `const waiting = []\n${QUEUE}`,
-  })
-  const prepared = await prepareWikiStage({ ...project, resume: true })
-  await publishWikiDraft({
-    ...project,
-    draftDirectory: prepared.draft,
-    readAgain: ['src/queue.ts'],
-  })
-  return prepared
-}
 
 for (const { way, move } of [
   {
@@ -220,21 +130,6 @@ for (const { way, move } of [
   })
 }
 
-/** Commits the published Wiki of a project, as a team does that shares it. */
-function commitWiki(projectRoot) {
-  git(projectRoot, 'add', '-A')
-  git(
-    projectRoot,
-    '-c',
-    'user.name=T',
-    '-c',
-    'user.email=t@example.com',
-    'commit',
-    '-qm',
-    'Wiki',
-  )
-}
-
 // Value: protects=two checkouts of one project, each with its Wiki; fails_when=an update of the copy writes into the original, or the original's Wiki counts as another project's afterwards; why_new=Issue 571, criterion 3
 test('an update of a copied project changes nothing in the original, whose own Wiki is updated afterwards as before', async (context) => {
   // Arrange
@@ -296,12 +191,14 @@ for (const { fault, change, refusal } of [
     fault: 'one page was changed',
     change: ({ outputDirectory }) =>
       writeFile(join(outputDirectory, 'queue.html'), 'Edited page'),
-    refusal: `A published Wiki file changed after generation: queue.html${CHANGED_PAGE_STEP}`,
+    refusal: (project) =>
+      `A published Wiki file changed after generation: ${queuePageStepIn(project)}`,
   },
   {
     fault: 'one page is missing, as in a clone whose ignore rules left it out',
     change: ({ outputDirectory }) => rm(join(outputDirectory, 'queue.html')),
-    refusal: `A published Wiki file is missing: queue.html${CHANGED_PAGE_STEP}`,
+    refusal: (project) =>
+      `A published Wiki file is missing: ${queuePageStepIn(project)}`,
   },
   {
     fault: 'the record names a digest that does not fit its manifest',
@@ -312,7 +209,7 @@ for (const { fault, change, refusal } of [
         'codebook-publication.json': JSON.stringify(record),
       })
     },
-    refusal:
+    refusal: () =>
       'The retained Wiki manifest is invalid: it does not fit its digest in codebook-publication.json; output was preserved. Bring that file back as it was published (in a cloned project, with git checkout), then run this command again.',
   },
   {
@@ -321,7 +218,8 @@ for (const { fault, change, refusal } of [
       rewriteRecord(project, (_record, manifest) => {
         manifest.ownedFiles['queue.html'] = 'f'.repeat(64)
       }),
-    refusal: `A published Wiki file changed after generation: queue.html${CHANGED_PAGE_STEP}`,
+    refusal: (project) =>
+      `A published Wiki file changed after generation: ${queuePageStepIn(project)}`,
   },
   {
     fault: 'the record names a file outside the Wiki folder',
@@ -330,13 +228,15 @@ for (const { fault, change, refusal } of [
         manifest.assets.push('../../src/queue.ts')
         manifest.ownedFiles['../../src/queue.ts'] = sha256Of(QUEUE)
       }),
-    refusal: 'The Wiki manifest contains an unsafe or reserved owned path.',
+    refusal: () =>
+      'The Wiki manifest contains an unsafe or reserved owned path.',
   },
   {
     fault: 'the record cannot be read',
     change: ({ outputDirectory }) =>
       writeFiles(outputDirectory, { 'codebook-publication.json': '{not json' }),
-    refusal: 'The Wiki publication record is invalid; output was preserved.',
+    refusal: () =>
+      'The Wiki publication record is invalid; output was preserved.',
   },
 ]) {
   // Value: protects=files that are not the publisher's own in a Wiki that came with a project; fails_when=the place alone makes them the publisher's, so an update replaces a change, or the refusal does not say which file it is and what to do; why_new=Issue 571, criterion 4
@@ -355,7 +255,7 @@ for (const { fault, change, refusal } of [
     )
 
     // Assert
-    assert.equal(answer, refusal)
+    assert.equal(answer, refusal(project))
     assert.deepEqual(await filesBelow(project.projectRoot), before)
   })
 }
@@ -423,56 +323,6 @@ test('a Wiki of an early version is updated after its project was renamed', asyn
   )
   assert.equal((await readRecord(project)).repositoryRoot, project.projectRoot)
 })
-
-/**
- * Stops a publish of a prepared update in a process of its own, as a closed terminal does.
- * @param project - The project.
- * @param draft - The update's draft.
- * @param killAt - Where the publish is killed, by the probe's rules.
- * @returns What the probe printed: nothing for a publish that was killed there.
- */
-function stopPublish(project, draft, killAt) {
-  const probe = fileURLToPath(
-    new URL('./utils/killedPublisherProbe.mjs', import.meta.url),
-  )
-  return spawnSync(
-    process.execPath,
-    [
-      probe,
-      JSON.stringify({
-        operation: 'publishWikiDraft',
-        options: { ...project, draftDirectory: draft },
-        killAt,
-      }),
-    ],
-    { encoding: 'utf8' },
-  ).stdout
-}
-
-/**
- * Stops a publish and moves the project then.
- * @param killAtOf - Gives where the publish is killed, from the candidate and the folder that holds the Wiki folder.
- * @returns The moved project, and the journal the stopped publish left.
- */
-async function movedAfterStoppedPublish(context, killAtOf) {
-  const { parent, ...original } = await publishedProject(context)
-  await writeFiles(original.outputDirectory, { 'my-notes.txt': 'mine\n' })
-  const { draft, stage } = await prepareWikiStage({ ...original, resume: true })
-  const beside = dirname(original.outputDirectory)
-  assert.equal(stopPublish(original, draft, killAtOf({ stage, beside })), '')
-  const journal = JSON.parse(await readFile(journalOf(original), 'utf8'))
-  const project = projectAt(join(parent, 'moved'))
-  await rename(original.projectRoot, project.projectRoot)
-  return { project, journal }
-}
-const AFTER_ITS_JOURNAL = ({ stage }) => [
-  { call: 'renaming', folder: stage, name: '^\\.codebook-publish-' },
-]
-const BETWEEN_ITS_MOVES = ({ stage, beside }) => [
-  { call: 'renaming', folder: beside, name: `^${basename(stage)}$` },
-]
-const journalOf = ({ outputDirectory }) =>
-  `${outputDirectory}.publish-journal.json`
 
 // Value: protects=the Wiki of a project that was moved while a stopped publish had left its journal and its lock; fails_when=either blocks this place for good, the journal's steps are carried out here, or the journal is deleted; why_new=Issue 571, criterion 6; seam=a publisher process killed after its journal
 test('a journal of the old place is refused by its own sentence, put aside by --recover without being carried out, and the update goes on', async (context) => {
@@ -566,7 +416,7 @@ test('a recovery beside a journal of the old place refuses a changed page by nam
   // Assert
   assert.equal(
     refusal,
-    `A published Wiki file changed after generation: queue.html${CHANGED_PAGE_STEP}`,
+    `A published Wiki file changed after generation: ${queuePageStepIn(project)}`,
   )
   assert.equal(recovery.status, 'manifest-restored')
   assert.equal(await readFile(manifestPath, 'utf8'), manifest)

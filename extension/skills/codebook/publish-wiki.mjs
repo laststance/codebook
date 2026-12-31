@@ -7,7 +7,7 @@ import { basename, dirname, extname, isAbsolute, join, parse, posix, relative, r
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { articleTextOf, browserAddressText, codeLeftOutOf, foldersAbove, isCredentialPath, isExcludedPath, isSameProjectRoot, LANGUAGE_TAG, linkedPathOf, loadFigureReader, READ_WITHOUT_WAITING, realPlaceOf, renderWikiPages, ROOT_FOLDER, sourceOfLink } from './render-wiki.mjs';
+import { articleTextOf, browserAddressText, codeLeftOutOf, foldersAbove, isCredentialPath, isExcludedPath, isReadableIndex, isSameProjectRoot, LANGUAGE_TAG, linkedPathOf, loadFigureReader, READ_WITHOUT_WAITING, realPlaceOf, renderWikiPages, ROOT_FOLDER, sourceOfLink } from './render-wiki.mjs';
 import { withAttributeValues } from './render-wiki-diagrams.mjs';
 import { citedFilesOf, citedPathsOfPage, DOCUMENT_EXTENSIONS, DRAFT_FOLDER, draftHashesOf, draftOfWiki, draftRefusalOf, folderNumberOf, indexedKindsOf, linkOnWayTo, openDraftsOf, ownRecordOf, pageOf, pathsWithoutWordsOf, readDraft, RUN_RECORD } from './wiki-draft.mjs';
 
@@ -174,15 +174,27 @@ function manifestSyntaxRefusalOf(text) {
   return 'The Wiki manifest is not a JSON object: its JSON syntax breaks at line ' + before.split('\n').length + ', column ' + (offset - before.lastIndexOf('\n')) + '; its text is not repeated here.';
 }
 
-/** Parses inventory for {@link publishWiki} and recovery before any owned file can be replaced: the manifest of the Wiki, of the kept prior Wiki or of a candidate, and the one a record retains. A manifest that is no JSON is refused with the line and the column where its syntax breaks ({@link manifestSyntaxRefusalOf}), and JSON that is no object with {@link INVALID_MANIFEST_REFUSAL} ({@link parseRecordOf}), so none of its text reaches the agent. @throws Those refusals, and the refusal of a manifest that names another project, no whole inventory or an unsafe path. @example parseManifest(bytes, '/repo') */
-function parseManifest(bytes, projectRoot) {
+/** Parses inventory for {@link publishWiki} and recovery before any owned file can be replaced: the manifest of the Wiki, of the kept prior Wiki or of a candidate, and the one a record retains. A manifest that is no JSON is refused with the line and the column where its syntax breaks ({@link manifestSyntaxRefusalOf}), and JSON that is no object with {@link INVALID_MANIFEST_REFUSAL} ({@link parseRecordOf}), so none of its text reaches the agent. @param namesProject - How the manifest's project is compared with `projectRoot`: {@link isSameProjectRoot} for the opened project, {@link isSameWrittenRoot} for one a record names. @throws Those refusals, and the refusal of a manifest that names another project, no whole inventory or an unsafe path. @example parseManifest(bytes, '/repo') */
+function parseManifest(bytes, projectRoot, namesProject = isSameProjectRoot) {
   const manifest = parseRecordOf(bytes, INVALID_MANIFEST_REFUSAL, manifestSyntaxRefusalOf);
-  if (manifest.schemaVersion !== 1 || !isSameProjectRoot(manifest.repositoryRoot, projectRoot) || !Array.isArray(manifest.pages) || !Array.isArray(manifest.assets))
+  if (manifest.schemaVersion !== 1 || !namesProject(manifest.repositoryRoot, projectRoot) || !Array.isArray(manifest.pages) || !Array.isArray(manifest.assets))
     throw new Error('The Wiki manifest does not identify this project and a complete page inventory.');
   const owned = new Set(['index.html', ...manifest.pages.map(page => page?.path), ...manifest.assets]);
   if ([...owned].some(path => !safePath(path) || reserved(path))) throw new Error('The Wiki manifest contains an unsafe or reserved owned path.');
   return { manifest, owned };
 }
+
+/** Whether the project roots that a manifest and its publication record name are one text, in whatever Unicode form. Both may come from a cloned repository and name no folder of this computer, so the disk is not asked: on Windows a look at `\\host\share` alone opens a connection to that host. Called by {@link parsePublishedManifest}. @example isSameWrittenRoot('/old/caf\u00e9', '/old/cafe\u0301') // => true */
+const isSameWrittenRoot = (manifestRoot, recordRoot) => typeof manifestRoot === 'string' && manifestRoot.normalize('NFC') === recordRoot.normalize('NFC');
+
+/** Parses the manifest of a published Wiki: the text its record keeps, or the manifest file of a Wiki without one. The manifest names the opened project, or the one its record names. Called by {@link inspectOutput} and {@link publishedManifestOf}. @param receipt - The publication record; undefined for a Wiki without one. @throws The refusals of {@link parseManifest}, and that of a source index that cannot be read ({@link UNREADABLE_INDEX_REFUSAL}). @example parsePublishedManifest(bytes, undefined, '/repo') // => { manifest, owned } */
+function parsePublishedManifest(bytes, receipt, root) {
+  const parsed = receipt === undefined || receipt.repositoryRoot === root ? parseManifest(bytes, root) : parseManifest(bytes, receipt.repositoryRoot, isSameWrittenRoot);
+  if (!isReadableIndex(parsed.manifest.includedSources)) throw new Error(UNREADABLE_INDEX_REFUSAL);
+  return parsed;
+}
+/** The refusal of a published Wiki whose source index is no list of files in their plain form, which only a crafted or damaged manifest holds; the extension refuses it too. None of its text is repeated. Read by {@link parsePublishedManifest}. */
+const UNREADABLE_INDEX_REFUSAL = 'The manifest of the published Wiki lists its source files in a form that cannot be read: each has to stand there once, by its path below the project, with “/” and without “.” or “..”, and with its SHA-256. Nothing was changed. Move the Wiki folder aside, then prepare again, which begins a new Wiki.';
 
 /** Reads publisher metadata and owned files without accepting a symlink or special file: the look at the path refuses them, and the read goes through a handle that cannot wait on a FIFO put at the path since the look and follows no link put there ({@link readRegularFile}). A regular file put at the path since the look is read as it was before: the metadata files are replaced by their writers, each whole. @example await regularBytes('/wiki/codebook-wiki.json') */
 async function regularBytes(path, optional = false) {
@@ -366,27 +378,39 @@ function validHashes(value) {
 async function readPublishedRecord(folder, root, output) {
   const bytes = await regularBytes(join(folder, RECEIPT), true);
   if (bytes === undefined) return undefined;
-  const receipt = parseReceipt(bytes);
-  if (receipt.repositoryRoot !== root && !isMovedWithProject(receipt, root, output)) throw new Error(otherProjectRefusalOf(output));
+  const receipt = parseReceipt(bytes, () => holdsMergeMarks(bytes) ? mergedWikiRefusalOf(output, root) : INVALID_RECEIPT_REFUSAL);
+  if (!isSameProjectRoot(receipt.repositoryRoot, root) && !isMovedWithProject(receipt, root, output)) throw new Error(otherProjectRefusalOf(output));
+  if (receipt.kind !== 'published') throw new Error('The prior Wiki publication record is not published.');
   return receipt;
 }
+/** Whether a file holds the conflict marks of a Git merge. Called by {@link readPublishedRecord} for a record that may be one. @example holdsMergeMarks(Buffer.from('<<<<<<< HEAD\n')) // => true */
+const holdsMergeMarks = bytes => /^<{7} /m.test(bytes);
+/** The refusal of a Wiki that Git merged: each of two updates wrote every file of it anew, so no mark in them can be settled by hand, and the update after it brings either side to the merged source. `git restore` takes one side whole, without the pages that only the other one has. Called by {@link readPublishedRecord}. @example mergedWikiRefusalOf('/repo/.codebook/wiki', '/repo') // => 'The Wiki publication record holds the conflict marks of a Git merge: … git restore --source=HEAD --staged --worktree -- ".codebook/wiki" …' */
+function mergedWikiRefusalOf(output, root) {
+  const { folder, path } = gitPlaceOf(output, root);
+  return 'The Wiki publication record holds the conflict marks of a Git merge: two updates of this Wiki met, and each had written all of its files. Nothing was changed. Settle no mark by hand. Take the whole Wiki folder of one side: run git restore --source=HEAD --staged --worktree -- ' + quotedForGit(path, 'the Wiki folder’s path') + ' in ' + folder + '. Then update the Wiki, which brings it to the merged source.';
+}
+/** Where a Git command that names the Wiki folder is run, and the folder's path from there: the project for a Wiki inside it, else the Wiki folder's parent. Called by {@link mergedWikiRefusalOf} and {@link lineEndRefusalOf}. @example gitPlaceOf('/repo/.codebook/wiki', '/repo') // => { folder: '/repo', path: '.codebook/wiki' } */
+const gitPlaceOf = (output, root) => isInProject(root, output) ? { folder: root, path: relative(root, output).split(sep).join('/') } : { folder: dirname(output), path: basename(output) };
+/** A path between double quotes for a Git command that a refusal gives, or a stand-in where a shell may read a character of it otherwise ({@link QUOTABLE_GIT_PATH}), since a cloned repository names its files. Called by {@link mergedWikiRefusalOf} and {@link movedWikiStepOf}. @param standIn - What the path is, in words. @example quotedForGit('.codebook/wiki/a.html', 'that file’s path') // => '".codebook/wiki/a.html"' */
+const quotedForGit = (path, standIn) => '"' + (QUOTABLE_GIT_PATH.test(path) ? path : '<' + standIn + '>') + '"';
 
-/** Reads the publication record of a candidate, which has to name this very project: a candidate of another place is none of this one's. Called by {@link readCandidateRecord} and {@link recoveryState}. @throws The refusal of an invalid record. @example readCandidateReceipt(await readFile('/repo/.codebook/next/codebook-publication.json'), '/repo') // => { schemaVersion: 1, kind: 'candidate', … } */
+/** Reads the publication record of a candidate, which has to name this very project: a candidate of another place is none of this one's. Called by {@link readCandidateRecord} and {@link recoveryState}. @throws The refusal of an invalid record, and that of a candidate of another place. @example readCandidateReceipt(await readFile('/repo/.codebook/next/codebook-publication.json'), '/repo') // => { schemaVersion: 1, kind: 'candidate', … } */
 function readCandidateReceipt(bytes, root) {
   const receipt = parseReceipt(bytes);
-  if (receipt.repositoryRoot !== root) throw new Error(INVALID_RECEIPT_REFUSAL);
+  if (receipt.repositoryRoot !== root) throw new Error('This Wiki candidate was prepared in another project folder, as one that was renamed or moved since, so it is not used here. Nothing was changed. Run --prepare again; the pages in that candidate stay there to read.');
   return receipt;
 }
 
-/** The refusal of a publication record that cannot be read as one. Read by {@link parseReceipt} and {@link readCandidateReceipt}. */
+/** The refusal of a publication record that cannot be read as one. Read by {@link parseReceipt}. */
 const INVALID_RECEIPT_REFUSAL = 'The Wiki publication record is invalid; output was preserved.';
 /** The refusal of a published Wiki whose record names another project, or another place in this one. The names it holds are not repeated, since a cloned repository carries them. Called by {@link readPublishedRecord}. */
 const otherProjectRefusalOf = output => 'The Wiki in ' + output + ' belongs to another project, or to another folder of this one, as its publication record says. Nothing was changed. Choose an output folder of this project (the setting codebook.wikiOutputDirectory), and leave this Wiki as it is.';
 
-/** Parses and checks the bytes of a publication record, whatever project it names. Called by {@link readPublishedRecord} and {@link readCandidateReceipt}, which judge the project. @returns The record. @throws The refusal of an invalid record or of an invalid retained manifest. @example parseReceipt(await readFile('/repo/.codebook/next/codebook-publication.json')) // => { schemaVersion: 1, kind: 'candidate', … } */
-function parseReceipt(bytes) {
+/** Parses and checks the bytes of a publication record, whatever project it names. Called by {@link readPublishedRecord} and {@link readCandidateReceipt}, which judge the project. @param unreadRefusalOf - Words the refusal of a text that is no JSON. @returns The record. @throws The refusal of an invalid record or of an invalid retained manifest. @example parseReceipt(await readFile('/repo/.codebook/next/codebook-publication.json')) // => { schemaVersion: 1, kind: 'candidate', … } */
+function parseReceipt(bytes, unreadRefusalOf = () => INVALID_RECEIPT_REFUSAL) {
   let receipt;
-  try { receipt = JSON.parse(bytes); } catch (cause) { throw new Error(INVALID_RECEIPT_REFUSAL, { cause }); }
+  try { receipt = JSON.parse(bytes); } catch (cause) { throw new Error(unreadRefusalOf(), { cause }); }
   if (!isReceipt(receipt) || !isValidBaseline(receipt.baseline)) throw new Error(INVALID_RECEIPT_REFUSAL);
   if (!retainsItsManifest(receipt)) throw new Error('The retained Wiki manifest is invalid: it does not fit its digest in ' + RECEIPT + '; output was preserved. Bring that file back as it was published (in a cloned project, with git checkout), then run this command again.');
   return receipt;
@@ -402,11 +426,11 @@ function isMovedWithProject({ repositoryRoot, output: writtenOutput }, root, out
   return place !== undefined && place === folderInProject(repositoryRoot, writtenOutput);
 }
 
-/** Where a folder stands in its project, written with `/`, for the paths of any system: a colleague's record may come from Windows. Called by {@link isMovedWithProject}. @returns Undefined for the project itself and for a folder outside it. @example folderInProject('C:\\work\\app', 'C:\\work\\app\\.codebook\\wiki') // => '.codebook/wiki' */
+/** Where a folder stands in its project, written with `/`, for the paths of any system: a colleague's record may come from Windows. A folder that macOS keeps as `cafe` with an accent of its own comes out of a clone in one character, so the place is given in one Unicode form. Called by {@link isMovedWithProject}. @returns Undefined for the project itself and for a folder outside it. @example folderInProject('C:\\work\\app', 'C:\\work\\app\\.codebook\\wiki') // => '.codebook/wiki' */
 function folderInProject(root, folder) {
   const system = root.startsWith('/') ? posix : win32, within = system.relative(root, folder);
   const isInside = within !== '' && within !== '..' && !within.startsWith('..' + system.sep) && !system.isAbsolute(within);
-  return isInside ? within.split(system.sep).join('/') : undefined;
+  return isInside ? within.split(system.sep).join('/').normalize('NFC') : undefined;
 }
 
 /** Whether a publication record's baseline is none, for a new output, or a whole capture of the generation it replaces: the manifest's text with its SHA-256 digest, the digests of the owned files, and whether it was adopted as legacy. Called by {@link parseReceipt}. @example isValidBaseline(null) // => true */
@@ -424,7 +448,7 @@ const isOfCrlfCheckout = (bytes, recordedSha256) => bytes !== undefined && bytes
 
 /** The refusal of a committed Wiki that Git checked out with CRLF line ends (the owner's D13), which names that cause and the way out, as Git's documentation gives it and as tried in a repository checked out with `core.autocrlf`: mark the Wiki folder `-text` in a `.gitattributes` file (a later line of it overrides an earlier one for that folder alone), then take the folder's files out of the index and check them out of the last commit again, which writes the bytes the commit holds, with LF line ends, where a plain checkout keeps a file the index counts as unchanged. The `.gitattributes` file is the project's for a Wiki inside it (the default `.codebook/wiki`), else the one in the Wiki folder's parent folder; a path of other characters than {@link QUOTABLE_GIT_PATH} stands as a placeholder, since a shell or the pattern may read it otherwise. No text of the manifest or of a page is repeated, since a cloned repository carries them. Called by {@link changedFileRefusalOf}. @param output - The Wiki folder. @param root - The project. @returns The sentence. @example lineEndRefusalOf('/repo/.codebook/wiki', '/repo') // => 'A file of the published Wiki has CRLF line ends where the publisher wrote LF: … add the line ".codebook/wiki/**" -text to the .gitattributes file in /repo …' */
 function lineEndRefusalOf(output, root) {
-  const [folder, path] = isInProject(root, output) ? [root, relative(root, output).split(sep).join('/')] : [dirname(output), basename(output)];
+  const { folder, path } = gitPlaceOf(output, root);
   // A path that a shell or the pattern may read otherwise is named by a placeholder the agent fills in.
   const shown = QUOTABLE_GIT_PATH.test(path) ? path : '<path>', placeholder = shown === path ? '' : ', with the path of the Wiki folder from there as <path>,';
   return 'A file of the published Wiki has CRLF line ends where the publisher wrote LF: read with LF line ends, it matches the publication record, so Git’s line-end conversion (core.autocrlf, or a text attribute) changed it when it checked the Wiki folder out. Nothing was changed. Mark the Wiki folder -text: add the line "' + shown + '/**" -text to the .gitattributes file in ' + folder + placeholder +
@@ -434,8 +458,8 @@ function lineEndRefusalOf(output, root) {
 /** The refusal of a published file whose bytes differ from those its publication record names ({@link inspectOutput}): {@link lineEndRefusalOf} where they are the record's with CRLF line ends ({@link isOfCrlfCheckout}), so the learner learns the cause, which no recovery undoes; the step's own refusal otherwise. Called by {@link inspectOutput} for the manifest and for each owned file. @param bytes - The file's bytes; undefined for a missing manifest. @param recordedSha256 - The digest the record names for it. @param refusal - The step's own sentence. @returns The error to throw. @example changedFileRefusalOf(bytes, hash, 'A published Wiki file changed after generation: index.html', '/repo/.codebook/wiki', '/repo').message */
 const changedFileRefusalOf = (bytes, recordedSha256, refusal, output, root) => new Error(isOfCrlfCheckout(bytes, recordedSha256) ? lineEndRefusalOf(output, root) : refusal);
 
-/** What the refusal of a changed or missing file adds for a Wiki that came here with its project ({@link isMovedWithProject}): the digests alone say that its files are the publisher's. Read by {@link ownedHashesOf}. */
-const MOVED_WIKI_STEP = '. This Wiki came here with its project, so it is taken over only as it was published. Keep a copy of a change you want, bring that file back as it was published (in a cloned project, with git checkout), then run this command again.';
+/** What the refusal of a changed or missing file adds for a Wiki that came here with its project ({@link isMovedWithProject}): the digests alone say that its files are the publisher's. The command names the file with its Wiki folder, since a project may have an `index.html` of its own. Called by {@link ownedHashesOf}. @param path - The file's path from the project. @example movedWikiStepOf('.codebook/wiki/index.html', '/repo') // => '. This Wiki came here with its project, … git checkout HEAD -- ".codebook/wiki/index.html" in /repo …' */
+const movedWikiStepOf = (path, root) => '. This Wiki came here with its project, so it is taken over only as it was published. Keep a copy of a change you want, then bring that file back as it was published: in a project under Git, run git checkout HEAD -- ' + quotedForGit(path, 'that file’s path') + ' in ' + root + ' (a change of it that is not committed is lost). Then run this command again. If Git has no such file, or this refusal comes again, the published file cannot be brought back: move the whole Wiki folder aside and prepare again, which begins a new Wiki.';
 
 /** The folder of a published Wiki, or null where none stands. Called by {@link inspectOutput}. @throws For a link or a file at its path. */
 async function requireOutputFolder(output) {
@@ -443,10 +467,17 @@ async function requireOutputFolder(output) {
   if (stat && (!stat.isDirectory() || stat.isSymbolicLink())) throw new Error('The prior Wiki output is not a regular directory.');
   return stat ?? null;
 }
-/** Refuses a prior Wiki without a record that was not asked to be adopted, and one whose record is not published. Called by {@link inspectOutput}. */
-function requirePublishedRecord(receipt, allowLegacy) {
+/** Refuses a Wiki without a publication record whose manifest names another project folder, as one that was renamed, moved or cloned without it: the record alone says where the Wiki stood, so nobody can tell whose it is, and `--adopt-existing` cannot take it. Called by {@link inspectOutput} and {@link publishedManifestOf} for a Wiki without a record. @throws That refusal; a manifest that cannot be read is left to {@link parseManifest}. @example await requireLegacyOfProject('/repo/.codebook/wiki', '/repo') // throws while its manifest names /old and no record stands */
+async function requireLegacyOfProject(folder, root) {
+  const bytes = await regularBytes(join(folder, MANIFEST), true);
+  let writtenRoot;
+  try { writtenRoot = JSON.parse(bytes)?.repositoryRoot; } catch { return; }
+  if (typeof writtenRoot !== 'string' || isSameProjectRoot(writtenRoot, root)) return;
+  throw new Error('The Wiki in ' + folder + ' has no publication record (' + RECEIPT + '), and its manifest names another project folder, so nobody can tell whether it is this project’s as it was published. Nothing was changed. If it came here with the project, bring that file back into the Wiki folder as it was published, from Git or from where the project came. If nobody has it, move the whole Wiki folder aside and prepare again, which begins a new Wiki. --adopt-existing does not take it.');
+}
+/** Refuses a prior Wiki without a record that was not asked to be adopted. Called by {@link inspectOutput}. */
+function requireRecordUnlessLegacy(receipt, allowLegacy) {
   if (!receipt && !allowLegacy) throw new Error('The prior Wiki has no publication record. Inspect it, then use --prepare with --adopt-existing.');
-  if (receipt && receipt.kind !== 'published') throw new Error('The prior Wiki publication record is not published.');
 }
 /** Refuses a record without the hashes of its files, and a manifest that is not the one the record holds. The record is independent of the mutable manifest that previously escaped every ownership check. Called by {@link inspectOutput}. */
 function requireRecordedManifest({ parsed, actual, receipt, allowManifestDrift }, output, root) {
@@ -454,14 +485,16 @@ function requireRecordedManifest({ parsed, actual, receipt, allowManifestDrift }
   if (allowManifestDrift || (actual !== undefined && digest(actual) === receipt.manifestSha256)) return;
   throw changedFileRefusalOf(actual, receipt.manifestSha256, 'The published Wiki manifest changed after generation. Preserve the edit and run --recover; do not adopt or republish it.', output, root);
 }
-/** The digest of every file a published Wiki owns. Called by {@link inspectOutput}. @throws For a file whose bytes are not those the manifest records, and for a missing one; both name the file, and for a Wiki that came here with its project what to do ({@link MOVED_WIKI_STEP}). */
+/** The digest of every file a published Wiki owns. Called by {@link inspectOutput}. @throws For a file whose bytes are not those the manifest records, and for a missing one; both name the file, and for a Wiki that came here with its project its place in the project and what to do ({@link movedWikiStepOf}). */
 async function ownedHashesOf({ manifest, owned }, output, root) {
-  const hashes = Object.create(null), recorded = manifest.ownedFiles, isMoved = !isSameProjectRoot(manifest.repositoryRoot, root), step = isMoved ? MOVED_WIKI_STEP : '';
+  const hashes = Object.create(null), recorded = manifest.ownedFiles, isMoved = !isSameProjectRoot(manifest.repositoryRoot, root);
+  // A Wiki that came with its project lies in it, so the path from the project leads to the file.
+  const named = path => { const place = [...relative(root, output).split(sep), path].join('/'); return isMoved ? place + movedWikiStepOf(place, root) : path; };
   for (const path of owned) {
     const fileBytes = await regularBytes(join(output, path), isMoved);
-    if (fileBytes === undefined) throw new Error('A published Wiki file is missing: ' + path + step);
+    if (fileBytes === undefined) throw new Error('A published Wiki file is missing: ' + named(path));
     hashes[path] = digest(fileBytes);
-    if (recorded && recorded[path] !== hashes[path]) throw changedFileRefusalOf(fileBytes, recorded[path], 'A published Wiki file changed after generation: ' + path + step, output, root);
+    if (recorded && recorded[path] !== hashes[path]) throw changedFileRefusalOf(fileBytes, recorded[path], 'A published Wiki file changed after generation: ' + named(path), output, root);
   }
   return hashes;
 }
@@ -469,9 +502,10 @@ async function ownedHashesOf({ manifest, owned }, output, root) {
 async function inspectOutput(folder, root, { allowLegacy = false, allowManifestDrift = false, output = folder } = {}) {
   if (await requireOutputFolder(folder) === null) return null;
   const files = await listFiles(folder), receipt = await readPublishedRecord(folder, root, output);
-  requirePublishedRecord(receipt, allowLegacy);
+  if (!receipt) await requireLegacyOfProject(folder, root);
+  requireRecordUnlessLegacy(receipt, allowLegacy);
   const actual = await regularBytes(join(folder, MANIFEST), Boolean(receipt));
-  const bytes = receipt ? Buffer.from(receipt.manifestText) : actual, parsed = parseManifest(bytes, receipt?.repositoryRoot ?? root);
+  const bytes = receipt ? Buffer.from(receipt.manifestText) : actual, parsed = parsePublishedManifest(bytes, receipt, root);
   if (receipt) requireRecordedManifest({ parsed, actual, receipt, allowManifestDrift }, folder, root);
   return { ...parsed, bytes, actual, receipt, files, hashes: await ownedHashesOf(parsed, folder, root) };
 }
@@ -507,8 +541,9 @@ async function requireNoJournal(paths, retry) {
   throw new Error(isJournalOfAnotherPlace(bytes, paths) ? movedJournalRefusalOf(journal) : journalStandsRefusalOf(journal));
 }
 
-/** Whether a journal beside the Wiki is of another place, as one that came here with a project that was renamed, moved or cloned: it names another project, or a Wiki folder in another folder. What it asks for concerns that place, so it is never carried out here. A journal that names another Wiki of this very folder came here by no move, and {@link resumeJournal} refuses it as it is. The extension's `findWikiUpdateStartBlock` draws the same line. Called by {@link requireNoJournal} and {@link openRecovery}. @param bytes - The journal's bytes; undefined where none stands, which is none of another place, as is one that is no JSON. @example isJournalOfAnotherPlace(Buffer.from('{"projectRoot":"/old","output":"/old/.codebook/wiki"}'), { root: '/new', output: '/new/.codebook/wiki' }) // => true */
-function isJournalOfAnotherPlace(bytes, { root, output }) {
+/** Whether a journal beside the Wiki is of another place, as one that came here with a project that was renamed, moved or cloned: the Wiki lies in the project, and the journal names another project, or a Wiki folder in another folder. What it asks for concerns that place, so it is never carried out here. Beside a Wiki outside the project, which several projects may share, such a journal is a neighbour's, whose own recovery needs it. A journal that names another Wiki of this very folder came here by no move, and {@link resumeJournal} refuses it as it is. The extension's `findWikiUpdateStartBlock` draws the same line. Called by {@link requireNoJournal} and {@link openRecovery}. @param bytes - The journal's bytes; undefined where none stands, which is none of another place, as is one that is no JSON. @example isJournalOfAnotherPlace(Buffer.from('{"projectRoot":"/old","output":"/old/.codebook/wiki"}'), { root: '/new', output: '/new/.codebook/wiki', isOutputInProject: true }) // => true */
+function isJournalOfAnotherPlace(bytes, { root, output, isOutputInProject }) {
+  if (!isOutputInProject) return false;
   let record;
   try { record = JSON.parse(bytes); } catch { return false; }
   return [record?.projectRoot, record?.output].every(path => typeof path === 'string') && (record.projectRoot !== root || dirname(record.output) !== dirname(output));
@@ -964,11 +999,21 @@ async function sourceMarksOf(root, paths, indexed) {
 /** The files that a published Wiki read. Called for every look at what changed since. @example indexedPathsOf(undefined) // => Set {} */
 const indexedPathsOf = manifest => new Set((manifest?.includedSources ?? []).map(({ path }) => path));
 
-/** Lists the files a draft may read: those of the project, and those the published Wiki read although Git does not list them, as an ignored file or one of a submodule. Called by {@link beginDraft} and {@link manifestOfDraft}. */
-async function draftFilesOf(root, listed, manifest) {
-  const known = new Set(listed), earlier = [...indexedPathsOf(manifest)].filter(path => !known.has(path));
+/** Lists the files a draft may read: those of the project, and those the published Wiki read although Git does not list them, as an ignored file or one of a submodule. The Wiki of another place, as a cloned repository brings one, adds no ignored file ({@link withoutIgnored}): its list is somebody else's, and the file is the learner's. Called by {@link beginDraft}, {@link updateOfDraft} and {@link indexOfDraft}. */
+async function draftFilesOf(root, listed, manifest, system) {
+  const known = new Set(listed), unlisted = [...indexedPathsOf(manifest)].filter(path => !known.has(path));
+  const earlier = unlisted.length && !isSameProjectRoot(manifest.repositoryRoot, root) ? await withoutIgnored(unlisted, root, system) : unlisted;
   const isHere = await Promise.all(earlier.map(async path => await projectFileOf(root, path) !== undefined));
   return [...listed, ...earlier.filter((path, index) => isHere[index])];
+}
+
+/** Takes out the files that Git ignores, by itself or by a folder above them. Called by {@link draftFilesOf}. @returns The other files; all of them in a project without Git, where nothing is ignored, and none when Git did not answer, since nobody can tell then. @example await withoutIgnored(['local/settings.txt'], '/repo', SYSTEM_HERE) // => [] while .gitignore names local/ */
+async function withoutIgnored(paths, root, system) {
+  const { paths: ignored, failure } = await repositoryFilesOf(root, system, ['--others', '--ignored', '--directory']);
+  if (failure !== undefined) return failure === NO_REPOSITORY_FAILURE ? paths : [];
+  // Git names an ignored folder with a slash at its end, and none of its files.
+  const entries = new Set(ignored);
+  return paths.filter(path => !entries.has(path) && !foldersAbove(path).some(folder => entries.has(`${folder}/`)));
 }
 
 /**
@@ -980,7 +1025,7 @@ async function draftFilesOf(root, listed, manifest) {
  * @returns The answer's part about the draft: its folder, and what goes on or changed.
  */
 async function beginDraft(scratch, { root, output, stage, prior, resumed, listed, system }) {
-  const draft = join(scratch, DRAFT_FOLDER), files = await draftFilesOf(root, listed, prior?.manifest);
+  const draft = join(scratch, DRAFT_FOLDER), files = await draftFilesOf(root, listed, prior?.manifest, system);
   await mkdir(draft);
   // The first Wiki of a project has nothing to compare, so a copy of its draft needs no second look at every file.
   const marks = resumed !== undefined && prior === null ? {} : await sourceMarksOf(root, files, indexedPathsOf(prior?.manifest));
@@ -1156,14 +1201,16 @@ export async function wikiDraftStatus({ projectRoot, outputDirectory, system = S
 
 /** Tells again what changed since the Wiki was made from which a draft was begun. Called by {@link wikiDraftStatus}. */
 async function updateOfDraft({ record, scratch }, manifest, { root, output, system }) {
-  const files = await draftFilesOf(root, await projectFilesOf(root, output, system), manifest), marks = await sourceMarksOf(root, files, indexedPathsOf(manifest));
+  const files = await draftFilesOf(root, await projectFilesOf(root, output, system), manifest, system), marks = await sourceMarksOf(root, files, indexedPathsOf(manifest));
   return updateAnswerOf(manifest, { files, marks, scratch, isAsking: true, withoutWords: record.withoutWords ?? [], root, system });
 }
 
 /** Reads the manifest that is published now, as its record keeps it. It looks at no page, so a Wiki whose files somebody changed is read too. Called by {@link wikiDraftStatus} and {@link manifestOfDraft}. @returns The manifest with the hash that a draft names as its baseline, or undefined where no Wiki is published. */
 async function publishedManifestOf(output, root) {
-  const receipt = await readPublishedRecord(output, root, output), bytes = receipt ? Buffer.from(receipt.manifestText) : await regularBytes(join(output, MANIFEST), true);
-  return bytes && { manifest: parseManifest(bytes, receipt?.repositoryRoot ?? root).manifest, sha256: digest(bytes) };
+  const receipt = await readPublishedRecord(output, root, output);
+  if (!receipt) await requireLegacyOfProject(output, root);
+  const bytes = receipt ? Buffer.from(receipt.manifestText) : await regularBytes(join(output, MANIFEST), true);
+  return bytes && { manifest: parsePublishedManifest(bytes, receipt, root).manifest, sha256: digest(bytes) };
 }
 
 /** The most folders and documents that a preparation names; the rest is a number. */
@@ -1519,13 +1566,15 @@ const pathFoldersOf = system => (system.environment.PATH ?? system.environment.P
 const listFailureOf = ({ error, stderr }) => {
   if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return `Git listed more than ${GIT_LIST_MAX_BYTES / 1024 / 1024} MiB of file names`;
   if (error.killed) return `Git did not list the repository's files within ${START_QUERY_TIMEOUT_MS / 1000} seconds`;
-  return /not a git repository/i.test(stderr) ? 'This project is in no Git repository' : "Git could not list the repository's files";
+  return /not a git repository/i.test(stderr) ? NO_REPOSITORY_FAILURE : "Git could not list the repository's files";
 };
-/** Asks Git for the files of the repository, tracked and new ones. Git runs without the repository's fsmonitor program and without fetching missing objects, which could start a program its configuration names, and in the C locale, whose words {@link listFailureOf} reads. The names are kept as Git wrote them: one may begin or end with a space. Called by {@link codeLeftOutAnswerOf}. @returns `{ paths }` or `{ failure }` with what kept Git from it. @example await repositoryFilesOf('/repo', SYSTEM_HERE) // => { paths: ['a.ts', 'Sources/Bar.swift'] } */
-async function repositoryFilesOf(root, system) {
+/** What {@link listFailureOf} answers where no Git describes the project. Read by {@link withoutIgnored}. */
+const NO_REPOSITORY_FAILURE = 'This project is in no Git repository';
+/** Asks Git for files of the repository, the tracked and new ones unless others are named. Git runs without the repository's fsmonitor program and without fetching missing objects, which could start a program its configuration names, and in the C locale, whose words {@link listFailureOf} reads. The names are kept as Git wrote them: one may begin or end with a space. Called by {@link projectFilesOf}, {@link codeLeftOutAnswerOf} and {@link withoutIgnored}. @param kinds - Which files Git lists, as options of its `ls-files`. @returns `{ paths }` or `{ failure }` with what kept Git from it. @example await repositoryFilesOf('/repo', SYSTEM_HERE) // => { paths: ['a.ts', 'Sources/Bar.swift'] } */
+async function repositoryFilesOf(root, system, kinds = ['--cached', '--others']) {
   const git = await gitOnPath(root, system);
   if (git === undefined) return { failure: 'Git was not found on PATH' };
-  const listing = await system.runWhole(git, ['-C', root, '-c', 'core.fsmonitor=false', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { ...system.environment, GIT_NO_LAZY_FETCH: '1', LC_ALL: 'C' }, GIT_LIST_MAX_BYTES);
+  const listing = await system.runWhole(git, ['-C', root, '-c', 'core.fsmonitor=false', 'ls-files', ...kinds, '--exclude-standard', '-z'], { ...system.environment, GIT_NO_LAZY_FETCH: '1', LC_ALL: 'C' }, GIT_LIST_MAX_BYTES);
   if (!listing.error) return { paths: listing.stdout.split('\0').filter(Boolean) };
   return { failure: listFailureOf(listing) };
 }
@@ -2580,20 +2629,29 @@ async function recoverAt(paths, requirePathHeld, { projectRoot, outputDirectory,
   return journalPutAside === undefined ? result : { ...result, journalPutAside };
 }
 
-/** Puts a journal of another place ({@link isJournalOfAnotherPlace}) aside under a name of its own beside the Wiki, never removed and never carried out, and goes on with the recovery ({@link openRecovery}), which then ends a lock or restores an edited manifest as without a journal. Before that the published Wiki has to pass by its record ({@link inspectOutput}); where the Wiki folder is missing, the prior Wiki that the journal's publish kept is named first ({@link requireNoPriorWikiOfMovedJournal}). While a publish lock stands, the publish that wrote both has to have exited: a container may see this very folder under another path. Called by {@link openRecovery}. @returns What {@link openRecovery} answers, with the journal's new path as `journalPutAside`. @throws The refusal of a Wiki file that does not fit the record, of a kept prior Wiki, of an owner that may still run, of a changed path and of a journal another step changed; the journal stays then. @example await putMovedJournalAside(bytes, paths, requirePathHeld, { system: SYSTEM_HERE, goneOwners: [] }) // => { result: { status: 'published-current', output: '/repo/.codebook/wiki' }, journalPutAside: '/repo/.codebook/wiki.publish-journal.json.moved-6f1c…' } */
+/** Puts a journal of another place ({@link isJournalOfAnotherPlace}) aside under a name of its own beside the Wiki, never removed and never carried out, and goes on with the recovery ({@link openRecovery}), which then ends a lock or restores an edited manifest as without a journal. Before that the published Wiki has to pass by its record ({@link inspectOutput}); where the Wiki folder is missing, the prior Wiki that the journal's publish kept is named first ({@link requireNoPriorWikiOfMovedJournal}). While a publish lock stands, the publish that wrote both has to have exited, and without one the run that wrote the journal where it names this computer ({@link namesThisComputer}): a container may see this very folder under another path. The staging file that a stopped recovery of an edited manifest left in the Wiki folder goes first ({@link removeStagingManifest}), since no later step knows it. Called by {@link openRecovery}. @returns What {@link openRecovery} answers, with the journal's new path as `journalPutAside`; a refusal of the recovery after the move names that path too. @throws The refusal of a Wiki file that does not fit the record, of a kept prior Wiki, of an owner that may still run, of a changed path and of a journal another step changed; the journal stays then. @example await putMovedJournalAside(bytes, paths, requirePathHeld, { system: SYSTEM_HERE, goneOwners: [] }) // => { result: { status: 'published-current', output: '/repo/.codebook/wiki' }, journalPutAside: '/repo/.codebook/wiki.publish-journal.json.moved-6f1c…' } */
 async function putMovedJournalAside(bytes, paths, requirePathHeld, ownerJudgement) {
-  const { root, output, journal, lock } = paths, record = JSON.parse(bytes);
-  if (await lookAt(lock) !== undefined) {
-    await requireGoneOwnersOf(record, journal, bytes, ownerJudgement.goneOwners);
-    await requireExited(record, ownerJudgement);
-  }
-  if (await inspectOutput(output, root, { allowLegacy: true, allowManifestDrift: true }) === null) await requireNoPriorWikiOfMovedJournal(record, output);
+  const { root, output, journal, lock } = paths, record = JSON.parse(bytes), hasLock = await lookAt(lock) !== undefined;
+  await requireGoneOwnersOf(record, journal, bytes, ownerJudgement.goneOwners);
+  if (hasLock || namesThisComputer(record, await ownerHere(ownerJudgement.system))) await requireExited(record, ownerJudgement);
+  const wiki = await inspectOutput(output, root, { allowLegacy: true, allowManifestDrift: true });
+  if (wiki === null) await requireNoPriorWikiOfMovedJournal(record, output);
+  // The journal names that file at the old place; here its name holds the journal's id, and it goes only while it holds the manifest this Wiki's own record keeps.
+  else if (record.operation === 'restore-manifest' && isRecordId(record.id)) await removeStagingManifest({ temporaryManifest: join(output, '.codebook-restore-' + record.id + '.json'), manifestSha256: digest(wiki.bytes) }, requirePathHeld);
   await requirePathHeld();
   const aside = journal + '.moved-' + randomUUID();
   await removeOwnedRecord(journal, bytes, path => renameRetried(path, aside));
   await syncFolder(dirname(journal));
-  return { ...await openRecovery(paths, requirePathHeld, ownerJudgement), journalPutAside: aside };
+  // A place the learner confirmed gone was the journal's; of the lock after it only the place of the publish that wrote both can be meant.
+  const goneOwners = hasLock ? ownerJudgement.goneOwners.filter(place => isOwnerAt(record.owner, [place])) : [];
+  const opened = await openRecovery(paths, requirePathHeld, { ...ownerJudgement, goneOwners }).catch(error => {
+    throw Object.assign(new Error(error.message + ' Before that, the journal of a publish in another project folder was put aside: ' + aside, { cause: error }), marksOf(error));
+  });
+  return { ...opened, journalPutAside: aside };
 }
+
+/** Whether a journal of another place names a run whose process can be one of this computer: by its host name, its boot or the digest of its computer's id, or, in a journal of an earlier version, by a process id alone. A journal that a clone or a copy brought from another computer names none, and one that names no process at all is none the publisher wrote. Called by {@link putMovedJournalAside} where no lock stands. @example namesThisComputer({ pid: 4242, owner: { host: 'devbox', space: 'linux@1', boot: { id: 'boot-1' } } }, { host: 'workstation', space: 'darwin', boot: { id: 'boot-2' } }) // => false */
+const namesThisComputer = ({ pid, owner }, here) => Number.isSafeInteger(pid) && pid > 0 && (owner === undefined || isOwnerForm(owner) && (owner.host === here.host || isOfThisBoot(owner, here) || isSameMachine(owner, here)));
 
 /** Refuses to put a journal of another place aside while the Wiki folder is missing and the folder in which its publish kept the prior Wiki stands beside it: that publish stopped between its two moves, nothing but this journal names that folder, and only the learner can say that this Wiki shall stand here. The folder is known by its name alone, since the journal names it at the old place, and only by a name the publisher gives ({@link isPublishersOwnName}), so the refusal repeats no text of the journal. Called by {@link putMovedJournalAside}. @throws That refusal; the journal stays then. @example await requireNoPriorWikiOfMovedJournal({ backup: '/old/.codebook/wiki.previous-6f1c…' }, '/new/.codebook/wiki') // throws while /new/.codebook/wiki.previous-6f1c… stands */
 async function requireNoPriorWikiOfMovedJournal({ backup }, output) {
@@ -3215,7 +3273,7 @@ async function noteReadAgain(scratch, root, paths) {
 
 /** Reads the files whose text a draft needs and answers how its pages ask for them. Called by {@link manifestOfDraft}. @returns The hash of each file of the index, and the endings by which the index was made. */
 async function indexOfDraft(draft, written, manifest, { root, output, system }) {
-  const isOpen = path => !isExcludedPath(path, draft.excludedPaths), files = (await draftFilesOf(root, await projectFilesOf(root, output, system), manifest)).filter(isOpen);
+  const isOpen = path => !isExcludedPath(path, draft.excludedPaths), files = (await draftFilesOf(root, await projectFilesOf(root, output, system), manifest, system)).filter(isOpen);
   const known = new Set(files), cited = citedFilesOf(written, path => known.has(path), sourceOfLink), earlier = [...indexedPathsOf(manifest)].filter(path => known.has(path));
   // An update reads at least what the Wiki read before it, also a kind of file that no page cites.
   const kinds = [...new Set([...indexedKindsOf([...cited, ...earlier]), ...manifest?.indexedKinds ?? []])].sort();
