@@ -297,6 +297,7 @@ test(
     const codex = await createCodexSetup(context)
     await setUpCodex(codex.input)
     await codex.setConfig('')
+    // not cleanup: the learner deletes the skill's folder by hand.
     await rm(dirname(codex.skillPath), { recursive: true })
     // Act
     const warning = await refreshCodex(codex.input).then(

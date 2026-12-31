@@ -92,6 +92,7 @@ test('Codex gets the new text at window load after an update, and a deleted skil
   await updated.deploy()
   await deleted.deploy()
   await writeFile(join(updated.bundled, 'SKILL.md'), NEXT_SKILL)
+  // not cleanup: the learner deleted the skill's folder.
   await rm(deleted.skillFolder, { recursive: true })
   // Act
   const checked = await verifyManagedCodexSkill(

@@ -149,7 +149,7 @@ test('Generate LLM Wiki copies the request for Codex, opens a new chat, says to 
   assert.deepEqual(project.chatRequests, [])
   assert.match(
     project.notices[0] ?? '',
-    /^Codebook copied the generate request, which replaced what was on the clipboard, and opened Codex in VS Code\. Paste it into a new chat there \((⌘V|Ctrl\+V)\) and press Enter to start it\.$/,
+    /^Codebook copied the generate request, which replaced what was on the clipboard, and opened Codex\. Paste it into a new chat there \((⌘V|Ctrl\+V)\) and press Enter to start it\.$/,
   )
   assert.equal(row?.description, 'Copied for Codex · 0 min')
   assert.equal(statusBar, 1)
