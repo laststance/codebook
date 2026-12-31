@@ -1,5 +1,3 @@
-import { escapeRegExp } from './escapeRegExp'
-
 /** One of the scripts of a `package.json`. */
 export type NamedScript = Readonly<{ name: string; text: string }>
 
@@ -51,16 +49,66 @@ const NODE_RUN_OPTION = '--run'
 /** How pnpm takes a pattern: a regular expression between slashes, read here as far as it is plain text with `.*` and its two ends. */
 const PNPM_PATTERN = /^\/(\^?)([\w:.*-]+)(\$?)\/$/
 
-/** Compiles a pattern whose stars stand for any text, of a kind that cannot run away on a long name. Called by {@link namesMeantBy}. @example patternOf('dev:*', '*', '[^:]*').test('dev:next') // => true */
-function patternOf(
-  text: string,
-  star: string,
-  anyText: string,
-  [start, end] = ['^', '$'],
-): RegExp {
-  const body = text.split(star).map(escapeRegExp).join(anyText)
-  return new RegExp(`${start}${body}${end}`)
+/** A piece of a pattern: plain text, or a star, which stands for any text or for one without a colon. */
+type PatternPart = string | { mayHoldColon: boolean }
+
+/** Lists the places of a name that a star reaches from those before it. Called by {@link fitsPattern}. */
+function placesBehindStar(
+  name: string,
+  before: readonly number[],
+  mayHoldColon: boolean,
+): number[] {
+  const starts = new Set(before)
+  const reached: number[] = []
+  for (let place = 0; place <= name.length; place += 1) {
+    const isNext =
+      reached.at(-1) === place - 1 && (mayHoldColon || name[place - 1] !== ':')
+    if (isNext || starts.has(place)) reached.push(place)
+  }
+  return reached
 }
+
+/**
+ * Whether a name fits a pattern as a whole. It is read once from left to right, with every place that the parts so far can end at, so a pattern of many stars costs no more than its length times the name's.
+ * Called by {@link namesMeantBy}; the pattern comes from a `package.json` that nobody has read yet.
+ * @example fitsPattern('dev:next', ['dev:', { mayHoldColon: false }]) // => true
+ */
+function fitsPattern(name: string, parts: readonly PatternPart[]): boolean {
+  let places = [0]
+  for (const part of parts)
+    places =
+      typeof part === 'string'
+        ? places
+            .filter((place) => name.startsWith(part, place))
+            .map((place) => place + part.length)
+        : placesBehindStar(name, places, part.mayHoldColon)
+  return places.includes(name.length)
+}
+
+/** Reads a pattern with stars; `isAnyText` where one star stands for a colon too, as two do everywhere. Called by {@link namesMeantBy}. @example starPartsOf('dev:*', false) // => ['dev:', { mayHoldColon: false }, ''] */
+const starPartsOf = (wanted: string, isAnyText: boolean): PatternPart[] =>
+  wanted
+    .split(/(\*+)/)
+    .map((part) =>
+      part.startsWith('*')
+        ? { mayHoldColon: isAnyText || part.length > 1 }
+        : part,
+    )
+
+/** Reads pnpm's pattern, which is open on each side that it does not close. Called by {@link namesMeantBy}. @example pnpmPartsOf('^', 'dev:', '') // => ['', 'dev:', { mayHoldColon: true }] */
+const pnpmPartsOf = (
+  start: string,
+  body: string,
+  end: string,
+): PatternPart[] => [
+  start === '' ? { mayHoldColon: true } : '',
+  ...body
+    .split('.*')
+    .flatMap((text, index): PatternPart[] =>
+      index === 0 ? [text] : [{ mayHoldColon: true }, text],
+    ),
+  end === '' ? { mayHoldColon: true } : '',
+]
 
 /**
  * Lists the scripts that a reference means: the one of its name, or all that its pattern fits.
@@ -76,17 +124,11 @@ function namesMeantBy(
   const wanted = reference.replace(RUNNER_REFERENCE, '')
   if (body === undefined && !wanted.includes('*'))
     return scripts.has(wanted) ? [wanted] : []
-  const pattern =
+  const parts =
     body === undefined
-      ? starPatternOf(wanted, RUNNER_REFERENCE.test(reference))
-      : patternOf(body, '.*', '.*', [start!, end!])
-  return [...scripts.keys()].filter((name) => pattern.test(name))
-}
-
-/** Compiles a pattern with stars; `isAnyText` where one star stands for a colon too. Called by {@link namesMeantBy}. */
-function starPatternOf(wanted: string, isAnyText: boolean): RegExp {
-  if (wanted.includes('**')) return patternOf(wanted, '**', '.*')
-  return patternOf(wanted, '*', isAnyText ? '.*' : '[^:]*')
+      ? starPartsOf(wanted, RUNNER_REFERENCE.test(reference))
+      : pnpmPartsOf(start!, body, end!)
+  return [...scripts.keys()].filter((name) => fitsPattern(name, parts))
 }
 
 /** Leaves out the options in front of a runner's script; `-w` takes a value with `npm` alone. @example behindOptions('pnpm', ['--filter', 'web', 'dev']) // => ['dev'] */
