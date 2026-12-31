@@ -67,6 +67,7 @@ import { isInsideFolder } from './utils/isInsideFolder'
 import { isSameProjectRoot } from './utils/isSameProjectRoot'
 import { isWikiSourceCandidate } from './utils/isWikiSourceCandidate'
 import { labelQuestionField } from './utils/labelQuestionField'
+import { manifestOfProjectWiki } from './utils/manifestOfProjectWiki'
 import { openWithoutFollowing } from './utils/openWithoutFollowing'
 import { readUpToLimit } from './utils/readUpToLimit'
 import { readWikiFileToOpen } from './utils/readWikiFileToOpen'
@@ -83,6 +84,7 @@ import { WIKI_REQUESTS } from './utils/wikiRequestsOf'
 import { wikiSourceExtensionsOf } from './utils/wikiSourceExtensionsOf'
 import { wikiSourceKindOf } from './utils/wikiSourceKindOf'
 import type { WikiUpdateStatus } from './utils/wikiUpdateRun'
+import type { MovedWikiRoot } from './utils/withMovedWikiRoot'
 import {
   createWikiConversation,
   type WikiConversation,
@@ -198,6 +200,8 @@ export async function readDeepWikiManifest(
   indexedKinds: string[]
   pages: unknown[]
   language?: string
+  /** Set for a Wiki whose project was renamed, moved or cloned since it was published: the folder its pages name, and the opened one. */
+  movedRoot?: MovedWikiRoot
 }> {
   await assertNoLinkOnWikiPath(outputDirectory, projectRoot)
   // The manifest is read as a file of the Wiki folder, never through a link and never past its bound.
@@ -205,14 +209,13 @@ export async function readDeepWikiManifest(
     join(outputDirectory, WIKI_MANIFEST_FILE),
     'manifest',
   )
-  const manifest: unknown = JSON.parse(manifestBytes.toString('utf8'))
+  const manifest = await manifestOfProjectWiki(
+    manifestBytes,
+    outputDirectory,
+    projectRoot,
+  )
   if (
-    typeof manifest !== 'object' ||
-    manifest === null ||
-    !('schemaVersion' in manifest) ||
-    manifest.schemaVersion !== 1 ||
-    !('repositoryRoot' in manifest) ||
-    !isSameProjectRoot(manifest.repositoryRoot, projectRoot) ||
+    manifest === undefined ||
     !('pages' in manifest) ||
     !Array.isArray(manifest.pages) ||
     !('assets' in manifest) ||
@@ -284,6 +287,9 @@ export async function readDeepWikiManifest(
     indexedKinds: textsOf(manifest, 'indexedKinds'),
     pages,
     language: languageOf(manifest),
+    ...(isSameProjectRoot(manifest.repositoryRoot, projectRoot)
+      ? {}
+      : { movedRoot: { from: manifest.repositoryRoot, to: projectRoot } }),
   }
 }
 
@@ -698,7 +704,7 @@ export async function startDeepWikiReader(
     relativePath: string,
   ): Promise<void> {
     // An agent may publish a new owned directory while this reader stays open. Pages asked for at once (tabs restored, a page and the pages it names) join one read, as the files that are no page do, so the manifest, up to 64 MiB, is parsed once on the host's thread however many pages are in hand.
-    const { files } = await readManifestShared()
+    const { files, movedRoot } = await readManifestShared()
     // A browser that went while the manifest was read gets no page: nothing more is read for it.
     if (response.destroyed) return
     // A page the last update removed or renamed sends the learner to the overview instead of a JSON error, and the overview is told which page was asked for, so it can say so.
@@ -714,7 +720,10 @@ export async function startDeepWikiReader(
     // Read before the page itself: a publish between the two reads then leaves the page with the older identity, and it offers a reload instead of hiding one.
     const publication = await readWikiPublicationIdentity(outputDirectory)
     if (response.destroyed) return
-    await prepareAndSendPage(response, relativePath, servedFile, publication)
+    await prepareAndSendPage(response, relativePath, servedFile, {
+      publication,
+      movedRoot,
+    })
   }
   /**
    * Reads a page file of the Wiki within the page file limit, prepares it on a page worker under its deadline and sends the page as served, or the refusal page of why it is not; the file is closed before the page is prepared.
@@ -722,14 +731,18 @@ export async function startDeepWikiReader(
    * @param response - The page's answer.
    * @param relativePath - The page's path in the Wiki.
    * @param servedFile - The page file's real path and its size at the look.
-   * @param publication - The publication identity read for the page, which the reader's script compares with the one on disk.
-   * @example await prepareAndSendPage(response, 'index.html', { filePath: '/repo/.codebook/wiki/index.html', sizeBytes: 2021 }, publication)
+   * @param wiki.publication - The publication identity read for the page, which the reader's script compares with the one on disk.
+   * @param wiki.movedRoot - The folder the page's links name and the opened one, for a Wiki whose project moved.
+   * @example await prepareAndSendPage(response, 'index.html', { filePath: '/repo/.codebook/wiki/index.html', sizeBytes: 2021 }, { publication, movedRoot: undefined })
    */
   async function prepareAndSendPage(
     response: ServerResponse,
     relativePath: string,
     { filePath, sizeBytes }: { filePath: string; sizeBytes: number },
-    publication: Awaited<ReturnType<typeof readWikiPublicationIdentity>>,
+    wiki: {
+      publication: Awaited<ReturnType<typeof readWikiPublicationIdentity>>
+      movedRoot: MovedWikiRoot | undefined
+    },
   ): Promise<void> {
     // The page's place is taken, and given back once its answer has left the host or its connection has closed, and the reader's work for it has ended.
     response.setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -774,7 +787,7 @@ export async function startDeepWikiReader(
       {
         editorScheme,
         clientAddress: `${prefix}codebook-qa.js`,
-        publication,
+        ...wiki,
         ...(statusSequence !== undefined ? { statusSequence } : {}),
       },
       {

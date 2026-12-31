@@ -476,6 +476,13 @@ const ATTENTION_CASES: Array<{
     hidesWiki: false,
   },
   {
+    cause: 'journal-of-another-place',
+    label: 'Publish in progress or stopped',
+    shortCause: 'publish of another folder',
+    actions: ['copy-recovery', 'refresh'],
+    hidesWiki: false,
+  },
+  {
     cause: 'edited-manifest',
     label: 'Wiki manifest needs recovery',
     shortCause: 'manifest edited',

@@ -8,6 +8,7 @@ import { browserAttributeText } from './browserAttributeText'
 import { escapeHtml } from './escapeHtml'
 import { asciiLowerCase, readHtmlStartTags } from './readHtmlStartTags'
 import type { WikiEditorScheme } from './wikiEditorSchemeOf'
+import type { MovedWikiRoot } from './withMovedWikiRoot'
 import { withServedAddresses } from './withServedAddresses'
 
 /** The label of the rail's entry inside its link, the pattern of 0.2.29.0: every page since carries "Open in VS Code" as the link's whole text, so each reader can name its own editor there. */
@@ -162,6 +163,7 @@ function freeOpenTargetIdIn(html: string): string {
  * @param html - The published page with its static editor fallback.
  * @param editorScheme - The scheme registered by the editor serving this request.
  * @param tagAtBodyEnd - The caller's tag, escaped, for the filter to put at the end of the page's body, or at the page's end when it has none, so that it reaches the learner judged; nothing is put in when omitted.
+ * @param movedRoot - For a Wiki whose project was renamed, moved or cloned: the folder its links name and the opened one, to which they are turned.
  * @returns The page with no link but those the publisher accepts today, Codebook action links bound to the active editor, the rail's "Open in …" link named after it, and the file and line beside that link. An entry whose address names no path or line keeps its link alone, and so does an entry past {@link WIKI_OPEN_TARGET_ADDED_BYTES_LIMIT} bytes of added targets.
  * @example
  * rebindDeepWikiEditorLinks('<a href="vscode://laststance.codebook/settings?root=%2Frepo">Settings</a>', 'cursor')
@@ -175,6 +177,7 @@ export function rebindDeepWikiEditorLinks(
   html: string,
   editorScheme: WikiEditorScheme,
   tagAtBodyEnd?: string,
+  movedRoot?: MovedWikiRoot,
 ): string {
   // The published page says VS Code, its fallback; the served one names the editor that opens the source.
   const editorLabels: Readonly<Record<WikiEditorScheme, string>> = {
@@ -225,5 +228,5 @@ export function rebindDeepWikiEditorLinks(
     },
   )
   // The filter reads the page as the edits above left it and puts the caller's tag in, so no tag or attribute they make reaches the learner unjudged.
-  return withServedAddresses(editedPage, editorScheme, tagAtBodyEnd)
+  return withServedAddresses(editedPage, editorScheme, tagAtBodyEnd, movedRoot)
 }

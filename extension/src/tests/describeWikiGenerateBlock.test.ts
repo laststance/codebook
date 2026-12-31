@@ -12,6 +12,13 @@ test('each block a folder without a Wiki can hold is told with the generation’
       '.codebook/wiki',
     ),
     describeWikiGenerateBlock(
+      {
+        cause: 'journal-of-another-place',
+        paths: ['wiki.publish-journal.json'],
+      },
+      '.codebook/wiki',
+    ),
+    describeWikiGenerateBlock(
       { cause: 'not-a-folder', paths: ['wiki'] },
       '.codebook/wiki',
     ),
@@ -32,6 +39,7 @@ test('each block a folder without a Wiki can hold is told with the generation’
   // Assert
   assert.deepEqual(sentences, [
     'A publish of the LLM Wiki in .codebook/wiki may still be running or was stopped (wiki.publish-journal.json). Once it ends, press Generate LLM Wiki again; if it was stopped, ask the editor chat "/codebook Recover the unfinished LLM Wiki publish for this project" once its process exits.',
+    'The publish journal beside .codebook/wiki (wiki.publish-journal.json) was left by a publish in another project folder, and nothing of it is carried out here. Ask the editor chat "/codebook Recover the unfinished LLM Wiki publish for this project", then press Generate LLM Wiki again.',
     '.codebook/wiki is a link or a file, not a folder of its own, so the publisher cannot write the Wiki there. Remove it, or set codebook.wikiOutputDirectory to another folder, then press Generate LLM Wiki again.',
     'A folder on the path to .codebook/wiki (.codebook) is a link or a file, or leads out of the project, so the publisher refuses to write there. Replace it with a real folder, or set codebook.wikiOutputDirectory to another folder, then press Generate LLM Wiki again.',
     '.codebook/wiki holds a link or special file (pipe), which the publisher refuses. Move it out of the folder, then press Generate LLM Wiki again.',

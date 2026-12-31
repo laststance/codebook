@@ -4,7 +4,7 @@ import { statSync } from 'node:fs'
  * Tells whether a project root that a chat wrote names the opened project.
  *
  * Why not by comparing the texts: macOS keeps a folder's name as it was made, often with an accent as a character of its own, and a chat writes the same name in one character. The texts differ, the folder does not. Linux can hold both names side by side, so a folder that stands at the written root decides.
- * Called by {@link isWikiManifestOf}, {@link readDeepWikiManifest} and {@link isLinkOfProject}; the bundled publisher compares the same way.
+ * Called by {@link isWikiManifestOf}, {@link readDeepWikiManifest}, {@link withMovedWikiRoot} and {@link isLinkOfProject}; the bundled publisher compares the same way.
  *
  * @param writtenRoot - The root as a Wiki's manifest or a link of a page holds it.
  * @param projectRoot - Canonical opened folder.

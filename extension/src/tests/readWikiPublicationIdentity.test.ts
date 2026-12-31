@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 
+import type * as ReadWikiPublicationModule from '../utils/readWikiPublication'
 import type * as ReadWikiPublicationIdentityModule from '../utils/readWikiPublicationIdentity'
 import { readWikiPublicationIdentity } from '../utils/readWikiPublicationIdentity'
 import type * as ReadWikiRegularFileModule from '../utils/readWikiRegularFile'
@@ -124,13 +125,16 @@ test('the publication identity names a file id above 2^53 exactly, so a receipt 
       }),
     },
   )
+  const publicationWithLargeIds = await loadModule<
+    typeof ReadWikiPublicationModule
+  >(resolve(__dirname, '../utils/readWikiPublication.js'), {
+    'node:fs/promises': largeIds,
+    './readWikiRegularFile': readerWithLargeIds,
+  })
   const { readWikiPublicationIdentity: readIdentityWithLargeIds } =
     await loadModule<typeof ReadWikiPublicationIdentityModule>(
       resolve(__dirname, '../utils/readWikiPublicationIdentity.js'),
-      {
-        'node:fs/promises': largeIds,
-        './readWikiRegularFile': readerWithLargeIds,
-      },
+      { './readWikiPublication': publicationWithLargeIds },
     )
   await utimes(wiki.receiptPath, 1_790_000_000, 1_790_000_000)
   try {
@@ -170,18 +174,21 @@ test('the publication identity of files whose ids are above 2^53 is read once an
     },
   )
   const readPaths: string[] = []
+  const publicationWithLargeIds = await loadModule<
+    typeof ReadWikiPublicationModule
+  >(resolve(__dirname, '../utils/readWikiPublication.js'), {
+    'node:fs/promises': largeIds,
+    './readWikiRegularFile': {
+      readWikiRegularFile: (path: string) => {
+        readPaths.push(path)
+        return readerWithLargeIds.readWikiRegularFile(path)
+      },
+    },
+  })
   const { readWikiPublicationIdentity: readIdentityWithLargeIds } =
     await loadModule<typeof ReadWikiPublicationIdentityModule>(
       resolve(__dirname, '../utils/readWikiPublicationIdentity.js'),
-      {
-        'node:fs/promises': largeIds,
-        './readWikiRegularFile': {
-          readWikiRegularFile: (path: string) => {
-            readPaths.push(path)
-            return readerWithLargeIds.readWikiRegularFile(path)
-          },
-        },
-      },
+      { './readWikiPublication': publicationWithLargeIds },
     )
   try {
     // Act

@@ -700,7 +700,7 @@ export function describeWikiUpdate(
    * The lock's sentence is true of a publish that still runs and of one that was stopped, as the publisher's own refusal of the lock is: the start does not judge the lock's owner, and the recovery refuses while that owner runs (Cycle 0047 row 253).
    * @param cause - The cause of the conflict.
    * @param named - The paths as the sentence names them.
-   * @returns The sentence after the time for `edited-manifest`, `unreadable-manifest`, `unfinished-publish` and `held-publish-lock`; undefined for every other cause.
+   * @returns The sentence after the time for `edited-manifest`, `unreadable-manifest`, `unfinished-publish`, `journal-of-another-place` and `held-publish-lock`; undefined for every other cause.
    * @example
    * describeRecoveryRefusal('unfinished-publish', '.codebook/wiki.staging')?.slice(0, 61) // => 'an earlier publish did not finish (.codebook/wiki.staging). A'
    * describeRecoveryRefusal('held-publish-lock', 'wiki.publish-lock.json')?.slice(0, 52) // => 'a publish of this Wiki holds its publish lock (wiki.'
@@ -726,6 +726,13 @@ export function describeWikiUpdate(
     if (cause === 'unfinished-publish')
       return (
         'an earlier publish did not finish (' + named + '). A' + recoveryStep
+      )
+    if (cause === 'journal-of-another-place')
+      return (
+        'the publish journal beside the Wiki (' +
+        named +
+        ') was left by a publish in another project folder, and nothing of it is carried out here. A' +
+        recoveryStep
       )
     // A publish holds its lock while it runs, so the learner waits for it first; only a stopped one is recovered, once its process is gone.
     if (cause === 'held-publish-lock')

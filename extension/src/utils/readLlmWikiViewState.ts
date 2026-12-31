@@ -263,6 +263,15 @@ const ATTENTION_ROWS = new Map<string, AttentionRow>([
     },
   ],
   [
+    'journal-of-another-place',
+    {
+      label: 'Publish in progress or stopped',
+      shortCause: 'publish of another folder',
+      actions: ['copy-recovery', 'refresh'],
+      hidesWiki: false,
+    },
+  ],
+  [
     'edited-manifest',
     {
       label: 'Wiki manifest needs recovery',

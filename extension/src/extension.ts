@@ -329,7 +329,6 @@ import { setIdleMark } from './utils/idleWindowMark'
 import { inspectDeepWikiFreshness } from './utils/inspectDeepWikiFreshness'
 import type { WikiLeftover } from './utils/isAcknowledgedWikiLeftover'
 import { isNoReplayShownRefusal } from './utils/isNoReplayShownRefusal'
-import { isWikiManifestOf } from './utils/isWikiManifestOf'
 import { joinInFlight } from './utils/joinInFlight'
 import { keepIdleMark } from './utils/keepIdleMark'
 import { lastWikiRunWriteMs } from './utils/lastWikiRunWriteMs'
@@ -339,6 +338,7 @@ import {
   assertAgentFolderStands,
   makePrivateAgentFolder,
 } from './utils/makePrivateAgentFolder'
+import { manifestOfProjectWiki } from './utils/manifestOfProjectWiki'
 import { mayWikiChatStillPublish } from './utils/mayWikiChatStillPublish'
 import { missingNodeSentence } from './utils/missingNodeSentence'
 import { nodeFailureSentenceOf } from './utils/nodeFailureSentenceOf'
@@ -4049,7 +4049,7 @@ export function activate(
       outputDirectory: resolveDeepWikiDirectory(projectRoot, setting),
     }
   }
-  /** Checks that the manifest of the Wiki folder names this opened project, before the browser entry or an update uses the folder. @throws When the manifest is missing or no regular file ({@link readWikiFileToOpen}), is no JSON object of this schema or names another checkout. @example await assertWikiOwner('/repo', '/repo/.codebook/wiki') */
+  /** Checks that the Wiki folder holds this opened project's Wiki, before the browser entry or an update uses the folder. @throws When the manifest is missing or no regular file ({@link readWikiFileToOpen}), is no JSON object of this schema or belongs to another checkout. @example await assertWikiOwner('/repo', '/repo/.codebook/wiki') */
   const assertWikiOwner = async (
     projectRoot: string,
     outputDirectory: string,
@@ -4060,7 +4060,7 @@ export function activate(
         'The DeepWiki manifest does not identify this opened project.',
       )
   }
-  /** Says whether the manifest of the Wiki folder names this opened project; called by {@link assertWikiOwner} and by a generation's end, which tells a manifest it cannot read apart from one of another checkout. @throws When the manifest is missing or no regular file ({@link readWikiFileToOpen}), or no JSON. @example await isWikiOwnedBy('/repo', '/repo/.codebook/wiki') // => true */
+  /** Says whether the Wiki folder holds this opened project's Wiki, also one that came here with the project ({@link manifestOfProjectWiki}); called by {@link assertWikiOwner} and by a generation's end, which tells a manifest it cannot read apart from one of another checkout. @throws When the manifest is missing or no regular file ({@link readWikiFileToOpen}), or no JSON. @example await isWikiOwnedBy('/repo', '/repo/.codebook/wiki') // => true */
   const isWikiOwnedBy = async (
     projectRoot: string,
     outputDirectory: string,
@@ -4070,8 +4070,13 @@ export function activate(
       join(outputDirectory, WIKI_MANIFEST_FILE),
       'manifest',
     )
-    const manifest: unknown = JSON.parse(manifestBytes.toString('utf8'))
-    return isWikiManifestOf(manifest, projectRoot)
+    return (
+      (await manifestOfProjectWiki(
+        manifestBytes,
+        outputDirectory,
+        projectRoot,
+      )) !== undefined
+    )
   }
   /** Checks the generated Wiki's owner and its entry page before the browser entry opens it, each read as a file of the Wiki folder and never through a link ({@link readWikiFileToOpen}), and only after none was found at the Wiki folder or on its path in the project (a link, a file, or a folder whose real path leaves the project; {@link assertNoLinkOnWikiPath}); an update checks the owner alone, so a deleted entry page reaches its start check. @example await currentDeepWiki() // => { projectRoot, outputDirectory, entry } */
   const currentDeepWiki = async () => {

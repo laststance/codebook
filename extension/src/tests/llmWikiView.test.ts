@@ -279,6 +279,25 @@ const ATTENTION_HOST_CASES: Array<{
     isWikiShown: true,
   },
   {
+    name: 'journal-of-another-place',
+    prepare: async (wiki): Promise<void> => {
+      const journal = `${wiki.outputDirectory}.publish-journal.json`
+      await writeFile(
+        journal,
+        JSON.stringify({
+          operation: 'publish',
+          projectRoot: '/work/old-name',
+          output: '/work/old-name/.codebook/wiki',
+        }),
+      )
+      const longAgo = new Date(Date.now() - 3_600_000)
+      await utimes(journal, longAgo, longAgo)
+    },
+    label: 'Publish in progress or stopped',
+    shortCause: 'publish of another folder',
+    isWikiShown: true,
+  },
+  {
     name: 'held-publish-lock',
     prepare: async (wiki): Promise<void> => {
       const lock = `${wiki.outputDirectory}.publish-lock.json`

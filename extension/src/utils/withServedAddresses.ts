@@ -15,6 +15,7 @@ import {
   WIKI_EDITOR_SCHEMES,
   type WikiEditorScheme,
 } from './wikiEditorSchemeOf'
+import { type MovedWikiRoot, withMovedWikiRoot } from './withMovedWikiRoot'
 
 /** The attributes whose value is an address: the ones the publisher holds to its schemes (`ADDRESS_ATTRIBUTES` of `render-wiki-diagrams.mjs`), `cite`, the source of a quote, among them. A test holds the two sets alike. */
 const ADDRESS_ATTRIBUTES = new Set([
@@ -206,10 +207,11 @@ type Edit = { start: number; end: number; text: string }
 /**
  * Binds a Codebook address to the editor that serves the page, as a browser reads it ({@link addressAsBrowserReads}), in an attribute a browser navigates with ({@link REBOUND_ATTRIBUTES}); called by {@link editOf} for an attribute it keeps.
  *
- * A value that starts with Codebook's address as written gets the serving editor's scheme in place, so its authority, route and case stay as written. Any other form a browser reads as such an address (`vs&#99;ode:`, a leading space or control character, a tab inside the scheme) is written anew, quoted and escaped, as the address a browser reads with the serving editor's scheme.
+ * A value that starts with Codebook's address as written gets the serving editor's scheme in place, so its authority, route and case stay as written. Any other form a browser reads as such an address (`vs&#99;ode:`, a leading space or control character, a tab inside the scheme) is written anew, quoted and escaped, as the address a browser reads with the serving editor's scheme; so is an address whose project folder is turned to the opened one ({@link withMovedWikiRoot}).
  *
  * @param attribute - The attribute, as {@link readHtmlStartTags} read it.
  * @param editorScheme - The scheme registered by the editor serving this request.
+ * @param movedRoot - The folder the Wiki's pages name and the opened one, for a Wiki whose project moved.
  * @returns The edit; `undefined` for an attribute that holds no Codebook address.
  * @example
  * reboundAddressOf({ name: 'href', written: 'vs&#99;ode://laststance.codebook/update?root=%2Fr', valueStart: 8, valueEnd: 59, … }, 'cursor')
@@ -218,6 +220,7 @@ type Edit = { start: number; end: number; text: string }
 function reboundAddressOf(
   attribute: HtmlAttribute,
   editorScheme: WikiEditorScheme,
+  movedRoot?: MovedWikiRoot,
 ): Edit | undefined {
   const { written } = attribute
   if (written === undefined || !REBOUND_ATTRIBUTES.has(attribute.name))
@@ -228,11 +231,14 @@ function reboundAddressOf(
     lowered.startsWith(`${scheme}://laststance.codebook/`),
   )
   if (sourceScheme === undefined) return undefined
+  const turnedAddress = movedRoot
+    ? withMovedWikiRoot(address, movedRoot)
+    : address
   // A value with its quotes is two characters longer than the value as written.
   const valueAt =
     attribute.valueStart +
     (attribute.valueEnd - attribute.valueStart > written.length ? 1 : 0)
-  return CODEBOOK_ADDRESS_AS_WRITTEN.test(written)
+  return turnedAddress === address && CODEBOOK_ADDRESS_AS_WRITTEN.test(written)
     ? {
         start: valueAt,
         end: valueAt + sourceScheme.length,
@@ -241,7 +247,7 @@ function reboundAddressOf(
     : {
         start: attribute.valueStart,
         end: attribute.valueEnd,
-        text: `"${escapeHtml(editorScheme + address.slice(sourceScheme.length))}"`,
+        text: `"${escapeHtml(editorScheme + turnedAddress.slice(sourceScheme.length))}"`,
       }
 }
 
@@ -250,6 +256,7 @@ function reboundAddressOf(
  * @param attribute - The attribute.
  * @param tagName - The name in lower case of the start tag that holds the attribute.
  * @param editorScheme - The scheme registered by the editor serving this request.
+ * @param movedRoot - The folder the Wiki's pages name and the opened one, for a Wiki whose project moved.
  * @returns The attribute's edits, none for an attribute served as written.
  * @example
  * editOf({ name: 'href', written: 'javascript:run()', nameStart: 3, nameEnd: 7, … }, 'a', 'vscode') // => [{ start: 3, end: 7, text: 'data-codebook-unlinked' }]
@@ -258,6 +265,7 @@ function editOf(
   attribute: HtmlAttribute,
   tagName: string,
   editorScheme: WikiEditorScheme,
+  movedRoot?: MovedWikiRoot,
 ): Edit[] {
   if (isRefusedAttribute(attribute, tagName))
     return [
@@ -267,7 +275,7 @@ function editOf(
         text: UNLINKED_NAME,
       },
     ]
-  const rebound = reboundAddressOf(attribute, editorScheme)
+  const rebound = reboundAddressOf(attribute, editorScheme, movedRoot)
   return rebound ? [rebound] : []
 }
 
@@ -402,6 +410,7 @@ function withNoLinkAnyReadingRefuses(servedByChrome: string): string {
  * @param html - The page as the Wiki folder holds it.
  * @param editorScheme - The scheme registered by the editor serving this request.
  * @param tagAtBodyEnd - The reader's script tag, escaped, to put at the body's end; nothing is put in when omitted.
+ * @param movedRoot - For a Wiki whose project was renamed, moved or cloned since it was published: the folder its pages name and the opened one, to which its Codebook addresses are turned; none are turned when omitted.
  * @returns The page with each refused attribute renamed, each Codebook address bound to the serving editor, and the tag at its body's end.
  * @example
  * withServedAddresses('<a href="vscode://file/etc/hosts">hosts</a><a href="vscode://laststance.codebook/update?root=%2Fr">Update</a>', 'cursor')
@@ -413,6 +422,7 @@ export function withServedAddresses(
   html: string,
   editorScheme: WikiEditorScheme,
   tagAtBodyEnd?: string,
+  movedRoot?: MovedWikiRoot,
 ): string {
   const {
     startTags,
@@ -438,10 +448,14 @@ export function withServedAddresses(
           tagAtBodyEnd +
           html.slice(place),
         editorScheme,
+        undefined,
+        movedRoot,
       )
   }
   const edits = startTags.flatMap(({ name: tagName, attributes }) =>
-    attributes.flatMap((attribute) => editOf(attribute, tagName, editorScheme)),
+    attributes.flatMap((attribute) =>
+      editOf(attribute, tagName, editorScheme, movedRoot),
+    ),
   )
   // The body's end tag starts between two tags, so the insertion stands apart from every attribute's edit.
   if (tagAtBodyEnd !== undefined && bodyEndTagStart !== undefined) {
