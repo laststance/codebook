@@ -1,15 +1,12 @@
 import { stat } from 'node:fs/promises'
 
-import type * as SmolToml from 'smol-toml' with { 'resolution-mode': 'import' }
 import type { z } from 'zod'
 
 import { RUST_TEST_MANIFEST_MAX_BYTES } from '../constants'
 import { EvidenceIntegrityError } from '../errors'
 
+import { parseToml } from './parseToml'
 import { readBoundedFile } from './readBoundedFile'
-
-// smol-toml ships a CommonJS build beside its ESM one; `require` loads that build, and the VSIX build bundles it.
-const { parse }: typeof SmolToml = require('smol-toml')
 
 /**
  * Why a manifest gave no answer:
@@ -50,8 +47,7 @@ export async function readCargoManifest<Schema extends z.ZodType>(
   }
   let document: unknown
   try {
-    // A large integer elsewhere in the manifest (`[package.metadata]`) parses as a BigInt instead of failing the read.
-    document = parse(bytes.toString('utf8'), { integersAsBigInt: 'asNeeded' })
+    document = parseToml(bytes.toString('utf8'))
   } catch {
     return { cause: 'not-a-manifest' }
   }

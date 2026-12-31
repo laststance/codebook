@@ -3,8 +3,6 @@ import { open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
-import type * as SmolToml from 'smol-toml' with { 'resolution-mode': 'import' }
-
 import {
   RUST_BIN_CARGO_CONFIG_MAX_BYTES,
   RUST_HOST_TRIPLE_MAX_CHARS,
@@ -21,12 +19,10 @@ import {
   firstRustCommandLimits,
   isRustupInstalling,
 } from './firstRustCommandLimits'
+import { parseToml } from './parseToml'
 import { readUpToLimit } from './readUpToLimit'
 import { type RustCommandEnd, runRustCommand } from './runRustCommand'
 import { systemErrorCode } from './systemErrorCode'
-
-// smol-toml ships a CommonJS build beside its ESM one; `require` loads that build, and the VSIX build bundles it.
-const { parse }: typeof SmolToml = require('smol-toml')
 
 /** Strict host target triple pattern from `rustc -vV` (e.g. `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`). */
 const HOST_TRIPLE_PATTERN = /^[A-Za-z0-9_]+(?:-[A-Za-z0-9_.]+){1,4}$/
@@ -342,7 +338,7 @@ async function parseExistingCargoConfig(
   if (text === undefined) return undefined
   let parsed: Record<string, unknown>
   try {
-    parsed = parse(text, { integersAsBigInt: 'asNeeded' })
+    parsed = parseToml(text)
   } catch {
     throw new StudyError(
       'RUST_BIN_SOURCE_REFUSED',
