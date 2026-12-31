@@ -1,10 +1,11 @@
 import { realpath } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
+import { isInsideFolder } from './isInsideFolder'
 import { readWikiRegularFile } from './readWikiRegularFile'
 
 /**
- * Says whether a publish journal beside the Wiki folder is of another place, as one that came here with a project that was renamed, moved or cloned: it names another project, or a Wiki folder in another folder.
+ * Says whether a publish journal beside the Wiki folder is of another place, as one that came here with a project that was renamed, moved or cloned: it lies in the project, and names another project, or a Wiki folder in another folder. Beside a Wiki outside the project, which several projects may share, such a journal is a neighbour's, whose own recovery needs it.
  * Why: the publisher never carries out such a journal here and says so in a sentence of its own; this draws the same line (`isJournalOfAnotherPlace` of `skills/codebook/publish-wiki.mjs`).
  * Called by {@link findWikiUpdateStartBlock} for a journal that stands without a publish lock.
  * @param journalPath - The journal beside the Wiki folder.
@@ -26,9 +27,10 @@ export async function isWikiJournalOfAnotherPlace(
     if (typeof writtenRoot !== 'string' || typeof writtenOutput !== 'string')
       return false
     // The publisher names the folder beside which it writes by its real path.
+    const folder = await realpath(dirname(journalPath))
     return (
-      writtenRoot !== projectRoot ||
-      dirname(writtenOutput) !== (await realpath(dirname(journalPath)))
+      isInsideFolder(projectRoot, join(folder, basename(journalPath))) &&
+      (writtenRoot !== projectRoot || dirname(writtenOutput) !== folder)
     )
   } catch {
     return false

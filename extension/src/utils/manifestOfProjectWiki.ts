@@ -1,5 +1,6 @@
 import { realpath } from 'node:fs/promises'
 
+import { isSameWrittenRoot } from './isSameProjectRoot'
 import { isWikiManifestOf } from './isWikiManifestOf'
 import { isWikiMovedWithProject } from './isWikiMovedWithProject'
 import { readWikiPublication } from './readWikiPublication'
@@ -32,7 +33,10 @@ export async function manifestOfProjectWiki(
   if (isWikiManifestOf(manifest, projectRoot)) return manifest
   const place = (await readWikiPublication(outputDirectory))?.place
   // The record says where the Wiki stood only when manifest and record name one project.
-  if (!place || !isWikiManifestOf(manifest, place.repositoryRoot))
+  if (
+    !place ||
+    !isWikiManifestOf(manifest, place.repositoryRoot, isSameWrittenRoot)
+  )
     return undefined
   const realOutput = await realpath(outputDirectory)
   return isWikiMovedWithProject(place, projectRoot, realOutput)

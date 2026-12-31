@@ -433,7 +433,7 @@ function wikiRow(
   // The description truncates in a narrow sidebar, so the caveat is also said in full here.
   const additionLine =
     freshness.status !== 'checking' && freshness.isAdditionUnchecked
-      ? 'No Git revision is recorded for this Wiki, so added files are not checked.'
+      ? 'This folder has no Git repository, so added files are not checked.'
       : undefined
   return {
     id: 'wiki',

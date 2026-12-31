@@ -64,6 +64,7 @@ import {
 import { isAddedWikiSource } from './utils/isAddedWikiSource'
 import { isAnyWeighedByGit } from './utils/isAnyWeighedByGit'
 import { isInsideFolder } from './utils/isInsideFolder'
+import { isPlainWikiPath } from './utils/isPlainWikiPath'
 import { isSameProjectRoot } from './utils/isSameProjectRoot'
 import { isWikiSourceCandidate } from './utils/isWikiSourceCandidate'
 import { labelQuestionField } from './utils/labelQuestionField'
@@ -85,6 +86,7 @@ import { wikiSourceExtensionsOf } from './utils/wikiSourceExtensionsOf'
 import { wikiSourceKindOf } from './utils/wikiSourceKindOf'
 import type { WikiUpdateStatus } from './utils/wikiUpdateRun'
 import type { MovedWikiRoot } from './utils/withMovedWikiRoot'
+import { writtenDayMsOf } from './utils/writtenDayMsOf'
 import {
   createWikiConversation,
   type WikiConversation,
@@ -195,6 +197,8 @@ export async function readDeepWikiManifest(
   files: Set<string>
   sources: WikiIncludedSource[]
   revision?: string
+  /** The day that `generated.at` names ({@link writtenDayMsOf}). */
+  generatedAtMs?: number
   excludedPaths: string[]
   /** The extensions the index was made by; none in a Wiki of an earlier version. */
   indexedKinds: string[]
@@ -267,6 +271,11 @@ export async function readDeepWikiManifest(
     throw new Error(
       'The DeepWiki manifest contains invalid or duplicate included source identities.',
     )
+  // One file has one name, so a manifest cannot have it read as often as it finds spellings for it.
+  if (!sources.every(({ path }) => isPlainWikiPath(path)))
+    throw new Error(
+      'The DeepWiki manifest names an included source in another form than its plain path below the project.',
+    )
   const generated =
     'generated' in manifest &&
     typeof manifest.generated === 'object' &&
@@ -283,6 +292,7 @@ export async function readDeepWikiManifest(
     files: new Set(paths),
     sources,
     revision,
+    generatedAtMs: writtenDayMsOf(generated && Reflect.get(generated, 'at')),
     excludedPaths: textsOf(manifest, 'excludedPaths'),
     indexedKinds: textsOf(manifest, 'indexedKinds'),
     pages,

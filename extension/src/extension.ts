@@ -6311,7 +6311,7 @@ export function activate(
             }
             if (!isOwnLink)
               throw new Error(
-                'This citation belongs to another checkout. Open its matching project in the editor.',
+                'This citation belongs to another checkout. Open its matching project in the editor. If this project was renamed, moved or cloned, open its Wiki with Codebook: Open LLM Wiki in Browser, where the links lead here.',
               )
             const lineText = editorLinkReadings(query, 'line')[0] ?? '1'
             if (!/^[1-9]\d*$/.test(lineText))
@@ -6939,6 +6939,8 @@ export function activate(
             ).catch(() => undefined)
             return {
               revision: manifest.revision,
+              generatedAtMs: manifest.generatedAtMs,
+              // The view tells a new publication by the file's time.
               publishedAtMs: manifestStat?.mtimeMs,
             }
           },

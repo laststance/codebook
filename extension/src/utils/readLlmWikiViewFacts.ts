@@ -4,6 +4,7 @@ import { WIKI_RUN_SILENCE_LIMIT_MS } from '../constants'
 
 import type { WikiAgentExit } from './agentExitOf'
 import { describeWikiGenerateBlock } from './describeWikiGenerateBlock'
+import type { WikiGeneration } from './describeWikiGeneration'
 import type { WikiUpdateStartBlock } from './findWikiUpdateStartBlock'
 import type { AwaitedWikiChat } from './hasWikiPublishEndedWait'
 import type {
@@ -45,11 +46,11 @@ export type LlmWikiViewFactsDependencies = {
     outputDirectory: string,
     projectRoot: string,
   ) => Promise<WikiUpdateStartBlock | undefined>
-  /** Reads the manifest as a Wiki of this project: the revision it records and when it was written. @throws When the manifest is no Wiki of this project. */
+  /** Reads the manifest as a Wiki of this project: the revision and the day it records, and when the file was written. @throws When the manifest is no Wiki of this project. */
   readGeneration: (
     projectRoot: string,
     outputDirectory: string,
-  ) => Promise<{ revision?: string; publishedAtMs?: number }>
+  ) => Promise<WikiGeneration>
   /** Says whether the manifest names this project. @throws When the manifest cannot be read. */
   isWikiOwnedBy: (
     projectRoot: string,
@@ -313,7 +314,7 @@ async function readManifestFacts(
       ? {
           attention: {
             cause: 'foreign-manifest',
-            sentence: `The manifest in ${outputLabel} belongs to another checkout, not to this project. Set codebook.wikiOutputDirectory to a folder of this project.`,
+            sentence: `The manifest in ${outputLabel} names another project folder, and no publication record says that the Wiki came here with this project. If it did, bring codebook-publication.json back into that folder as it was published. Otherwise set codebook.wikiOutputDirectory to another folder of this project.`,
           },
         }
       : {

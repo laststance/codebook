@@ -8,6 +8,7 @@ import {
   WIKI_QUESTION_ROUTE,
   WIKI_QUESTION_RUNNING_REFUSAL,
   WIKI_STOP_ROUTE,
+  WIKI_UNREAD_EXCLUSIONS_REFUSAL,
 } from './constants'
 import { allowedWikiPaths } from './utils/allowedWikiPaths'
 import type {
@@ -17,6 +18,7 @@ import type {
 import { hiddenWikiTurns } from './utils/hiddenWikiTurns'
 import { pathsOfWikiTurn } from './utils/storedWikiConversation'
 import type { WikiEditorScheme } from './utils/wikiEditorSchemeOf'
+import { areWikiExclusionsReadable } from './utils/wikiGlob'
 import { wikiPageGuideOf, type WikiPageGuide } from './utils/wikiPageGuideOf'
 import { wikiSectionsOf, type WikiSection } from './utils/wikiSectionsOf'
 import { wikiTurnViewOf, type WikiTurnView } from './utils/wikiTurnView'
@@ -245,6 +247,11 @@ export function createWikiConversationRoutes(
     }
     // An agent may publish a new owned directory while this reader stays open: the question is answered from the sources and pages the manifest names now, by a read of its own.
     const { sources, pages, excludedPaths } = await input.readPresentManifest()
+    // What the owner excluded must reach no prompt, so nothing does while an exclusion cannot be read.
+    if (!areWikiExclusionsReadable(excludedPaths)) {
+      sendJson(response, 409, { error: WIKI_UNREAD_EXCLUSIONS_REFUSAL })
+      return
+    }
     const { hidden } = await judgedTurnsBy(async () => ({
       sources,
       excludedPaths,

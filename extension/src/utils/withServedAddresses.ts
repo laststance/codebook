@@ -66,6 +66,21 @@ const CODEBOOK_ADDRESS_AS_WRITTEN = new RegExp(
   `^(?:${WIKI_EDITOR_SCHEMES.map((scheme) => scheme.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?=://laststance\\.codebook/)`,
   'i',
 )
+/** The attributes whose keyword decides whether they lose their effect, by their names in lower case: each is given the value as a browser compares it, and the name of the tag. {@link isRefusedAttribute} says why for each. */
+const REFUSED_BY_KEYWORD = new Map<
+  string,
+  (keyword: string, tagName: string) => boolean
+>([
+  ['srcdoc', () => true],
+  [REFERRER_POLICY_ATTRIBUTE, () => true],
+  ['http-equiv', (keyword) => keyword === 'refresh'],
+  ['attributename', (keyword) => ANIMATED_ADDRESSES.has(keyword)],
+  ['rel', (keyword, tagName) => tagName === 'link' && keyword !== 'stylesheet'],
+  [
+    'name',
+    (keyword, tagName) => tagName === 'meta' && keyword === REFERRER_META_NAME,
+  ],
+])
 /** The rename of an attribute that loses its effect: a data attribute, which no browser follows or acts on. */
 const UNLINKED_NAME = 'data-codebook-unlinked'
 /** A select start tag in any case: only a select element takes the select rules, so a page without one reads alike under those of 2025 and those before. */
@@ -175,6 +190,7 @@ function isRefusedAddress(name: string, written: string): boolean {
  * - an address attribute ({@link ADDRESS_ATTRIBUTES}) that holds an address the publisher refuses today ({@link isRefusedAddress});
  * - an `http-equiv` of `refresh`, by which a page moves the browser to another address by itself;
  * - a `srcdoc`, whose value is a whole page of its own that the filter does not read;
+ * - a `rel` of a link element that is not `stylesheet` alone: a `preconnect` or a `dns-prefetch` reaches another site when the page opens, and the page's policy has no say in it;
  * - an svg animation's `attributeName` of `href` or `xlink:href` ({@link ANIMATED_ADDRESSES}), which gives a link the address of its `to`, `from`, `by` or `values`;
  * - a `referrerpolicy` ({@link REFERRER_POLICY_ATTRIBUTE}) and the `name` of a meta element that is `referrer` ({@link REFERRER_META_NAME}): each overrides the reader's `Referrer-Policy: no-referrer` header, so a page could send its own address, which holds the reader's private path token, to another site.
  * Called by {@link editOf} and {@link renamesUnder}.
@@ -185,20 +201,16 @@ function isRefusedAddress(name: string, written: string): boolean {
  * isRefusedAttribute({ name: 'http-equiv', written: '&#114efresh', … }, 'meta') // => true
  * isRefusedAttribute({ name: 'name', written: 'Referrer', … }, 'meta')          // => true
  * isRefusedAttribute({ name: 'name', written: 'referrer', … }, 'input')         // => false
+ * isRefusedAttribute({ name: 'rel', written: 'preconnect', … }, 'link')         // => true
  */
 function isRefusedAttribute(
-  attribute: HtmlAttribute,
+  { name, written = '' }: HtmlAttribute,
   tagName: string,
 ): boolean {
-  const { name } = attribute
-  const written = attribute.written ?? ''
-  const keyword = browserAttributeText(written).trim().toLowerCase()
-  if (name === 'srcdoc' || name === REFERRER_POLICY_ATTRIBUTE) return true
-  if (name === 'http-equiv') return keyword === 'refresh'
-  if (name === 'attributename') return ANIMATED_ADDRESSES.has(keyword)
-  if (name === 'name')
-    return tagName === 'meta' && keyword === REFERRER_META_NAME
-  return ADDRESS_ATTRIBUTES.has(name) && isRefusedAddress(name, written)
+  const refuses = REFUSED_BY_KEYWORD.get(name)
+  return refuses
+    ? refuses(browserAttributeText(written).trim().toLowerCase(), tagName)
+    : ADDRESS_ATTRIBUTES.has(name) && isRefusedAddress(name, written)
 }
 
 /** An edit of a served page: the span it replaces and the text it puts there. */
@@ -400,7 +412,7 @@ function withNoLinkAnyReadingRefuses(servedByChrome: string): string {
 /**
  * Serves a page's addresses as the reader may serve them, in one pass over the page: it keeps only the addresses the publisher accepts today and takes the effect from every other one while its text stays, and it binds every Codebook address to the editor that serves the page.
  *
- * Refused are an address of another scheme (`javascript:`, `data:`, `file:`, `vscode-insiders:`, an editor address that is not Codebook's own …), a refresh (`<meta http-equiv="refresh">`), a frame's own page (`srcdoc`), an svg animation of an address, and a `referrerpolicy` or a meta `name="referrer"` (which would let a page send its own address, with the reader's private path token, to another site), each read as a browser reads its value ({@link isRefusedAttribute}). The attribute's name becomes `data-codebook-unlinked`, so the element and its value stay and a browser follows nothing. A Codebook address in a link, a form's action or a button's form action gets the serving editor's scheme, in whatever form a browser reads it ({@link reboundAddressOf}).
+ * Refused are an address of another scheme (`javascript:`, `data:`, `file:`, `vscode-insiders:`, an editor address that is not Codebook's own …), a refresh (`<meta http-equiv="refresh">`), a frame's own page (`srcdoc`), an svg animation of an address, a link element of another kind than a style sheet (`rel="preconnect"`), and a `referrerpolicy` or a meta `name="referrer"` (which would let a page send its own address, with the reader's private path token, to another site), each read as a browser reads its value ({@link isRefusedAttribute}). The attribute's name becomes `data-codebook-unlinked`, so the element and its value stay and a browser follows nothing. A Codebook address in a link, a form's action or a button's form action gets the serving editor's scheme, in whatever form a browser reads it ({@link reboundAddressOf}).
  *
  * Why: the reader serves pages of any age. A Wiki published before the publisher refused such addresses, or a page written straight into the Wiki folder, may carry one. In the editor's browser an editor address opens a file or runs another extension, often without a question once the learner allowed the editor's scheme for Codebook's own links; a refresh moves the page to such an address without a click, and the page's policy does not stop it. The rule is a copy in this file of the one the publisher's renderer applies (`isAcceptedAddress`, private to `render-wiki-diagrams.mjs` and reached through its exported `scriptingClauseOf`, which `render-wiki.mjs` calls for every page), not code the two share; the test 'the reader keeps exactly the addresses the shipped publisher accepts in a page’s content' holds the two alike, so a page reads alike published today and served. One published site works in every supported editor, as each binds Codebook's addresses to itself.
  * How: the page is read as Chrome 151 reads it ({@link readHtmlStartTags}): the attributes of its start tags are judged, and a comment, a script's or a style's text and any other text are served as published. A refused attribute's name is replaced by letters and hyphens, and a rebound value keeps its place, so the page is read as before. The reader opens in the system's default browser, which may read a select by the rules before 2025 or run without scripting; so a page with a select or a noscript is then read under each of those readings too, and an attribute any of them refuses loses its effect as well, also where Chrome reads it as text ({@link withNoLinkAnyReadingRefuses}); Codebook's addresses are rebound by Chrome's reading alone. On an ordinary page the time grows with the page's size. A page with a select and a noscript is read under all four readings: Chrome's, then the three others, and again under all four after each round that renamed an attribute, until a round renames nothing ({@link withNoLinkAnyReadingRefuses}); where an svg or a math start tag comes before the reader's script tag and Chrome's reading leaves no such content open there, up to three more readings of the page up to the tag ({@link isForeignContentOpenInAnyReading}); and where the tag goes at the page's end, or after a meta that leaves such content, Chrome's reading of the whole page once more, with them in it, before the rounds. A page built for it can make the HTML parser's own rules take time that grows with the square of its nesting (13 s to minutes for 1 MB), which no reading of the tags avoids; so the Wiki reader runs this function only on a worker thread, which it stops after {@link WIKI_PAGE_SERVE_DEADLINE_MS} ({@link servedWikiPageOffThread}).

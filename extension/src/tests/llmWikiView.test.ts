@@ -200,7 +200,7 @@ test('a published Wiki opens in the browser from its row and reads Checking fres
   )
 })
 
-// Value: protects=AC 10 (accepted X1) with a manifest the real publisher wrote; fails_when=the tooltip names no revision, or one that is not the first 7 characters of the manifest's revision; no_claim=the date's locale; seam=a Wiki published by the shipped publisher
+// Value: protects=AC 10 (accepted X1) with a manifest the real publisher wrote, and the date of a Wiki that a clone brought, whose files are of the day of the clone; fails_when=the tooltip names no revision, or one that is not the first 7 characters of the manifest's revision, or the day on which the file was written; no_claim=the date's locale; seam=a Wiki published by the shipped publisher
 test('the Wiki row tooltip names the first seven characters of the manifest revision and the date of the publication', async (context) => {
   // Arrange
   const { window } = await openPublishedWiki(context)
@@ -209,7 +209,11 @@ test('the Wiki row tooltip names the first seven characters of the manifest revi
   const tooltip = rowOf(window, 'wiki')?.tooltip
 
   // Assert
-  assert.match(tooltip ?? '', /^Generated from a1b2c3d on .+\nClick to open/)
+  assert.equal(
+    tooltip?.split('\n')[0],
+    `Generated from a1b2c3d on ${new Date(2026, 9, 1).toLocaleDateString()}`,
+  )
+  assert.match(tooltip ?? '', /\nClick to open/)
 })
 
 const ATTENTION_HOST_CASES: Array<{
@@ -393,6 +397,11 @@ test('a manifest of another checkout shows Wiki folder belongs elsewhere with Ch
       '[change-location]',
       ['attention', 'output'],
     ],
+  )
+  // The folder may be this project's all the same, where only the record is missing.
+  assert.equal(
+    attention?.tooltip,
+    'The manifest in .codebook/wiki names another project folder, and no publication record says that the Wiki came here with this project. If it did, bring codebook-publication.json back into that folder as it was published. Otherwise set codebook.wikiOutputDirectory to another folder of this project.',
   )
 })
 

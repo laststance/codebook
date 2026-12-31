@@ -1014,7 +1014,10 @@ test('browser source citations activate only the matching checkout and report ch
       query: query('/other/checkout', sourceHash),
     })
     assert.deepEqual(opened, [])
-    assert.match(errors[0]!, /another checkout/)
+    assert.match(
+      errors[0]!,
+      /This citation belongs to another checkout\. Open its matching project in the editor\. If this project was renamed, moved or cloned, open its Wiki with Codebook: Open LLM Wiki in Browser, where the links lead here\./,
+    )
     await handleUri({ path: '/source', query: query(projectRoot, sourceHash) })
     assert.deepEqual(opened, [sourcePath])
     assert.deepEqual(warnings, [])

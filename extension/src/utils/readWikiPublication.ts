@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 
 import { WIKI_MANIFEST_FILE, WIKI_PUBLICATION_RECEIPT_FILE } from '../constants'
 
@@ -20,7 +20,7 @@ type WikiPublication = {
 /**
  * Reads the place a publication receipt was written for; called by {@link publicationOf}.
  * @param receipt - The parsed receipt, whatever JSON it is.
- * @returns The project's folder and the Wiki folder; `undefined` for anything but the receipt of a published Wiki.
+ * @returns The project's folder and the Wiki folder; `undefined` for anything but the receipt of a published Wiki, and for one whose folders are not absolute on any system, which the publisher refuses too.
  * @example placeOfReceipt({ schemaVersion: 1, kind: 'published', repositoryRoot: '/repo', output: '/repo/.codebook/wiki' }) // => { repositoryRoot: '/repo', output: '/repo/.codebook/wiki' }
  */
 function placeOfReceipt(receipt: unknown): WikiPublicationPlace | undefined {
@@ -34,7 +34,8 @@ function placeOfReceipt(receipt: unknown): WikiPublicationPlace | undefined {
   return schemaVersion === 1 &&
     kind === 'published' &&
     typeof repositoryRoot === 'string' &&
-    typeof output === 'string'
+    typeof output === 'string' &&
+    [repositoryRoot, output].every((folder) => win32.isAbsolute(folder))
     ? { repositoryRoot, output }
     : undefined
 }

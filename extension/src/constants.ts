@@ -2171,6 +2171,9 @@ export const WIKI_MARKDOWN_DEPTH_LIMIT = 4
 /** What stands in place of an answer that was written from a file the Wiki leaves out by now. */
 export const WIKI_EXCLUDED_TURN_NOTE =
   'This answer was written from a file that this Wiki leaves out now, or after an answer that was, so it is not shown. Ask the question again.'
+/** What a page is told when it asks while the Wiki's manifest holds an exclusion that cannot be read ({@link areWikiExclusionsReadable}). */
+export const WIKI_UNREAD_EXCLUSIONS_REFUSAL =
+  'This Wiki leaves files out in a form that Codebook does not read, so no file can be chosen for an answer. Update the Wiki: its list of excluded paths is written anew then.'
 /** What a page is told when it asks while another question of the same Wiki runs. */
 export const WIKI_QUESTION_RUNNING_REFUSAL =
   'Another question is being answered. Wait for its answer, or stop it.'
@@ -2203,6 +2206,12 @@ export const WIKI_METADATA_FILE_LIMIT_BYTES = 67_108_864
 export const WIKI_FILE_READ_CHUNK_BYTES = 65_536
 /** How many indexed sources a freshness check hashes at the same time. */
 export const WIKI_FRESHNESS_HASH_CONCURRENCY = 16
+/** The longest entry of a Wiki's `excludedPaths` that is read, in characters: no path that a Wiki reads is this long. The renderer's `MAX_EXCLUSION_CHARS`. */
+export const WIKI_EXCLUSION_LIMIT_CHARS = 1_000
+/** The most characters that all entries of a Wiki's `excludedPaths` have together, so that no list of a cloned repository keeps the extension host busy. The renderer's `MAX_EXCLUSIONS_CHARS`. */
+export const WIKI_EXCLUSIONS_LIMIT_CHARS = 50_000
+/** How long a loop over a repository's files runs before it lets the other work of the extension host go on. */
+export const LOOP_SLICE_MS = 20
 /** How long a watched Wiki update lets a newly published manifest stay unreadable before it ends as a publish Codebook cannot read; a manifest that is still being written becomes readable well within it. */
 export const WIKI_UPDATE_UNREADABLE_MANIFEST_GRACE_MS = 10_000
 /** The source-qualified Devin Local slash skill prefix that resolves deterministically to `~/.config/devin/skills/codebook/SKILL.md`. */

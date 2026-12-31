@@ -126,7 +126,7 @@ test('the Wiki row takes the checking, changed, unknown and no-Git freshness lab
     'Checking freshness…',
     'Source changed · Update available',
     'Wiki freshness unknown: Git is not installed.',
-    'Wiki source current (no Git revision recorded, so added files are not checked)',
+    'Wiki source current (this folder has no Git repository, so added files are not checked)',
   ])
 })
 
@@ -646,7 +646,7 @@ test('the Wiki row tooltip repeats the no-Git caveat that the description may tr
   // Assert
   assert.equal(
     tooltip,
-    'Generated from 1936e41 on Oct 26, 2026\nNo Git revision is recorded for this Wiki, so added files are not checked.\nClick to open the Wiki in the browser.',
+    'Generated from 1936e41 on Oct 26, 2026\nThis folder has no Git repository, so added files are not checked.\nClick to open the Wiki in the browser.',
   )
 })
 

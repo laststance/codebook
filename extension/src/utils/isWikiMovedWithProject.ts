@@ -6,7 +6,7 @@ import { isInsideFolder } from './isInsideFolder'
 export type WikiPublicationPlace = { repositoryRoot: string; output: string }
 
 /**
- * Names where a folder stands in its project, for the paths of any system: a colleague's record may come from Windows.
+ * Names where a folder stands in its project, for the paths of any system: a colleague's record may come from Windows. A folder that macOS keeps as `cafe` with an accent of its own comes out of a clone in one character, so the place is given in one Unicode form.
  * Called by {@link isWikiMovedWithProject} for the place of the record and for the one of now.
  * @param projectRoot - The project's absolute folder.
  * @param folder - The absolute folder of the Wiki.
@@ -21,7 +21,11 @@ function folderInProject(
 ): string | undefined {
   const system = projectRoot.startsWith('/') ? path.posix : path.win32
   return isInsideFolder(projectRoot, folder, system)
-    ? system.relative(projectRoot, folder).split(system.sep).join('/')
+    ? system
+        .relative(projectRoot, folder)
+        .split(system.sep)
+        .join('/')
+        .normalize('NFC')
     : undefined
 }
 

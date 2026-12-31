@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import { setTimeout as sleepFor } from 'node:timers/promises'
 
 import {
@@ -15,6 +15,7 @@ import {
 import { findLinkOnWikiPath } from './findLinkOnWikiPath'
 import { hashFileSha256 } from './hashFileSha256'
 import { isFolderOfItsOwn } from './isFolderOfItsOwn'
+import { isPlainWikiPath } from './isPlainWikiPath'
 import { isWikiJournalOfAnotherPlace } from './isWikiJournalOfAnotherPlace'
 import { listFolderTreeWithoutFollowing } from './listFolderTreeWithoutFollowing'
 import { readWikiRegularFile } from './readWikiRegularFile'
@@ -27,17 +28,6 @@ export type WikiUpdateStartBlock = Pick<
   Extract<WikiUpdateRefusal, { kind: 'conflict' }>,
   'cause' | 'paths'
 >
-
-/** The publisher's own rule for a path of the manifest: relative, without a backslash or control character, and without an empty, `.` or `..` part. */
-function isSafeOwnedPath(path: string): boolean {
-  return (
-    path !== '' &&
-    !isAbsolute(path) &&
-    // The publisher refuses exactly these characters: a backslash and every control character.
-    !/[\\\x00-\x1f]/.test(path) &&
-    path.split('/').every((part) => part && part !== '.' && part !== '..')
-  )
-}
 
 /**
  * Lists the entries of a manifest's `ownedFiles` record; called by {@link readOwnedFileHashes} before any entry is checked.
@@ -58,7 +48,7 @@ function ownedFileEntries(manifest: object): Array<[string, unknown]> {
 /**
  * Reads the `ownedFiles` hashes the publisher wrote into a manifest; called by {@link findWikiUpdateStartBlock} for the files it compares with the disk.
  * @param manifest - The parsed manifest.
- * @returns Each published path with its recorded hash, in the manifest's order; empty for a manifest published before hashes were recorded. An entry whose hash is no string, or whose path is not one the publisher accepts ({@link isSafeOwnedPath}), is left out.
+ * @returns Each published path with its recorded hash, in the manifest's order; empty for a manifest published before hashes were recorded. An entry whose hash is no string, or whose path is not one the publisher accepts ({@link isPlainWikiPath}), is left out.
  * @example
  * readOwnedFileHashes({ ownedFiles: { 'index.html': 'a1b2…', '../outside': 'c3d4…' } }) // => [['index.html', 'a1b2…']]
  */
@@ -68,7 +58,7 @@ function readOwnedFileHashes(
   const hashes: Array<[string, string]> = []
   for (const [path, sha256] of ownedFileEntries(manifest))
     // Only paths inside the output are read; a manifest cannot point the check elsewhere.
-    if (typeof sha256 === 'string' && isSafeOwnedPath(path))
+    if (typeof sha256 === 'string' && isPlainWikiPath(path))
       hashes.push([path, sha256])
   return hashes
 }

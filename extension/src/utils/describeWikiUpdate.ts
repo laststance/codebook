@@ -604,21 +604,25 @@ export function describeWikiUpdate(
     }
   }
   /**
-   * Words why generated pages edited by hand keep an update from starting; called by {@link describePageRefusal}.
+   * Words why generated pages that changed since they were published, by hand or by a tool, keep an update from starting; called by {@link describePageRefusal}.
    * @param named - The paths as the sentence names them.
    * @param many - Whether more than one path is in the way.
    * @returns The sentence after the time, with the next step.
-   * @example describeEditedPages('index.md', false) // => 'a generated page was edited by hand (index.md), and the publisher will not overwrite it. Move your change aside or restore the page, then press Update LLM Wiki again.'
+   * @example describeEditedPages('index.md', false) // => 'a generated page was changed after it was published (index.md), and the publisher will not overwrite it. Move your change aside and restore the page …'
    */
   const describeEditedPages = (named: string, many: boolean): string =>
     (many ? 'generated pages were' : 'a generated page was') +
-    ' edited by hand (' +
+    ' changed after ' +
+    (many ? 'they were' : 'it was') +
+    ' published (' +
     named +
     '), and the publisher will not overwrite ' +
     (many ? 'them' : 'it') +
-    '. Move your change aside or restore the ' +
+    '. Move your change aside and restore the ' +
     (many ? 'pages' : 'page') +
-    ', then press Update LLM Wiki again.'
+    ' from Git or the editor’s local history, then press Update LLM Wiki again; if you cannot, move the Wiki folder aside and ask ' +
+    wording.requests.generate.inChat +
+    '.'
   /**
    * Words why missing generated pages keep an update from starting; called by {@link describePageRefusal}.
    * @param named - The paths as the sentence names them.

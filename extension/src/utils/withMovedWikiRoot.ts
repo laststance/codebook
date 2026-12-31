@@ -1,4 +1,4 @@
-import { isSameProjectRoot } from './isSameProjectRoot'
+import { isSameWrittenRoot } from './isSameProjectRoot'
 
 /** A project that stands elsewhere than when its Wiki was published: the folder the pages name, and the opened one. */
 export type MovedWikiRoot = { from: string; to: string }
@@ -28,7 +28,7 @@ export function withMovedWikiRoot(
     (parameters: string, before: string, written: string) => {
       // An early Codebook wrote a space as a plus, which this reads as one.
       const root = new URLSearchParams(`root=${written}`).get('root')
-      if (!isSameProjectRoot(root, from)) return parameters
+      if (!isSameWrittenRoot(root, from)) return parameters
       const turned = String(new URLSearchParams({ root: to }))
       // The editor reads the percent codes and leaves a plus as it is, so a space is written as its code.
       return before + turned.slice('root='.length).replaceAll('+', '%20')

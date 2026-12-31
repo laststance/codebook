@@ -2,11 +2,13 @@ import { WIKI_SHORT_REVISION_CHARS } from '../constants'
 
 import { fullCommitHash } from './fullCommitHash'
 
-/** What the manifest and the manifest file say of one generation: the revision it records and when the manifest was written (epoch milliseconds). */
+/** What the manifest and the manifest file say of one generation: the revision and the day it records, and when the file was written (epoch milliseconds). */
 export type WikiGeneration = {
   /** The manifest's `generated.revision` as written; kept only when it is a full commit hash. */
   revision?: string
-  /** The manifest file's modification time; the publisher writes a new manifest at each publish. */
+  /** The beginning, here, of the day that the manifest's `generated.at` names ({@link writtenDayMsOf}), as the page shows it; a clone gives the file the day of the clone. */
+  generatedAtMs?: number
+  /** The manifest file's modification time; the publisher writes a new manifest at each publish. It is the date only of a manifest that names no day. */
   publishedAtMs?: number
 }
 
@@ -16,7 +18,7 @@ export type WikiGeneration = {
  * Why: a learner who sees `Source changed` asks which source the Wiki was written from and when; the revision and the date answer without opening the browser.
  * Trigger: {@link readLlmWikiViewState} calls it for each Wiki row.
  *
- * @param generation - The revision the manifest records and the manifest file's modification time.
+ * @param generation - The revision and the day the manifest records, and the manifest file's modification time.
  * @param formatDate - Turns the time into the date in the editor's locale; tests pass a fixed one.
  * @returns
  * - Both known: "Generated from <first 7 characters of the revision> on <date>"
@@ -38,12 +40,12 @@ export function describeWikiGeneration(
     0,
     WIKI_SHORT_REVISION_CHARS,
   )
+  const writtenAtMs = generation.generatedAtMs ?? generation.publishedAtMs
   const date =
     // A time that is not a finite number would print as "Invalid Date".
-    generation.publishedAtMs === undefined ||
-    !Number.isFinite(generation.publishedAtMs)
+    writtenAtMs === undefined || !Number.isFinite(writtenAtMs)
       ? undefined
-      : formatDate(generation.publishedAtMs)
+      : formatDate(writtenAtMs)
   if (shortRevision && date) return `Generated from ${shortRevision} on ${date}`
   if (date) return `Generated on ${date} (no Git revision)`
   if (shortRevision) return `Generated from ${shortRevision}`
