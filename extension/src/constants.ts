@@ -828,8 +828,16 @@ export const CLAUDE_MCP_RECORD_LIMIT_BYTES = 16_384
 export const LAUNCHER_POINTER_WAIT_MS = 10_000
 /** How often that launcher reads its pointer again during {@link LAUNCHER_POINTER_WAIT_MS}. */
 export const LAUNCHER_POINTER_POLL_MS = 250
+/** The Marketplace id of the Codex extension; its presence in a VS Code window is what offers the Codex setup. */
+export const CODEX_EXTENSION_ID = 'openai.chatgpt'
 /** How Codebook's skill is called in a Codex chat; `/codebook` is no command there. */
 export const CODEX_SKILL_COMMAND = '$codebook'
+/** The last argument of the stdio entry in Codex's `config.toml`: the bridge reads it to word its refusals for Codex and to take the chat's folder from its own working folder. Codex passes its servers no variable that names the chat's origin or project (`rmcp-client/src/utils.rs` of `rust-v0.180.0-alpha.5.1`). */
+export const CODEX_BRIDGE_ARGUMENT = 'codex'
+/** How long the bridge looks for the window of a chat of the Codex extension. Codex gives a server 30 seconds to start, 10 by its documentation, and starts the process again after 15 seconds without an answer to its first request; this wait leaves the connection after it the rest of that time. */
+export const CODEX_BRIDGE_SELECT_TIMEOUT_MS = 8_000
+/** How long the bridge looks for a window when another program than the Codex extension started it (the Codex CLI, the ChatGPT desktop app): such a session mostly has none, and its first message waits for the bridge's answer. */
+export const CODEX_OUTSIDE_SELECT_TIMEOUT_MS = 1_500
 /** The capability by which a server tells Codex whether its list of tools may be handed to later chats; without it Codex keeps the list for 30 minutes (`codex-mcp/src/tool_catalog_cache.rs`). */
 export const CODEX_TOOL_CACHE_CAPABILITY = 'codex/tool-catalog-cache'
 /** Longest wait for the receipts check the Devin Desktop bridge runs before it opens a new upstream session after the first one expired. */

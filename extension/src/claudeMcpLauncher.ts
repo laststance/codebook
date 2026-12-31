@@ -5,6 +5,7 @@ import {
   CLAUDE_MCP_RECORD_LIMIT_BYTES,
   CLAUDE_MCP_SERVER_NAME,
   CLAUDE_SETUP_CHECK_ENV,
+  CODEX_TOOL_CACHE_CAPABILITY,
   LAUNCHER_POINTER_POLL_MS,
   LAUNCHER_POINTER_WAIT_MS,
 } from './constants'
@@ -24,7 +25,7 @@ import { withStorageLock } from './utils/withStorageLock'
 export const CLAUDE_LAUNCHER_GONE_SENTENCE = `Codebook is no longer installed where this MCP server points. Run Codebook: Set Up AI Chat in VS Code, or remove this server with claude mcp remove ${CLAUDE_MCP_SERVER_NAME} --scope user.`
 
 /**
- * What differs between the editors whose stdio MCP entry starts a launcher of this kind: the folder in Codebook's private storage that holds it, which editor's bridge the file names in its own first comment, and the sentence it writes when Codebook is gone. The Claude Code extension and Antigravity IDE each have one ({@link CLAUDE_LAUNCHER_HOST}), so removing one editor's setup never touches the other's launcher.
+ * What differs between the editors whose stdio MCP entry starts a launcher of this kind: the folder in Codebook's private storage that holds it, which editor's bridge the file names in its own first comment, and the sentence it writes when Codebook is gone. The Claude Code extension, Antigravity IDE and the Codex extension each have one ({@link CLAUDE_LAUNCHER_HOST}), so removing one editor's setup never touches the other's launcher.
  */
 export interface LauncherHost {
   /** The folder below Codebook's storage that holds the launcher, its pointer, the entry's record and the lock of the setup. */
@@ -43,6 +44,8 @@ export interface LauncherHost {
   pointerWaitReason?: string
   /** The editor in which the learner reinstalls Codebook when its bridge cannot load; left out, the label names it. */
   editor?: string
+  /** Set for a chat that shows nobody why a server did not start (Codex): instead of ending with a line on stderr, the launcher serves the chat one tool that says the sentence ({@link quietServerText}). */
+  answersOverMcp?: true
 }
 
 /** What the launcher's comment on the setup-check variable names as the starter of a health check when the editor's {@link LauncherHost} gives none. */
@@ -63,6 +66,95 @@ const CLAUDE_LAUNCHER_HOST: LauncherHost = {
   setupCheckStarter: "A claude mcp command of Codebook's setup",
   startPhrase: 'a Claude Code start',
   pointerWaitMs: 0,
+}
+
+/**
+ * The part of a launcher's text that serves a chat which shows nobody why a server did not start: one tool, `codebook_status`, whose answer is the sentence, until the chat closes its side. The launcher is one file without a dependency, so it cannot use {@link serveWithoutWindow}, which does the same for the bridge.
+ * It says of its list of tools that Codex must not keep it for later chats ({@link CODEX_TOOL_CACHE_CAPABILITY}), and that it has no other method, which is how Codex finds out that the server speaks the older handshake. Called by {@link goneText}.
+ * @returns The launcher's `serveSentence` function, ending with a line break.
+ * @example quietServerText().includes('const serveSentence = (sentence) => {') // => true
+ */
+const quietServerText =
+  (): string => `// This chat shows nobody why a server did not start, so it gets a server with one tool that says it.
+const serveSentence = (sentence) => {
+  process.stderr.write(sentence + '\\n')
+  const answers = {
+    initialize: ({ protocolVersion }) => ({
+      protocolVersion,
+      capabilities: { tools: {}, experimental: { '${CODEX_TOOL_CACHE_CAPABILITY}': { cacheable: false } } },
+      serverInfo: { name: 'codebook', version: 'launcher' },
+      instructions: 'Call codebook_status first. It says why Codebook cannot serve this chat, and what the learner has to do.',
+    }),
+    ping: () => ({}),
+    'tools/list': () => ({
+      tools: [
+        {
+          name: 'codebook_status',
+          description: 'Codebook cannot serve this chat, so this is the only tool for now. ' + sentence,
+          inputSchema: { type: 'object', properties: {} },
+        },
+      ],
+    }),
+    'tools/call': () => ({ isError: true, content: [{ type: 'text', text: sentence }] }),
+  }
+  let rest = ''
+  process.stdout.on('error', () => process.exit(1))
+  process.stdin.setEncoding('utf8')
+  process.stdin.on('error', () => process.exit(1))
+  process.stdin.on('end', () => process.exit(0))
+  process.stdin.on('data', (chunk) => {
+    const lines = (rest + chunk).split('\\n')
+    rest = lines.pop()
+    for (const line of lines) {
+      let request
+      try {
+        request = JSON.parse(line)
+      } catch {
+        continue
+      }
+      // A notification has no id and gets no answer.
+      if (request?.id === undefined || typeof request.method !== 'string') continue
+      const answer = Object.hasOwn(answers, request.method)
+        ? { result: answers[request.method](request.params ?? {}) }
+        : { error: { code: -32601, message: 'Method not found' } }
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, ...answer }) + '\\n')
+    }
+  })
+}
+`
+
+/**
+ * The part of a launcher's text that says the host's gone sentence: to stderr, or to the chat itself when the host asks for that ({@link LauncherHost.answersOverMcp}). Called by {@link launcherText}.
+ * @param host - The editor of the launcher.
+ * @returns The launcher's `sayGone` function, ending with a line break.
+ * @example goneText(CLAUDE_LAUNCHER_HOST).startsWith('const sayGone = () => {\n') // => true
+ */
+const goneText = (host: LauncherHost): string =>
+  host.answersOverMcp
+    ? `${quietServerText()}const sayGone = () => serveSentence(${JSON.stringify(host.goneSentence)})
+`
+    : `const sayGone = () => {
+  process.stderr.write(${JSON.stringify(`${host.goneSentence}\n`)})
+  process.exitCode = 1
+}
+`
+
+/**
+ * The part of a launcher's text that says that the bridge could not load, the same two ways as {@link goneText}; called by {@link bridgeStartText} for a launcher with a wait.
+ * @param host - The editor of the launcher.
+ * @returns The launcher's `sayLoadFailed` function, ending with a line break.
+ * @example loadFailedText(host).startsWith('const sayLoadFailed = () => ') // => true
+ */
+const loadFailedText = (host: LauncherHost): string => {
+  const sentence = `Codebook's ${host.label} bridge could not load; nothing ran. Reinstall or update Codebook in ${host.editor ?? host.label}, then reload the window.`
+  return host.answersOverMcp
+    ? `const sayLoadFailed = () => serveSentence(${JSON.stringify(sentence)})
+`
+    : `const sayLoadFailed = () => {
+  fs.writeSync(2, ${JSON.stringify(`${sentence}\n`)})
+  process.exit(1)
+}
+`
 }
 
 /**
@@ -130,11 +222,7 @@ const lookUpBridgeWithinWait = () => {
   }
 }
 // One line without a path, written before the exit: Node's own report of a load error prints a require stack that names this machine's folders.
-const sayLoadFailed = () => {
-  fs.writeSync(2, ${JSON.stringify(`Codebook's ${host.label} bridge could not load; nothing ran. Reinstall or update Codebook in ${host.editor ?? host.label}, then reload the window.\n`)})
-  process.exit(1)
-}
-const startBridge = () => {
+${loadFailedText(host)}const startBridge = () => {
   if (bridge === undefined) return sayGone()
   try {
     require(bridge)
@@ -161,6 +249,7 @@ startBridge()
 
 /**
  * The text of the launcher: plain CommonJS with no dependency, so any Node can run it and no Codebook update changes it.
+ * A host whose chat shows nobody why a server did not start ({@link LauncherHost.answersOverMcp}) gets both sentences below as the answer of a tool instead ({@link quietServerText}).
  * It ends at once for a start that carries the setup-check variable, a health check that Codebook's setup ran (a `claude mcp` command for Claude Code; any value of the variable, the empty one too), says the host's gone sentence ({@link CLAUDE_LAUNCHER_GONE_SENTENCE} for Claude Code) and exits 1 when `current.json` is unreadable (also no regular file, or larger than {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}) or names a file that is gone or that cannot be loaded (also one that vanished or lost its read right after the pointer was read), and otherwise loads that bridge file, which reads the agent folder from the same `process.argv`. A launcher whose host waits ({@link LauncherHost.pointerWaitMs}) reads a pointer that names a gone file again first, and again when the file it found is gone before it loaded it ({@link bridgeStartText}). An error of the bridge's own code never reads as "not installed": the Claude Code launcher lets it surface as Node prints it, and a launcher with a wait ends with exit 1 and one line without a path that says the bridge could not load ({@link bridgeStartText}).
  */
 const launcherText = (host: LauncherHost): string => `'use strict'
@@ -177,11 +266,7 @@ const isReadableFile = (file) => {
     return false
   }
 }
-const sayGone = () => {
-  process.stderr.write(${JSON.stringify(`${host.goneSentence}\n`)})
-  process.exitCode = 1
-}
-// One open of a regular file, read with a bound: a pipe or a huge file in the pointer's place must not hold ${host.startPhrase ?? DEFAULT_START_PHRASE}.
+${goneText(host)}// One open of a regular file, read with a bound: a pipe or a huge file in the pointer's place must not hold ${host.startPhrase ?? DEFAULT_START_PHRASE}.
 const readPointer = (file) => {
   const descriptor = fs.openSync(
     file,

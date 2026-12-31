@@ -21,7 +21,7 @@ import {
 
 /**
  * The three refusal lines of this bridge, which the editor whose entry starts it words for its own learner and agent: what failed, that nothing ran where it says so, and the next step.
- * The Claude Code extension and Antigravity IDE start the same bridge file ({@link runClaudeMcpBridge}); the entry's second argument says which of the two it serves.
+ * The Claude Code extension, Antigravity IDE and the Codex extension start the same bridge file ({@link runClaudeMcpBridge}); the entry's second argument says which of them it serves.
  */
 export interface BridgeWords {
   /** The bridge could not name its window: Windows has no process listing for it, and a wrapper around the editor's agent hides the parent. */
@@ -108,6 +108,32 @@ export const ANTIGRAVITY_BRIDGE_WORDS: BridgeWords = {
   },
   // The line a serving bridge writes names the folder by its last segment too.
   workspaceLabel: folderNameOf,
+}
+
+/** The lines of a chat of the Codex extension, which the chat reads as the answer of `codebook_status` ({@link serveWithoutWindow}), so they name the window's folder by its last segment alone. A chat keeps the tools it began with, whatever a server says later (`features/src/lib.rs` of `rust-v0.180.0-alpha.5.1`: following a changed list is off by default), so each line speaks of the chat's beginning and each way out ends with a new chat. */
+export const CODEX_BRIDGE_WORDS: BridgeWords = {
+  windowUnknown:
+    'Codebook cannot tell which VS Code window started this Codex chat: the editor process that owns it was not found; nothing ran. Codebook supports the Codex extension on macOS and Linux.',
+  notRunning: (projectDir) =>
+    `Codebook was not running for ${folderNameOf(projectDir)} in this VS Code window when this Codex chat began; nothing ran. Open this folder in VS Code with Codebook enabled, run Codebook: Set Up AI Chat, then start a new Codex chat.`,
+  notSetUp: (workspaceDir) =>
+    `Codebook is not connected in this VS Code window: AI chat is not set up for ${folderNameOf(workspaceDir)}.`,
+  afterSetUp: 'then to start a new Codex chat',
+  areToolsCacheable: false,
+  connectFailed:
+    'Codebook could not connect to this VS Code window when this Codex chat began; nothing ran. Run Codebook: Set Up AI Chat there, then start a new Codex chat.',
+  workspaceLabel: folderNameOf,
+}
+
+/** What a session of the Codex CLI or of the ChatGPT desktop app reads: both start the entry of the shared `config.toml` too, and no VS Code window owns them. */
+const CODEX_OUTSIDE_SESSION_SENTENCE =
+  'Codebook works with the Codex extension of VS Code, and no VS Code window with Codebook started this Codex session; nothing ran. Open the project in VS Code and ask in a Codex chat there.'
+
+/** The lines of a Codex session that another program than the Codex extension started. A window that such a session does have (the extension runs a program of the learner's own, `chatgpt.cliExecutable`) answers with the lines of the extension's chats. */
+export const CODEX_OUTSIDE_BRIDGE_WORDS: BridgeWords = {
+  ...CODEX_BRIDGE_WORDS,
+  windowUnknown: CODEX_OUTSIDE_SESSION_SENTENCE,
+  notRunning: () => CODEX_OUTSIDE_SESSION_SENTENCE,
 }
 
 /**
