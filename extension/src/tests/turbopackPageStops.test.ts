@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -770,8 +770,12 @@ test('a run on Turbopack whose Next was built by webpack ends before the browser
     operations: { operations: [OPEN], stopOperations: [1] },
     onApplicationStart: () => {
       const server = join(harness.directory, '.next/dev/server')
+      const runtime = join(server, 'webpack-runtime.js')
       mkdirSync(server, { recursive: true })
-      writeFileSync(join(server, 'webpack-runtime.js'), '')
+      writeFileSync(runtime, '')
+      // Linux stamps a file by a clock that ticks every few milliseconds, so one written at once can read as older than the start; Next writes it much later.
+      const writtenAt = new Date(Date.now() + 1_000)
+      utimesSync(runtime, writtenAt, writtenAt)
     },
   })
 

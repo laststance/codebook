@@ -1185,7 +1185,6 @@ export class PageStops {
     held: HeldPause,
     moment: PageMoment | undefined,
   ): Promise<PausedHit | ResumedHit> {
-    const isOfEntryLoad = entry.operationIndex === 0
     const caller = await this.readers.modules.callerAt(
       module,
       event,
@@ -1193,11 +1192,8 @@ export class PageStops {
       // Until the page is asked for, every request is Codebook's own.
       this.host.preparationRequest === undefined,
     )
-    // What the server still draws for that request can come as late as after an operation, and is no page of the learner's.
-    if (caller.kind !== 'route-handler' && caller.sender === 'codebook')
-      return { action: 'resume', reason: 'preparation' }
-    const ofEntryLoad = isOfEntryLoad && this.judgeEntryRun(caller, held)
-    if (ofEntryLoad) return ofEntryLoad
+    const besideThePage = this.judgeOwnRequest(entry, caller, held)
+    if (besideThePage) return besideThePage
     if (caller.kind !== 'page') return this.unproven(entry, whyNoPageOf(caller))
     const hit = await this.judgeDrawing(entry, caller, moment)
     return hit.action === 'pause' && module.proven
@@ -1237,8 +1233,23 @@ export class PageStops {
   }
 
   /**
-   * Judges what only a stop of the entry load can meet: the first run of its file, which counts in Codebook's own request too since it does not come again, and everything else that such a request runs, which does not count.
+   * Judges whether the server runs the line for Codebook's own request, or as it loads the file for the first page. What the server still draws for that request can come as late as after an operation, and is no page of the learner's.
    * Called by {@link judgeRender}.
+   * @returns The verdict; `undefined` where the page's own request decides.
+   */
+  private judgeOwnRequest(
+    { operationIndex }: PageStop,
+    caller: ServerCaller,
+    held: HeldPause,
+  ): PausedHit | ResumedHit | undefined {
+    if (caller.kind !== 'route-handler' && caller.sender === 'codebook')
+      return { action: 'resume', reason: 'preparation' }
+    return operationIndex === 0 ? this.judgeEntryRun(caller, held) : undefined
+  }
+
+  /**
+   * Judges what only a stop of the entry load can meet: the first run of its file, which counts in Codebook's own request too since it does not come again, and everything else that such a request runs, which does not count.
+   * Called by {@link judgeOwnRequest}.
    * @returns The verdict; `undefined` for the render of the page the learner waits for, and for what is no render.
    */
   private judgeEntryRun(

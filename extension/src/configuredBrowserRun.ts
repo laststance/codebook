@@ -15306,6 +15306,15 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
   }
 
+  /** Whether the browser still shows a document of the application, and not another site. Called by {@link assertDocumentOfControl} with the one a control was found in; none for an input without a control. */
+  private isDocumentThere(document: FrameDocument | undefined): boolean {
+    return (
+      !this.awaitedDocument.mayShowOtherSite &&
+      (document === undefined ||
+        isSameFrameDocument(this.committedMainFrameDocument, document))
+    )
+  }
+
   /**
    * Refuses an input whose page was replaced after its control was found, since the same place of the new page is another control, and one into a page that is leaving for another site.
    * Why it exists: finding a control, moving it into view and arming the secret gate each wait for the page, and a page can load anew meanwhile. Asked in the same turn in which the first event of the input is sent.
@@ -15320,14 +15329,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     { title, page }: RepositoryOperation,
     document: FrameDocument | undefined,
   ): void {
-    const isSameDocument =
-      document === undefined ||
-      isSameFrameDocument(this.committedMainFrameDocument, document)
     const isLeaving = this.pageWay?.isLeavingSite(OPERATION_SETTLE_QUIET_MS)
     if (
-      isSameDocument &&
       !isLeaving &&
-      !this.awaitedDocument.mayShowOtherSite &&
+      this.isDocumentThere(document) &&
       // A server action that a page repeats by itself is no reason to keep an input back at the last moment.
       (page === undefined || this.standsStill(page, false))
     )
