@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
+import { setTimeout } from 'node:timers/promises'
 
 import {
   OperationRefusal,
@@ -392,6 +393,87 @@ test('a pause that came and went while the page was read has it read again befor
   assert.equal(afterReads, 2)
 })
 
+/** The moments of a press at which the page can pause while it is read, each with the read that then has no answer. */
+const PAUSES_DURING_A_READ = [
+  {
+    when: 'as the last look at the result ends',
+    press: PRESS,
+    pausesAt: 'after',
+    sideEffects: 'none',
+  },
+  {
+    when: 'as the last look at the result ends, with the focus on a declared element',
+    press: PRESS_WITH_SELECTOR,
+    pausesAt: 'after',
+    sideEffects: 'unknown',
+  },
+  {
+    when: 'as the page is asked to focus a declared element',
+    press: PRESS_WITH_SELECTOR,
+    pausesAt: 'focus',
+    sideEffects: 'unknown',
+  },
+  {
+    when: 'as the page is asked for its focused element',
+    press: PRESS,
+    pausesAt: 'focus',
+    sideEffects: 'none',
+  },
+] as const
+
+for (const { when, press, pausesAt, sideEffects } of PAUSES_DURING_A_READ)
+  // Value: protects=a learner whose page pauses while Codebook reads it for a key, and stays paused: they read after 3 s that the page was paused at the press, as the help says; fails_when=the press waits on for an answer that the paused page does not give, and ends after 20 s with the timeout of a request; no_claim=whether a paused page of a real browser answers
+  test(`a press into a page that pauses ${when} is refused as paused after 3 s`, async () => {
+    // Arrange
+    const clock = clockOfLooks()
+    let isPaused = false
+    let reads = 0
+    const { cdp, keyRequests } = fakePage({})
+    const prepared = await prepareOperation(
+      portOf(
+        {
+          request: async (...request: Parameters<Cdp['request']>) => {
+            reads += 1
+            if (pausesAt === 'focus' && reads === 2) isPaused = true
+            if (!isPaused) return cdp.request(...request)
+            // The request of a paused page ends with its own timeout, long after the looks at the pause.
+            await setTimeout(500)
+            throw new Error('Runtime.evaluate timed out after 20000 ms')
+          },
+        } as unknown as Cdp,
+        { isPaused: () => isPaused, sleep: clock.sleep },
+      ),
+      { index: 1, total: 1, operation: press },
+    )
+    const recorded = recordingHooks()
+
+    // Act
+    const failure: unknown = await prepared
+      .send({
+        ...recorded.hooks,
+        beforeKey: async () => {
+          if (pausesAt === 'after') isPaused = true
+        },
+      })
+      .catch((error: unknown) => error)
+      .finally(clock.restore)
+
+    // Assert
+    assert.ok(failure instanceof OperationRefusal, String(failure))
+    assert.equal(
+      failure.message,
+      'Operation 1 (Open palette) was not sent: the page was paused at the press.',
+    )
+    assert.equal(failure.code, 'RUN_FAILED_UNEXPECTEDLY')
+    assert.deepEqual(
+      [failure.sent, failure.sideEffects],
+      ['not-sent', sideEffects],
+    )
+    assert.equal(clock.passedSeconds(), 3)
+    assert.deepEqual(keyRequests, [])
+    assert.deepEqual(recorded.moments, [])
+  })
+
 // Value: protects=a page whose line pauses again and again does not hold the press for ever; fails_when=the press looks without end, or sends a key into what it never saw standing still; no_claim=none beyond protects
 test('a press into a page that pauses in every look is refused after 3 s', async () => {
   // Act
@@ -718,8 +800,8 @@ test('a pause that begins after the focus step reports side effects unknown', as
   assert.deepEqual([failure.sent, failure.sideEffects], ['not-sent', 'unknown'])
 })
 
-// Value: protects=L3: a page that is paused when the press is sent is refused before the focus read, which would wait for the request timeout on a paused page; fails_when=the focus read is still issued on a paused page; no_claim=the wording of the refusal
-test('a press into a page paused before the send issues no focus read', async () => {
+// Value: protects=L3: a page that is paused when the press is sent is refused before it is asked anything, which would wait for the request timeout on a paused page; fails_when=the focus read, or the look at the page's address before it, is still issued on a paused page; no_claim=the wording of the refusal
+test('a press into a page paused before the send asks the page nothing', async () => {
   // Arrange
   const clock = clockOfLooks()
   let isPaused = false
@@ -730,8 +812,16 @@ test('a press into a page paused before the send issues no focus read', async ()
       return BODY_READING
     },
   })
+  let asksWhilePaused = 0
   const prepared = await prepareOperation(
-    portOf(page.cdp, { isPaused: () => isPaused, sleep: clock.sleep }),
+    {
+      ...portOf(page.cdp, { isPaused: () => isPaused, sleep: clock.sleep }),
+      // The run's own port asks the page for its address each time.
+      pageCdp: async () => {
+        if (isPaused) asksWhilePaused += 1
+        return page.cdp
+      },
+    },
     { index: 1, total: 1, operation: PRESS },
   )
   isPaused = true
@@ -744,6 +834,7 @@ test('a press into a page paused before the send issues no focus read', async ()
   assert.equal(failure.code, 'RUN_FAILED_UNEXPECTEDLY')
   assert.deepEqual([failure.sent, failure.sideEffects], ['not-sent', 'none'])
   assert.equal(focusReads, 1)
+  assert.equal(asksWhilePaused, 0)
 })
 
 // Value: protects=L2: an unready reading with a reason no rule lists never falls through to a send; fails_when=a key is sent although the page said the target is not ready; no_claim=the reasons the page can give

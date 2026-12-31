@@ -1,3 +1,5 @@
+import { setTimeout } from 'node:timers/promises'
+
 import { z } from 'zod'
 
 import {
@@ -1721,7 +1723,7 @@ async function releaseWhenPageRuns(
 
 /**
  * Gives a pause that ends by itself the time to: one that the debugger makes for its own work, and a hit of a stop from before the input, which the run lets go on.
- * Called by {@link sendPress} before it focuses, and by {@link lookRightBeforeKey}: the code of the page runs on after such a pause, so what was read before it is read again.
+ * Called by {@link sendPress} before it focuses, by {@link lookRightBeforeKey}, and by {@link readUnlessPageStays} for a pause that begins meanwhile: the code of the page runs on after such a pause, so what was read before it is read again.
  * @param port - What the run lets the engine use.
  * @param context - The press, for its refusal.
  * @param untilMs - When the wait ends, on the clock of `performance.now()`; {@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS} from now without it, the longest such a pause lasts.
@@ -1737,6 +1739,37 @@ async function untilPassingPauseEnds(
     await port.sleep(OPERATION_SETTLE_POLL_MS)
   port.assertCurrent()
   if (port.isPagePaused()) throw pausedPressRefusalOf(context)
+}
+
+/**
+ * Reads the page for a press, and gives the read up when a pause that begins meanwhile lasts too long.
+ * Why it exists: a read is more than one request, and a page that pauses after the first, or before it took one up, answers only once it goes on. The read itself would wait for the timeout of its request, and the press would end with that instead of its refusal.
+ * Called by {@link sendPress} and {@link lookRightBeforeKey}, once {@link untilPassingPauseEnds} found the page running.
+ * @param port - What the run lets the engine use.
+ * @param context - The press, for its refusal.
+ * @param read - The read; its answer is left behind when the page stands too long.
+ * @returns What the page answered.
+ * @throws {@link OperationRefusal} `RUN_FAILED_UNEXPECTEDLY` once the page stood paused for {@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS} without an answer; what the read throws; the run's own error when it ended meanwhile.
+ * @example await readUnlessPageStays(port, context, () => readPressFocus(port, undefined, true))
+ */
+async function readUnlessPageStays<Reading>(
+  port: OperationPort,
+  context: PressContext,
+  read: () => Promise<Reading>,
+): Promise<Reading> {
+  let isRead = false
+  const reading = read().finally(() => {
+    isRead = true
+  })
+  /** Ends without a word once the page answered. A page that runs and is only slow to answer has the time of its request. */
+  const refuseOncePageStays = async (): Promise<void> => {
+    while (!isRead) {
+      await setTimeout(OPERATION_SETTLE_POLL_MS, undefined, { ref: false })
+      if (!isRead) await untilPassingPauseEnds(port, context)
+    }
+  }
+  await Promise.race([reading, refuseOncePageStays()])
+  return reading
 }
 
 /**
@@ -1790,13 +1823,23 @@ async function sendPress(
   preparedFocus: Required<PressElementIdentity>,
   hooks: OperationSendHooks,
 ): Promise<void> {
-  const cdp = await port.pageCdp()
-  // A paused page cannot answer the focus read: refuse before it waits for the request timeout.
+  const { selector } = context.operation
+  // A paused page cannot answer anything, not even where it stands: refuse before a request waits for its timeout.
   await untilPassingPauseEnds(port, context)
-  const reading = await readPressFocus(port, context.operation.selector, true)
+  const { cdp, reading } = await readUnlessPageStays(
+    port,
+    context,
+    async () => ({
+      cdp: await port.pageCdp(),
+      reading: await readPressFocus(port, selector, true),
+    }),
+  ).catch((error: unknown) => {
+    // A page that paused after it was asked sets the focus of a declared target once it goes on.
+    throw selector === undefined ? error : withUnknownSideEffects(error)
+  })
   // The focus step ran in the page when a declared target was resolved (focusable or refusing the focus).
   const hasFocusStepRun =
-    context.operation.selector !== undefined &&
+    selector !== undefined &&
     (reading.ready || reading.reason === 'target-not-focusable')
   try {
     await sendFocusedPress(
@@ -1860,9 +1903,11 @@ async function lookRightBeforeKey(
   for (;;) {
     await untilPassingPauseEnds(port, context, untilMs)
     const pausesBefore = port.pagePauseCount()
-    await beforeKey?.()
-    // Without a selector the page compares its focused element with the one it remembers, and moves no focus.
-    const reading = await readPressFocus(port, undefined, true)
+    const reading = await readUnlessPageStays(port, context, async () => {
+      await beforeKey?.()
+      // Without a selector the page compares its focused element with the one it remembers, and moves no focus.
+      return readPressFocus(port, undefined, true)
+    })
     assertPressRecipient(context, reading, recipient)
     if (!port.isPagePaused() && port.pagePauseCount() === pausesBefore) return
     // A page that pauses again and again is never seen as it is when the key comes.
