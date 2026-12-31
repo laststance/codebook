@@ -561,7 +561,7 @@ test('a hand-edited generated page is named as the reason no update started, wit
   // Assert
   assert.equal(
     sentenceOf(described),
-    'Update not started (21:10): a generated page was changed after it was published (index.html), and the publisher will not overwrite it. Move your change aside and restore the page from Git or the editor’s local history, then press Update LLM Wiki again; if you cannot, move the Wiki folder aside and ask the editor chat "/codebook Generate the LLM Wiki for this project".',
+    'Update not started (21:10): a generated page was changed after publishing (index.html). Move your change aside and restore it from Git or the editor’s local history; if you cannot, move the Wiki folder aside and ask the editor chat "/codebook Generate the LLM Wiki for this project".',
   )
 })
 
