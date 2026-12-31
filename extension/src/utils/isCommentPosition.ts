@@ -191,15 +191,13 @@ function skipTemplateLiteral(
   return cursor < text.length ? cursor + 1 : cursor
 }
 
-/** Finds the end of a `//` or `#!` line comment stopping at `\n`, `\r`, or EOF. */
+/** What ends a `//` or `#!` comment: each sign that JavaScript takes for the end of a line. */
+const LINE_COMMENT_END = /[\n\r\u2028\u2029]/g
+
+/** Finds the end of a `//` or `#!` line comment, stopping at the end of its line or of the text. */
 function findLineCommentEnd(text: string, start: number): number {
-  let cursor = start
-  while (cursor < text.length) {
-    const code = text.charCodeAt(cursor)
-    if (code === 10 || code === 13) return cursor
-    cursor += 1
-  }
-  return cursor
+  LINE_COMMENT_END.lastIndex = start
+  return LINE_COMMENT_END.exec(text)?.index ?? text.length
 }
 
 /** Records a `//` or `/* … *\/` comment starting at `index` and returns the index after it (or `index` when none starts there). */

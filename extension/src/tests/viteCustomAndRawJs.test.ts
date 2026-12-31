@@ -1961,6 +1961,15 @@ test('createCommentPositionChecker handles CR line breaks, comments before regex
   assert.equal(crChecker(1, 0), false)
   assert.equal(crChecker(2, 0), false)
 
+  // The two other signs that end a line of JavaScript end a comment too, and no text in quotes
+  const separated = createCommentPositionChecker(
+    '// note\u2028run()\u2029// more\u2029run("// \u2028 x")',
+  )
+  assert.equal(separated(0, 3), true)
+  assert.equal(separated(1, 0), false)
+  assert.equal(separated(2, 3), true)
+  assert.equal(separated(3, 0), false)
+
   // 2: comments before regex, block/control/comparison/default regexes, postfix ++ division, obj.return division, CRLF string continuation
   const tricky = [
     'const re1 = /* note */ /[/*]/;',
