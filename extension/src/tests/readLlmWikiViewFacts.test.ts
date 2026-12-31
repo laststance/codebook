@@ -25,6 +25,7 @@ function dependencies(
 ): LlmWikiViewFactsDependencies {
   return {
     host: 'vscode',
+    requestHost: async () => overrides.host ?? 'vscode',
     isFolderOpen: () => true,
     isTrusted: () => true,
     wikiLocation: async () => ({
@@ -146,6 +147,51 @@ test('a publish token that cannot be read still shows the unreadable-manifest ca
   assert.equal(
     facts.kind === 'ready' ? facts.attention?.cause : 'not ready',
     'unreadable-manifest',
+  )
+})
+
+// Value: protects=the next step of a learner whose Wiki requests go to Codex: the LLM Wiki view's sentence for a manifest that cannot be read, and for a publish that did not finish with and without a Wiki, quotes a request that Codex knows; fails_when=one of the three takes the editor (VS Code) for the chat and quotes /codebook; seam=stand-ins
+test('the view quotes the recovery request as the chat calls it that gets this window’s Wiki requests', async () => {
+  // Arrange
+  const forCodex = { requestHost: async () => 'codex' as const }
+  const unfinishedPublish = {
+    findStartBlock: async () => ({
+      cause: 'unfinished-publish' as const,
+      paths: ['wiki.publish-journal.json'],
+    }),
+  }
+  const views = [
+    dependencies({
+      ...forCodex,
+      readGeneration: async () => {
+        throw new Error('not a Wiki of this project')
+      },
+    }),
+    dependencies({ ...forCodex, ...unfinishedPublish }),
+    dependencies({
+      ...forCodex,
+      ...unfinishedPublish,
+      readPublishToken: async () => undefined,
+    }),
+  ]
+
+  // Act
+  const facts = await Promise.all(
+    views.map((view) => readLlmWikiViewFacts(view)),
+  )
+
+  // Assert
+  assert.deepEqual(
+    facts.map((fact) =>
+      fact.kind === 'ready'
+        ? fact.attention?.sentence.match(/"([^"]*)"/)?.[1]
+        : 'not ready',
+    ),
+    [
+      '$codebook Recover the unfinished LLM Wiki publish for this project',
+      '$codebook Recover the unfinished LLM Wiki publish for this project',
+      '$codebook Recover the unfinished LLM Wiki publish for this project',
+    ],
   )
 })
 

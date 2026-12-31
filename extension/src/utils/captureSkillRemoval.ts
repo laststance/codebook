@@ -1,8 +1,8 @@
 /**
  * Runs one managed skill removal step and captures its status or thrown failure without aborting an independent MCP config cleanup step.
  *
- * Why it exists: both `antigravitySetup` and `claudeCodeSetup` remove the managed skill and settle the independent MCP entry record under one setup lock so a refusal in one piece still runs and reports the other.
- * Called by `removeUnderLock` in `antigravitySetup.ts` and `claudeCodeSetup.ts`.
+ * Why it exists: `antigravitySetup`, `claudeCodeSetup` and `codexSetup` remove the managed skill and settle the independent MCP entry record under one setup lock so a refusal in one piece still runs and reports the other.
+ * Called by `removeUnderLock` in `antigravitySetup.ts`, `claudeCodeSetup.ts` and `codexSetup.ts`.
  *
  * @param remove - Managed skill removal invocation returning `{ status }`.
  * @returns `{ status }` on success, or `{ status: 'not-installed', failure }` when removal threw.

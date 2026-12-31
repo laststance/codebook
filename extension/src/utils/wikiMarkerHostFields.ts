@@ -10,7 +10,7 @@ import type { WikiUpdateHost } from './wikiUpdateRun'
  * @param host - The chat that runs the request.
  * @returns
  * - VS Code's own chat and Cursor: `host` alone
- * - Antigravity, Devin Local and Claude Code: `host: 'vscode'` with `editorHost`
+ * - Antigravity, Devin Local, Claude Code and Codex: `host: 'vscode'` with `editorHost`
  * @example
  * wikiMarkerHostFields('claude') // => { host: 'vscode', editorHost: 'claude' }
  * wikiMarkerHostFields('cursor') // => { host: 'cursor' }

@@ -53,7 +53,7 @@ test('the Learning Library is the first view behind Codebook’s icon and has th
   ])
 })
 
-// Protects: an empty library that explains nothing, and a Devin Local learner told a command that does not exist there.
+// Protects: an empty library that explains nothing, a Devin Local learner told a command that does not exist there, and a Cursor or Antigravity learner sent to Codex, which Codebook sets up in VS Code only.
 test('an empty library names the chat command of its editor and Save learning replay', async () => {
   // Arrange
   const manifest = await readManifest()
@@ -66,15 +66,22 @@ test('an empty library names the chat command of its editor and Save learning re
   )
 
   // Assert
-  const elsewhere =
+  const inVsCode =
       contents[
-        'codebook.learningLibrary.state == empty && codebook.host != devin'
+        'codebook.learningLibrary.state == empty && codebook.host == vscode'
+      ],
+    elsewhere =
+      contents[
+        'codebook.learningLibrary.state == empty && codebook.host != vscode && codebook.host != devin'
       ],
     inDevin =
       contents[
         'codebook.learningLibrary.state == empty && codebook.host == devin'
       ]
+  assert.match(inVsCode ?? '', /with \/codebook \(\$codebook in Codex\)\./)
+  assert.match(inVsCode ?? '', /press Save learning replay in the status bar/)
   assert.match(elsewhere ?? '', /with \/codebook\./)
+  assert.doesNotMatch(elsewhere ?? '', /Codex/)
   assert.match(elsewhere ?? '', /press Save learning replay in the status bar/)
   assert.match(inDevin ?? '', /with \/devin:codebook\./)
   assert.match(inDevin ?? '', /press Save learning replay in the status bar/)

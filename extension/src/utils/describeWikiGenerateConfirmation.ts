@@ -31,21 +31,21 @@ export function describeWikiGenerateConfirmation(options: {
   draft?: OpenWikiDraft
 }): WikiGenerateConfirmation {
   const limit = describeMinutes(options.timeoutMs)
-  // Each host says where the request goes and what the learner does while it runs.
-  let runner = `${options.chatHandOver} The chat asks you to approve its commands and may ask you to Continue, so keep the Chat view open; it uses your chat plan. Codebook watches until nothing is written for ${limit}.`
-  if (options.host === 'cursor')
-    runner = `It runs through Cursor’s agent CLI (cursor-agent) without further prompts and uses your Cursor plan; the agent can edit files and run commands in this project. The model is the one cursor-agent is set to use; Codebook does not choose it. Codebook stops it when it writes nothing for ${limit}; you can keep working.`
-  else if (options.host === 'antigravity')
-    runner = `${options.chatHandOver} Keep the Agent panel open in case it asks for confirmation; it uses your Antigravity plan. Codebook watches until nothing is written for ${limit}.`
-  else if (options.host === 'devin')
-    runner = `${options.chatHandOver} Keep Devin Local open in case it asks for confirmation; it uses your Devin plan. Codebook watches until nothing is written for ${limit}.`
-  else if (options.host === 'claude')
-    runner = `${options.chatHandOver} Keep Claude Code open: it asks you to approve its commands and uses your Claude plan. Codebook watches until nothing is written for ${limit}.`
+  const watch = `Codebook watches until nothing is written for ${limit}.`
+  // Each host says where the request goes and what the learner does while it runs; a host without a line here does not compile.
+  const runners: Record<WikiUpdateHost, string> = {
+    vscode: `${options.chatHandOver} The chat asks you to approve its commands and may ask you to Continue, so keep the Chat view open; it uses your chat plan. ${watch}`,
+    cursor: `It runs through Cursor’s agent CLI (cursor-agent) without further prompts and uses your Cursor plan; the agent can edit files and run commands in this project. The model is the one cursor-agent is set to use; Codebook does not choose it. Codebook stops it when it writes nothing for ${limit}; you can keep working.`,
+    antigravity: `${options.chatHandOver} Keep the Agent panel open in case it asks for confirmation; it uses your Antigravity plan. ${watch}`,
+    devin: `${options.chatHandOver} Keep Devin Local open in case it asks for confirmation; it uses your Devin plan. ${watch}`,
+    claude: `${options.chatHandOver} Keep Claude Code open: it asks you to approve its commands and uses your Claude plan. ${watch}`,
+    codex: `${options.chatHandOver} Keep Codex open in case it asks you to approve a command; it uses the account you signed in to Codex with. ${watch}`,
+  }
   const earlierWork = options.draft
     ? ' An earlier generation stopped before it was published; this one goes on with its notes and pages.'
     : ''
   return {
     title: `Generate the LLM Wiki of ${options.projectName}?`,
-    detail: `It is written to ${options.outputDirectory}.${earlierWork}\n\n${runner}`,
+    detail: `It is written to ${options.outputDirectory}.${earlierWork}\n\n${runners[options.host]}`,
   }
 }

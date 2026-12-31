@@ -5,7 +5,7 @@ import {
 
 /** Editor host that runs a Wiki update. */
 export type WikiUpdateHost =
-  'vscode' | 'cursor' | 'antigravity' | 'devin' | 'claude'
+  'vscode' | 'cursor' | 'antigravity' | 'devin' | 'claude' | 'codex'
 
 /** What a run does: `generate` writes the first LLM Wiki of a folder that has none, `update` refreshes an existing one. Both share one lifecycle (start checks, marker, watch or agent, end); only the request, the bound and the words differ (Cycle 0055, O3). */
 export type WikiRunKind = 'generate' | 'update'
@@ -69,6 +69,8 @@ export type WikiUpdateStatus =
       isOutputOutsideProject?: true
       /** True while Codebook is still opening Devin Local or Claude Code and placing the prompt, before the draft is confirmed in its prompt box. */
       isAwaitingPlacement?: true
+      /** When Codebook last copied the request for a chat whose prompt nothing can fill (Codex); set only while no sign of the chat's work was seen, so while it is set a press copies the request once more. */
+      requestCopiedAt?: string
     } & GenerateMark &
       WikiUpdateOutput)
   | ({
@@ -355,10 +357,18 @@ export class WikiUpdateRun {
     this.#record(placed)
   }
 
-  /** Notes that the agent has staged a candidate site, so the page can say work is under way. Ignored when no run is active. @example run.markCandidateStaged() */
+  /** Marks that the request of the run was copied for the learner to paste, the first time or once more; the page and the LLM Wiki view offer Copy Request Again from then on. Ignored when no run is active and once the chat staged a site. @example run.markRequestCopied() */
+  markRequestCopied(): void {
+    if (this.#status.state !== 'running' || this.#status.candidateStaged) return
+    const { isAwaitingPlacement: _cleared, ...placed } = this.#status
+    this.#record({ ...placed, requestCopiedAt: this.#now().toISOString() })
+  }
+
+  /** Notes that the agent has staged a candidate site, so the page can say work is under way and offers no copy of the request any more. Ignored when no run is active. @example run.markCandidateStaged() */
   markCandidateStaged(): void {
     if (this.#status.state !== 'running') return
-    this.#record({ ...this.#status, candidateStaged: true })
+    const { requestCopiedAt: _arrived, ...working } = this.#status
+    this.#record({ ...working, candidateStaged: true })
   }
 
   /**

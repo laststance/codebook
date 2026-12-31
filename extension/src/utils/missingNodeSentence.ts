@@ -5,7 +5,7 @@ import { SET_UP_AI_CHAT_COMMAND } from './startOverBy'
 /**
  * Words what a learner reads when Codebook finds no external Node.js that an editor's AI chat could start Codebook's bridge with.
  *
- * Why it exists: the lookup's own text (`spawn node ENOENT`) names neither what is missing nor what to do, and can carry the program's output. Called for Cursor by Set Up AI Chat and by the registration at a window's start, and for the setups of Devin Desktop and the Claude Code extension.
+ * Why it exists: the lookup's own text (`spawn node ENOENT`) names neither what is missing nor what to do, and can carry the program's output. Called for Cursor by Set Up AI Chat and by the registration at a window's start, and for the setups of Devin Desktop, the Claude Code extension and the Codex extension.
  *
  * @param chat - Whose connection needs the Node.js, as the learner knows it.
  * @param editor - The editor to restart: it finds only what was installed before it started.

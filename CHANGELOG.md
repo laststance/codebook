@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.2.214.0] - 2026-12-31 (development candidate)
+
+Cycle 0228 ([Issue #559](https://github.com/laststance/codebook/issues/559)). **Explain code, save replays and write the Wiki from the Codex extension in VS Code,** the third chat there beside Copilot Chat and the Claude Code extension. Checked in VS Code on macOS with two projects that Codebook had never seen.
+
+### Added
+
+- **Codebook: Set Up AI Chat** also sets the Codex extension up: the skill in `~/.agents/skills/codebook` and one server `codebook` in Codex's configuration. Then start a new Codex chat and write `$codebook` with your question.
+- **Your `config.toml` stays yours.** Codebook changes it only through Codex's own program, keeps a server of that name that is not its own, and changes nothing while a comment of yours would be lost.
+- **Each window answers its own chat.** A Codex chat for which no window is found, also one in the Codex CLI or the ChatGPT app, gets one tool that says where Codebook works and what to do.
+- **The LLM Wiki through Codex:** `codex` in the setting for the Wiki's chat. Codebook copies the request, opens a new Codex chat and names the keys to press; **Copy Request Again** brings it back when something else is on the clipboard. A question on the Wiki's page goes the same way in an editor that offers no model.
+- **Codebook: Remove Managed Codex Setup** takes away what Codebook placed for Codex, and nothing else.
+
+### Changed
+
+- One skill folder that Claude Code and Codex share through a link is set up for one of the two, and the message says how to give each its own. Skill 1.1.29.
+
+### Fixed
+
+- A Wiki can be published from a chat's sandbox that keeps the start of the computer to itself, as Codex's does on macOS. Before, Codex had to ask you to let the publisher run outside it.
+
 ## [0.2.213.0] - 2026-12-31 (development candidate)
 
 Cycle 0229 ([Issue #560](https://github.com/laststance/codebook/issues/560)). **Ask what a press in your Next site does, and see every place where it pauses, also while the site compiles its first page.** Built after a trial of [laststance.io](https://github.com/laststance/laststance.io) in VS Code and Cursor, for every application of its kind.

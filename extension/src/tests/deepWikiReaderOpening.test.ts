@@ -347,7 +347,7 @@ test(
       { errors: window.errors, readersStarted: window.readers.length },
       {
         errors: [
-          `Codebook could not open DeepWiki: Error: The Wiki’s manifest (${manifestPath}) is no regular file or is larger than Codebook reads; a link, a folder or a pipe at that path must be removed first. Generate it through /codebook in this project, then retry.`,
+          `Codebook could not open DeepWiki: Error: The Wiki’s manifest (${manifestPath}) is no regular file or is larger than Codebook reads; a link, a folder or a pipe at that path must be removed first. Run Codebook: Generate LLM Wiki in this project, then retry.`,
         ],
         readersStarted: 0,
       },
@@ -394,7 +394,7 @@ test(
       { errors: window.errors, readersStarted: window.readers.length },
       {
         errors: [
-          `Codebook could not open DeepWiki: Error: The Wiki’s entry page (${entryPath}) is no regular file or is larger than Codebook reads; a link, a folder or a pipe at that path must be removed first. Generate it through /codebook in this project, then retry.`,
+          `Codebook could not open DeepWiki: Error: The Wiki’s entry page (${entryPath}) is no regular file or is larger than Codebook reads; a link, a folder or a pipe at that path must be removed first. Run Codebook: Update LLM Wiki in this project, then retry.`,
         ],
         readersStarted: 0,
       },
@@ -450,13 +450,13 @@ test('Open LLM Wiki does not open a Wiki whose manifest or entry page is a link 
     {
       withLinkedManifest: {
         errors: [
-          `Codebook could not open DeepWiki: Error: The Wiki’s manifest (${manifestPath}) is no regular file or is larger than Codebook reads; a link, a folder or a pipe at that path must be removed first. Generate it through /codebook in this project, then retry.`,
+          `Codebook could not open DeepWiki: Error: The Wiki’s manifest (${manifestPath}) is no regular file or is larger than Codebook reads; a link, a folder or a pipe at that path must be removed first. Run Codebook: Generate LLM Wiki in this project, then retry.`,
         ],
         readersStarted: 0,
       },
       withLinkedEntry: {
         errors: [
-          `Codebook could not open DeepWiki: Error: The Wiki’s entry page (${entryPath}) is no regular file or is larger than Codebook reads; a link, a folder or a pipe at that path must be removed first. Generate it through /codebook in this project, then retry.`,
+          `Codebook could not open DeepWiki: Error: The Wiki’s entry page (${entryPath}) is no regular file or is larger than Codebook reads; a link, a folder or a pipe at that path must be removed first. Run Codebook: Update LLM Wiki in this project, then retry.`,
         ],
         readersStarted: 0,
       },
@@ -494,7 +494,7 @@ test('Open LLM Wiki in a project without a Wiki says that no Wiki was found at i
     {
       withoutAWiki: ['Codebook found no LLM Wiki in .codebook/wiki.'],
       withoutAnEntryPage: [
-        `Codebook could not open DeepWiki: Error: No Wiki was found at ${wikiOfTheSecond}: its entry page (index.html) does not exist. Generate it through /codebook in this project, then retry.`,
+        `Codebook could not open DeepWiki: Error: No Wiki was found at ${wikiOfTheSecond}: its entry page (index.html) does not exist. Run Codebook: Update LLM Wiki in this project, then retry.`,
       ],
     },
   )

@@ -6,7 +6,6 @@ import { test, type TestContext } from 'node:test'
 
 import { CLAUDE_VIEW_FOCUS_COMMAND, LLM_WIKI_ROW_ACTIONS } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
-import { createWikiChatChoice } from '../utils/createWikiChatChoice'
 import type { WikiFreshness } from '../utils/inspectDeepWikiFreshness'
 import { thrownMessage } from '../utils/thrownMessage'
 
@@ -880,26 +879,4 @@ test('a question that meets the removal of the Claude Code skill while the edito
   assert.deepEqual(window.skillCalls, ['remove-claude'])
   assert.deepEqual(window.chatRequests, [])
   assert.match(outcome, /Codebook is removing the managed Claude Code skill/)
-})
-
-// Value: protects=a learner on Windows, where Codebook places no skill for Claude Code: their question goes to Copilot Chat, and a chosen Claude Code is refused with the way back; fails_when=the request is sent on to a skill step that can only fail after the confirmation
-test('on Windows a question without a model goes to Copilot Chat, and a chosen Claude Code is refused with the setting to change', () => {
-  // Arrange
-  const choice = createWikiChatChoice({
-    editor: {
-      workspace: { getConfiguration: () => ({ get: () => 'ask' }) },
-    } as unknown as Parameters<typeof createWikiChatChoice>[0]['editor'],
-    platform: 'win32',
-    readClaudeVersion: () => '2.1.352',
-    isClaudeSkillInstalled: async () => false,
-  })
-  // Act
-  const chat = choice.chooseWithoutModel()
-  const refusal = choice.claudeRefusal()
-  // Assert
-  assert.equal(chat, 'copilot')
-  assert.equal(
-    refusal,
-    'Codebook uses the Claude Code extension on macOS and Linux only in this version. Set codebook.wikiChat to copilot.',
-  )
 })

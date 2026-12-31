@@ -104,6 +104,36 @@ function runLauncher(
   })
 }
 
+// Value: protects=the launcher files that stand in learners' storage: a window load writes a launcher again when its bytes differ, so shared code must not change the text of either; fails_when=an edit of the launcher's parts changes a byte of the Claude Code or the Antigravity launcher (a text meant to change gets its new digest here)
+test(
+  'the launchers of Claude Code and Antigravity keep the bytes that earlier releases wrote',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const { storageRoot, bridgePath } = await fixture(context)
+    const digestOf = async (host?: LauncherHost): Promise<string> =>
+      createHash('sha256')
+        .update(await readFile(claudeLauncherPath(storageRoot, host)))
+        .digest('hex')
+    // Act
+    await placeClaudeLauncher(storageRoot, bridgePath)
+    await placeClaudeLauncher(
+      storageRoot,
+      bridgePath,
+      ANTIGRAVITY_LAUNCHER_HOST,
+    )
+    // Assert
+    assert.equal(
+      await digestOf(),
+      'eca6cfce48ffa5ccf80e22c55245399be753e5ce972bab57fd5e1c37b7e246a6',
+    )
+    assert.equal(
+      await digestOf(ANTIGRAVITY_LAUNCHER_HOST),
+      '53ec4891b8da8c402a41516db9b44369465b5bc17d7a71764ca36a7f75b5c0f0',
+    )
+  },
+)
+
 // Value: protects=the entry that survives every update of Codebook: the launcher starts the bridge file its pointer names and hands it the agent folder of the entry; fails_when=the launcher starts nothing, starts another file, or loses the agent folder argument
 test(
   'the Claude Code launcher starts the bridge its pointer names with the agent folder',

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { describeWikiUpdate } from '../utils/describeWikiUpdate'
+import { WIKI_REQUESTS } from '../utils/wikiRequestsOf'
 import type { WikiUpdateStatus } from '../utils/wikiUpdateRun'
 
 const place = {
@@ -14,8 +15,7 @@ const wording = {
   pathLimit: 3,
   reasonLimitChars: 200,
   msPerMinute: 60_000,
-  recoveryRequest:
-    '/codebook Recover the unfinished LLM Wiki publish for this project',
+  requests: WIKI_REQUESTS.vscode,
   outsideOutputApprovalsNote:
     'This Wiki’s output lies outside the project, so the chat will ask to approve each step there; an output inside the project (codebook.wikiOutputDirectory) needs none.',
   refusedStepAdvice: 'If you refuse a step of the chat, press Cancel',
@@ -648,13 +648,19 @@ test('the recovery request a refused start names is the one its caller hands ove
   // Act
   const described = describeWikiUpdate(status, {
     ...wording,
-    recoveryRequest: '/codebook Finish the stopped LLM Wiki publish',
+    requests: {
+      ...wording.requests,
+      recover: {
+        text: '/later Finish the stopped LLM Wiki publish',
+        inChat: 'a later chat "/later Finish the stopped LLM Wiki publish"',
+      },
+    },
   })
 
   // Assert
   assert.equal(
     sentenceOf(described),
-    'Update not started (21:10): an earlier publish did not finish (wiki.publish-journal.json). Ask the editor chat "/codebook Finish the stopped LLM Wiki publish", then press Update LLM Wiki again.',
+    'Update not started (21:10): an earlier publish did not finish (wiki.publish-journal.json). Ask a later chat "/later Finish the stopped LLM Wiki publish", then press Update LLM Wiki again.',
   )
 })
 
@@ -1120,4 +1126,50 @@ test('a generation’s running and ended states show no update sentence on the p
 
   // Assert
   assert.deepEqual(described, [undefined, undefined])
+})
+
+// Value: protects=the Wiki page of a learner whose update went to Codex, whose prompt nothing can fill: every state that asks for a paste names the press that copies the request again before it, since the clipboard may hold something else by then, and none says that a draft waits; fails_when=a sentence says "paste" about whatever the clipboard holds, the step after a passed limit names no way to a new request, or Codex falls to the words of VS Code's chat ("approve the steps it asks for") or of a prefilled prompt ("press Enter on that draft")
+test('each state of an update in Codex says how the learner copies the request again and pastes it, and how to stop it there', () => {
+  // Arrange
+  const running = {
+    state: 'running',
+    host: 'codex',
+    startedAt: finishedAt,
+    timeoutMs: 1_200_000,
+    candidateStaged: false,
+    ...place,
+  } as const
+  const states = [
+    { ...running, isAwaitingPlacement: true },
+    { ...running, requestCopiedAt: '2026-10-03T12:14:00.000Z' },
+    { ...running, candidateStaged: true },
+    { state: 'cancelled', host: 'codex', finishedAt, site: 'kept', ...place },
+    {
+      state: 'timed-out',
+      host: 'codex',
+      finishedAt,
+      timeoutMs: 1_200_000,
+      wasSilent: true,
+      site: 'kept',
+      ...place,
+    },
+  ] as const
+  // Act
+  const sentences = states.map((state) =>
+    sentenceOf(
+      describeWikiUpdate(state, {
+        ...wording,
+        formatTime: (isoTimestamp) =>
+          isoTimestamp === finishedAt ? '21:10' : '21:14',
+      }),
+    ),
+  )
+  // Assert
+  assert.deepEqual(sentences, [
+    'Updating LLM Wiki… Preparing the request for Codex (started 21:10). Paste it there once the editor says that it is copied. This site stays readable.',
+    'Updating LLM Wiki… Copied for Codex (at 21:14) — if you have not sent the request yet, press Copy Request Again, paste it into a new Codex chat and press Enter; if you already sent it, Codebook watches for the new site until nothing is written for 20 minutes. This site stays readable. If you do not send it or stop it in Codex, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for 20 minutes.',
+    'Updating LLM Wiki… Codex is preparing a new site (update started at 21:10). Codebook watches for the publish until nothing is written for 20 minutes. This site stays readable. If you do not send it or stop it in Codex, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for 20 minutes.',
+    'Stopped watching at 21:10. Codex may still publish if the request is running or if you paste and send it later; stop or clear it in Codex to cancel the update itself. Nothing has been replaced so far.',
+    'No new site appeared: nothing was written for 20 minutes, so Codebook stopped watching at 21:10. Nothing had been replaced by then. Check Codex: answer it if it waits for you, or let it finish if it is still working (it can still publish, and the Wiki page says when it has). If you have not sent the request yet, stopped it, or it reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for Codex: that makes a new request.',
+  ])
 })

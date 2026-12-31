@@ -268,7 +268,7 @@ test('Open Saved Replay without a saved study says how to get one', async (conte
     {
       severity: 'information',
       message:
-        'No learning replay is saved in this project yet. Ask the chat about your code with /codebook (/devin:codebook in Devin Local), then press Save learning replay in the status bar.',
+        'No learning replay is saved in this project yet. Ask the chat about your code with /codebook ($codebook in Codex, /devin:codebook in Devin Local), then press Save learning replay in the status bar.',
       actions: [],
     },
   ])

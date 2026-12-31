@@ -18,7 +18,6 @@ import {
   WIKI_DEVIN_PANEL_BUSY_SENTENCE,
   WIKI_DEVIN_PANEL_STALLED_SENTENCE,
   WIKI_DEVIN_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
-  WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
 } from '../constants'
 import { startDeepWikiReader } from '../deepWikiReader'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
@@ -32,6 +31,7 @@ import { readLiveWikiUpdateMarker } from '../utils/readLiveWikiUpdateMarker'
 import { readLlmWikiViewState } from '../utils/readLlmWikiViewState'
 import { wikiGenerateNotice } from '../utils/wikiGenerateNotice'
 import { wikiMarkerHostOf } from '../utils/wikiMarkerHostOf'
+import { WIKI_REQUESTS } from '../utils/wikiRequestsOf'
 import { wikiUpdateNotice } from '../utils/wikiUpdateNotice'
 
 import { createManualClock } from './utils/createManualClock'
@@ -396,7 +396,9 @@ test('closing a Devin Desktop window after sendTextToChat preserves its backward
     secondWindow.executedCommands.includes('workbench.action.chat.open'),
     false,
   )
-  assert.deepEqual(secondWindow.clipboard, [WIKI_DEVIN_UPDATE_RECOVERY_REQUEST])
+  assert.deepEqual(secondWindow.clipboard, [
+    '/devin:codebook Recover the unfinished LLM Wiki publish for this project',
+  ])
 
   // Part C: backward-compatible marker parsing for legacy 0181 markers (no editorHost) and unknown future editorHost values
   const markerDir = await mkdtemp(join(tmpdir(), 'codebook-devin-marker-'))
@@ -678,7 +680,7 @@ test('Devin Desktop status, notice, leftover, view, and browser reader wording c
     pathLimit: 3,
     reasonLimitChars: 200,
     msPerMinute: 60_000,
-    recoveryRequest: WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
+    requests: WIKI_REQUESTS.devin,
     outsideOutputApprovalsNote: 'outside-note',
     refusedStepAdvice: 'refused-advice',
     freshnessLabelPlace: 'above',
@@ -931,7 +933,11 @@ test('Devin Desktop status, notice, leftover, view, and browser reader wording c
   const response = await fetch(scriptUrl)
   const scriptText = await response.text()
   assert.equal(response.status, 200)
-  assert.ok(scriptText.includes(WIKI_DEVIN_UPDATE_RECOVERY_REQUEST))
+  assert.ok(
+    scriptText.includes(
+      '/devin:codebook Recover the unfinished LLM Wiki publish for this project',
+    ),
+  )
 })
 
 // Value: protects=OCR Reviewer 1 [P1] & Reviewer 4 [P2]: while openNewConversation or sendTextToChat is still pending in Devin Desktop, the LLM Wiki view banner, row tooltip, and browser update-status never tell the learner to press Enter to start the request (avoiding submitting an unrelated prior draft); once sendTextToChat succeeds, all surfaces flip immediately to Ready in Devin Local with conditional press-Enter guidance; fails_when=Enter instruction appears while opening or prefilling is pending, or fails to appear after placement succeeds; why_new=Cycle 0182 OCR review fix; seam=extension.ts launchWikiRun + wikiUpdateRun + llmWiki view; no_claim=real Devin Local composer focus

@@ -19,6 +19,7 @@ import {
 
 import {
   BRIDGE_STARTUP_INPUT_LIMIT_BYTES,
+  CODEX_TOOL_CACHE_CAPABILITY,
   EXTENSION_VERSION,
 } from '../constants'
 
@@ -111,11 +112,15 @@ class InterruptibleLines implements Transport {
 /**
  * Completes the sentence a chat reads while its window has no Codebook server: what is missing, that nothing ran, and what the learner and the chat do.
  * @param missing - What is missing, as a whole sentence.
+ * @param afterSetUp - What follows the setup; the call of `codebook_status` when left out.
  * @returns The sentence with the way out.
  * @example idleWindowSentence('AI chat is not set up for app.') // => 'AI chat is not set up for app. Nothing ran. Ask the learner to run Codebook: Set Up AI Chat in this window, then call codebook_status again.'
  */
-export function idleWindowSentence(missing: string): string {
-  return `${missing} Nothing ran. Ask the learner to run ${SET_UP_AI_CHAT_COMMAND} in this window, then call codebook_status again.`
+export function idleWindowSentence(
+  missing: string,
+  afterSetUp = 'then call codebook_status again',
+): string {
+  return `${missing} Nothing ran. Ask the learner to run ${SET_UP_AI_CHAT_COMMAND} in this window, ${afterSetUp}.`
 }
 
 /**
@@ -123,24 +128,30 @@ export function idleWindowSentence(missing: string): string {
  *
  * Why it exists: a bridge that kept silent, or ended, made the editor start it again and again, and the chat learned nothing from it. Here the chat is connected at once, sees the one tool that can answer, and any call says what the learner has to do. Called by {@link runDevinMcpBridge} and {@link runClaudeMcpBridge} for a window without a setup.
  * The client's input is left as it stands when the server is there: the bridge that connects to it reads on from the next message. That bridge gets no `initialize` of its own, and {@link announceServer} tells the client that the tools are others now.
- * @param sentence - What every call answers ({@link idleWindowSentence}).
+ * @param sentence - What every call answers ({@link idleWindowSentence}); a function when it changes while the chat goes on.
  * @param lookForServer - Waits for the window's server; its signal ends the wait when the client is gone.
  * @param stdio - The client's side; the process's own unless a test names another.
+ * @param options.areToolsCacheable - `false` tells Codex not to hand this answer's one tool to its later chats, for which it keeps a server's list otherwise; left out, the answer is the one every chat had.
  * @returns What `lookForServer` found; `undefined` when the client closed its side first.
  * @example
  * const selection = await serveIdleWindow(sentence, (signal) => selectDevinDescriptor(agentDir, cwd, pid, { timeoutMs: Infinity, signal }))
  */
 export async function serveIdleWindow<Found>(
-  sentence: string,
+  sentence: string | (() => string),
   lookForServer: (signal: AbortSignal) => Promise<Found | undefined>,
   stdio: BridgeStdio = { input: process.stdin, output: process.stdout },
+  { areToolsCacheable }: { areToolsCacheable?: boolean } = {},
 ): Promise<Found | undefined> {
+  const say = typeof sentence === 'string' ? () => sentence : sentence
   const server = new Server(
     { name: 'codebook', version: EXTENSION_VERSION },
     {
       capabilities: {
         tools: { listChanged: true },
         resources: { listChanged: true },
+        ...(areToolsCacheable === false && {
+          experimental: { [CODEX_TOOL_CACHE_CAPABILITY]: { cacheable: false } },
+        }),
       },
       instructions:
         'Call codebook_status first. It says whether a Codebook server of this window is connected, and what the learner has to do while none is.',
@@ -150,15 +161,21 @@ export async function serveIdleWindow<Found>(
     tools: [
       {
         name: 'codebook_status',
-        description: `No Codebook server of this window is connected, so this is the only tool for now. ${sentence}`,
+        description: `No Codebook server of this window is connected, so this is the only tool for now. ${say()}`,
         inputSchema: { type: 'object' as const, properties: {} },
+        // As the server's own: without it Codex asks the learner to allow a call that only reads one sentence.
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          openWorldHint: false,
+        },
       },
     ],
   }))
   // Any tool: a chat may still know the others from before.
   server.setRequestHandler(CallToolRequestSchema, () => ({
     isError: true,
-    content: [{ type: 'text' as const, text: sentence }],
+    content: [{ type: 'text' as const, text: say() }],
   }))
   server.setRequestHandler(ListResourcesRequestSchema, () => ({
     resources: [],
@@ -172,7 +189,7 @@ export async function serveIdleWindow<Found>(
     throw new McpError(ErrorCode.MethodNotFound, 'Method not found')
   }
   server.setRequestHandler(ReadResourceRequestSchema, () => {
-    throw new McpError(ErrorCode.InvalidRequest, sentence)
+    throw new McpError(ErrorCode.InvalidRequest, say())
   })
   const clientGone = new AbortController()
   const lines = new InterruptibleLines(stdio, () => clientGone.abort())

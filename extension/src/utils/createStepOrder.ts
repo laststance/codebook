@@ -1,6 +1,6 @@
 /**
  * Makes the queue that runs one editor setup's steps (setup, refresh at window load, removal) of this window one after the other, so no two of them touch the skill, the launcher or the record at once; the storage lock keeps other windows apart.
- * Called once at the top of the Claude Code setup and of the Antigravity setup, each with a queue of its own.
+ * Called once at the top of the setups of Claude Code, Codex and Antigravity, each with a queue of its own.
  * @returns A function that runs one step after every earlier step of its queue ended, whatever its outcome, and answers what the step returned or throws what it threw; a failed step never blocks the next.
  * @example
  * const inStepOrder = createStepOrder()

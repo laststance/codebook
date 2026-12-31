@@ -1986,9 +1986,15 @@ const START_QUERY_TIMEOUT_MS = 3_000, START_QUERY_MAX_BYTES = 1024;
 /** The field of `/proc/<pid>/stat`, counted from the first after the command name, that holds the process's start in clock ticks since the boot (field 22). Read by {@link linuxStartOf}. */
 const LINUX_STAT_START_INDEX = 19;
 
-/** Runs a program by its full path, without a shell, bounded in time ({@link START_QUERY_TIMEOUT_MS}) and in output. The `runWhole` of {@link SYSTEM_HERE}, which {@link repositoryFilesOf} runs Git with, since a file's name may begin with a space; {@link queryText} trims its output. @param env - The environment of the program; undefined for this process's. @param maxBytes - How many bytes it may print. @param input - What it reads from its input; it gets none when left out. @returns What it printed, byte for byte, and `error`, null when it ended well: `killed` names the time limit, the code `ERR_CHILD_PROCESS_STDIO_MAXBUFFER` the output limit. @example await runBounded('/usr/bin/git', ['ls-files', '-z'], process.env, 1024) // => { error: null, stdout: ' App.swift\0', stderr: '' } */
+/** Runs a program by its full path, without a shell, bounded in time ({@link START_QUERY_TIMEOUT_MS}) and in output. The `runWhole` of {@link SYSTEM_HERE}, which {@link repositoryFilesOf} runs Git with, since a file's name may begin with a space; {@link queryText} trims its output. @param env - The environment of the program; undefined for this process's. @param maxBytes - How many bytes it may print. @param input - What it reads from its input; it gets none when left out. @returns What it printed, byte for byte, and `error`, null when it ended well: `killed` names the time limit, the code `ERR_CHILD_PROCESS_STDIO_MAXBUFFER` the output limit, and the code `EPERM` a sandbox that forbids the program. @example await runBounded('/usr/bin/git', ['ls-files', '-z'], process.env, 1024) // => { error: null, stdout: ' App.swift\0', stderr: '' } */
 const runBounded = (program, args, env, maxBytes, input) => new Promise(resolve => {
-  const child = execFile(program, args, { env, timeout: START_QUERY_TIMEOUT_MS, maxBuffer: maxBytes, killSignal: 'SIGKILL', windowsHide: true }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
+  let child;
+  try {
+    child = execFile(program, args, { env, timeout: START_QUERY_TIMEOUT_MS, maxBuffer: maxBytes, killSignal: 'SIGKILL', windowsHide: true }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
+  } catch (error) {
+    // A sandbox that forbids the program (`ps` in a Codex chat's, on macOS) makes the start throw instead of answering.
+    return resolve({ error, stdout: '', stderr: '' });
+  }
   if (input === undefined) return;
   // A program that ended early closes its input; its exit tells why.
   child.stdin.on('error', () => {});
@@ -2092,9 +2098,14 @@ const MAC_SYSCTL_PATH = '/usr/sbin/sysctl';
 /** The boot session's id as `sysctl -n kern.bootsessionuuid` prints it: a UUID. Read by {@link bootHere}. */
 const BOOT_SESSION_UUID = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
 
-/** The boot of this machine that this process runs under, by the platform of `system`: the kernel's boot id on Linux; on macOS the boot session's id (`kern.bootsessionuuid`, by the runner of `system`, bounded as a start query is), so a Mac that took another host name from the network under one boot is still this machine ({@link placeStateOf}), with the boot time beside it for a record that names no id; elsewhere, and on a Mac whose session cannot be read, the boot time alone, the wall clock minus the uptime, which a correction of the clock moves ({@link BOOT_TIME_TOLERANCE_MS}). Called by {@link ownerHere}. @example await bootHere(SYSTEM_HERE) // => { id: '0c1d7a52-6f0e-4d3b-9a57-3f6f0a1b2c3d' } on Linux, { id: '8C9E3B1A-4D2F-4E6B-9A71-0F3C2D5E8B14', atMs: 1790000000000 } on macOS, { atMs: 1790000000000 } on Windows */
+/** When this machine booted, by the wall clock less the uptime. A sandbox may keep the uptime from the publisher, as a Codex chat's does on macOS; then no time is named, so that no record is ever judged to be of an earlier boot by a guess, and its owner counts as running while its process id lives. Called by {@link bootHere}. @returns Milliseconds since the epoch; undefined where the system refuses. @example bootTimeHere() // => 1790000000000 */
+function bootTimeHere() {
+  try { return Date.now() - Math.round(uptime() * 1000); } catch { return undefined; }
+}
+
+/** The boot of this machine that this process runs under, by the platform of `system`: the kernel's boot id on Linux; on macOS the boot session's id (`kern.bootsessionuuid`, by the runner of `system`, bounded as a start query is), so a Mac that took another host name from the network under one boot is still this machine ({@link placeStateOf}), with the boot time beside it for a record that names no id; elsewhere, and on a Mac whose session cannot be read, the boot time alone, the wall clock minus the uptime, which a correction of the clock moves ({@link BOOT_TIME_TOLERANCE_MS}); nothing where a sandbox keeps both from the publisher ({@link bootTimeHere}). Called by {@link ownerHere}. @example await bootHere(SYSTEM_HERE) // => { id: '0c1d7a52-6f0e-4d3b-9a57-3f6f0a1b2c3d' } on Linux, { id: '8C9E3B1A-4D2F-4E6B-9A71-0F3C2D5E8B14', atMs: 1790000000000 } on macOS, { atMs: 1790000000000 } on Windows */
 async function bootHere(system) {
-  const atMs = Date.now() - Math.round(uptime() * 1000);
+  const atMs = bootTimeHere();
   if (system.platform === 'darwin') {
     const session = await system.run(MAC_SYSCTL_PATH, ['-n', 'kern.bootsessionuuid']);
     return session !== undefined && BOOT_SESSION_UUID.test(session) ? { id: session, atMs } : { atMs };
@@ -2204,8 +2215,8 @@ function ownerHere(system) {
   return ownerReadings.get(system);
 }
 
-/** Whether a recorded boot is in the form {@link bootHere} gives: a boot id, or a boot time. Called by {@link isOwnerForm}. @example isBootForm({ atMs: 1790000000000 }) // => true */
-const isBootForm = boot => typeof boot?.id === 'string' || Number.isFinite(boot?.atMs);
+/** Whether a recorded boot is in the form {@link bootHere} gives: a boot id, a boot time, both, or neither where a sandbox kept them from the publisher. Called by {@link isOwnerForm}. @example isBootForm({ atMs: 1790000000000 }) // => true, isBootForm({}) // => true, and isBootForm({ id: 42 }) // => false */
+const isBootForm = boot => boot !== null && typeof boot === 'object' && isAbsentOr(boot.id, /(?:)/) && (boot.atMs === undefined || Number.isFinite(boot.atMs));
 
 /** Whether a value is a text of a form. Called by {@link isOwnerForm}. @example isTextOf('ab', /^a/) // => true */
 const isTextOf = (value, form) => typeof value === 'string' && form.test(value);

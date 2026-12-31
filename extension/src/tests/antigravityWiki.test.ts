@@ -22,6 +22,7 @@ import {
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { describeWikiUpdate } from '../utils/describeWikiUpdate'
 import { wikiGenerateNotice } from '../utils/wikiGenerateNotice'
+import { WIKI_REQUESTS } from '../utils/wikiRequestsOf'
 
 import {
   exists,
@@ -757,7 +758,7 @@ test('pre-send cancellation notices say nothing was sent to Antigravity Agent pa
     pathLimit: 5,
     reasonLimitChars: 240,
     msPerMinute: 60_000,
-    recoveryRequest: '/codebook Recover LLM Wiki',
+    requests: WIKI_REQUESTS.antigravity,
     outsideOutputApprovalsNote: '',
     refusedStepAdvice: '',
     freshnessLabelPlace: 'above',

@@ -3,7 +3,8 @@ import type {
   describeWikiUpdate,
   WikiUpdateDescription,
 } from './describeWikiUpdate'
-import type { WikiUpdateStatus } from './wikiUpdateRun'
+import type { WikiRequests } from './wikiRequestsOf'
+import type { WikiUpdateHost, WikiUpdateStatus } from './wikiUpdateRun'
 
 /** What the reader answers at `api/update-status`: the run state, when the site on disk was published (absent while no manifest is readable), which publication it is (absent while the folder holds no publisher's receipt for its manifest) and the reader's source-change stamp. */
 export type WikiUpdateStatusAnswer = WikiUpdateStatus & {
@@ -47,8 +48,8 @@ type WikiUpdatePageSettings = {
   reasonLimitChars: number
   /** Milliseconds in one minute, handed to the embedded sentence writer, which cannot import the constant. */
   msPerMinute: number
-  /** The chat request of the publisher's recovery, handed to the embedded sentence writer like the minute length. */
-  recoveryRequest: string
+  /** The requests that a sentence quotes, by the chat that had the run, handed to the embedded sentence writer like the minute length ({@link WIKI_REQUESTS}). */
+  requestsByHost: Record<WikiUpdateHost, WikiRequests>
   /** Why VS Code's chat asks to approve each step of an update whose output lies outside the project, handed to the embedded sentence writer like the recovery request, so the running line says what the editor says. */
   outsideOutputApprovalsNote: string
   /** What a learner does after they refused a step of VS Code's chat, handed to the embedded sentence writer like the note above, so the running line gives the advice in the extension's one wording. */
@@ -85,7 +86,7 @@ type WikiUpdatePageSettings = {
  *   pathLimit: 3,
  *   reasonLimitChars: 160,
  *   msPerMinute: 60_000,
- *   recoveryRequest: '/codebook Recover the unfinished LLM Wiki publish for this project',
+ *   requestsByHost: WIKI_REQUESTS,
  *   outsideOutputApprovalsNote: 'This Wiki’s output lies outside the project, so the chat will ask to approve each step there; an output inside the project (codebook.wikiOutputDirectory) needs none.',
  *   refusedStepAdvice: 'If you refuse a step of the chat, press Cancel',
  *   missingPageTextDelayMs: 150,
@@ -314,6 +315,8 @@ export function installWikiUpdateStatus(
   let sequenceAtPress: number | undefined
   let awaitingStartUntilMs = 0
   let didStartWaitPass = false
+  /** Whether a press of the link copies the request of the run once more instead of starting an update. */
+  let isCopyOffered = false
   /** Reads that failed in a row, and whether the page has given up on its reader for now. */
   let failedReadCount = 0
   let isUnreachable = false
@@ -552,7 +555,11 @@ export function installWikiUpdateStatus(
       pathLimit: settings.pathLimit,
       reasonLimitChars: settings.reasonLimitChars,
       msPerMinute: settings.msPerMinute,
-      recoveryRequest: settings.recoveryRequest,
+      // A chat that only a newer extension knows gets the requests of VS Code's own.
+      requests:
+        settings.requestsByHost[
+          'host' in lastAnswer ? lastAnswer.host : 'vscode'
+        ] ?? settings.requestsByHost.vscode,
       outsideOutputApprovalsNote: settings.outsideOutputApprovalsNote,
       refusedStepAdvice: settings.refusedStepAdvice,
       // The page shows the freshness label above the update line.
@@ -665,9 +672,11 @@ export function installWikiUpdateStatus(
     statusRegion.setAttribute('data-state', shown.state)
     statusRegion.after(...elementsBeside(shown))
   }
-  /** Chooses the text of the update link; asked by {@link showUpdateLink} before it compares the link's text. @param isRunning - Whether a run is active. @returns "Updating…" while a run is active, otherwise the label the page was published with. @example updateLinkText(false) // => 'Update LLM Wiki' */
-  const updateLinkText = (isRunning: boolean): string =>
-    isRunning ? 'Updating…' : updateLinkLabel
+  /** Chooses the text of the update link; asked by {@link showUpdateLink} before it compares the link's text. @param isRunning - Whether a run is active. @returns "Copy Request Again" while the run's request waits to be pasted, "Updating…" during any other run, otherwise the label the page was published with. @example updateLinkText(false) // => 'Update LLM Wiki' */
+  const updateLinkText = (isRunning: boolean): string => {
+    if (isCopyOffered) return 'Copy Request Again'
+    return isRunning ? 'Updating…' : updateLinkLabel
+  }
   /** Sets an attribute only when its value differs, so an unchanged look writes nothing: a browser's observers see every `setAttribute`, also one that sets the value the attribute already has. Called by {@link showUpdateLink} on every look while a run is active. @param element - The element to write. @param name - The attribute's name. @param value - The value it must have. @returns Nothing. @example setAttributeIfChanged(link, 'aria-disabled', 'true') // writes once; the second call changes nothing */
   const setAttributeIfChanged = (
     element: HTMLElement,
@@ -676,18 +685,24 @@ export function installWikiUpdateStatus(
   ): void => {
     if (element.getAttribute(name) !== value) element.setAttribute(name, value)
   }
-  /** Holds the update link back while a run is active; it stays a focusable link, and its label and the status line say why. Called by {@link show} on every look and press; it writes an attribute only when its value changes. @param isRunning - Whether the sentence on the page is that of a run in progress. @returns Nothing; a page without the link is left alone. @example showUpdateLink(true) // the link reads "Updating…" and is `aria-disabled` */
+  /** Tells whether the run on the page waits for its request to be pasted, so that a press copies it again; asked by {@link showUpdateLink}. @param isRunning - Whether the sentence on the page is that of a run in progress. @example isRequestWaiting(false) // => false */
+  const isRequestWaiting = (isRunning: boolean): boolean =>
+    isRunning &&
+    lastAnswer?.state === 'running' &&
+    lastAnswer.requestCopiedAt !== undefined
+  /** Holds the update link back while a run is active, unless a press copies the run's request once more; it stays a focusable link, and its label and the status line say why. Called by {@link show} on every look and press; it writes an attribute only when its value changes. @param isRunning - Whether the sentence on the page is that of a run in progress. @returns Nothing; a page without the link is left alone. @example showUpdateLink(true) // the link reads "Updating…" and is `aria-disabled` */
   const showUpdateLink = (isRunning: boolean): void => {
     if (!updateLink) return
+    isCopyOffered = isRequestWaiting(isRunning)
     const label = updateLinkText(isRunning)
     if (updateLink.textContent !== label) updateLink.textContent = label
-    if (isRunning) {
+    if (isRunning && !isCopyOffered)
       setAttributeIfChanged(updateLink, 'aria-disabled', 'true')
+    else updateLink.removeAttribute('aria-disabled')
+    // The status line says why the link is held back, and what the copy is for.
+    if (isRunning)
       setAttributeIfChanged(updateLink, 'aria-describedby', statusRegion.id)
-      return
-    }
-    updateLink.removeAttribute('aria-disabled')
-    updateLink.removeAttribute('aria-describedby')
+    else updateLink.removeAttribute('aria-describedby')
   }
   /** Puts the current sentence and the state of the update link on the page. */
   const show = (): void => {
@@ -781,6 +796,8 @@ export function installWikiUpdateStatus(
       event.preventDefault()
       return
     }
+    // The editor copies the request of the run that goes on, asks for nothing and says so there; the line keeps what it says.
+    if (isCopyOffered) return
     // The editor asks for confirmation before a run exists, so the page watches for the answer or monotonic status sequence to advance past the press baseline.
     isAwaitingStart = true
     answerAtPress = lastAnswer && lastAnswerText

@@ -8,7 +8,7 @@ import {
   LLM_WIKI_MANAGE_TRUST_FAILED_NOTICE,
   LLM_WIKI_MANAGE_TRUST_FALLBACK_NOTICE,
   llmWikiFolderLocationFailedNotice,
-  LLM_WIKI_RECOVERY_REQUEST_COPIED_NOTICE,
+  llmWikiRecoveryRequestCopiedNotice,
   LLM_WIKI_ROW_ACTIONS,
   MANAGE_WORKSPACE_TRUST_COMMAND,
   OPEN_FOLDER_COMMAND,
@@ -18,7 +18,6 @@ import {
   REVEAL_WIKI_FOLDER_COMMAND,
   SHOW_LLM_WIKI_ATTENTION_COMMAND,
   WIKI_OUTPUT_SETTINGS_QUERY,
-  WIKI_UPDATE_RECOVERY_REQUEST,
 } from '../constants'
 
 import { describeUnrevealableWikiFolder } from './describeUnrevealableWikiFolder'
@@ -28,6 +27,7 @@ import type { NoticeSeverity } from './showPlainNotice'
 import { thrownMessage } from './thrownMessage'
 import { wikiFolderKindOf } from './wikiFolderKindOf'
 import { wikiOutputLabel } from './wikiOutputLabel'
+import { wikiRequestsOf } from './wikiRequestsOf'
 import type { WikiUpdateHost } from './wikiUpdateRun'
 import { withHomeFolderShown } from './withHomeFolderShown'
 
@@ -48,6 +48,8 @@ type LlmWikiCommandOptions = {
   view: LlmWikiView
   /** Stops this window's run: the VS Code watch, or the Cursor agent. */
   cancelRun: () => void
+  /** Copies the request of this window's run once more while it waits to be pasted into Codex; says what goes on otherwise. */
+  copyRequestAgain: () => Promise<void>
   /** The opened project and the resolved Wiki folder. */
   findWikiLocation: () => Promise<{
     projectRoot: string
@@ -57,8 +59,8 @@ type LlmWikiCommandOptions = {
   recordFailure: (message: string, cause: unknown) => void
   /** The editor of this window, whose own chat Open Chat shows once no row names one. */
   host: WikiUpdateHost
-  /** Chat request copied by Copy Recovery Request; Devin Desktop uses `/devin:codebook`, while other hosts default to {@link WIKI_UPDATE_RECOVERY_REQUEST}. */
-  recoveryRequest?: string
+  /** The chat whose recovery request Copy Recovery Request copies: in VS Code the one that Wiki requests go to. */
+  requestHost: () => Promise<WikiUpdateHost>
 }
 
 /**
@@ -152,7 +154,7 @@ async function openChat(
  * @param options - The window's closures ({@link LlmWikiCommandOptions}).
  * @returns The registrations, to dispose with the extension.
  * @example
- * context.subscriptions.push(...registerLlmWikiCommands({ editor: vscode, host: 'vscode', registerCommand, showNotice, view, cancelRun, findWikiLocation, recordFailure }))
+ * context.subscriptions.push(...registerLlmWikiCommands({ editor: vscode, host: 'vscode', registerCommand, showNotice, view, cancelRun, copyRequestAgain, findWikiLocation, recordFailure }))
  */
 export function registerLlmWikiCommands(
   options: LlmWikiCommandOptions,
@@ -165,12 +167,11 @@ export function registerLlmWikiCommands(
       showRowDetail(options, rowId),
     ),
     registerCommand(COPY_WIKI_RECOVERY_REQUEST_COMMAND, async () => {
-      await editor.env.clipboard.writeText(
-        options.recoveryRequest ?? WIKI_UPDATE_RECOVERY_REQUEST,
-      )
+      const { chat, recover } = wikiRequestsOf(await options.requestHost())
+      await editor.env.clipboard.writeText(recover.text)
       void options.showNotice(
         'information',
-        LLM_WIKI_RECOVERY_REQUEST_COPIED_NOTICE,
+        llmWikiRecoveryRequestCopiedNotice(chat),
       )
     }),
     registerCommand(REVEAL_WIKI_FOLDER_COMMAND, async () => {
@@ -208,6 +209,9 @@ export function registerLlmWikiCommands(
     }),
     registerCommand(LLM_WIKI_ROW_ACTIONS['stop-watching'].command, cancelRun),
     registerCommand(LLM_WIKI_ROW_ACTIONS['cancel-run'].command, cancelRun),
+    registerCommand(LLM_WIKI_ROW_ACTIONS['copy-request'].command, () =>
+      options.copyRequestAgain(),
+    ),
     registerCommand(
       LLM_WIKI_ROW_ACTIONS['open-chat'].command,
       (rowId?: string) => openChat(options, rowId),

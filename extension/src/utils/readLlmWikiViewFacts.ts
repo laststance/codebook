@@ -1,10 +1,6 @@
 import { basename } from 'node:path'
 
-import {
-  WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
-  WIKI_RUN_SILENCE_LIMIT_MS,
-  WIKI_UPDATE_RECOVERY_REQUEST,
-} from '../constants'
+import { WIKI_RUN_SILENCE_LIMIT_MS } from '../constants'
 
 import type { WikiAgentExit } from './agentExitOf'
 import { describeWikiGenerateBlock } from './describeWikiGenerateBlock'
@@ -24,6 +20,7 @@ import { wikiDraftRestLeftMs } from './wikiDraftRestLeftMs'
 import { wikiGenerateNotice } from './wikiGenerateNotice'
 import { wikiMarkerHostOf } from './wikiMarkerHostOf'
 import { wikiOutputLabel } from './wikiOutputLabel'
+import { wikiRequestsOf } from './wikiRequestsOf'
 import { wikiUpdateNotice } from './wikiUpdateNotice'
 import type { WikiUpdateHost, WikiUpdateStatus } from './wikiUpdateRun'
 
@@ -31,6 +28,8 @@ import type { WikiUpdateHost, WikiUpdateStatus } from './wikiUpdateRun'
 export type LlmWikiViewFactsDependencies = {
   /** The editor this window runs in. */
   host: WikiUpdateHost
+  /** The chat whose requests the sentences quote: in VS Code the one that Wiki requests go to. Asked only for a sentence that quotes one, as the answer can wait for the editor's models. */
+  requestHost: () => Promise<WikiUpdateHost>
   /** Whether the window has a folder open. */
   isFolderOpen: () => boolean
   /** Whether the editor trusts the folder. */
@@ -99,7 +98,7 @@ type MarkerFacts = Pick<
  * @param block - The cause and the paths the start check named.
  * @param isWikiPresent - Whether a manifest stands in the folder.
  * @param location - The Wiki folder and its label.
- * @param host - The editor host.
+ * @param host - The chat whose request the sentence quotes.
  * @param nowMs - The present, for the sentence's time.
  * @returns The full sentence.
  * @example sentenceOfBlock({ cause: 'held-publish-lock', paths: ['wiki.publish-lock.json'] }, false, location, 'vscode', 0)
@@ -226,6 +225,9 @@ function readRunFacts(
         kind: status.runKind ?? 'update',
         startedAtMs: Date.parse(status.startedAt),
         isAwaitingChat: dependencies.isAwaitingChat(),
+        ...(status.requestCopiedAt === undefined
+          ? {}
+          : { isRequestCopied: true as const }),
       },
     }
   if (
@@ -297,7 +299,7 @@ async function readManifestFacts(
           block,
           isManifestPresent,
           { outputDirectory, outputLabel },
-          dependencies.host,
+          await dependencies.requestHost(),
           nowMs,
         ),
       },
@@ -317,7 +319,7 @@ async function readManifestFacts(
       : {
           attention: {
             cause: 'unreadable-manifest',
-            sentence: `The manifest in ${outputLabel} cannot be read as an LLM Wiki of this project. Ask the editor chat "${dependencies.host === 'devin' ? WIKI_DEVIN_UPDATE_RECOVERY_REQUEST : WIKI_UPDATE_RECOVERY_REQUEST}" to recover it.`,
+            sentence: `The manifest in ${outputLabel} cannot be read as an LLM Wiki of this project. Ask ${wikiRequestsOf(await dependencies.requestHost()).recover.inChat} to recover it.`,
           },
         }
   }

@@ -3290,7 +3290,7 @@ test('a failed Open LLM Wiki in Browser whose error quotes a command link shows 
 
     // Assert
     assert.deepEqual(errors, [
-      `Codebook could not open DeepWiki: Error: No Wiki was found at ${projectRoot}/[Open] (command:x): its entry page (index.html) does not exist. Generate it through /codebook in this project, then retry.`,
+      `Codebook could not open DeepWiki: Error: No Wiki was found at ${projectRoot}/[Open] (command:x): its entry page (index.html) does not exist. Run Codebook: Update LLM Wiki in this project, then retry.`,
     ])
     assert.equal(errors[0]!.includes(']('), false)
   } finally {
@@ -3821,7 +3821,7 @@ test('Show Learning Summary without an open replay offers the saved replays, or 
     assert.deepEqual(withReplay.quickPicks, [['Adding a booking']])
     assert.deepEqual(withoutReplay.quickPicks, [])
     assert.deepEqual(withoutReplay.informationMessages, [
-      'No learning replay is saved in this project yet. Ask the chat about your code with /codebook (/devin:codebook in Devin Local), then press Save learning replay in the status bar.',
+      'No learning replay is saved in this project yet. Ask the chat about your code with /codebook ($codebook in Codex, /devin:codebook in Devin Local), then press Save learning replay in the status bar.',
     ])
     assert.deepEqual([...withReplay.errors, ...withoutReplay.errors], [])
   } finally {

@@ -37,16 +37,17 @@ export interface BridgeClient {
  * Starts a bridge process; the test's end kills it when it still runs.
  * @param context - The test.
  * @param nodeArguments - What Node runs: the bridge's entry and its arguments.
- * @param options - The working folder and the environment the editor gives a bridge.
+ * @param options - The working folder and the environment the editor gives a bridge, and another copy of Node when the bridge reads its parent's program.
  * @returns The editor's side.
  * @example const client = startBridgeClient(context, [entry, agentDir], { cwd: workspace, env: { WINDSURF_EXT_HOST_PID: '4242' } })
  */
 export function startBridgeClient(
   context: { after: (callback: () => void) => void },
   nodeArguments: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv },
+  options: { cwd: string; env: NodeJS.ProcessEnv; program?: string },
 ): BridgeClient {
-  const child = spawn(process.execPath, nodeArguments, options)
+  const { program = process.execPath, ...spawnOptions } = options
+  const child = spawn(program, nodeArguments, spawnOptions)
   context.after(() => {
     child.kill('SIGKILL')
   })

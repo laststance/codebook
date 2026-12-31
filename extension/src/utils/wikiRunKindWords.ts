@@ -1,8 +1,6 @@
-import {
-  WIKI_GENERATE_CHAT_REQUEST,
-  WIKI_UPDATE_CHAT_REQUEST,
-} from '../constants'
+import { WIKI_UPDATE_CHAT_REQUEST } from '../constants'
 
+import { wikiRequestsOf } from './wikiRequestsOf'
 import type { WikiRunKind } from './wikiUpdateRun'
 
 /** The words the sentences of a Wiki run use for its kind, so a generation's sentences never call it an update (Cycle 0055, D5). */
@@ -33,6 +31,6 @@ export const WIKI_RUN_KIND_WORDS: Record<WikiRunKind, WikiRunKindWords> = {
     noun: 'generation',
     verb: 'generating',
     button: 'Generate',
-    chatRequest: WIKI_GENERATE_CHAT_REQUEST,
+    chatRequest: wikiRequestsOf('cursor').generate.text,
   },
 }

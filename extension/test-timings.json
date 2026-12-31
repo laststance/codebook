@@ -12932,7 +12932,7 @@
     "tokenOfAnswer.test.js": {
       "totalMs": 2
     },
-    "trackClaudeCodeExtension.test.js": {
+    "trackChatExtension.test.js": {
       "totalMs": 1
     },
     "transparentControls.test.js": {

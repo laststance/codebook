@@ -13,7 +13,6 @@ import {
   ANTIGRAVITY_MCP_CONFIG_LABEL,
   ANTIGRAVITY_MCP_CONFIG_LIMIT_BYTES,
   ANTIGRAVITY_MCP_REMOVE_COMMAND,
-  CLAUDE_MCP_RECORD_LIMIT_BYTES,
   CLAUDE_MCP_SERVER_NAME,
   PRIVATE_DIRECTORY_MODE,
 } from './constants'
@@ -22,8 +21,7 @@ import {
   readLinkedFileWithinLimit,
   type LinkedFileRefusal,
 } from './utils/readLinkedFileWithinLimit'
-import { readRegularFileWithinLimit } from './utils/readRegularFileWithinLimit'
-import { systemErrorCode } from './utils/systemErrorCode'
+import { readOwnRecord } from './utils/readOwnRecord'
 
 /** What Antigravity's `mcp_config.json` holds for one stdio server that Codebook asks for: the command and its arguments. */
 export interface AntigravityEntrySpec {
@@ -355,13 +353,6 @@ const recordSchema = z.object({
   state: z.enum(['waiting', 'handed-out']),
 })
 
-/** The system errors that tell Codebook holds no record at the record's path: nothing there, a link (never followed) and something that is no regular file. */
-const RECORD_ABSENT_CODES: ReadonlySet<string> = new Set([
-  'ENOENT',
-  'ELOOP',
-  'ENOTREG',
-])
-
 /**
  * Reads the record of the entry Codebook handed out, through one open that follows no link.
  * @param storageRoot - Codebook's private storage.
@@ -373,16 +364,13 @@ export async function readAntigravityEntryRecord(
   storageRoot: string,
 ): Promise<AntigravityEntryRecord | undefined> {
   const path = antigravityEntryRecordPath(storageRoot)
-  const bytes = await readRegularFileWithinLimit(
+  const bytes = await readOwnRecord(
     path,
-    CLAUDE_MCP_RECORD_LIMIT_BYTES,
-  ).catch((error: unknown) => {
-    const code = systemErrorCode(error)
-    if (RECORD_ABSENT_CODES.has(code)) return undefined
-    throw new Error(
-      `Codebook could not read its record of its Antigravity entry (${path}: ${code || 'read failed'}), so it changed nothing and kept the record. Make that file readable by your account, then run the command again.`,
-    )
-  })
+    (code) =>
+      new Error(
+        `Codebook could not read its record of its Antigravity entry (${path}: ${code || 'read failed'}), so it changed nothing and kept the record. Make that file readable by your account, then run the command again.`,
+      ),
+  )
   if (bytes === undefined) return undefined
   try {
     const parsed = recordSchema.safeParse(JSON.parse(bytes.toString('utf8')))

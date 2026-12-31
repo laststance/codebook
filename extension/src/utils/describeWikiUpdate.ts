@@ -1,3 +1,4 @@
+import type { WikiRequests } from './wikiRequestsOf'
 import type { WikiUpdateStatus } from './wikiUpdateRun'
 
 /** What the learner reads for one update state: the lead words that carry the state, the rest of the sentence, anything shortened in it, and the output line. */
@@ -24,8 +25,8 @@ type WikiUpdateWording = {
   reasonLimitChars: number
   /** Milliseconds in one minute, for naming a bound in minutes; the function is embedded into the page and cannot import the constant. */
   msPerMinute: number
-  /** The chat request that makes the editor agent run the publisher's recovery, as the learner pastes it ({@link WIKI_UPDATE_RECOVERY_REQUEST}); the function is embedded into the page and cannot import the constant. */
-  recoveryRequest: string
+  /** The requests that the learner can send in the chat that had the run, each with that chat's name ({@link wikiRequestsOf}); the function is embedded into the page and cannot call it. */
+  requests: Pick<WikiRequests, 'generate' | 'recover'>
   /** Why VS Code's chat asks to approve each step of an update whose output lies outside the project, as the editor's confirmation says it ({@link WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE}); the function is embedded into the page and cannot import the constant. */
   outsideOutputApprovalsNote: string
   /** What a learner does after they refused a step of VS Code's chat ({@link WIKI_REFUSED_STEP_ADVICE}), without its full stop; the running line of a VS Code update goes on from it with where Stop watching is and what happens otherwise. The function is embedded into the page and cannot import the constant. */
@@ -59,7 +60,7 @@ type WikiUpdateStatusOf<State extends WikiUpdateStatus['state']> = Extract<
  * ```ts
  * describeWikiUpdate(
  *   { state: 'cancelled', host: 'cursor', finishedAt: '2026-10-03T12:10:00.000Z', site: 'kept', outputDirectory: '/repo/.codebook/wiki', outputLabel: '.codebook/wiki' },
- *   { formatTime: () => '21:10', pathLimit: 3, reasonLimitChars: 200, msPerMinute: 60_000, recoveryRequest: '/codebook Recover the unfinished LLM Wiki publish for this project', outsideOutputApprovalsNote: 'This Wiki’s output lies outside the project, so the chat will ask to approve each step there; an output inside the project (codebook.wikiOutputDirectory) needs none.', refusedStepAdvice: 'If you refuse a step of the chat, press Stop watching', freshnessLabelPlace: 'above' },
+ *   { formatTime: () => '21:10', pathLimit: 3, reasonLimitChars: 200, msPerMinute: 60_000, requests: WIKI_REQUESTS.cursor, outsideOutputApprovalsNote: 'This Wiki’s output lies outside the project, so the chat will ask to approve each step there; an output inside the project (codebook.wikiOutputDirectory) needs none.', refusedStepAdvice: 'If you refuse a step of the chat, press Stop watching', freshnessLabelPlace: 'above' },
  * )
  * // => { lead: 'Update cancelled', rest: ' at 21:10. Cursor Agent was stopped. The last usable site is kept.', detail: [], output: 'Output: .codebook/wiki', offerReload: false }
  * ```
@@ -100,9 +101,9 @@ export function describeWikiUpdate(
   }
   // The step that names the publisher's recovery request, after the first letter of "Ask" or "ask"; the request is the caller's, so page, notice and failure reasons name one request.
   const recoveryStep =
-    'sk the editor chat "' +
-    wording.recoveryRequest +
-    '", then press Update LLM Wiki again.'
+    'sk ' +
+    wording.requests.recover.inChat +
+    ', then press Update LLM Wiki again.'
   const freshnessStep =
     'check the freshness label ' + wording.freshnessLabelPlace + '.'
   /**
@@ -189,57 +190,113 @@ export function describeWikiUpdate(
         limit +
         '.',
     )
-  /** Names the chat that only gets a draft, as {@link wikiDraftChatOf} does; the browser page runs this function alone, so it can call nothing outside itself. */
-  const draftChatName = (
-    host: WikiUpdateStatusOf<'running'>['host'],
-  ): string | undefined => {
-    if (host === 'devin') return 'Devin Local'
-    return host === 'claude' ? 'Claude Code' : undefined
+  /** How the sentences about one chat word a request that the learner sends there. */
+  type DraftChatWords = {
+    name: string
+    /** The running line while Codebook still opens the chat. */
+    opening: (since: string) => string
+    /** What the time of the run's start tells once the chat prepares the site, inside brackets. */
+    placed: (since: string) => string
+    /** The running line's step for a learner who has not sent the request yet. */
+    notSentYet: (since: string) => string
+    /** What lets the chat publish after a stopped watch. */
+    laterSend: string
+    /** After a passed limit, the step for a learner who never sent the request, up to the next step; empty where they start the update again for it. */
+    sendNow: string
+    /** After a passed limit, when the update is started again. */
+    startAgainIf: string
+    /** What starting it again gives a learner who never sent the request. */
+    startAgainGives: string
+  }
+  /** Words a request that waits in the prompt of a chat. @example inPrompt('Claude Code').sendNow // => 'press Enter if you have not sent the request yet, ' */
+  const inPrompt = (name: string): DraftChatWords => ({
+    name,
+    opening: (since) =>
+      ' Preparing the request in ' +
+      name +
+      ' (started ' +
+      since +
+      '). Wait for it to appear there before pressing Enter.',
+    placed: (since) => 'placed in ' + name + ' at ' + since,
+    notSentYet: (since) =>
+      ' Ready in ' +
+      name +
+      ' (placed at ' +
+      since +
+      ') — if the request is still a draft, press Enter in ' +
+      name +
+      ' to start it;',
+    laterSend: 'if you press Enter on that draft later',
+    sendNow: 'press Enter if you have not sent the request yet, ',
+    startAgainIf: 'you cleared or stopped it',
+    startAgainGives: '',
+  })
+  /** The chats that {@link wikiDraftChatOf} names, with their words; the browser page runs this function alone, so it can call nothing outside itself. A chat without a line here does not compile. */
+  const draftChats: Record<
+    WikiUpdateStatusOf<'running'>['host'],
+    DraftChatWords | undefined
+  > = {
+    vscode: undefined,
+    cursor: undefined,
+    antigravity: undefined,
+    devin: inPrompt('Devin Local'),
+    claude: inPrompt('Claude Code'),
+    // Nothing fills the prompt of Codex, so the learner pastes the request. The page cannot know what is on the clipboard by the time it is read, so it never says "paste" without the press that copies the request again.
+    codex: {
+      name: 'Codex',
+      opening: (since) =>
+        ' Preparing the request for Codex (started ' +
+        since +
+        '). Paste it there once the editor says that it is copied.',
+      placed: (since) => 'update started at ' + since,
+      notSentYet: (since) =>
+        ' Copied for Codex (at ' +
+        since +
+        ') — if you have not sent the request yet, press Copy Request Again, paste it into a new Codex chat and press Enter;',
+      laterSend: 'if you paste and send it later',
+      sendNow: '',
+      startAgainIf: 'you have not sent the request yet, stopped it',
+      startAgainGives: ': that makes a new request',
+    },
   }
   /**
-   * Words the running line of an update whose request was placed in Devin Local or Claude Code for the learner to send; called by {@link describeRunning}.
+   * Words the running line of an update whose request the learner sends in Devin Local, Claude Code or Codex; called by {@link describeRunning}.
    * @param running - The running state.
-   * @param since - When the request was placed, as the learner's local time.
+   * @param since - When the request was placed or copied, as the learner's local time.
    * @param limit - How long nothing may be written, for example "20 minutes".
-   * @param chat - The chat's name.
-   * @returns The description naming the chat, pressing Enter there, and Stop watching.
-   * @example describeRunningAsDraft(running, '21:00', '20 minutes', 'Devin Local').lead // => 'Updating LLM Wiki…'
+   * @param chat - The chat's words.
+   * @returns The description naming the chat, how to send the request there, and Stop watching.
+   * @example describeRunningAsDraft(running, '21:00', '20 minutes', inPrompt('Devin Local')).lead // => 'Updating LLM Wiki…'
    */
   const describeRunningAsDraft = (
     running: WikiUpdateStatusOf<'running'>,
     since: string,
     limit: string,
-    chat: string,
+    chat: DraftChatWords,
   ): WikiUpdateDescription => {
     if (running.isAwaitingPlacement)
       return describe(
         'Updating LLM Wiki…',
-        ' Preparing the request in ' +
-          chat +
-          ' (started ' +
-          since +
-          '). Wait for it to appear there before pressing Enter. This site stays readable.',
+        chat.opening(since) + ' This site stays readable.',
       )
     return describe(
       'Updating LLM Wiki…',
       (running.candidateStaged
         ? ' ' +
-          chat +
-          ' is preparing a new site (placed in ' +
-          chat +
-          ' at ' +
-          since +
+          chat.name +
+          ' is preparing a new site (' +
+          chat.placed(since) +
           '). Codebook watches for the publish until nothing is written for '
-        : ' Ready in ' +
-          chat +
-          ' (placed at ' +
-          since +
-          ') — if the request is still a draft, press Enter in ' +
-          chat +
-          ' to start it; if you already sent it, Codebook watches for the new site until nothing is written for ') +
+        : chat.notSentYet(
+            // A copied request names its last copy, so the learner sees that a press copied it again.
+            running.requestCopiedAt === undefined
+              ? since
+              : wording.formatTime(running.requestCopiedAt),
+          ) +
+          ' if you already sent it, Codebook watches for the new site until nothing is written for ') +
         limit +
         '. This site stays readable. If you do not send it or stop it in ' +
-        chat +
+        chat.name +
         ', press Stop watching in the editor’s status bar; otherwise Codebook keeps watching until nothing is written for ' +
         limit +
         '.',
@@ -248,7 +305,7 @@ export function describeWikiUpdate(
   /**
    * Words a run that is still under way, by its host; called by {@link describeWikiUpdate} for the state `running`.
    * @param running - The running state.
-   * @returns The description of {@link describeRunningInCursor} for Cursor, {@link describeRunningInAntigravity} for Antigravity, {@link describeRunningAsDraft} for Devin Desktop and Claude Code, or {@link describeRunningInVsCode} otherwise.
+   * @returns The description of {@link describeRunningInCursor} for Cursor, {@link describeRunningInAntigravity} for Antigravity, {@link describeRunningAsDraft} for Devin Desktop, Claude Code and Codex, or {@link describeRunningInVsCode} otherwise.
    * @example describeRunning(running).lead // => 'Updating LLM Wiki…'
    */
   const describeRunning = (
@@ -260,7 +317,7 @@ export function describeWikiUpdate(
       return describeRunningInCursor(running, since, limit)
     if (running.host === 'antigravity')
       return describeRunningInAntigravity(running, since, limit)
-    const draftChat = draftChatName(running.host)
+    const draftChat = draftChats[running.host]
     if (draftChat !== undefined)
       return describeRunningAsDraft(running, since, limit, draftChat)
     return describeRunningInVsCode(running, since, limit)
@@ -390,7 +447,7 @@ export function describeWikiUpdate(
     host: WikiUpdateStatusOf<'cancelled'>['host'],
   ): string => {
     if (host === 'antigravity') return 'Antigravity’s Agent panel'
-    return draftChatName(host) ?? 'The VS Code chat'
+    return draftChats[host]?.name ?? 'The VS Code chat'
   }
   const describeCancelled = (
     cancelled: WikiUpdateStatusOf<'cancelled'>,
@@ -408,7 +465,7 @@ export function describeWikiUpdate(
             : '. Cursor Agent was stopped. The last usable site is kept.'),
       )
     const watchedAgent = watchedAgentName(cancelled.host)
-    const draftChat = draftChatName(cancelled.host)
+    const draftChat = draftChats[cancelled.host]
     if (cancelled.wasRequestNeverSent && !replaced)
       return describe(
         'Stopped before sending',
@@ -416,7 +473,7 @@ export function describeWikiUpdate(
           at +
           (draftChat !== undefined
             ? '. Nothing was placed in ' +
-              draftChat +
+              draftChat.name +
               '. The last usable site is kept.'
             : '. No request was sent to ' +
               watchedAgent +
@@ -436,9 +493,11 @@ export function describeWikiUpdate(
         ' at ' +
           at +
           '. ' +
-          draftChat +
-          ' may still publish if the request is running or if you press Enter on that draft later; stop or clear it in ' +
-          draftChat +
+          draftChat.name +
+          ' may still publish if the request is running or ' +
+          draftChat.laterSend +
+          '; stop or clear it in ' +
+          draftChat.name +
           ' to cancel the update itself. Nothing has been replaced so far.',
       )
     const stopPlace =
@@ -464,13 +523,18 @@ export function describeWikiUpdate(
   const stepAfterWatch = (
     host: WikiUpdateStatusOf<'timed-out'>['host'],
   ): string => {
-    const draftChat = draftChatName(host)
+    const draftChat = draftChats[host]
     if (draftChat !== undefined)
       return (
         'Check ' +
-        draftChat +
-        ': press Enter if you have not sent the request yet, answer it if it waits for you, or let it finish if it is still working (it can still publish, and the Wiki page says when it has). If you cleared or stopped it, or it reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for ' +
-        draftChat +
+        draftChat.name +
+        ': ' +
+        draftChat.sendNow +
+        'answer it if it waits for you, or let it finish if it is still working (it can still publish, and the Wiki page says when it has). If ' +
+        draftChat.startAgainIf +
+        ', or it reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for ' +
+        draftChat.name +
+        draftChat.startAgainGives +
         '.'
       )
     const isAntigravity = host === 'antigravity'
@@ -562,21 +626,15 @@ export function describeWikiUpdate(
    * @returns The sentence after the time, with the next step.
    * @example describeMissingPages('index.md', false).slice(0, 44) // => 'a generated page is missing (index.md). Resto'
    */
-  const describeMissingPages = (
-    named: string,
-    many: boolean,
-    host: WikiUpdateStatusOf<'conflict'>['host'],
-  ): string =>
+  const describeMissingPages = (named: string, many: boolean): string =>
     (many ? 'generated pages are' : 'a generated page is') +
     ' missing (' +
     named +
     '). Restore ' +
     (many ? 'them' : 'it') +
-    ' from Git or the editor’s local history; if you cannot, move the Wiki folder aside and ask the editor chat "' +
-    (host === 'devin'
-      ? '/devin:codebook Generate the LLM Wiki for this project'
-      : '/codebook Generate the LLM Wiki for this project') +
-    '".'
+    ' from Git or the editor’s local history; if you cannot, move the Wiki folder aside and ask ' +
+    wording.requests.generate.inChat +
+    '.'
   /**
    * Words why links or special files in the Wiki folder keep an update from starting; called by {@link describePageRefusal}.
    * @param named - The paths as the sentence names them.
@@ -604,10 +662,9 @@ export function describeWikiUpdate(
     cause: WikiUpdateStatusOf<'conflict'>['cause'],
     named: string,
     many: boolean,
-    host: WikiUpdateStatusOf<'conflict'>['host'],
   ): string | undefined => {
     if (cause === 'edited-page') return describeEditedPages(named, many)
-    if (cause === 'missing-page') return describeMissingPages(named, many, host)
+    if (cause === 'missing-page') return describeMissingPages(named, many)
     if (cause === 'special-file') return describeSpecialFiles(named, many)
     return undefined
   }
@@ -639,7 +696,7 @@ export function describeWikiUpdate(
     return undefined
   }
   /**
-   * Words a start refused because of the Wiki's manifest, an unfinished publish or a publish that holds the Wiki's publish lock, each ending with the recovery request for the editor chat; called by {@link describeConflict} after {@link describePageRefusal}.
+   * Words a start refused because of the Wiki's manifest, an unfinished publish or a publish that holds the Wiki's publish lock, each ending with the recovery request and its chat; called by {@link describeConflict} after {@link describePageRefusal}.
    * The lock's sentence is true of a publish that still runs and of one that was stopped, as the publisher's own refusal of the lock is: the start does not judge the lock's owner, and the recovery refuses while that owner runs (Cycle 0047 row 253).
    * @param cause - The cause of the conflict.
    * @param named - The paths as the sentence names them.
@@ -675,9 +732,9 @@ export function describeWikiUpdate(
       return (
         'a publish of this Wiki holds its publish lock (' +
         named +
-        '). It may still be running: press Update LLM Wiki again once it ends. If it was stopped, ask the editor chat "' +
-        wording.recoveryRequest +
-        '" once its process exits, then press Update LLM Wiki again.'
+        '). It may still be running: press Update LLM Wiki again once it ends. If it was stopped, ask ' +
+        wording.requests.recover.inChat +
+        ' once its process exits, then press Update LLM Wiki again.'
       )
     return undefined
   }
@@ -739,7 +796,7 @@ export function describeWikiUpdate(
     const { named, detail } = shownPaths(conflict.paths)
     const many = conflict.paths.length > 1
     const refusal =
-      describePageRefusal(conflict.cause, named, many, conflict.host) ??
+      describePageRefusal(conflict.cause, named, many) ??
       describeFolderRefusal(conflict.cause, named) ??
       describeRecoveryRefusal(conflict.cause, named)
     if (refusal !== undefined)

@@ -42,11 +42,11 @@ export function handWikiRequestToClaude(
 ): Promise<PanelWikiHandOver> {
   return runBoundedPanelHandOver({
     ...options,
-    preSendSteps: [],
-    finalStep: {
-      command: CLAUDE_SIDE_BAR_OPEN_COMMAND,
-      args: [{ prompt: options.query }],
-    },
+    preSendSteps: () => [],
+    finalStep: () =>
+      options.runCommand(CLAUDE_SIDE_BAR_OPEN_COMMAND, {
+        prompt: options.query,
+      }),
     unavailableReason: (commands) =>
       commands.includes(CLAUDE_SIDE_BAR_OPEN_COMMAND)
         ? undefined

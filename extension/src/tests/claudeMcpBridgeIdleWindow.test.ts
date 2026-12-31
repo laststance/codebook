@@ -59,7 +59,7 @@ for (const { editor, bridgeArguments, sentence } of [
         ],
         { cwd: workspace, env: { PATH: process.env.PATH } },
       )
-      await chat.initialize()
+      const { result: greeting } = await chat.initialize()
 
       // Act
       const refused = await chat.ask('tools/call', {
@@ -86,6 +86,10 @@ for (const { editor, bridgeArguments, sentence } of [
       const { result } = await chat.ask('tools/list')
 
       // Assert
+      assert.deepEqual(greeting?.capabilities, {
+        tools: { listChanged: true },
+        resources: { listChanged: true },
+      })
       assert.deepEqual(refused.result, {
         isError: true,
         content: [{ type: 'text', text: sentence }],

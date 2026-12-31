@@ -1596,6 +1596,7 @@ test('the message stays the watching message from the run’s end until the stop
     readFacts: () =>
       readLlmWikiViewFacts({
         host: 'vscode',
+        requestHost: async () => 'vscode',
         isFolderOpen: () => true,
         isTrusted: () => true,
         wikiLocation: async () => ({
@@ -1663,6 +1664,7 @@ function ownMarkerFacts(state: {
   return () =>
     readLlmWikiViewFacts({
       host: 'vscode',
+      requestHost: async () => 'vscode',
       isFolderOpen: () => true,
       isTrusted: () => true,
       wikiLocation: async () => ({

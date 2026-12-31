@@ -4,12 +4,19 @@ import { resolve } from 'node:path'
 import { test } from 'node:test'
 
 import { LLM_WIKI_ROW_ACTIONS } from '../constants'
+import { WIKI_CHAT_HOSTS } from '../utils/createWikiChatChoice'
 
 type Manifest = {
   contributes: {
     viewsContainers: { activitybar: Array<{ id: string; icon: string }> }
     views: { codebook: Array<{ id: string; name: string }> }
     viewsWelcome: Array<{ view: string; when: string; contents: string }>
+    configuration: {
+      properties: Record<
+        string,
+        { enum?: string[]; enumDescriptions?: string[]; description?: string }
+      >
+    }
     commands: Array<{
       command: string
       title: string
@@ -48,7 +55,7 @@ test('the LLM Wiki view’s welcome content shows only in the none state, per ho
         lines: [
           "Explore this project through source-linked chapters, diagrams and questions, written by your editor's AI.",
           '[Generate LLM Wiki](command:codebook.generateDeepWiki)',
-          "It runs in a new Copilot Chat session, or in the Claude Code extension, and uses that chat's plan. The chat asks you to approve its commands and may ask you to Continue; keep it open. [Choose the chat](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiChat%22%5D)",
+          "It runs in a new Copilot Chat session, in the Claude Code extension or in the Codex extension, and uses that chat's plan. The chat asks you to approve its commands and may ask you to Continue; keep it open. [Choose the chat](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiChat%22%5D)",
           'The Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)',
         ],
       },
@@ -208,6 +215,24 @@ test('the LLM Wiki view follows Repository Wiki and every row action is a contri
   )
 })
 
+// Value: protects=the text of the setting on links for a learner whose config.toml of Codex is a link into a dotfiles folder; fails_when=it says that links at the settings of MCP servers are refused and leaves out the one file that Codebook follows and writes
+test('the setting on links says that a linked config.toml of Codex is followed all the same', async () => {
+  // Arrange
+  const manifest = await readManifest()
+
+  // Act
+  const setting =
+    manifest.contributes.configuration.properties[
+      'codebook.skill.allowHomeDirectorySymlinks'
+    ]
+
+  // Assert
+  assert.match(
+    setting?.description ?? '',
+    /independent MCP config symlink checks remain refused\. A config\.toml of Codex that is a link is an exception: Codebook follows and changes it, whether this is on or off\./,
+  )
+})
+
 // Value: protects=the Command Palette of an editor that offers no tree view; fails_when=Refresh LLM Wiki, Copy LLM Wiki Recovery Request or Reveal LLM Wiki Folder is listed in the palette without the view that registers it (the view sets codebook.llmWiki.state), so choosing one says "command not found"; no_claim=that the editor hides them (host trial); seam=the packaged manifest
 test('the palette lists the commands that exist only with the LLM Wiki view only while the view has set its state key', async () => {
   // Arrange
@@ -248,6 +273,7 @@ test('the LLM Wiki view’s inline actions carry the decided icons and Title Cas
     'codebook.llmWiki.stopWatching',
     'codebook.llmWiki.cancelRun',
     'codebook.llmWiki.openChat',
+    'codebook.llmWiki.copyRequest',
     'codebook.showWikiOutput',
     'codebook.llmWiki.changeLocation',
     'codebook.llmWiki.openFolder',
@@ -263,6 +289,7 @@ test('the LLM Wiki view’s inline actions carry the decided icons and Title Cas
     ['codebook.llmWiki.stopWatching', 'Stop Watching', '$(eye-closed)'],
     ['codebook.llmWiki.cancelRun', 'Cancel', '$(debug-stop)'],
     ['codebook.llmWiki.openChat', 'Open Chat', '$(comment-discussion)'],
+    ['codebook.llmWiki.copyRequest', 'Copy Request Again', '$(copy)'],
     ['codebook.showWikiOutput', 'Show Output', '$(output)'],
     ['codebook.llmWiki.changeLocation', 'Change Location', '$(edit)'],
     ['codebook.llmWiki.openFolder', 'Open Folder', '$(folder-opened)'],
@@ -276,5 +303,24 @@ test('the LLM Wiki view’s inline actions carry the decided icons and Title Cas
       LLM_WIKI_ROW_ACTIONS['copy-recovery'].title,
     ],
     ['Try Again', 'Stop Watching', 'Change Location', 'Copy Recovery Request'],
+  )
+})
+
+// Value: protects=a learner who sets the chat by hand: the settings editor offers exactly the chats that Codebook understands, each with what happens there; fails_when=codex is missing from the list, a value that Codebook does not know is offered (the question then comes back at every request), or a description slips to another value
+test('the setting codebook.wikiChat offers every chat that Codebook can send a Wiki request to', async () => {
+  // Arrange
+  const manifest = await readManifest()
+
+  // Act
+  const setting =
+    manifest.contributes.configuration.properties['codebook.wikiChat']
+
+  // Assert
+  assert.deepEqual(setting?.enum, ['ask', 'copilot', 'claude-code', 'codex'])
+  assert.deepEqual(['ask', ...Object.keys(WIKI_CHAT_HOSTS)], setting?.enum)
+  assert.equal(setting?.enumDescriptions?.length, 4)
+  assert.equal(
+    setting?.enumDescriptions?.[3],
+    'Copy the request to the clipboard and open Codex; you paste it into a new chat there and press Enter to start it.',
   )
 })

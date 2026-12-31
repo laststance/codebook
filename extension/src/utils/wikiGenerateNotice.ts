@@ -1,4 +1,5 @@
 import {
+  GENERATE_ANYWAY_ACTION,
   GENERATE_WIKI_ACTION,
   OPEN_WIKI_IN_BROWSER_ACTION,
   UPDATE_WIKI_ACTION,
@@ -134,9 +135,14 @@ function timedOutNotice(
       message: `${lead} Cursor Agent was stopped; nothing was published.`,
       actions: [GENERATE_WIKI_ACTION],
     }
+  // A learner who never pasted the request finds something else on the clipboard by now.
+  const copyAgain =
+    timedOut.host === 'codex'
+      ? ` If you have not sent it yet, press ${GENERATE_WIKI_ACTION}, then ${GENERATE_ANYWAY_ACTION}: that makes a new request.`
+      : ''
   return {
     severity: 'error',
-    message: `${lead}${stillPublishingClause(timedOut.host)}`,
+    message: `${lead}${stillPublishingClause(timedOut.host)}${copyAgain}`,
     actions: [],
   }
 }
