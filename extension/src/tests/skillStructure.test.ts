@@ -317,7 +317,7 @@ test('the Wiki routing bullet and the Wiki pointer of SKILL.md both send the cha
   )
   assert.equal(
     pointer,
-    'Read `references/deepwiki.md`, whole, before any Wiki step; before figures `references/explainer-patterns.md`, before publishing `references/wiki-check.md`, and after a refusal about a lock, a journal or line ends `references/wiki-recovery.md`.',
+    'Read `references/deepwiki.md`, whole, before any Wiki step; before figures `references/explainer-patterns.md`, before publishing `references/wiki-check.md`, and after a refusal about anything but your draft `references/wiki-recovery.md`.',
   )
 })
 

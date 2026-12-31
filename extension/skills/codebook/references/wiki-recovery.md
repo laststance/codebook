@@ -2,7 +2,7 @@
 
 Read this after Codebook's `SKILL.md`; its rules for this kind of request hold here too.
 
-Read it whole when the publisher's refusal names a lock, a journal, a recovery, a changed manifest, a changed or missing file of the Wiki, a missing publication record, another project's Wiki or CRLF line ends, or when its answer holds one of the names below. The files it keeps may be the learner's: delete, rename or rewrite none of them by hand, never edit the published manifest, never reset an ownership hash to make a step pass, and never rewrite a journal, a lock or a receipt.
+Read it whole when the publisher's refusal names a lock, a journal, a recovery, a changed manifest, a changed or missing file of the Wiki, a missing publication record, another project's Wiki, the conflict marks of a Git merge or CRLF line ends, or when its answer holds one of the names below. The files it keeps may be the learner's: delete, rename or rewrite none of them by hand, never edit the published manifest, never reset an ownership hash to make a step pass, and never rewrite a journal, a lock or a receipt.
 
 ## The published Wiki cannot be taken over as it is
 
@@ -20,9 +20,15 @@ Where the refusal names several such folders, the publisher cannot tell which wa
 ## The project was renamed, moved or cloned
 
 A Wiki inside the project goes on there: the publisher takes it over when every file is as it was published, and the next publish writes the new path.
-If it refuses a changed or a missing file, it names that file. Show the learner; once they agree, bring the file back as it was published (in a cloned project with `git checkout HEAD -- "<path of the file>"`, by which a change that is not committed is lost), then run the step again.
-If it says that the Wiki belongs to another project or to another folder, leave that Wiki as it is, tell the learner, and use an output folder of this project.
-If it says that a journal was left by a publish in another project folder, run `--recover --project <root> --output <output>`. That recovery carries out nothing of the journal: it checks the published Wiki by its record, puts the journal aside beside the Wiki and names its new path as `journalPutAside`. Tell the learner that path; do not delete the file. If the recovery refuses because the Wiki folder is missing while it names a folder that keeps the prior Wiki, show the learner that refusal, and only once they agree move that folder back, then run it again.
+If it refuses a changed or a missing file, it names that file from the project's folder, with the command that brings it back: `git checkout HEAD -- "<Wiki folder>/<path of the file>"`, by which a change that is not committed is lost. Show the learner; once they agree, run it in the project's folder, then the step again. Never leave the Wiki folder out of that path: the project may have an `index.html` of its own, whose changes would be lost. Where the refusal has a stand-in for the path, the name holds characters that a shell may read otherwise: let the learner bring the file back.
+If Git has no such file, or the same refusal comes again (the file was never committed, or was changed before it was), the published file cannot be brought back. Then, once the learner agrees, move the whole Wiki folder aside, tell them its new path, and begin a new Wiki with `--prepare --resume`.
+If it says that the Wiki has no publication record and that its manifest names another project folder, `--adopt-existing` does not take it: bring `codebook-publication.json` back into the Wiki folder as it was published, or, where nobody has it, begin a new Wiki in the same way.
+If it says that the Wiki belongs to another project or to another folder, leave that Wiki as it is and tell the learner. A Wiki of this project needs another folder of it then, which the learner names in the setting `codebook.wikiOutputDirectory`: the editor does not open a Wiki elsewhere.
+If it says that a journal was left by a publish in another project folder, run `--recover --project <root> --output <output>`. While that publish's lock stands too, the refusal names the lock instead, and the same recovery ends both. That recovery carries out nothing of the journal: it checks the published Wiki by its record, puts the journal aside beside the Wiki and names its new path as `journalPutAside`. Tell the learner that path; do not delete the file. If the recovery refuses because the Wiki folder is missing while it names a folder that keeps the prior Wiki, show the learner that refusal, and only once they agree move that folder back, then run it again.
+
+## After a Git merge
+
+Each publish writes every file of the Wiki, so two checkouts that both updated it meet in conflicts in all of them. The publisher refuses the record with the conflict marks and names the command that takes the whole Wiki folder of one side. Settle no mark by hand. Show the learner; once they agree, run that command, then update the Wiki, which brings either side to the merged source.
 
 ## CRLF line ends
 
