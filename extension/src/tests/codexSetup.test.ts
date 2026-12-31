@@ -288,9 +288,33 @@ test(
   },
 )
 
-// Value: protects=a learner who took the setup away by hand, as the README describes: the removal command, its last step, ends the warning of every window load; fails_when=Codebook's records stay after the command, so each window warns about a skill that the learner deleted
+// Value: protects=a learner who takes the setup away by hand, as the README describes: they remove the server in Codex and the command takes the skill, but no file that they put beside it; fails_when=the command deletes the whole folder, or keeps the skill because the server is gone already
 test(
-  'after a removal by hand, Remove Managed Codex Setup ends the warning of the window load',
+  'after the server was removed by hand, Remove Managed Codex Setup takes the skill away and keeps a file of the learner',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const codex = await createCodexSetup(context)
+    await setUpCodex(codex.input)
+    const skillFolder = dirname(codex.skillPath)
+    const note = join(skillFolder, 'references', 'notes.md')
+    await writeFile(note, 'my own notes\n')
+    await codex.setConfig('')
+    // Act
+    const removal = await removeCodexSetup(codex.input)
+    const afterwards = await refreshCodex(codex.input)
+    // Assert
+    assert.deepEqual(removal, { skill: 'removed', mcpEntry: { entry: 'gone' } })
+    assert.deepEqual(await readdir(skillFolder), ['references'])
+    assert.deepEqual(await readdir(dirname(note)), ['notes.md'])
+    assert.equal(await readFile(note, 'utf8'), 'my own notes\n')
+    assert.equal(afterwards, 'refreshed')
+  },
+)
+
+// Value: protects=a learner who deleted the skill's folder by hand: the removal command ends the warning of every window load; fails_when=Codebook's records stay after the command, so each window warns about a skill that the learner deleted
+test(
+  'after the skill’s folder was deleted by hand, Remove Managed Codex Setup ends the warning of the window load',
   POSIX_ONLY,
   async (context) => {
     // Arrange

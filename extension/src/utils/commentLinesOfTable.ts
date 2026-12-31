@@ -5,12 +5,15 @@ const TOML_PIECES =
   /"""(?:\\[\s\S]|[^\\])*?"{3,5}|'''[\s\S]*?'{3,5}|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|#[^\n]*|[[\]{},\n]|[^"'#[\]{},\n]+/g
 
 /** What a bracket does to the depth of what follows it. */
-const DEPTH_CHANGES: Record<string, number> = {
-  '[': 1,
-  '{': 1,
-  ']': -1,
-  '}': -1,
-}
+const DEPTH_CHANGES: ReadonlyMap<string, number> = new Map([
+  ['[', 1],
+  ['{', 1],
+  [']', -1],
+  ['}', -1],
+])
+
+/** A statement's key with its `=`; a `=` inside a quoted name belongs to the name. */
+const KEY_OF_STATEMENT = /^(?:"(?:\\.|[^"\\])*"|'[^']*'|[^"'=])*=/
 
 /** One header, one key with its value, or one member of an inline table. */
 interface TomlPart {
@@ -50,7 +53,7 @@ function* partsOf(
   let depth = 0
   // The last statement of a file may have no line end.
   for (const [piece] of `${toml}\n`.matchAll(TOML_PIECES)) {
-    const depthChange = DEPTH_CHANGES[piece] ?? 0
+    const depthChange = DEPTH_CHANGES.get(piece) ?? 0
     // Both brackets stand outside what they enclose.
     depth += Math.min(depthChange, 0)
     const isBetween = depth < level || (depth === level && piece === separator)
@@ -70,7 +73,7 @@ function* partsOf(
 
 /**
  * Finds the comments that go with one table when Codex's program deletes or replaces it: those directly above one of its headers or keys, blank lines between or not, and those on its lines. A comment after the table's last value belongs to what follows, or to the end of the file, and is none of them.
- * Why it exists: the program deletes them without a word (seen with 0.180.0-alpha.5.1), and no TOML parser tells where a comment stands. Called before every command that changes Codebook's entry in Codex's `config.toml`. Each statement is parsed alone, below its header, so every way to write the table is found: with a header, with dotted keys, and as a member of its parent's inline table, where the other members keep their comments.
+ * Why it exists: the program deletes them without a word (seen with 0.180.0-alpha.5.1), and no TOML parser tells where a comment stands. Called before every command that changes Codebook's entry in Codex's `config.toml`. Each statement is parsed alone, below its header, so every way to write the table is found: with a header, with dotted keys, and as one or more members of its parent's inline table, where the other members keep their comments.
  * @param toml - The text of a valid document.
  * @param parent - The top table that holds the table.
  * @param name - The table's name in it.
@@ -83,15 +86,24 @@ export function commentLinesOfTable(
   parent: string,
   name: string,
 ): number[] {
-  const holdsTable = (document: string): boolean => {
+  // The parser's own text quotes the file, so it goes nowhere.
+  const parsed = (document: string): Record<string, unknown> | undefined => {
     try {
-      return Object.hasOwn(Object(parseToml(`${document}\n`)[parent]), name)
+      return parseToml(`${document}\n`)
     } catch {
-      // In doubt the comment counts, and the parser's text, which quotes the file, goes nowhere.
-      return true
+      return undefined
     }
   }
-  const isParentAlone = new RegExp(`^\\s*(["']?)${parent}\\1\\s*=`)
+  const holdsTable = (document: string): boolean => {
+    const tables = parsed(document)
+    // In doubt the comment counts.
+    return tables === undefined || Object.hasOwn(Object(tables[parent]), name)
+  }
+  const isParentAlone = (statement: string): boolean => {
+    const [key] = KEY_OF_STATEMENT.exec(statement) ?? []
+    // The parser reads the key, because a name can be quoted and hold escapes.
+    return key !== undefined && parsed(`${key} true`)?.[parent] === true
+  }
   const found: number[] = []
   let header = ''
   for (const part of partsOf(toml, 0, 1)) {
@@ -100,13 +112,13 @@ export function commentLinesOfTable(
     if (isHeader) header = `${text}\n`
     if (commentLines.length === 0) continue
     if (!holdsTable(isHeader ? text : header + text)) continue
-    // The parent written as one inline table: only one member of it is the table.
-    const owner = isParentAlone.test(text)
-      ? [...partsOf(source, 1, line)].find((member) =>
+    // The parent written as one inline table: only some members are the table, several when dotted keys write it.
+    const owners = isParentAlone(text)
+      ? [...partsOf(source, 1, line)].filter((member) =>
           holdsTable(`[${parent}]\n${member.text}`),
         )
-      : part
-    found.push(...(owner?.commentLines ?? []))
+      : [part]
+    found.push(...owners.flatMap((owner) => owner.commentLines))
   }
   return found
 }

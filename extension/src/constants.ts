@@ -844,6 +844,8 @@ export const CODEX_OTHER_FOLDER_LOOK_MS = 1_000
 export const CODEX_CLI_TIMEOUT_MS = 30_000
 /** The largest `config.toml` of Codex that the setup and the removal read to look for the `codebook` server; a larger file is no answer. 4 MiB: Codex keeps settings, servers and one short entry for each trusted project there. */
 export const CODEX_CONFIG_MAX_BYTES = 4_194_304
+/** The largest record of the entries Codebook added to Codex (`codex-mcp/entry.json`) that is read. It holds one entry for each `CODEX_HOME` the learner ever used, a few hundred bytes each and a few thousand with permissions, so 1 MiB is out of reach for what Codebook writes; a record that Codebook could not read back would count as none, and the entries in the other files would stay for good. */
+export const CODEX_MCP_RECORD_LIMIT_BYTES = 1_048_576
 /** The capability by which a server tells Codex whether its list of tools may be handed to later chats; without it Codex keeps the list for 30 minutes (`codex-mcp/src/tool_catalog_cache.rs`). */
 export const CODEX_TOOL_CACHE_CAPABILITY = 'codex/tool-catalog-cache'
 /** Longest wait for the receipts check the Devin Desktop bridge runs before it opens a new upstream session after the first one expired. */

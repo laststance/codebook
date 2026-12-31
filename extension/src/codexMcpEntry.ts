@@ -11,6 +11,7 @@ import {
   CLAUDE_MCP_SERVER_NAME,
   CODEX_CLI_TIMEOUT_MS,
   CODEX_CONFIG_MAX_BYTES,
+  CODEX_MCP_RECORD_LIMIT_BYTES,
   PRIVATE_DIRECTORY_MODE,
 } from './constants'
 import { atomicPrivateBytes } from './utils/atomicPrivateBytes'
@@ -415,6 +416,7 @@ async function readRecords(storageRoot: string): Promise<CodexEntryRecords> {
       new Error(
         `Codebook could not read its record of its MCP server in Codex (${path}: ${code || 'read failed'}), so it changed nothing and kept the record. Make that file readable by your account, then run the command again.`,
       ),
+    CODEX_MCP_RECORD_LIMIT_BYTES,
   )
   try {
     return recordsSchema.parse(JSON.parse(bytes?.toString('utf8') ?? '{}'))
@@ -540,7 +542,7 @@ async function assertCodexHome({
  * @param storageRoot - Codebook's private storage.
  * @param place - The file it goes to.
  * @param standing - What the first look found: no entry, or Codebook's own that this one replaces.
- * @throws One sentence when the file is another one at the second look (nothing was written then), or the entry does not stand after the command.
+ * @throws One sentence when the file is another one at the second look (nothing was written then), or the entry does not stand after the command or was turned off meanwhile.
  * @example await writeEntry(program, spec, '/storage', place, { entry: 'missing', text: '' })
  */
 async function writeEntry(
@@ -579,6 +581,9 @@ async function writeEntry(
         : `Codebook asked Codex to add its MCP server, and ${configPath} does not hold it. To see why, run this command yourself in a terminal: \`${manualCommand(program, args, place)}\`. Then run ${SET_UP_AI_CHAT_COMMAND} again.`,
     )
   }
+  // Turned off right after Codex wrote it: `pending` stays, by which the entry is Codebook's once it is on again.
+  if (written.enabled === false)
+    throw new Error(KEPT_BY_SETUP['turned-off'](configPath))
   await writeRecord(storageRoot, configPath, { table: written })
 }
 

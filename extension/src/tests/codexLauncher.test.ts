@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -10,6 +10,7 @@ import {
   type LauncherHost,
 } from '../claudeMcpLauncher'
 import { CODEX_LAUNCHER_HOST } from '../codexMcpLauncherHost'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { startBridgeClient } from './utils/bridgeClient'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -46,14 +47,22 @@ async function fixture(context: {
   }
 }
 
-/** Starts the Codex launcher of a storage as Codex starts the entry. @example startLauncher(context, storageRoot).ask('initialize') */
+/**
+ * Starts the Codex launcher of a storage as Codex starts the entry.
+ * @param context - The test.
+ * @param storageRoot - Codebook's private storage.
+ * @param nodeOptions - What Node gets before the launcher; none, as Codex starts it, when left out.
+ * @example startLauncher(context, storageRoot).ask('initialize')
+ */
 const startLauncher = (
   context: { after: (callback: () => void) => void },
   storageRoot: string,
+  nodeOptions: string[] = [],
 ) =>
   startBridgeClient(
     context,
     [
+      ...nodeOptions,
       claudeLauncherPath(storageRoot, CODEX_LAUNCHER_HOST),
       join(storageRoot, 'agent'),
       'codex',
@@ -126,18 +135,48 @@ test(
   },
 )
 
+/** Source of a preload that writes a file once the launcher looked for a bridge that is gone. */
+const markMissingBridge = (bridge: string, mark: string): string =>
+  `const fs = require('node:fs')
+const look = fs.statSync
+fs.statSync = (path, ...rest) => {
+  try {
+    return look(path, ...rest)
+  } catch (error) {
+    if (path === ${JSON.stringify(bridge)}) fs.writeFileSync(${JSON.stringify(mark)}, '')
+    throw error
+  }
+}
+`
+
 // Value: protects=a Codex chat that VS Code restores right after an update of Codebook: the pointer still names the removed version for a moment, and the chat gets the new version's bridge with the entry's arguments; fails_when=the launcher says that Codebook is gone at its first look
 test(
   'the launcher waits for the bridge of an updated Codebook while the window loads',
   POSIX_ONLY,
   async (context) => {
     // Arrange
-    const { storageRoot, oldBridge, newBridge } = await fixture(context)
+    const { directory, storageRoot, oldBridge, newBridge } =
+      await fixture(context)
+    const preload = join(directory, 'mark-missing-bridge.cjs')
+    const mark = join(directory, 'looked')
+    await writeFile(preload, markMissingBridge(oldBridge, mark))
     await placeClaudeLauncher(storageRoot, oldBridge, CODEX_LAUNCHER_HOST)
     await rm(oldBridge)
-    const codex = startLauncher(context, storageRoot)
+    const codex = startLauncher(context, storageRoot, ['--require', preload])
+    // Only a launcher that found nothing at its first look has to wait.
+    await waitUntil(
+      () =>
+        access(mark).then(
+          () => true,
+          () => false,
+        ),
+      'the launcher to look for the removed bridge',
+      20_000,
+    )
     // Act
     await placeClaudeLauncher(storageRoot, newBridge, CODEX_LAUNCHER_HOST)
+    // A launcher that gave up serves its sentence until the chat closes its side.
+    codex.closeInput()
     const exitCode = await codex.exited
     // Assert
     assert.deepEqual(

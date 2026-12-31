@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, symlink } from 'node:fs/promises'
+import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
@@ -19,19 +19,64 @@ const SPEC = {
 }
 
 // Value: protects=Codebook looks at the file that Codex uses, by the same rules: an empty CODEX_HOME is none, and a relative one starts at the home folder, where Codebook runs the commands; fails_when=Codebook reads one file and Codex writes another
-test('the configuration of Codex stands where CODEX_HOME says, else in .codex of the home folder', () => {
-  // Act
-  const paths = [undefined, '', '/data/codex', 'my-codex'].map((codexHome) =>
-    codexConfigPath(codexHome, '/home/me'),
-  )
-  // Assert
-  assert.deepEqual(paths, [
-    '/home/me/.codex/config.toml',
-    '/home/me/.codex/config.toml',
-    '/data/codex/config.toml',
-    '/home/me/my-codex/config.toml',
-  ])
-})
+test(
+  'the configuration of Codex stands where CODEX_HOME says, else in .codex of the home folder',
+  POSIX_ONLY,
+  () => {
+    // Act
+    const paths = [undefined, '', '/data/codex', 'my-codex'].map((codexHome) =>
+      codexConfigPath(codexHome, '/home/me'),
+    )
+    // Assert
+    assert.deepEqual(paths, [
+      '/home/me/.codex/config.toml',
+      '/home/me/.codex/config.toml',
+      '/data/codex/config.toml',
+      '/home/me/my-codex/config.toml',
+    ])
+  },
+)
+
+// Value: protects=a learner who set Codebook up under many CODEX_HOME folders: one more setup keeps what Codebook knows of the others, so the removal still finds each entry; fails_when=the record grows past what Codebook reads back, counts as none, and the next setup writes it anew with its own entry alone
+test(
+  'one more Codex setup keeps the records of sixty earlier CODEX_HOME folders',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const codex = await createFakeCodex(context)
+    const earlier = Object.fromEntries(
+      Array.from({ length: 60 }, (_, index) => [
+        `/homes/${index}/config.toml`,
+        {
+          table: {
+            command: '/usr/bin/node',
+            args: [`/${'long-folder/'.repeat(20)}launcher.cjs`],
+          },
+        },
+      ]),
+    )
+    await mkdir(dirname(codex.recordPath))
+    await writeFile(codex.recordPath, JSON.stringify(earlier))
+    // Act
+    const change = await ensureCodexMcpEntry(
+      codex.program,
+      SPEC,
+      codex.storageRoot,
+      codex.place,
+    )
+    // Assert
+    assert.equal(change, 'added')
+    assert.deepEqual(await codex.record(), {
+      ...earlier,
+      [codex.place.configPath]: {
+        table: {
+          command: '/usr/bin/node',
+          args: ['/launcher.cjs', '/agent', 'codex'],
+        },
+      },
+    })
+  },
+)
 
 // Value: protects=a learner whose CODEX_HOME names a folder that is not there: Codex makes only its usual folder, so they read what to do instead of a failed command; fails_when=the setup makes the folder, writes to ~/.codex, or runs the command
 test(

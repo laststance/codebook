@@ -55,6 +55,26 @@ for (const { what, toml, lines } of [
     lines: [3, 6],
   },
   {
+    what: 'below a table whose name every JavaScript object knows',
+    toml: '[constructor]\n[servers.a]\nrun = "x" # 3\n',
+    lines: [3],
+  },
+  {
+    what: 'at the second of two members that write the table with dotted keys',
+    toml: 'servers = { a.run = "x", b.run = "y", a.args = [\n  # 2\n  "z"\n] }\n',
+    lines: [2],
+  },
+  {
+    what: 'at another member, below a parent whose quoted name holds an escape and one with a = in it',
+    toml: '"s=t" = 1\n"\\u0073ervers" = { a = { run = "x" }, b = { args = [\n  # 3\n  "y"\n] } }\n',
+    lines: [],
+  },
+  {
+    what: 'at the table itself, below a parent whose quoted name holds an escape',
+    toml: '"\\u0073ervers" = { b = { run = "y" }, "\\u0061" = { args = [\n  # 2\n  "x"\n] } }\n',
+    lines: [2],
+  },
+  {
     what: 'in a file without the table',
     toml: '# 1\n[servers.ab] # 2\nrun = "x"\n',
     lines: [],

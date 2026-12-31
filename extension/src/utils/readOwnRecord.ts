@@ -16,18 +16,18 @@ const RECORD_ABSENT_CODES: ReadonlySet<string> = new Set([
  * Called for the records of the Claude Code extension, of Antigravity and of the Codex extension.
  * @param path - The record's path in Codebook's private storage.
  * @param refusalOf - Words the refusal of a record that exists and cannot be read, from the system error code of the failed read (empty when the failure had none).
- * @returns The bytes of a regular file within {@link CLAUDE_MCP_RECORD_LIMIT_BYTES}; `undefined` for a missing file, a link, a pipe, a device, a folder and a larger file.
+ * @param limitBytes - The largest record of this kind; {@link CLAUDE_MCP_RECORD_LIMIT_BYTES} for a record of one entry.
+ * @returns The bytes of a regular file within the limit; `undefined` for a missing file, a link, a pipe, a device, a folder and a larger file.
  * @throws The error of `refusalOf` when the file system fails the read with any error but a missing path, a link or a non-regular file.
  * @example await readOwnRecord('/private/claude-mcp/entry.json', (code) => new Error(`unreadable: ${code}`)) // => <Buffer 7b 22 63 6f …> for a regular file; undefined for a link or a pipe at that path
  */
 export const readOwnRecord = (
   path: string,
   refusalOf: (code: string) => Error,
+  limitBytes: number = CLAUDE_MCP_RECORD_LIMIT_BYTES,
 ): Promise<Buffer | undefined> =>
-  readRegularFileWithinLimit(path, CLAUDE_MCP_RECORD_LIMIT_BYTES).catch(
-    (error: unknown) => {
-      const code = systemErrorCode(error)
-      if (RECORD_ABSENT_CODES.has(code)) return undefined
-      throw refusalOf(code)
-    },
-  )
+  readRegularFileWithinLimit(path, limitBytes).catch((error: unknown) => {
+    const code = systemErrorCode(error)
+    if (RECORD_ABSENT_CODES.has(code)) return undefined
+    throw refusalOf(code)
+  })

@@ -312,6 +312,37 @@ test(
   },
 )
 
+// Value: protects=a learner who turns Codebook's server off in the moment in which Codex adds it: the setup is not told as finished, the server stays off, and once it is on again it is Codebook's; fails_when=the read-back looks at the command and the arguments alone, so a server that is off counts as set up and the next removal deletes it as if nobody had turned it off
+test(
+  'Codex setup whose server is turned off right after it was added says so and still knows it as Codebook’s',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const codex = await fixture(context)
+    await codex.fail({ overwrittenWith: `${ENTRY}enabled = false\n` })
+    // Act
+    const setUp = await codex.refusedSetUp()
+    const removal = await codex.refusedRemoval()
+    const whileOff = await codex.config()
+    await codex.setConfig(`${ENTRY}enabled = true\n`)
+    const turnedOn = await codex.setUp()
+    const removed = await codex.remove()
+    // Assert
+    assert.equal(
+      setUp,
+      `Codebook's MCP server named codebook in ${codex.place.configPath} is turned off, and Codebook does not turn it on for you. Turn it on in Codex (gear, MCP servers), then run Codebook: Set Up AI Chat again.`,
+    )
+    assert.equal(
+      removal,
+      `Codebook keeps its MCP server named codebook in ${codex.place.configPath}, because you turned it off after Codebook added it. Remove it in Codex (gear, MCP servers), then run Codebook: Remove Managed Codex Setup again.`,
+    )
+    assert.equal(whileOff, `${ENTRY}enabled = false\n`)
+    assert.equal(turnedOn, 'current')
+    assert.deepEqual(removed, { entry: 'removed', hadPermissions: false })
+    assert.deepEqual(await codex.verbs(), ['add', 'remove'])
+  },
+)
+
 // Value: protects=the file decides what a command did: Codex exits 0 where it wrote nothing, and may exit 1 after it wrote; fails_when=an exit code is taken for the result, a record claims an entry that does not stand, or what the program printed (it can quote a line of config.toml) reaches the learner
 test(
   'Codex setup believes the file and not the exit code, and repeats nothing the program printed',

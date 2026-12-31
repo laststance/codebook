@@ -71,33 +71,44 @@ command = "/usr/bin/node"
 args = ["/launcher.cjs", "/agent", "codex"]
 `
 
-for (const { what, config, where, them, comments } of [
+/** A permission that the learner gave one of the server's tools in Codex. */
+const PERMISSION = `[mcp_servers.codebook.tools.codebook_start]
+approval_mode = "approve"
+`
+
+for (const { what, config, where, them, moved, hadPermissions, left } of [
   {
     what: 'a server commented out directly above Codebook’s',
     config: `model = "gpt-6.1"\n\n${COMMENTED_OUT_SERVER}\n${ENTRY}`,
     where: 'comments (lines 3 to 5)',
     them: 'them',
-    comments: COMMENTED_OUT_SERVER,
+    moved: `model = "gpt-6.1"\n\n${ENTRY}${COMMENTED_OUT_SERVER}`,
+    hadPermissions: false,
+    left: `model = "gpt-6.1"\n${COMMENTED_OUT_SERVER}`,
   },
   {
     what: 'a note inside Codebook’s',
     config: ENTRY.replace('args', '# starts Codebook\nargs'),
     where: 'a comment (line 3)',
     them: 'it',
-    comments: '# starts Codebook\n',
+    moved: `${ENTRY}# starts Codebook\n`,
+    hadPermissions: false,
+    left: '# starts Codebook\n',
   },
   {
     // The sentence about permissions would send the learner to Codex's own removal, which deletes the comment as well.
     what: 'a note above a permission inside Codebook’s',
-    config: `${ENTRY}\n# never ask\n[mcp_servers.codebook.tools.codebook_start]\napproval_mode = "approve"\n`,
+    config: `${ENTRY}\n# never ask\n${PERMISSION}`,
     where: 'a comment (line 5)',
     them: 'it',
-    comments: '# never ask\n',
+    moved: `${ENTRY}\n${PERMISSION}# never ask\n`,
+    hadPermissions: true,
+    left: '# never ask\n',
   },
 ])
-  // Value: protects=a learner's comment lines in config.toml: Codex deletes those directly above a server and inside it when it replaces or removes the server, so Codebook runs no command and says which lines and what to do, and what it says works: the comments are still there after the renewal and after the removal; fails_when=either command runs while such a comment stands (a server that was commented out is gone with its env line), a comment is quoted in the sentence (it can hold a token), or the way out leads to the same refusal
+  // Value: protects=a learner's comment lines in config.toml: Codex deletes those directly above a server and inside it when it replaces or removes the server, so Codebook runs no command and says which lines and what to do, and what it says works: once the comments alone were moved, a renewal goes on (or names the permissions it would lose, and then nothing is written), and the removal takes the server with them; the comments are still there after both; fails_when=either command runs while such a comment stands (a server that was commented out is gone with its env line), a comment is quoted in the sentence (it can hold a token), or the way out leads to the same refusal
   test(
-    `Codex setup and removal keep ${what}, and finish once it stands at the end of the file`,
+    `Codex setup and removal keep ${what}, and go on once it stands at the end of the file`,
     POSIX_ONLY,
     async (context) => {
       // Arrange
@@ -122,14 +133,23 @@ for (const { what, config, where, them, comments } of [
       assert.equal(removal, sentence('Codebook: Remove Managed Codex Setup'))
       assert.equal(await codex.config(), config)
       assert.deepEqual(await codex.verbs(), ['add'])
-      // Act: do what the sentences say
-      await codex.setConfig(ENTRY + comments)
-      const renewed = await setUp(nextNode)
+      // Act: do what the sentences say, and move nothing but the comments
+      await codex.setConfig(moved)
+      const renewed = await setUp(nextNode).then(() => 'renewed', thrownMessage)
       const removed = await remove()
       // Assert
-      assert.equal(renewed, 'renewed')
-      assert.deepEqual(removed, { entry: 'removed', hadPermissions: false })
-      assert.equal(await codex.config(), comments)
+      assert.equal(
+        renewed,
+        hadPermissions
+          ? `Codebook's MCP server named codebook in ${configPath} runs another Node.js or another storage than this setup wants, and you allowed some of its tools in Codex. A new entry would lose those permissions, so Codebook keeps the old one. Remove the server in Codex (gear, MCP servers), then run Codebook: Set Up AI Chat again; Codex then asks again for the tools you allowed.`
+          : 'renewed',
+      )
+      assert.deepEqual(removed, { entry: 'removed', hadPermissions })
+      assert.equal(await codex.config(), left)
+      assert.deepEqual(
+        await codex.verbs(),
+        hadPermissions ? ['add', 'remove'] : ['add', 'add', 'remove'],
+      )
     },
   )
 
