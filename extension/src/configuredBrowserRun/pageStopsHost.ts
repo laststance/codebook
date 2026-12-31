@@ -134,7 +134,7 @@ export function createPageStopsHost(run: ConfiguredBrowserRun): PageStopsHost {
       return run['participants']
     },
     get isEntryLoading() {
-      return run['entryLoad'] !== undefined
+      return run['entryLoad'].isUnderWay
     },
     get preparationRequest() {
       return run['preparationWindow']?.request

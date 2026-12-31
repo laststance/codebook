@@ -174,7 +174,7 @@ export class StopBinding {
   /**
    * Arms a browser stop of the entry load (`afterOperation: 0`) before the first navigation, without waiting for its module.
    * Why it exists: client code that runs while the entry page loads executes as soon as its module is parsed, so {@link armStop}'s wait for the module and its verified binding would arm the stop after the code ran. The breakpoint is requested and its registration awaited (a pending registration is accepted: the debugger binds it when the module's script is parsed, before it runs, because the browser launches with `pauseForSourceMap`); the module is sealed at parse ({@link ConfiguredBrowserRun.bindParsedScript}) and the binding is read at the pause ({@link ConfiguredBrowserRun.inspect}).
-   * Called by {@link ConfiguredBrowserRun.loadEntryWithRenderStops} for each such stop, which then adds it to {@link ConfiguredBrowserRun.armedStops}.
+   * Called by {@link EntryLoad} for each such stop, which then adds it to {@link ConfiguredBrowserRun.armedStops}.
    * @param stop - A browser stop with `afterOperation: 0`.
    * @throws The registration failure ({@link registrationFailure}) when the adapter refuses or revokes the registration; `Declared debugger was not acquired` without a browser session.
    * @example
