@@ -836,8 +836,10 @@ export const CODEX_SKILL_COMMAND = '$codebook'
 export const CODEX_BRIDGE_ARGUMENT = 'codex'
 /** How long the bridge looks for the window of a chat of the Codex extension. Codex gives a server 30 seconds to start, 10 by its documentation, and starts the process again after 15 seconds without an answer to its first request; this wait leaves the connection after it the rest of that time. */
 export const CODEX_BRIDGE_SELECT_TIMEOUT_MS = 8_000
-/** How long the bridge looks for a window when another program than the Codex extension started it (the Codex CLI, the ChatGPT desktop app): such a session mostly has none, and its first message waits for the bridge's answer. */
-export const CODEX_OUTSIDE_SELECT_TIMEOUT_MS = 1_500
+/** How long the bridge looks for a window when another program than the Codex extension started it (the Codex CLI, the ChatGPT desktop app): one look and no wait, because such a session mostly has none, and Codex holds its first message until the bridge answers. */
+export const CODEX_OUTSIDE_SELECT_TIMEOUT_MS = 0
+/** How long the bridge of a Codex chat that found no window for its folder looks whether its window has another folder open, to say so; it follows {@link CODEX_BRIDGE_SELECT_TIMEOUT_MS} and stays within Codex's 15 seconds. */
+export const CODEX_OTHER_FOLDER_LOOK_MS = 1_000
 /** The longest one command of Codex's own program (`--version`, `mcp add`, `mcp get`, `mcp remove`) may run before the setup treats it as failed. */
 export const CODEX_CLI_TIMEOUT_MS = 30_000
 /** The largest `config.toml` of Codex that the setup and the removal read to look for the `codebook` server; a larger file is no answer. 4 MiB: Codex keeps settings, servers and one short entry for each trusted project there. */

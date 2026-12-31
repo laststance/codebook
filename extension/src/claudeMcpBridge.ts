@@ -1,8 +1,10 @@
+import { once } from 'node:events'
 import { basename } from 'node:path'
 
 import {
   CLAUDE_BRIDGE_CONNECT_TIMEOUT_MS,
   CLAUDE_BRIDGE_SELECT_TIMEOUT_MS,
+  CODEX_OTHER_FOLDER_LOOK_MS,
   IDLE_WINDOW_LOOK_INTERVAL_MS,
 } from './constants'
 import { runCursorMcpBridge } from './cursorMcpBridge'
@@ -28,12 +30,16 @@ export interface BridgeWords {
   windowUnknown: string
   /** No live Codebook instance of the window answered in time; takes the project folder. */
   notRunning: (projectDir: string) => string
+  /** The window runs Codebook for another folder than the chat's; takes the window's folder. Left out, such a chat reads {@link notRunning}. */
+  otherFolder?: (openedDir: string) => string
   /** The window marked itself as one where AI chat is not set up for its folder; takes that folder. The chat reads it as the answer of every call until the setup stands ({@link serveIdleWindow}). Left out for a session no window owns, whose bridge ends with {@link notRunning}. */
   notSetUp?: (workspaceDir: string) => string
   /** What the learner or the chat does once the setup has run, as the end of the sentence that {@link notSetUp} begins ({@link idleWindowSentence}); left out, the chat calls `codebook_status` again. */
   afterSetUp?: string
   /** `false` for a chat that keeps a server's list of tools for its later chats, unless the server forbids it: the one tool of a window without a setup must not be kept. */
   areToolsCacheable?: false
+  /** What a chat reads that began before the setup and keeps the tools it began with, once the setup stands; takes the window's folder. Left out, the chat is handed over to the server and told that its tools changed. */
+  setUpSince?: (workspaceDir: string) => string
   /** The instance was found but the connection failed; fixed on purpose, because a descriptor error can carry a credential. */
   connectFailed: string
   /** The sentences the agent reads once the window behind an established connection is gone; takes the window's folder and words only its last segment. Left out, the agent gets the transport's own failure, as the Claude Code extension's does. */
@@ -110,18 +116,33 @@ export const ANTIGRAVITY_BRIDGE_WORDS: BridgeWords = {
   workspaceLabel: folderNameOf,
 }
 
-/** The lines of a chat of the Codex extension, which the chat reads as the answer of `codebook_status` ({@link serveWithoutWindow}), so they name the window's folder by its last segment alone. A chat keeps the tools it began with, whatever a server says later (`features/src/lib.rs` of `rust-v0.180.0-alpha.5.1`: following a changed list is off by default), so each line speaks of the chat's beginning and each way out ends with a new chat. */
+/** The lines of a chat of the Codex extension, which the chat reads as the answer of `codebook_status` ({@link serveWithoutWindow}), so they name the window's folder by its last segment alone. A chat keeps the tools it began with, whatever a server says later (`features/src/lib.rs` of `rust-v0.180.0-alpha.5.1`: following a changed list is off by default), so each line speaks of the chat's beginning and each way out ends with a new chat. "This window" names no editor: the Codex extension runs in other editors than VS Code too. */
 export const CODEX_BRIDGE_WORDS: BridgeWords = {
   windowUnknown:
-    'Codebook cannot tell which VS Code window started this Codex chat: the editor process that owns it was not found; nothing ran. Codebook supports the Codex extension on macOS and Linux.',
+    'Codebook cannot tell which window started this Codex chat: the editor process that owns it was not found; nothing ran. Codebook supports the Codex extension of VS Code on macOS and Linux.',
   notRunning: (projectDir) =>
-    `Codebook was not running for ${folderNameOf(projectDir)} in this VS Code window when this Codex chat began; nothing ran. Open this folder in VS Code with Codebook enabled, run Codebook: Set Up AI Chat, then start a new Codex chat.`,
+    `Codebook was not running for ${folderNameOf(projectDir)} in this window when this Codex chat began; nothing ran. Open this folder in VS Code with Codebook enabled, run Codebook: Set Up AI Chat, then start a new Codex chat.`,
+  otherFolder: (openedDir) =>
+    `This Codex chat works in another folder than ${folderNameOf(openedDir)}, the folder opened in this window, and Codebook answers only a chat of the opened folder; nothing ran. A folder inside it and a worktree of it are other folders too. Open the chat's folder in a VS Code window of its own and run Codebook: Set Up AI Chat there, or stay with ${folderNameOf(openedDir)}; in both cases, start a new Codex chat.`,
   notSetUp: (workspaceDir) =>
-    `Codebook is not connected in this VS Code window: AI chat is not set up for ${folderNameOf(workspaceDir)}.`,
+    `Codebook is not connected in this window: AI chat is not set up for ${folderNameOf(workspaceDir)}.`,
   afterSetUp: 'then to start a new Codex chat',
   areToolsCacheable: false,
+  setUpSince: (workspaceDir) =>
+    `Codebook is set up for ${folderNameOf(workspaceDir)} now, but this Codex chat began before that and keeps the tools it began with; nothing ran. Ask the learner to start a new Codex chat in this window.`,
   connectFailed:
-    'Codebook could not connect to this VS Code window when this Codex chat began; nothing ran. Run Codebook: Set Up AI Chat there, then start a new Codex chat.',
+    'Codebook could not connect to this window when this Codex chat began; nothing ran. Run Codebook: Set Up AI Chat there, then start a new Codex chat.',
+  lostWindow: (workspaceDir) => {
+    const folder = folderNameOf(workspaceDir)
+    const causes =
+      'its window was closed or reloaded, or its Codebook server was stopped or restarted'
+    const fix = `Open ${folder} in VS Code if its window is gone, then start a new Codex chat.`
+    return {
+      closed: `Codebook's connection for ${folder} has closed; the request did not run. ${fix}`,
+      notRun: `This Codex chat has lost Codebook for ${folder}: ${causes}. This call did not run. ${fix}`,
+      outcomeUnknown: `This Codex chat lost Codebook for ${folder} while this call was running: ${causes}. Whether the call ran is unknown: check with codebook_status in the new chat before you repeat it. ${fix}`,
+    }
+  },
   workspaceLabel: folderNameOf,
 }
 
@@ -134,10 +155,12 @@ export const CODEX_OUTSIDE_BRIDGE_WORDS: BridgeWords = {
   ...CODEX_BRIDGE_WORDS,
   windowUnknown: CODEX_OUTSIDE_SESSION_SENTENCE,
   notRunning: () => CODEX_OUTSIDE_SESSION_SENTENCE,
+  // Its look would hold the first message of every such session.
+  otherFolder: undefined,
 }
 
 /**
- * Finds the instance of the session's window for {@link runClaudeMcpBridge}. While the window has no setup for the folder, the chat is answered here ({@link serveIdleWindow}) until its server is there.
+ * Finds the instance of the session's window for {@link runClaudeMcpBridge}. While the window has no setup for the folder, the chat is answered here ({@link serveIdleWindow}): until its server is there, or, for a chat that keeps the tools it began with, until the chat ends.
  * @param agentDir - The folder holding the descriptors and the marks.
  * @param projectDir - The project folder of the session.
  * @param hostPid - The extension host process id of the window.
@@ -145,7 +168,7 @@ export const CODEX_OUTSIDE_BRIDGE_WORDS: BridgeWords = {
  * @param words - The editor's sentences; without `notSetUp` a marked window counts as one that is not running.
  * @returns
  * - The instance, and `wasIdle` when the chat was answered here first, so it holds a tool list that is out of date
- * - `closed` when the editor closed the bridge while it answered
+ * - `closed` when the chat ended while it was answered here
  * - `undefined` when no instance appeared in time
  * @example await findWindow('/private/agent', '/repo', 4711, {}, CLAUDE_BRIDGE_WORDS)
  */
@@ -163,20 +186,66 @@ async function findWindow(
     timeoutMs: options.timeoutMs ?? CLAUDE_BRIDGE_SELECT_TIMEOUT_MS,
   })
   if (found !== 'idle') return found && { selection: found, wasIdle: false }
+  const { setUpSince } = words
   if (!words.notSetUp) return undefined
+  let sentence = idleWindowSentence(
+    words.notSetUp(projectDir),
+    words.afterSetUp,
+  )
   const selection = await serveIdleWindow(
-    idleWindowSentence(words.notSetUp(projectDir), words.afterSetUp),
-    (signal) =>
-      selectDevinDescriptor(agentDir, projectDir, hostPid, {
-        ...options,
-        timeoutMs: Infinity,
-        intervalMs: options.intervalMs ?? IDLE_WINDOW_LOOK_INTERVAL_MS,
-        signal,
-      }),
+    () => sentence,
+    async (chatGone) => {
+      const server = await selectDevinDescriptor(
+        agentDir,
+        projectDir,
+        hostPid,
+        {
+          ...options,
+          timeoutMs: Infinity,
+          intervalMs: options.intervalMs ?? IDLE_WINDOW_LOOK_INTERVAL_MS,
+          signal: chatGone,
+        },
+      )
+      if (!server || !setUpSince) return server
+      // This chat keeps its one tool: it is told of the setup and not handed over.
+      sentence = setUpSince(projectDir)
+      if (!chatGone.aborted) await once(chatGone, 'abort')
+      return undefined
+    },
     undefined,
     { areToolsCacheable: words.areToolsCacheable },
   )
   return selection ? { selection, wasIdle: true } : 'closed'
+}
+
+/**
+ * Words why {@link findWindow} found no instance: the window serves another folder than the chat's, or it does not run Codebook at all.
+ * @param agentDir - The folder holding the descriptors.
+ * @param projectDir - The project folder of the session.
+ * @param hostPid - The extension host process id of the window.
+ * @param options - The bridge's options.
+ * @param words - The editor's sentences.
+ * @returns The refusal line.
+ * @example await notFoundLine('/private/agent', '/repo/api', 4711, {}, CODEX_BRIDGE_WORDS) // => 'This Codex chat works in another folder than repo, …'
+ */
+async function notFoundLine(
+  agentDir: string,
+  projectDir: string,
+  hostPid: number,
+  options: DevinSelectOptions,
+  words: BridgeWords,
+): Promise<string> {
+  // Every folder resolves to the chat's here, so this one look finds the window's instance whatever folder it serves.
+  const opened =
+    words.otherFolder &&
+    (await selectDevinDescriptor(agentDir, projectDir, hostPid, {
+      ...options,
+      timeoutMs: CODEX_OTHER_FOLDER_LOOK_MS,
+      resolveWorkspace: async () => projectDir,
+    }))
+  return opened && words.otherFolder
+    ? words.otherFolder(opened.workspace)
+    : words.notRunning(projectDir)
 }
 
 /** Words the line {@link runClaudeMcpBridge} writes to the editor's log once it serves: the Claude Code line names the full path as it always did, the Antigravity words shorten it. @example servedLine(CLAUDE_BRIDGE_WORDS, selection) // => 'Codebook bridge: instance 1111…, workspace /repo\n' */
@@ -195,7 +264,7 @@ function servedLine(
  * @param projectDir - The project folder of the Claude Code session.
  * @param hostPid - The extension host process id of the window that owns the session.
  * @param options - The selection options; `timeoutMs` bounds the wait for a live descriptor, `onClosed` runs once the bridge's cleanup completed after its stdio closed.
- * @param words - The refusal lines of the editor the entry serves, and its lost-window sentences when it has them (Antigravity's); the Claude Code extension's when left out.
+ * @param words - The refusal lines of the editor the entry serves, and its lost-window sentences when it has them (Antigravity's and Codex's); the Claude Code extension's when left out.
  * @returns
  * - `undefined` once the bridge connected and serves, or ended because Claude Code closed it during its first handshake or while the window had no setup
  * - A one-line refusal for the learner, without a descriptor's contents, when no live instance of the window answered or the connection failed
@@ -213,8 +282,8 @@ export async function runClaudeMcpBridge(
     options.onClosed?.()
     return undefined
   }
-  // No live descriptor of this window in time: one fixed recovery line.
-  if (!found) return words.notRunning(projectDir)
+  // No live descriptor of this window for the folder in time: one fixed recovery line.
+  if (!found) return notFoundLine(agentDir, projectDir, hostPid, options, words)
   const { selection, wasIdle } = found
   try {
     const served = await runCursorMcpBridge(

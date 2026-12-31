@@ -9,15 +9,15 @@ metadata:
 
 First route the request:
 
-- **Wiki (LLM Wiki, DeepWiki): writing, updating, reading, or questions about the repository as a whole:** read `references/deepwiki.md` in Codebook's skill folder, whole, then follow it. It needs no run, no debugger and no Codebook connection.
-- **Live explanation or learning replay (every other question about how this code works):** begin with `codebook_status` to confirm the workspace, instance, available capabilities and prerequisites. If the tools or connection are unavailable, or `codebook_status` is the only tool, name what is missing and direct the user to **Codebook: Set Up AI Chat**. An explanation from source is no observed result.
+- **Wiki (LLM Wiki, DeepWiki): writing, updating, reading, or questions about the repository as a whole:** read `references/deepwiki.md` in Codebook's skill folder, whole, then follow it. It needs no run, debugger or Codebook connection.
+- **Live explanation or learning replay (every other question about how this code works):** begin with `codebook_status` to confirm the workspace, instance, capabilities and prerequisites. Tools can join during your first answer: look again before calling them missing. If the tools or connection are unavailable, name what is missing and direct the user to **Codebook: Set Up AI Chat**; if `codebook_status` is the only tool, follow its answer.
 
-**Answer from a Codebook run.** A live question asked through this skill is answered from what a Codebook run observed. Do not start the app, a server, a test or a script yourself in a terminal and send no requests with your own commands (`curl`). When Codebook cannot run it, say so first, with the reason and the next setup step, and label what you then explain from source as not observed.
+**Answer from a Codebook run.** A live question asked through this skill is answered from what a Codebook run observed. Do not start the app, a server, a test or a script yourself in a terminal and send no requests of your own (`curl`). When Codebook cannot run it, say so first, with the reason and the next setup step, and label what you then explain from source as not observed.
 
 When a request spans both, complete each alone.
 
-**Codebook's skill folder.** The detail of each kind of request stands in the `references` folder beside this `SKILL.md`. The installed Wiki publisher is `{{CODEBOOK_PUBLISHER_PATH}}` when that is an absolute path, or `publish-wiki.mjs` beside this `SKILL.md` while it still reads as a placeholder in double braces.
-It is outside the workspace: before your first read there, tell the learner that you read Codebook's guidance from it and that the editor may ask them to allow the read. Read the reference a step needs whole, with your normal file tool, before that step, and again when its text is no longer in the conversation. If a reference cannot be read, name the file and stop that branch; do not guess its rules. When the editor refused the read, ask the learner to allow it and read again; otherwise ask them to run **Codebook: Set Up AI Chat** again, which names a missing file and how to restore it.
+**Codebook's skill folder.** The detail of each kind of request stands in the `references` folder beside this `SKILL.md`. The installed Wiki publisher is `{{CODEBOOK_PUBLISHER_PATH}}` when that is an absolute path, or `publish-wiki.mjs` beside this `SKILL.md` while it is a placeholder in double braces.
+It is outside the workspace: before your first read there, tell the learner that you read Codebook's guidance from it and that the editor may ask them to allow the read. Read the reference a step needs whole, with your normal file tool, before that step, and again when its text has left the conversation. If a reference cannot be read, name the file and stop that branch; do not guess its rules. When the editor refused the read, ask the learner to allow it and read again; otherwise ask them to run **Codebook: Set Up AI Chat** again, which names a missing file and how to restore it.
 
 ## How to explain
 

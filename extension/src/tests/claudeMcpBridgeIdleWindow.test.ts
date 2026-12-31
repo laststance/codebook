@@ -19,7 +19,7 @@ const STAND_IN_FOR_THE_AGENT = `require('node:child_process')
   .spawn(process.execPath, process.argv.slice(1), { stdio: 'inherit' })
   .on('exit', (code) => process.exit(code ?? 1))`
 
-for (const { editor, bridgeArguments, sentence, experimental } of [
+for (const { editor, bridgeArguments, sentence } of [
   {
     editor: 'the Claude Code extension',
     bridgeArguments: [],
@@ -31,14 +31,6 @@ for (const { editor, bridgeArguments, sentence, experimental } of [
     bridgeArguments: ['antigravity'],
     sentence:
       'Codebook is not connected in this Antigravity window: AI chat is not set up for workspace. Nothing ran. Ask the learner to run Codebook: Set Up AI Chat in this window, then call codebook_status again.',
-  },
-  {
-    editor: 'the Codex extension',
-    bridgeArguments: ['codex'],
-    sentence:
-      'Codebook is not connected in this VS Code window: AI chat is not set up for workspace. Nothing ran. Ask the learner to run Codebook: Set Up AI Chat in this window, then to start a new Codex chat.',
-    // Codex keeps the tools of a server for its later chats unless the server says no.
-    experimental: { 'codex/tool-catalog-cache': { cacheable: false } },
   },
 ])
   // protects=a chat in a project where Codebook was never set up waits 15 seconds and then has no Codebook at all, and nothing tells it that the learner has to run Set Up AI Chat there.
@@ -97,7 +89,6 @@ for (const { editor, bridgeArguments, sentence, experimental } of [
       assert.deepEqual(greeting?.capabilities, {
         tools: { listChanged: true },
         resources: { listChanged: true },
-        ...(experimental && { experimental }),
       })
       assert.deepEqual(refused.result, {
         isError: true,

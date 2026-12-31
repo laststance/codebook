@@ -285,15 +285,15 @@ test(
   },
 )
 
-// protects=a chat that sees one Codebook tool calls Codebook broken, or explains the code from source, in place of naming the setup.
-test('the skill says what one lone codebook_status tool means', async () => {
+// protects=a chat that sees one Codebook tool, or none yet, calls Codebook broken, explains the code from source, or sends the learner to a setup that already stands (a Codex chat gets the tools of a server that needs more than about a second only during its first answer).
+test('the skill says what missing tools and one lone codebook_status tool mean', async () => {
   // Act
   const skill = await readBundledSkillFile('SKILL.md')
 
   // Assert
   assert.ok(
     skill.includes(
-      'If the tools or connection are unavailable, or `codebook_status` is the only tool, name what is missing and direct the user to **Codebook: Set Up AI Chat**.',
+      'Tools can join during your first answer: look again before calling them missing. If the tools or connection are unavailable, name what is missing and direct the user to **Codebook: Set Up AI Chat**; if `codebook_status` is the only tool, follow its answer.',
     ),
   )
 })

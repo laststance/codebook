@@ -69,9 +69,12 @@ async function startOf(): Promise<BridgeStart> {
  * @example await serve('/storage/agent') // => undefined
  */
 async function serve(descriptorFolder: string): Promise<string | undefined> {
-  const { words, timeoutMs } = await startOf()
+  // Both ask the process listing, and Codex sends the chat's first message without tools that are not there after about a second: they run at the same time.
+  const [{ words, timeoutMs }, hostPid] = await Promise.all([
+    startOf(),
+    parentPidOf(process.ppid),
+  ])
   try {
-    const hostPid = await parentPidOf(process.ppid)
     if (hostPid === undefined) return words.windowUnknown
     const claudeProjectDir =
       isAntigravity || isCodex ? undefined : process.env.CLAUDE_PROJECT_DIR
