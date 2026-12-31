@@ -20,7 +20,7 @@ interface SetupPieces {
 
 /**
  * Brings an earlier setup of one editor to this installation after an extension update, with no program run: the launcher's pointer, the recorded Node, the skill.
- * Called at window load by the Claude Code refresh and the Antigravity refresh. Every piece is tried whatever the others did; the launcher comes first, so a failed skill record never leaves the entry pointing at a deleted bridge. A skill the learner removed with the removal command is never checked again.
+ * Called at window load by the refreshes of Claude Code, Codex and Antigravity. Every piece is tried whatever the others did; the launcher comes first, so a failed skill record never leaves the entry pointing at a deleted bridge. A skill the learner removed with the removal command is never checked again.
  * @param pieces - See {@link SetupPieces}.
  * @returns `'none'` when neither a launcher nor an installed skill stood and no piece failed; `'refreshed'` after the pieces were checked and brought current.
  * @throws The first failure, once every piece was tried.

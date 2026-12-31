@@ -26,8 +26,9 @@ const ENTRY = `[mcp_servers.codebook]
 command = "/usr/bin/node"
 args = ["/storage dir/codex-mcp/launcher.cjs", "/storage dir/agent", "codex"]
 `
-/** What "Always allow" writes beside the entry. */
-const PERMISSION = `
+/** The two ways in which Codex keeps a permission beside the entry: for the whole server, and what "Always allow" writes for one tool. */
+const PERMISSION = `default_tools_approval_mode = "approve"
+
 [mcp_servers.codebook.tools.codebook_start]
 approval_mode = "approve"
 `
