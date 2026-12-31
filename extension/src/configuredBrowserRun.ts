@@ -14967,7 +14967,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Arms the stops of a set that are not armed yet and can be ({@link nextStopToArm}), and gives up those the debugger cannot place.
+   * Arms the stops of a set that are not armed yet and can be ({@link nextStopToArm}), in the order they were declared, and gives up those the debugger cannot place.
    * Called by {@link armStopsOfOperation} before an operation's input and by {@link armNextStop} for what a continuation leaves.
    * @param startIndex - The index in {@link stops} of the set's first stop.
    * @param beforeOperation - Whether the operation's input is still to be sent.
@@ -14980,7 +14980,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     beforeOperation = false,
     beforeEach?: () => void,
   ): Promise<void> {
-    const stops = this.stopSetFrom(startIndex)
+    // The run's list follows the pauses, so by now it can hold two stops of one line in the other order; the first one declared gets the first run of the line.
+    const stops = this.stopSetFrom(startIndex).toSorted(
+      (left, right) => left.declaredIndex - right.declaredIndex,
+    )
     for (;;) {
       beforeEach?.()
       const stop = await this.nextStopToArm(stops)

@@ -622,6 +622,38 @@ test('a server line that is declared twice as the first stops of the press pause
   assert.deepEqual(end, { failures: [], pauses: [0, 1], notReached: [] })
 })
 
+// Value: protects=two stops on one line of a file that the press loads, behind another stop: the first run of the line is the stop that was declared first, with its values; fails_when=the stops are watched in the order the run's list has after the pause before them, so the chat and the replay show the first run under the second declaration; no_claim=none beyond protects
+test('two stops on one line of a file that comes late pause in the order they were declared', async (context) => {
+  // Arrange: the file of line 1 comes with the press, line 3 is there from the start.
+  const harness = await makeRun(context, [
+    { line: 1 },
+    { line: 1 },
+    { line: 3 },
+  ])
+  let isFileThere = false
+  harness.run['isStopFileLoaded'] = ({ source }): boolean =>
+    isFileThere || source.line === 3
+  await harness.run.prepare()
+  await press(harness, 1)
+  pageRunsLine(harness, 3)
+  const first = await nextPause(harness, 0)
+
+  // Act
+  isFileThere = true
+  await goOn(harness)
+  pageRunsLine(harness, 1)
+  const second = await nextPause(harness, 1)
+  await goOn(harness)
+  pageRunsLine(harness, 1)
+  const third = await nextPause(harness, 2)
+  await goOn(harness)
+  const end = await endOf(harness)
+
+  // Assert
+  assert.deepEqual([first, second, third], [2, 0, 1])
+  assert.deepEqual(end, { failures: [], pauses: [2, 0, 1], notReached: [] })
+})
+
 // Value: protects=a line that is declared twice and never runs is named twice with what is known: the first stop was not reached, the second one was not watched; fails_when=the second one is said to be not reached although no breakpoint of its own ever stood; no_claim=none beyond protects
 test('of a line that is declared twice and never runs, the second stop is named as not watched', async (context) => {
   // Arrange
