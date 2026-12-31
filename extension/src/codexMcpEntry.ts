@@ -1,5 +1,5 @@
 import { mkdir, rm, stat } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { z } from 'zod'
@@ -14,12 +14,14 @@ import {
   PRIVATE_DIRECTORY_MODE,
 } from './constants'
 import { atomicPrivateBytes } from './utils/atomicPrivateBytes'
+import { commentLinesOfTable } from './utils/commentLinesOfTable'
 import { parseToml } from './utils/parseToml'
 import {
   readLinkedFileWithinLimit,
   type LinkedFileRefusal,
 } from './utils/readLinkedFileWithinLimit'
 import { readOwnRecord } from './utils/readOwnRecord'
+import { realPathOfFolder } from './utils/realPathOfFolder'
 import { runMcpProgram } from './utils/runMcpProgram'
 import { SET_UP_AI_CHAT_COMMAND } from './utils/startOverBy'
 import {
@@ -30,6 +32,9 @@ import {
 
 /** The title of the command that takes Codebook's setup out of Codex. */
 const REMOVE_COMMAND_TITLE = 'Codebook: Remove Managed Codex Setup'
+
+/** The table of `config.toml` that holds one table for each MCP server. */
+const SERVERS_TABLE = 'mcp_servers'
 
 /** Where a learner turns a server on or off and removes it, as every sentence names it. */
 const CODEX_SERVER_SETTINGS = 'in Codex (gear, MCP servers)'
@@ -53,7 +58,7 @@ interface CodexEntryRecord {
   pending?: CodexEntryTable
 }
 
-/** The records by the path of the `config.toml` they belong to: a changed `CODEX_HOME` adds a second one, and the removal takes away both entries. */
+/** The records by the {@link recordKeyOf} of the `config.toml` they belong to: a changed `CODEX_HOME` adds a second one, and the removal takes away both entries. */
 type CodexEntryRecords = Record<string, CodexEntryRecord>
 
 /** Whose entry stands in a `config.toml`: Codebook's own by its record, that one turned off by the learner, or another server of that name (also Codebook's own after a change). */
@@ -173,28 +178,20 @@ const asJson = (table: Record<string, unknown>): CodexEntryTable =>
   )
 
 /**
- * Reads the server named codebook out of a `config.toml`, as data and through a link, without running Codex: `codex mcp get` leaves out what tells an untouched entry from one the learner changed, and prints the values of `env`.
- * Called before every decision about the entry and after every command.
- * @param configPath - The file ({@link codexConfigPath}).
- * @returns The entry with every key it has; `'missing'` when the file or the entry does not exist.
- * @throws One sentence that names the file and the case, when the file gives no answer: no read right, no regular file, too large, no UTF-8, no TOML, or another value where a table has to stand.
- * @example await readCodexEntry('/home/me/.codex/config.toml') // => { command: '/usr/bin/node', args: ['/storage/codex-mcp/launcher.cjs', '/storage/agent', 'codex'] }
+ * Reads the bytes of a `config.toml` as text and as a document; called by {@link readCodexConfig}.
+ * @param bytes - What the file holds.
+ * @param configPath - The file, for the refusal.
+ * @returns The text, and the document parsed from it.
+ * @throws One sentence for bytes that are no UTF-8 or no TOML, without a line of the file.
+ * @example parseConfig(Buffer.from('model = "gpt-6.1"'), '/home/me/.codex/config.toml').document // => { model: 'gpt-6.1' }
  */
-export async function readCodexEntry(
+function parseConfig(
+  bytes: Buffer,
   configPath: string,
-): Promise<CodexEntryTable | 'missing'> {
-  const read = await readLinkedFileWithinLimit(
-    configPath,
-    CODEX_CONFIG_MAX_BYTES,
-  )
-  if (read.status === 'absent') return 'missing'
-  if (read.status === 'refused')
-    throw unusableConfig(configPath, UNREADABLE_CONFIG_REASONS[read.refusal])
-  let document: Record<string, unknown>
+): { text: string; document: Record<string, unknown> } {
   try {
-    document = parseToml(
-      new TextDecoder('utf-8', { fatal: true }).decode(read.bytes),
-    )
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return { text, document: parseToml(text) }
   } catch (error) {
     // The decoder throws a TypeError; the parser's own text quotes the file.
     throw unusableConfig(
@@ -204,18 +201,80 @@ export async function readCodexEntry(
         : 'it is not valid TOML',
     )
   }
-  const servers = document.mcp_servers
-  if (servers === undefined) return 'missing'
+}
+
+/** A `config.toml` as Codebook reads it before a command that changes it: the server named codebook with every key it has, and the whole text, in which the learner's comments stand. A file that does not exist has no text. */
+interface CodexConfig {
+  entry: CodexEntryTable | 'missing'
+  text: string
+}
+
+/**
+ * Reads a `config.toml`, as data and through a link, without running Codex: `codex mcp get` leaves out what tells an untouched entry from one the learner changed, and prints the values of `env`.
+ * Called before every decision about the entry, and by {@link readCodexEntry}.
+ * @param configPath - The file ({@link codexConfigPath}).
+ * @returns See {@link CodexConfig}.
+ * @throws One sentence that names the file and the case, when the file gives no answer: no read right, no regular file, too large, no UTF-8, no TOML, or another value where a table has to stand.
+ * @example await readCodexConfig('/home/me/.codex/config.toml') // => { entry: 'missing', text: 'model = "gpt-6.1"\n' }
+ */
+async function readCodexConfig(configPath: string): Promise<CodexConfig> {
+  const read = await readLinkedFileWithinLimit(
+    configPath,
+    CODEX_CONFIG_MAX_BYTES,
+  )
+  if (read.status === 'absent') return { entry: 'missing', text: '' }
+  if (read.status === 'refused')
+    throw unusableConfig(configPath, UNREADABLE_CONFIG_REASONS[read.refusal])
+  const { text, document } = parseConfig(read.bytes, configPath)
+  const servers = document[SERVERS_TABLE] ?? {}
   if (!isTable(servers))
     throw unusableConfig(configPath, 'its mcp_servers is not a table')
-  if (!Object.hasOwn(servers, CLAUDE_MCP_SERVER_NAME)) return 'missing'
+  if (!Object.hasOwn(servers, CLAUDE_MCP_SERVER_NAME))
+    return { entry: 'missing', text }
   const entry = servers[CLAUDE_MCP_SERVER_NAME]
   if (!isTable(entry))
     throw unusableConfig(
       configPath,
       `its mcp_servers.${CLAUDE_MCP_SERVER_NAME} is not a table`,
     )
-  return asJson(entry)
+  return { entry: asJson(entry), text }
+}
+
+/**
+ * Reads the server named codebook out of a `config.toml`; called after every command, whose exit code does not say what it did.
+ * @param configPath - The file ({@link codexConfigPath}).
+ * @returns The entry with every key it has; `'missing'` when the file or the entry does not exist.
+ * @throws As {@link readCodexConfig}.
+ * @example await readCodexEntry('/home/me/.codex/config.toml') // => { command: '/usr/bin/node', args: ['/storage/codex-mcp/launcher.cjs', '/storage/agent', 'codex'] }
+ */
+export const readCodexEntry = async (
+  configPath: string,
+): Promise<CodexEntryTable | 'missing'> =>
+  (await readCodexConfig(configPath)).entry
+
+/**
+ * Refuses a command of Codex's program that would delete comments of the learner: it drops those directly above a server and inside it together with the server's lines, and says nothing.
+ * Called right before `codex mcp add` replaces Codebook's own entry and right before `codex mcp remove`.
+ * @param text - The file's text.
+ * @param configPath - The file, for the sentence.
+ * @param command - The command of Codebook that the learner runs again.
+ * @throws One sentence with the lines of the comments, which are never quoted: a server that was commented out can hold a credential.
+ * @example refuseToLoseComments('# mine\n[mcp_servers.codebook]\n…', '/home/me/.codex/config.toml', REMOVE_COMMAND_TITLE) // throws "… has a comment directly above Codebook's MCP server or inside it (line 1) …"
+ */
+function refuseToLoseComments(
+  text: string,
+  configPath: string,
+  command: string,
+): void {
+  const lines = commentLinesOfTable(text, SERVERS_TABLE, CLAUDE_MCP_SERVER_NAME)
+  if (lines.length === 0) return
+  const [where, them] =
+    lines.length === 1
+      ? [`a comment (line ${lines[0]})`, 'it']
+      : [`comments (lines ${lines[0]} to ${lines.at(-1)})`, 'them']
+  throw new Error(
+    `${configPath} has ${where} directly above Codebook's MCP server or inside it, and Codex can delete ${them} when it changes or removes the server, so Codebook changed nothing there. Move ${them} to the end of the file, then run ${command} again.`,
+  )
 }
 
 /** Tells whether a tool's table holds the learner's permission and nothing else, which is what "Always allow" writes. @example isPermissionAlone({ approval_mode: 'approve' }) // => true */
@@ -326,6 +385,15 @@ export function codexEntryState(
 const codexRecordPath = (storageRoot: string): string =>
   join(claudeMcpFolder(storageRoot, CODEX_LAUNCHER_HOST), 'entry.json')
 
+/**
+ * Names a `config.toml` in Codebook's record by the real path of its folder, so one file has one record, whether `CODEX_HOME` leads to the folder through a link or nothing does.
+ * @param configPath - The file as this window spells it.
+ * @returns The key, the same before and after Codex makes a folder that is missing.
+ * @example await recordKeyOf('/home/me/link-to-codex/config.toml') // => '/home/me/.codex/config.toml'
+ */
+const recordKeyOf = async (configPath: string): Promise<string> =>
+  join(await realPathOfFolder(dirname(configPath)), basename(configPath))
+
 /** The shape of the record ({@link CodexEntryRecords}). */
 const recordsSchema = z.record(
   z.string(),
@@ -335,7 +403,7 @@ const recordsSchema = z.record(
 /**
  * Reads what Codebook knows of its entries in Codex's configuration.
  * @param storageRoot - Codebook's private storage.
- * @returns The records by the path of their file; none for a missing record and for one of another shape.
+ * @returns The records by the {@link recordKeyOf} of their file; none for a missing record and for one of another shape.
  * @throws A sentence that names the record when it exists and cannot be read, so no command takes Codebook's own entry for the learner's.
  * @example await readRecords('/storage') // => { '/home/me/.codex/config.toml': { table: { command: '/usr/bin/node', args: [...] } } }
  */
@@ -368,8 +436,9 @@ async function writeRecord(
   configPath: string,
   record: CodexEntryRecord | undefined,
 ): Promise<void> {
-  const { [configPath]: _replaced, ...records } = await readRecords(storageRoot)
-  if (record) records[configPath] = record
+  const key = await recordKeyOf(configPath)
+  const { [key]: _replaced, ...records } = await readRecords(storageRoot)
+  if (record) records[key] = record
   const path = codexRecordPath(storageRoot)
   if (Object.keys(records).length === 0) return rm(path, { force: true })
   await mkdir(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
@@ -470,26 +539,27 @@ async function assertCodexHome({
  * @param spec - The entry to write.
  * @param storageRoot - Codebook's private storage.
  * @param place - The file it goes to.
- * @param standing - What the first look found: nothing, or Codebook's own entry that this one replaces.
- * @throws One sentence when the entry is another one at the second look (nothing was written then), or does not stand after the command.
- * @example await writeEntry(program, spec, '/storage', place, 'missing')
+ * @param standing - What the first look found: no entry, or Codebook's own that this one replaces.
+ * @throws One sentence when the file is another one at the second look (nothing was written then), or the entry does not stand after the command.
+ * @example await writeEntry(program, spec, '/storage', place, { entry: 'missing', text: '' })
  */
 async function writeEntry(
   program: string,
   spec: StdioEntrySpec,
   storageRoot: string,
   place: CodexPlace,
-  standing: CodexEntryTable | 'missing',
+  standing: CodexConfig,
 ): Promise<void> {
   const { configPath } = place
-  const before = standing === 'missing' ? undefined : { table: standing }
+  const before =
+    standing.entry === 'missing' ? undefined : { table: standing.entry }
   // Written first, so an entry that Codex writes before Codebook stops is still known as Codebook's.
   await writeRecord(storageRoot, configPath, {
     ...before,
     pending: { command: spec.command, args: spec.args },
   })
-  const now = await readCodexEntry(configPath)
-  if (!isDeepStrictEqual(now, standing)) {
+  const now = await readCodexConfig(configPath)
+  if (now.text !== standing.text) {
     await writeRecord(storageRoot, configPath, before)
     throw new Error(
       `${configPath} changed while Codebook set up its MCP server, so Codebook wrote nothing there. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
@@ -500,8 +570,13 @@ async function writeEntry(
   const written = await readCodexEntry(configPath)
   if (written === 'missing' || !runsSpec(written, spec)) {
     await writeRecord(storageRoot, configPath, before)
+    // The command below would replace a server that another program wrote in this moment.
+    const isAnotherServer =
+      codexEntryState(written, before, spec).state === 'other'
     throw new Error(
-      `Codebook asked Codex to add its MCP server, and ${configPath} does not hold it. To see why, run this command yourself in a terminal: \`${manualCommand(program, args, place)}\`. Then run ${SET_UP_AI_CHAT_COMMAND} again.`,
+      isAnotherServer
+        ? KEPT_BY_SETUP.other(configPath)
+        : `Codebook asked Codex to add its MCP server, and ${configPath} does not hold it. To see why, run this command yourself in a terminal: \`${manualCommand(program, args, place)}\`. Then run ${SET_UP_AI_CHAT_COMMAND} again.`,
     )
   }
   await writeRecord(storageRoot, configPath, { table: written })
@@ -515,7 +590,7 @@ async function writeEntry(
  * @param storageRoot - Codebook's private storage, which holds the record.
  * @param place - The home folder and the `config.toml`.
  * @returns `added` where none stood, `renewed` for Codebook's own entry that ran another Node or storage, `current` when it already stood.
- * @throws One sentence for each entry that Codebook keeps ({@link KEPT_BY_SETUP}), for a `CODEX_HOME` without a folder, for a file that gives no answer, and for a command that did not write the entry.
+ * @throws One sentence for each entry that Codebook keeps ({@link KEPT_BY_SETUP}), for comments that Codex would delete with its own old one ({@link refuseToLoseComments}), for a `CODEX_HOME` without a folder, for a file that gives no answer, and for a command that did not write the entry.
  * @example await ensureCodexMcpEntry(program, spec, '/storage', { homeRoot: '/home/me', configPath: '/home/me/.codex/config.toml' }) // => 'added'
  */
 export async function ensureCodexMcpEntry(
@@ -526,17 +601,20 @@ export async function ensureCodexMcpEntry(
 ): Promise<'added' | 'renewed' | 'current'> {
   const { configPath } = place
   await assertCodexHome(place)
-  const record = (await readRecords(storageRoot))[configPath]
-  const standing = await readCodexEntry(configPath)
-  const { state, hasPermissions } = codexEntryState(standing, record, spec)
+  const record = (await readRecords(storageRoot))[await recordKeyOf(configPath)]
+  const standing = await readCodexConfig(configPath)
+  const { entry } = standing
+  const { state, hasPermissions } = codexEntryState(entry, record, spec)
   if (state === 'wanted') {
     // Codex wrote the entry, and Codebook stopped before it could confirm that.
-    if (record?.pending && standing !== 'missing')
-      await writeRecord(storageRoot, configPath, { table: standing })
+    if (record?.pending && entry !== 'missing')
+      await writeRecord(storageRoot, configPath, { table: entry })
     return 'current'
   }
   if (state === 'turned-off' || state === 'other')
     throw new Error(KEPT_BY_SETUP[state](configPath))
+  // Before the sentence about permissions too: it sends the learner to Codex's own removal, which deletes the same comments.
+  refuseToLoseComments(standing.text, configPath, SET_UP_AI_CHAT_COMMAND)
   if (hasPermissions) throw new Error(KEPT_BY_SETUP.permissions(configPath))
   await writeEntry(program, spec, storageRoot, place, standing)
   return state === 'missing' ? 'added' : 'renewed'
@@ -560,7 +638,7 @@ const KEPT_BY_REMOVAL: Record<
  * @param place - The file.
  * @param record - What Codebook knows of its entry there; `undefined` when it added none.
  * @returns See {@link CodexEntryRemoval}.
- * @throws One sentence for an entry that Codebook keeps, a file that gives no answer, a missing program and a command that left the entry.
+ * @throws One sentence for an entry that Codebook keeps, comments that Codex would delete with it, a file that gives no answer, a missing program and a command that left the entry.
  * @example await removeFrom(program, '/storage', place, { table }) // => { entry: 'removed', hadPermissions: false }
  */
 async function removeFrom(
@@ -570,16 +648,19 @@ async function removeFrom(
   record: CodexEntryRecord | undefined,
 ): Promise<CodexEntryRemoval> {
   const { configPath } = place
-  const read = readCodexEntry(configPath)
+  const read = readCodexConfig(configPath)
   // Without a record there is nothing of Codebook's to find, so a file that cannot be read holds nothing up.
-  const standing = await (record ? read : read.catch(() => 'missing' as const))
-  if (standing === 'missing') {
+  const { entry, text } = await (record
+    ? read
+    : read.catch(() => ({ entry: 'missing' as const, text: '' })))
+  if (entry === 'missing') {
     if (record) await writeRecord(storageRoot, configPath, undefined)
     return { entry: record ? 'gone' : 'not-installed' }
   }
-  const { server, hasPermissions } = splitChoices(standing)
+  const { server, hasPermissions } = splitChoices(entry)
   const owner = ownerOf(server, record)
   if (owner !== 'own') throw new Error(KEPT_BY_REMOVAL[owner](configPath))
+  refuseToLoseComments(text, configPath, REMOVE_COMMAND_TITLE)
   if (!program)
     throw new Error(
       `Codebook could not take its MCP server named ${CLAUDE_MCP_SERVER_NAME} out of ${configPath}: the Codex extension's own program does not answer. Remove the server ${CODEX_SERVER_SETTINGS}, then run ${REMOVE_COMMAND_TITLE} again.`,
@@ -613,15 +694,17 @@ export async function removeCodexMcpEntry(
   const records = await readRecords(storageRoot)
   const removals: CodexEntryRemoval[] = []
   const refusals: string[] = []
+  const ownKey = await recordKeyOf(place.configPath)
   // One after the other: each writes the one record file.
-  for (const configPath of new Set([place.configPath, ...Object.keys(records)]))
+  for (const key of new Set([ownKey, ...Object.keys(records)]))
     try {
       removals.push(
         await removeFrom(
           program,
           storageRoot,
-          { ...place, configPath },
-          records[configPath],
+          // This window's file is named as the learner knows it.
+          key === ownKey ? place : { ...place, configPath: key },
+          records[key],
         ),
       )
     } catch (error) {
@@ -661,7 +744,7 @@ export async function ownCodexCommand(
   storageRoot: string,
   configPath: string,
 ): Promise<string | undefined> {
-  const record = (await readRecords(storageRoot))[configPath]
+  const record = (await readRecords(storageRoot))[await recordKeyOf(configPath)]
   if (!record) return undefined
   const standing = await readCodexEntry(configPath).catch(() => 'missing')
   if (typeof standing === 'string') return undefined

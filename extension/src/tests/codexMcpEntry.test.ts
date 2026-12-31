@@ -241,21 +241,32 @@ for (const { what, entry } of [
     },
   )
 
-// Value: protects=a server that another program adds under the same name while Codebook sets up: the second look finds it, so codex mcp add, which would overwrite it, never runs; fails_when=Codebook decides by its first look alone; no_claim=the moment between that look and Codex's own write, which the README names; seam=the write of the record, which stands between the two looks
-test(
-  'Codex setup does not overwrite a server that appears while it runs',
-  POSIX_ONLY,
-  async (context) => {
+for (const { what, before, meanwhile } of [
+  {
+    what: 'overwrite a server that appears while it runs',
+    before: '',
+    meanwhile: '[mcp_servers.codebook]\ncommand = "their-server"\n',
+  },
+  {
+    what: 'delete a comment that the learner saves while it runs',
+    before: ENTRY,
+    meanwhile: `# mine\n${ENTRY}`,
+  },
+])
+  // Value: protects=what another program or the learner writes into config.toml while Codebook sets up: the second look finds it, so codex mcp add, which would overwrite the server or delete the comment, never runs; fails_when=Codebook decides by its first look alone; no_claim=the moment between that look and Codex's own write, which the README names; seam=the write of the record, which stands between the two looks
+  test(`Codex setup does not ${what}`, POSIX_ONLY, async (context) => {
     // Arrange
     const codex = await fixture(context)
-    const foreign = '[mcp_servers.codebook]\ncommand = "their-server"\n'
+    await codex.setUp()
+    await codex.setConfig(before)
+    const recordBefore = await codex.record()
     const entry = await loadModule<typeof CodexMcpEntryModule>(
       resolve(__dirname, '../codexMcpEntry.js'),
       {
         './utils/atomicPrivateBytes': {
           atomicPrivateBytes: async (path: string, text: string) => {
             await atomicPrivateBytes.atomicPrivateBytes(path, text)
-            await codex.setConfig(foreign)
+            await codex.setConfig(meanwhile)
           },
         },
       },
@@ -263,15 +274,40 @@ test(
     )
     // Act
     const refusal = await entry
-      .ensureCodexMcpEntry(codex.program, SPEC, codex.storageRoot, codex.place)
+      .ensureCodexMcpEntry(
+        codex.program,
+        NEXT_NODE_SPEC,
+        codex.storageRoot,
+        codex.place,
+      )
       .then(() => 'set up', thrownMessage)
     // Assert
     assert.equal(
       refusal,
       `${codex.place.configPath} changed while Codebook set up its MCP server, so Codebook wrote nothing there. Run Codebook: Set Up AI Chat again.`,
     )
-    assert.equal(await codex.config(), foreign)
-    assert.deepEqual(await codex.verbs(), [])
+    assert.equal(await codex.config(), meanwhile)
+    assert.deepEqual(await codex.verbs(), ['add'])
+    assert.deepEqual(await codex.record(), before ? recordBefore : undefined)
+  })
+
+// Value: protects=a server that another program writes over Codebook's in the moment in which Codex adds it: the learner is not sent to a command that replaces that server without a question; fails_when=the read-back says only that Codebook's entry is missing and names codex mcp add as the way on
+test(
+  'Codex setup that lost to another server under its name keeps that server and says so',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const codex = await fixture(context)
+    const theirs = '[mcp_servers.codebook]\ncommand = "their-server"\n'
+    await codex.fail({ overwrittenWith: theirs })
+    // Act
+    const refusal = await codex.refusedSetUp()
+    // Assert
+    assert.equal(
+      refusal,
+      `${codex.place.configPath} already has an MCP server named codebook that is not the one Codebook added: it is yours, it was changed since, or the Codebook of another VS Code profile added it. Codebook keeps it. To let Codebook set it up, remove that server in Codex (gear, MCP servers), then run Codebook: Set Up AI Chat again.`,
+    )
+    assert.equal(await codex.config(), theirs)
     assert.equal(await codex.record(), undefined)
   },
 )

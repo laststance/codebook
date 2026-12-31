@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
@@ -94,6 +94,36 @@ test(
         undefined,
       ],
     )
+  },
+)
+
+// Value: protects=a learner whose CODEX_HOME is a link to ~/.codex and who runs the removal in a window without it: that is one file with one entry of Codebook's, so the removal takes it away and says so; fails_when=the entry is known by the spelling of the path, so the removal calls it the learner's and then removes it all the same, or a folder that Codex only made with the entry counts as another one afterwards
+test(
+  'Codex removal knows its entry again when the same folder is reached by another name',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const codex = await createFakeCodex(context, 'link to codex')
+    const usual = {
+      ...codex.place,
+      configPath: codexConfigPath(undefined, codex.homeRoot),
+    }
+    const run = (place: typeof usual) =>
+      ensureCodexMcpEntry(codex.program, SPEC, codex.storageRoot, place)
+    const remove = () =>
+      removeCodexMcpEntry(codex.program, codex.storageRoot, usual)
+    // Act: the first setup makes ~/.codex, the second one goes through the link
+    const first = await run(usual)
+    const madeByCodex = await remove()
+    await symlink(dirname(usual.configPath), dirname(codex.place.configPath))
+    const throughLink = await run(codex.place)
+    const removal = await remove()
+    // Assert
+    assert.deepEqual([first, throughLink], ['added', 'added'])
+    assert.deepEqual(madeByCodex, { entry: 'removed', hadPermissions: false })
+    assert.deepEqual(removal, { entry: 'removed', hadPermissions: false })
+    assert.doesNotMatch(await codex.config(usual.configPath), /codebook/)
+    assert.equal(await codex.record(), undefined)
   },
 )
 

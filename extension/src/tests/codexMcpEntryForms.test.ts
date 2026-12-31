@@ -61,32 +61,77 @@ test(
   },
 )
 
-// Value: protects=a comment that the learner wrote into Codebook's entry changes nothing about whose entry it is; fails_when=the entry is compared as text and the removal refuses its own entry
-test(
-  'a comment inside Codebook’s own entry does not make it foreign',
-  POSIX_ONLY,
-  async (context) => {
-    // Arrange
-    const codex = await createFakeCodex(context)
-    await ensureCodexMcpEntry(
-      codex.program,
-      SPEC,
-      codex.storageRoot,
-      codex.place,
-    )
-    await codex.setConfig(
-      (await codex.config()).replace('args', '# starts Codebook\nargs'),
-    )
-    // Act
-    const removal = await removeCodexMcpEntry(
-      codex.program,
-      codex.storageRoot,
-      codex.place,
-    )
-    // Assert
-    assert.deepEqual(removal, { entry: 'removed', hadPermissions: false })
+/** A server that the learner turned off by comments, as it stands above Codebook's entry after the setup. */
+const COMMENTED_OUT_SERVER = `# [mcp_servers.docs]
+# command = "docs"
+# env = { TOKEN = "not-for-any-sentence" }
+`
+const ENTRY = `[mcp_servers.codebook]
+command = "/usr/bin/node"
+args = ["/launcher.cjs", "/agent", "codex"]
+`
+
+for (const { what, config, where, them, comments } of [
+  {
+    what: 'a server commented out directly above Codebook’s',
+    config: `model = "gpt-6.1"\n\n${COMMENTED_OUT_SERVER}\n${ENTRY}`,
+    where: 'comments (lines 3 to 5)',
+    them: 'them',
+    comments: COMMENTED_OUT_SERVER,
   },
-)
+  {
+    what: 'a note inside Codebook’s',
+    config: ENTRY.replace('args', '# starts Codebook\nargs'),
+    where: 'a comment (line 3)',
+    them: 'it',
+    comments: '# starts Codebook\n',
+  },
+  {
+    // The sentence about permissions would send the learner to Codex's own removal, which deletes the comment as well.
+    what: 'a note above a permission inside Codebook’s',
+    config: `${ENTRY}\n# never ask\n[mcp_servers.codebook.tools.codebook_start]\napproval_mode = "approve"\n`,
+    where: 'a comment (line 5)',
+    them: 'it',
+    comments: '# never ask\n',
+  },
+])
+  // Value: protects=a learner's comment lines in config.toml: Codex deletes those directly above a server and inside it when it replaces or removes the server, so Codebook runs no command and says which lines and what to do, and what it says works: the comments are still there after the renewal and after the removal; fails_when=either command runs while such a comment stands (a server that was commented out is gone with its env line), a comment is quoted in the sentence (it can hold a token), or the way out leads to the same refusal
+  test(
+    `Codex setup and removal keep ${what}, and finish once it stands at the end of the file`,
+    POSIX_ONLY,
+    async (context) => {
+      // Arrange
+      const codex = await createFakeCodex(context)
+      const { configPath } = codex.place
+      const nextNode = { ...SPEC, command: '/opt/node/bin/node' }
+      const setUp = (spec: typeof SPEC) =>
+        ensureCodexMcpEntry(codex.program, spec, codex.storageRoot, codex.place)
+      const remove = () =>
+        removeCodexMcpEntry(codex.program, codex.storageRoot, codex.place)
+      await setUp(SPEC)
+      await codex.setConfig(config)
+      // Act
+      const again = await setUp(SPEC)
+      const renewal = await setUp(nextNode).then(() => 'renewed', thrownMessage)
+      const removal = await remove().then(() => 'removed', thrownMessage)
+      // Assert
+      const sentence = (command: string): string =>
+        `${configPath} has ${where} directly above Codebook's MCP server or inside it, and Codex can delete ${them} when it changes or removes the server, so Codebook changed nothing there. Move ${them} to the end of the file, then run ${command} again.`
+      assert.equal(again, 'current')
+      assert.equal(renewal, sentence('Codebook: Set Up AI Chat'))
+      assert.equal(removal, sentence('Codebook: Remove Managed Codex Setup'))
+      assert.equal(await codex.config(), config)
+      assert.deepEqual(await codex.verbs(), ['add'])
+      // Act: do what the sentences say
+      await codex.setConfig(ENTRY + comments)
+      const renewed = await setUp(nextNode)
+      const removed = await remove()
+      // Assert
+      assert.equal(renewed, 'renewed')
+      assert.deepEqual(removed, { entry: 'removed', hadPermissions: false })
+      assert.equal(await codex.config(), comments)
+    },
+  )
 
 // Value: protects=a config.toml that is a link into the learner's dotfiles: Codebook reads what it leads to, Codex writes there, and the link stays; fails_when=the link counts as a missing file, or is replaced
 test(

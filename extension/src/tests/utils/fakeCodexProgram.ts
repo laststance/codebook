@@ -1,6 +1,6 @@
 // A stand-in for the program of the Codex extension and the folders it works on, for the tests of the Codex setup: no test ever runs the real program or reads the learner's own ~/.codex.
 
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -22,6 +22,8 @@ interface FakeCodexFailures {
   addNothing?: number
   /** `add` writes the entry and exits with 1 then. */
   failAfterAdd?: boolean
+  /** `add` runs, and another program then writes this text over the whole file. */
+  overwrittenWith?: string
   /** `add` writes this line into the entry, too, as a newer Codex may. */
   addedLine?: string
   /** `remove` changes nothing and exits 0. */
@@ -33,7 +35,7 @@ interface FakeCodexFailures {
 }
 
 /**
- * The stand-in's text. What it does to `config.toml` is what the real program did (0.180.0-alpha.5.1, run with folders of its own): `add` replaces the whole table of a server of that name without a question, with its subtables, and keeps every other line; `remove` of an unknown name exits 0; `get` exits 1 for a missing server and for a broken file, whose line it prints; line ends become `\n`; a link is followed; `CODEX_HOME` has to name a folder. It edits the table form alone, `[mcp_servers.codebook]`, which is the one it writes.
+ * The stand-in's text. What it does to `config.toml` is what the real program did (0.180.0-alpha.5.1, run with folders of its own): `add` replaces the whole table of a server of that name without a question, with its subtables, and keeps every other line but the comments that stand directly above one of these tables, blank lines between or not, which go with it as those inside it do (a comment after the last value of a table belongs to what follows, or to the end of the file, and stays); `remove` of an unknown name exits 0; `get` exits 1 for a missing server and for a broken file, whose line it prints; line ends become `\n`; a link is followed; `CODEX_HOME` has to name a folder. It edits the table form alone, `[mcp_servers.codebook]`, which is the one it writes.
  * @param log - Where each call is noted.
  * @param failures - The file with the {@link FakeCodexFailures}.
  */
@@ -58,26 +60,35 @@ const write = (next) => {
   fs.mkdirSync(home, { recursive: true })
   fs.writeFileSync(fs.existsSync(file) ? fs.realpathSync(file) : file, next)
 }
-// The lines of the server's table and of its subtables, up to the next table of another name.
+// The lines without the server's tables and without the comments that Codex drops with them, and the comments at the end of the file, which no table owns.
 const withoutServer = () => {
   let isServer = false
-  return text.split('\\n').filter((line) => {
+  let comments = []
+  const kept = []
+  for (const line of text.split('\\n')) {
+    if (/^\\s*(#|$)/.test(line)) { comments.push(line); continue }
     if (line.startsWith('[')) isServer = /^\\[mcp_servers\\.codebook[.\\]]/.test(line)
-    return !isServer
-  }).join('\\n')
+    if (!isServer) kept.push(...comments, line)
+    comments = []
+  }
+  return { kept: kept.join('\\n'), end: comments.join('\\n').trimEnd() }
 }
 const [, verb] = args
 if (verb === 'add') {
   if (failures.addNothing !== undefined) process.exit(failures.addNothing)
   const [command, ...rest] = args.slice(args.indexOf('--') + 1)
-  const kept = withoutServer().trimEnd()
+  const { kept, end } = withoutServer()
   const entry = ['[mcp_servers.codebook]', 'command = ' + JSON.stringify(command), 'args = [' + rest.map((argument) => JSON.stringify(argument)).join(', ') + ']', failures.addedLine]
-  write((kept ? kept + '\\n\\n' : '') + entry.filter(Boolean).join('\\n') + '\\n')
+  write((kept ? kept + '\\n\\n' : '') + [...entry, end].filter(Boolean).join('\\n') + '\\n')
+  if (failures.overwrittenWith) write(failures.overwrittenWith)
   console.log("Added global MCP server 'codebook'.")
   process.exit(failures.failAfterAdd ? 1 : 0)
 }
 if (verb === 'remove') {
-  if (!failures.removeNothing && document.mcp_servers?.codebook) write(withoutServer().trimEnd() + '\\n')
+  if (!failures.removeNothing && document.mcp_servers?.codebook) {
+    const { kept, end } = withoutServer()
+    write([kept, end].filter(Boolean).join('\\n') + '\\n')
+  }
   process.exit(0)
 }
 if (failures.failGet) fail(failures.failGet)
@@ -100,7 +111,10 @@ export async function createFakeCodex(
   context: { after: (callback: () => Promise<void>) => void },
   codexHome?: string,
 ) {
-  const directory = await mkdtemp(join(tmpdir(), 'codebook-codex-'))
+  // The real path, by which Codebook's record names a config.toml.
+  const directory = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-codex-')),
+  )
   context.after(() => removeTestFolder(directory))
   const homeRoot = join(directory, 'home'),
     storageRoot = join(directory, 'storage'),
