@@ -43,11 +43,20 @@ import {
   type ClaudeCodeSetupInput,
 } from './claudeCodeSetup'
 import {
+  codexRemovalMessage,
+  ensureCodexWikiSkill,
+  refreshCodex,
+  removeCodexSetup,
+  setUpCodex,
+  type CodexSetupInput,
+} from './codexSetup'
+import {
   AGENT_STORAGE_DIRECTORY,
   API_VERSION,
   CANCEL_WIKI_RUN_COMMAND,
   CHANGE_WIKI_LOCATION_ACTION,
   CLAUDE_CODE_EXTENSION_ID,
+  CODEX_EXTENSION_ID,
   CONNECTION_DESCRIPTOR_SUFFIX,
   EXTENSION_VERSION,
   GENERATE_ANYWAY_ACTION,
@@ -75,7 +84,6 @@ import {
   WIKI_CURSOR_TERMINATION_GRACE_MS,
   WIKI_DEVIN_PANEL_BUSY_SENTENCE,
   WIKI_DEVIN_PANEL_STALLED_SENTENCE,
-  WIKI_CLAUDE_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
   WIKI_DEVIN_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
   WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
   WIKI_DEVIN_WATCH_TOOLTIP,
@@ -224,6 +232,7 @@ import {
 import { continueAfterLateRead } from './utils/continueAfterLateRead'
 import { createExclusiveEditorPanelGuard } from './utils/createExclusiveEditorPanelGuard'
 import { createSavedSessionStore } from './utils/createSavedSessionStore'
+import { createSideChatSetup } from './utils/createSideChatSetup'
 import { createWikiChatChoice } from './utils/createWikiChatChoice'
 import {
   currentStorageOwner,
@@ -375,6 +384,10 @@ import { settledWithin } from './utils/settledWithin'
 import { shouldRegisterMcpProvider } from './utils/shouldRegisterMcpProvider'
 import { showPlainNotice, type NoticeSeverity } from './utils/showPlainNotice'
 import { showWikiChatWatchStatus } from './utils/showWikiChatWatchStatus'
+import {
+  CLAUDE_SETUP_WORDS,
+  CODEX_SETUP_WORDS,
+} from './utils/sideChatSetupWords'
 import { skillCommandOf } from './utils/skillCommandOf'
 import { skillHostLabel, type SkillHost } from './utils/skillHost'
 import { sleepUntilAborted } from './utils/sleepUntilAborted'
@@ -533,9 +546,6 @@ export function activate(
   let devinRemovalsInFlight = 0
   /** Active AbortController for the skill step of a Browser Q&A question in Devin Local or Claude Code, so the removal of that skill and a closing window can abort and await it alongside Generate/Update skill steps. */
   let questionSkillStepStop: AbortController | undefined
-  /** How many removals of the Claude Code setup the learner confirmed in this window, and how many of them still run; a Wiki request compares the first with its own start, so its skill step never installs again what the learner just removed. */
-  let claudeRemovalsBegun = 0
-  let claudeRemovalsInFlight = 0
   /** The Set Up AI Chat command of this Antigravity window that has not answered yet, which a second command joins and the removal waits for; a command whose write of the saved setup outlasted {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} has answered, while its run goes on in the saved setup's queue as {@link antigravityBackgroundSetup} ({@link answerAntigravitySetup}). */
   let antigravitySetup: Promise<void> | undefined
   /** The run of this window's Antigravity setup whose command answered with {@link ANTIGRAVITY_SETUP_SAVE_PENDING_SENTENCE} while its write of the saved setup still waited, until that run settled and wrote its end to the Output ({@link keepAntigravitySetupInBackground}); while it is set, Set Up AI Chat refuses at once ({@link setupAntigravityChat}), as {@link devinBackgroundWork} makes Devin Desktop's setup refuse. */
@@ -672,7 +682,12 @@ export function activate(
     extensionId: CLAUDE_CODE_EXTENSION_ID,
     contextKey: 'codebook.hasClaudeCode',
   })
-  context.subscriptions.push(claudeCode)
+  // The same for the Codex extension.
+  const codex = trackChatExtension(vscode, editorKind, {
+    extensionId: CODEX_EXTENSION_ID,
+    contextKey: 'codebook.hasCodex',
+  })
+  context.subscriptions.push(claudeCode, codex)
   /** The editor host as the LLM Wiki code names it ({@link WikiUpdateHost}). */
   const wikiHost: WikiUpdateHost = wikiHostOf(editorKind)
   /** Which chat of a VS Code window gets its Wiki requests: Copilot Chat or the Claude Code extension. */
@@ -3177,11 +3192,10 @@ export function activate(
     devinSetup = tracked
     return tracked
   }
-  /** What the Claude Code setup reads from this window each time it runs: the install folders, Codebook's private storage, the opened folders (for a project's own `codebook` server) and the lookup of the external Node. @example await setUpClaudeCode(claudeSetupInput()) */
-  const claudeSetupInput = (): ClaudeCodeSetupInput => ({
+  /** What the setups of the Claude Code and the Codex extension both read from this window each time they run: the install folder, Codebook's private storage, the opened folders (for a project's own `codebook` server) and the lookup of the external Node. @example await setUpClaudeCode({ ...sideChatSetupInput(), claudeExtensionPath: undefined }) */
+  const sideChatSetupInput = () => ({
     extensionPath: context.extensionPath,
     storageRoot: context.globalStorageUri.fsPath,
-    claudeExtensionPath: claudeCode.current()?.extensionPath,
     workspaceFolders: (vscode.workspace.workspaceFolders ?? []).map(
       (folder) => folder.uri.fsPath,
     ),
@@ -3189,75 +3203,65 @@ export function activate(
     allowHomeDirectorySymlinks:
       skillDeploymentOptions().allowHomeDirectorySymlinks,
   })
-  /** Sets the Claude Code extension up beside Copilot Chat when this VS Code window has it installed; a refusal is one warning, never a failure of the Copilot setup that ran before. A project that declares its own `codebook` server gets one more warning after the ready message. @example await setUpClaudeIfInstalled() */
-  const setUpClaudeIfInstalled = async (): Promise<void> => {
-    if (!claudeCode.current()) return
-    try {
-      const { projectServerNotice } = await setUpClaudeCode(claudeSetupInput())
-      void showNotice('information', aiChatReadyMessage('claude'))
-      if (projectServerNotice) void showNotice('warning', projectServerNotice)
-    } catch (error) {
-      void showNotice(
-        'warning',
-        noticeWithSetupStep(
-          'Codebook could not set up the Claude Code extension',
-          error,
-          `Run ${SET_UP_AI_CHAT_COMMAND} again.`,
-        ),
-      )
-    }
-  }
-  /** Brings an earlier Claude Code setup to this installation at window load: the launcher's pointer follows this installation and the skill is checked, with no `claude` command; a window that never ran the setup changes nothing. @example void refreshClaudeSetupAtLoad() */
-  const refreshClaudeSetupAtLoad = async (): Promise<void> => {
-    // Only a VS Code window can have the Claude Code setup: Cursor, Devin Desktop and Antigravity have their own chats.
-    if (editorKind !== 'vscode') return
-    try {
-      await refreshClaudeCode(claudeSetupInput())
-    } catch (error) {
-      void showNotice(
-        'warning',
-        noticeWithSetupStep(
-          'Codebook could not refresh its Claude Code setup',
-          error,
-          `Run ${SET_UP_AI_CHAT_COMMAND} again.`,
-        ),
-      )
-    }
-  }
-  /** Settles once every Set Up AI Chat run of this VS Code window so far, its Copilot Chat part and its Claude Code step, has settled, whatever its outcome; never rejects. {@link setupAiChat} extends it with each new run, so a later run that ends early never hides an earlier one that still runs, and {@link removeClaudeSetup} waits for it after the learner confirmed, so no earlier setup installs again what the removal took away. */
+  /** What the Claude Code setup reads from this window: the shared input and the folder of that extension. @example await setUpClaudeCode(claudeSetupInput()) */
+  const claudeSetupInput = (): ClaudeCodeSetupInput => ({
+    ...sideChatSetupInput(),
+    claudeExtensionPath: claudeCode.current()?.extensionPath,
+  })
+  /** What the Codex setup reads from this window: the shared input, the folder of that extension and the folder of Codex's configuration that the editor's environment names. @example await setUpCodex(codexSetupInput()) */
+  const codexSetupInput = (): CodexSetupInput => ({
+    ...sideChatSetupInput(),
+    codexExtensionPath: codex.current()?.extensionPath,
+    codexHome: process.env.CODEX_HOME,
+  })
+  /** Settles once every Set Up AI Chat run of this VS Code window so far, its Copilot Chat part and the steps of the chats after it, has settled, whatever its outcome; never rejects. {@link setupAiChat} extends it with each new run, so a later run that ends early never hides an earlier one that still runs, and a removal waits for it after the learner confirmed, so no earlier setup installs again what the removal took away. */
   let allAiChatSetupRunsSettled: Promise<void> = Promise.resolve()
-  /** Removes the skill Codebook placed for the Claude Code extension and forgets its MCP entry once the learner removed it, after the learner confirmed; Codebook never runs `claude mcp remove`, and Claude Code's files are shared by every session of the user, so the confirmation names both. Every Set Up AI Chat run of this window that is still going ends first (whatever its outcome), so the removal is the last step. @example await removeClaudeSetup() */
-  const removeClaudeSetup = async (): Promise<void> => {
-    if (editorKind !== 'vscode')
-      throw new Error('This command is available in VS Code only.')
-    const confirmAction = 'Remove Claude Code setup'
-    const choice = await vscode.window.showWarningMessage(
-      'Remove the Codebook skill from the Claude Code extension? Every Claude Code session of yours shares it. Codebook never removes its MCP server; the result names the command that does.',
-      { modal: true },
-      confirmAction,
-    )
-    if (choice !== confirmAction) return
-    claudeRemovalsInFlight += 1
-    try {
-      // A Wiki skill step that still runs holds the removal's place in the setup's order: it is ended first, and one that does not settle leaves everything in place.
-      if (!(await endWikiSkillSteps())) {
-        void showNotice(
-          'warning',
-          WIKI_CLAUDE_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
-        )
-        return
-      }
-      claudeRemovalsBegun += 1
-      // An earlier setup queues its Claude Code step only after its Copilot Chat part; its step would then install again what this removal took away.
-      await allAiChatSetupRunsSettled
-      void showNotice(
-        'information',
-        claudeRemovalMessage(await removeClaudeCodeSetup(claudeSetupInput())),
-      )
-    } finally {
-      claudeRemovalsInFlight -= 1
-    }
+  /** What the setups of both chats share of this window. */
+  const sideChatWindow: Parameters<typeof createSideChatSetup>[2] = {
+    isVsCode: editorKind === 'vscode',
+    showNotice,
+    askModal: (question, action) =>
+      vscode.window.showWarningMessage(question, { modal: true }, action),
+    endWikiSkillSteps: () => endWikiSkillSteps(),
+    setupRunsSettled: () => allAiChatSetupRunsSettled,
   }
+  /** Setup, refresh at window load and removal of the Claude Code extension. */
+  const claudeSetup = createSideChatSetup(
+    CLAUDE_SETUP_WORDS,
+    {
+      isInstalled: () => claudeCode.current() !== undefined,
+      setUp: async () => {
+        const { projectServerNotice } =
+          await setUpClaudeCode(claudeSetupInput())
+        return {
+          ready: aiChatReadyMessage('claude'),
+          warnings: projectServerNotice ? [projectServerNotice] : [],
+        }
+      },
+      refresh: () => refreshClaudeCode(claudeSetupInput()),
+      remove: async () =>
+        claudeRemovalMessage(await removeClaudeCodeSetup(claudeSetupInput())),
+    },
+    sideChatWindow,
+  )
+  /** Setup, refresh at window load and removal of the Codex extension. */
+  const codexSetup = createSideChatSetup(
+    CODEX_SETUP_WORDS,
+    {
+      isInstalled: () => codex.current() !== undefined,
+      setUp: async () => {
+        const { configPath, useNotices } = await setUpCodex(codexSetupInput())
+        return {
+          ready: aiChatReadyMessage('codex', { codexConfigPath: configPath }),
+          warnings: useNotices,
+        }
+      },
+      refresh: () => refreshCodex(codexSetupInput()),
+      remove: async () =>
+        codexRemovalMessage(await removeCodexSetup(codexSetupInput())),
+    },
+    sideChatWindow,
+  )
   /** What the Antigravity setup reads from this window each time it runs: the install folder, Codebook's private storage, the lookup of the external Node, the opened folders (a Node inside one is refused) and the remote name (a remote window is refused). @example await setUpAntigravity(antigravitySetupInput()) */
   const antigravitySetupInput = (): AntigravitySetupInput => ({
     extensionPath: context.extensionPath,
@@ -3757,13 +3761,15 @@ export function activate(
         stopsAskedFor === stopsAskedBefore,
     )
   }
-  /** Coalesces overlapping Cursor setup commands so removal can await the whole deployment and saved state; a VS Code window adds each run to {@link allAiChatSetupRunsSettled} for the Claude Code removal and returns the run itself to the caller. @example await setupAiChat() */
+  /** Coalesces overlapping Cursor setup commands so removal can await the whole deployment and saved state; a VS Code window sets up Copilot Chat, then the Claude Code and the Codex extension where they are installed, adds each run to {@link allAiChatSetupRunsSettled} for the removals and returns the run itself to the caller. @example await setupAiChat() */
   const setupAiChat = (): Promise<void> => {
     if (isDevinHost) return setupDevinChat()
     // The Copilot setup below never runs in Antigravity: its Agent panel reaches Codebook through an entry in its own MCP config, not through a provider.
     if (isAntigravityHost) return setupAntigravityChat()
     if (!isCursorHost) {
-      const run = performSetupAiChat().then(() => setUpClaudeIfInstalled())
+      const run = performSetupAiChat()
+        .then(() => claudeSetup.setUpIfInstalled())
+        .then(() => codexSetup.setUpIfInstalled())
       allAiChatSetupRunsSettled = Promise.allSettled([
         allAiChatSetupRunsSettled,
         run,
@@ -5646,9 +5652,8 @@ export function activate(
   const skillRemovalsNow = (): SkillRemovalCounts => ({
     antigravity: antigravityRemovalsConfirmed,
     devin: devinRemovalsBegun,
-    claude: claudeRemovalsBegun,
-    // No command of this window removes the Codex setup yet.
-    codex: 0,
+    claude: claudeSetup.removalsBegun(),
+    codex: codexSetup.removalsBegun(),
   })
   /** Says whether a managed skill removal is currently under way or began since this Wiki request started, for one managed skill host. */
   const isSkillRemovalBlocking = (
@@ -5659,41 +5664,16 @@ export function activate(
     const isRemovalUnderWay = {
       antigravity: antigravityRemovalsInFlight > 0,
       devin: devinRemoving || devinRemovalsInFlight > 0,
-      claude: claudeRemovalsInFlight > 0,
-      codex: false,
+      claude: claudeSetup.isRemoving(),
+      codex: codexSetup.isRemoving(),
     }
     return (
       isRemovalUnderWay[skillHost] ||
       skillRemovalsNow()[skillHost] !== removalsBefore[skillHost]
     )
   }
-  /** Executes the host-specific managed skill verify/deploy step inside {@link prepareManagedWikiSkill}. */
-  const readyManagedSkillForHost = async (
-    skillHost: SkillHost,
-    signal: AbortSignal,
-  ): Promise<void> => {
-    if (skillHost === 'antigravity') {
-      await ensureAntigravityWikiSkill({
-        extensionPath: context.extensionPath,
-        storageRoot: context.globalStorageUri.fsPath,
-        remoteName: vscode.env.remoteName,
-        isAborted: () => signal.aborted,
-        allowHomeDirectorySymlinks:
-          skillDeploymentOptions().allowHomeDirectorySymlinks,
-      })
-      return
-    }
-    if (skillHost === 'devin') {
-      await ensureDevinWikiSkill(() => signal.aborted)
-      return
-    }
-    if (skillHost === 'claude') {
-      await ensureClaudeWikiSkill({
-        ...claudeSetupInput(),
-        isAborted: () => signal.aborted,
-      })
-      return
-    }
+  /** Readies the managed Cursor skill for a Wiki request; the step of {@link SKILL_STEPS} for `cursor`. */
+  const readyCursorSkill = async (signal: AbortSignal): Promise<void> => {
     try {
       await verifyManagedCursorSkill(
         context.extensionPath,
@@ -5713,8 +5693,33 @@ export function activate(
       )
     }
   }
+  /** The verify and deploy step of each chat's managed skill, run inside {@link prepareManagedWikiSkill}; a chat without its own step does not compile. */
+  const SKILL_STEPS: Record<SkillHost, (signal: AbortSignal) => Promise<void>> =
+    {
+      antigravity: (signal) =>
+        ensureAntigravityWikiSkill({
+          extensionPath: context.extensionPath,
+          storageRoot: context.globalStorageUri.fsPath,
+          remoteName: vscode.env.remoteName,
+          isAborted: () => signal.aborted,
+          allowHomeDirectorySymlinks:
+            skillDeploymentOptions().allowHomeDirectorySymlinks,
+        }),
+      devin: (signal) => ensureDevinWikiSkill(() => signal.aborted),
+      claude: (signal) =>
+        ensureClaudeWikiSkill({
+          ...claudeSetupInput(),
+          isAborted: () => signal.aborted,
+        }),
+      codex: (signal) =>
+        ensureCodexWikiSkill({
+          ...codexSetupInput(),
+          isAborted: () => signal.aborted,
+        }),
+      cursor: readyCursorSkill,
+    }
   /**
-   * Ends the skill steps of this window's Wiki requests and page questions before a removal of the managed skill, which such a step would write again; called by the removal of the Cursor, Antigravity, Devin Desktop and Claude Code setups.
+   * Ends the skill steps of this window's Wiki requests and page questions before a removal of the managed skill, which such a step would write again; called by the removal of every setup that places a skill.
    * @returns `true` once no step runs; `false` when the one that runs did not settle within {@link WIKI_CURSOR_TERMINATION_GRACE_MS}, and the removal then leaves everything in place.
    * @example if (!(await endWikiSkillSteps())) return
    */
@@ -5782,7 +5787,7 @@ export function activate(
             skillHost,
           ),
         )
-      await readyManagedSkillForHost(skillHost, stop.signal)
+      await SKILL_STEPS[skillHost](stop.signal)
     })()
     try {
       await runTrackedWikiSkillStep(step, stop.signal)
@@ -5836,7 +5841,7 @@ export function activate(
         throw new Error(
           `Codebook is removing the managed ${skillName} in this window. Try your question again when the removal has finished.`,
         )
-      await readyManagedSkillForHost(skillHost, stop.signal)
+      await SKILL_STEPS[skillHost](stop.signal)
     })()
     try {
       await runTrackedWikiSkillStep(step, stop.signal)
@@ -6274,7 +6279,8 @@ export function activate(
     registerCommand('codebook.stopAgentServer', stopOnRequest),
     registerCommand('codebook.copyAgentConnection', connect),
     registerCommand('codebook.setupAiChat', setupAiChat),
-    registerCommand('codebook.removeManagedClaudeSetup', removeClaudeSetup),
+    registerCommand('codebook.removeManagedClaudeSetup', claudeSetup.remove),
+    registerCommand('codebook.removeManagedCodexSetup', codexSetup.remove),
     registerCommand('codebook.removeManagedCursorSkill', async () => {
       if (!isCursorHost)
         throw new Error('This command is available in Cursor only.')
@@ -6876,8 +6882,9 @@ export function activate(
   repository()
   // A take-back that a reload or a closed window stopped is finished by the next Devin Desktop window that loads, with or without a setup to reconnect.
   void finishOwedDevinTakeBackAtLoad()
-  // An update moves the install folder the Claude Code launcher's pointer names; a window that never ran the Claude Code setup changes nothing.
-  void refreshClaudeSetupAtLoad()
+  // An update moves the install folder that the pointer of a chat's launcher names; a window that never ran that chat's setup changes nothing.
+  void claudeSetup.refreshAtLoad()
+  void codexSetup.refreshAtLoad()
   // The same for Antigravity's launcher, skill and recorded Node; the reconnect reads which failure it warned of.
   const antigravityLoadRefreshWarning = refreshAntigravitySetupAtLoad()
   // Settles when the reconnect at activation ended (started the server or decided not to); tests wait on it.

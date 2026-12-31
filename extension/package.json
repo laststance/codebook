@@ -165,6 +165,10 @@
         "title": "Codebook: Remove Managed Claude Code Setup"
       },
       {
+        "command": "codebook.removeManagedCodexSetup",
+        "title": "Codebook: Remove Managed Codex Setup"
+      },
+      {
         "command": "codebook.removeManagedAntigravitySetup",
         "title": "Codebook: Remove Antigravity Setup"
       },
@@ -639,6 +643,10 @@
         {
           "command": "codebook.removeManagedClaudeSetup",
           "when": "codebook.hasClaudeCode"
+        },
+        {
+          "command": "codebook.removeManagedCodexSetup",
+          "when": "codebook.hasCodex"
         },
         {
           "command": "codebook.removeManagedAntigravitySetup",
