@@ -549,6 +549,36 @@ test('a missed server stop says that its file was never loaded, and the server i
   assert.deepEqual(run.server!.runtimeBreakpoints(), [])
 })
 
+// Value: protects=a token in the first address stands in no word that a chat reads or a study keeps; fails_when=the page of a missed stop is named as it was declared, although the journal masks it
+test('a missed stop names its page without the token in the address', async (context) => {
+  // Arrange
+  const token = `ghp_${'a'.repeat(36)}`
+  const run = await turbopackPageRun(
+    context,
+    {
+      operations: [OPEN],
+      stopOperations: [1],
+      stopParticipants: ['server'],
+    },
+    { ...LIST, entryPath: `/orders/${token}` },
+  )
+  await run.operate()
+
+  // Act
+  run.advance(20_000)
+  const [stop] = await waitUntil(
+    () => run.run.view().stopsNotReached,
+    'the stop was given up',
+  )
+
+  // Assert
+  assert.match(
+    stop?.reason ?? '',
+    /^Declared stop app\/orders\/page\.tsx:1 of the page \/\[masked\] was not reached/,
+  )
+  assert.equal(stop?.reason.includes(token), false)
+})
+
 // Value: protects=what a chat reads and what stays on the disk of a stop is its own module, with the hashes of the whole script beside it; fails_when=a script with the code of other files is kept or shown whole, or the text no longer fits its map
 test('the script of a stop is shown and kept without the other modules in it', async (context) => {
   // Arrange
@@ -619,10 +649,14 @@ test('a run on Turbopack attaches before its first request and reads the maps of
   assert.deepEqual(settings(run.serverLaunches), [
     [true, undefined, {}, [`${run.root}/.next/dev/**`, '!**/node_modules/**']],
   ])
-  const types = run.run.view().events.map(({ type }) => type)
-  assert.ok(
-    types.indexOf('server.selected') < types.indexOf('readiness.entry-request'),
-    types.join(' '),
+  assert.deepEqual(
+    run.run
+      .view()
+      .events.map(({ type }) => type)
+      .filter((type) =>
+        ['server.selected', 'readiness.entry-request'].includes(type),
+      ),
+    ['server.selected', 'readiness.entry-request'],
   )
 })
 
@@ -909,9 +943,11 @@ test('the same configuration runs on webpack as it did', async (context) => {
     Reflect.get(Object(harness.serverLaunches[0]), 'resolveSourceMapLocations'),
     undefined,
   )
-  const types = harness.run.view().events.map(({ type }) => type)
-  assert.ok(
-    types.indexOf('source.sealed') < types.indexOf('server.selected'),
-    types.join(' '),
+  const types = new Set(harness.run.view().events.map(({ type }) => type))
+  assert.deepEqual(
+    [...types].filter((type) =>
+      ['source.sealed', 'server.selected'].includes(type),
+    ),
+    ['source.sealed', 'server.selected'],
   )
 })

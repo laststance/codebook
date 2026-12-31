@@ -755,10 +755,10 @@ export class PageStops {
    * @example pageStops.notReachedText(entry) // 'Declared stop components/order-form.tsx:12 of the page /orders/new was not reached within 20 s after operation 3. The browser shows /sign-in.'
    */
   notReachedText(entry: PageStop): string {
-    const { stop, page, operationIndex } = entry
+    const { stop, operationIndex } = entry
     const address = this.way.moment(operationIndex)?.address
     const sentences = [
-      `Declared stop ${stop.source.path}:${stop.source.line} of the page ${page} was not reached in the ${Math.max(ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND, this.way.waitedSeconds(operationIndex))} s after operation ${operationIndex}.`,
+      `Declared stop ${stop.source.path}:${stop.source.line} of the page ${this.keptPageOf(entry)} was not reached in the ${Math.max(ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND, this.way.waitedSeconds(operationIndex))} s after operation ${operationIndex}.`,
     ]
     const isShown = address !== undefined && this.isPageOfStop(entry, address)
     sentences.push(...this.knownOf(entry, isShown && !entry.isGuard))
@@ -1004,7 +1004,7 @@ export class PageStops {
     return keptRequestPathOf(new URL(address), this.host.pathMasking())
   }
 
-  /** The page of a stop as the journal may hold it: a pattern of Next's names no value, and an address is masked as every other one. The first address is one, however its segments are written: only Next's answer gives its route ({@link nameEntryPage}). */
+  /** The page of a stop as the journal and the run's words may hold it: a pattern of Next's names no value, and an address is masked as every other one. The first address is one, however its segments are written: only Next's answer gives its route ({@link nameEntryPage}). */
   private keptPageOf({ page, isOfEntryPage }: PageStop): string {
     const isAddress = isOfEntryPage && page === this.pathOfEntry()
     return isPagePattern(page) && !isAddress

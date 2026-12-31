@@ -802,7 +802,7 @@ test('a pause in Codebook’s own request can be read for longer than the setup 
   assert.equal(run.run.view().preparationHeldMs, 100_000)
 })
 
-// Value: protects=whatever else pauses Codebook's own request, as a breakpoint of the learner's does, goes on; fails_when=the server stands there for good, or the run ends for a stop nobody declared
+// Value: protects=whatever else pauses Codebook's own request goes on; fails_when=the server stands there for good, or the run ends for a stop nobody declared
 test('a pause at no stop goes on in Codebook’s own request', async (context) => {
   // Arrange
   const run = await turbopackEntryRun(context, ['first-run'], {
@@ -820,6 +820,32 @@ test('a pause at no stop goes on in Codebook’s own request', async (context) =
   // Assert
   assert.equal(run.run.view().status, 'preparing')
   assert.deepEqual([...run.run.view().failures], [])
+})
+
+// Value: protects=a breakpoint that the learner set is never passed over in silence, whoever sent the request; fails_when=the server goes on from it with a line in the journal alone
+test('a breakpoint of the learner’s in Codebook’s own request is handled as at every other time', async (context) => {
+  // Arrange
+  const run = await turbopackEntryRun(context, ['first-run'], {
+    holdReadiness: true,
+  })
+  await run.untilOwnRequest()
+  const chunk = await run.loadInServer('_orders._.js', [
+    await run.moduleOf(TABLES_FILE, 'app-rsc'),
+  ])
+
+  // Act
+  await run.pauseInServer(chunk, TABLES_FILE, PAUSED_AT, {
+    hitBreakpoints: ['the learner’s'],
+  })
+  await waitUntil(() => run.run.view().failures.length > 0, 'the run ended')
+  await run.prepared.catch(() => undefined)
+
+  // Assert
+  assert.deepEqual(
+    [...run.run.view().failures],
+    ['Unexpected or additional server stop invalidated the declared operation'],
+  )
+  assert.deepEqual(run.journaled('breakpoint.preparation-hit-resumed'), [])
 })
 
 // Value: protects=an entry path that a proxy or a rewrite answers from another page: that page's render is the entry load; fails_when=the address has to match the route, and the hit reads as another page's

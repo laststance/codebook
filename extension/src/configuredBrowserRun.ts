@@ -5172,6 +5172,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
     if (await this.pageStops?.settle(session, event, 'server')) return true
     if (!isPreparationHit) return this.settleRouteHandlerHit(session, event)
+    // A breakpoint of the learner's is theirs to see, as at every other time of the run.
+    if (this.namesForeignBreakpoint(session, event)) return false
     // Whatever else Codebook's own request pauses at is nobody's stop.
     await this.resumeUnexpectedHit(session, event, {
       action: 'resume',
