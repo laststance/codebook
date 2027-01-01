@@ -1,0 +1,15 @@
+{
+  "name": "pages-alone",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --webpack"
+  },
+  "dependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3"
+  }
+}
