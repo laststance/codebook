@@ -4,6 +4,7 @@ import type { Participant } from '../domainTypes'
 import type { BundleSource } from '../repositoryBundle'
 import type { HeldPause, PageStop } from '../utils/configuredBrowserRunHelpers'
 import type { ModulePlace } from '../utils/isOwnModuleLoading'
+import type { PagesStackFrame } from '../utils/pagesStackFramesOf'
 import type { RequestSender } from '../utils/requestSenderOf'
 import type { UnprovenReason } from '../utils/unprovenHitWords'
 
@@ -99,6 +100,8 @@ export interface PausedModules {
     module: Extract<PausedModule, { kind: 'module' }>,
     held: HeldPause,
   ): boolean
+  /** Gives the addresses of the modules that frames of the server stand in, for {@link PagesHitReader.moduleUrlsOf}. */
+  moduleUrlsOf(frames: readonly PagesStackFrame[]): Promise<readonly string[]>
   /** Says what is known of a stop that no code reached, as sentences; none for a bundler of which nothing more is known. */
   missedSentences(entry: PageStop): string[]
 }

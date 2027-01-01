@@ -1200,7 +1200,7 @@ test("the help and the README call a pause that only the browser's request names
     {
       pathnameCallFrameId: undefined,
       pageExpression: 'pathname',
-      insideFrameUrls: [],
+      insideModuleUrls: async () => [],
       entryRoute: '/',
     },
     reader,

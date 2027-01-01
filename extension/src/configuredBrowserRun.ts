@@ -7466,6 +7466,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         (this.rendererScriptIds.has(scriptId)
           ? NEXT_PAGES_RENDERER_SCRIPT_PATH
           : this.unannouncedScriptUrls.get(scriptId)),
+      moduleUrlsOf: async (frames) =>
+        this.pageStops?.moduleUrlsOf(frames) ?? frames.map(({ url }) => url),
       scriptSourceOf: async (scriptId) => {
         const text = await this.scriptTextOf(scriptId)
         if (text !== undefined) this.noteRendererText(text)

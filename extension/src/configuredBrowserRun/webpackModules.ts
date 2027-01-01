@@ -4,6 +4,7 @@ import { REQUEST_SENDER_EXPRESSION } from '../constants'
 import type { DebugThreadId, Participant, StopIndex } from '../domainTypes'
 import type { HeldPause, PageStop } from '../utils/configuredBrowserRunHelpers'
 import { nextLayerOf } from '../utils/nextLayerOf'
+import type { PagesStackFrame } from '../utils/pagesStackFramesOf'
 import { requestSenderOf } from '../utils/requestSenderOf'
 
 import type { PageStopsHost } from './pageStopsHost'
@@ -78,6 +79,13 @@ export class WebpackModules implements PausedModules {
 
   isFirstRun(): boolean {
     return false
+  }
+
+  /** A script is one module, whose address names it. */
+  async moduleUrlsOf(
+    frames: readonly PagesStackFrame[],
+  ): Promise<readonly string[]> {
+    return frames.map(({ url }) => url)
   }
 
   missedSentences(): string[] {

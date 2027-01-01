@@ -48,6 +48,7 @@ export function scriptedPagesReader(options: ScriptedPagesReaderOptions = {}): {
   }
   const reader: PagesHitReader = {
     scriptUrlOf: (scriptId) => options.scriptUrls?.[scriptId],
+    moduleUrlsOf: async (frames) => frames.map(({ url }) => url),
     scriptSourceOf: async (scriptId) => {
       calls.scriptSourceIds.push(scriptId)
       return options.scriptSources?.[scriptId]

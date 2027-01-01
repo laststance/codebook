@@ -48,6 +48,7 @@ import { mayRunWhileLoading } from '../utils/mayRunWhileLoading'
 import { isInStaticParams } from '../utils/missedTurbopackStopWords'
 import { mostSpecificNextRouteOf } from '../utils/mostSpecificNextRouteOf'
 import { nextPagesOf, type NextPage } from '../utils/nextPagesOf'
+import type { PagesStackFrame } from '../utils/pagesStackFramesOf'
 import {
   dataFunctionHitVerdictOf,
   pageHitVerdictOf,
@@ -336,6 +337,11 @@ export class PageStops {
   isOwnId(session: vscode.DebugSession, id: number): boolean {
     this.rememberIds()
     return this.entries.some(({ ownIds }) => ownIds.get(session.id)?.has(id))
+  }
+
+  /** Gives the addresses of the modules that frames of the server stand in, for {@link PagesHitReader.moduleUrlsOf}. Called by {@link ConfiguredBrowserRun}. @example await pageStops.moduleUrlsOf(frames) // => ['(pages-dir-node)/./pages/orders/[id].tsx'] */
+  moduleUrlsOf(frames: readonly PagesStackFrame[]): Promise<readonly string[]> {
+    return this.readers.modules.moduleUrlsOf(frames)
   }
 
   /** Whether a stop lies in a page of the Pages Router, whose server hits are judged by Next's page renderer. */

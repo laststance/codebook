@@ -17,8 +17,8 @@ import { valueShapeSummaryOf } from '../utils/valueShapeSummaryOf'
 import { manualVerdictBudget } from './utils/manualVerdictBudget'
 import { scriptedPagesReader } from './utils/scriptedPagesReader'
 
-// Value: protects=renderer recognition by address: the renderer is the one `pages.runtime.dev.js` of the `next` package wherever it sits (file URL, pnpm store, Windows path); fails_when=a file of the project named like the renderer, the App Router runtime or a lookalike package path is taken for a renderer frame; no_claim=a renderer that Next moves to another path (the pattern text check would then find no renderer frame)
-test('only the pages.runtime.dev.js of the next package is a renderer script', () => {
+// Value: protects=renderer recognition by address: the renderer is the one `pages.runtime.dev.js` or, for a build of Turbopack's, `pages-turbo.runtime.dev.js` of the `next` package wherever it sits (file URL, pnpm store, Windows path); fails_when=a file of the project named like the renderer, the App Router runtime or a lookalike package path is taken for a renderer frame; no_claim=a renderer that Next moves to another path (the pattern text check would then find no renderer frame)
+test('only the pages renderer of the next package is a renderer script, under the name of either bundler', () => {
   // Arrange, Act, Assert
   assert.equal(
     isNextPagesRendererUrl(
@@ -31,6 +31,18 @@ test('only the pages.runtime.dev.js of the next package is a renderer script', (
       'C:\\workspace\\app\\node_modules\\next\\dist\\compiled\\next-server\\pages.runtime.dev.js',
     ),
     true,
+  )
+  assert.equal(
+    isNextPagesRendererUrl(
+      'file:///workspace/app/node_modules/next/dist/compiled/next-server/pages-turbo.runtime.dev.js',
+    ),
+    true,
+  )
+  assert.equal(
+    isNextPagesRendererUrl(
+      'file:///workspace/app/node_modules/next/dist/compiled/next-server/pages-api-turbo.runtime.dev.js',
+    ),
+    false,
   )
   assert.equal(
     isNextPagesRendererUrl(
@@ -137,7 +149,7 @@ test('a page-module frame of a folder index page reads as that page through the 
     {
       pathnameCallFrameId: undefined,
       pageExpression: 'pathname',
-      insideFrameUrls: [
+      insideModuleUrls: async () => [
         'webpack-internal:///(pages-dir-node)/./pages/products/index.tsx',
       ],
       entryRoute: '/',
@@ -167,7 +179,9 @@ test("the browser's one outstanding request for the entry route alone names the 
     {
       pathnameCallFrameId: undefined,
       pageExpression: 'pathname',
-      insideFrameUrls: ['webpack-internal:///(pages-dir-node)/./lib/shared.js'],
+      insideModuleUrls: async () => [
+        'webpack-internal:///(pages-dir-node)/./lib/shared.js',
+      ],
       entryRoute: '/',
     },
     reader,

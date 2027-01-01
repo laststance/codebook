@@ -20,7 +20,9 @@ import { executionOfTurbopackServerPause } from '../utils/executionOfTurbopackSe
 import { isOwnModuleLoading } from '../utils/isOwnModuleLoading'
 import { isReactServerCopyUrl } from '../utils/isReactServerCopyUrl'
 import { missedTurbopackStopWords } from '../utils/missedTurbopackStopWords'
+import type { PagesStackFrame } from '../utils/pagesStackFramesOf'
 import { requestSenderOf, type RequestSender } from '../utils/requestSenderOf'
+import { turbopackPagesModuleUrl } from '../utils/turbopackPagesModuleUrl'
 import { turbopackStoreOf } from '../utils/turbopackStoreOf'
 
 import type { ChunkStarts } from './chunkStarts'
@@ -198,6 +200,27 @@ export class TurbopackModules implements PausedModules {
     { event }: HeldPause,
   ): boolean {
     return isFirstRunOf(proven, event)
+  }
+
+  /** A script holds many modules: the place of each frame names its own. */
+  async moduleUrlsOf(
+    frames: readonly PagesStackFrame[],
+  ): Promise<readonly string[]> {
+    return Promise.all(
+      frames.map(async ({ scriptId, lineNumber, columnNumber }) => {
+        const read = await this.scripts.inTime('server', scriptId)
+        return read.kind === 'refused'
+          ? ''
+          : turbopackPagesModuleUrl(
+              read.script,
+              { line: lineNumber, column: columnNumber },
+              {
+                buildFolder: this.scripts.buildFolder,
+                packageRoot: this.host.nextPackageOrRoot.packageRoot,
+              },
+            )
+      }),
+    )
   }
 
   missedSentences(entry: BreakpointStop): string[] {

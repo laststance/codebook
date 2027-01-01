@@ -294,10 +294,8 @@ async function judgeInsideDataFunction(
       pathnameCallFrameId: call.pathnameCallFrameId,
       pageExpression: call.pageExpression,
       // The frames inside the call, the one nearest the call first.
-      insideFrameUrls: frames
-        .slice(0, call.index)
-        .map((frame) => frame.url)
-        .reverse(),
+      insideModuleUrls: () =>
+        reader.moduleUrlsOf(frames.slice(0, call.index).reverse()),
       entryRoute: hit.entryRoute,
       pageExtensions: hit.pageExtensions,
     },
