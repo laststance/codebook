@@ -53,6 +53,8 @@ import { createPauseBindingHost } from './configuredBrowserRun/pauseBindingHost'
 import type { ProvenModule } from './configuredBrowserRun/pausedModules'
 import type { PhpStops } from './configuredBrowserRun/phpStops'
 import { createPhpStopsHost } from './configuredBrowserRun/phpStopsHost'
+import { RuntimePauses } from './configuredBrowserRun/runtimePauses'
+import { createRuntimePausesHost } from './configuredBrowserRun/runtimePausesHost'
 import { ServerAnswerWait } from './configuredBrowserRun/serverAnswerWait'
 import { SessionCookies } from './configuredBrowserRun/sessionCookies'
 import { StopBinding } from './configuredBrowserRun/stopBinding'
@@ -1035,6 +1037,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private pageStops?: PageStops
   /** Holds the page at the modules of the entry load's sealed stops; armed by {@link EntryLoad} alone. */
   private readonly entryStarts = new EntryStarts(createPageStopsHost(this))
+  /** At which pause each runtime stands by its own word. */
+  private readonly runtimePauses = new RuntimePauses(
+    createRuntimePausesHost(this),
+  )
   /** The one-time stamps of the page's requests, in a run with a stop in the Vite dev server's process: how a pause there names the request it serves. */
   private pageRequestStamps?: PageRequestStamps
   /** The API check that passed before anything started (Cycle 0099); present from the check until the launch. */
@@ -5615,10 +5621,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.stopsOfPause(name, body).length > 0
     )
       return false
-    const held =
-      name === 'browser'
-        ? this.announcedPagePause()
-        : this.announcedPause('server')
+    const held = this.announcedPause(name)
     return held !== undefined || this.expectedStops(name).length === 0
   }
 
@@ -6511,51 +6514,25 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Gives the pause the server stands at, for {@link settleServerStop}, unless the adapter already said that this pause goes on.
-   * Why it exists: the next line of the same request can pause a few milliseconds after a continue, and its `stopped` can arrive before the inspector has told the resume of the pause before it. That earlier pause is still kept then, and taken for the new one it made the next stop an unexpected one.
-   * @returns The pause; `undefined` while none is kept, or while the kept one only waits for the inspector's `Debugger.resumed`.
-   * @example this.newServerPause() // undefined between the adapter's `continued` and the inspector's `Debugger.resumed`
+   * Tells whether a runtime's last pause goes on already, though the runtime has not said so yet.
+   * Why it exists: the next line of the same request can pause a few milliseconds after a continue, and its `stopped` can arrive before the inspector has told the resume of the pause before it. That earlier pause is still kept then, and taken for the new one it made the next stop an unexpected one. The same holds for a pause of the page that the run itself resumes.
+   * Called by {@link RuntimePauses.at}.
+   * @example this.isGoingOn('server') // true between the adapter's `continued` and the inspector's `Debugger.resumed`
    */
-  private newServerPause(): DebugParticipant['stopped'] {
+  private isGoingOn(name: Participant): boolean {
     const { continuation } = this
-    const isGoingOn =
-      continuation?.participant === 'server' &&
-      continuation.dap === true &&
-      !continuation.cdp
-    return isGoingOn ? undefined : this.participants.server.stopped
+    return (
+      (continuation?.participant === name &&
+        continuation.dap === true &&
+        !continuation.cdp) ||
+      (name === 'browser' && this.openPagePause()?.resumedByRun !== undefined)
+    )
   }
 
-  /**
-   * Waits for the pause behind a server's `stopped`, which comes on a channel of its own and can arrive after it.
-   * Called by {@link settleServerStop}, which decides what the pause is, also when none came within {@link SERVER_RENDER_CLASSIFICATION_MS}.
-   * @example await this.serverPauseArrived()
-   */
-  private async serverPauseArrived(): Promise<void> {
-    const participant = this.participants.server
-    // A script's address read in flight ends the wait early: the pause behind it reaches admission only when the read ends, so the classification window starts again after each discovery. No deadline is lengthened: every read has its own bound.
-    for (;;) {
-      await participant.discovering?.done
-      try {
-        // The pause of this stop may arrive after its `stopped`: wait for the first kind of pause there is, within the classification bound.
-        await waitUntil(
-          () =>
-            participant.copyPause ||
-            this.newServerPause() ||
-            this.announcedPause('server') ||
-            this.pendingCdpStops.has('server') ||
-            participant.discovering,
-          'the pause behind a server stop',
-          SERVER_RENDER_CLASSIFICATION_MS,
-          this.abort.signal,
-          SERVER_RENDER_PAUSE_POLL_MS,
-        )
-      } catch (error) {
-        // The caller asks next whether the run ended.
-        if (this.abort.signal.aborted) return
-        if (!(error instanceof WaitTimeoutError)) throw error
-      }
-      if (!participant.discovering && !this.holdsAdapterPause('server')) break
-    }
+  /** Starts a time that runs beside the run's one deadline, for {@link RuntimePauses}. @returns The function that stops it. @example const endBound = this.startBound(20_000, () => this.fail('…')) */
+  private startBound(milliseconds: number, end: () => void): () => void {
+    const timer = setTimeout(end, milliseconds)
+    return (): void => clearTimeout(timer)
   }
 
   /**
@@ -6569,8 +6546,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     session: vscode.DebugSession,
     event: DebugProtocol.Event,
   ): Promise<void> {
-    await this.serverPauseArrived()
-    if (this.cleaning || this.abort.signal.aborted) return
+    // The pause of this stop may arrive after its `stopped`.
+    const isStanding = await this.runtimePauses.isStanding(session, 'server')
+    if (!isStanding || this.cleaning || this.abort.signal.aborted) return
     // A `stopped` that follows a `continued` of a held pause is the debugger's stack refresh of that pause, not a new hit: it goes to the refresh check in onEvent.
     // A hit of a provisional breakpoint (the preparation window's, or an armed route-handler stop's) is judged before any other handling.
     if (await this.settleProvisionalHit(session, event)) return
@@ -7273,6 +7251,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   ): Promise<void> {
     if (name === 'server') this.dropCopyPause()
     this.participants[name].unannouncedPause = undefined
+    this.runtimePauses.end(name)
     await this.sendOwnedResume(session, event.body?.threadId, name)
     this.openCausalWindow(name)
   }
@@ -13249,6 +13228,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       participant.instrumentationPaused = true
       return
     }
+    this.runtimePauses.note(name, event)
     // A server pause in the preparation window is judged like a render hit: only a module evaluation is the learner's.
     if (this.isPauseOutsideRunWork(name))
       return this.holdCopyPauseWhileIdle(name, event, journaled)
@@ -16178,36 +16158,32 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Gives a runtime's held pause that a `stopped` can be about: none while it stands in a script of the debugger's own, which that goes on from without a word.
-   * Why it exists: the pause that was announced is then on its way on the other channel. Taken for it, the held one would let the stop go on as a hit in a foreign file.
-   * Called by {@link settleServerStop} and {@link announcedPagePause}.
-   * @example this.announcedPause('server') // => undefined while the pause after a compiled WebAssembly module is held
+   * Tells whether a pause is one that the debugger makes for itself and goes on from without a word: in a script of its own, or at the first line of a page's file that is named like a stop's, where this run holds no page.
+   * Why it exists: the pause that was announced is then on its way on the other channel. Taken for it, this one would let the stop go on as a hit in a foreign file.
+   * Called by {@link announcedPause} and {@link RuntimePauses.at}.
+   * @example this.isDebuggersOwnPause('server', event) // => true for the pause after a compiled WebAssembly module
    */
-  private announcedPause(
+  private isDebuggersOwnPause(
     name: Participant,
-  ): DebugParticipant['unannouncedPause'] {
-    const { unannouncedPause: held, scriptUrls } = this.participants[name]
-    const scriptId = held?.event.callFrames[0]?.location.scriptId ?? ''
-    return isAdapterScriptUrl(scriptUrls.get(scriptId)) ? undefined : held
-  }
-
-  /** Says whether the debugger still holds a pause of its own: the one it announced can only come after it, however long that takes. Called by the waits for the pause behind a `stopped`; one that stays is named by the run's own deadline. @example this.holdsAdapterPause('server') // => true while the pause after a compiled WebAssembly module is held */
-  private holdsAdapterPause(name: Participant): boolean {
+    event: Protocol.Debugger.PausedEvent,
+  ): boolean {
+    const scriptId = event.callFrames[0]?.location.scriptId ?? ''
     return (
-      this.participants[name].unannouncedPause !== undefined &&
-      this.announcedPause(name) === undefined
+      isAdapterScriptUrl(this.participants[name].scriptUrls.get(scriptId)) ||
+      (this.isPageEntryPause(name, event) &&
+        !this.entryStarts.isModuleStart(event) &&
+        !this.pageStops?.isModuleStart(event))
     )
   }
 
-  /** Gives the page's held pause that a `stopped` can be about, for {@link settlePageStop}. The debugger goes on from its own pauses without a word, so one of them that is still held here is over: the resume and the pause that was announced are on their way on the other channel. @example this.announcedPagePause() // => undefined while the pause at Next's loader is held */
-  private announcedPagePause(): DebugParticipant['unannouncedPause'] {
-    const held = this.announcedPause('browser')
-    return held &&
-      this.isPageEntryPause('browser', held.event) &&
-      !this.entryStarts.isModuleStart(held.event) &&
-      !this.pageStops?.isModuleStart(held.event)
-      ? undefined
-      : held
+  /** Gives a runtime's held pause that a `stopped` can be about: none while it is one of the debugger's own ({@link isDebuggersOwnPause}). Called by {@link isStrayPauseBehindStop} and {@link PagePauses}. @example this.announcedPause('browser') // => undefined while the pause at Next's loader is held */
+  private announcedPause(
+    name: Participant,
+  ): DebugParticipant['unannouncedPause'] {
+    const { unannouncedPause: held } = this.participants[name]
+    return held && !this.isDebuggersOwnPause(name, held.event)
+      ? held
+      : undefined
   }
 
   /** Waits for the pause behind a page's `stopped`, which comes on a channel of its own, and has it judged; a pause that stays the learner's own goes on as any other. Called by {@link settlesPageStop}. */
@@ -16215,21 +16191,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     session: vscode.DebugSession,
     event: DebugProtocol.Event,
   ): Promise<void> {
-    do
-      await waitUntil(
-        () =>
-          // A module whose first line is a sealed stop's own stands at that stop: nothing is held there.
-          (this.entryStarts.isArmed && this.participants.browser.stopped) ||
-          this.announcedPagePause(),
-        "the pause behind a page's stop",
-        SERVER_RENDER_CLASSIFICATION_MS,
-        this.abort.signal,
-        SERVER_RENDER_PAUSE_POLL_MS,
-      ).catch((error: unknown) => {
-        if (!(error instanceof WaitTimeoutError)) throw error
-      })
-    while (this.holdsAdapterPause('browser'))
     if (
+      !(await this.runtimePauses.isStanding(session, 'browser')) ||
       this.cleaning ||
       (await this.entryStarts.settle(session, event)) ||
       (await this.pageStops?.settle(session, event, 'browser'))
@@ -16946,6 +16909,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     participant.pauseJournaled = undefined
     participant.runtimePaused = undefined
     participant.pausedSinceMs = undefined
+    this.runtimePauses.end(name)
     this.lastResumeAtMs = performance.now()
     this.notePageResume(name)
     // The runtime's own instrumentation pause ended; it never was a stop of this run. Its resume is journaled only when its pause was, so both stay under the cap.
@@ -19987,6 +19951,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.progressDeadline(answerRestMs, reason, milliseconds)
       return
     }
+    // A program stands, and nobody can say where: no other text would be true.
+    const unheard = this.runtimePauses.unheardText()
+    if (unheard) {
+      this.fail(unheard)
+      return
+    }
     this.isApiProcessReadWanted = false
     // What an earlier deadline measured says nothing about the API process now: each deadline that names an API stop reads it again.
     this.apiProcessAtExpiry = undefined
@@ -20078,7 +20048,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
   }
   /**
-   * Waits until no pause is judged any more ({@link isJudgingPause}). Every judgement has a bound of its own that is shorter than {@link PAUSE_JUDGEMENT_LIMIT_MS}; a pause that nobody announces by then is decided as it stands.
+   * Waits until no pause is judged any more ({@link isJudgingPause}). Every judgement but the wait for the runtime's word ({@link RuntimePauses}) has a bound of its own that is shorter than {@link PAUSE_JUDGEMENT_LIMIT_MS}; a pause that nobody announces by then is decided as it stands.
    * Called before the run ends for something paused, or decides that a stop was not reached.
    * @param untilMs - When the wait ends, on the clock of `performance.now()`.
    * @param isOpen - Tells what is waited for.

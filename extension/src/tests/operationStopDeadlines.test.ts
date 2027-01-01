@@ -81,8 +81,10 @@ for (const [first, second] of [
     }
 
     // Act
+    // Most of the wait is over before the first word, so that it ends a second after it.
+    harness.advance(19_000)
     harness.server!.hit(hit, first)
-    harness.advance(20_000)
+    harness.advance(1_000)
     await setTimeout(20)
     harness.server!.hit(hit, second)
     const shown = await nextPause(harness, 0)

@@ -580,3 +580,23 @@ for (const { section, says } of [
     assert.ok('text' in resource)
     assert.match(resource.text, says)
   })
+
+// Protects from: a learner or a chat that looks for a mistake in the declared stop, when a busy computer kept back where the program stands.
+test('the help and the README say how a run ends when nobody tells where an announced pause stands', async (context) => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const resource = await readResource(
+    harness.service,
+    'codebook://help/repository-browser/all',
+  )
+  const help = 'text' in resource ? resource.text : ''
+  // Act / Assert
+  for (const text of [readme, help])
+    assert.ok(
+      text.includes(
+        'pause that the debugger announces while the browser or the server does not say within 20 s where it stands',
+      ),
+    )
+})

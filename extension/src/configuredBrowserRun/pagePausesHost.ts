@@ -7,7 +7,7 @@ import type { ConfiguredBrowserRun } from '../configuredBrowserRun'
  */
 export interface PagePausesHost {
   readonly abort: ConfiguredBrowserRun['abort']
-  readonly announcedPagePause: ConfiguredBrowserRun['announcedPagePause']
+  readonly announcedPause: ConfiguredBrowserRun['announcedPause']
   readonly browserHoldsOwnPause: ConfiguredBrowserRun['browserHoldsOwnPause']
   readonly cleaning: ConfiguredBrowserRun['cleaning']
   readonly continuedCount: ConfiguredBrowserRun['continuedCount']
@@ -29,6 +29,7 @@ export interface PagePausesHost {
   readonly preparationWindow: ConfiguredBrowserRun['preparationWindow']
   readonly retiredProvisionalIds: ConfiguredBrowserRun['retiredProvisionalIds']
   readonly retiredServerCopyIds: ConfiguredBrowserRun['retiredServerCopyIds']
+  readonly runtimePauses: ConfiguredBrowserRun['runtimePauses']
   readonly settledStops: ConfiguredBrowserRun['settledStops']
   readonly stopBinding: ConfiguredBrowserRun['stopBinding']
   readonly transientBrowserPause: ConfiguredBrowserRun['transientBrowserPause']
@@ -56,7 +57,7 @@ export function createPagePausesHost(
     get abort() {
       return run['abort']
     },
-    announcedPagePause: (...args) => run['announcedPagePause'](...args),
+    announcedPause: (...args) => run['announcedPause'](...args),
     browserHoldsOwnPause: (...args) => run['browserHoldsOwnPause'](...args),
     get cleaning() {
       return run['cleaning']
@@ -96,6 +97,9 @@ export function createPagePausesHost(
     },
     get retiredServerCopyIds() {
       return run['retiredServerCopyIds']
+    },
+    get runtimePauses() {
+      return run['runtimePauses']
     },
     get settledStops() {
       return run['settledStops']

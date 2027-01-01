@@ -4952,7 +4952,7 @@ export const PAGE_ANSWER_LIMIT_MS = 120_000
 export const PAGE_ANSWER_POLL_MS = 1_000
 /**
  * The longest the run waits for what it still judges before it decides without it: at an expired deadline, at the release of stops that were not reached and at a result that was not seen ({@link ConfiguredBrowserRun}).
- * It is longer than each judgement: the two bounds of a page pause ({@link BROWSER_STOP_REGISTRATION_ANSWER_MS} and {@link SERVER_RENDER_CLASSIFICATION_MS} for the place where it stands), the longest pause of the debugger's own ({@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS}), and the wait for the page's request ({@link ROUTE_HANDLER_REQUEST_WAIT_MS}) with the reads of the seal.
+ * It is longer than each judgement: the two bounds of a page pause ({@link BROWSER_STOP_REGISTRATION_ANSWER_MS} and {@link SERVER_RENDER_CLASSIFICATION_MS} for the place where it stands), the longest pause of the debugger's own ({@link REPOSITORY_ADAPTER_PAUSE_LIMIT_MS}), and the wait for the page's request ({@link ROUTE_HANDLER_REQUEST_WAIT_MS}) with the reads of the seal. Only the wait for a runtime's own word on an announced pause can be longer ({@link RuntimePauses}): an expired deadline then says so.
  */
 export const PAUSE_JUDGEMENT_LIMIT_MS = 4_000
 /** How often the run looks for the pause behind a server `stopped` while the pause has not arrived yet; the two channels of one pause arrive within milliseconds of each other. */

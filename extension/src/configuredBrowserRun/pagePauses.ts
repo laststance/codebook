@@ -229,7 +229,7 @@ export class PagePauses {
   private placeOfOwnPause(
     pageStops: readonly PageBreakpointStop[],
   ): SourcePlace | undefined {
-    const held = this.host.announcedPagePause()
+    const held = this.host.announcedPause('browser')
     if (!held || held.resumedByRun) return undefined
     const { event } = held
     const stop = this.host
@@ -329,7 +329,16 @@ export class PagePauses {
   ): Promise<void> {
     const isAnswered = await this.registrationsAnswered(session, awaiting)
     const body: DebugProtocol.StoppedEvent['body'] = event.body
-    const owner = await this.ownerBesideServerStops(session, body)
+    let owner = await this.ownerBesideServerStops(session, body)
+    // Nobody has said yet where the page stands: its own word decides, however late it comes.
+    if (owner === 'unknown' && !this.host.runtimePauses.at('browser')) {
+      await this.host.runtimePauses.isStanding(
+        session,
+        'browser',
+        continuedAtHold,
+      )
+      owner = await this.ownerBesideServerStops(session, body)
+    }
     if (this.host.cleaning || this.host.abort.signal.aborted) return
     const isResumedMeanwhile =
       this.host.continuedCount(session) !== continuedAtHold
