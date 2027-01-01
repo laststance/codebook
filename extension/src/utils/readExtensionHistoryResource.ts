@@ -201,7 +201,11 @@ export async function readExtensionHistoryResource(
     studyId,
     history,
     suffix,
-    verdicts: (summary) => extensionHistoryVerdicts(summary, baseUri),
+    verdicts: (summary) => ({
+      // Beside the verdicts: at which size the page ran, when the run declared one.
+      ...(history.header.viewport && { viewport: history.header.viewport }),
+      ...extensionHistoryVerdicts(summary, baseUri),
+    }),
     citations: (eventsUri) =>
       citationsOfHistory(
         history.entries,

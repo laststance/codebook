@@ -59,9 +59,12 @@ async function libraryOf(context: TestContext, study: ConfiguredStudy) {
 test('a run that declares the size of its page is captured in format 36 with that size, and one that declares none keeps format 7 and says nothing of it', async (context) => {
   // Act
   const phone = await captureBrowserOnlyOperationsStudy(context, {
+    snapshotsCarryFormat8Fields: true,
     viewport: PHONE,
   })
-  const ordinary = await captureBrowserOnlyOperationsStudy(context)
+  const ordinary = await captureBrowserOnlyOperationsStudy(context, {
+    snapshotsCarryFormat8Fields: true,
+  })
   // Assert
   assert.equal(phone.version, 36)
   assert.ok('viewport' in phone.configuration)
@@ -116,7 +119,7 @@ test('format 36 and a declared page size belong together, and the rules of the r
       ...typed,
       observations: typed.observations.map((observation) => ({
         ...observation,
-        typedCharacters: 10_000,
+        typedCharacters: 4,
       })),
     }),
     redirectOfAnUnsentOperation: refusalOf({

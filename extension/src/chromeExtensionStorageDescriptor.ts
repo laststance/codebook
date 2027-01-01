@@ -21,7 +21,7 @@ import {
 } from './chromeExtensionLearningSchemas'
 import {
   CHROME_EXTENSION_HISTORY_DIRECTORY,
-  CHROME_EXTENSION_HISTORY_NEWEST_FORMAT,
+  CHROME_EXTENSION_HISTORY_HEADER_FORMATS,
   CHROME_EXTENSION_PROFILE,
   EXTENSION_HISTORY_FORMAT_NEWER_TEXT,
   EXTENSION_HISTORY_JOURNAL_LIMIT_BYTES,
@@ -175,8 +175,10 @@ export function createExtensionStorageDescriptor(options?: {
     stampHeader: (input) =>
       parseExtensionHistoryHeader({
         ...input,
-        // Every run can perform an operation, and only the newest format has a place for one.
-        formatVersion: CHROME_EXTENSION_HISTORY_NEWEST_FORMAT,
+        // Only a run that declared the size of its page takes the format that has a place for it, so any other replay opens in an older Codebook as before.
+        formatVersion: input.viewport
+          ? CHROME_EXTENSION_HISTORY_HEADER_FORMATS.declaredPageSize
+          : CHROME_EXTENSION_HISTORY_HEADER_FORMATS.operationEntries,
       }),
     parseHeader: parseExtensionHistoryHeader,
     parseSeal: (value) => extensionHistorySealSchema.parse(value),

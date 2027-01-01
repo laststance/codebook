@@ -145,7 +145,7 @@ test('a header of a newer format version is listed as unavailable, counted and s
   await mkdir(folder, { recursive: true })
   await writeFile(
     join(folder, 'header.json'),
-    JSON.stringify({ ...header, formatVersion: 8 }),
+    JSON.stringify({ ...header, formatVersion: 9 }),
   )
   await writeFile(join(folder, 'events.jsonl'), '')
 

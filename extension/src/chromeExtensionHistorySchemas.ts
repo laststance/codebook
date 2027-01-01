@@ -26,9 +26,11 @@ import type { historySealReasonSchema } from './historySealSchemas'
 import { buildStructuredHistorySealSchema } from './historySealSchemas'
 import { studyIdSchema } from './legacyStudySchemas'
 import { replayDebugSnapshotSchema } from './replayDebugSchemas'
+import type { PageSize } from './runtimeSupport/utils/pageMetricsOf'
 import { repositoryHashSchema } from './sourceSchemas'
 import { extensionRequestsFactSchema } from './utils/extensionRequestsFact'
 import { servedRequestFactSchema } from './utils/servedRequestFact'
+import { viewportDeclarationSchema } from './viewportDeclarationSchema'
 
 const base = {
   sequence: z.number().int().positive().max(EXTENSION_HISTORY_MAX_ENTRIES),
@@ -203,6 +205,16 @@ const operationEntriesShape = {
   apiServer: serverShape.apiServer.optional(),
 }
 
+/** What format 8 adds to format 7: the size that the run declared for its page. A popup has none. */
+const declaredPageSizeShape = {
+  ...operationEntriesShape,
+  surface: z.strictObject({
+    kind: z.enum(['page', 'content-script']),
+    path: repositoryPath,
+  }),
+  viewport: viewportDeclarationSchema,
+}
+
 /** The build a `wxt-build` run made, recorded by header format 2 (required) and format 3 (optional): the tool and the version it resolved from the project. */
 const extensionHistoryBuildSchema = z.strictObject({
   tool: z.literal('wxt'),
@@ -223,7 +235,7 @@ const anyHistoryBuildSchema = z.discriminatedUnion('tool', [
 
 /**
  * The header of a chrome-extension history: the run's identity, its question, the extension (name and version from its manifest), the surface it opened, the declared stops, the repository revision and the Chrome that ran it.
- * Format 1 (unpacked popup/page) forbids `build`; format 2 (`wxt-build` popup/page) requires `build`; format 3 (`content-script` surface, unpacked or WXT) allows optional `build`; format 4 holds a `project-build` run and any run with more stops than the others hold; format 5 adds the operation a stop names and the page behind a popup, and its entries hold what the extension sent; format 6 is a run with the extension's own server, whose stops name the request they served; format 7, which every new run writes, holds any of these runs, with its operations as entries.
+ * Format 1 (unpacked popup/page) forbids `build`; format 2 (`wxt-build` popup/page) requires `build`; format 3 (`content-script` surface, unpacked or WXT) allows optional `build`; format 4 holds a `project-build` run and any run with more stops than the others hold; format 5 adds the operation a stop names and the page behind a popup, and its entries hold what the extension sent; format 6 is a run with the extension's own server, whose stops name the request they served; format 7 holds any of these runs, with its operations as entries; format 8 is format 7 with the size that the run declared for its page (`viewport`).
  * @example extensionHistoryHeaderSchema.parse({ formatVersion: 1, profile: 'chrome-extension', … })
  */
 const extensionHistoryHeaderSchema = z
@@ -277,6 +289,14 @@ const extensionHistoryHeaderSchema = z
       ),
       ...extensionHistoryHeaderCommon,
       ...operationEntriesShape,
+      build: anyHistoryBuildSchema.optional(),
+    }),
+    z.strictObject({
+      formatVersion: z.literal(
+        CHROME_EXTENSION_HISTORY_HEADER_FORMATS.declaredPageSize,
+      ),
+      ...extensionHistoryHeaderCommon,
+      ...declaredPageSizeShape,
       build: anyHistoryBuildSchema.optional(),
     }),
   ])
@@ -444,7 +464,7 @@ export type ExtensionHistoryHeader = Omit<
   Extract<z.infer<typeof extensionHistoryHeaderSchema>, { formatVersion: 1 }>,
   'formatVersion' | 'surface' | 'declaredStops'
 > & {
-  formatVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7
+  formatVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
   surface: { kind: 'popup' | 'page' | 'content-script'; path: string }
   declaredStops: {
     index: number
@@ -455,6 +475,8 @@ export type ExtensionHistoryHeader = Omit<
   }[]
   tab?: { title?: string; path?: string }
   apiServer?: { packageRoot: string; entry: string; port: number }
+  /** The declared size of the page; absent when the run declared none. */
+  viewport?: PageSize
   build?:
     | z.infer<typeof extensionHistoryBuildSchema>
     | z.infer<typeof projectHistoryBuildSchema>
@@ -505,7 +527,7 @@ function assertKnownExtensionContext(value: unknown): void {
  * Called by {@link parseExtensionHistoryHeader} before the schema runs.
  * @param value - The `formatVersion` of a stored header.
  * @throws An error that starts with `EXTENSION_HISTORY_FORMAT_NEWER` for a number above the newest format.
- * @example assertKnownHeaderFormat(8) // throws 'EXTENSION_HISTORY_FORMAT_NEWER: Recorded by a newer Codebook; …'
+ * @example assertKnownHeaderFormat(9) // throws 'EXTENSION_HISTORY_FORMAT_NEWER: Recorded by a newer Codebook; …'
  */
 function assertKnownHeaderFormat(value: unknown): void {
   if (
@@ -521,7 +543,7 @@ function assertKnownHeaderFormat(value: unknown): void {
  * Parses a stored header; the one reader behind the descriptor, so a header with an unknown declared context is refused (and its history never opened or deleted).
  * @param value - The parsed JSON of a header file.
  * @returns The header.
- * @throws The format-newer error for a header format above 7 or an unknown context; the schema's error otherwise.
+ * @throws The format-newer error for a header format above the newest or an unknown context; the schema's error otherwise.
  * @example parseExtensionHistoryHeader(JSON.parse(text)).extension.name // => 'Notes'
  */
 export function parseExtensionHistoryHeader(
@@ -578,7 +600,7 @@ const newerExtensionHistoryHeaderSchema = z.looseObject({
  * Called by the storage descriptor for a header that did not parse.
  * @param value - The parsed JSON of a header file.
  * @returns The few fields a list shows; `undefined` for a header of this Codebook's own formats, broken or not, and for one that lacks a field.
- * @example parseNewerExtensionHistoryHeader({ ...header, formatVersion: 8 })?.extension.name // => 'Notes'
+ * @example parseNewerExtensionHistoryHeader({ ...header, formatVersion: 9 })?.extension.name // => 'Notes'
  */
 export function parseNewerExtensionHistoryHeader(
   value: unknown,

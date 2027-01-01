@@ -26,8 +26,8 @@ export const CDP_BRIDGE_PENDING_LIMIT = 64
 export const DEFAULT_PAGE_SIZE = { width: 1280, height: 800 } as const
 /** How wide a run may declare its page: from the narrowest phone to a full HD screen. */
 export const PAGE_WIDTH_LIMITS_PX = { min: 320, max: 1920 } as const
-/** How high a run may declare its page. */
-export const PAGE_HEIGHT_LIMITS_PX = { min: 480, max: 1200 } as const
+/** How high a run may declare its page: up to a full HD screen. A study keeps ten pictures at most (before, eight stops, after); of a page full of grained photos they take 56 of the 64 MiB that a study may have at 1920 × 1080, and 62 at 1920 × 1200, which leaves too little for its sources. */
+export const PAGE_HEIGHT_LIMITS_PX = { min: 480, max: 1080 } as const
 /** Chrome caps an extension popup at 800 x 600 CSS px, so a popup screencast needs no larger frame. */
 export const EXTENSION_POPUP_MAX_WIDTH_PX = 800
 /** Chrome caps an extension popup at 800 x 600 CSS px (height side of {@link EXTENSION_POPUP_MAX_WIDTH_PX}). */

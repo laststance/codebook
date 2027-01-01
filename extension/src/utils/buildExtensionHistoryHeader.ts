@@ -15,7 +15,7 @@ type ExtensionHistoryHeaderInput = {
 }
 
 /**
- * Builds the header a chrome-extension history starts with: the run's identity, the extension (name and version from its manifest), the surface it opened, the declared stops, the repository revision and the Chrome that runs it.
+ * Builds the header a chrome-extension history starts with: the run's identity, the extension (name and version from its manifest), the surface it opened, the declared stops and page size, the repository revision and the Chrome that runs it.
  * Called by {@link startChromeExtensionHistory} once the run's declaration resolved. The question is `Extension run: <name>` until the chat saves its own question with its learning material.
  * @param input - The run's identity and what its declaration resolved to.
  * @returns The header without its `formatVersion`, which the store stamps.
@@ -45,6 +45,7 @@ export function buildExtensionHistoryHeader(
     ...(identity.apiServer === undefined
       ? {}
       : { apiServer: identity.apiServer }),
+    ...(identity.viewport && { viewport: identity.viewport }),
     ...(identity.build === undefined ? {} : { build: identity.build }),
   }
 }

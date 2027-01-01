@@ -12,7 +12,7 @@ import {
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
  * 1.71 changed two answers: `codebook_playback` `open` answers once the replay is on the screen (1.69 answered at once, with `readiness: "loading"`), and `codebook://<instance>/library` lists eight recordings a page. An `open` takes the `runId` of an ended run of this window in place of its `studyId` and needs no `expectedRevision`; the ended run holds that call as `openReplayArguments`. It waits for a recording that is still being written and then for the screen; one that is not there in time has a `nextStep` and goes on by itself. A run that has not ended is refused (`BUSY`), by either name, and a load that fails is an error (`PLAYBACK_UNAVAILABLE`) where 1.69 left both to the playback resource. The library's entries hold `title`, `savedAt`, `outcome`, `recordingStatus` and `reason` in place of `study` and `recording`, `workspaceKey` is gone, and `total` and `nextUri` are new. The rest is additive: `codebook_explain` accepts `explainers` beside `learningSummary`, so the summary of a browser run is saved with figures too. A record cites a pause by its number (1 for the first one the run made). Figures without a learning summary are refused (`INVALID_REFERENCE`) and nothing is saved then; a summary without the field keeps the figures of the run's last one, and `[]` takes them away. The answer's `explainers` say what each figure shows. Both save tools draw five more kinds: `state-machine-replay`, `place-your-bets`, `scenario-switch`, `operation-state-chain` and `flow-dots`; their records carry version 2, so 1.65 to 1.69 show “this figure needs a newer Codebook” in their place. The figures of a browser study stand beside its archive as `<studyId>.explainers.v1.json`; an older Codebook shows the study without them and leaves that file behind when it removes the study.
  * 1.78 is additive: a run of the same kind follows a path over another site that leads back by itself, such as a sign-in service that knows the visitor (the next operation names its page or opens an address). A stop on the application's server can pause while the other site still stands. Nothing of that site is recorded; `withheldImages` gains `anotherSite`, and a stop's `withheldReason` can read `another-site`.
- * 1.85 is additive but for one meaning: a run with a page may declare `viewport: { width, height }`, the size of that page in CSS pixels (320 to 1920 by 480 to 1200; a configuration of version 3 and a `chrome-extension` one, except for a popup), and a page whose run declares none is 1280 × 800, where 1.83 always drew it at 720 × 640. The page has its size before its first script runs. A refusal of a control that is in the page and not visible names the page's size. A `repository-browser` run that declares it is saved as study format 36.
+ * 1.85 is additive but for one meaning: a run with a page may declare `viewport: { width, height }`, the size of that page in CSS pixels (320 to 1920 by 480 to 1080; a configuration of version 3 and a `chrome-extension` one, except for a popup), and a page whose run declares none is 1280 × 800, where 1.83 always drew it at 720 × 640. The page has its size before its first script runs. A refusal of a control that is in the page and not visible names the page's size. A `repository-browser` run that declares it is saved as study format 36, a `chrome-extension` run as history format 8.
  * 1.83 is additive but for one meaning: a `next-dev-webpack` run starts Next with the bundler of the application's own `dev` script, Turbopack for most applications from Next 16 on, where 1.82 always took webpack. A form that Codebook follows on webpack alone keeps webpack while Next has it. `nextBundler` (`bundler`, `reason`) says which and why: in the run resource, and in `codebook_status` for the root and for each Next application below it. The adapter keeps its name, and saved studies keep their formats.
  * 1.82 is additive but for one meaning: in the stop of a test (`node-stops/<index>`, `source.line`) and of an extension (`chromeExtension.stops.captured[].line`), `line` is where the program stood, and `declaredLine` beside it is the declared one where the debugger moved the stop within its statement. Every stop of one operation of a version 3 run is watched from its input on: `observations` and `recordedStops` come in the order in which the code ran, `declaredIndex` names each, and a stop that never runs costs no other. While a run is `preparing`, `message` says what it waits for and `waitedSeconds` for how long; the wait for a development server that compiles has a limit of its own (`limits.serverAnswerTimeoutMs`), so `deadlineAt` and `preparationDeadlineAt` stand later while it works. The playback resource names a replay that waits for the learner's press (`waitsForPress`: `studyId`, `button`, `note`). `BUSY` names the run that was not released.
  * 1.81 changed one answer: `codebook_status` answers `booksListed` and `revisionsPerBook` in place of `booksPerWorkspace`, since a library holds any number of books. The rest is additive: an action of a chrome-extension run may be a right click (`contextmenu`), a drag (`drag`, `selector` and `to`) or a press of the extension's button when it has no popup (`toolbar`); `valueNotes` also says what the page did not get of one. A run in which no stop paused is saved once it performed an operation, and a step of an explanation may cite an operation. `codebook://<instance>/library` lists a recording of a newer Codebook as such. A run saves as history format 7.
@@ -91,7 +91,9 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.85'
+/** The MCP API that first accepts `viewport`, the size of a run's page, and the current one: a later version takes its own number here and leaves this one. */
+export const VIEWPORT_API = '1.85'
+export const API_VERSION = VIEWPORT_API
 /** The MCP API that first accepts `page` on a stop and on an operation, and more than eight operations. */
 export const SEVERAL_PAGES_API = '1.76'
 /** The API version from which an operation can open an address (`open`) and a stop can stand in the project's `proxy` or `middleware` file. */
@@ -4361,9 +4363,7 @@ export const TYPED_TEXT_STUDY_VERSION = 32
 export const SEVERAL_PAGES_STUDY_VERSION = 34
 /** The format of a study whose run follows several pages, from API 1.77 on: every rule and field of {@link SEVERAL_PAGES_STUDY_VERSION}, plus the operation `open`, the redirects an operation met (`redirects`), a stop's `runsIn` and the `execution` `proxy`. Every run that names a page or opens an address is saved in it, since any of them can meet a redirect; a run that is there for its number of operations alone stays format 34. The suffix `.study.v35.json` makes Codebook 0.2.207.0 and older list such a study as saved by a newer Codebook. */
 export const GUARDED_VISIT_STUDY_VERSION = 35
-/** The MCP API that first accepts `viewport`, the size of a run's page. */
-export const VIEWPORT_API = '1.85'
-/** The format of a study whose run declares the size of its page ({@link VIEWPORT_API}, {@link declaresViewport}): it wins over every other format, from the run's first checkpoint on, because an older strict reader refuses the key, and it keeps every field and rule of the format the same study takes without it ({@link formatBesideViewport}). The suffix `.study.v36.json` makes an older Codebook list such a study as saved by a newer Codebook and keep it. */
+/** The format of a study whose run declares the size of its page ({@link VIEWPORT_API}, {@link declaresViewport}): it wins over every other format, from the run's first checkpoint on, because an older strict reader refuses the key, and it keeps every field and rule of the format the same study takes without it ({@link formatBesideViewport}). Its suffix makes an older Codebook list such a study as saved by a newer Codebook and keep it. */
 export const VIEWPORT_STUDY_VERSION = 36
 /** The sentence saved on a Format 28 capture or phase whose image pixels and hash were withheld because its SHA-256 hash matched a learner secret. */
 export const CAPTURE_HASH_WITHHELD_TEXT =
@@ -4409,9 +4409,9 @@ export const CONFIGURED_STUDY_METADATA_SUFFIX = '.study.meta.v3.json'
 export const STUDY_STORAGE_FORMATS = [
   {
     version: VIEWPORT_STUDY_VERSION,
-    format: 'v36',
-    archiveSuffix: '.study.v36.json',
-    metadataSuffix: '.study.meta.v36.json',
+    format: `v${VIEWPORT_STUDY_VERSION}`,
+    archiveSuffix: `.study.v${VIEWPORT_STUDY_VERSION}.json`,
+    metadataSuffix: `.study.meta.v${VIEWPORT_STUDY_VERSION}.json`,
   },
   {
     version: GUARDED_VISIT_STUDY_VERSION,
@@ -6070,7 +6070,7 @@ export const CHROME_EXTENSION_MINIMUM_EXTENSION_VERSION = '0.2.59'
 // The chrome-extension history profile
 /** The folder of chrome-extension histories beside `node-tests.v1` and `node-servers.v1`; 0.2.69.0 builds no store for it, so a revert leaves its histories on disk, unlisted and never deleted. */
 export const CHROME_EXTENSION_HISTORY_DIRECTORY = 'chrome-extensions.v1'
-/** The `formatVersion` of a chrome-extension history header by run kind: `unpacked` popup/page runs keep 1, `wxtBuild` popup/page runs write 2, `contentScript` runs (unpacked or WXT) write 3, `general` (4) holds what those cannot: a `project-build` run, or more than {@link EXTENSION_HISTORY_EARLY_STOP_LIMIT} stops, on any surface; and `operations` (5) adds the operation a stop names, the page behind a popup, what the extension sent and why a stop was missed: every popup or page run since API 1.79, and a `contentScript` run with a stop that names an operation; `server` (6) holds a run with the extension's own server (`apiServer`, API 1.80); and `operationEntries` (7), which every new run writes, holds any of them, with the run's operations on its timeline and what the controls made of them. */
+/** The `formatVersion` of a chrome-extension history header by run kind: `unpacked` popup/page runs keep 1, `wxtBuild` popup/page runs write 2, `contentScript` runs (unpacked or WXT) write 3, `general` (4) holds what those cannot: a `project-build` run, or more than {@link EXTENSION_HISTORY_EARLY_STOP_LIMIT} stops, on any surface; and `operations` (5) adds the operation a stop names, the page behind a popup, what the extension sent and why a stop was missed: every popup or page run since API 1.79, and a `contentScript` run with a stop that names an operation; `server` (6) holds a run with the extension's own server (`apiServer`, API 1.80); `operationEntries` (7) holds any of them, with the run's operations on its timeline and what the controls made of them; and `declaredPageSize` (8) is format 7 with the `viewport` that the run declared. A new run writes 8 when it declares one, else 7. */
 export const CHROME_EXTENSION_HISTORY_HEADER_FORMATS = {
   unpacked: 1,
   wxtBuild: 2,
@@ -6079,10 +6079,11 @@ export const CHROME_EXTENSION_HISTORY_HEADER_FORMATS = {
   operations: 5,
   server: 6,
   operationEntries: 7,
+  declaredPageSize: 8,
 } as const
-/** The newest `formatVersion` of a chrome-extension history header, the one every new run writes; a header above it is one of a newer Codebook. */
+/** The newest `formatVersion` of a chrome-extension history header; a header above it is one of a newer Codebook. */
 export const CHROME_EXTENSION_HISTORY_NEWEST_FORMAT =
-  CHROME_EXTENSION_HISTORY_HEADER_FORMATS.operationEntries
+  CHROME_EXTENSION_HISTORY_HEADER_FORMATS.declaredPageSize
 /** The kinds of an operation that a chrome-extension history can name, as the declaration of the run names them. */
 export const EXTENSION_HISTORY_OPERATION_KINDS = [
   'click',

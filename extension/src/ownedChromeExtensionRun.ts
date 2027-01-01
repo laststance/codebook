@@ -1582,6 +1582,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     debug: ChromeExtensionDebugger,
     sessionId: CdpSessionId,
   ): ChromeExtensionActionExecutor {
+    const shown = shownSurfaceOf(resolved)
     return this.input.dependencies.createExecutor({
       cdp: browser.cdp,
       surfaceSessionId: sessionId,
@@ -1589,6 +1590,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       surfaceOrigin: surfaceOriginOf(resolved),
       surfaceUrl: resolved.surfaceUrl,
       allowShadowDom: resolved.surface.kind === 'content-script',
+      ...(shown !== 'popup' && { pageSize: shown }),
       onDocumentReloadStarted: () => this.onDocumentReloadStarted(),
       onDocumentReloadCommitted: (loaderId) =>
         this.onDocumentReloadCommitted(loaderId),
@@ -3267,12 +3269,12 @@ function declaredStopsOf({
 }
 
 /**
- * Picks what a run's history keeps of its declaration: the extension, its surface, the stops, the page below the popup, the server and the build.
+ * Picks what a run's history keeps of its declaration: the extension, its surface, the stops, the page below the popup, the server, the size of the page and the build.
  * Called by {@link OwnedChromeExtensionRun.startHistory}.
  * @example recordedDeclarationOf(resolved).surface // => { kind: 'popup', path: 'popup.html' }
  */
 function recordedDeclarationOf(resolved: ResolvedExtensionRun) {
-  const { tab, server, build } = resolved
+  const { tab, server, viewport, build } = resolved
   return {
     extension: {
       id: resolved.extensionId,
@@ -3297,6 +3299,7 @@ function recordedDeclarationOf(resolved: ResolvedExtensionRun) {
         port: server.declaration.port,
       },
     }),
+    ...(viewport && { viewport }),
     ...(build && { build: builtWith(build) }),
   }
 }

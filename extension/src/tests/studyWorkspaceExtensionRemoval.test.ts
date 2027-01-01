@@ -178,7 +178,7 @@ test('an Extension replay of a newer Codebook is listed with what opens it, and 
     const header: unknown = JSON.parse(await readFile(headerFile, 'utf8'))
     await writeFile(
       headerFile,
-      JSON.stringify({ ...Object(header), formatVersion: 8 }),
+      JSON.stringify({ ...Object(header), formatVersion: 9 }),
     )
     await harness.reader.action('retry')
 

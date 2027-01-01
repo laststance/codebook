@@ -322,8 +322,74 @@ test('requests and missed stops are refused in a history of format 4', () => {
   )
 })
 
+// Value: protects=a replay says at which size its page ran, and every replay without a declared size opens in the Codebook before this one; fails_when=the size is dropped, or a run that declares none takes the new format; no_claim=what the run hands over (chromeExtensionOpening.test.ts)
+test('a run on a page of a declared size is saved as format 8 with that size, and one that declares none keeps format 7', async (context) => {
+  // Arrange
+  const base = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  const captures: [CapturedExtensionStop, CapturedExtensionStop] = [
+    capturedStop({ stopIndex: 1, context: 'page' }),
+    capturedStop({ stopIndex: 2, context: 'service-worker' }),
+  ]
+  const surface = { kind: 'page', path: 'options.html' } as const
+  // Act
+  const phone = await completeHistory(
+    context,
+    { ...base, surface, viewport: { width: 390, height: 844 } },
+    captures,
+  )
+  const ordinary = await completeHistory(
+    context,
+    { ...base, surface },
+    captures,
+  )
+  const ofPhone = await phone.store.read(base.studyId)
+  const ofOrdinary = await ordinary.store.read(base.studyId)
+  // Assert
+  assert.equal(ofPhone.header.formatVersion, 8)
+  assert.deepEqual(ofPhone.header.viewport, { width: 390, height: 844 })
+  assert.equal(ofPhone.status, 'complete')
+  assert.equal(ofOrdinary.header.formatVersion, 7)
+  assert.equal('viewport' in ofOrdinary.header, false)
+})
+
+// Value: protects=a stored header never claims what no run can have; fails_when=a popup holds a page size, format 7 holds one, or format 8 comes without one; no_claim=how the store words the refusal
+test('a header of a popup, of format 7 or of format 8 refuses a page size that its run cannot have declared', () => {
+  // Arrange
+  const base = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  const page = { ...base, surface: { kind: 'page', path: 'options.html' } }
+  const viewport = { width: 390, height: 844 }
+  // Act
+  const isRead = (header: object): boolean => {
+    try {
+      parseExtensionHistoryHeader(header)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const answers = {
+    pageWithSize: isRead({ ...page, formatVersion: 8, viewport }),
+    pageWithoutSize: isRead({ ...page, formatVersion: 8 }),
+    earlierFormatWithSize: isRead({ ...page, formatVersion: 7, viewport }),
+    popupWithSize: isRead({ ...base, formatVersion: 8, viewport }),
+    sizeBeyondTheLimits: isRead({
+      ...page,
+      formatVersion: 8,
+      viewport: { width: 5_000, height: 844 },
+    }),
+  }
+  // Assert
+  assert.deepEqual(answers, {
+    pageWithSize: true,
+    pageWithoutSize: false,
+    earlierFormatWithSize: false,
+    popupWithSize: false,
+    sizeBeyondTheLimits: false,
+  })
+})
+
 // Value: protects=a learner with an older window sees that a replay exists and what opens it, and nothing of it is lost; fails_when=a history of a later format vanishes from the list, takes no place of the limit, opens, or its files are removed; no_claim=what a newer Codebook writes into it
-test('a history of format 8 is listed as recorded by a newer Codebook, counts, does not open and cannot be removed', async (context) => {
+test('a history of format 9 is listed as recorded by a newer Codebook, counts, does not open and cannot be removed', async (context) => {
   // Arrange
   const header = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
   const { store, folder } = await completeHistory(context, header, [
@@ -333,7 +399,7 @@ test('a history of format 8 is listed as recorded by a newer Codebook, counts, d
   const stored = (await readJson(folder, 'header.json')) as object
   const newer = {
     ...stored,
-    formatVersion: 8,
+    formatVersion: 9,
     surface: { kind: 'side-panel', path: 'panel.html' },
   }
   await writeFile(join(folder, 'header.json'), JSON.stringify(newer))
@@ -374,7 +440,7 @@ test('a broken header and one of another repository are not listed as recorded b
   const broken = { ...stored, surface: { kind: 'side-panel', path: 'a.html' } }
   const foreign = {
     ...stored,
-    formatVersion: 8,
+    formatVersion: 9,
     workspaceKey: sha256('another repository'),
   }
 

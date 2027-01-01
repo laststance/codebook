@@ -1,6 +1,10 @@
 import { z } from 'zod'
 
-import { IMAGE_BASE64_LIMIT_CHARS, MAX_UI_TEXT_CHARS } from './constants'
+import {
+  IMAGE_BASE64_LIMIT_CHARS,
+  MAX_UI_TEXT_CHARS,
+  type VIEWPORT_STUDY_VERSION,
+} from './constants'
 import { repositoryItemSchema } from './identitySchemas'
 import { studyIdSchema } from './legacyStudySchemas'
 
@@ -93,7 +97,7 @@ export interface StudyCatalogEntry {
     | 'v33'
     | 'v34'
     | 'v35'
-    | 'v36'
+    | `v${typeof VIEWPORT_STUDY_VERSION}`
     | 'v29'
     | 'v30'
     | 'v23'

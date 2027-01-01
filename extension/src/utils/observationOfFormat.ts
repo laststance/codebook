@@ -94,7 +94,7 @@ function observationOfVersion(
   observation: ConfiguredObservation,
   study: Pick<ConfiguredStudy, 'version' | 'configuration'>,
 ): ConfiguredObservation {
-  // Formats 31 to 35 name the stop of every observation, whatever rules its base format has: a stop that was not reached leaves a gap in the declared order.
+  // Formats 31 to 36 name the stop of every observation, whatever rules its base format has: a stop that was not reached leaves a gap in the declared order.
   const shaped = mayHoldUnmetDeclarations(study.version)
     ? {
         ...observationOfRules(observation, study),
@@ -104,13 +104,13 @@ function observationOfVersion(
   const isV3Format28 =
     mayHoldFormat28Fields(study.version) &&
     study.configuration.version === OPERATIONS_CONFIG_VERSION
-  // `pageDrawn` exists in format 27, and in formats 28 to 35 on a version 3 configuration.
+  // `pageDrawn` exists in format 27, and in formats 28 to 36 on a version 3 configuration.
   const { pageDrawn: _pageDrawn, ...withoutPageDrawn } = shaped
   const kept =
     study.version === PAGE_NOT_DRAWN_STUDY_VERSION || isV3Format28
       ? shaped
       : withoutPageDrawn
-  // `pageRequests` exists in formats 26 and 27, and in formats 28 to 35 on a version 3 configuration.
+  // `pageRequests` exists in formats 26 and 27, and in formats 28 to 36 on a version 3 configuration.
   if (
     study.version === PAGE_REQUESTS_STUDY_VERSION ||
     study.version === PAGE_NOT_DRAWN_STUDY_VERSION ||

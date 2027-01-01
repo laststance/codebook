@@ -26,9 +26,14 @@ class HistoryFakeExtensionRuntime extends FakeChromeExtensionRuntime {
     identity: ReturnType<typeof extensionIdentity>,
   ) => Promise<ChromeExtensionHistorySink | undefined>
   history?: ChromeExtensionHistorySink
+  /** What the declaration of this run says beside the ordinary one. */
+  declared: Partial<ReturnType<typeof extensionIdentity>> = {}
 
   override async prepare(): Promise<void> {
-    this.history = await this.beginHistory?.(extensionIdentity())
+    this.history = await this.beginHistory?.({
+      ...extensionIdentity(),
+      ...this.declared,
+    })
     await super.prepare()
   }
 }
@@ -37,6 +42,7 @@ class HistoryFakeExtensionRuntime extends FakeChromeExtensionRuntime {
 async function startRecordedRun(
   context: Parameters<typeof openServerRepository>[0],
   repositoryOptions: Parameters<typeof openServerRepository>[1] = {},
+  declared: HistoryFakeExtensionRuntime['declared'] = {},
 ) {
   const harness = await createHarness()
   context.after(() => harness.close())
@@ -44,6 +50,7 @@ async function startRecordedRun(
   harness.service.nodeHistoryRepository = repository
   harness.service.nodeHistoryStore = repository.testHistories
   const run = new HistoryFakeExtensionRuntime()
+  run.declared = declared
   harness.service.environment.createChromeExtensionRun = async (input) => {
     run.beginHistory = input.beginHistory
     return run
@@ -116,6 +123,40 @@ test('the run resource reads recording while the run lives and sealed with its c
     'EXTENSION_HISTORY_RESULT_MISSING',
     'EXTENSION_HISTORY_FILMSTRIP_MISSING',
   ])
+})
+
+// Value: protects=a chat that saves the explanation later knows at which size the page ran; fails_when=the overview of the history drops the declared size, or names one that nobody declared; no_claim=the picture sizes
+test('the overview of a history names the declared size of its page, and none when the run declared none', async (context) => {
+  // Arrange
+  const surface = { kind: 'page', path: 'options.html' } as const
+  const phone = await startRecordedRun(
+    context,
+    {},
+    { surface, viewport: { width: 390, height: 844 } },
+  )
+  const ordinary = await startRecordedRun(context, {}, { surface })
+  const overviewOf = async ({
+    harness,
+    run,
+    record,
+  }: typeof phone): Promise<{ viewport?: unknown }> => {
+    run.history?.operationBegun?.({ index: 1, kind: 'click', title: 'Save' })
+    run.history?.operationEnded?.(1, 'done')
+    await harness.service.stop({
+      instanceId: harness.service.instanceId,
+      runId: record.id,
+    })
+    return readPagedJson(
+      harness,
+      `codebook://node-history/${harness.service.instanceId}_${record.id}`,
+    )
+  }
+  // Act
+  const ofPhone = await overviewOf(phone)
+  const ofOrdinary = await overviewOf(ordinary)
+  // Assert
+  assert.deepEqual(ofPhone.viewport, { width: 390, height: 844 })
+  assert.equal('viewport' in ofOrdinary, false)
 })
 
 // protects=a run that ends before any declared stop pauses removed its empty history at the seal, so the resource names no URI that answers NOT_FOUND and says nothing was recorded; fails_when=historyUri is returned for the removed history or the history reads sealed; no_claim=the save refusal text

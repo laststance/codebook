@@ -119,6 +119,8 @@ export type ExtensionHistoryIdentity = {
   tab?: ExtensionHistoryHeader['tab']
   /** The extension's own server; absent for a run that starts none. */
   apiServer?: ExtensionHistoryHeader['apiServer']
+  /** The size that the run declared for its page; absent when it declared none. */
+  viewport?: ExtensionHistoryHeader['viewport']
   /** The Chrome that runs the extension, as `--version` reports it. */
   chromeVersion: string
   /** What built the extension; absent for an unpacked run. */

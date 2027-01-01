@@ -41,7 +41,7 @@ test('a page of every adapter takes a declared size, up to its limits', () => {
   ].flatMap((adapter) =>
     [
       { width: 320, height: 480 },
-      { width: 1920, height: 1200 },
+      { width: 1920, height: 1080 },
     ].map((viewport) => judged({ ...ONE_CLICK, adapter, viewport })),
   )
   // Assert
@@ -56,8 +56,8 @@ for (const { says, viewport, reason } of [
   },
   {
     says: 'higher than its limit',
-    viewport: { width: 1280, height: 1201 },
-    reason: 'expected a whole number of CSS pixels from 480 to 1200.',
+    viewport: { width: 1280, height: 1081 },
+    reason: 'expected a whole number of CSS pixels from 480 to 1080.',
   },
   {
     says: 'of half a pixel',
