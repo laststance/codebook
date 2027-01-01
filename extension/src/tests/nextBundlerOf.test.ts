@@ -164,23 +164,6 @@ for (const { form, configuration, libraryStopFiles = [], found, instead } of [
       "Put the stop in the application's own folder, in the code that uses the library, and start once more.",
   },
   {
-    form: 'proxy',
-    configuration: (): RetainedRepositoryConfiguration =>
-      runWith('proxy.ts', { page: '/orders' }),
-    found: "the stop at proxy.ts:12 runs in the project's proxy or middleware",
-    instead:
-      'Put the stop in the page that the visit leads to and start once more, or explain the code from its source and say that it was not observed.',
-  },
-  {
-    form: 'proxy',
-    configuration: (): RetainedRepositoryConfiguration =>
-      runWith('lib/session.ts', { page: '/orders', runsIn: 'proxy' }),
-    found:
-      "the stop at lib/session.ts:12 runs in the project's proxy or middleware",
-    instead:
-      'Put the stop in the page that the visit leads to and start once more, or explain the code from its source and say that it was not observed.',
-  },
-  {
     form: 'pages-router',
     configuration: (): RetainedRepositoryConfiguration =>
       runWith('pages/api/export.ts'),
@@ -323,8 +306,7 @@ test('the table names each form that needs webpack once', () => {
     'configuration-version',
     'library',
     'library-stop',
-    'proxy',
     'pages-router',
   ])
-  assert.equal(names.size, 6)
+  assert.equal(names.size, 5)
 })

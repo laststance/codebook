@@ -16,6 +16,7 @@ import type {
 import { realPathOf } from '../utils/realPathOf'
 import { turbopackChunkFiles } from '../utils/turbopackChunkFiles'
 import { turbopackLayersOfFile } from '../utils/turbopackLayersOfFile'
+import type { TurbopackScript } from '../utils/turbopackScriptOf'
 
 import type { PageStopsHost } from './pageStopsHost'
 import { untilPlaced, type ScriptStarts } from './scriptStarts'
@@ -26,9 +27,17 @@ const CHANNEL_LIMIT_MS = 2_000
 /** How long the server stands for a stop that the debugger has placed in another script already: it tells nothing of a second place. In 6 of 6 probes with 60 ms each stop was met. */
 const FURTHER_PLACE_MS = 200
 
-/** The layer in which the server runs the code a stop waits in, in Turbopack's words: a page's own, its Server Actions included, or a route handler's. */
-const layerOf = ({ kind }: BreakpointStop): string =>
-  kind === 'page' ? 'app-rsc' : 'app-route'
+/** The layers in which the server runs the code a stop waits in, in Turbopack's words: a page's own, its Server Actions included; the proxy's, on either runtime; or a route handler's. */
+function layersOf(entry: BreakpointStop): readonly string[] {
+  if (entry.kind !== 'page') return ['app-route']
+  return entry.isGuard ? ['middleware', 'middleware-edge'] : ['app-rsc']
+}
+
+/** Whether a script holds the copy of a stop's file that counts for it. Called by {@link ChunkStarts} once the debugger has placed the stop there. */
+const holdsCopyOf = (script: TurbopackScript, entry: BreakpointStop): boolean =>
+  layersOf(entry).some((layer) =>
+    turbopackLayersOfFile(script, entry.sourcePath).has(layer),
+  )
 
 /** Whether a stop has its breakpoint in the server now. */
 const isSetInServer = ({ stop, breakpoint }: BreakpointStop): boolean =>
@@ -45,7 +54,7 @@ const isSameFile = (one: string, other: string): boolean =>
  * Holds the server of a Turbopack run at the first line of each script it loads, until the debugger has placed the stops that wait in it.
  *
  * Why it exists: Next loads the scripts of a page with `require` when the page is first asked for, and V8 does not pause for the debugger before one of them, as it does before a script of the page. So the breakpoint was set while the script already ran, and a stop in the first request of a page was missed in half of the runs (measured 2026-12-31, Next 16.5.3).
- * Created by {@link PageStops}. The holding begins before the operation that leads to the page and ends once every stop that waits is placed in a script with the copy of its file that counts: the one that a page's server code runs, or a route handler's own. A place in the copy of the proxy, or in the one that draws the page's components, says nothing about that one.
+ * Created by {@link PageStops}. The holding begins before the operation that leads to the page and ends once every stop that waits is placed in a script with the copy of its file that counts: the one that a page's server code runs, a route handler's own, or the proxy's for a stop there. A place in another copy, such as the one that draws the page's components, says nothing about that one.
  * A script that is loaded while the server stands at a stop of the learner is no case of its own: the server has one thread for JavaScript, which stands there, so it loads nothing until the learner goes on.
  * @example
  * await starts.arm(entry) // before the click; then, for each `stopped` of the server:
@@ -222,12 +231,7 @@ export class ChunkStarts implements ScriptStarts {
     const read = await this.scripts.scriptOf('server', scriptId)
     if (read.kind === 'script')
       for (const entry of here)
-        if (
-          !unplaced.includes(entry) &&
-          turbopackLayersOfFile(read.script, entry.sourcePath).has(
-            layerOf(entry),
-          )
-        )
+        if (!unplaced.includes(entry) && holdsCopyOf(read.script, entry))
           this.placed.add(entry)
     return unplaced
   }

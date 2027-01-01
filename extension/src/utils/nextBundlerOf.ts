@@ -48,7 +48,7 @@ type AppOfRun = Pick<
  * @throws `NEXT_UNSUPPORTED_SETTING` with `details.reason` `needs-webpack` for such a form in an application whose Next takes no webpack any more; nothing has started.
  * @example
  * await nextBundlerOf(own, app, { configuration, libraryStopFiles: [] })
- * // => { bundler: 'webpack', option: '--webpack', reason: "The dev script runs `next dev --turbopack`. Codebook still needs webpack here: the stop at proxy.ts:12 runs in the project's proxy or middleware.", instead: 'Put the stop in …' }
+ * // => { bundler: 'webpack', option: '--webpack', reason: "The dev script runs `next dev --turbopack`. Codebook still needs webpack here: the configuration declares library.", instead: 'Leave library out …' }
  */
 export async function nextBundlerOf(
   own: NextBundler,

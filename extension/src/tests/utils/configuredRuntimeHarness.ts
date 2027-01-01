@@ -578,8 +578,8 @@ export async function configuredRuntimeHarness(
       stopHolds?: Array<'explain' | 'record' | undefined>
       /** The `page` each stop declares, the first stop first; a missing or undefined entry declares nothing (API 1.76). */
       stopPages?: Array<string | undefined>
-      /** Whether the first stop declares the copy of its file that the project's proxy runs (API 1.77). */
-      firstStopRunsIn?: 'proxy'
+      /** The `runsIn` each stop declares, the first stop first: the copy of its file that the project's proxy runs (API 1.77). A missing or undefined entry declares nothing. */
+      stopRunsIn?: Array<'proxy' | undefined>
       /** The participant of each stop, the first stop first; by default the first is `options.participant ?? 'browser'` and every other stop is a browser stop. */
       stopParticipants?: Participant[]
       /** The controls the stand-in page reports, by selector. */
@@ -719,8 +719,8 @@ export async function configuredRuntimeHarness(
         ...(options.operations.stopPages?.[0]
           ? { page: options.operations.stopPages[0] }
           : {}),
-        ...(options.operations.firstStopRunsIn
-          ? { runsIn: options.operations.firstStopRunsIn }
+        ...(options.operations.stopRunsIn?.[0]
+          ? { runsIn: options.operations.stopRunsIn[0] }
           : {}),
         before: reference.configuration.action.before,
         after: reference.configuration.action.after,
@@ -753,6 +753,9 @@ export async function configuredRuntimeHarness(
             : {}),
           ...(options.operations!.stopPages?.[index + 1]
             ? { page: options.operations!.stopPages[index + 1] }
+            : {}),
+          ...(options.operations!.stopRunsIn?.[index + 1]
+            ? { runsIn: options.operations!.stopRunsIn[index + 1] }
             : {}),
         })),
         ...(reference.configuration.entryPath

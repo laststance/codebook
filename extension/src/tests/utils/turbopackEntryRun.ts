@@ -44,8 +44,11 @@ export const frameAt = (
   at: { scriptId, ...placeOf(scriptText, words, behind) },
 })
 
-/** Which stops a run of {@link turbopackEntryRun} has: a line of the server's page, a line that runs as its file is loaded, a component of the page. */
-type EntryStops = readonly ('page' | 'first-run' | 'component')[]
+/** The project's proxy, whose stop stands on line 2 or 3: the first one runs as the file is loaded. */
+export const PROXY_FILE = 'proxy.ts'
+
+/** Which stops a run of {@link turbopackEntryRun} has: a line of the server's page, a line that runs as its file is loaded, a component of the page, a line of the project's proxy. */
+type EntryStops = readonly ('page' | 'first-run' | 'component' | 'proxy')[]
 
 const STOPS = {
   page: {
@@ -61,6 +64,13 @@ const STOPS = {
     text: 'var nextTheme = "dark"\n',
     line: 1,
     column: 5,
+  },
+  proxy: {
+    participant: 'server',
+    file: PROXY_FILE,
+    text: 'export function proxy() {\n  var nextTheme = "dark"\n  return nextTheme\n}\n',
+    line: 2,
+    column: 7,
   },
   component: {
     participant: 'browser',
@@ -104,6 +114,7 @@ export async function turbopackEntryRun(
       operations: [],
       stopOperations: stops.map(() => 0),
       stopParticipants: stops.map((name) => STOPS[name].participant),
+      stopRunsIn: stops.map((name) => (name === 'proxy' ? name : undefined)),
     },
     {
       participant: first!.participant,

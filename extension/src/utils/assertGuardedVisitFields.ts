@@ -1,6 +1,7 @@
 import type { ConfiguredStudy } from '../configuredStudySchemas'
 import { GUARDED_VISIT_STUDY_VERSION } from '../constants'
 
+import { afterOperationOf } from './afterOperationOf'
 import { configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { namesPages } from './declaresSeveralPages'
@@ -74,7 +75,11 @@ export function assertGuardedVisitFields(
     throw new Error('Only an operation that was sent has redirects.')
   if (
     guardStops.some(
-      (stop) => !stop || !('page' in stop) || stop.page === undefined,
+      (stop) =>
+        !stop ||
+        // At the load of the first page that page is the one.
+        (afterOperationOf(stop) !== 0 &&
+          (!('page' in stop) || stop.page === undefined)),
     )
   )
     throw new Error(

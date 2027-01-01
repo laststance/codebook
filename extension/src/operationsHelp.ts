@@ -1,5 +1,6 @@
 import {
   ASK_LEARNER_SECRET,
+  ENTRY_MISS_API,
   MILLISECONDS_PER_SECOND,
   OPERATION_PRESS_REASONS,
   OPERATION_SETTLE_BOUND_MS,
@@ -498,7 +499,7 @@ export function operationsHelp() {
       },
       guardOfAPage: {
         minimumApi: GUARDED_VISIT_API,
-        stop: 'Code that decides who sees a page often stands in proxy.ts (middleware.ts before Next 16); one in a layout, a page or getServerSideProps takes an ordinary server stop with page. A stop in the proxy takes participant "server", page: the address the visitor asks for, and afterOperation: the operation that leads there, often one of kind "open". In a file that the proxy imports, add runsIn: "proxy"; without it a stop in that file belongs to the code of a page. An address that no page file answers may be named too.',
+        stop: `Code that decides who sees a page often stands in proxy.ts (middleware.ts before Next 16); one in a layout, a page or getServerSideProps takes an ordinary server stop with page. A stop in the proxy takes participant "server", page: the address the visitor asks for, and afterOperation: the operation that leads there, often one of kind "open". In a file that the proxy imports, add runsIn: "proxy"; without it a stop in that file belongs to the code of a page. An address that no page file answers may be named too. When Next runs on Turbopack (nextBundler), the visit of the first page can be the one, from API ${ENTRY_MISS_API} on: runsIn "proxy" with afterOperation 0 and no page, in the proxy's own file too; a line that runs once as the file is loaded pauses there with scope module, mostly in the request that Codebook makes itself (attribution preparation).`,
         place:
           "Put the stop on the line that reads what was looked up. Above the first await of the project's code the request is known. Below one, Next 13 and 14 no longer name the address: the pause then reads unconfirmed, except on a full page load. Where Next names no request at all, the line goes on, since nobody can tell whose sign-in the code holds.",
         entry:

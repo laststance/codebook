@@ -94,6 +94,11 @@ export interface PausedModules {
     held: HeldPause,
     asksForSender: boolean,
   ): Promise<ServerCaller>
+  /** Says whether the server runs the module for the first time, as its file is loaded and for no request; never on webpack, where nothing tells it. Asked for a pause in the proxy. */
+  isFirstRun(
+    module: Extract<PausedModule, { kind: 'module' }>,
+    held: HeldPause,
+  ): boolean
   /** Says what is known of a stop that no code reached, as sentences; none for a bundler of which nothing more is known. */
   missedSentences(entry: PageStop): string[]
 }

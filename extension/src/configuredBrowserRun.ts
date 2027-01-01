@@ -3808,6 +3808,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       assertGuardStopsNamePages(
         configuredStops(this.definition.configuration),
         this.nextPackageOrRoot,
+        this.bundler,
       )
       await this.collectRouteHandlerStops()
       this.routeHandlerStops.push(...(await this.collectPageStops()))
@@ -13900,6 +13901,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         [NEXT_MODULE_SOURCE_PATTERN]: `${this.packageRoot}/*`,
         // Exact keys only: one per server library stop file of an App Router app.
         ...this.appLibraryOverrides('server'),
+        ...(this.bundler === 'turbopack' &&
+          this.pageStops?.serverSourceOverrides()),
       }),
       ...(this.bundler === 'turbopack' && {
         resolveSourceMapLocations: () =>

@@ -299,7 +299,7 @@ test('the holding begins once the server’s debug session offers its channel', 
     {
       method: 'Debugger.setBreakpointByUrl',
       params: {
-        urlRegex: '/\\.next/dev/server/chunks/.*\\.js$',
+        urlRegex: '/\\.next/dev/server/(?:edge/)?chunks/.*\\.js$',
         lineNumber: 0,
         columnNumber: 0,
       },

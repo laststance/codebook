@@ -76,6 +76,10 @@ export class WebpackModules implements PausedModules {
     }
   }
 
+  isFirstRun(): boolean {
+    return false
+  }
+
   missedSentences(): string[] {
     return []
   }

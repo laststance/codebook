@@ -158,12 +158,12 @@ function kindOfPause(
   // A Pages API route is named by its request too, never as a route handler or a render: `API route GET /api/items`.
   if (execution === 'api-route')
     return `API route ${requestNameOf(input.apiRoute)}`
-  if (execution === 'proxy') return guardKindOf(input.path)
-  return input.scope === 'module' ? 'Module evaluation' : 'Server render'
+  if (input.scope === 'module') return 'Module evaluation'
+  return execution === 'proxy' ? guardKindOf(input.path) : 'Server render'
 }
 
 /**
- * Picks the state word of a server pause: `After operation <k>`, `Preparation` for Codebook's own request (the learner's page load had not happened yet), `Page load` for a render, none for a server action that follows no operation.
+ * Picks the state word of a server pause: `After operation <k>`, `Preparation` for Codebook's own request (the learner's page load had not happened yet), `Page load` for a render or the proxy, none for a server action that follows no operation.
  * Called by {@link describePauseName}.
  * @param execution - The pause's server execution.
  * @param input - The recorded pause's fields.
@@ -181,7 +181,7 @@ function stateOfPause(
   // `Operation 0` never appears: an entry-load pause (no operation, or 0) reads Page load.
   if (input.operationIndex !== undefined && input.operationIndex >= 1)
     return `After operation ${input.operationIndex}`
-  if (execution !== 'server-render') return undefined
+  if (execution !== 'server-render' && execution !== 'proxy') return undefined
   return input.attribution === 'preparation' ? 'Preparation' : 'Page load'
 }
 

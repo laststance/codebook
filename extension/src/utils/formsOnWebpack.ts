@@ -1,7 +1,6 @@
 import type { RetainedRepositoryConfiguration } from '../repositoryConfigSchemas'
 
 import type { ConfiguredStop } from './configuredStops'
-import { guardNameOf } from './guardNameOf'
 import { mostSpecificNextRouteOf } from './mostSpecificNextRouteOf'
 import type { NextPage } from './nextPagesOf'
 import { isNextBeforeModuleLists } from './nextVersionSupport'
@@ -42,7 +41,7 @@ type FormOnWebpack = Readonly<{
 const FROM_SOURCE =
   'or explain the code from its source and say that it was not observed.'
 
-/** Finds the first stop with a form and says where it stands. Called by the entries of {@link FORMS_ON_WEBPACK}. @example stopWhere(facts, ({ runsIn }) => runsIn === 'proxy', "runs in the project's proxy") // => "the stop at proxy.ts:12 runs in the project's proxy" */
+/** Finds the first stop with a form and says where it stands. Called by the entries of {@link FORMS_ON_WEBPACK}. @example stopWhere(facts, ({ source }) => files.includes(source.path), 'lies in a workspace library') // => 'the stop at packages/ui/list.ts:12 lies in a workspace library' */
 function stopWhere(
   { stops }: NextRunFacts,
   hasForm: (stop: ConfiguredStop) => boolean,
@@ -50,16 +49,6 @@ function stopWhere(
 ): string | undefined {
   const stop = stops.find(hasForm)
   return stop && `the stop at ${stop.source.path}:${stop.source.line} ${says}`
-}
-
-/** Whether a stop stands in the project's proxy or middleware, by its declaration or its file. @example isInGuard(facts, stop) // => true for a stop in middleware.ts */
-function isInGuard(
-  { nextPackage }: NextRunFacts,
-  stop: ConfiguredStop,
-): boolean {
-  if ('runsIn' in stop && stop.runsIn !== undefined) return true
-  const file = nextPackage.toPackageRelative(stop.source.path)
-  return file !== undefined && guardNameOf(file, nextPackage) !== undefined
 }
 
 /** Whether a stop stands in a file of the Pages Router, an API route included. @example isInPagesFolder(facts, stop) // => true for a stop in pages/orders.tsx */
@@ -154,17 +143,6 @@ export const FORMS_ON_WEBPACK: readonly FormOnWebpack[] = [
       ),
     instead:
       "Put the stop in the application's own folder, in the code that uses the library, and start once more.",
-  },
-  {
-    id: 'proxy',
-    name: 'a stop in proxy or middleware',
-    foundIn: (facts) =>
-      stopWhere(
-        facts,
-        (stop) => isInGuard(facts, stop),
-        "runs in the project's proxy or middleware",
-      ),
-    instead: `Put the stop in the page that the visit leads to and start once more, ${FROM_SOURCE}`,
   },
   {
     id: 'pages-router',

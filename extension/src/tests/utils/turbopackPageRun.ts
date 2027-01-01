@@ -110,6 +110,7 @@ export async function turbopackPageRun(
     participant: 'browser' | 'server',
     name: string,
     modules: readonly MadeModule[],
+    serverFolder = 'server/chunks/ssr',
   ): Promise<MadeScript> => {
     const isServer = participant === 'server'
     const made = madeTurbopackChunk(modules, isServer ? 'server' : 'page')
@@ -117,7 +118,7 @@ export async function turbopackPageRun(
       'made._.js.map',
       `${encodeURIComponent(name)}.map`,
     )
-    const folder = isServer ? 'server/chunks/ssr' : 'static/chunks'
+    const folder = isServer ? serverFolder : 'static/chunks'
     const path = join(root, '.next/dev', folder, name)
     await mkdir(dirname(path), { recursive: true })
     await writeFile(path, scriptText)
@@ -142,12 +143,13 @@ export async function turbopackPageRun(
     ...run,
     root,
     moduleOf,
-    /** The server loads a script: Next wrote it, the runtime parsed it, and nothing of it ran yet. */
+    /** The server loads a script: Next wrote it, the runtime parsed it, and nothing of it ran yet. Those of the Edge runtime have a folder of their own, `server/edge/chunks`. */
     async loadInServer(
       name: string,
       modules: readonly MadeModule[],
+      folder?: string,
     ): Promise<MadeScript> {
-      const script = await written('server', name, modules)
+      const script = await written('server', name, modules, folder)
       run.server!.setScriptText(script.scriptId, script.scriptText)
       run.server!.announceScript(script.scriptId, script.scriptUrl)
       return script

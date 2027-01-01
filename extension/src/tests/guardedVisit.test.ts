@@ -36,12 +36,12 @@ async function visitRun(
   operations: RepositoryOperation[],
   {
     stopFile = PROXY,
-    firstStopRunsIn,
+    stopRunsIn,
     signInPaths,
     ...extra
   }: {
     stopFile?: string
-    firstStopRunsIn?: 'proxy'
+    stopRunsIn?: 'proxy'[]
     signInPaths?: string[]
   } & Partial<Parameters<typeof configuredRuntimeHarness>[3]> = {},
 ) {
@@ -56,7 +56,7 @@ async function visitRun(
       stopOperations: [1],
       stopParticipants: ['server'],
       stopPages: ['/orders'],
-      firstStopRunsIn,
+      stopRunsIn,
       signInPaths,
     },
     {
@@ -235,7 +235,7 @@ test('a stop in a file the proxy imports waits for the copy that the proxy runs'
   // Arrange
   const { run, visit } = await visitRun(context, [VISIT], {
     stopFile: 'lib/session.ts',
-    firstStopRunsIn: 'proxy',
+    stopRunsIn: ['proxy'],
   })
   await visit()
   run.openDocument('7', '/orders?tab=open')

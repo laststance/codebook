@@ -42,12 +42,11 @@ type StopInModule = Pick<
 /** What Next's store answered at a pause, and who sent the request where that was asked for; empty when the time was over. */
 type StoreAnswer = { answer?: string; sender?: RequestSender }
 
-/** Whether the server runs the paused module for the first time for a page, once Turbopack's loader is known to stand below the pause. A route handler, the proxy and the drawing of the HTML have copies of the file in layers of their own. */
-const isFirstRun = (
+/** Whether the server runs the paused module for the first time, as its file is loaded. */
+const isFirstRunOf = (
   proven: ProvenModule | undefined,
   pause: HeldPause['event'],
-): boolean =>
-  proven?.bundlerLayer === 'app-rsc' && isOwnModuleLoading(proven.place, pause)
+): boolean => proven !== undefined && isOwnModuleLoading(proven.place, pause)
 
 /**
  * Knows the modules of a run on Turbopack by what ran: the script that paused, the map beside it, and Next's own frames below the learner's code.
@@ -177,7 +176,10 @@ export class TurbopackModules implements PausedModules {
         reason: ran.reason,
         detail: String(answer),
         isFirstRun:
-          ran.reason === 'module-loading' && isFirstRun(proven, pause),
+          ran.reason === 'module-loading' &&
+          // A route handler, the proxy and the drawing of the HTML have copies of the file in layers of their own.
+          proven?.bundlerLayer === 'app-rsc' &&
+          isFirstRunOf(proven, pause),
         sender,
       }
     return ran.execution === 'route-handler'
@@ -189,6 +191,13 @@ export class TurbopackModules implements PausedModules {
           isUnconfirmed: ran.isUnconfirmed,
           sender,
         }
+  }
+
+  isFirstRun(
+    { proven }: Extract<PausedModule, { kind: 'module' }>,
+    { event }: HeldPause,
+  ): boolean {
+    return isFirstRunOf(proven, event)
   }
 
   missedSentences(entry: BreakpointStop): string[] {

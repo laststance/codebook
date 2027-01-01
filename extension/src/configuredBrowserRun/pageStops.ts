@@ -38,6 +38,7 @@ import type {
 import { configuredStops, type ConfiguredStop } from '../utils/configuredStops'
 import { declaredOperationsOf } from '../utils/declaredOperationsOf'
 import type { EntryStopAhead } from '../utils/entryStopNotReachedWords'
+import { projectSourceOverrides } from '../utils/filePathsOfSource'
 import { guardHitVerdictOf } from '../utils/guardHitVerdictOf'
 import { guardNameOf } from '../utils/guardNameOf'
 import { isPageOf, isPagePattern } from '../utils/isPageOf'
@@ -54,6 +55,7 @@ import {
   type PageMoment,
   type PageStopHitVerdict,
 } from '../utils/pageStopHitVerdictOf'
+import { realPathOf } from '../utils/realPathOf'
 import { StopNotPlacedError } from '../utils/stopNotPlacedError'
 
 import { readGuardedRequest } from './guardRequest'
@@ -120,6 +122,9 @@ const LET_GO_SENTENCES: readonly [ResumedHit['reason'], string][] = [
     'The server ran the line outside getServerSideProps and getStaticProps: declare participant "browser" for a line the page runs too.',
   ],
 ]
+/** What it reads of Codebook's own request where the proxy ran the line for it. */
+const OWN_REQUEST_IN_GUARD =
+  "Its line ran in a request that Codebook made itself to prepare the page, which carries none of the browser's cookies, and not again for the page."
 /** What it reads where the server drew the component, by the participant the stop declares. That the page never ran it nobody can say: its breakpoint can come later than the line. */
 const SERVER_COPY_SENTENCES: Record<Participant, string> = {
   server:
@@ -143,7 +148,9 @@ function letGoSentencesOf({
   const sentences = LET_GO_SENTENCES.filter(
     ([reason]) =>
       resumed.has(reason) && !(reason === 'preparation' && unproven.size > 0),
-  ).map(([, sentence]) => sentence)
+  ).map(([reason, sentence]) =>
+    isGuard && reason === 'preparation' ? OWN_REQUEST_IN_GUARD : sentence,
+  )
   return resumed.has('server-copy')
     ? [...sentences, SERVER_COPY_SENTENCES[stop.participant]]
     : sentences
@@ -260,6 +267,22 @@ export class PageStops {
     this.assertPlacesDiffer(entries)
     this.entries = entries
     return entries
+  }
+
+  /**
+   * Says where the server's debugger finds the files of the stops that a map of the Edge runtime names without their folder.
+   * Called by {@link ConfiguredBrowserRun} when it attaches to the server of a Turbopack run.
+   * @returns js-debug's `sourceMapPathOverrides`, one for each folder that the name can begin at ({@link projectSourceOverrides}); none without a stop in the proxy, the one place of this runtime that a stop can stand in.
+   * @example pageStops.serverSourceOverrides() // => { 'turbopack:///[project]/middleware.ts': '/shop/middleware.ts', … }
+   */
+  serverSourceOverrides(): Record<string, string> {
+    const { packageRoot } = this.host.nextPackageOrRoot
+    return projectSourceOverrides(
+      this.entries.flatMap(({ isGuard, sourcePath }) =>
+        isGuard ? [sourcePath] : [],
+      ),
+      realPathOf(packageRoot) ?? packageRoot,
+    )
   }
 
   /** Whether a stop that names no page waits here too; one in a request handler waits for its request. */
@@ -1143,9 +1166,8 @@ export class PageStops {
     moment: PageMoment | undefined,
   ): Promise<PausedHit | ResumedHit> {
     const { layer } = module
-    const isInGuard = layer === GUARD_LAYER
-    if (entry.isGuard || isInGuard)
-      return this.judgeGuard(entry, isInGuard, held)
+    if (entry.isGuard || layer === GUARD_LAYER)
+      return this.judgeGuard(entry, module, held)
     // The server draws a client component before the page runs it: the page's own stop comes later.
     if (entry.stop.participant === 'browser' || layer === 'ssr')
       return { action: 'resume', reason: 'server-copy' }
@@ -1156,14 +1178,31 @@ export class PageStops {
       : { action: 'resume', reason: 'other-page' }
   }
 
-  /** Judges a pause in the project's proxy by the request it serves, which only the server can name, and by what the page asked for. One file can serve the proxy and the pages; each stop is declared for one of the two. */
+  /** Judges a pause in the project's proxy. One file can serve the proxy and the pages; each stop is declared for one of the two. Called by {@link judgeServer}. */
   private async judgeGuard(
     entry: PageStop,
-    isInGuard: boolean,
+    module: FoundModule,
     held: HeldPause,
   ): Promise<PausedHit | ResumedHit> {
     if (!entry.isGuard) return { action: 'resume', reason: 'in-guard' }
-    if (!isInGuard) return { action: 'resume', reason: 'outside-guard' }
+    if (module.layer !== GUARD_LAYER)
+      return { action: 'resume', reason: 'outside-guard' }
+    if (
+      entry.operationIndex === 0 &&
+      this.readers.modules.isFirstRun(module, held)
+    )
+      return this.firstRunPause(held)
+    // Until the page is asked for, every request is Codebook's own.
+    return this.host.preparationRequest === undefined
+      ? this.judgeVisit(entry, held)
+      : { action: 'resume', reason: 'preparation' }
+  }
+
+  /** Judges a pause in the proxy by the request it serves, which only the server can name, and by what the page asked for. Called by {@link judgeGuard}. */
+  private async judgeVisit(
+    entry: PageStop,
+    held: HeldPause,
+  ): Promise<PausedHit | ResumedHit> {
     const isPage = (address: string): boolean =>
       this.isPageOfStop(entry, address)
     const { cdp, scriptUrls } = this.host.participants.server
@@ -1269,21 +1308,27 @@ export class PageStops {
     caller: ServerCaller,
     held: HeldPause,
   ): PausedHit | ResumedHit | undefined {
-    const { preparationRequest } = this.host
     if (caller.kind === 'unproven' && caller.isFirstRun) {
-      // Next names no page for it: it is the one that was asked for.
-      const { page, basis } = this.entryPause(held.event, {})
-      return {
-        action: 'pause',
-        page,
-        basis: caller.sender === 'unnamed' ? 'unconfirmed' : basis,
-        scope: 'module',
-        preparationRequest,
-      }
+      const pause = this.firstRunPause(held)
+      return caller.sender === 'unnamed'
+        ? { ...pause, basis: 'unconfirmed' }
+        : pause
     }
-    return preparationRequest === undefined
+    return this.host.preparationRequest === undefined
       ? undefined
       : { action: 'resume', reason: 'preparation' }
+  }
+
+  /** Makes the pause of a line that runs once, as the server loads its file. Next names no page for it: it is the one that was asked for. Called by {@link judgeEntryRun} and {@link judgeGuard}. */
+  private firstRunPause(held: HeldPause): PausedHit {
+    const { page, basis } = this.entryPause(held.event, {})
+    return {
+      action: 'pause',
+      page,
+      basis,
+      scope: 'module',
+      preparationRequest: this.host.preparationRequest,
+    }
   }
 
   /** Makes the pause of a stop of the entry load in the page. While the browser goes on to another page, a script that came with that one is its code, though the address still reads the page before. Called by {@link judgePage}. */

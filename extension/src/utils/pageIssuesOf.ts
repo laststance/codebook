@@ -58,7 +58,7 @@ function stopIssueOf(
 /** Why a stop cannot stand in the project's proxy, or nothing. Called by {@link pageIssuesOf} for each stop. @example guardIssueOf('next-dev-webpack', { participant: 'server', afterOperation: 1, runsIn: 'proxy' }, 'configuration.runsIn') // => 'configuration.runsIn is "proxy", so the stop has to name the page …' */
 function guardIssueOf(
   adapter: string,
-  { participant, page, runsIn }: DeclaredStop,
+  { participant, afterOperation, page, runsIn }: DeclaredStop,
   field: string,
 ): string | undefined {
   if (runsIn === undefined) return undefined
@@ -66,7 +66,8 @@ function guardIssueOf(
     return `${field} is declared under adapter "${adapter}", but only a Next application has a proxy or middleware file; omit it.`
   if (participant !== 'server')
     return `${field} is "proxy", which runs on the server: declare participant "server" for the stop.`
-  return page === undefined
+  // At the load of the first page that page is the one.
+  return page === undefined && afterOperation !== 0
     ? `${field} is "proxy", so the stop has to name the page whose request it guards (page), with afterOperation 1 or more: the operation that leads there, for example one of kind "open".`
     : undefined
 }

@@ -312,18 +312,28 @@ export function pageStopRefusal(
  * Called by {@link assertGuardStopsNamePages} before anything starts.
  * @param place - The stop's file and line.
  * @param index - The stop's declared index.
- * @param guard - What Next calls the file.
+ * @param run - What Next calls the file, and the bundler of the run: only Turbopack's scripts show the proxy's code at the load of the first page.
  * @returns The `NEXT_STOP_NOT_SEALED` error with `details.reason` `guard-without-page`.
- * @example throw guardWithoutPageRefusal('proxy.ts:12', 0, 'proxy')
+ * @example throw guardWithoutPageRefusal('proxy.ts:12', 0, { guard: 'proxy', bundler: 'webpack' })
  */
 export function guardWithoutPageRefusal(
   place: string,
   index: number,
-  guard: GuardName,
+  {
+    guard,
+    bundler,
+  }: {
+    guard: GuardName | 'proxy or middleware'
+    bundler: 'webpack' | 'turbopack'
+  },
 ): StudyError {
+  const atEntry =
+    bundler === 'turbopack'
+      ? ' For the load of the first page declare runsIn "proxy" with afterOperation 0, and no page.'
+      : ' At the load of the first page it takes none in this run: Next runs with webpack here.'
   return nextRefusal(
     'NEXT_STOP_NOT_SEALED',
-    `Declared stop ${place} stands in the project's ${guard}, which runs on the server for every address it matches, so the stop has to say which visit it is for: participant "server", page (the address the visitor asks for) and afterOperation 1 or more, the operation that leads there.`,
+    `Declared stop ${place} stands in the project's ${guard}, which runs on the server for every address it matches, so the stop has to say which visit it is for: participant "server", page (the address the visitor asks for) and afterOperation 1 or more, the operation that leads there.${atEntry}`,
     {
       recovery: `Declare the visit as an operation, often one of kind "open", name its page on the stop, and start once more, in configuration version 3 (API ${GUARDED_VISIT_API}; codebook://help/repository-browser/operationsSeveralPages, guardOfAPage). Nothing was started (details.sideEffects is none). See codebook://help/repository-browser#NEXT_STOP_NOT_SEALED.`,
       details: {

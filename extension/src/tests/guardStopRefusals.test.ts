@@ -17,6 +17,7 @@ const stopIn = (
     page?: string
     afterOperation?: number
     participant?: 'browser'
+    runsIn?: 'proxy'
   } = {},
 ): ConfiguredStop => ({
   participant: 'server',
@@ -33,7 +34,7 @@ const NEXT = {
   pageExtensions: ['tsx', 'ts', 'jsx', 'js'],
 }
 
-for (const { says, stop, nextVersion, refused } of [
+for (const { says, stop, nextVersion, refused, bundler = 'webpack' } of [
   {
     says: 'a stop in proxy.ts without a page',
     stop: stopIn('proxy.ts'),
@@ -41,9 +42,29 @@ for (const { says, stop, nextVersion, refused } of [
     refused: true,
   },
   {
-    says: 'a stop in middleware.ts at the entry load',
-    stop: stopIn('src/middleware.ts', { page: '/orders', afterOperation: 0 }),
+    says: 'a stop in middleware.ts at the entry load on webpack',
+    stop: stopIn('src/middleware.ts', { runsIn: 'proxy', afterOperation: 0 }),
     nextVersion: '15.5.9',
+    refused: true,
+  },
+  {
+    says: 'a stop in middleware.ts at the entry load on Turbopack that says so',
+    stop: stopIn('src/middleware.ts', { runsIn: 'proxy', afterOperation: 0 }),
+    nextVersion: '15.5.9',
+    refused: false,
+    bundler: 'turbopack',
+  },
+  {
+    says: 'a stop in middleware.ts at the entry load on Turbopack that says nothing of it',
+    stop: stopIn('src/middleware.ts', { afterOperation: 0 }),
+    nextVersion: '15.5.9',
+    refused: true,
+    bundler: 'turbopack',
+  },
+  {
+    says: 'a stop at the entry load in a file that the proxy imports, on webpack',
+    stop: stopIn('lib/session.ts', { runsIn: 'proxy', afterOperation: 0 }),
+    nextVersion: '16.4.3',
     refused: true,
   },
   {
@@ -64,12 +85,18 @@ for (const { says, stop, nextVersion, refused } of [
     nextVersion: '15.5.9',
     refused: false,
   },
-])
+] satisfies {
+  says: string
+  stop: ConfiguredStop
+  nextVersion: string
+  refused: boolean
+  bundler?: 'turbopack'
+}[])
   // Value: protects=a chat hears before anything starts what a stop in the proxy needs; fails_when=the server starts first and the refusal speaks of the entry page's code
   test(`${says} is ${refused ? 'refused before the start' : 'accepted'}`, () => {
     // Act
     const check = (): void =>
-      assertGuardStopsNamePages([stop], { ...NEXT, nextVersion })
+      assertGuardStopsNamePages([stop], { ...NEXT, nextVersion }, bundler)
 
     // Assert
     if (refused)
@@ -93,7 +120,7 @@ for (const { path, text } of [
     })
 
     // Assert
-    assert.ok(name?.text.startsWith(`${text} `), name?.text)
+    assert.equal(name?.kind, text)
   })
 
 // Value: protects=the learner reads why the run stopped; fails_when=an address without a page reads "run failed"
