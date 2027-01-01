@@ -101,8 +101,8 @@ test('a copy hit whose stack read outlasts the copy-hold timer is still resumed 
   assert.equal(harness.run.view().failures.length, 0)
 })
 
-// Value: protects=O4-2 with the C3 bound: a copy pause that hit the run's own breakpoint and a learner's together, whose stack read outlasts the copy-hold timer, is not resumed as a copy once the timer gave it back to admission; fails_when=the handed-back verdict skips the check of the hit breakpoint ids and resumes the learner's pause; why_new=the copy tests with a learner breakpoint answer the stack before the timer, so only the unhanded branch checked the ids; seam=none; no_claim=the adapter's real stack latency
-test('a handed-back copy pause that also names a learner breakpoint is not resumed as a React copy', async (context) => {
+// Value: protects=O4-2: a copy pause that hit the run's own breakpoint and a learner's together is not resumed as a copy, also when its `stopped` comes late; fails_when=the run's own id beside it is enough, and the learner's pause is resumed; no_claim=the adapter's real event order
+test('a copy pause that also names a learner breakpoint is not resumed as a React copy', async (context) => {
   // Arrange
   const harness = await configuredRuntimeHarness(
     context,
@@ -140,7 +140,7 @@ test('a handed-back copy pause that also names a learner breakpoint is not resum
     'the first resume of the server',
   )
   harness.server!.announceReactCopy('3672', 109)
-  // Act: the pause names the run's own breakpoint and the learner's; the timer falls due during the stack read
+  // Act: the pause names the run's own breakpoint and the learner's
   harness.server!.pauseCdp({
     scriptId: '3672',
     generated: STOP_B_PLACE,
@@ -148,19 +148,7 @@ test('a handed-back copy pause that also names a learner breakpoint is not resum
     hitBreakpoints: ['owned-breakpoint', 'learner-owned'],
   })
   harness.advance(200)
-  const releaseStack = harness.server!.holdNextStackTrace()
-  const stackReadsBefore = harness.server!.commands.filter(
-    (command) => command === 'stackTrace',
-  ).length
   harness.server!.stopDap()
-  await waitUntil(
-    () =>
-      harness.server!.commands.filter((command) => command === 'stackTrace')
-        .length > stackReadsBefore,
-    'the stack read of the copy hit started',
-  )
-  harness.advance(900)
-  releaseStack()
   // The pause reaches the ordinary handling: a breakpoint no stop of the run owns is a conflict the run reports, not a copy to resume
   await waitUntil(
     () => harness.run.view().participants.server?.conflict,

@@ -6690,13 +6690,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const participant = this.participants.server
     const copy = participant.copyPause
     if (copy) {
-      const isAtOwnedPosition = await this.isAtOwnedStopPosition(session, event)
-      // A pause that also hit a breakpoint of the learner's (an id no server stop of the run owns) is theirs to see: it is not resumed as the copy of the run's own breakpoint, whether or not the copy-hold timer handed it back meanwhile.
-      const namesForeignBreakpoint = this.namesForeignServerBreakpoint(
-        session,
-        event.body?.hitBreakpointIds,
-      )
-      const isOwned = isAtOwnedPosition && !namesForeignBreakpoint
+      const isOwned = await this.isCopyHitOfOwnStop(session, event)
       // The copy-hold timer gave the pause back to admission while the stack was read: the pause is still paused, and this `stopped` is the one that decides it.
       if (copy.handedToAdmission)
         return this.verdictOfHandedBackCopy(copy, isOwned)
@@ -7087,19 +7081,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       (isAppLibraryStop ||
         (stop.participant === 'browser' && this.hasServerCopy(stop)))
     )
-      this.retainRetiredId(server, stop)
+      this.retainRetiredId(server, stop.breakpoint)
     // A server library stop's breakpoint also sits in the page's copy of its file, whose pause can name the old id after the retirement.
     const browser = this.participants.browser.selected
     if (browser && isAppLibraryStop && stop.participant === 'server')
-      this.retainRetiredId(browser, stop)
+      this.retainRetiredId(browser, stop.breakpoint)
   }
 
-  /** Keeps the id a session's adapter gave a stop's breakpoint in {@link retiredServerCopyIds}, for {@link rememberServerCopyId}. @example this.retainRetiredId(session, stop) */
+  /** Keeps the id a session's adapter gave a stop's breakpoint in {@link retiredServerCopyIds}, for {@link rememberServerCopyId} and {@link disarmUnreachedStops}. @example this.retainRetiredId(session, stop.breakpoint) */
   private retainRetiredId(
     session: vscode.DebugSession,
-    stop: ModuleStop,
+    breakpoint: OwnedRepositoryBreakpoint | undefined,
   ): void {
-    const id = stop.breakpoint?.acknowledgedId(session)
+    const id = breakpoint?.acknowledgedId(session)
     if (id === undefined) return
     const ids = this.retiredServerCopyIds.get(session.id) ?? new Set<number>()
     ids.add(id)
@@ -7129,6 +7123,24 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           stop.participant === 'server' && this.isPauseOfStop(event, stop),
       )
     )
+  }
+
+  /**
+   * Tells whether the run's own breakpoint stopped React's copy of a module, for {@link unexpectedHitVerdict}.
+   * The debugger's ids decide where it names them: where the copy has no code on a stop's line, the debugger puts the breakpoint at the next one, so the place says nothing. Without an id the place has to be a stop's own ({@link isAtOwnedStopPosition}).
+   * @param session - The server session.
+   * @param event - The `stopped` event.
+   * @returns `false` for a pause that also hit a breakpoint of the learner's, an id that no server stop of the run owns: it is theirs to see.
+   * @example await this.isCopyHitOfOwnStop(session, event) // true for the ?2 copy of page.tsx that stands at line 32 for the stop on line 29
+   */
+  private async isCopyHitOfOwnStop(
+    session: vscode.DebugSession,
+    event: DebugProtocol.Event,
+  ): Promise<boolean> {
+    const hitIds: readonly number[] = event.body?.hitBreakpointIds ?? []
+    return hitIds.length > 0
+      ? !this.namesForeignServerBreakpoint(session, hitIds)
+      : this.isAtOwnedStopPosition(session, event)
   }
 
   /**
@@ -20298,6 +20310,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       await this.untilPausesAreJudged(untilMs)
       if ((await this.stopsReached()).has(declaredIndex)) continue
       this.givenUpBreakpoints.add(breakpoint)
+      // React's copies of the page can stop at it until the debugger has taken it back ({@link isCopyHitOfOwnStop}).
+      if (participant === 'server')
+        this.retainRetiredId(this.participants.server.selected!, breakpoint)
       await breakpoint.retire(
         this.participants[participant].selected!,
         this.abort.signal,

@@ -137,6 +137,96 @@ for (const order of ['cdp-first', 'dap-first'] as ServerHitOrder[]) {
   })
 }
 
+// Value: protects=a page with a line that did not run beside one that did, on webpack (seen in VS Code, 2027-01-01: a stop inside an `if` that was not taken): React draws the page's server components again in copies of their files, and where a copy has no code on a stop's line the debugger puts the stop's breakpoint at the next one; fails_when=that hit is taken for the stop, and the run ends after 3 s with "Timed out waiting for source-bound CDP stop"
+test('a copy that stops at another line for the breakpoint of a stop goes on, and the stop is told as not reached', async (context) => {
+  // Arrange
+  const { harness, prepared } = await twoStopEntryRun(context)
+  const [, stopB] = harness.breakpoints.filter(({ id }) =>
+    id.startsWith('owned-breakpoint'),
+  )
+  harness.server!.hit({})
+  const stopA = await nextPause(harness)
+  await harness.run.continue('server', stopA.pause)
+  await resumesReceived(harness, 1)
+  // Act
+  harness.server!.announceReactCopy('3672', 109)
+  harness.server!.hit({
+    scriptId: '3672',
+    generated: { line: 1, column: 0 },
+    source: { line: 2, column: 1 },
+    hitBreakpoints: [stopB!.id],
+  })
+  await resumesReceived(harness, 2)
+  harness.setDocumentReadyState('complete')
+  await prepared
+  // Assert
+  const { failures, stopsNotReached } = harness.run.view()
+  assert.deepEqual([...failures], [])
+  assert.deepEqual(journaled(harness, 'breakpoint.react-copy'), [{}])
+  assert.equal(stopsNotReached?.length, 1)
+  assert.equal(stopsNotReached[0]?.declaredIndex, 1)
+})
+
+// Value: protects=the same copies while the run gives the stop up: the page has loaded, and React still draws; fails_when=the copy's hit counts as the learner's once the debugger has forgotten the breakpoint, and ends the run
+test('a copy that stops in the moment the run gives the stop up goes on, too', async (context) => {
+  // Arrange
+  const { harness, prepared } = await twoStopEntryRun(context)
+  const [, stopB] = harness.breakpoints.filter(({ id }) =>
+    id.startsWith('owned-breakpoint'),
+  )
+  harness.server!.hit({})
+  const stopA = await nextPause(harness)
+  await harness.run.continue('server', stopA.pause)
+  await resumesReceived(harness, 1)
+  const breakpoint = harness.run['moduleStops'][1]!.breakpoint!
+  const remove = breakpoint.remove.bind(breakpoint)
+  // Act
+  breakpoint.remove = (): void => {
+    remove()
+    harness.server!.announceReactCopy('3672', 109)
+    harness.server!.hit({
+      scriptId: '3672',
+      generated: { line: 1, column: 0 },
+      source: { line: 2, column: 1 },
+      hitBreakpoints: [stopB!.id],
+    })
+  }
+  harness.setDocumentReadyState('complete')
+  await prepared
+  // Assert
+  assert.deepEqual([...harness.run.view().failures], [])
+  assert.deepEqual(journaled(harness, 'breakpoint.react-copy'), [{}])
+  assert.equal(harness.run.view().stopsNotReached?.length, 1)
+})
+
+// Value: protects=the learner's own breakpoint in such a copy: the debugger names it, so the run does not go on past it; fails_when=a copy goes on whatever stopped it
+test('a copy that a breakpoint of the learner’s stopped is not resumed', async (context) => {
+  // Arrange
+  const { harness } = await twoStopEntryRun(context)
+  const [, stopB] = harness.breakpoints.filter(({ id }) =>
+    id.startsWith('owned-breakpoint'),
+  )
+  harness.server!.hit({})
+  const stopA = await nextPause(harness)
+  await harness.run.continue('server', stopA.pause)
+  await resumesReceived(harness, 1)
+  // Act
+  harness.server!.announceReactCopy('3672', 109)
+  harness.server!.hit({
+    scriptId: '3672',
+    generated: { line: 1, column: 0 },
+    source: { line: 2, column: 1 },
+    hitBreakpoints: [stopB!.id, 'the learner’s own'],
+  })
+  await waitUntil(
+    () => harness.run.view().failures.length > 0,
+    'the run ended at the breakpoint of the learner',
+  )
+  // Assert
+  assert.deepEqual(journaled(harness, 'breakpoint.react-copy'), [])
+  assert.equal(harness.server!.continues.length, 1)
+})
+
 // Value: protects=AC 21: a copy hit that arrives before the continue's acknowledgement is resumed and the continuation still completes; fails_when=the copy hit is taken for the continuation's events, fails the run, or the continue never settles; no_claim=the adapter's real event order (the spike saw the copies right after the continue)
 test('a copy hit before the continue is acknowledged is resumed and the continuation completes', async (context) => {
   // Arrange
