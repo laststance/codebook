@@ -4,6 +4,7 @@ import type * as vscode from 'vscode'
 import {
   ACTIVE_TIMEOUT_MS,
   MILLISECONDS_PER_SECOND,
+  RUNTIME_WORD_WAIT_DESCRIPTION,
   SERVER_RENDER_CLASSIFICATION_MS,
   SERVER_RENDER_PAUSE_POLL_MS,
 } from '../constants'
@@ -14,6 +15,9 @@ import type { RuntimePausesHost } from './runtimePausesHost'
 
 /** A `stopped` of the debugger behind which the runtime has not said yet where it stands. */
 type UnheardStop = { name: Participant; sinceMs: number }
+
+/** What becomes of a pause that the debugger announced: the runtime says that it stands there, the debugger says that it goes on, or nobody says anything in time. */
+type PauseNews = 'standing' | 'gone-on' | 'unheard'
 
 /** Who stands and who can say where, by participant. */
 const SPEAKERS: Readonly<Record<Participant, [stands: string, says: string]>> =
@@ -70,7 +74,7 @@ export class RuntimePauses {
   }
 
   /**
-   * Waits until the runtime says at which pause it stands, before a `stopped` is judged. It ends by what happens, not by a time: a wait that nothing ends within {@link ACTIVE_TIMEOUT_MS}, as long as the run waits for a stop, ends the run with {@link unheardTextOf}.
+   * Waits until the runtime says at which pause it stands, before a `stopped` is judged ({@link newsOf}).
    * Called by {@link ConfiguredBrowserRun} for a `stopped` of the page and of the server, and by {@link PagePauses} for one whose place nobody could tell.
    * @param session - The session that sent the `stopped`.
    * @param name - The participant of that session.
@@ -83,6 +87,29 @@ export class RuntimePauses {
     name: Participant,
     continuedBefore = this.host.continuedCount(session),
   ): Promise<boolean> {
+    const news = await this.newsOf(session, name, () => {
+      // A pause that is over is nobody's, also when the runtime tells of it only now.
+      if (this.host.continuedCount(session) !== continuedBefore)
+        return 'gone-on'
+      return this.at(name) ? 'standing' : undefined
+    })
+    return news === 'standing'
+  }
+
+  /**
+   * Waits for what becomes of a pause that the debugger announced. The wait ends by what happens, not by a time: one that nothing ends within {@link ACTIVE_TIMEOUT_MS}, as long as the run waits for a stop, ends the run with {@link unheardTextOf}.
+   * Called by {@link isStanding}, and by {@link PauseBinding.isToBeBound} for a stop that the run has accepted already.
+   * @param session - The session that sent the `stopped`.
+   * @param name - The participant of that session.
+   * @param look - Tells what is known now; `undefined` while nothing is.
+   * @returns The news; `undefined` once the run ends, be it by this wait.
+   * @example await runtimePauses.newsOf(session, 'browser', () => (isSeen() ? 'standing' : undefined)) // => 'standing'
+   */
+  async newsOf(
+    session: vscode.DebugSession,
+    name: Participant,
+    look: () => PauseNews | undefined,
+  ): Promise<PauseNews | undefined> {
     const { host } = this
     const stop: UnheardStop = { name, sinceMs: performance.now() }
     const waitedMs = (): number => performance.now() - stop.sinceMs
@@ -93,13 +120,8 @@ export class RuntimePauses {
     this.unheard.add(stop)
     try {
       const news = await waitUntil(
-        () => {
-          // A pause that is over is nobody's, also when the runtime tells of it only now.
-          if (host.continuedCount(session) !== continuedBefore) return 'gone-on'
-          if (this.at(name)) return 'standing'
-          return isTimeOver ? 'unheard' : undefined
-        },
-        "the runtime's own word on a pause",
+        () => look() ?? (isTimeOver ? 'unheard' : undefined),
+        RUNTIME_WORD_WAIT_DESCRIPTION,
         // The bound above ends the wait.
         Infinity,
         host.abort.signal,
@@ -113,10 +135,11 @@ export class RuntimePauses {
           waitedMs: Math.round(waitedMs()),
           outcome: news,
         })
-      if (news === 'unheard') host.fail(unheardTextOf(name, ACTIVE_TIMEOUT_MS))
-      return news === 'standing'
+      if (news !== 'unheard') return news
+      host.fail(unheardTextOf(name, ACTIVE_TIMEOUT_MS))
+      return undefined
     } catch (error) {
-      if (host.abort.signal.aborted) return false
+      if (host.abort.signal.aborted) return undefined
       throw error
     } finally {
       endBound()

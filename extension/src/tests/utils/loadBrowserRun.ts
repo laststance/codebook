@@ -15,6 +15,8 @@ const PARTS = [
   'pauseBinding',
   'pauseBindingHost',
   'phpStopsHost',
+  'runtimePauses',
+  'runtimePausesHost',
   'stopBinding',
   'stopBindingHost',
 ]

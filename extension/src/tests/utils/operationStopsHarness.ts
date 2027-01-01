@@ -247,6 +247,9 @@ export async function pagePausesAt(
   place: SourcePlace,
   hitBreakpointIds: number[],
 ): Promise<void> {
+  // The wait ends a second after the first of the two words, never a whole wait later.
+  const isBetween = order.indexOf('deadline') === 1
+  if (isBetween) harness.advance(19_000)
   const happens: Record<Moment, () => void> = {
     page: () => {
       harness.emitCdpPauseAt({
@@ -260,7 +263,7 @@ export async function pagePausesAt(
       if (harness.commands.includes('continue')) harness.manualResume()
     },
     debugger: () => harness.emitStopped({ hitBreakpointIds, source: place }),
-    deadline: () => harness.advance(20_000),
+    deadline: () => harness.advance(isBetween ? 1_000 : 20_000),
   }
   for (const moment of order) {
     happens[moment]()

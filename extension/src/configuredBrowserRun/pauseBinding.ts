@@ -7,7 +7,7 @@ import {
   REPOSITORY_ANNOUNCED_PAUSE_RESUME_LIMIT_MS,
   SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION,
 } from '../constants'
-import type { OneBasedColumn, OneBasedLine } from '../domainTypes'
+import type { OneBasedColumn, OneBasedLine, Participant } from '../domainTypes'
 import { verifiedLineSchema } from '../ownedRepositoryBreakpoint'
 import { CAPTURE_TIMEOUT_MS } from '../runtimeSupport/constants'
 import type { PauseIdentity } from '../runtimeSupport/pauseGate'
@@ -51,8 +51,42 @@ export class PauseBinding {
   constructor(private readonly host: PauseBindingHost) {}
 
   /**
+   * Waits for the runtime's word on a pause that the run has accepted as a declared stop's, because the debugger named the stop's breakpoint.
+   * Why it exists: every read that looks for the place of that pause has a bound of its own, {@link CAPTURE_TIMEOUT_MS} at most, while the runtime's word on a busy computer can come later than that ({@link RuntimePauses}). So those bounds begin once it has spoken.
+   * Called by {@link ConfiguredBrowserRun.inspect} first. Meanwhile a pause of the other participant waits its turn, as it does while the learner reads.
+   * @param name - The participant whose `stopped` was accepted.
+   * @returns `true` when the pause can be looked for, also where the debugger has told that it goes on: js-debug sends `continued` and `stopped` when it reads the stack of one pause anew, so {@link pauseOfAcceptedStop} decides then; `false` when the run has ended.
+   * @example if (!(await this.pauseBinding.isToBeBound('browser'))) return
+   */
+  async isToBeBound(name: Participant): Promise<boolean> {
+    const { host } = this,
+      participant = host.participants[name]
+    const isHeard = (): boolean => {
+      // A page that stands in its copy of a server stop's file goes on by itself: the stop's own pause comes after that.
+      const standing = host.runtimePauses.at(name)
+      if (standing && !host.isAdaptersPagePause(name, standing)) return true
+      return (
+        participant.stopped !== undefined ||
+        // The debugger can take its own pause at the first line of the stop's file for the stop.
+        participant.unannouncedPause?.expectedStops.some(
+          (stop) => this.pauseHeldForStop(stop) !== undefined,
+        ) === true
+      )
+    }
+    const news = await host.runtimePauses.newsOf(
+      participant.selected!,
+      name,
+      () => {
+        if (isHeard()) return 'standing'
+        return participant.deferredRefresh ? 'gone-on' : undefined
+      },
+    )
+    return news !== undefined
+  }
+
+  /**
    * Finds the runtime pause that belongs to an accepted debugger stop, called by {@link ConfiguredBrowserRun.inspect}.
-   * The pause may be read after its `stopped`, so the wait is bounded; it takes only a pause at the stop's place (its bound line, or before that is known its declared line or a line its rule accepts), which {@link ConfiguredBrowserRun.admitPause} stored. A pause held on a browser stop's bound line at another column is taken at once when the binding, read again, names that column ({@link pauseAtMovedColumn}); every other held pause is judged only when the wait has ended.
+   * It looks once the runtime has spoken ({@link isToBeBound}), so its bound is for what is read then; it takes only a pause at the stop's place (its bound line, or before that is known its declared line or a line its rule accepts), which {@link ConfiguredBrowserRun.admitPause} stored. A pause held on a browser stop's bound line at another column is taken at once when the binding, read again, names that column ({@link pauseAtMovedColumn}); every other held pause is judged only when the wait has ended.
    * @param stop - The declared stop whose `stopped` was accepted.
    * @returns The stop's pause, not yet bound to a generation.
    * @throws The wait's timeout when no pause arrives at the stop's place and no pause held while the stop was expected stayed elsewhere in its module.

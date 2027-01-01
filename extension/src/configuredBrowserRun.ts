@@ -13706,7 +13706,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       : REPOSITORY_ADAPTER_PAUSE_LIMIT_MS
   }
 
-  /** Tells {@link adapterPauseLimitMs} whether a held pause is one of the two page pauses that are the debug adapter's to resume or to report, whatever the phase: its own pause at a module's first position ({@link isPageEntryPause}) or a pause in the page's stub of a declared server stop's module ({@link isPagePauseInServerStub}). @example this.isAdaptersPagePause('browser', held.event) // true for a pause in (app-pages-browser)/./app/actions.ts while a server stop is declared in app/actions.ts */
+  /** Tells {@link adapterPauseLimitMs} and {@link PauseBinding.isToBeBound} whether a held pause is one of the two page pauses that are the debug adapter's to resume or to report, whatever the phase: its own pause at a module's first position ({@link isPageEntryPause}) or a pause in the page's stub of a declared server stop's module ({@link isPagePauseInServerStub}). @example this.isAdaptersPagePause('browser', held.event) // true for a pause in (app-pages-browser)/./app/actions.ts while a server stop is declared in app/actions.ts */
   private isAdaptersPagePause(
     name: Participant,
     event: Protocol.Debugger.PausedEvent,
@@ -17034,7 +17034,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   ): Promise<void> {
     // A stop that is alone in its set has no other member the pause could belong to, so it waits as before.
     if (this.stopSetFrom(this.stopIndex).length > 1)
-      await this.settleStopOfPause(this.stops[this.stopIndex]!.participant)
+      await this.settleStopOfPause(name)
     const stop = requireModuleStop(this.stops[this.stopIndex]),
       participant = this.participants[stop.participant],
       phase = stop.participant === 'server' ? 'paused-server' : 'paused-browser'
@@ -17046,6 +17046,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       if (!participant.gate.matches(pause) || participant.stopped !== stopped)
         throw new Error('Pause changed during inspection')
     }
+    const name = this.stops[this.stopIndex]!.participant
+    if (!(await this.pauseBinding.isToBeBound(name))) return
     current()
     // A render hit is classified before anything is published (X15): another route's hit, a repeat and an unattributed hit are resumed.
     const verdict = await this.classifyHit(stop, pause, stopped.event)

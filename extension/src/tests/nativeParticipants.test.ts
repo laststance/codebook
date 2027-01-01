@@ -7,6 +7,7 @@ import { z } from 'zod'
 
 import {
   ADAPTER_PAUSE_RETIREMENT_WAIT_DESCRIPTION,
+  RUNTIME_WORD_WAIT_DESCRIPTION,
   SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION,
 } from '../constants'
 import { readResource } from '../resources'
@@ -2346,11 +2347,10 @@ test('an accepted server stop whose own pause never arrives fails waiting for it
   const harness = await nativeParticipantsHarness(
     context,
     ['server', 'server'],
-    TWO_LINE_SERVER_MODULE,
+    { ...TWO_LINE_SERVER_MODULE, manualClock: true },
   )
   await harness.run.prepare()
   const nextStop = harness.holdNextPause()
-  harness.expireSourceBoundWait()
   harness.run.action('once', 'repository-click')
   const first = await pauseReady(harness, 'server')
   await harness.run.continue('server', first.pause)
@@ -2365,6 +2365,11 @@ test('an accepted server stop whose own pause never arrives fails waiting for it
   // Act: the debugger announces the second stop, whose own runtime pause never comes.
   nextStop.stopped()
   await waitUntil(
+    () => harness.waitInProgress(RUNTIME_WORD_WAIT_DESCRIPTION),
+    'the wait for the second stop’s own pause',
+  )
+  harness.advance(20_000)
+  await waitUntil(
     () => harness.run.view().status === 'failed',
     'stop without its own pause rejected',
   )
@@ -2372,8 +2377,9 @@ test('an accepted server stop whose own pause never arrives fails waiting for it
   // Assert
   assert.equal(
     harness.run.view().failures[0],
-    'Error: Timed out waiting for source-bound CDP stop',
+    "The debugger announced a pause of the server, but the server's runtime did not say within 20 s where the server stands, so nobody can tell whose pause it is. A very busy computer can be the cause: start one new run once it is less busy.",
   )
+  assert.deepEqual(journalDetails(harness, 'cdp.held-pause-adopted'), [])
   assert.equal(harness.run.view().snapshots.length, 1)
 })
 
@@ -4181,25 +4187,24 @@ test('a bounded wait that has ended is no longer reported as in progress, so a t
   harness.run.action('once', 'repository-click')
   const first = await pauseReady(harness, 'server')
   const afterTheFirstWait = {
-    entered: harness.waitEntered(SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION),
-    inProgress: harness.waitInProgress(SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION),
+    entered: harness.waitEntered(RUNTIME_WORD_WAIT_DESCRIPTION),
+    inProgress: harness.waitInProgress(RUNTIME_WORD_WAIT_DESCRIPTION),
   }
   // Act: the second stop is announced before its pause, so the run is inside the next wait of that name until the pause arrives.
-  harness.holdSourceBoundWait()
   await harness.run.continue('server', first.pause)
   const beforeTheSecondWait = harness.waitInProgress(
-    SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION,
+    RUNTIME_WORD_WAIT_DESCRIPTION,
   )
   nextStop.stopped()
   await waitUntil(
-    () => harness.waitInProgress(SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION),
+    () => harness.waitInProgress(RUNTIME_WORD_WAIT_DESCRIPTION),
     'the wait for the second stop’s own pause',
   )
   const snapshotsInsideTheSecondWait = harness.run.view().snapshots.length
   nextStop.paused()
   const second = await pauseReady(harness, 'server')
   const afterTheSecondWait = harness.waitInProgress(
-    SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION,
+    RUNTIME_WORD_WAIT_DESCRIPTION,
   )
   await harness.run.stop()
   // Assert

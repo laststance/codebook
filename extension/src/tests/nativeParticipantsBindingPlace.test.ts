@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 import { z } from 'zod'
 
-import { SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION } from '../constants'
+import {
+  RUNTIME_WORD_WAIT_DESCRIPTION,
+  SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION,
+} from '../constants'
 import { readResource } from '../resources'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { PackageRelativePath } from '../utils/resolveNextPackage'
@@ -1735,7 +1739,7 @@ test('a server stop that pauses while the debugger still has to answer the break
   // Act: the runtime pauses at 7:3 and the debugger announces the stop, both before the debugger answered the judgement; then it answers.
   harness.emitPause('server')
   await waitUntil(
-    () => harness.waitInProgress(SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION),
+    () => harness.waitEntered(SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION),
     'the run waits for the stop’s own pause',
   )
   judgement.release()
@@ -2119,13 +2123,14 @@ test('the debugger’s own pause at the first position of another page script, h
   )
   await harness.run.prepare()
   const nextStop = harness.holdNextPause()
-  harness.holdSourceBoundWait()
+  // A look for the stop's own pause would end at once: it must not begin while the page stands at another one.
+  harness.expireSourceBoundWait()
   harness.run.action('once', 'repository-click')
   const server = await pauseReady(harness, 'server')
   await harness.run.continue('server', server.pause)
   nextStop.stopped()
   await waitUntil(
-    () => harness.waitInProgress(SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION),
+    () => harness.waitInProgress(RUNTIME_WORD_WAIT_DESCRIPTION),
     'the wait for the browser stop’s own pause',
   )
   harness.announceScript(
@@ -2141,6 +2146,7 @@ test('the debugger’s own pause at the first position of another page script, h
     functionName: '',
     hitBreakpoints: ['br:2:0:0:mode'],
   })
+  await sleep(50)
   harness.advance(1_500)
   harness.emitResume('browser')
   const failuresAfterTheResume = harness.run.view().failures.join('; ')
@@ -2163,13 +2169,12 @@ test('a page pause at the first position of another page script whose breakpoint
   )
   await harness.run.prepare()
   const nextStop = harness.holdNextPause()
-  harness.holdSourceBoundWait()
   harness.run.action('once', 'repository-click')
   const server = await pauseReady(harness, 'server')
   await harness.run.continue('server', server.pause)
   nextStop.stopped()
   await waitUntil(
-    () => harness.waitInProgress(SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION),
+    () => harness.waitInProgress(RUNTIME_WORD_WAIT_DESCRIPTION),
     'the wait for the browser stop’s own pause',
   )
   harness.announceScript(
@@ -2207,13 +2212,14 @@ test('a page pause in the stub of a declared server stop’s module, held while 
   )
   await harness.run.prepare()
   const nextStop = harness.holdNextPause()
-  harness.holdSourceBoundWait()
+  // A look for the stop's own pause would end at once: it must not begin while the page stands at another one.
+  harness.expireSourceBoundWait()
   harness.run.action('once', 'repository-click')
   const server = await pauseReady(harness, 'server')
   await harness.run.continue('server', server.pause)
   nextStop.stopped()
   await waitUntil(
-    () => harness.waitInProgress(SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION),
+    () => harness.waitInProgress(RUNTIME_WORD_WAIT_DESCRIPTION),
     'the wait for the browser stop’s own pause',
   )
   harness.announceScript(
@@ -2229,6 +2235,7 @@ test('a page pause in the stub of a declared server stop’s module, held while 
     functionName: '',
     hitBreakpoints: ['4:10:6:server-module-stub'],
   })
+  await sleep(50)
   harness.advance(1_500)
   harness.emitResume('browser')
   const failuresAfterTheResume = harness.run.view().failures.join('; ')
@@ -2251,13 +2258,12 @@ test('a pause held in the accepted browser stop’s own module, when that module
   )
   await harness.run.prepare()
   const nextStop = harness.holdNextPause()
-  harness.holdSourceBoundWait()
   harness.run.action('once', 'repository-click')
   const server = await pauseReady(harness, 'server')
   await harness.run.continue('server', server.pause)
   nextStop.stopped()
   await waitUntil(
-    () => harness.waitInProgress(SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION),
+    () => harness.waitInProgress(RUNTIME_WORD_WAIT_DESCRIPTION),
     'the wait for the browser stop’s own pause',
   )
   harness.announceScript(

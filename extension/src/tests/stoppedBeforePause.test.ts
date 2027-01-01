@@ -13,6 +13,7 @@ import {
   THREE_LINE_MAP,
   THREE_LINE_SOURCE,
 } from './utils/entryBrowserStopHarness'
+import { nativeParticipantsHarness } from './utils/nativeParticipantsHarness'
 import {
   endOf,
   goOn,
@@ -311,4 +312,171 @@ test('a run whose time is over while a place is still awaited says so, and not t
     /^The debugger announced a pause of the server, but the server's runtime did not say within \d+ s where the server stands, so nobody can tell whose pause it is\./,
   )
   assert.equal(run.run.view().stopsNotReached, undefined)
+})
+
+/**
+ * Opens a run with two stops, the first of them on the server, and goes on from that one. The second stop's two words wait for the test, and a look for its pause in the runtime ends at once, as it does in earnest after 3 s.
+ * @param context - The test, whose end stops the run.
+ * @param name - Whose the second stop is.
+ * @example const { harness, second } = await secondStopAwaited(context, 'browser')
+ */
+async function secondStopAwaited(
+  context: TestContext,
+  name: 'browser' | 'server',
+) {
+  const harness = await nativeParticipantsHarness(context, ['server', name], {
+    manualClock: true,
+  })
+  await harness.run.prepare()
+  const second = harness.holdNextPause()
+  harness.expireSourceBoundWait()
+  harness.run.action('once', 'repository-click')
+  const first = await waitUntil(
+    () => harness.run.view().snapshots[0],
+    'the first pause',
+  )
+  await harness.run.continue('server', first.pause)
+  return { harness, second }
+}
+
+for (const name of ['browser', 'server'] as const)
+  // Value: protects=a declared stop on a busy computer: the debugger names its breakpoint, and the runtime's own word on the pause comes 4 s later; fails_when=the run ends after 3 s with "Timed out waiting for source-bound CDP stop" although the program stands at the stop
+  test(`a declared stop of the ${name} is shown although the ${name} tells of it 4 s after the debugger`, async (context) => {
+    // Arrange
+    const { harness, second } = await secondStopAwaited(context, name)
+
+    // Act
+    second.stopped()
+    await sleep(50)
+    harness.advance(4_000)
+    await sleep(50)
+    const shownBefore = harness.run.view().snapshots.length
+    second.paused()
+    const pause = await waitUntil(() => {
+      const { failures, snapshots } = harness.run.view()
+      if (failures.length > 0) throw new Error(failures.join(' | '))
+      return snapshots[1]
+    }, 'the second pause')
+
+    // Assert
+    assert.equal(shownBefore, 1)
+    assert.equal(pause.participant, name)
+    assert.equal(
+      pause.values[name === 'browser' ? 'value:nextTheme' : 'value:mode'],
+      name === 'browser' ? 'dark' : 'display',
+    )
+  })
+
+// Protects from: a run that hangs at a declared stop, or ends with the name of an inner wait, when the browser never says where the page stands.
+test('a declared stop of which the browser never tells ends the run with that sentence after 20 s', async (context) => {
+  // Arrange
+  const { harness, second } = await secondStopAwaited(context, 'browser')
+
+  // Act
+  second.stopped()
+  await sleep(50)
+  harness.advance(19_000)
+  await sleep(50)
+  const failedBefore = [...harness.run.view().failures]
+  harness.advance(1_000)
+  await waitUntil(
+    () => harness.run.view().status === 'failed',
+    'the end of the run',
+  )
+
+  // Assert
+  assert.deepEqual(failedBefore, [])
+  assert.deepEqual(
+    [...harness.run.view().failures],
+    [
+      'The debugger announced a pause of the page, but the browser did not say within 20 s where the page stands, so nobody can tell whose pause it is. A very busy computer can be the cause: start one new run once it is less busy.',
+    ],
+  )
+  assert.equal(harness.run.view().snapshots.length, 1)
+})
+
+// Protects from: a learner who presses Stop and waits up to 20 s, or reads a failure, because the run still waits for the browser's word.
+test('Stop ends a run at once that waits for the browser’s word on a declared stop', async (context) => {
+  // Arrange
+  const { harness, second } = await secondStopAwaited(context, 'browser')
+  second.stopped()
+  await sleep(50)
+  const startedMs = performance.now()
+
+  // Act
+  await harness.run.stop()
+
+  // Assert
+  assert.ok(performance.now() - startedMs < 2_000)
+  assert.deepEqual([...harness.run.view().failures], [])
+  assert.equal(harness.run.view().snapshots.length, 1)
+})
+
+// Protects from: a stop that is lost because the debugger read the stack anew while the browser's word was still on its way; it then sends `continued` and `stopped` for the same pause.
+test('a declared stop that the debugger announces again before the browser tells of it is shown once', async (context) => {
+  // Arrange
+  const { harness, second } = await secondStopAwaited(context, 'browser')
+
+  // Act
+  second.stopped()
+  await sleep(50)
+  harness.emitContinued('browser')
+  second.stopped()
+  await sleep(50)
+  second.paused()
+  const pause = await waitUntil(() => {
+    const { failures, snapshots } = harness.run.view()
+    if (failures.length > 0) throw new Error(failures.join(' | '))
+    return snapshots[1]
+  }, 'the second pause')
+
+  // Assert
+  assert.equal(pause.participant, 'browser')
+  assert.equal(harness.run.view().snapshots.length, 2)
+})
+
+// Protects from: a wait of 20 s for a pause that the debugger itself called over.
+test('a declared stop that the debugger lets go on before the browser tells of it ends the run as before', async (context) => {
+  // Arrange
+  const { harness, second } = await secondStopAwaited(context, 'browser')
+
+  // Act
+  second.stopped()
+  await sleep(50)
+  harness.emitContinued('browser')
+  await waitUntil(
+    () => harness.run.view().status === 'failed',
+    'the end of the run',
+  )
+
+  // Assert
+  assert.deepEqual(
+    [...harness.run.view().failures],
+    ['Error: Timed out waiting for source-bound CDP stop'],
+  )
+})
+
+// Value: protects=two programs that stop at the same time on a busy computer: the page's declared stop waits for the browser's word while the server reaches its own; fails_when=the server's pause takes the place of the page's, is lost, or ends the run
+test('a server stop that is reached while the page’s word is awaited is shown after the page’s stop', async (context) => {
+  // Arrange: the server stop is on line 2, the page's on line 3.
+  const { harness, idOfPageStop } = await pressedRun(context, 2)
+  harness.holdSourceBoundWait().release()
+
+  // Act
+  await pagePausesAt(harness, ['debugger'], { line: 3, column: 5 }, [
+    idOfPageStop,
+  ])
+  harness.server!.hit({
+    generated: { line: 1, column: 0 },
+    source: { line: 2, column: 1 },
+  })
+  await sleep(50)
+  await pagePausesAt(harness, ['page'], { line: 3, column: 5 }, [])
+  const first = await nextPause(harness, 0)
+  await goOn(harness)
+  const second = await nextPause(harness, 1)
+
+  // Assert
+  assert.equal(first, 2)
+  assert.equal(second, 1)
 })
