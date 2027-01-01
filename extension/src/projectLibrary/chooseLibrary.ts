@@ -135,7 +135,13 @@ async function newKey(
   const free = namesOf(project).find((key) => !taken.has(key))
   if (free !== undefined) return free
   const commit = await project.commit()
-  return sha256(JSON.stringify([project.path, commit?.first ?? '']))
+  // Several libraries of this path can be taken and refused on a disk that numbers no folders.
+  for (let number = 1; ; number += 1) {
+    const key = sha256(
+      JSON.stringify([project.path, commit?.first ?? '', number]),
+    )
+    if (!taken.has(key)) return key
+  }
 }
 
 /**

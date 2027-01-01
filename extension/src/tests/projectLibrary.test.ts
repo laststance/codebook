@@ -1236,6 +1236,48 @@ test('No keeps nothing once the question no longer stands', async (context) => {
   assert.deepEqual(await recordOf(before.directory), noted)
 })
 
+// Protects: a learner who said No being asked again at once, by a search that had read the libraries before the answer was written.
+test('a search that began before No finds nothing afterwards', async (context) => {
+  // Arrange: a second reading of the list begins while the answer is written, and ends after it.
+  const { work, open, storage } = await computer(context)
+  const before = await open(await project(join(work, 'shop'), 'the shop'))
+  await saveReplay(before)
+  await moveToAnotherDisk(join(work, 'shop'), join(work, 'disk', 'shop'))
+  const hasRead = defer<void>(),
+    goesOn = defer<void>()
+  let question: Awaited<ReturnType<ProjectLibrary['movedProject']>>
+  let secondReading: ReturnType<ProjectLibrary['movedProject']> | undefined
+  const library: ProjectLibrary = await open(join(work, 'disk', 'shop'), {
+    storage: {
+      ...storage,
+      holdsReplays: async (key) => {
+        if (secondReading) {
+          hasRead.resolve()
+          await goesOn.promise
+        }
+        return storage.holdsReplays(key)
+      },
+      changeRecord: async (key, change) => {
+        if (question) {
+          secondReading = library.movedProject()
+          await hasRead.promise
+        }
+        return storage.changeRecord(key, change)
+      },
+    },
+  })
+  question = await library.movedProject()
+
+  // Act
+  const answer = await library.refuse(question!.key)
+  goesOn.resolve()
+
+  // Assert
+  assert.equal(answer, 'done')
+  assert.equal(await secondReading, undefined)
+  assert.equal(library.lastFound, undefined)
+})
+
 // Protects: an empty library, which every start of a window makes, hiding the replays of the same folder or of the same project at this path.
 test('an empty library never stands in the way of one with replays', async (context) => {
   // Arrange: the folder has its replays from the time it was called shop, and an empty library was used last under the name store.

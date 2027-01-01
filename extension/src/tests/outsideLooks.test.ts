@@ -153,5 +153,6 @@ test('a folder whose files cannot be listed is closed again, and counts as fille
 
   // Assert
   assert.equal(closed, 1)
-  assert.equal(typeof found === 'object' && found.isEmpty, false)
+  assert.ok(typeof found === 'object', `a folder was found, not ${found}`)
+  assert.equal(found.isEmpty, false)
 })

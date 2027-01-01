@@ -129,7 +129,28 @@ test('a library is named by the path, then by the path and the folder, then by t
   // Assert
   assert.equal(byPath, sha256('/work/shop'))
   assert.equal(byFolder, sha256('["/work/shop","28","3"]'))
-  assert.equal(byCommit, sha256(`["/work/shop","${first}"]`))
+  assert.equal(byCommit, sha256(`["/work/shop","${first}",1]`))
+})
+
+// Protects: a folder that refused every library of its path getting one of them all the same, because no free name was left.
+test('a folder without a number that refused every library of its path gets a new one', async () => {
+  // Arrange
+  const refused = [sha256('/work/shop'), sha256('["/work/shop","",1]')].map(
+    (key) => ({
+      ...libraryOf(key, { path: '/work/shop' }),
+      record: {
+        formatVersion: 1 as const,
+        folders: [],
+        refusedBy: [{ path: '/work/shop' }],
+      },
+    }),
+  )
+
+  // Act
+  const key = await choose(projectAt('/work/shop'), refused)
+
+  // Assert
+  assert.equal(key, sha256('["/work/shop","",2]'))
 })
 
 // Protects: of two libraries that were noted for one folder, the choice changing from start to start, or the one of another name showing.

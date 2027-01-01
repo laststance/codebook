@@ -80,6 +80,8 @@ export class ProjectLibrary {
   private search: Promise<MovedProject | undefined> | undefined
   /** What the last search that ended found. */
   private found: MovedProject | undefined
+  /** How many times the learner said *No* in this window: what a search found that began before the last one is old. */
+  private refusals = 0
 
   /**
    * @param key - The library's name, which every saved file repeats.
@@ -148,10 +150,14 @@ export class ProjectLibrary {
 
   /** Searches anew, or joins the search that runs. */
   private searchNow(): Promise<MovedProject | undefined> {
+    const refusalsBefore = this.refusals
     // A library of an older version can be asked about once its folder is noted.
     this.search ??= this.noted
       .then(() => findMovedProject(this.project, this.key, this.surroundings))
-      .then((found) => (this.found = found))
+      .then(
+        (found) =>
+          (this.found = this.refusals === refusalsBefore ? found : undefined),
+      )
       .finally(() => {
         this.search = undefined
       })
@@ -227,7 +233,10 @@ export class ProjectLibrary {
     const outcome = await this.answer(key, (record) =>
       withRefusal(record, this.project),
     )
-    if (outcome === 'done') this.found = undefined
+    if (outcome === 'done') {
+      this.refusals += 1
+      this.found = undefined
+    }
     return outcome
   }
 }

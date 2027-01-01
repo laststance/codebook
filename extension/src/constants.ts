@@ -5400,6 +5400,14 @@ export const GIT_CONFIGURATION_IN_OPENED_FOLDER = [
   '-c',
   'core.fsmonitor=false',
 ] as const
+/**
+ * Keeps the system's and the learner's Git configuration out of every Git command that reads the opened folder ({@link RepositorySourceService}, {@link runOpenedFolderGit}), so its answer is the same for everybody.
+ * `/dev/null` on Windows too: Git for Windows knows this name itself, and refuses the one Node.js gives there (`\\.\nul`, "Invalid argument"), so that no command ran at all.
+ */
+export const GIT_ENVIRONMENT_WITHOUT_CONFIGURATION = {
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+} as const
 /** What `git ls-files` is asked for to list the files that the repository's own Git attributes call generated, as GitHub reads them: `linguist-generated` or `linguist-generated=true`. Read by {@link RepositorySourceService}; a list of files that Git does not track yet asks {@link generatedByAttributes}. */
 export const GIT_GENERATED_FILES = [
   ':(attr:linguist-generated)',
