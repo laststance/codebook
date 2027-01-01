@@ -56,14 +56,14 @@ for (const { name, surface, stop, clicks, widths } of [
     surface: { kind: 'page', path: 'options.html' },
     stop: { context: 'page' },
     clicks: [PRESS],
-    widths: ['720', 720],
+    widths: ['1280', 1280],
   },
   {
     name: 'the page that a content script runs in',
     surface: { kind: 'content-script' },
     stop: { context: 'content-script', afterClick: 1 },
     clicks: [{ title: 'Load again', kind: 'reload' }],
-    widths: ['720', 720],
+    widths: ['1280', 1280],
   },
   {
     // Chrome makes the popup as wide as its content once that is there.

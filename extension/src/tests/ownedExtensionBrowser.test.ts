@@ -2120,10 +2120,10 @@ for (const { kind, surface, surfaceUrl } of [
       [
         'Emulation.setDeviceMetricsOverride',
         {
-          width: 720,
-          height: 640,
-          screenWidth: 720,
-          screenHeight: 640,
+          width: 1280,
+          height: 800,
+          screenWidth: 1280,
+          screenHeight: 800,
           deviceScaleFactor: 1,
           mobile: false,
         },

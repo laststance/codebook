@@ -240,7 +240,7 @@ test('a popup frame shows at the CSS size the browser reported under a 1.25 webv
   )
 })
 
-// protects=DR7: an extension page's frame keeps the fit and gets no fixed size; fails_when=a page surface sizes the image in pixels; no_claim=the 720 x 640 metrics (viewport test)
+// protects=DR7: an extension page's frame keeps the fit and gets no fixed size; fails_when=a page surface sizes the image in pixels; no_claim=the page's size (ownedExtensionBrowser.test.ts)
 test('an extension page frame keeps its fitting layout', async () => {
   // Arrange
   const rendered = runDocument(viewportHtml('live', 'page'), {

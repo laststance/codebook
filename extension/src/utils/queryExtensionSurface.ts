@@ -120,7 +120,7 @@ export function isEditableTextControlVisible(
   )
 }
 
-/** Validates whether an input or textarea is editable and unobscured at its centre (scrolling into view first so controls below the 720×640 viewport stay reachable). */
+/** Validates whether an input or textarea is editable and unobscured at its centre (scrolling into view first so controls below the page's visible part stay reachable). */
 export function checkEditableTextControl(
   element: HTMLInputElement | HTMLTextAreaElement,
   hitAtPoint: (cx: number, cy: number) => Element | null,

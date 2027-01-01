@@ -18,7 +18,7 @@ const OPEN_MENU: RepositoryOperation = {
   selector: '#menu',
 }
 /** The size of the page of a run that declares none. */
-const DEFAULT_SIZE = { width: 720, height: 640 }
+const DEFAULT_SIZE = { width: 1280, height: 800 }
 
 /** Copies a value out of the run module's realm. @example plain(harness.pageSizesOfLoads) */
 function plain<Value>(value: Value): Value {

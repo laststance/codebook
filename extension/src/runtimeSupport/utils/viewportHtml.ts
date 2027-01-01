@@ -64,7 +64,7 @@ export function viewportHtml(
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<style nonce="${nonce}">html,body{height:100%;overflow:hidden}body{display:flex;flex-direction:column;margin:0;background:var(--vscode-editor-background);color:var(--vscode-foreground,var(--vscode-editor-foreground));font:var(--vscode-font-size,13px)/1.5 var(--vscode-font-family,sans-serif)}header{flex:0 0 auto;padding:12px;border-bottom:1px solid var(--vscode-panel-border);display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;overflow-wrap:anywhere}#page{display:block;flex:1;min-height:0;width:100%;object-fit:contain}[hidden]{display:none!important}${extensionStyle}</style></head>
+<style nonce="${nonce}">html,body{height:100%;overflow:hidden}body{display:flex;flex-direction:column;margin:0;background:var(--vscode-editor-background);color:var(--vscode-foreground,var(--vscode-editor-foreground));font:var(--vscode-font-size,13px)/1.5 var(--vscode-font-family,sans-serif)}header{flex:0 0 auto;padding:12px;border-bottom:1px solid var(--vscode-panel-border);display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;overflow-wrap:anywhere}#page{display:block;flex:1;min-height:0;width:100%;object-fit:contain;object-position:top}[hidden]{display:none!important}${extensionStyle}</style></head>
 <body>${headerMarkup}${bodyMarkup}
 <script nonce="${nonce}">
 const api = acquireVsCodeApi();
