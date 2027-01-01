@@ -17032,6 +17032,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     pause: PauseIdentity,
     stoppedEvent: DebugProtocol.Event,
   ): Promise<void> {
+    const name = this.stops[this.stopIndex]!.participant
+    if (!(await this.pauseBinding.isToBeBound(name))) return
     // A stop that is alone in its set has no other member the pause could belong to, so it waits as before.
     if (this.stopSetFrom(this.stopIndex).length > 1)
       await this.settleStopOfPause(name)
@@ -17046,8 +17048,6 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       if (!participant.gate.matches(pause) || participant.stopped !== stopped)
         throw new Error('Pause changed during inspection')
     }
-    const name = this.stops[this.stopIndex]!.participant
-    if (!(await this.pauseBinding.isToBeBound(name))) return
     current()
     // A render hit is classified before anything is published (X15): another route's hit, a repeat and an unattributed hit are resumed.
     const verdict = await this.classifyHit(stop, pause, stopped.event)
