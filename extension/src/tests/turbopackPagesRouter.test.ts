@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
+import { LearningLibrary } from '../learningLibrary'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { captureStudy } from '../utils/captureStudy'
 import type { PagesPausedEvent } from '../utils/parsePagesPausedEvent'
 
 import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
+import { serviceHosting } from './utils/entryRenderService'
 import { FORM_FILE, OPEN } from './utils/pageStopsRunHarness'
 import { LOADED_BY, turbopackEntryRun } from './utils/turbopackEntryRun'
 import { turbopackPageRun } from './utils/turbopackPageRun'
@@ -233,6 +238,90 @@ test('a line that runs as a file of the first page is loaded pauses in the reque
     page: { path: '/reports', route: '/reports', basis: 'navigation' },
     scope: 'module',
   })
+})
+
+// Value: protects=the replay of a run on the Pages Router: the saved study opens again with the pause in the file's first run and the one in the data function; fails_when=its validator refuses a first run for this router, or a label is lost
+test('the study of a run on the Pages Router opens again with its pauses', async (context) => {
+  // Arrange
+  const run = await reportsRun(context, ['page'], {
+    holdReadiness: true,
+    fixture: {
+      source: `var nextTheme = "light"\n${REPORTS_TEXT}`,
+      declaredLine: 1,
+      declaredColumn: 5,
+      citationEndLine: 3,
+    },
+    operations: {
+      operations: [],
+      stopOperations: [0, 0],
+      stopParticipants: ['server', 'server'],
+    },
+    additionalStops: [
+      {
+        line: 3,
+        column: 7,
+        inspections: [{ path: 'nextTheme', mode: 'value', required: true }],
+      },
+    ],
+  })
+  const hosted = await serviceHosting(context, run)
+  hosted.holdMaintenance()
+  await run.untilOwnRequest()
+  const script = await run.loadInServer('_reports._.js', [
+    await run.moduleOf(REPORTS_FILE, 'ssr'),
+  ])
+  await run.pauseInServer(script, REPORTS_FILE, 'nextTheme = "light"', {
+    source: { line: 1, column: 5 },
+    next: LOADED_BY(),
+  })
+  await run.read('server')
+  run.releaseReadiness()
+  await run.untilPageAsked()
+  await run.pauseInServer(script, REPORTS_FILE, 'nextTheme = "dark"', {
+    source: { line: 3, column: 7 },
+    pages: {
+      fixture: 'get-server-side-props-before-await',
+      pathname: '/reports',
+      edit: onTurbopack,
+    },
+  })
+  await run.read('server')
+  run.showPage()
+  run.endLoad()
+  await waitUntil(
+    () => run.run.view().status === 'completed',
+    'the completed run',
+  )
+
+  // Act
+  const saved = await waitUntil(
+    () =>
+      captureStudy(
+        hosted.service,
+        hosted.service.record(hosted.receipt),
+        'a'.repeat(64),
+      ),
+    'a study of a run that stands still',
+  )
+  const library = new LearningLibrary(
+    join(run.directory, '.replays'),
+    'a'.repeat(64),
+  )
+  await library.saveStudy(saved)
+  const reopened = await library.readStudy(saved.id)
+
+  // Assert
+  assert.deepEqual(
+    reopened.observations.map(({ execution, attribution, scope }) => [
+      execution,
+      attribution,
+      scope,
+    ]),
+    [
+      ['server-render', 'preparation', 'module'],
+      ['server-render', 'entry-load', undefined],
+    ],
+  )
 })
 
 // Value: protects=a stop in the browser on a line of the data function: the chat reads before anything starts that the server alone runs it; fails_when=Next starts, and the run ends with a stop that was missed

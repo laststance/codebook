@@ -218,7 +218,7 @@ test('a page that does not load ends the run after its server stop was given up,
   await armedServerThenBrowser(harness)
   harness.commitMainFrame('/reception')
   harness.advance(20_000)
-  await waitUntil(
+  const [missed] = await waitUntil(
     () => harness.run.view().stopsNotReached,
     'the server stop was given up',
   )
@@ -226,6 +226,10 @@ test('a page that does not load ends the run after its server stop was given up,
   harness.advance(20_000)
   await prepared
   // Assert
+  // The stop of the page still waits then, so nothing is said of it.
+  assert.deepEqual(Array.from(missed!.serverRender?.notReachedStops ?? []), [
+    missed!.serverRender?.stop,
+  ])
   assert.equal(
     harness.run.view().failures[0],
     "ENTRY_LOAD_TIMEOUT: The entry page did not finish loading within 20 s after Codebook went on without its declared stops. Start a new run; if it repeats, check the app's own output.",
