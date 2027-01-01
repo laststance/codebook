@@ -2,9 +2,9 @@ import type { OwnedExtensionBrowser } from '../../chromeExtensionContracts'
 import { waitUntil } from '../../runtimeSupport/utils/waitUntil'
 
 /**
- * Sends a launched popup or extension page to its own page, as the run does once the debugger knows the stops, and waits until it has loaded.
+ * Sends the surface of a launched browser to its own page, as the run does, and waits until it has loaded.
  *
- * Why it exists: the launch leaves the surface at a page without code. Called by the real-Chrome tests that look at the extension's own page without a debugger.
+ * Why it exists: the launch leaves the surface at a page without code. Called by the real-Chrome tests that look at the surface without a debugger.
  * @param browser - The launched browser.
  * @returns The flat session of the surface.
  * @example const surfaceSession = await openOwnSurface(browser)

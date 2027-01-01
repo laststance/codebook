@@ -46,8 +46,10 @@ import type { StorageOwnerIdentity } from '../utils/readRecordedOwner'
 import { redactSecretText } from '../utils/redactSecretText'
 import { removeWithoutFollowing } from '../utils/removeWithoutFollowing'
 import { retryWhileBusy } from '../utils/retryWhileBusy'
+import { shownSurfaceOf } from '../utils/shownSurfaceOf'
 import { withoutFragment } from '../utils/withoutFragment'
 
+import type { ViewportSurface } from './browserViewport'
 import { CdpBridge } from './cdpBridge'
 import {
   connectFlatCdp,
@@ -72,6 +74,7 @@ import { describeWorkerInstallTimeout } from './utils/describeWorkerInstallTimeo
 import { maskLaunchDetail } from './utils/maskLaunchDetail'
 import { writeOwnedBrowserMarker } from './utils/ownedBrowserMarker'
 import { ownedChromeArguments } from './utils/ownedChromeArguments'
+import { pageMetricsOf } from './utils/pageMetricsOf'
 import { PollBudget } from './utils/pollBudget'
 import { readChromeExecutableVersion } from './utils/readChromeExecutableVersion'
 import { readDevToolsActivePort } from './utils/readDevToolsActivePort'
@@ -2022,15 +2025,17 @@ function createExtensionStorageLeaseFactory(
 }
 
 /**
- * Attaches a flat session to the surface target and enables `Page` and `Runtime` on it; the body of {@link OwnedExtensionBrowser.attachSurface}.
+ * Attaches a flat session to the surface target, enables `Page` and `Runtime` on it and gives a page its size, which lasts as long as the session; the body of {@link OwnedExtensionBrowser.attachSurface}.
  * @param cdp - The connection.
  * @param surfaceTargetId - The surface's target id.
+ * @param surface - What the run shows ({@link shownSurfaceOf}).
  * @returns The session id.
  * @throws {@link StudyError} `BROWSER_LOST` when the connection is gone.
  */
 async function attachSurface(
   cdp: FlatCdpConnection,
   surfaceTargetId: string,
+  surface: ViewportSurface,
 ): Promise<string> {
   try {
     const attached = await cdp.request('Target.attachToTarget', {
@@ -2040,6 +2045,13 @@ async function attachSurface(
     const sessionId = readCdpString(attached, 'sessionId')
     await cdp.request('Page.enable', {}, sessionId)
     await cdp.request('Runtime.enable', {}, sessionId)
+    // A popup is as large as its own content makes it.
+    if (surface !== 'popup')
+      await cdp.request(
+        'Emulation.setDeviceMetricsOverride',
+        { ...pageMetricsOf(surface) },
+        sessionId,
+      )
     return sessionId
   } catch (error) {
     if (isConnectionLost(error))
@@ -2247,8 +2259,9 @@ async function openRunSurfaceTargets(
         workerHostTargetId,
       )
     }
+    // The run sends it to its address once it has its size ({@link attachSurface}).
     const surfaceTargetId = readCdpString(
-      await cdp.request('Target.createTarget', { url: run.surfaceUrl }),
+      await cdp.request('Target.createTarget', { url: BLANK_PAGE_URL }),
       'targetId',
     )
     closedDuplicateSurfacePages += await closeDuplicateSurfacePages(
@@ -2419,7 +2432,8 @@ export async function launchOwnedExtensionBrowser(
         releases.push(await holdOtherPages(session, workerHostTargetId))
         await stopExtensionWorkers(session, boundMs)
       },
-      attachSurface: () => attachSurface(cdp, surfaceTargetId),
+      attachSurface: () =>
+        attachSurface(cdp, surfaceTargetId, shownSurfaceOf(options.run)),
       acquireExtensionStorageSession: createExtensionStorageLeaseFactory(
         cdp,
         extensionId,

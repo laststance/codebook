@@ -305,7 +305,7 @@ test('the screencast starts as the surface kind and sends its commands on the su
   const view = new ChromeExtensionViewportView(viewport)
   view.setIdentity(POPUP)
   // Act
-  await view.attachSurface(flat.connection, 'SURFACE-SESSION')
+  await view.attachSurface(flat.connection, 'SURFACE-SESSION', 'popup')
   await attached[0]!.cdp.request('Page.enable', undefined)
   // Assert
   assert.equal(attached[0]!.surface, 'popup')
@@ -321,7 +321,7 @@ test('frames of another session are ignored and the frame number stays the ackno
   const flat = flatConnection()
   const view = new ChromeExtensionViewportView(viewport)
   view.setIdentity(POPUP)
-  await view.attachSurface(flat.connection, 'SURFACE-SESSION')
+  await view.attachSurface(flat.connection, 'SURFACE-SESSION', 'popup')
   const frames: { data: string; sessionId: number }[] = []
   attached[0]!.cdp.on('Page.screencastFrame', (frame) =>
     frames.push({ data: frame.data, sessionId: frame.sessionId }),
@@ -348,7 +348,7 @@ test('closing removes every listener from the shared connection and stops the sc
   const flat = flatConnection()
   const view = new ChromeExtensionViewportView(viewport)
   view.setIdentity(POPUP)
-  await view.attachSurface(flat.connection, 'SURFACE-SESSION')
+  await view.attachSurface(flat.connection, 'SURFACE-SESSION', 'popup')
   attached[0]!.cdp.on('Page.screencastFrame', () => undefined)
   assert.equal(flat.listenerCount(), 1)
   // Act

@@ -22,8 +22,8 @@ export const HTTP_BODY_LIMIT_BYTES = 4_096
 export const FOCUS_ATTEMPT_LIMIT = 4
 export const CDP_BRIDGE_PAYLOAD_LIMIT_BYTES = 16 * 1024 * 1024
 export const CDP_BRIDGE_PENDING_LIMIT = 64
-export const VIEWPORT_WIDTH_PX = 720
-export const VIEWPORT_HEIGHT_PX = 640
+/** The size of a run's page in CSS pixels. */
+export const DEFAULT_PAGE_SIZE = { width: 720, height: 640 } as const
 /** Chrome caps an extension popup at 800 x 600 CSS px, so a popup screencast needs no larger frame. */
 export const EXTENSION_POPUP_MAX_WIDTH_PX = 800
 /** Chrome caps an extension popup at 800 x 600 CSS px (height side of {@link EXTENSION_POPUP_MAX_WIDTH_PX}). */

@@ -1059,6 +1059,7 @@ for (const { system, platform, intervalMs } of [
     const attaching = managed.browser.attachViewport(
       cdp,
       new AbortController().signal,
+      { width: 1280, height: 800 },
     )
     await Promise.race([firstLookAnswered, attaching])
     await nextEventLoopTurn()

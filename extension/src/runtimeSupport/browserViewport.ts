@@ -12,12 +12,11 @@ import { settledWithin } from '../utils/settledWithin'
 import {
   ACTIVE_TIMEOUT_MS,
   CAPTURE_TIMEOUT_MS,
+  DEFAULT_PAGE_SIZE,
   KEYBOARD_OWNER_ANSWER_TIMEOUT_MS,
   STREAM_TELEMETRY_INTERVAL_MS,
   EXTENSION_POPUP_MAX_HEIGHT_PX,
   EXTENSION_POPUP_MAX_WIDTH_PX,
-  VIEWPORT_HEIGHT_PX,
-  VIEWPORT_WIDTH_PX,
   type Scenario,
 } from './constants'
 import { FrameDelivery, type ViewFrame } from './frameDelivery'
@@ -31,6 +30,7 @@ import { awaitResponse } from './utils/awaitResponse'
 import { cssSizeOf } from './utils/cssSizeOf'
 import { describeWithheldImage } from './utils/describeWithheldImage'
 import { isStackFrameItem } from './utils/isStackFrameItem'
+import type { PageSize } from './utils/pageMetricsOf'
 import { sha256 } from './utils/sha256'
 import { UnpaintedApplicationError } from './utils/unpaintedApplicationError'
 import { ViewportAckTimeoutError } from './utils/viewportAckTimeoutError'
@@ -51,12 +51,6 @@ export interface ScreencastFrameEvent {
 /** The commands {@link BrowserViewport.attach} sends, with their parameters. */
 export interface ScreencastCommands {
   'Page.screencastFrameAck': { sessionId: number }
-  'Emulation.setDeviceMetricsOverride': {
-    width: number
-    height: number
-    deviceScaleFactor: number
-    mobile: boolean
-  }
   'Page.enable': undefined
   'Page.startScreencast': {
     format: 'png'
@@ -87,8 +81,8 @@ export interface ScreencastCdp {
   aggregateScreencastTelemetry?(clock: () => number): void
 }
 
-/** What {@link BrowserViewport.attach} shows: a repository page fits 720 × 640; an extension popup keeps its own CSS size and scrolls; an extension page fits like a repository page. */
-export type ViewportSurface = 'page' | 'popup'
+/** What {@link BrowserViewport.attach} shows: a page of the size that the run gave it ({@link pageMetricsOf}), which fits the pane; an extension popup keeps its own CSS size and scrolls. */
+export type ViewportSurface = PageSize | 'popup'
 
 export interface ViewportLease {
   panel: vscode.WebviewPanel
@@ -435,13 +429,13 @@ export class BrowserViewport {
    * Uses js-debug's selected-target event sharing, keeping Chrome ACKs independent from slow renderer delivery.
    * @param cdp - The connection of the target to show.
    * @param signal - The run's cancellation.
-   * @param surface - `popup` shows the frame at its own size with no device-metrics override (DR7); the default fits 720 × 640.
+   * @param surface - The page's size, which no picture exceeds; `popup` shows the frame at its own size (DR7).
    * @example await viewport.attach(cdp, signal, 'popup')
    */
   async attach(
     cdp: ScreencastCdp,
     signal: AbortSignal,
-    surface: ViewportSurface = 'page',
+    surface: ViewportSurface = DEFAULT_PAGE_SIZE,
   ): Promise<void> {
     // Before any pause can open the stop's file in the pane's group.
     await this.lease?.keepsPaneOpen?.(signal)
@@ -502,18 +496,12 @@ export class BrowserViewport {
         everyNthFrame: 1,
       })
     } else {
-      await cdp.request('Emulation.setDeviceMetricsOverride', {
-        width: VIEWPORT_WIDTH_PX,
-        height: VIEWPORT_HEIGHT_PX,
-        deviceScaleFactor: 1,
-        mobile: false,
-      })
       await cdp.request('Page.enable', undefined)
       const startStream = (): Promise<unknown> =>
         cdp.request('Page.startScreencast', {
           format: 'png',
-          maxWidth: VIEWPORT_WIDTH_PX,
-          maxHeight: VIEWPORT_HEIGHT_PX,
+          maxWidth: surface.width,
+          maxHeight: surface.height,
           everyNthFrame: 1,
         })
       await startStream()

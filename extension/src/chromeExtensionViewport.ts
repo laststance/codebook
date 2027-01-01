@@ -12,6 +12,7 @@ import type { CdpSessionId } from './domainTypes'
 import type {
   BrowserViewport,
   ScreencastCdp,
+  ViewportSurface,
 } from './runtimeSupport/browserViewport'
 import { formatCapturedTime } from './runtimeSupport/utils/formatCapturedTime'
 import { readScreencastFrame } from './runtimeSupport/utils/readScreencastFrame'
@@ -115,17 +116,14 @@ export class ChromeExtensionViewportView implements ChromeExtensionViewport {
   async attachSurface(
     cdp: FlatCdpConnection,
     sessionId: CdpSessionId,
+    surface: ViewportSurface,
   ): Promise<void> {
     // Never the owned blank tab: only the surface's own flat session is shown.
     const adapter = flatSessionScreencast(cdp, sessionId)
     this.flatSession = { flat: cdp, sessionId, ...adapter }
     this.message = ''
     this.publish()
-    await this.viewport.attach(
-      adapter.cdp,
-      this.aborted.signal,
-      this.identity?.surface.kind === 'popup' ? 'popup' : 'page',
-    )
+    await this.viewport.attach(adapter.cdp, this.aborted.signal, surface)
   }
 
   setPhase(text: string): void {

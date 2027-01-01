@@ -3007,7 +3007,7 @@ test('content-script executor and OwnedChromeExtensionRun handle pointer reload 
   assert.equal(blankHarness.log.includes('intervention:stop-all-workers'), true)
   await blankHarness.run.stop()
 
-  // 3b. When a content-script run also declares a service-worker stop, browser.stopWorkers runs AFTER initial host load and BEFORE debugger.attach (TZ3)
+  // 3b. When a content-script run also declares a service-worker stop, browser.stopWorkers runs AFTER the host page opened and BEFORE debugger.attach (TZ3)
   const dualStopResolved = {
     ...contentOnlyResolved,
     stops: [
@@ -3026,6 +3026,12 @@ test('content-script executor and OwnedChromeExtensionRun handle pointer reload 
   const dualHarness = createRunHarness({
     resolved: dualStopResolved,
     workerHostTargetId: 'helper-dual',
+    surfaceAnswers: {
+      'Page.navigate': ({ url }) => {
+        dualHarness.log.push(`Page.navigate ${String(url)}`)
+        return {}
+      },
+    },
     startHostPageServer: async () => ({
       origin: 'http://127.0.0.1:41234',
       url: HOST_URL,
@@ -3035,12 +3041,16 @@ test('content-script executor and OwnedChromeExtensionRun handle pointer reload 
     }),
   })
   await dualHarness.run.prepare()
-  assert.ok(
-    dualHarness.log.indexOf('browser.attachSurface') <
-      dualHarness.log.indexOf('browser.stopWorkers') &&
-      dualHarness.log.indexOf('browser.stopWorkers') <
-        dualHarness.log.indexOf('debugger.attach'),
-    `expected attachSurface -> stopWorkers -> debugger.attach, got ${dualHarness.log.join(', ')}`,
+  // The host page opens once it has its size, which the attached session gives it.
+  const steps = [
+    'browser.attachSurface',
+    `Page.navigate ${HOST_URL}`,
+    'browser.stopWorkers',
+    'debugger.attach',
+  ]
+  assert.deepEqual(
+    dualHarness.log.filter((entry) => steps.includes(entry)),
+    steps,
   )
   await dualHarness.run.stop()
 

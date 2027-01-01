@@ -7,7 +7,10 @@ import type {
   StopNumber,
 } from './domainTypes'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
-import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
+import type {
+  ViewportRecordingObserver,
+  ViewportSurface,
+} from './runtimeSupport/browserViewport'
 
 /**
  * The host name under which Codebook serves a content script's page on this machine.
@@ -350,7 +353,7 @@ export interface OwnedExtensionBrowser {
   /** Target id of the open surface (popup, extension page, or loopback content-script host page). */
   surfaceTargetId: string
   /**
-   * The page of the extension at which a popup or an extension page waits, and which runs none of its code: the debugger attaches there, the run sets its stops, and then the surface goes to {@link OwnedExtensionBrowser.surfaceAddress} in the same tab. Absent for a content script's host page, which is open already.
+   * The page of the extension at which a popup or an extension page waits, and which runs none of its code: the debugger attaches there, the run sets its stops, and then the surface goes to {@link OwnedExtensionBrowser.surfaceAddress} in the same tab. Absent for a content script's host page, which waits on an empty page and opens before the debugger attaches.
    */
   waitingSurfaceUrl?: string
   /** The surface's own address, with the query and the fragment that the manifest or the extension itself gave the popup. */
@@ -379,8 +382,8 @@ export interface OwnedExtensionBrowser {
   /** Stops every service worker and waits until none of the extension's remains, at most `boundMs`. */
   stopWorkers(boundMs: number): Promise<void>
   /**
-   * Attaches a flat session to the surface target and enables `Page` and `Runtime` on it, for the executor's input and observation.
-   * The run calls it after the debugger attached and before the first click.
+   * Attaches a flat session to the surface target, for the executor's input and observation: enables `Page` and `Runtime` on it, and gives a page its size.
+   * The run calls it once, before the surface goes to {@link OwnedExtensionBrowser.surfaceAddress}: a page that reads its width as it starts finds the run's.
    * @returns The surface's CDP session id.
    * @throws {@link StudyError} `BROWSER_LOST` when the connection is gone; the command's own error otherwise.
    */
@@ -466,11 +469,16 @@ export interface ChromeExtensionViewport {
   /** Before the first frame: `Preparing the extension · step <k> of <N>: <sentence>`. */
   showPreparing(step: number, steps: number, sentence: string): void
   /**
-   * Starts the screencast of the surface target on its flat session: a popup at its own CSS size with no device-metrics override, scrolled when the pane is smaller; a page with the existing 720 × 640 metrics and fit.
+   * Starts the screencast of the surface target on its flat session: a popup at its own CSS size, scrolled when the pane is smaller; a page at the run's size, fitted into the pane.
    * @param cdp - The run's browser-level connection.
    * @param sessionId - The surface's flat session ({@link OwnedExtensionBrowser.attachSurface}).
+   * @param surface - What is shown ({@link shownSurfaceOf}).
    */
-  attachSurface(cdp: FlatCdpConnection, sessionId: CdpSessionId): Promise<void>
+  attachSurface(
+    cdp: FlatCdpConnection,
+    sessionId: CdpSessionId,
+    surface: ViewportSurface,
+  ): Promise<void>
   /** The phase text of the header's status element, announced politely on a change only. */
   setPhase(text: string): void
   /** The hidden accessible text after the frame: the current context and the observation before and after once known. */

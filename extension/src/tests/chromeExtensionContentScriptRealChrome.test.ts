@@ -22,6 +22,7 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { resolveChromeExecutable } from '../utils/resolveChromeExecutable'
 import { startContentScriptHostServer } from '../utils/startContentScriptHostServer'
 
+import { openOwnSurface } from './utils/openOwnSurface'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 const TEST_TIMEOUT_MS = 90_000
@@ -267,7 +268,7 @@ test(
       browser.workerHostTargetId,
       'expected persistent worker helper target',
     )
-    const surfaceSessionId = await browser.attachSurface()
+    const surfaceSessionId = await openOwnSurface(browser)
 
     const textReader = createExtensionObservationReader({
       cdp: browser.cdp,

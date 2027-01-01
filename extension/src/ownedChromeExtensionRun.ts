@@ -120,6 +120,7 @@ import type { RunClock } from './utils/runningTimeLimit'
 import { hidePrivateRoots } from './utils/sanitizeCause'
 import { secretInputTexts } from './utils/secretInputTexts'
 import { shownActionTitles } from './utils/shownActionTitles'
+import { shownSurfaceOf } from './utils/shownSurfaceOf'
 import {
   startContentScriptHostServer,
   type ContentScriptHostServer,
@@ -1142,7 +1143,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     await this.becomeReady(resolved, browser)
   }
 
-  /** Attaches the content-script surface, waits for initial `document_idle` so startup messages complete, records the initial loader id, and stops any startup-woken worker before `js-debug` attaches `manifest.json`. */
+  /** Attaches the content-script surface, opens its host page, waits for initial `document_idle` so startup messages complete, records the initial loader id, and stops any startup-woken worker before `js-debug` attaches `manifest.json`. */
   private async prepareContentScriptBeforeAttach(
     browser: OwnedExtensionBrowser,
     needsWorkerHost: boolean,
@@ -1150,6 +1151,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     const sessionId = await browser.attachSurface()
     this.surfaceSessionId = sessionId
     this.assertAccepting()
+    await this.goToOwnPage(browser, sessionId)
     await this.waitInitialDocumentComplete(browser, sessionId, true)
     this.assertAccepting()
     this.lastCommittedLoaderId = await readMainFrameLoaderId(
@@ -1386,20 +1388,20 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       )
       this.assertAccepting()
     }
-    await this.goToOwnPage(browser, sessionId, pauseState)
-    this.surfaceView = this.attachView(browser, sessionId)
+    await this.goToOwnPage(browser, sessionId)
+    this.surfaceView = this.attachView(resolved, browser, sessionId)
     await this.waitInitialDocumentComplete(browser, sessionId, false)
     await this.waitForOpeningEnd(openingStops, pauseState)
   }
 
   /**
-   * Sends the waiting surface to its own page. Chrome answers as the new document begins, before any of its scripts runs; a worker that answers the extension's own files can be paused meanwhile, so the time at a pause does not count.
+   * Sends the waiting surface, which has its size by now, to its own page. Chrome answers as the new document begins, before any of its scripts runs; a worker that answers the extension's own files can be paused meanwhile, so the time at a pause does not count.
+   * Called by {@link prepareContentScriptBeforeAttach} and {@link openUnderDebugger}.
    * @throws `RUNTIME_FAILED` when Chrome opens no page there; the run's ending when it ends first.
    */
   private async goToOwnPage(
     browser: OwnedExtensionBrowser,
     sessionId: CdpSessionId,
-    pauseState: ExtensionPauseState,
   ): Promise<void> {
     const answer = await untilAborted(
       withPausableDeadline(
@@ -1409,9 +1411,9 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
           sessionId,
           REPOSITORY_RUN_TIMEOUT_MS,
         ),
-        pauseState,
+        this.pauses,
         EXTENSION_STEP_REQUEST_TIMEOUT_MS,
-        "the extension's own page",
+        "the run's page",
       ),
       this.abort.signal,
     )
@@ -1419,7 +1421,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     if (errorText)
       throw new StudyError(
         'RUNTIME_FAILED',
-        `Chrome did not open the extension's page (${String(errorText)}).`,
+        `Chrome did not open the run's page (${String(errorText)}).`,
       )
   }
 
@@ -1502,12 +1504,17 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
 
   /** Shows the surface in the Application view. A popup and an extension page are shown from the start of their own document on, and a stop at their first statement holds back what they draw, so nothing waits for a picture here. Called by {@link openUnderDebugger} and {@link becomeReady}. */
   private async attachView(
+    resolved: ResolvedExtensionRun,
     browser: OwnedExtensionBrowser,
     sessionId: CdpSessionId,
   ): Promise<void> {
     this.surfaceAttached = true
     try {
-      await this.viewport?.attachSurface(browser.cdp, sessionId)
+      await this.viewport?.attachSurface(
+        browser.cdp,
+        sessionId,
+        shownSurfaceOf(resolved),
+      )
     } catch (error) {
       // A view that cannot show the surface leaves the run without one, as a refused view does.
       this.reportViewUnavailable(error)
@@ -1526,7 +1533,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     const sessionId = this.surfaceSessionId ?? (await browser.attachSurface())
     this.surfaceSessionId = sessionId
     this.assertAccepting()
-    await (this.surfaceView ?? this.attachView(browser, sessionId))
+    await (this.surfaceView ?? this.attachView(resolved, browser, sessionId))
     this.assertAccepting()
     this.executor ??= this.createExecutor(resolved, browser, debug, sessionId)
     this.reader ??= this.createReader(resolved, browser)

@@ -2082,6 +2082,58 @@ test('attachSurface attaches a flat session to the surface and enables Page and 
   await browser.close()
 })
 
+for (const { kind, surface, surfaceUrl } of [
+  {
+    kind: "an extension's own page",
+    surface: { kind: 'page' as const, path: 'options.html' },
+    surfaceUrl: `chrome-extension://${EXTENSION_ID}/options.html`,
+  },
+  {
+    kind: 'the page that a content script runs in',
+    surface: {
+      kind: 'content-script' as const,
+      path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+    },
+    surfaceUrl: 'http://127.0.0.1:41234/index.html',
+  },
+]) {
+  // Value: protects=the layout that a page chooses as it starts: it has the run's size while nothing of it is open yet; fails_when=the launch opens the page at its address, or the session that lasts gives it no size; seam=the stand-in Chrome; no_claim=what the page reads (surfaceSizeRealChrome)
+  test(`${kind} gets its size before the run sends it to its address`, async (context) => {
+    // Arrange
+    const root = await profileRoot(context)
+    const chrome = fakeOwnedChrome(healthy())
+    const browser = await launchOwnedExtensionBrowser(
+      launchOptions(root, { surface, surfaceUrl, seed: [] }),
+      chrome.dependencies,
+    )
+    // Act
+    const sessionId = await browser.attachSurface()
+    // Assert
+    assert.equal(
+      chrome.commands.some(({ params }) => params.url === surfaceUrl),
+      false,
+    )
+    assert.equal(browser.surfaceAddress, surfaceUrl)
+    const last = chrome.commands.at(-1)
+    assert.deepEqual(
+      [last?.method, last?.params, last?.sessionId],
+      [
+        'Emulation.setDeviceMetricsOverride',
+        {
+          width: 720,
+          height: 640,
+          screenWidth: 720,
+          screenHeight: 640,
+          deviceScaleFactor: 1,
+          mobile: false,
+        },
+        sessionId,
+      ],
+    )
+    await browser.close()
+  })
+}
+
 // Value: protects=the CHROME_COMMAND_UNAVAILABLE sentence names the minimum Chrome version from its constant; fails_when=the sentence carries a literal that drifts from the constant; no_claim=the recovery text (errors tests)
 test('CHROME_COMMAND_UNAVAILABLE names the minimum Chrome version', async (context) => {
   // Arrange
@@ -2187,9 +2239,8 @@ test('content-script launch creates a background worker helper before the host p
   const helperCreate = createTargets.findLast((c) =>
     String(c.params.url ?? '').endsWith('/manifest.json'),
   )
-  const hostCreate = createTargets.find(
-    (c) => c.params.url === 'http://127.0.0.1:41234/index.html',
-  )
+  // The run sends it to its address once it has its size.
+  const hostCreate = createTargets.find((c) => c.params.url === 'about:blank')
   assert.equal(helperCreate?.params.background, true)
   assert.equal(hostCreate?.params.background, undefined)
   const helperCreateIndex = chrome.commands.findLastIndex(
@@ -2198,9 +2249,7 @@ test('content-script launch creates a background worker helper before the host p
       String(c.params.url ?? '').endsWith('/manifest.json'),
   )
   const hostCreateIndex = chrome.commands.findIndex(
-    (c) =>
-      c.method === 'Target.createTarget' &&
-      c.params.url === 'http://127.0.0.1:41234/index.html',
+    (c) => c.method === 'Target.createTarget' && c.params.url === 'about:blank',
   )
   assert.ok(
     helperCreateIndex >= 0 && helperCreateIndex < hostCreateIndex,
@@ -2280,9 +2329,7 @@ test('content-script launch creates a background worker helper before the host p
   context.after(() => browser2.close())
   assert.equal(browser2.workerHostTargetId, undefined)
   const hostCreate2 = chrome2.commands.findIndex(
-    (c) =>
-      c.method === 'Target.createTarget' &&
-      c.params.url === 'http://127.0.0.1:41234/index.html',
+    (c) => c.method === 'Target.createTarget' && c.params.url === 'about:blank',
   )
   const stopAfterHost2 = chrome2.commands
     .slice(hostCreate2 + 1)

@@ -476,6 +476,8 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
       await (behaviour.launchGate ?? Promise.resolve())
       if (behaviour.launchFailure) throw behaviour.launchFailure
       options.onPhase?.('opening', 3)
+      // A content script's page has an address only once its server has a port.
+      browser.surfaceAddress = options.run.surfaceUrl
       return browser
     },
     createDebugger: debuggerFake,

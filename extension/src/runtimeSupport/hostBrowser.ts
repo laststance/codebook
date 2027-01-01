@@ -56,6 +56,7 @@ import {
 } from './utils/hideSavedProfilePath'
 import type { ListedProcess } from './utils/listProcesses'
 import { managedProfileRoot } from './utils/managedProfileRoot'
+import type { PageSize } from './utils/pageMetricsOf'
 import { profileProcesses } from './utils/profileProcesses'
 import { removeAbandonedProfiles } from './utils/removeAbandonedProfiles'
 import type { selectHost } from './utils/selectHost'
@@ -624,8 +625,12 @@ export class HostBrowser {
       .catch(() => undefined)
   }
 
-  /** Binds the owned viewport only after {@link ConfiguredBrowserRun} identifies the exact child/page. @example await browser.attachViewport(cdp, signal) */
-  async attachViewport(cdp: Cdp, signal: AbortSignal): Promise<void> {
+  /** Binds the owned viewport only after {@link ConfiguredBrowserRun} identifies the exact child/page and gave it its size. @example await browser.attachViewport(cdp, signal, { width: 390, height: 844 }) */
+  async attachViewport(
+    cdp: Cdp,
+    signal: AbortSignal,
+    pageSize: PageSize,
+  ): Promise<void> {
     if (!this.viewport || !this.managedProfile) return
     await this.proveOwnedChrome(signal)
     this.record(
@@ -634,7 +639,7 @@ export class HostBrowser {
     )
     if (this.secretFrameGate)
       this.viewport.setSecretFrameGate(this.secretFrameGate)
-    await this.viewport.attach(cdp, signal)
+    await this.viewport.attach(cdp, signal, pageSize)
   }
 
   /**

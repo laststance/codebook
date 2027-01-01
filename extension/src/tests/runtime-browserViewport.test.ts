@@ -2739,8 +2739,8 @@ test('a live popup frame message carries the CSS size the browser reported', asy
   harness.viewport.close()
 })
 
-// protects=DR7 (Cycle 0062 task 18): a popup surface shows the frame at its own size, so no device-metrics override is sent, and the screencast is bounded only by Chrome's own popup cap of 800 x 600; fails_when=a popup is forced to 720 x 640 or the screencast is unbounded; no_claim=the popup's real pixels
-test('a popup screencast starts without a device-metrics override and is bounded at Chrome’s 800 by 600 popup cap', async () => {
+// protects=DR7 (Cycle 0062 task 18): a popup surface shows the frame at its own size, and the screencast is bounded only by Chrome's own popup cap of 800 x 600; fails_when=the view gives a popup another size or the screencast is unbounded; no_claim=the popup's real pixels
+test('a popup screencast is bounded at Chrome’s 800 by 600 popup cap', async () => {
   // Arrange
   const harness = await viewportHarness('normal')
   const { cdp, requests } = screencastConnection()
@@ -2769,29 +2769,28 @@ test('a popup screencast starts without a device-metrics override and is bounded
   harness.viewport.close()
 })
 
-// protects=DR7 and other profiles unchanged: a page surface keeps the 720 x 640 metrics and the bounded screencast; fails_when=the repository or extension page stream loses its fixed size; no_claim=the js-debug path (covered by the stream test)
-test('a page screencast keeps the 720 by 640 metrics override and bounded frames', async () => {
+// protects=pictures as large as the run's page on a display of any density, where Chrome would send them in device pixels; fails_when=the stream has no bound or another one than the page's size; no_claim=the page's own size, which the run sets before its first load (runPageSize)
+test('the pictures of a page are at most as large as the page of the run', async () => {
   // Arrange
   const harness = await viewportHarness('normal')
   const { cdp, requests } = screencastConnection()
   // Act
-  const attaching = harness.viewport.attach(cdp, new AbortController().signal)
+  const attaching = harness.viewport.attach(cdp, new AbortController().signal, {
+    width: 390,
+    height: 844,
+  })
   await delay(0)
   harness.ready(FIRST_EPOCH)
   await attaching
   // Assert
   assert.deepEqual(requests, [
-    {
-      method: 'Emulation.setDeviceMetricsOverride',
-      params: { width: 720, height: 640, deviceScaleFactor: 1, mobile: false },
-    },
     { method: 'Page.enable', params: null },
     {
       method: 'Page.startScreencast',
       params: {
         format: 'png',
-        maxWidth: 720,
-        maxHeight: 640,
+        maxWidth: 390,
+        maxHeight: 844,
         everyNthFrame: 1,
       },
     },

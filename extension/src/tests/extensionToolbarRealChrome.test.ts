@@ -120,9 +120,7 @@ async function openSurface(
   })
   context.after(() => browser.close())
   const { cdp } = browser
-  const surfaceSessionId = server
-    ? await browser.attachSurface()
-    : await openOwnSurface(browser)
+  const surfaceSessionId = await openOwnSurface(browser)
   // The run hears of new pages because it watches the browser's targets.
   await cdp.request('Target.setDiscoverTargets', { discover: true })
   const notes: string[] = []

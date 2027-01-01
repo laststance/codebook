@@ -40,6 +40,7 @@ import {
 } from '../../runtimeSupport/secretFrameGate'
 import { CdpRequestTimeoutError } from '../../runtimeSupport/utils/cdpRequestTimeoutError'
 import { describeWithheldImage } from '../../runtimeSupport/utils/describeWithheldImage'
+import type { PageSize } from '../../runtimeSupport/utils/pageMetricsOf'
 import { sha256 } from '../../runtimeSupport/utils/sha256'
 import { UnpaintedApplicationError } from '../../runtimeSupport/utils/unpaintedApplicationError'
 import { WaitTimeoutError } from '../../runtimeSupport/utils/waitTimeoutError'
@@ -1064,6 +1065,9 @@ export async function configuredRuntimeHarness(
   let areStopModulesWithheld = false
   let heldBindingWait: Promise<void> | undefined
   const navigations: string[] = []
+  /** The size the run gave the page, and the one that each of its loads found. */
+  let pageSize: PageSize | undefined
+  const pageSizesOfLoads: (PageSize | undefined)[] = []
   // Every expression the run evaluated in the owned page, in order.
   const evaluatedExpressions: string[] = []
   const launchConfigurations: DebugSession['configuration'][] = []
@@ -1956,11 +1960,18 @@ export async function configuredRuntimeHarness(
         worldName?: string
         requestId?: string
         headers?: { name: string; value: string }[]
+        width?: number
+        height?: number
       },
       timeout?: number,
     ) {
       const parameters = commandAsWritten(sent)
       if (method.startsWith('Input.')) inputRequests.push(method)
+      if (method === 'Emulation.setDeviceMetricsOverride') {
+        const { width = 0, height = 0 } = parameters ?? {}
+        pageSize = { width, height }
+        return {}
+      }
       if (method === 'Fetch.enable' || method === 'Fetch.disable') return {}
       if (method === 'Fetch.continueRequest') {
         continuedRequests.push({
@@ -2255,6 +2266,7 @@ export async function configuredRuntimeHarness(
         }
       if (method === 'Page.navigate') {
         navigations.push(String(parameters?.url))
+        pageSizesOfLoads.push(pageSize)
         navigateTimeouts.push(timeout)
         // The test sends what the browser reports of an address that an operation opens.
         if (navigations.length > 1 && options.openedAddress) {
@@ -3858,6 +3870,8 @@ export async function configuredRuntimeHarness(
     },
     /** Every URL the run navigated the page to, in order. */
     navigations,
+    /** The size that the page had at each of these navigations; `undefined` for one that had none yet. */
+    pageSizesOfLoads,
     /** Whether the readiness request is open and held ({@link holdReadiness}). */
     readinessRequestHeld: (): boolean => readinessRequestHeld,
     /** Lets the held readiness request end with its scripted answer. @example harness.releaseReadiness() */
