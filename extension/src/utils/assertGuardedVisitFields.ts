@@ -4,6 +4,7 @@ import { GUARDED_VISIT_STUDY_VERSION } from '../constants'
 import { configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { namesPages } from './declaresSeveralPages'
+import { formatBesideViewport } from './formatBesideViewport'
 import { stopOfObservation } from './stopOfObservation'
 
 /**
@@ -21,7 +22,8 @@ export function assertGuardedVisitFields(
     'version' | 'configuration' | 'observations' | 'operations'
   >,
 ): void {
-  const { version, configuration, observations, operations = [] } = study
+  const { configuration, observations, operations = [] } = study
+  const version = formatBesideViewport(study)
   if (version === GUARDED_VISIT_STUDY_VERSION && !namesPages(configuration))
     throw new Error(
       'Only a run that names a page or opens an address is saved in format 35.',

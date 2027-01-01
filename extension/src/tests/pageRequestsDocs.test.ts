@@ -345,7 +345,7 @@ test('every sentence of the served repository-browser help that names the format
   assert.ok(help.startHere?.endsWith(` ${format26Rule}`))
   assert.equal(text.split(format26Rule).length - 1, 1)
   // Cycle 0172: the list of readable formats ends at 33 (Cycle 0224).
-  assert.ok(help.retainedFormats?.startsWith('Configured Study v3-v35 ('))
+  assert.ok(help.retainedFormats?.startsWith('Configured Study v3-v36 ('))
 })
 
 // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on

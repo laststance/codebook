@@ -108,6 +108,29 @@ test('a stop of the run while the extension opens ends it as stopped, with what 
   )
 })
 
+// Value: protects=the picture of an extension's page is not cut down to the ordinary size, nor a popup forced to one; fails_when=the view is not told the declared size; seam=the harness's view; no_claim=the page's own size (ownedExtensionBrowser.test.ts)
+test('the view shows a page at its declared size and a popup at its own', async () => {
+  // Arrange
+  const viewport = { width: 390, height: 844 }
+  const page = createRunHarness({
+    resolved: resolvedHarnessRun({
+      surface: { kind: 'page', path: 'options.html' },
+      viewport,
+    }),
+  })
+  const popup = createRunHarness()
+  // Act
+  await page.run.prepare()
+  await popup.run.prepare()
+  // Assert
+  const shownIn = ({ viewportCalls }: typeof page): unknown =>
+    viewportCalls.find(([name]) => name === 'attachSurface')?.[1]
+  assert.deepEqual(shownIn(page), viewport)
+  assert.equal(shownIn(popup), 'popup')
+  await page.run.stop()
+  await popup.run.stop()
+})
+
 // Value: protects=a question about what an extension does as it opens ends whole: the run needs no made-up click, reads its result by itself and says what the opening changed; fails_when=the run waits for a click that nobody declared, the chat has to stop it and the replay reads as partial, or the result is compared with a state after the opening; seam=the harness's document and debugger; no_claim=what a real popup draws
 test('a run without a click completes after its opening and tells what the opening changed', async () => {
   // Arrange

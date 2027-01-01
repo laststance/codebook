@@ -9,6 +9,7 @@ import { afterOperationOf } from './afterOperationOf'
 import { configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
 import { declaresTypedText } from './declaresTypedText'
+import { formatBesideViewport } from './formatBesideViewport'
 import { isSeveralPagesFormat } from './isSeveralPagesFormat'
 import { typedCharactersOf } from './typedKeys'
 
@@ -26,11 +27,11 @@ export function assertTypedCharacters(
   >,
 ): void {
   const { configuration } = study
+  const version = formatBesideViewport(study)
   if (
-    study.version !== LARAVEL_STUDY_VERSION &&
-    !isSeveralPagesFormat(study.version) &&
-    (study.version === TYPED_TEXT_STUDY_VERSION) !==
-      declaresTypedText(configuration)
+    version !== LARAVEL_STUDY_VERSION &&
+    !isSeveralPagesFormat(version) &&
+    (version === TYPED_TEXT_STUDY_VERSION) !== declaresTypedText(configuration)
   )
     throw new Error('Only a study of format 32 keeps a text typed key by key.')
   const operations =

@@ -72,6 +72,7 @@ import { parsePressKey } from './utils/pressKey'
 import { proxyPathIssueOf } from './utils/proxyPathIssueOf'
 import { refusedDevServerCommand } from './utils/refusedDevServerCommand'
 import { typedTextIssueOf } from './utils/typedTextIssueOf'
+import { viewportDeclarationSchema } from './viewportDeclarationSchema'
 
 /** A CSS selector as every profile declares one: 1 to the selector limit, no control characters. */
 export const selectorSchema = z
@@ -494,6 +495,8 @@ const operationsConfigurationShape = z.strictObject({
   reverseProxy: reverseProxyDeclarationSchema.optional(),
   // vite-dev and react-scripts-dev (MCP API 1.63): what the app's own start script cannot say; other adapters refuse the key as unknown in validateOperations.
   devServer: devServerDeclarationSchema.optional(),
+  // Every adapter (MCP API 1.85): the size of the run's page.
+  viewport: viewportDeclarationSchema.optional(),
 })
 
 /** The inspections of a stop of a `laravel-dev` run. A page's stop and a PHP stop name values in two grammars, and only the stop says which one it is, so {@link validateLaravelInspections} checks the paths. */

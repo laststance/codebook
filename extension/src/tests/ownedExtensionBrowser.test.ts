@@ -2082,14 +2082,17 @@ test('attachSurface attaches a flat session to the surface and enables Page and 
   await browser.close()
 })
 
-for (const { kind, surface, surfaceUrl } of [
+for (const { kind, surface, surfaceUrl, viewport, size } of [
   {
     kind: "an extension's own page",
     surface: { kind: 'page' as const, path: 'options.html' },
     surfaceUrl: `chrome-extension://${EXTENSION_ID}/options.html`,
+    size: { width: 1280, height: 800 },
   },
   {
-    kind: 'the page that a content script runs in',
+    kind: 'the page that a content script runs in, at a declared size,',
+    viewport: { width: 390, height: 844 },
+    size: { width: 390, height: 844 },
     surface: {
       kind: 'content-script' as const,
       path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
@@ -2103,7 +2106,12 @@ for (const { kind, surface, surfaceUrl } of [
     const root = await profileRoot(context)
     const chrome = fakeOwnedChrome(healthy())
     const browser = await launchOwnedExtensionBrowser(
-      launchOptions(root, { surface, surfaceUrl, seed: [] }),
+      launchOptions(root, {
+        surface,
+        surfaceUrl,
+        seed: [],
+        ...(viewport && { viewport }),
+      }),
       chrome.dependencies,
     )
     // Act
@@ -2120,10 +2128,9 @@ for (const { kind, surface, surfaceUrl } of [
       [
         'Emulation.setDeviceMetricsOverride',
         {
-          width: 1280,
-          height: 800,
-          screenWidth: 1280,
-          screenHeight: 800,
+          ...size,
+          screenWidth: size.width,
+          screenHeight: size.height,
           deviceScaleFactor: 1,
           mobile: false,
         },

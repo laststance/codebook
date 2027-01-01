@@ -441,12 +441,12 @@ test('format 18 is a stored and readable format and a format above the readable 
     metadataSuffix: '.study.meta.v18.json',
   })
   assert.equal(NEXT_LIBRARY_STUDY_VERSION, 18)
-  assert.equal(READABLE_STUDY_VERSION, 35)
+  assert.equal(READABLE_STUDY_VERSION, 36)
   assert.equal(isOperationsStudyFormat(18), true)
   assert.doesNotThrow(() => assertReadableStudyFormat({ version: 18 }))
   assert.throws(
-    () => assertReadableStudyFormat({ version: 36 }),
-    /saved in format 36 by a newer Codebook; this Codebook reads formats up to 35/,
+    () => assertReadableStudyFormat({ version: 37 }),
+    /saved in format 37 by a newer Codebook; this Codebook reads formats up to 36/,
   )
 })
 

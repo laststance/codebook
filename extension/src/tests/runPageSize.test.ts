@@ -37,7 +37,7 @@ function controlOf(context: TestContext): RuntimeControl {
   }
 }
 
-for (const { name, options, loads } of [
+for (const { name, options, loads, size = DEFAULT_SIZE } of [
   { name: 'a Next application', options: {}, loads: 1 },
   { name: 'a Vite application', options: { adapter: 'vite-dev' }, loads: 1 },
   {
@@ -67,10 +67,22 @@ for (const { name, options, loads } of [
     },
     loads: 2,
   },
+  {
+    name: 'a run that declares the size of a phone behind a saved sign-in',
+    options: {
+      viewport: { width: 390, height: 844 },
+      entryPath: '/reception/bookings',
+      savedSession: { admission: 'saved' },
+      entryAnswer: { status: 307, location: '/login' },
+    },
+    loads: 2,
+    size: { width: 390, height: 844 },
+  },
 ] satisfies {
   name: string
   options: Parameters<typeof configuredRuntimeHarness>[3]
   loads: number
+  size?: { width: number; height: number }
 }[]) {
   // Value: protects=an application that chooses its layout once, as it starts, chooses the one for the run's page; fails_when=a page of the run loads before it has its size, or only a run with the view open gives it one (this harness opens none); seam=the harness's page channel; no_claim=what Chrome does with the size (the real-Chrome test below)
   test(`every page of ${name} loads at the size of the run`, async (context) => {
@@ -93,7 +105,7 @@ for (const { name, options, loads } of [
     // Assert
     assert.deepEqual(
       plain(harness.pageSizesOfLoads),
-      Array.from({ length: loads }, () => DEFAULT_SIZE),
+      Array.from({ length: loads }, () => size),
     )
   })
 }

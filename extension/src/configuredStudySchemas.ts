@@ -65,6 +65,7 @@ import {
   API_PROXY_PATHS_MAX_ENTRIES,
   API_PROXY_PATH_MAX_CHARS,
   GUARDED_VISIT_STUDY_VERSION,
+  VIEWPORT_STUDY_VERSION,
   OPERATION_KINDS,
   OPERATION_REDIRECT_LIMIT,
 } from './constants'
@@ -565,6 +566,7 @@ export const configuredStudySchema = z.strictObject({
     z.literal(LARAVEL_STUDY_VERSION),
     z.literal(SEVERAL_PAGES_STUDY_VERSION),
     z.literal(GUARDED_VISIT_STUDY_VERSION),
+    z.literal(VIEWPORT_STUDY_VERSION),
   ]),
   workspaceKey: repositoryHashSchema,
   id: studyIdSchema,

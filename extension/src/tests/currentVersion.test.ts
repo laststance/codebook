@@ -14,7 +14,7 @@ async function readReadme(): Promise<string> {
 
 // Value: protects=a learner and a chat read one current API and one current skill version everywhere; fails_when=a release raises one place and forgets another; seam=the constant, the packaged README and the bundled skill; no_claim=what the versions add (the docs tests of each feature hold that)
 // This is the one test file that writes the current versions down: raise them here, and no other test has to change.
-test('the build and the README name MCP API 1.83 as current', async () => {
+test('the build and the README name MCP API 1.85 as current', async () => {
   // Arrange
   const readme = await readReadme()
   // Act
@@ -22,10 +22,10 @@ test('the build and the README name MCP API 1.83 as current', async () => {
     /with \*\*MCP API [\d.]+\*\* \(`codebook_status` reports the installed build\)\. API [\d.]+/,
   )?.[0]
   // Assert
-  assert.equal(API_VERSION, '1.83')
+  assert.equal(API_VERSION, '1.85')
   assert.equal(
     sentence,
-    'with **MCP API 1.83** (`codebook_status` reports the installed build). API 1.83',
+    'with **MCP API 1.85** (`codebook_status` reports the installed build). API 1.85',
   )
 })
 

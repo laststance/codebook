@@ -23,10 +23,8 @@ import {
   STATIC_PAGE_STUDY_VERSION,
   ROUTE_HANDLER_STUDY_VERSION,
   SERVER_RENDER_STUDY_VERSION,
-  GUARDED_VISIT_STUDY_VERSION,
-  SEVERAL_PAGES_STUDY_VERSION,
-  TYPED_TEXT_STUDY_VERSION,
   UNMET_DECLARATION_STUDY_VERSION,
+  VIEWPORT_STUDY_VERSION,
   VITE_API_SERVER_STUDY_VERSION,
   VITE_LIBRARY_STUDY_VERSION,
   VITE_PACKAGE_ROOT_STUDY_VERSION,
@@ -47,11 +45,14 @@ import { declaresEntryBrowserStop } from './declaresEntryBrowserStop'
 import { declaresLaravelPage } from './declaresLaravelPage'
 import { declaresPressOperation } from './declaresPressOperation'
 import { declaresReverseProxy } from './declaresReverseProxy'
-import { declaresSeveralPages, namesPages } from './declaresSeveralPages'
 import { declaresStopHold } from './declaresStopHold'
-import { declaresTypedText } from './declaresTypedText'
+import { declaresViewport } from './declaresViewport'
 import { declaresViteServerStop } from './declaresViteServerStop'
 import { mayHoldFormat28Fields } from './format28Fields'
+import {
+  formatBesideViewport,
+  formatOfDeclaration,
+} from './formatBesideViewport'
 
 /** What the helpers here read of a saved study: its format number and its sealed configuration. */
 type StudyFormatSubject = Pick<ConfiguredStudy, 'version' | 'configuration'>
@@ -256,10 +257,10 @@ export function studyFormatOfConfiguration(
 }
 
 /**
- * Gives the format whose configuration-derived rules a saved study follows: its own version, except that a format 21, 22 or 24 to 32 study follows the rules of the format its configuration takes without the press.
+ * Gives the format whose configuration-derived rules a saved study follows: its own version, except that a format 21, 22, 24 to 32 or 34 to 36 study follows the rules of the format its configuration takes without the press.
  * Why it exists: formats 21 and 22 keep every fact the underlying run's format keeps (`apiRequest`, library facts, evidence rules); the sites that compare a study version with a specific format for such a rule ask here instead of reading `study.version`. Formats 26 to 28 keep the rules of their base format, whose configuration-derived rules are these too (formats 12 to 14 follow the rules of the Next format 8 or 9 they move from). Called by {@link evidenceFormatOfStudy}, {@link assertObservationFormatFields}, {@link observationOfFormat}, {@link captureStudy} and {@link validateConfiguredStudyEvidence}.
  * @param study - The saved study, or anything with its `version` and `configuration`.
- * @returns `study.version`, or for formats 21, 22 and 24 to 32 the format {@link studyFormatWithoutPress} gives its configuration.
+ * @returns `study.version`, or for formats 21, 22, 24 to 32 and 34 to 36 the format {@link studyFormatWithoutPress} gives its configuration.
  * @example
  * studyRulesVersionOf({ version: 21, configuration: viteApiServerPressConfiguration }) // => 20
  * studyRulesVersionOf({ version: 26, configuration: expoApiServerConfiguration }) // => 19
@@ -268,7 +269,8 @@ export function studyFormatOfConfiguration(
  */
 export function studyRulesVersionOf(study: StudyFormatSubject): number {
   // Format 33 holds one kind of run and has rules of its own.
-  if (study.version === LARAVEL_STUDY_VERSION) return LARAVEL_STUDY_VERSION
+  if (formatBesideViewport(study) === LARAVEL_STUDY_VERSION)
+    return LARAVEL_STUDY_VERSION
   return study.version === PRESS_STUDY_VERSION ||
     study.version === REVERSE_PROXY_STUDY_VERSION ||
     study.version === HOLD_STUDY_VERSION ||
@@ -354,7 +356,7 @@ function baseFormatOfEvidence(
 
 /**
  * Gives the format a save takes without its redaction fields and its `devServer` declaration: {@link PAGE_NOT_DRAWN_STUDY_VERSION} for a version 3 study with `pageDrawn: false`, else {@link PAGE_REQUESTS_STUDY_VERSION} for a version 3 study with `pageRequests`, else {@link SERVER_RENDER_STUDY_VERSION} for a `laravel-dev` run, whose rules those are, else {@link baseFormatOfEvidence}.
- * Why it exists: formats 28 to 35 layer over this format and keep its fields and rules. Called by {@link studyFormatOfEvidence} and {@link effectiveEvidenceFormatOf}.
+ * Why it exists: formats 28 to 36 layer over this format and keep its fields and rules. Called by {@link studyFormatOfEvidence} and {@link effectiveEvidenceFormatOf}.
  * @param configuration - The sealed configuration of the run.
  * @param observations - The observations saved so far.
  * @returns A format from 6 to 27.
@@ -382,7 +384,7 @@ function evidenceFormatBelowRedaction(
 }
 
 /**
- * Gives the format a save takes once its observations and optional format 28 redaction fields are known: {@link LARAVEL_STUDY_VERSION} for a page of a Laravel application ({@link declaresLaravelPage}); else {@link TYPED_TEXT_STUDY_VERSION} for a configuration that types a text key by key ({@link declaresTypedText}), whatever the study holds; else {@link UNMET_DECLARATION_STUDY_VERSION} for a study that holds something the run did not get ({@link holdsUnmetDeclarations}); else {@link VITE_SERVER_STUDY_VERSION} for a configuration with a stop in the Vite dev server's own process ({@link declaresViteServerStop}), else {@link DEV_SERVER_STUDY_VERSION} for one that declares `devServer`, whatever the study holds, so the format never changes within its run; else {@link REDACTED_CITATION_STUDY_VERSION} when `hasFormat28` is true, else {@link evidenceFormatBelowRedaction}.
+ * Gives the format a save takes once its observations and optional format 28 redaction fields are known: {@link VIEWPORT_STUDY_VERSION} for a configuration that declares the size of its page ({@link declaresViewport}); else {@link LARAVEL_STUDY_VERSION} for a page of a Laravel application ({@link declaresLaravelPage}); else {@link TYPED_TEXT_STUDY_VERSION} for a configuration that types a text key by key ({@link declaresTypedText}), whatever the study holds; else {@link UNMET_DECLARATION_STUDY_VERSION} for a study that holds something the run did not get ({@link holdsUnmetDeclarations}); else {@link VITE_SERVER_STUDY_VERSION} for a configuration with a stop in the Vite dev server's own process ({@link declaresViteServerStop}), else {@link DEV_SERVER_STUDY_VERSION} for one that declares `devServer`, whatever the study holds, so the format never changes within its run; else {@link REDACTED_CITATION_STUDY_VERSION} when `hasFormat28` is true, else {@link evidenceFormatBelowRedaction}.
  * Called by {@link captureStudy} at every checkpoint.
  * @param configuration - The sealed configuration of the run.
  * @param observations - The observations saved so far.
@@ -403,12 +405,10 @@ export function studyFormatOfEvidence(
   hasFormat28 = false,
   isUnmet = false,
 ): ConfiguredStudy['version'] {
-  // The first three are decided by the configuration alone, so the format is there from the first checkpoint on and never changes within the run.
-  if (declaresLaravelPage(configuration)) return LARAVEL_STUDY_VERSION
-  // Several pages win over a typed text, whose fields formats 34 and 35 hold too. A run that follows pages can meet a redirect, which format 34 has no place for.
-  if (namesPages(configuration)) return GUARDED_VISIT_STUDY_VERSION
-  if (declaresSeveralPages(configuration)) return SEVERAL_PAGES_STUDY_VERSION
-  if (declaresTypedText(configuration)) return TYPED_TEXT_STUDY_VERSION
+  // These two are decided by the configuration alone, so the format is there from the first checkpoint on and never changes within the run.
+  if (declaresViewport(configuration)) return VIEWPORT_STUDY_VERSION
+  const declaredFormat = formatOfDeclaration(configuration)
+  if (declaredFormat !== undefined) return declaredFormat
   // It wins over the configuration's other formats: it holds what the run did not get, which no earlier reader accepts.
   if (isUnmet) return UNMET_DECLARATION_STUDY_VERSION
   if (declaresViteServerStop(configuration)) return VITE_SERVER_STUDY_VERSION
@@ -420,9 +420,9 @@ export function studyFormatOfEvidence(
 
 /**
  * Strips only format 28 ({@link REDACTED_CITATION_STUDY_VERSION}), 29 ({@link DEV_SERVER_STUDY_VERSION}) 30 ({@link VITE_SERVER_STUDY_VERSION}), 31 ({@link UNMET_DECLARATION_STUDY_VERSION}), 32 ({@link TYPED_TEXT_STUDY_VERSION}) or 33 ({@link LARAVEL_STUDY_VERSION}) down to the underlying format its observations and configuration select (formats 6 to 27, preserving formats 26 and 27).
- * Why it exists: formats 28 to 35 layer over any such study, so `pageRequests`, `pageDrawn` and `pageRequestsNoteOf` rules ask here instead of comparing `study.version` with 26 or 27, while `isReadableStudyFormatOfConfiguration` asks {@link baseStudyFormatOf}. Called by {@link assertObservationFormatFields}, {@link decodeConfiguredStudy}, {@link pageRequestsNoteOf} and {@link isCheckpointFormatKept}.
+ * Why it exists: formats 28 to 36 layer over any such study, so `pageRequests`, `pageDrawn` and `pageRequestsNoteOf` rules ask here instead of comparing `study.version` with 26 or 27, while `isReadableStudyFormatOfConfiguration` asks {@link baseStudyFormatOf}. Called by {@link assertObservationFormatFields}, {@link decodeConfiguredStudy}, {@link pageRequestsNoteOf} and {@link isCheckpointFormatKept}.
  * @param study - The saved study, or anything with its `version`, `configuration` and `observations`.
- * @returns `study.version`, or for formats 28 to 35 the underlying format from 6 to 27.
+ * @returns `study.version`, or for formats 28 to 36 the underlying format from 6 to 27.
  * @example
  * effectiveEvidenceFormatOf({ version: 28, configuration: rootServerStopConfiguration, observations: [{ pageDrawn: false }] }) // => 27
  * effectiveEvidenceFormatOf({ version: 28, configuration: v2Configuration, observations: [] }) // => 6

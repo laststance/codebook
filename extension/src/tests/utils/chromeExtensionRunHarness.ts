@@ -424,8 +424,8 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     setRecording: (state) => recordingStates.push(state),
     showPreparing: (step, steps, sentence) =>
       viewportCalls.push(['showPreparing', step, steps, sentence]),
-    attachSurface: async () => {
-      viewportCalls.push(['attachSurface'])
+    attachSurface: async (_cdp, _sessionId, surface) => {
+      viewportCalls.push(['attachSurface', surface])
       if (behaviour.viewportAttachFailure) throw behaviour.viewportAttachFailure
     },
     setPhase: (text) => viewportCalls.push(['setPhase', text]),

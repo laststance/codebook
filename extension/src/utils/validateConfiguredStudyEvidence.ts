@@ -11,6 +11,7 @@ import {
   RECORDED_LOCATION_STUDY_VERSION,
   REDACTION_MASK,
   REPOSITORY_CAPTURED_TYPES,
+  VIEWPORT_STUDY_VERSION,
   VITE_SERVER_STUDY_VERSION,
 } from '../constants'
 import type { DebugSessionId, WorkspaceKey } from '../domainTypes'
@@ -27,6 +28,7 @@ import { declaredOperationsOf } from './declaredOperationsOf'
 import { declaresDevServer } from './declaresDevServer'
 import { declaresLaravelPage } from './declaresLaravelPage'
 import { declaresSeveralPages } from './declaresSeveralPages'
+import { declaresViewport } from './declaresViewport'
 import { declaresViteServerStop } from './declaresViteServerStop'
 import {
   assertNoFormat28FieldsBelow28,
@@ -34,6 +36,7 @@ import {
   resolveCitedFact,
   resolveObservationInspections,
 } from './format28Fields'
+import { formatBesideViewport } from './formatBesideViewport'
 import { hasObservedOperationResult } from './hasObservedOperationResult'
 import { isCrossRuntimeStudy } from './isCrossRuntimeStudy'
 import { isPhpObservedSource } from './isPhpObservedSource'
@@ -194,7 +197,7 @@ function assertObservationFactsAndInterpretations(
 }
 
 /**
- * Refuses a study whose format and configuration do not belong together: format 33 is written exactly for a page of a Laravel application, whatever else the study holds; of the others format 30 is written exactly for a configuration with a stop in the Vite dev server's process, and format 29 exactly for every other one that declares `devServer`, whatever else the study holds.
+ * Refuses a study whose format and configuration do not belong together: format 36 is written exactly for a configuration that declares the size of its page, beside which the other rules hold as without it ({@link formatBesideViewport}); format 33 is written exactly for a page of a Laravel application, whatever else the study holds; of the others format 30 is written exactly for a configuration with a stop in the Vite dev server's process, and format 29 exactly for every other one that declares `devServer`, whatever else the study holds.
  * Called by {@link validateConfiguredStudyEvidence}.
  * @throws When the study holds such a declaration under another format, or the format without the declaration.
  * @example assertFormatOfDeclaration(study) // throws for a format 29 study with a server stop of a Vite dev server
@@ -202,25 +205,30 @@ function assertObservationFactsAndInterpretations(
 function assertFormatOfDeclaration(
   study: Pick<ConfiguredStudy, 'version' | 'configuration'>,
 ): void {
-  const isLaravelStudy = study.version === LARAVEL_STUDY_VERSION
+  if (
+    (study.version === VIEWPORT_STUDY_VERSION) !==
+    declaresViewport(study.configuration)
+  )
+    throw new Error('Only a study of format 36 keeps a declared page size.')
+  const version = formatBesideViewport(study)
+  const isLaravelStudy = version === LARAVEL_STUDY_VERSION
   if (isLaravelStudy !== declaresLaravelPage(study.configuration))
     throw new Error('Only a study of format 33 keeps a laravel-dev run.')
   if (
-    isSeveralPagesFormat(study.version) !==
-    declaresSeveralPages(study.configuration)
+    isSeveralPagesFormat(version) !== declaresSeveralPages(study.configuration)
   )
     throw new Error(
       'Only a study of format 34 or 35 keeps a run over several pages or with more than eight operations.',
     )
   // Format 32 (a typed text) and format 31 (what a run went on without) win over both, whatever else the configuration declares.
-  if (mayHoldUnmetDeclarations(study.version)) return
+  if (mayHoldUnmetDeclarations(version)) return
   const hasViteServerStop = declaresViteServerStop(study.configuration)
-  if ((study.version === VITE_SERVER_STUDY_VERSION) !== hasViteServerStop)
+  if ((version === VITE_SERVER_STUDY_VERSION) !== hasViteServerStop)
     throw new Error(
       'Only a study of format 30 keeps a server stop of a Vite dev server.',
     )
   if (
-    (study.version === DEV_SERVER_STUDY_VERSION) !==
+    (version === DEV_SERVER_STUDY_VERSION) !==
     (declaresDevServer(study.configuration) && !hasViteServerStop)
   )
     throw new Error('Only a study of format 29 keeps a devServer.')
@@ -229,7 +237,7 @@ function assertFormatOfDeclaration(
 /**
  * Refuses a study whose configuration version does not belong to its format; called by {@link validateConfiguredStudyEvidence}.
  * A new save is the current format of its kind: format 7 or 8 for a version 3 configuration (studyFormatOfConfiguration), the recorded-location format for versions 1 and 2; an older archive keeps the format its configuration implied when it was saved.
- * Formats 28 to 35 are judged by their base format; formats 28 and 31 hold any configuration version, formats 7 to 27, 29, 30 and 32 to 35 hold version 3 only.
+ * Formats 28 to 36 are judged by their base format; formats 28 and 31 hold any configuration version, formats 7 to 27, 29, 30 and 32 to 36 hold version 3 only.
  * @param study - The saved study.
  * @throws When no Codebook wrote this format for this configuration.
  * @example assertFormatOfConfiguration({ ...study, version: 7 }) // throws for a version 1 configuration
@@ -440,13 +448,16 @@ function continuedObservationIndexOf(
  * @param study - The saved study.
  * @param observation - The pause.
  * @throws When a study of another format than 33 holds the source of a PHP pause.
- * @example assertSourceLanguage({ version: 32 }, { source: { …, language: 'php' } }) // throws 'Only a study of format 33 keeps a PHP source.'
+ * @example assertSourceLanguage({ version: 32, configuration }, { source: { …, language: 'php' } }) // throws 'Only a study of format 33 keeps a PHP source.'
  */
 function assertSourceLanguage(
-  { version }: { version: number },
+  study: Pick<ConfiguredStudy, 'version' | 'configuration'>,
   { source }: Pick<ConfiguredObservation, 'source'>,
 ): void {
-  if (isPhpObservedSource(source) && version !== LARAVEL_STUDY_VERSION)
+  if (
+    isPhpObservedSource(source) &&
+    formatBesideViewport(study) !== LARAVEL_STUDY_VERSION
+  )
     throw new Error('Only a study of format 33 keeps a PHP source.')
 }
 

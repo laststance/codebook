@@ -11,6 +11,7 @@ import type {
   ViewportRecordingObserver,
   ViewportSurface,
 } from './runtimeSupport/browserViewport'
+import type { PageSize } from './runtimeSupport/utils/pageMetricsOf'
 
 /**
  * The host name under which Codebook serves a content script's page on this machine.
@@ -230,6 +231,8 @@ export interface ResolvedExtensionRun {
   surfaceUrl: string
   /** Loopback host page descriptor for a `content-script` surface; absent for `popup` and `page`. */
   hostPage?: ResolvedExtensionHostPage
+  /** The declared size of the page; absent for the ordinary one, and for a popup. */
+  viewport?: PageSize
   /** The page in the tab that the popup opens over; absent when the popup opens over an empty tab. */
   tab?: ResolvedPopupTab
   /** The manifest's `background.service_worker`, relative to the root, when declared. */

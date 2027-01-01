@@ -24,6 +24,10 @@ export const CDP_BRIDGE_PAYLOAD_LIMIT_BYTES = 16 * 1024 * 1024
 export const CDP_BRIDGE_PENDING_LIMIT = 64
 /** The size of a run's page in CSS pixels, near that of an ordinary browser window: below about 1024 pixels most applications draw their phone layout, and a learner then asks about something that the run does not show. */
 export const DEFAULT_PAGE_SIZE = { width: 1280, height: 800 } as const
+/** How wide a run may declare its page: from the narrowest phone to a full HD screen. */
+export const PAGE_WIDTH_LIMITS_PX = { min: 320, max: 1920 } as const
+/** How high a run may declare its page. */
+export const PAGE_HEIGHT_LIMITS_PX = { min: 480, max: 1200 } as const
 /** Chrome caps an extension popup at 800 x 600 CSS px, so a popup screencast needs no larger frame. */
 export const EXTENSION_POPUP_MAX_WIDTH_PX = 800
 /** Chrome caps an extension popup at 800 x 600 CSS px (height side of {@link EXTENSION_POPUP_MAX_WIDTH_PX}). */

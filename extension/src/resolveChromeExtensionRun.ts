@@ -207,6 +207,7 @@ function resolvedCommon(
     clicks: resolveClicks(configuration),
     seed: extensionSeedCalls(configuration.seed),
     observe: configuration.observe,
+    ...(configuration.viewport && { viewport: configuration.viewport }),
   }
 }
 

@@ -128,6 +128,7 @@ export interface OwnedBrowserLaunchOptions {
     | 'surface'
     | 'surfaceUrl'
     | 'tab'
+    | 'viewport'
     | 'seed'
     | 'workerPath'
   > & {

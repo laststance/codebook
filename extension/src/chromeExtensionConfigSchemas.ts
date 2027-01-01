@@ -40,8 +40,10 @@ import { addExtensionSeedIssues } from './utils/addExtensionSeedIssues'
 import { addExtensionServerIssues } from './utils/addExtensionServerIssues'
 import { addOpeningOnlyIssues } from './utils/addOpeningOnlyIssues'
 import { addPopupTabIssues } from './utils/addPopupTabIssues'
+import { addPopupViewportIssues } from './utils/addPopupViewportIssues'
 import { parsePressKey } from './utils/pressKey'
 import { splitExtensionPageAddress } from './utils/splitExtensionPageAddress'
+import { viewportDeclarationSchema } from './viewportDeclarationSchema'
 
 /** A repository-relative or extension-relative path; confinement is checked against the real file system by {@link resolveChromeExtensionRun}, so `..` and absolute paths get its worded refusal rather than a pattern error. */
 const extensionPathSchema = z
@@ -228,7 +230,7 @@ const observeSchema = z.discriminatedUnion('kind', [
 ])
 
 /**
- * Bounds one chrome-extension run before anything launches: the shared book object, the adapter (`chrome-mv3-unpacked`, or `wxt-build` and `project-build`, where `extensionRoot` is the project's folder and each stop path a source file relative to it, never in `node_modules`), the extension folder, what `project-build` builds, the surface (popup, one extension page, or a local `content-script` host page), the page that a popup opens over, up to {@link EXTENSION_CLICK_LIMIT} declared actions (none for a question about the opening alone), an optional seed, 1 to {@link EXTENSION_STOP_LIMIT} stops (`page`, `content-script`, `service-worker`, or `api-server` in the extension's own server), that server, and what to observe.
+ * Bounds one chrome-extension run before anything launches: the shared book object, the adapter (`chrome-mv3-unpacked`, or `wxt-build` and `project-build`, where `extensionRoot` is the project's folder and each stop path a source file relative to it, never in `node_modules`), the extension folder, what `project-build` builds, the surface (popup, one extension page, or a local `content-script` host page), the page that a popup opens over, the size of any other page, up to {@link EXTENSION_CLICK_LIMIT} declared actions (none for a question about the opening alone), an optional seed, 1 to {@link EXTENSION_STOP_LIMIT} stops (`page`, `content-script`, `service-worker`, or `api-server` in the extension's own server), that server, and what to observe.
  * Unknown keys are refused, so an `inspections` key fails. Path confinement and file checks are made later by {@link resolveChromeExtensionRun}.
  * Parsed by {@link parseChromeExtensionConfiguration}; its issues are worded by {@link describeChromeExtensionConfigurationIssues}.
  * @example
@@ -243,6 +245,7 @@ export const chromeExtensionConfigSchema = z
     build: buildSchema.optional(),
     surface: surfaceSchema,
     tab: popupTabSchema.optional(),
+    viewport: viewportDeclarationSchema.optional(),
     // None for a question about the opening alone; {@link addOpeningOnlyIssues} checks the stops then.
     clicks: z.array(clickSchema).max(EXTENSION_CLICK_LIMIT).default([]),
     seed: seedSchema.default({}),
@@ -259,6 +262,7 @@ export const chromeExtensionConfigSchema = z
   .superRefine(addExtensionBuildIssues)
   .superRefine(addContentScriptConfigIssues)
   .superRefine(addPopupTabIssues)
+  .superRefine(addPopupViewportIssues)
   .superRefine(addOpeningOnlyIssues)
   .superRefine(addExtensionServerIssues)
 

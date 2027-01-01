@@ -160,6 +160,7 @@ try {
     // Refused unsent: a chat would correct the selector, and the same one is refused again.
     if (run.operationRefused) {
       console.log(at(), 'REFUSED', JSON.stringify(run.operationRefused))
+      out.refused = run.operationRefused
       break
     }
     if (/repository-operation/.test(actions) && run.state === 'ready') {
@@ -283,12 +284,13 @@ writeFileSync(
   join(homedir(), `qa/drive/${bookId}.json`),
   JSON.stringify({ ...out, final }, null, 1),
 )
-// What the run says in the end, beside its values and source: why it stopped, and which stops it did not reach.
+// What the run says in the end, beside its values and source: why it stopped, which stops it did not reach, and the operation that it refused unsent.
 const reasons = JSON.stringify([
   final.terminalReason,
   final.failure,
   final.failures,
   final.stopsNotReached?.map(({ reason }) => reason),
+  out.refused,
 ])
 // `outcome` names another end than a demonstrated one, for a path on which pictures are missing on purpose.
 // A scenario names in `pauses` how often it pauses when not every stop is reached, and in `endsWith` what the run then says.

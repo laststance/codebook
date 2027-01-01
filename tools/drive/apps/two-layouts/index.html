@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta name="viewport" content="width=device-width" />
+    <title>Reports</title>
+    <style>
+      body {
+        display: flex;
+        gap: 24px;
+        margin: 24px;
+        font: 16px/1.5 sans-serif;
+      }
+      main {
+        flex: 1;
+      }
+      /* The menu stands on the left from a tablet on; below, behind a button. */
+      #side-menu {
+        display: none;
+      }
+      @media (min-width: 768px) {
+        #side-menu {
+          display: block;
+        }
+        #open-menu,
+        #drawer {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <nav id="side-menu">
+      <button data-report="Charts" id="charts">Charts</button>
+      <button data-report="Orders" id="orders">Orders</button>
+    </nav>
+    <main>
+      <button id="open-menu">Menu</button>
+      <nav id="drawer" hidden>
+        <button data-report="Charts" id="drawer-charts">Charts</button>
+      </nav>
+      <h1>Reports</h1>
+      <p id="state">Choose a report</p>
+    </main>
+    <script type="module" src="/src/reports.ts"></script>
+  </body>
+</html>

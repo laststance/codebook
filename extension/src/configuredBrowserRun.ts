@@ -266,11 +266,7 @@ import type {
 import type { BrowserViewportFactory } from './runtimeSupport/browserViewport'
 import { Cdp } from './runtimeSupport/cdp'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
-import {
-  CAPTURE_TIMEOUT_MS,
-  DEFAULT_PAGE_SIZE,
-  RESUME_COMMANDS,
-} from './runtimeSupport/constants'
+import { CAPTURE_TIMEOUT_MS, RESUME_COMMANDS } from './runtimeSupport/constants'
 import { Evidence, type RecordedEvent } from './runtimeSupport/evidence'
 import {
   HostBrowser,
@@ -293,7 +289,10 @@ import { CdpRequestTimeoutError } from './runtimeSupport/utils/cdpRequestTimeout
 import { closePageUntilGone } from './runtimeSupport/utils/closePageUntilGone'
 import { describeWithheldImage } from './runtimeSupport/utils/describeWithheldImage'
 import { isStopCausedByCodebook } from './runtimeSupport/utils/isStopCausedByCodebook'
-import { pageMetricsOf } from './runtimeSupport/utils/pageMetricsOf'
+import {
+  pageMetricsOf,
+  type PageSize,
+} from './runtimeSupport/utils/pageMetricsOf'
 import { settleCleanup } from './runtimeSupport/utils/settleCleanup'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { UnpaintedApplicationError } from './runtimeSupport/utils/unpaintedApplicationError'
@@ -576,6 +575,7 @@ import {
 } from './utils/pagesDataFunctionHitVerdictOf'
 import { PagesHitLedger } from './utils/pagesHitLedger'
 import type { PagesHitReader, PagesManifest } from './utils/pagesHitReader'
+import { pageSizeOf } from './utils/pageSizeOf'
 import {
   type EntryTimeStart,
   pagesNotReachedMessage,
@@ -3946,7 +3946,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     await this.launchOwnedBrowser(adapter)
     const cdp = this.requireCdp()
     cdp.aggregateScreencastTelemetry(() => this.evidence.elapsedMs())
-    await this.browser.attachViewport(cdp, this.abort.signal, DEFAULT_PAGE_SIZE)
+    await this.browser.attachViewport(cdp, this.abort.signal, this.pageSize())
     this.viewportAttached = true
     this.alive()
     // From the page's first request on, so a poll that began before the click is known as one too.
@@ -8670,6 +8670,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     return hasLaterPageStop ? { perScriptSourcemaps: 'yes' } : {}
   }
 
+  /** Gives the size of the run's page. @example this.pageSize() // => { width: 1280, height: 800 } for a run that declares none */
+  private pageSize(): PageSize {
+    return pageSizeOf(this.definition.configuration)
+  }
+
   /**
    * Launches the owned Chrome, selects its blank page and observes it; the saved-session marker is written once the main Chrome process is proven.
    * Called once by {@link prepareOwned}: before the seal for a saved run that warms its entry, after it for every other run.
@@ -8719,7 +8724,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // Before the first page, the one behind a saved session included, and whether or not the learner sees it.
     await this.requireCdp().request(
       'Emulation.setDeviceMetricsOverride',
-      pageMetricsOf(DEFAULT_PAGE_SIZE),
+      pageMetricsOf(this.pageSize()),
     )
     this.alive()
     this.browserLaunched = true

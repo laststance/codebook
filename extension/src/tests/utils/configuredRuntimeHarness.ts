@@ -257,6 +257,8 @@ export async function configuredRuntimeHarness(
   control?: RuntimeControl,
   additionalStops: RepositoryConfiguration['additionalStops'] = [],
   options: {
+    /** Declares the size of the run's page. */
+    viewport?: PageSize
     /** Replaces the sealed map; by default generated 0:0 maps to source 1:1, and with additional stops generated 0:6 maps to 1:7 as well. */
     mappings?: string
     /** Replaces the declared before conditions, so a test can make a text or attribute condition the one that fails. */
@@ -805,8 +807,12 @@ export async function configuredRuntimeHarness(
     Object.assign(configuration, {
       reverseProxy: options.reverseProxy.declaration,
     })
+  // The page's size is the schema's very last key.
+  if (options.viewport)
+    Object.assign(configuration, { viewport: options.viewport })
   // Each of these changes makes the frozen intent hash stale.
   if (
+    options.viewport ||
     options.apiServer ||
     options.reverseProxy ||
     packageFolder ||
