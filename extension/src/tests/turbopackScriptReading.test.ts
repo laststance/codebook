@@ -84,6 +84,8 @@ test('the scripts that hold a server’s modules are known by the build folder',
     patterns[1]!.test('file:///shop/.next/server/chunks/%5Broot%5D__b._.js'),
     patterns[2]!.test('file:///shop/build%20out/web/server/chunks/_c._.js'),
     patterns[3]!.test('file:///shop/build%25out/dev/server/chunks/_d._.js'),
+    // Those of the Edge runtime, which its host names by their path.
+    patterns[0]!.test('/shop/.next/dev/server/edge/chunks/_e._.js'),
   ]
   const others = [
     patterns[0]!.test('file:///shop/.next/dev/server/app/page.js'),
@@ -92,7 +94,7 @@ test('the scripts that hold a server’s modules are known by the build folder',
   ]
 
   // Assert
-  assert.deepEqual(known, [true, true, true, true])
+  assert.deepEqual(known, [true, true, true, true, true])
   assert.deepEqual(others, [false, false, false])
 })
 

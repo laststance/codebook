@@ -2,7 +2,7 @@ import { posix, win32 } from 'node:path'
 
 import type { BundleSource } from '../repositoryBundle'
 
-import { filePathOfSource } from './filePathOfSource'
+import { filePathsOfSource } from './filePathsOfSource'
 import type { FlatServedMap } from './flattenIndexedSourceMap'
 import { isInsideFolder } from './isInsideFolder'
 import {
@@ -151,7 +151,15 @@ function otherSourceRefusal(
   sourceIndex: number,
   reading: PathReading,
 ): TurbopackRefusal | undefined {
-  const file = filePathOfSource(map.sources[sourceIndex], reading.platform)
+  const files = filePathsOfSource(
+    map.sources[sourceIndex],
+    pause.buildFolder,
+    reading.platform,
+  )
+  const file =
+    files.find((candidate) =>
+      isSameFile(candidate, pause.sourcePath, reading),
+    ) ?? files[0]
   const compiledPath = pause.builtPath ?? file ?? ''
   if (
     file === undefined ||

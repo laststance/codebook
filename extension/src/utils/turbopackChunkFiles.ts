@@ -4,7 +4,7 @@ import { z } from 'zod'
 
 import { REPOSITORY_MAP_LIMIT_BYTES } from '../constants'
 
-import { filePathOfSource } from './filePathOfSource'
+import { filePathsOfSource } from './filePathsOfSource'
 import { readRepositoryBuildText } from './readRepositoryBuildText'
 import { turbopackFileOf } from './readTurbopackChunk'
 
@@ -24,7 +24,7 @@ const sourcesSchema = z.object({
  * @param buildFolder - The folder Next builds into, absolute.
  * @param signal - Ends the read with the run.
  * @param readText - Reads one file whole; a test hands in its own.
- * @returns The absolute paths; none for a chunk without a map of the known form, in which the debugger places no stop either.
+ * @returns The absolute paths, for a script of the Edge runtime every one that its map can mean ({@link filePathsOfSource}); none for a chunk without a map of the known form, in which the debugger places no stop either.
  * @example await turbopackChunkFiles('file:///shop/.next/dev/server/chunks/ssr/_1p._.js', '/shop/.next/dev') // => ['/shop/app/orders/page.tsx', '/shop/lib/orders.ts']
  */
 export async function turbopackChunkFiles(
@@ -46,7 +46,7 @@ export async function turbopackChunkFiles(
     return sourcesSchema
       .parse(JSON.parse(mapText))
       .sections.flatMap(({ map }) => map.sources)
-      .flatMap((source) => filePathOfSource(source ?? '') ?? [])
+      .flatMap((source) => filePathsOfSource(source ?? undefined, folder))
   } catch {
     signal?.throwIfAborted()
     // Next's own runtime has no map, and a rebuild may have taken the file away.
