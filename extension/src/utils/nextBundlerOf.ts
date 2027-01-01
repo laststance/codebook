@@ -62,8 +62,7 @@ export function nextBundlerOf(
  * Called by {@link readNextBundlerReadiness} for `codebook_status`, and by the Next adapter for the server of a sign-in, which has no settled application.
  * @param app - The resolved application.
  * @param version - Its installed `next` version, when read.
- * @returns The bundler with its reason, as {@link nextBundlerOf} gives it.
- * @throws What {@link nextBundlerOf} throws.
+ * @returns The bundler with its reason, as {@link nextBundlerOf} gives it; never a refusal, since each Next that still needs webpack by itself has it.
  * @example (await nextBundlerOfApp(rootNextPackage('/repo'), '16.5.3')).bundler // => 'turbopack' for "next dev"
  */
 export async function nextBundlerOfApp(

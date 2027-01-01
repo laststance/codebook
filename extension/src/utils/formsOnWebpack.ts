@@ -5,7 +5,7 @@ import { isNextBeforeModuleLists } from './nextVersionSupport'
 import type { ResolvedNextPackage } from './resolveNextPackage'
 
 /** What of an application and a run decides whether it still needs webpack; gathered by {@link nextBundlerOf}. */
-export type NextRunFacts = Readonly<{
+type NextRunFacts = Readonly<{
   nextPackage: Pick<ResolvedNextPackage, 'nextVersion'>
   /** The run's configuration; absent where no run is declared yet (`codebook_status`, a sign-in). */
   configuration?: RetainedRepositoryConfiguration

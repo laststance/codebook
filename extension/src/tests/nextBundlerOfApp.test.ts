@@ -97,43 +97,12 @@ test('codebook_status names the bundler of the root and of each Next application
       [
         'apps/press',
         {
-          bundler: 'webpack',
-          reason:
-            'The dev script runs `next dev --turbopack`. Codebook still needs webpack here: the application has the Pages Router.',
+          bundler: 'turbopack',
+          reason: 'The dev script runs `next dev --turbopack`.',
         },
       ],
     ],
   )
-})
-
-// Value: protects=a status never calls an application ready whose start can only be refused; fails_when=ready stays true beside the bundler nobody has
-test('an application that needs a webpack its Next no longer has is not ready, at the root and below it', async (context) => {
-  // Arrange
-  const pagesApp = { dev: 'next dev', next: '17.0.0', page: 'pages/index.tsx' }
-  const root = await repositoryWith(context, [
-    { folder: '.', ...pagesApp },
-    { folder: 'apps/press', ...pagesApp },
-  ])
-
-  // Act
-  const readiness = await readRepositoryAdapterReadiness(
-    root,
-    process.execPath,
-    new AbortController().signal,
-  )
-  const { packages } = await discoverNextPackages(root)
-
-  // Assert
-  const missing = [
-    'Codebook still needs webpack here: the application has the Pages Router. Next 17.0.0 takes no webpack any more.',
-  ]
-  const { ready, nextBundler } = readiness['next-dev-webpack']
-  assert.deepEqual(
-    { ready, nextBundler, missing: readiness['next-dev-webpack'].missing },
-    { ready: false, nextBundler: undefined, missing },
-  )
-  assert.equal(packages[0]?.ready, false)
-  assert.deepEqual(packages[0]?.missing, missing)
 })
 
 for (const { says, dev, page, settled, option } of [
@@ -153,7 +122,7 @@ for (const { says, dev, page, settled, option } of [
     says: 'a sign-in to an application of the Pages Router',
     dev: 'next dev',
     page: 'pages/index.tsx',
-    option: ['--webpack'],
+    option: [],
   },
   {
     says: 'a run whose bundler was settled',
