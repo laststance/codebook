@@ -633,7 +633,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When the app the question names is not listed (the list ends at a limit and a depth), declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.216'
+export const EXTENSION_VERSION = '0.2.217'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -2475,6 +2475,72 @@ export const LEARNING_LIBRARY_REPAIR_COMMAND =
 /** The command of a Learning Library row that deletes its study after the usual confirmation. */
 export const LEARNING_LIBRARY_DELETE_COMMAND =
   'codebook.learningLibrary.deleteStudy'
+/** The command of the Learning Library's answer *Show them here*: the replays of the moved project become this folder's. Run by its row and by the notice of Open Saved Replay… */
+export const LEARNING_LIBRARY_SHOW_MOVED_COMMAND =
+  'codebook.learningLibrary.showMovedReplays'
+/** The command of the Learning Library's answer *No*: the replays of that project are not offered to this folder again. */
+export const LEARNING_LIBRARY_REFUSE_MOVED_COMMAND =
+  'codebook.learningLibrary.refuseMovedReplays'
+/** The answer that brings the replays of a moved project to the opened folder: a row of the Learning Library, and a button of the notice of Open Saved Replay… */
+export const SHOW_MOVED_REPLAYS_ACTION = 'Show them here'
+/** The answer that says the opened folder is another project. */
+export const REFUSE_MOVED_REPLAYS_ACTION = 'No'
+/** Why an answer about moved replays changed nothing: this window or another one saved a replay, answered the question or brought the folder back meanwhile. */
+export const MOVED_REPLAYS_NOT_SHOWN_MESSAGE =
+  'The Learning Library changed meanwhile, so nothing was done. Look at it again.'
+/** Why Show them here waits for a run: the run is saved in the library this window has now, which the window no longer opens afterwards. */
+export const MOVED_REPLAYS_WAIT_FOR_RUN_MESSAGE =
+  'Stop the run in this window first. Its replay would not be listed after the reload.'
+/** Why Show them here waits for a replay that is not on the disk yet: the reload would lose it. */
+export const MOVED_REPLAYS_WAIT_FOR_SAVE_MESSAGE =
+  'A replay of this window is not saved yet, and the reload would lose it. Press Retry storage / refresh in the Study pane, then try again.'
+/** Why an answer about moved replays was not taken: a disk did not say in time whether the question still stands. */
+export const MOVED_REPLAYS_NOT_CHECKED_MESSAGE =
+  'Codebook could not check in time whether the old folder is still gone, so nothing was done. Try again.'
+/** Why an answer about moved replays was not taken: the file that says whose they are can no longer be read. */
+export const MOVED_REPLAYS_NOT_READABLE_MESSAGE =
+  'Codebook can no longer read which folder these replays belong to, so nothing was done. Try again.'
+/** Why no run starts between Show them here and the reload it needs; also where the editor was kept from reloading. */
+export const RUN_WAITS_FOR_RELOAD_MESSAGE =
+  'This window has to reload before a run can start: it was told to list replays that another folder used. Nothing was started.'
+/** What a chat does then ({@link RUN_WAITS_FOR_RELOAD_MESSAGE}). */
+export const RUN_WAITS_FOR_RELOAD_RECOVERY =
+  'The window reloads by itself. When it does not, tell the learner to run Developer: Reload Window. Then start again.'
+/** The file names of a saved replay without a page, in its folder; its store, its writer and the search for a moved project ({@link citesFilesOf}) read them. */
+export const HISTORY_HEADER_FILE = 'header.json'
+export const HISTORY_JOURNAL_FILE = 'events.jsonl'
+export const HISTORY_SEAL_FILE = 'sealed.json'
+/** The folder of the global storage that holds a library for each project, named by its key ({@link ProjectLibrary}). */
+export const LEARNING_DIRECTORY = 'learning'
+/** The file of a library that says which folder on the disk it belongs to; Codebook 0.2.217.0 is the first to write it. */
+export const PROJECT_RECORD_FILE = 'project.json'
+export const PROJECT_RECORD_VERSION = 1
+/** The largest `project.json` that is read or written: {@link NOTED_FOLDERS_LIMIT} and {@link PROJECT_RECORD_REFUSALS_LIMIT} folders with paths of the longest length a system allows. */
+export const PROJECT_RECORD_LIMIT_BYTES = 262_144
+/** How many `project.json` files are read at the same time. */
+export const PROJECT_RECORDS_READ_AT_ONCE = 16
+/** How many of the folders that used a library its `project.json` names, the ones opened last. */
+export const NOTED_FOLDERS_LIMIT = 16
+/** How many folders that refused a library's replays its `project.json` names, the latest ones. */
+export const PROJECT_RECORD_REFUSALS_LIMIT = 16
+/** How long Git may take to name a project's first commit. */
+export const PROJECT_COMMIT_BOUND_MS = 5_000
+/** How long one look at a folder outside the opened project is waited for; a folder on a disk that is connected answers within milliseconds. */
+export const OUTSIDE_LOOK_BOUND_MS = 1_000
+/** How many such looks may hang at once, each on a disk of its own; Node reads files with four threads. */
+export const HANGING_LOOKS_LIMIT = 2
+/** How long the search for the replays of a moved project may take before the Learning Library shows as empty. */
+export const MOVED_PROJECT_SEARCH_BOUND_MS = 3_000
+/** The file in which the editor keeps the address of a folder it opened, one for each folder below `workspaceStorage`; the editor promises neither its place nor its shape. */
+export const EDITOR_FOLDER_RECORD_FILE = 'workspace.json'
+/** The largest such file that is read: an address of the longest length a system allows, with every sign escaped. */
+export const EDITOR_FOLDER_RECORD_LIMIT_BYTES = 16_384
+/** How many of the folders the editor remembers are read. */
+export const EDITOR_FOLDERS_READ_LIMIT = 4_096
+/** How many of a library's newest articles, and of its newest replays without a page, are read to tell which project they were made in. */
+export const MOVED_PROJECT_FILES_READ = 5
+/** How many of the files that a library cites are compared with the opened folder. */
+export const MOVED_PROJECT_CITATIONS_COMPARED = 40
 /** The longest label of a saved replay, in characters: more than a wide side bar shows, less than a pasted question can hold. */
 export const SAVED_REPLAY_LABEL_MAX_CHARS = 120
 /** After how many names read from saved files the lists are drawn again. */

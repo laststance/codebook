@@ -5,6 +5,8 @@ export type TreeRow = {
   /** Stays the same across refreshes, so the editor keeps the selection. */
   id: string
   label: string
+  /** What a screen reader says, where the label and the description do not tell enough without the text above the rows. */
+  accessibleName?: string
   description?: string
   tooltip?: string
   /** A theme icon's id (a codicon). */
@@ -41,7 +43,9 @@ export function treeItemOfRow(
   item.tooltip = row.tooltip
   // A string tooltip would be read as the accessible name, so the name is set apart: the label, then the description.
   item.accessibilityInformation = {
-    label: row.description ? `${row.label}, ${row.description}` : row.label,
+    label:
+      row.accessibleName ??
+      (row.description ? `${row.label}, ${row.description}` : row.label),
   }
   item.iconPath = new editor.ThemeIcon(row.icon)
   item.contextValue = row.actions.map((key) => `[${key}]`).join('')

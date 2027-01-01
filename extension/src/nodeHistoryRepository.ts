@@ -13,12 +13,12 @@ import type {
   ExtensionHistoryTypes,
 } from './chromeExtensionHistoryTypes'
 import { chromeExtensionStorageDescriptor } from './chromeExtensionStorageDescriptor'
-import { NODE_HISTORY_REMOVAL_DIRECTORY } from './constants'
-import type { StudyId, WorkspaceKey } from './domainTypes'
 import {
   HISTORY_HEADER_FILE,
-  HISTORY_HEADER_LIMIT_BYTES,
-} from './nodeHistoryJournalWriter'
+  NODE_HISTORY_REMOVAL_DIRECTORY,
+} from './constants'
+import type { StudyId, WorkspaceKey } from './domainTypes'
+import { HISTORY_HEADER_LIMIT_BYTES } from './nodeHistoryJournalWriter'
 import type { NodeHistorySummary } from './nodeHistorySummary'
 import type {
   NodeScriptHistorySummary,

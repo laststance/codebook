@@ -1,3 +1,4 @@
+import type { ProjectLibrary } from '../projectLibrary/projectLibrary'
 import type { StudyWorkspace } from '../studyWorkspace'
 
 import type { SavedStudyRemoval } from './savedStudyRemoval'
@@ -13,6 +14,7 @@ export type SavedReplaysChange = 'rows' | 'understanding'
 export interface SavedReplaysHost {
   catalog: StudyWorkspace['catalog']
   readonly library: StudyWorkspace['library']
+  readonly projectLibrary: ProjectLibrary | undefined
   readonly recordings: StudyWorkspace['recordings']
   readonly nodeHistoryRepository: StudyWorkspace['nodeHistoryRepository']
   readonly studyRemoval: SavedStudyRemoval['studyRemoval']
@@ -20,6 +22,9 @@ export interface SavedReplaysHost {
   readonly listNodeHistoryCatalog: StudyWorkspace['listNodeHistoryCatalog']
   readonly nodeHistoryCatalogFor: SavedStudyRemoval['nodeHistoryCatalogFor']
   readonly unstoppedStudyId: SavedStudyRemoval['unstoppedStudyId']
+  readonly obstacleToReload: StudyWorkspace['obstacleToReload']
+  /** Whether the window waits for a reload and starts no run until then. */
+  isReloadAwaited: boolean
   readonly studyRemovalAvailability: StudyWorkspace['studyRemovalAvailability']
   readonly describeFailure: StudyWorkspace['describeFailure']
   /** Writes the cause of a listing that missed a part, or of a repair that did not help, to Output › Codebook. */
@@ -60,6 +65,9 @@ export function createSavedReplaysHost(
     get library() {
       return workspace['library']
     },
+    get projectLibrary() {
+      return workspace['projectLibrary']
+    },
     get recordings() {
       return workspace['recordings']
     },
@@ -72,6 +80,13 @@ export function createSavedReplaysHost(
     get replayEntryRequest() {
       return workspace['replayEntryRequest']
     },
+    get isReloadAwaited() {
+      return workspace['isReloadAwaited']
+    },
+    set isReloadAwaited(isAwaited) {
+      workspace['isReloadAwaited'] = isAwaited
+    },
+    obstacleToReload: () => workspace['obstacleToReload'](),
     supersedeReplayEntries: () => workspace['supersedeReplayEntries'](),
     initialize: (): Promise<void> => workspace['initialize'](),
     listNodeHistoryCatalog: (...args) =>

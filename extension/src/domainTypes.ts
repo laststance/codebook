@@ -77,8 +77,8 @@ export type RuntimeId = Named<string, 'RuntimeId'>
 export type InstanceId = Named<string, 'InstanceId'>
 
 /**
- * The SHA-256 of the real path of the opened workspace's folder, in hexadecimal; the name of the folder that keeps its learning, so two workspaces never share one.
- * Made when the window opens its learning storage.
+ * The name of the folder that keeps the learning of the opened project, 64 hexadecimal digits: the SHA-256 of the real path the project had when it was opened first. It stays the same when the project is renamed or moved, so nothing may read a path out of it.
+ * Answered by {@link ProjectLibrary} when the window opens its learning storage.
  * @example '29c2d0dd84753801b1fbe5b97317526d968febb316ae7dee784c84bef2027935'
  */
 export type WorkspaceKey = Named<string, 'WorkspaceKey'>

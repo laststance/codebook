@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.217.0] - 2027-01-01 (development candidate)
+
+Cycle 0232 ([Issue #572](https://github.com/laststance/codebook/issues/572)). **A project that you rename or move keeps its saved replays.** Before, the Learning Library of the renamed folder said that nothing was saved, although every replay was still on your disk. Tried in VS Code, Cursor and Devin Desktop on macOS.
+
+### Fixed
+
+- **After a rename or a move on the same disk** the Learning Library lists your replays with their places and what you marked as understood, also when only the case of the name changed or a folder above was renamed. So does a project that you clone again in the place of the old one.
+- **Where Codebook cannot know whether it is the same project,** the empty library asks: after a move to another disk, in a new clone elsewhere once the old folder is gone, and for another folder at the same path without a known first commit. **Show them here** lists the replays, **No** is kept.
+- A new project under the old name of a renamed one gets a library of its own, and so does a copy, a second clone or a worktree while the first folder stands. Nothing that was saved is moved or rewritten.
+- Replays of older versions are found the same way, as far as the editor remembers the folder they were saved in.
+
 ## [0.2.216.0] - 2027-01-01 (development candidate)
 
 Cycle 0227 ([Issue #547](https://github.com/laststance/codebook/issues/547)), first of three parts. **A Next application runs in Codebook with the bundler that its own `dev` script starts,** so with Turbopack in most applications of Next 16. Before, Codebook always started webpack, which Next 17 no longer has and with which some applications cannot be built. Tried in VS Code, Cursor and Devin Desktop on macOS with applications that Codebook had never seen.

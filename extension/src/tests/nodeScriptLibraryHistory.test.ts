@@ -5,8 +5,10 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { before, test } from 'node:test'
 
-import { NODE_SCRIPT_HISTORY_DIRECTORY } from '../constants'
-import { HISTORY_JOURNAL_FILE } from '../nodeHistoryJournalWriter'
+import {
+  HISTORY_JOURNAL_FILE,
+  NODE_SCRIPT_HISTORY_DIRECTORY,
+} from '../constants'
 import {
   nodeScriptHistoryEntrySchema,
   nodeScriptHistoryHeaderSchema,

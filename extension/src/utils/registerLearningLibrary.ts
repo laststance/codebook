@@ -4,17 +4,30 @@ import {
   COPY_PATHS_ACTION,
   LEARNING_LIBRARY_DELETE_COMMAND,
   LEARNING_LIBRARY_OPEN_COMMAND,
+  LEARNING_LIBRARY_REFUSE_MOVED_COMMAND,
   LEARNING_LIBRARY_REPAIR_COMMAND,
+  LEARNING_LIBRARY_SHOW_MOVED_COMMAND,
   LEARNING_LIBRARY_VIEW_ID,
   NO_SAVED_REPLAY_MESSAGE,
   OPEN_LEARNING_LIBRARY_COMMAND,
   OPEN_SAVED_REPLAY_COMMAND,
   REFRESH_LEARNING_LIBRARY_COMMAND,
+  REFUSE_MOVED_REPLAYS_ACTION,
+  RELOAD_WINDOW_COMMAND,
   RETRY_ACTION,
+  SHOW_MOVED_REPLAYS_ACTION,
 } from '../constants'
-import type { SavedReplay, SavedReplays } from '../studyWorkspace/savedReplays'
+import type {
+  MovedReplays,
+  SavedReplay,
+  SavedReplays,
+} from '../studyWorkspace/savedReplays'
 
-import { savedReplayDescription, savedReplayIcon } from './learningLibraryModel'
+import {
+  movedReplaysQuestion,
+  savedReplayDescription,
+  savedReplayIcon,
+} from './learningLibraryModel'
 import {
   createLearningLibraryView,
   type LearningLibraryView,
@@ -115,14 +128,78 @@ async function deleteStudy(
 }
 
 /**
- * Offers the saved replays in a Quick Pick and opens the chosen one; says how to get one when none is saved, and offers a retry when none could be read.
+ * Lists the replays of a moved project in the opened one: gives them to this folder and reloads the window, whose stores are made for one library.
+ * @param options - The window's closures.
+ * @param key - What the learner was asked about.
+ * @returns Whether the window reloads; a notice says why nothing changed otherwise.
+ * @example await showMovedReplays(options, moved.key)
+ */
+async function showMovedReplays(
+  options: LearningLibraryOptions,
+  key: string,
+): Promise<boolean> {
+  const saved: SavedReplays = await options.savedReplays()
+  const refusal = await saved.showMoved(key)
+  if (refusal) {
+    void options.showNotice('warning', refusal)
+    return false
+  }
+  await options.editor.commands.executeCommand(RELOAD_WINDOW_COMMAND)
+  return true
+}
+
+/**
+ * Keeps the answer *No* about the replays of a moved project.
+ * @param options - The window's closures.
+ * @param key - What the learner was asked about.
+ * @example await refuseMovedReplays(options, moved.key)
+ */
+async function refuseMovedReplays(
+  options: LearningLibraryOptions,
+  key: string,
+): Promise<void> {
+  const saved: SavedReplays = await options.savedReplays()
+  const failure = await saved.refuseMoved(key)
+  if (failure) void options.showNotice('warning', failure)
+}
+
+/**
+ * Asks in a notice about the replays of a moved project, for {@link pickSavedReplay}, which has no list to show.
+ * @param options - The window's closures.
+ * @param moved - The project that is asked about.
+ * @example await askAboutMovedReplays(options, moved)
+ */
+async function askAboutMovedReplays(
+  options: LearningLibraryOptions,
+  moved: MovedReplays,
+): Promise<void> {
+  const answer = await options.showNotice(
+    'information',
+    // The notice has no room to say beside its button what the button does.
+    `${movedReplaysQuestion(moved)} ${SHOW_MOVED_REPLAYS_ACTION} reloads this window.`,
+    SHOW_MOVED_REPLAYS_ACTION,
+    REFUSE_MOVED_REPLAYS_ACTION,
+  )
+  if (answer === SHOW_MOVED_REPLAYS_ACTION)
+    await showMovedReplays(options, moved.key)
+  if (answer === REFUSE_MOVED_REPLAYS_ACTION) {
+    await refuseMovedReplays(options, moved.key)
+    await options.editor.commands.executeCommand(
+      REFRESH_LEARNING_LIBRARY_COMMAND,
+    )
+  }
+}
+
+/**
+ * Offers the saved replays in a Quick Pick and opens the chosen one; asks about the replays of a moved project or says how to get one when none is saved, and offers a retry when none could be read.
  * @param options - The window's closures.
  * @example await pickSavedReplay(options)
  */
 async function pickSavedReplay(options: LearningLibraryOptions): Promise<void> {
   const saved: SavedReplays = await options.savedReplays()
-  const { replays, failure } = await saved.list('disk')
+  const { replays, moved, failure } = await saved.list('disk')
   if (!replays.length) {
+    if (moved) return askAboutMovedReplays(options, moved)
     if (failure === undefined) {
       void options.showNotice('information', NO_SAVED_REPLAY_MESSAGE)
       return
@@ -211,6 +288,13 @@ export function registerLearningLibrary(
         if (failure) void options.showNotice('warning', failure)
       }),
       register(LEARNING_LIBRARY_DELETE_COMMAND, onRow(deleteStudy)),
+      register(LEARNING_LIBRARY_SHOW_MOVED_COMMAND, async (key: string) => {
+        if (!(await showMovedReplays(options, key))) await view?.refresh()
+      }),
+      register(LEARNING_LIBRARY_REFUSE_MOVED_COMMAND, async (key: string) => {
+        await refuseMovedReplays(options, key)
+        await view?.refresh()
+      }),
     ],
   }
 }

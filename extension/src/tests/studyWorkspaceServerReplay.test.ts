@@ -6,10 +6,10 @@ import { join } from 'node:path'
 import { before, test } from 'node:test'
 
 import {
+  HISTORY_JOURNAL_FILE,
   NODE_SERVER_HISTORY_DIRECTORY,
   REPOSITORY_SOURCE_LIMIT_BYTES,
 } from '../constants'
-import { HISTORY_JOURNAL_FILE } from '../nodeHistoryJournalWriter'
 import type { NodeServerLearningMaterialContent } from '../nodeServerLearningSchemas'
 import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'

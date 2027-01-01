@@ -3,8 +3,11 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import {
+  HISTORY_HEADER_FILE,
+  HISTORY_JOURNAL_FILE,
   HISTORY_PUBLICATION_LOCK_RETRY_DELAY_MS,
   HISTORY_PUBLICATION_LOCK_WAIT_MS,
+  HISTORY_SEAL_FILE,
   NODE_TEST_HISTORY_WRITER_FILE,
   PRIVATE_FILE_MODE,
   STORAGE_LOCK_RELEASE_ATTEMPTS,
@@ -32,10 +35,6 @@ import { removeStaleStorageLock } from './utils/removeStaleStorageLock'
 import { StorageLockHeldError } from './utils/storageLockHeldError'
 import { systemErrorCode } from './utils/systemErrorCode'
 
-/** The file names of a history's folder that the store and its writer share. */
-export const HISTORY_HEADER_FILE = 'header.json'
-export const HISTORY_JOURNAL_FILE = 'events.jsonl'
-export const HISTORY_SEAL_FILE = 'sealed.json'
 /** The largest header a history is written with and read from. */
 export const HISTORY_HEADER_LIMIT_BYTES = 8_388_608
 /** The lock file of a history's folder by which the publications of every window take turns ({@link withHistoryPublicationTurn}); present only while one publication runs. */

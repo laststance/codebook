@@ -1,10 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import {
-  HISTORY_JOURNAL_FILE,
-  HISTORY_SEAL_FILE,
-} from '../../nodeHistoryJournalWriter'
+import { HISTORY_JOURNAL_FILE, HISTORY_SEAL_FILE } from '../../constants'
 import type { ReplayDebugSnapshot } from '../../replayDebugSchemas'
 import { sha256 } from '../../runtimeSupport/utils/sha256'
 

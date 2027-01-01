@@ -657,14 +657,14 @@
       "revision": "f39a63900f5e6e740ac824a76cc8d2cb9bb4863e",
       "drawnAt": "2026-12-31",
       "cycle": "227",
-      "use": "an operation of a Next application on Turbopack, Cursor"
+      "use": "drawn for Turbopack in Cursor and not used: it needs the keys of a Supabase project"
     },
     {
       "repository": "shadcn-labs/ogimagecn",
       "revision": "0a2d812dbf9e9847b886a4f7d19ba58ca1984ea9",
       "drawnAt": "2026-12-31",
       "cycle": "227",
-      "use": "a Next application on Turbopack after the repairs, VS Code with the Codex extension"
+      "use": "stops in the first page load of a Next application on Turbopack, Cursor"
     }
   ]
 }
