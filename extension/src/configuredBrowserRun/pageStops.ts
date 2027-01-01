@@ -91,6 +91,13 @@ const SERVER_CODE: ReadonlyMap<string, ResumedHit['reason']> = new Map([
   [API_LAYER, 'in-api-route'],
   [GUARD_LAYER, 'in-guard'],
 ])
+/** Why a hit in the server code of a page of the Pages Router goes on, by what was found of it there. */
+const LET_GO_BY_RENDERER = {
+  'breakpoint.outside-data-function': 'outside-data-function',
+  'breakpoint.other-route': 'other-page',
+  'breakpoint.unattributed-resumed': 'other-page',
+  'breakpoint.preparation-hit-resumed': 'preparation',
+} as const
 /** How many times the stack is read to tell a component that Next draws from a data function. */
 const COPIES_ASKED_FOR = 20
 
@@ -141,7 +148,11 @@ const LET_GO_SENTENCES: readonly [ResumedHit['reason'], string][] = [
   ],
   [
     'in-server',
-    'Its line ran on the server and not in the page, such as in a Server Component, a Server Action or a route handler: declare participant "server" to pause there.',
+    'Its line ran on the server, such as in a Server Component, a Server Action or a route handler, and no run of it in the page was seen: declare participant "server" to pause there.',
+  ],
+  [
+    'server-run',
+    'The server ran the line, and no run of it in the page was seen.',
   ],
   [
     'in-data-function',
@@ -162,10 +173,17 @@ const WHERE_DATA_STOPS_PAUSE =
 /** What it reads of a line of the proxy that was not seen to run. */
 const WHY_GUARD_MISSED =
   'Next runs a proxy or middleware only for the addresses that its matcher names, and the line may stand in a branch that it did not take for this one.'
-/** Whether what the run saw of a missed stop of the load is its reason, or words of its own say what may be, so that no general cause is named beside them. That the server drew a component tells nothing of the page. Read by {@link PageStops.entryStopsAhead}. */
+/** What tells nothing of the page where the server ran a line of it: Next drew the component there, or nobody can say for what it ran. */
+const TELLS_NOTHING_OF_PAGE: ReadonlySet<ResumedHit['reason']> = new Set([
+  'server-copy',
+  'server-run',
+])
+/** Whether what the run saw of a missed stop of the load is its reason, or words of its own say what may be, so that no general cause is named beside them. Read by {@link PageStops.entryStopsAhead}. */
 const isExplained = (entry: PageStop): boolean =>
   entry.stop.participant === 'browser'
-    ? [...entry.resumed.keys()].some((reason) => reason !== 'server-copy')
+    ? [...entry.resumed.keys()].some(
+        (reason) => !TELLS_NOTHING_OF_PAGE.has(reason),
+      )
     : entry.resumed.size > 0 ||
       entry.isGuard ||
       isDataStop(entry) ||
@@ -244,6 +262,26 @@ const laterPauseOf = (
   scope,
   preparationRequest,
 })
+
+/** Names the field in which a stop declares its page, for a refusal. Called by {@link PageStops}. @example pageFieldOf(1) // => 'configuration.additionalStops[0].page' */
+const pageFieldOf = (index: StopIndex): string =>
+  index === 0
+    ? 'configuration.page'
+    : `configuration.additionalStops[${index - 1}].page`
+
+/** Says what the server ran for a stop of the page, by what Next's page renderer said of the hit. A line that runs as its file is loaded has no data function below it, nor has a callback of a connection. Called by {@link PageStops}. */
+function reasonInPagesServer(
+  classified: Awaited<ReturnType<PageStopsHost['pagesVerdictOf']>>,
+): ResumedHit['reason'] {
+  if (classified.action === 'pause')
+    return classified.attribution === 'unconfirmed' &&
+      classified.reason !== 'route-unreadable'
+      ? 'server-run'
+      : 'in-data-function'
+  return classified.event === 'breakpoint.outside-data-function'
+    ? 'server-copy'
+    : 'in-data-function'
+}
 
 /** Why a hit is let go on before anybody asks whose page it belongs to. */
 type UnjudgedReason = 'repeat-hit' | 'before-operation' | 'outside-citation'
@@ -923,10 +961,7 @@ export class PageStops {
     index: StopIndex,
     declared: string | undefined,
   ): Promise<PageStop> {
-    const field =
-      index === 0
-        ? 'configuration.page'
-        : `configuration.additionalStops[${index - 1}].page`
+    const field = pageFieldOf(index)
     // The path from the application's folder, which leaves it for a file of another package of the repository.
     const modulePath = posix.relative(
       this.host.nextPackageOrRoot.packageRootRelative,
@@ -934,11 +969,7 @@ export class PageStops {
     )
     const isGuard = this.isInGuard(stop, modulePath)
     const page = declared ?? this.pathOfEntry()
-    // The entry path needs no page file of its own: a proxy or a rewrite can answer it from another one.
-    const { route, router } =
-      isGuard || declared === undefined
-        ? this.likelyPageOf(page, isGuard)
-        : this.pageOf(page, field)
+    const { route, router } = this.answeringPageOf(declared, field, isGuard)
     // Next's own answer names the route of the entry page, however many pages there are.
     if (declared !== undefined)
       this.refuseUnfitStop(stop, index, field, isGuard)
@@ -972,6 +1003,17 @@ export class PageStops {
       resumed: new Map(),
       unproven: new Map(),
     }
+  }
+
+  /** Finds the page that a stop waits for. The entry path needs no page file of its own: a proxy or a rewrite can answer it from another one. Called by {@link waitingStopOf}. */
+  private answeringPageOf(
+    declared: string | undefined,
+    field: string,
+    isGuard: boolean,
+  ): NextPage {
+    return isGuard || declared === undefined
+      ? this.likelyPageOf(declared ?? this.pathOfEntry(), isGuard)
+      : this.pageOf(declared, field)
   }
 
   /** Whether a stop belongs to the project's proxy or middleware: in its own file, or where the declaration says so. Called by {@link waitingStopOf}. */
@@ -1240,12 +1282,25 @@ export class PageStops {
     if (entry.stop.participant === 'browser')
       return {
         action: 'resume',
-        reason: await this.ranInServer(entry, layer, held),
+        reason: await this.ranInServer(entry, layer, event, held),
       }
     if (entry.isGuard || layer === GUARD_LAYER)
       return this.judgeGuard(entry, module, held)
     // The server draws a client component before the page runs it.
-    if (layer === 'ssr') return { action: 'resume', reason: 'server-copy' }
+    return layer === 'ssr'
+      ? { action: 'resume', reason: 'server-copy' }
+      : this.judgeOwnCode(entry, module, event, held, moment)
+  }
+
+  /** Decides what a hit in the code that the server runs for a page is, by the router whose layer it lies in. Called by {@link judgeServer}. */
+  private async judgeOwnCode(
+    entry: PageStop,
+    module: FoundModule,
+    event: DebugProtocol.Event,
+    held: HeldPause,
+    moment: PageMoment | undefined,
+  ): Promise<PausedHit | ResumedHit> {
+    const { layer } = module
     if (RENDER_LAYERS.has(layer))
       return this.judgeRender(entry, module, event, held, moment)
     if (DATA_LAYERS.has(layer) && (entry.router === 'pages' || entry.isOpen))
@@ -1260,23 +1315,23 @@ export class PageStops {
   private async ranInServer(
     entry: PageStop,
     layer: string,
+    event: DebugProtocol.Event,
     held: HeldPause,
   ): Promise<ResumedHit['reason']> {
     const known = SERVER_CODE.get(layer)
     if (known) return known
-    if (!DATA_LAYERS.has(layer)) return 'in-server'
+    if (!DATA_LAYERS.has(layer)) return 'server-run'
     // A list draws its items hundreds of times, each with the same answer.
     if ((entry.resumed.get('server-copy') ?? 0) >= COPIES_ASKED_FOR)
       return 'server-copy'
-    const classified = await this.host.pagesVerdictOf(held.event, {
-      route: entry.route,
-      isBrowserThere: true,
-      group: entry.operationIndex,
-    })
-    return classified.action === 'resume' &&
-      classified.event === 'breakpoint.outside-data-function'
-      ? 'server-copy'
-      : 'in-data-function'
+    return reasonInPagesServer(
+      await this.host.pagesVerdictOf(held.event, {
+        route: entry.route,
+        isBrowserThere: true,
+        group: entry.operationIndex,
+        threadId: event.body?.threadId,
+      }),
+    )
   }
 
   /** Decides what a hit in the server code of a page of the Pages Router is. Called by {@link judgeServer}. */
@@ -1288,13 +1343,18 @@ export class PageStops {
     moment: PageMoment | undefined,
   ): Promise<PausedHit | ResumedHit> {
     const before = this.judgeBeforePage(entry, module, held)
+    // A file that only the rest of Codebook's own request loads was not loaded for the page.
+    if (
+      before?.action === 'pause' &&
+      this.host.preparationRequest === undefined &&
+      (await this.host.isOwnPagesRequest(event.body?.threadId))
+    )
+      return { action: 'resume', reason: 'preparation' }
     if (before) return before
     // What runs once as its file is loaded belongs to no operation.
-    if (this.readers.modules.isFirstRun(module, held))
-      return this.unproven(entry, { reason: 'module-loading', detail: '' })
-    return (await this.host.isOwnPagesRequest(event.body?.threadId))
-      ? { action: 'resume', reason: 'preparation' }
-      : this.judgeData(entry, held, moment)
+    return this.readers.modules.isFirstRun(module, held)
+      ? this.unproven(entry, { reason: 'module-loading', detail: '' })
+      : this.judgeData(entry, event, held, moment)
   }
 
   /**
@@ -1492,6 +1552,7 @@ export class PageStops {
   /** Judges a pause in a Pages Router page's server code by Next's page renderer, then by the page's own request, which tells one page of a route from another. */
   private async judgeData(
     entry: PageStop,
+    event: DebugProtocol.Event,
     held: HeldPause,
     moment: PageMoment | undefined,
   ): Promise<PausedHit | ResumedHit> {
@@ -1502,14 +1563,12 @@ export class PageStops {
       route: entry.route,
       isBrowserThere: hasMoved || isPage(address),
       group: entry.operationIndex,
+      threadId: event.body?.threadId,
     })
     if (classified.action === 'resume')
       return {
         action: 'resume',
-        reason:
-          classified.event === 'breakpoint.outside-data-function'
-            ? 'outside-data-function'
-            : 'other-page',
+        reason: LET_GO_BY_RENDERER[classified.event],
       }
     if (classified.attribution === 'unconfirmed')
       return { action: 'pause', address, basis: 'unconfirmed', classified }

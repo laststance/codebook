@@ -106,6 +106,8 @@ test('the page is held at the start of the file of an entry stop until the debug
     hitBreakpointIds: [],
     source: { line: 1, column: 1 },
   })
+  // Else the page stands at each file until the wait for the browser's own word ends.
+  const isHoldFound = harness.run['runtimePauses'].at('browser') !== undefined
   await sleep(SHORT_HOLD_MS)
   const letGoBefore = journaled(harness, 'breakpoint.module-start')
   for (const id of harness.acknowledgeOwnedBreakpointsInPage({
@@ -129,6 +131,7 @@ test('the page is held at the start of the file of an entry stop until the debug
   await harness.run.continue('browser', pause.pause)
   await prepared
   // Assert
+  assert.equal(isHoldFound, true)
   assert.deepEqual(letGoBefore, [])
   assert.deepEqual(journaled(harness, 'breakpoint.module-start'), [
     { declaredIndexes: [0] },

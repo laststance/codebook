@@ -319,6 +319,31 @@ test('a page the server still compiles is waited for, and has its time from the 
   })
 })
 
+// Value: protects=the 20 s that a later page has after the server's answer, on a computer so busy that the browser tells late where the page stands; fails_when=the time in which the page stood counts, or more than that time is given back
+test('a time that is left out does not count since the answer to the page', (context) => {
+  // Arrange
+  context.mock.timers.enable({ apis: ['Date'], now: 1_000 })
+  const page = pageAt('/orders')
+  page.operate()
+  page.ask('22', '/orders/new?_rsc=h6IW', { headers: FLIGHT, atMs: 1_050 })
+  page.answer('22')
+  page.end('22')
+  context.mock.timers.setTime(26_000)
+
+  // Act
+  const before = page.way.answerRestMs(20_000)
+  page.way.leaveOut(19_000)
+  const after = page.way.answerRestMs(20_000)
+  page.way.leaveOut(60_000)
+  const atMost = page.way.answerRestMs(20_000)
+
+  // Assert
+  assert.deepEqual(
+    { before, after, atMost },
+    { before: 0, after: 14_000, atMost: 20_000 },
+  )
+})
+
 // Value: protects=a request that is never answered, or a page that asks without end, does not hold the run; fails_when=an open request alone keeps the wait alive
 test('a page that is not answered within two minutes of its operation is waited for no longer', (context) => {
   // Arrange

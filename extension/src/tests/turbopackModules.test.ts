@@ -70,3 +70,46 @@ test("Next's store is waited for only as long as the script has left", async () 
   })
   assert.ok(waitedMs < 1_000, `${waitedMs} ms`)
 })
+
+// Protects from: a page that loads for minutes, because the map of a large script is searched again for each item of a list that the server draws.
+test('the layer of a line that the server runs for the page is looked up once for each place', async () => {
+  // Arrange
+  const searched: string[] = []
+  const scripts = {
+    inTime: async (_name: string, scriptId: string) => {
+      searched.push(scriptId)
+      return { kind: 'refused', reason: 'map-unreadable', detail: '' }
+    },
+  } as unknown as TurbopackScripts
+  const modules = new TurbopackModules(
+    {} as PageStopsHost,
+    scripts,
+    {} as ChunkStarts,
+  )
+  const entry = { stop: { participant: 'browser' } } as Parameters<
+    TurbopackModules['moduleAt']
+  >[0]
+  const heldAt = (lineNumber: number): HeldPause =>
+    ({
+      event: {
+        callFrames: [
+          { location: { scriptId: '9', lineNumber, columnNumber: 4 } },
+        ],
+      },
+    }) as unknown as HeldPause
+
+  // Act
+  const first = await modules.moduleAt(entry, 'server', heldAt(12))
+  await modules.moduleAt(entry, 'server', heldAt(12))
+  const searchedForOnePlace = searched.length
+  await modules.moduleAt(entry, 'server', heldAt(30))
+
+  // Assert
+  assert.deepEqual(first, {
+    kind: 'module',
+    layer: 'unknown',
+    isFileNew: false,
+  })
+  assert.equal(searchedForOnePlace, 1)
+  assert.equal(searched.length, 2)
+})

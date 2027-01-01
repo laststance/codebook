@@ -9,8 +9,12 @@ import type { PagesPausedEvent } from '../utils/parsePagesPausedEvent'
 
 import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
 import { serviceHosting } from './utils/entryRenderService'
-import { FORM_FILE, OPEN } from './utils/pageStopsRunHarness'
-import { LOADED_BY, turbopackEntryRun } from './utils/turbopackEntryRun'
+import { FORM_FILE, LIST_FILE, OPEN } from './utils/pageStopsRunHarness'
+import {
+  LOADED_BY,
+  TABLES_FILE,
+  turbopackEntryRun,
+} from './utils/turbopackEntryRun'
 import { turbopackPageRun } from './utils/turbopackPageRun'
 
 /** The first page of the made-up shop, which the Pages Router answers. */
@@ -317,6 +321,35 @@ test('what Codebook’s own request left running in the data function is not sho
   assert.equal(pause.attribution, 'entry-load')
 })
 
+// Value: protects=a file that only the rest of Codebook's own request loads: its one run is not the page's, as in the App Router; fails_when=it is shown as a part of the page's load
+test('a file that the rest of Codebook’s own request loads is not shown as loaded by a page of the Pages Router', async (context) => {
+  // Arrange
+  const run = await reportsRun(context, ['page'], {
+    fixture: {
+      source: `var nextTheme = "dark"\n${REPORTS_TEXT}`,
+      declaredLine: 1,
+      declaredColumn: 5,
+      citationEndLine: 1,
+    },
+  })
+  await run.untilPageAsked()
+  const script = await run.loadInServer('_reports._.js', [
+    await run.moduleOf(REPORTS_FILE, 'ssr'),
+  ])
+
+  // Act
+  await run.pauseInServer(script, REPORTS_FILE, 'nextTheme = "dark"', {
+    source: { line: 1, column: 5 },
+    next: LOADED_BY(),
+    sender: 'codebook',
+  })
+  const goneOn = await run.untilJournaled('breakpoint.page-stop-resumed')
+
+  // Assert
+  assert.deepEqual(goneOn, [{ reason: 'preparation', declaredIndex: 0 }])
+  assert.equal(run.run.view().snapshots.length, 0)
+})
+
 // Value: protects=the first run of a file behind an address that a rewrite leads into the Pages Router of an application with both routers: it comes once, before Next's answer names the page; fails_when=the router is guessed, and the line goes on as another page's; no_claim=the rewrite itself
 test('a line that runs as its file is loaded pauses also where only Next’s answer tells the router', async (context) => {
   // Arrange
@@ -359,7 +392,7 @@ test('a line that runs as its file is loaded pauses also where only Next’s ans
   assert.equal(pause.page?.path, '/start')
 })
 
-for (const { says, layer, reason, inDataFunction = false } of [
+for (const { says, layer, reason, inDataFunction = false, next } of [
   {
     says: 'as Next draws a component',
     layer: 'app-ssr',
@@ -374,6 +407,17 @@ for (const { says, layer, reason, inDataFunction = false } of [
     reason: 'in-data-function',
     inDataFunction: true,
   },
+  {
+    says: 'as its file was loaded',
+    layer: 'ssr',
+    reason: 'server-run',
+    next: LOADED_BY(),
+  },
+  {
+    says: 'in a part of Next that Codebook does not know',
+    layer: 'some-new-layer',
+    reason: 'server-run',
+  },
 ])
   // Value: protects=a stop that was declared for the page and runs on the server alone: the chat reads where its line ran, and so what to declare; fails_when=every such run is told as Next drawing the component
   test(`a line of a stop of the page that the server ran ${says} is known as that`, async (context) => {
@@ -387,6 +431,7 @@ for (const { says, layer, reason, inDataFunction = false } of [
     // Act
     await run.pauseInServer(script, FORM_FILE, 'nextTheme = "dark"', {
       source: { line: 1, column: 5 },
+      ...(next && { next }),
       ...(inDataFunction && {
         pages: {
           fixture: 'get-server-side-props-before-await' as const,
@@ -400,6 +445,121 @@ for (const { says, layer, reason, inDataFunction = false } of [
     // Assert
     assert.deepEqual(goneOn, [{ reason, declaredIndex: 1 }])
   })
+
+// Value: protects=the first run of a file that the server loads only after the press, for a page of the Pages Router: it says nothing of the press, as in the App Router; fails_when=it is shown as what the press made happen
+test('a file that the server loads only after an operation is not shown as the answer to it on the Pages Router', async (context) => {
+  // Arrange
+  const run = await reportsRun(context, ['page', 'first-run'], {
+    operations: {
+      operations: [OPEN],
+      stopOperations: [0, 1],
+      stopParticipants: ['server', 'server'],
+    },
+  })
+  await run.untilPageAsked()
+  const reports = await run.loadInServer('_reports._.js', [
+    await run.moduleOf(REPORTS_FILE, 'ssr'),
+  ])
+  await run.pauseInServer(reports, REPORTS_FILE, 'nextTheme = "dark"', {
+    source: { line: 2, column: 7 },
+    pages: {
+      fixture: 'get-server-side-props-before-await',
+      pathname: '/reports',
+      edit: onTurbopack,
+    },
+  })
+  await run.read('server')
+  run.showPage()
+  run.endLoad()
+  await run.prepared
+
+  // Act
+  run.run.action('op-1', 'repository-operation')
+  await waitUntil(() => run.inputsSeen() === 1, 'the press was sent')
+  const later = await run.loadInServer('_later._.js', [
+    await run.moduleOf(TABLES_FILE, 'ssr'),
+  ])
+  await run.pauseInServer(later, TABLES_FILE, 'nextTheme = "dark"', {
+    source: { line: 1, column: 5 },
+    next: LOADED_BY(),
+  })
+  const goneOn = await run.untilJournaled('breakpoint.page-stop-resumed')
+
+  // Assert
+  assert.deepEqual(goneOn, [{ reason: 'unproven', declaredIndex: 1 }])
+  assert.equal(run.run.view().snapshots.length, 1)
+})
+
+// Value: protects=an address of an application with both routers that the App Router answers: once Next has said so, code of the Pages Router is another page's; fails_when=it is still judged as the page's, whose data function nothing proves, and is shown to the learner
+test('once Next’s answer names the App Router, a line that runs for the Pages Router goes on as another page’s', async (context) => {
+  // Arrange
+  const run = await turbopackEntryRun(context, ['page'], {
+    entryPath: '/welcome',
+    nextPages: {
+      withAppFolder: true,
+      entryPath: '/welcome',
+      manifests: {
+        kind: 'app',
+        route: {
+          key: '/orders/page',
+          path: '.next/dev/server/app/orders/page_client-reference-manifest.js',
+        },
+      },
+    },
+  })
+  await run.untilPageAsked()
+  const script = await run.loadInServer('_shared._.js', [
+    await run.moduleOf(LIST_FILE, 'ssr'),
+  ])
+
+  // Act
+  await run.pauseInServer(script, LIST_FILE, 'nextTheme = "dark"', {
+    source: { line: 2, column: 7 },
+  })
+  const goneOn = await run.untilJournaled('breakpoint.page-stop-resumed')
+
+  // Assert
+  assert.deepEqual(goneOn, [{ reason: 'other-page', declaredIndex: 0 }])
+  assert.equal(run.run.view().snapshots.length, 0)
+})
+
+// Protects from: a page that loads for minutes, because a list draws its items on the server hundreds of times and the whole stack is read at each of them.
+test('the stack of a component that Next draws again and again is read 20 times', async (context) => {
+  // Arrange
+  const run = await reportsRun(context, ['page', 'component'])
+  await run.untilPageAsked()
+  const script = await run.loadInServer('_shared._.js', [
+    await run.moduleOf(FORM_FILE, 'ssr'),
+  ])
+  let stackReads = 0
+  const readStack = run.run['pagesVerdictOf'].bind(run.run)
+  run.run['pagesVerdictOf'] = async (...args) => {
+    stackReads += 1
+    return readStack(...args)
+  }
+  const goneOn = (): number =>
+    run.run['pageStops']!['entries'][1]!.resumed.get('server-copy') ?? 0
+
+  // Act
+  for (let hit = 1; hit <= 22; hit++) {
+    await run.pauseInServer(script, FORM_FILE, 'nextTheme = "dark"', {
+      source: { line: 1, column: 5 },
+      pages: {
+        // The recorded stack without its call of a data function, as Next draws the page.
+        fixture: 'get-server-side-props-after-await',
+        pathname: '/reports',
+        edit: (event, scriptUrls) => {
+          onTurbopack(event, scriptUrls)
+          event.asyncStackTrace = event.asyncStackTrace?.parent
+        },
+      },
+    })
+    await waitUntil(() => goneOn() === hit, `hit ${hit} went on`)
+  }
+
+  // Assert
+  assert.equal(stackReads, 20)
+})
 
 // Value: protects=the replay of a run on the Pages Router: the saved study opens again with the pause in the file's first run and the one in the data function; fails_when=its validator refuses a first run for this router, or a label is lost
 test('the study of a run on the Pages Router opens again with its pauses', async (context) => {

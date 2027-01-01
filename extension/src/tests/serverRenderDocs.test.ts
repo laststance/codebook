@@ -3,12 +3,15 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
+import { ACTIVE_TIMEOUT_MS, ENTRY_SERVER_QUIET_MS } from '../constants'
 import { ERROR_RECOVERY } from '../errors'
+import { operationsHelp } from '../operationsHelp'
 import { operationsRepositoryConfigSchema } from '../repositoryConfigSchemas'
 import { readResource } from '../resources'
 import {
   SERVER_RENDER_ENTRY_CONFIGURATION,
   SERVER_RENDER_SEARCH_CONFIGURATION,
+  serverRenderHelp,
 } from '../serverRenderHelp'
 
 import { createHarness } from './helpers'
@@ -194,7 +197,7 @@ test('the packaged help explains module-evaluation pauses: scope module, prepara
     'after a statement that did not run',
     'Placeholder only, not a project file',
     'lib/db.ts',
-    'module evaluation is observed only in App Router runs without a Pages folder',
+    'On webpack module evaluation is observed only in App Router runs without a Pages folder',
     'format 12 (.study.v12.json)',
     'Codebook 0.2.85 and older list it as saved by a newer Codebook',
   ])
@@ -276,7 +279,7 @@ test('the README describes module-evaluation pauses, preparation labels, the not
     'declare an imported name as the source writes it',
     'Codebook reads it from the module object webpack bound the import to',
     '`lib/db.ts`',
-    'module evaluation is observed only in App Router runs without a Pages folder',
+    'On webpack module evaluation is observed only in App Router runs without a Pages folder',
     'the entry route does not import the module',
     'after a statement that did not run',
     'format 12 (`.study.v12.json`)',
@@ -335,4 +338,52 @@ test('the README says which frame the replay shows at a stop without an image, i
     section.includes('without its recorded source and values'),
     false,
   )
+})
+
+// Protects from: a learner whose line stands in a branch that was not taken, sent to look at imports and caches and to start over, although that the line did not run is the answer.
+test('of a server stop that was not reached the help and the README name the branch first', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  const { meaning } =
+    serverRenderHelp().serverRenderErrors.codes.SERVER_STOP_NOT_REACHED
+  // Act
+  const inReadme =
+    readme
+      .split('\n')
+      .find((line) => line.startsWith('- **When a stop is not reached.**')) ??
+    ''
+  // Assert
+  for (const text of [meaning, inReadme]) {
+    const branch = text.indexOf(
+      'in a branch or after a statement that did not run, which can already be the answer to',
+    )
+    assert.ok(branch > 0, text)
+    assert.ok(branch < text.indexOf('whose result Next serves from a cache'))
+    assert.equal(text.includes('then start once more'), false)
+  }
+})
+
+// Protects from: a chat that gives a stop on the server up in its head as the page stands there, or reads a wait of up to 20 s as a run that hangs.
+test('the help and the README say how long a stop on the server is waited for once the page has loaded, and what the chat reads meanwhile', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  const operationsHelpText = JSON.stringify(operationsHelp())
+  // Act / Assert
+  assert.ok(
+    readme.includes(
+      'one on the server has until the page has loaded and has asked your app for nothing for 2 s, 20 s after the load at most, so that what an effect of the page calls there is seen too; one in the page has 20 s after the load',
+    ),
+  )
+  assert.ok(
+    operationsHelpText.includes(
+      'one on the server once the page has loaded and has asked the app for nothing for 2 s, 20 s after the load at most, so that what an effect of the page calls there is seen too; one in the page 20 s after the load',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      '`The page has loaded. The run waits up to 20 s for declared stop app/orders/page.tsx:8.`',
+    ),
+  )
+  assert.equal(ENTRY_SERVER_QUIET_MS, 2_000)
+  assert.equal(ACTIVE_TIMEOUT_MS, 20_000)
 })

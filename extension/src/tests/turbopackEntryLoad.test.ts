@@ -1954,3 +1954,110 @@ test('once the page has loaded the chat reads which stop the run waits for', asy
   )
   assert.equal(waitsAtPause?.startsWith('The page has loaded') ?? false, false)
 })
+
+// Protects from: the call of an effect given up the moment it is made, because the page took nearly 20 s to load and the wait for the server was counted from its answer.
+test('what a page that loaded late asks of the server still pauses at the stop', async (context) => {
+  // Arrange
+  const run = await turbopackEntryRun(context, ['page'])
+  await run.untilPageAsked()
+  const chunk = await run.loadInServer('_orders._.js', [
+    await run.moduleOf(LIST_FILE, 'app-rsc'),
+  ])
+  run.showPage()
+  run.answerPage()
+  run.pass(19)
+  run.pageRequest.start(
+    '31',
+    'http://localhost:4321/orders',
+    'Fetch',
+    'main',
+    'POST',
+  )
+  run.endLoad()
+  await waitUntil(
+    () =>
+      run.run.view().preparationWait?.text.startsWith('The page has loaded'),
+    'the run saw the page loaded',
+  )
+
+  // Act: 21 s after the server's answer, 2 s after the load.
+  run.pass(2)
+  await run.pauseInServer(chunk, LIST_FILE, 'nextTheme = "dark"', {
+    source: { line: 2, column: 7 },
+    next: ACTION('/orders'),
+  })
+  const pause = await run.pauseOf('server')
+
+  // Assert
+  assert.equal(pause.execution, 'server-action')
+  assert.equal(run.run.view().stopsNotReached, undefined)
+})
+
+// Value: protects=a page that asks the server all the time, such as one that polls or keeps a stream open: the run still goes on without the stop; fails_when=it waits for a quiet moment that never comes, or tells the learner that the page did not load
+test('a server stop is given up 20 s after the load on a page that never stops asking the server', async (context) => {
+  // Arrange
+  const run = await turbopackEntryRun(context, ['page'])
+  await run.untilPageAsked()
+  run.showPage()
+  run.answerPage()
+  run.pageRequest.start('31', 'http://localhost:4321/api/stream', 'Fetch')
+  run.endLoad()
+  await waitUntil(
+    () =>
+      run.run.view().preparationWait?.text.startsWith('The page has loaded'),
+    'the run saw the page loaded',
+  )
+  const missedAtLoad = run.misses()
+
+  // Act
+  run.pass(20)
+  await run.prepared
+
+  // Assert
+  assert.deepEqual(missedAtLoad, [])
+  assert.equal(run.misses().length, 1)
+  assert.match(
+    run.misses()[0]!,
+    /^The page finished without reaching declared stop app\/orders\/page\.tsx:2\./,
+  )
+})
+
+// Protects from: a second server stop given up as the first one is continued, because the page had loaded long before the learner was done reading.
+test('after a pause that was read for long the run waits anew for the next server stop of the load', async (context) => {
+  // Arrange
+  const run = await turbopackEntryRun(context, ['page', 'first-run'])
+  await run.untilPageAsked()
+  const chunk = await run.loadInServer('_orders._.js', [
+    await run.moduleOf(LIST_FILE, 'app-rsc'),
+    await run.moduleOf(TABLES_FILE, 'app-rsc'),
+  ])
+  run.showPage()
+  run.answerPage()
+  run.endLoad()
+  await waitUntil(
+    () =>
+      run.run.view().preparationWait?.text.startsWith('The page has loaded'),
+    'the run saw the page loaded',
+  )
+  await run.pauseInServer(chunk, LIST_FILE, 'nextTheme = "dark"', {
+    source: { line: 2, column: 7 },
+    next: DRAWING('/orders'),
+  })
+  await run.pauseOf('server')
+  await sleep(2_300)
+  const readsBefore = run.readyStateReads()
+
+  // Act
+  await run.read('server')
+  await waitUntil(
+    () => run.readyStateReads() > readsBefore + 1,
+    'the run looked at the page again',
+  )
+
+  // Assert
+  assert.deepEqual(run.misses(), [])
+  assert.match(
+    run.run.view().preparationWait!.text,
+    /The run waits up to 20 s for declared stop lib\/tables\.ts:1\.$/,
+  )
+})

@@ -7438,9 +7438,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         ? stop.laterPage.classified
         : undefined
     if (this.isPagesServerStop(stop))
-      return (await this.isOwnPagesRequest(pause.threadId))
-        ? { action: 'resume', event: 'breakpoint.preparation-hit-resumed' }
-        : this.classifyPagesHit(stop, event)
+      return this.classifyPagesHit(stop, pause.threadId, event)
     // A module evaluation of an entry-render stop runs outside any render: no route can be read, and the pause is the stop's own first evaluation ({@link isModuleEvaluationPause} leaves after-operation stops to today's route read).
     if (stop.preparationRequest || this.isModuleEvaluationPause(stop, event))
       return { action: 'pause', attribution: 'entry-load' }
@@ -7455,14 +7453,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Judges a hit of a Pages server stop with {@link pagesDataFunctionHitVerdictOf}: inside the entry page's data function, inside another page's, outside every data function on positive evidence, or unconfirmed with its reason.
    * Why it exists: Next runs many requests and the page's own render through the code a Pages stop sits in, but only a hit inside the entry page's `getServerSideProps` or `getStaticProps` call is the learner's pause; the stack of the paused event says which. One time budget covers every read, and the verdict never throws into the run.
    * @param stop - The declared stop the pause was accepted for.
+   * @param threadId - The thread that stands.
    * @param event - The CDP pause behind the stop.
-   * @returns The verdict; an `unconfirmed` one is journaled here with its reason.
-   * @example await this.classifyPagesHit(stop, event) // { action: 'pause', attribution: 'entry-load', dataFunction: 'getServerSideProps', evidence: 'frame' }
+   * @returns The verdict of {@link pagesVerdictOf}.
+   * @example await this.classifyPagesHit(stop, 1, event) // { action: 'pause', attribution: 'entry-load', dataFunction: 'getServerSideProps', evidence: 'frame' }
    */
   private async classifyPagesHit(
     stop: ModuleStop,
+    threadId: DebugThreadId,
     event: Protocol.Debugger.PausedEvent,
-  ): Promise<PagesDataFunctionHitVerdict | undefined> {
+  ): Promise<PagesDataFunctionHitVerdict | PreparationHitVerdict | undefined> {
     const entryRoute = this.pagesRun?.route
     if (entryRoute === undefined || !this.participants.server.cdp)
       return undefined
@@ -7470,12 +7470,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       route: entryRoute,
       isBrowserThere: this.isBrowserOnEntry(entryRoute),
       group: afterOperationOf(stop) ?? 0,
+      threadId,
     })
   }
 
   /**
    * Asks a paused server whether code of the Pages Router runs for a request of Codebook's own, whose work can go on after its answer.
-   * Called by {@link classifyHit} and by {@link PageStops}.
+   * Called by {@link pagesVerdictOf}, and by {@link PageStops} for a file that is loaded.
    * @param threadId - The thread that stands.
    * @returns `false` also where nothing tells it.
    * @example await this.isOwnPagesRequest(1) // => true in a job that getServerSideProps started for the readiness request
@@ -7494,14 +7495,21 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Asks Next's page renderer whose data function a paused server runs, within one time budget for all its reads.
    * Called by {@link classifyPagesHit} for a stop of the entry page and by {@link PageStops} for one of a later page.
    * @param event - The CDP pause.
-   * @param page - The page's route, whether the browser shows it, and the operation the stop follows.
-   * @returns The verdict; an `unconfirmed` one is journaled here with its reason.
-   * @example await this.pagesVerdictOf(event, { route: '/legacy', isBrowserThere: false, group: 2 })
+   * @param page - The page's route, whether the browser shows it, the operation the stop follows, and the thread that stands.
+   * @returns
+   * - The renderer's verdict; an `unconfirmed` one is journaled here with its reason
+   * - For a data function that is proven to run, but for Codebook's own request: to let it go on
+   * @example await this.pagesVerdictOf(event, { route: '/legacy', isBrowserThere: false, group: 2, threadId: 1 })
    */
   private async pagesVerdictOf(
     event: Protocol.Debugger.PausedEvent,
-    page: { route: string; isBrowserThere: boolean; group: number },
-  ): Promise<PagesDataFunctionHitVerdict> {
+    page: {
+      route: string
+      isBrowserThere: boolean
+      group: number
+      threadId: DebugThreadId | undefined
+    },
+  ): Promise<PagesDataFunctionHitVerdict | PreparationHitVerdict> {
     const budget = createVerdictBudget(
       SERVER_RENDER_CLASSIFICATION_MS,
       this.abort.signal,
@@ -7519,9 +7527,15 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         this.pagesHitReader(),
         budget,
       )
-      if (verdict.action === 'pause' && verdict.attribution === 'unconfirmed')
+      if (verdict.action === 'resume') return verdict
+      if (verdict.attribution === 'unconfirmed') {
+        // Nobody is asked whose request it is: a database connection that Codebook's own request opened calls back for the page too, and would name the wrong one.
         this.journalUnconfirmedHit(verdict)
-      return verdict
+        return verdict
+      }
+      return (await this.isOwnPagesRequest(page.threadId))
+        ? { action: 'resume', event: 'breakpoint.preparation-hit-resumed' }
+        : verdict
     } finally {
       budget.dispose()
     }
@@ -20167,7 +20181,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private unreachedStops(): UnreachedStop[] {
     return this.entryLoad.isUnderWay
-      ? this.entryLoad.stopsToGiveUp('not-hit')
+      ? this.entryLoad.stopsToGiveUp()
       : this.stopsToGiveUp()
   }
   /**

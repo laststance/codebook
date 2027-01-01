@@ -116,6 +116,28 @@ test('a late answer is waited for, and the page then has its usual time', (conte
   )
 })
 
+// Value: protects=the 20 s that the entry page has after the server's answer, on a computer so busy that the browser tells late where the page stands; fails_when=the time in which the page stood counts, or more than that time is given back
+test('a time that is left out does not count since the answer', (context) => {
+  // Arrange
+  const { wait, pass } = waitWithClock(context)
+  wait.begin()
+  wait.end()
+  pass(25)
+
+  // Act
+  const before = wait.restMs(20_000)
+  wait.leaveOut(19_000)
+  const after = wait.restMs(20_000)
+  wait.leaveOut(60_000)
+  const atMost = wait.restMs(20_000)
+
+  // Assert
+  assert.deepEqual(
+    { before, after, atMost },
+    { before: 0, after: 14_000, atMost: 20_000 },
+  )
+})
+
 // Value: protects=the server's whole time, and the end of the run that the learner reads, when the news of the request comes after the news of the pause it led to; fails_when=a wait that begins at a pause runs while the learner reads, or moves the run's end there; no_claim=which news comes first
 test('a wait that begins at a pause stands still until the pause is continued', (context) => {
   // Arrange

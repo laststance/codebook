@@ -956,6 +956,28 @@ test('what Codebook’s own request left running in the data function goes on, a
   assert.equal(harness.run.view().snapshots.length, 1)
 })
 
+// Protects from: a pause of the learner's page let go on, because its data comes over a database connection that Codebook's own request opened: what runs behind such a connection still carries the name of the request that opened it.
+test('a hit the stack cannot place pauses unconfirmed also where the runtime names Codebook’s own request', async (context) => {
+  // Arrange
+  const harness = await pagesServerRun(context, {
+    sourcePath: 'src/lib/helper.ts',
+  })
+  const prepared = harness.run.prepare()
+  await armedEntry(harness)
+  // Act
+  harness.server!.hit({
+    ...hitOnLine(PAGES_SERVER_RETURN_LINE, {
+      fixture: 'get-server-side-props-after-await',
+    }),
+    sender: 'codebook',
+  })
+  const pause = await publishedPause(harness)
+  // Assert
+  assert.equal(pause.attribution, 'unconfirmed')
+  assert.deepEqual(journaled(harness, 'breakpoint.preparation-hit-resumed'), [])
+  await continueAndComplete(harness, prepared, pause)
+})
+
 // Value: protects=AC 14 other route: a helper that the entry page's getServerSideProps and another page's getServerSideProps both call holds an afterOperation 1 stop; the operation navigates to the other page, the helper's hit (pathname /other) is journaled breakpoint.other-route with its route and not taken, and the run ends SERVER_STOP_NOT_REACHED whose message and resumedHits say the line may have run outside the entry page's data function; fails_when=the other page's hit pauses the learner, is not journaled with its route, or the not-reached message omits the may-have-run-outside sentence; no_claim=the browser's page after the navigation (a stand-in) and a real second page's compile
 test("another page's data-function hit of a shared helper is resumed as other-route and the stop ends not reached", async (context) => {
   // Arrange

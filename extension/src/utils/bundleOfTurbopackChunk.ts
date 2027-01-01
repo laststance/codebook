@@ -155,6 +155,15 @@ const isSameFile = (
   { realPathOf: realPath }: PathReading,
 ): boolean => (realPath(first) ?? first) === (realPath(second) ?? second)
 
+/** Gives the file that a source of the map stands for: the stop's own where it can be that one. Called by {@link otherSourceRefusal}. */
+const fileAmong = (
+  files: readonly string[],
+  { sourcePath }: TurbopackPause,
+  reading: PathReading,
+): string | undefined =>
+  files.find((candidate) => isSameFile(candidate, sourcePath, reading)) ??
+  files[0]
+
 /** Refuses a paused place whose module or source is not the stop's file with the text that the learner sees. */
 function otherSourceRefusal(
   pause: TurbopackPause,
@@ -168,10 +177,7 @@ function otherSourceRefusal(
     pause.buildFolder,
     reading.platform,
   )
-  const file =
-    files.find((candidate) =>
-      isSameFile(candidate, pause.sourcePath, reading),
-    ) ?? files[0]
+  const file = fileAmong(files, pause, reading)
   const compiledPath = pause.builtPath ?? file ?? ''
   if (
     file === undefined ||

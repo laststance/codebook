@@ -8,9 +8,11 @@ import { moduleStartPatternOf } from '../utils/moduleStartPatternOf'
 import type { ConfiguredRuntimeHarness } from './utils/configuredRuntimeHarness'
 import {
   armedBrowserEntry,
+  armedServerThenBrowser,
   entryBrowserHarness,
   journaled,
   serverStopContinued,
+  serverThenBrowserHarness,
   THREE_LINE_MAP,
   THREE_LINE_SOURCE,
 } from './utils/entryBrowserStopHarness'
@@ -30,8 +32,12 @@ import { HANDLER, turbopackPageRun } from './utils/turbopackPageRun'
 const LATE_MS = 1_500
 
 /** Opens the entry page of a webpack run whose component has a stop on line 2, up to the moment in which the page's scripts run. */
-async function entryPageRuns(context: TestContext) {
+async function entryPageRuns(
+  context: TestContext,
+  extra: Partial<Parameters<typeof entryBrowserHarness>[1]> = {},
+) {
   const harness = await entryBrowserHarness(context, {
+    ...extra,
     mappings: THREE_LINE_MAP,
     fixture: {
       source: THREE_LINE_SOURCE,
@@ -483,6 +489,175 @@ test('pauses whose place the browser tells within a second give no time back', a
     harness.run.view().failures[0]!,
     /^ENTRY_LOAD_TIMEOUT: .* check the app's own output\.$/,
   )
+})
+
+/** Opens the entry page of a run up to the pause of its server stop, which the learner still reads, with a clock that the test moves by hand. */
+async function serverStopRead(context: TestContext) {
+  const pass = clockOf(context)
+  const harness = await serverThenBrowserHarness(context, undefined, {
+    sharedDate: true,
+  })
+  // The page's own pause is the test's to send.
+  harness.suppressNextPause()
+  const outcome = harness.run.prepare().catch((error: unknown) => error)
+  await armedServerThenBrowser(harness)
+  harness.commitMainFrame('/reception')
+  harness.server!.hit({ route: '/reception' })
+  const pause = await waitUntil(
+    () => harness.run.view().participants.server?.snapshot?.pause,
+    'the pause on the server',
+  )
+  return { harness, outcome, pass, pause }
+}
+
+/** Lets the page go on that stood at the first line of its component's file. */
+async function pageGoesOn(harness: ConfiguredRuntimeHarness): Promise<void> {
+  pageTellsOfHold(harness, { scriptId: 'actual', file: 'src/theme.ts' })
+  placeStops(harness, 3)
+  await waitUntil(
+    () => journaled(harness, 'breakpoint.module-start').length === 1,
+    'the page was let go on',
+  )
+  await sleep(50)
+}
+
+// Value: protects=a learner who reads a pause on the server while the browser tells late where the page stands; fails_when=a limit from before the pause runs again and ends the run under the learner's eyes
+test('a late word of the page ends no pause that the learner reads on the server', async (context) => {
+  // Arrange
+  const { harness, pass } = await serverStopRead(context)
+
+  // Act
+  debuggerTellsOfHold(harness)
+  await sleep(50)
+  pass(harness, 19_000)
+  await sleep(50)
+  await pageGoesOn(harness)
+  pass(harness, 60_000)
+  await sleep(50)
+
+  // Assert
+  assert.equal(harness.run.view().status, 'paused-server')
+  assert.deepEqual([...harness.run.view().failures], [])
+})
+
+// Protects from: seconds of the learner's own reading that are given back to the application, and named as if Codebook had waited in them.
+test('a limit has back no more than it ran while the place of the page was awaited', async (context) => {
+  // Arrange: the page stands for 10 s of the learner's pause and for 5 s after Continue.
+  const { harness, outcome, pass, pause } = await serverStopRead(context)
+  debuggerTellsOfHold(harness)
+  await sleep(50)
+  pass(harness, 10_000)
+  await harness.run.continue('server', pause)
+  await sleep(50)
+  pass(harness, 5_000)
+  await sleep(50)
+  await pageGoesOn(harness)
+
+  // Act
+  pass(harness, 19_000)
+  await sleep(50)
+  const failedBefore = [...harness.run.view().failures]
+  pass(harness, 1_000)
+  await outcome
+
+  // Assert
+  assert.deepEqual(failedBefore, [])
+  assert.match(
+    harness.run.view().failures[0]!,
+    /^ENTRY_LOAD_TIMEOUT: .* Not counted are 5 s in which Codebook waited/,
+  )
+})
+
+// Protects from: a chat that reads an end of the preparation which the run itself has put off.
+test('the preparation ends later by the time in which the place of the page was awaited', async (context) => {
+  // Arrange
+  const pass = clockOf(context)
+  const { harness, prepared } = await entryPageRuns(context, {
+    sharedDate: true,
+  })
+  const heldBefore = harness.run.view().preparationHeldMs ?? 0
+
+  // Act
+  debuggerTellsOfHold(harness)
+  await sleep(50)
+  pass(harness, 19_000)
+  await sleep(50)
+  pageTellsOfHold(harness, { scriptId: 'actual', file: 'src/theme.ts' })
+  placeStops(harness, 2)
+  await waitUntil(
+    () => journaled(harness, 'breakpoint.module-start').length === 1,
+    'the page was let go on',
+  )
+  const heldAfter = harness.run.view().preparationHeldMs ?? 0
+  await harness.run.stop()
+  await prepared
+
+  // Assert
+  assert.equal(Math.round((heldAfter - heldBefore) / 1_000), 19)
+})
+
+// Value: protects=the result of an operation whose stop runs again on a very busy computer: the page stood for 19 s before the server said where it stands; fails_when=the run tells that the result was not seen, although the page had 2 s for it
+test('the result of an operation has the time back in which the place of the server was awaited', async (context) => {
+  // Arrange: the stop was shown and continued, and the page does not show the result yet.
+  const pass = clockOf(context)
+  const file = 'app/api/orders/route.ts'
+  const run = await turbopackPageRun(
+    context,
+    { operations: [OPEN], stopOperations: [1], stopParticipants: ['server'] },
+    {
+      participant: 'server',
+      serverRuntime: {},
+      sharedDate: true,
+      sourcePath: file,
+    },
+  )
+  await run.operate()
+  run.pageRequest.start(
+    '31',
+    'http://localhost:4321/api/orders',
+    'Fetch',
+    'main',
+    'POST',
+  )
+  const chunk = await run.loadInServer('_orders._.js', [
+    await run.moduleOf(file, 'app-route'),
+  ])
+  const runsLine = (order?: 'dap-only' | 'cdp-only'): Promise<void> =>
+    run.pauseInServer(chunk, file, 'const nextTheme', {
+      next: HANDLER('/api/orders'),
+      order,
+    })
+  run.standAtStart(chunk)
+  await run.placeInServer(file)
+  await run.untilJournaled('page-stop.chunk-held')
+  await runsLine()
+  const pause = await run.pauseOf('server')
+  run.failAfterWith({ conditionIndex: 0, reason: 'not-visible' })
+  await run.run.continue('server', pause.pause)
+  await sleep(50)
+
+  // Act
+  pass(run, 1_000)
+  await runsLine('dap-only')
+  await sleep(50)
+  pass(run, 19_000)
+  await sleep(50)
+  await runsLine('cdp-only')
+  await sleep(200)
+  pass(run, 3_000)
+  await sleep(50)
+  const failedBefore = [...run.run.view().failures]
+  const statusBefore = run.run.view().status
+  run.failAfterWith(undefined)
+  await waitUntil(
+    () => ['completed', 'failed'].includes(run.run.view().status),
+    'the end of the run',
+  )
+
+  // Assert
+  assert.deepEqual(failedBefore, [])
+  assert.equal(statusBefore, 'acting')
+  assert.equal(run.run.view().status, 'completed')
 })
 
 /**

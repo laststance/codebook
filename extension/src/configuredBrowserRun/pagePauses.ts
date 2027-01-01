@@ -329,16 +329,7 @@ export class PagePauses {
   ): Promise<void> {
     const isAnswered = await this.registrationsAnswered(session, awaiting)
     const body: DebugProtocol.StoppedEvent['body'] = event.body
-    let owner = await this.ownerBesideServerStops(session, body)
-    // Nobody has said yet where the page stands: its own word decides, however late it comes.
-    if (owner === 'unknown' && !this.host.runtimePauses.at('browser')) {
-      await this.host.runtimePauses.isStanding(
-        session,
-        'browser',
-        continuedAtHold,
-      )
-      owner = await this.ownerBesideServerStops(session, body)
-    }
+    const owner = await this.ownerOnceKnown(session, body, continuedAtHold)
     if (this.host.cleaning || this.host.abort.signal.aborted) return
     const isResumedMeanwhile =
       this.host.continuedCount(session) !== continuedAtHold
@@ -380,7 +371,20 @@ export class PagePauses {
     }
   }
 
-  /** Finds whose a pause is when it names server stops alone beside a page stop, for {@link releaseHeldBrowserStop}. @returns `undefined` for every other pause, whose ids say whose it is. @example await this.ownerBesideServerStops(session, event.body) // 'server' */
+  /** Finds whose a pause is, also where nobody has said yet where the page stands: its own word decides then, however late it comes. Called by {@link releaseHeldBrowserStop}. @example await this.ownerOnceKnown(session, event.body, 3) // 'server' */
+  private async ownerOnceKnown(
+    session: vscode.DebugSession,
+    body: DebugProtocol.StoppedEvent['body'],
+    continuedAtHold: number,
+  ): ReturnType<PagePauses['ownerBesideServerStops']> {
+    const { runtimePauses } = this.host
+    const owner = await this.ownerBesideServerStops(session, body)
+    if (owner !== 'unknown' || runtimePauses.at('browser')) return owner
+    await runtimePauses.isStanding(session, 'browser', continuedAtHold)
+    return this.ownerBesideServerStops(session, body)
+  }
+
+  /** Finds whose a pause is when it names server stops alone beside a page stop, for {@link ownerOnceKnown}. @returns `undefined` for every other pause, whose ids say whose it is. @example await this.ownerBesideServerStops(session, event.body) // 'server' */
   private async ownerBesideServerStops(
     session: vscode.DebugSession,
     { hitBreakpointIds = [], threadId }: DebugProtocol.StoppedEvent['body'],

@@ -95,11 +95,7 @@ export class TurbopackModules implements PausedModules {
     held: HeldPause,
   ): Promise<PausedModule> {
     if (name === 'server' && entry.stop.participant === 'browser')
-      return {
-        kind: 'module',
-        layer: (await this.layerInServer(held)) ?? 'unknown',
-        isFileNew: false,
-      }
+      return this.moduleInServer(held)
     const { scriptId, lineNumber, columnNumber } =
       held.event.callFrames[0]!.location
     const startedAtMs = performance.now()
@@ -141,7 +137,16 @@ export class TurbopackModules implements PausedModules {
     }
   }
 
-  /** Says in which layer the server ran the line of a stop of the page: as a component it draws, or in code of its own. No text is compared, since such a hit goes on in any case; a place is looked up once, as a list draws its items hundreds of times. Called by {@link moduleAt}. @returns `undefined` where nothing tells it. */
+  /** Gives the module of a stop of the page where the server ran its line: nothing is proven of it, since such a hit goes on in any case. Called by {@link moduleAt}. */
+  private async moduleInServer(held: HeldPause): Promise<PausedModule> {
+    return {
+      kind: 'module',
+      layer: (await this.layerInServer(held)) ?? 'unknown',
+      isFileNew: false,
+    }
+  }
+
+  /** Says in which layer the server ran the line of a stop of the page: as a component it draws, or in code of its own. No text is compared; a place is looked up once, as a list draws its items hundreds of times. Called by {@link moduleInServer}. @returns `undefined` where nothing tells it. */
   private layerInServer({ event }: HeldPause): Promise<string | undefined> {
     const {
       scriptId,

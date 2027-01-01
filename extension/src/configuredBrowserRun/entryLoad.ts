@@ -213,11 +213,10 @@ export class EntryLoad {
   /**
    * Lists the stops of the load that the run can go on without, once their wait is over: those on the server, whose time ends once the page has loaded and asks it for nothing more ({@link isServerDone}), else those of the page, which have 20 s more.
    * Called by {@link ConfiguredBrowserRun.unreachedStops} for a deadline that expired, and by {@link noteCompleted}.
-   * @param how - How the stops on the server were missed.
    * @returns The stops, each with the way to say why; none while anything is paused, and for a page that the server never answered or that never loaded, which ends the run.
-   * @example entryLoad.stopsToGiveUp('load-first')[0]?.place // => 'app/shop/page.tsx:12'
+   * @example entryLoad.stopsToGiveUp()[0]?.place // => 'app/shop/page.tsx:12'
    */
-  stopsToGiveUp(how: Exclude<EntryStopMiss, 'hit-limit'>): UnreachedStop[] {
+  stopsToGiveUp(): UnreachedStop[] {
     const { host, state } = this
     if (
       !state ||
@@ -229,6 +228,7 @@ export class EntryLoad {
     const ahead = this.stopsAhead(),
       onServer = ahead.filter(isInServer)
     const isOfPageDue = !onServer.length && state.completedAtMs !== undefined
+    const how = this.serverMiss
     return (isOfPageDue ? ahead : onServer).map((stop): UnreachedStop => {
       const { declaredIndex, participant, place, breakpoint } = stop
       return {
@@ -245,6 +245,11 @@ export class EntryLoad {
           ),
       }
     })
+  }
+
+  /** How the stops on the server were missed, once their wait is over: whether the page had loaded by then. */
+  private get serverMiss(): Exclude<EntryStopMiss, 'hit-limit'> {
+    return this.state?.loadedAtMs === undefined ? 'not-hit' : 'load-first'
   }
 
   /** Goes on with the load once the run has given stops of it up: to those of the page, which wait until it has loaded, else to the end of the load. A stop that was reached after all is the learner's, whose continue goes on with it. Called by {@link ConfiguredBrowserRun.releaseUnreachedStops}. @example entryLoad.goOnWithoutMissed() */
@@ -366,7 +371,7 @@ export class EntryLoad {
       host.armedStops.add(stop)
       host.alive()
     }
-    await host.entryStarts.arm(
+    await this.host.entryStarts.arm(
       this.sealedStops()
         .filter(isEntryBrowserStop)
         .map((stop) => ({
@@ -409,9 +414,10 @@ export class EntryLoad {
     else this.boundServerStop()
   }
 
+  /** Gives the stops on the server 20 s from now: from the navigation, from the continue of a stop, and from the end of the page's load. */
   private boundServerStop(): void {
     this.host.progressDeadline(ACTIVE_TIMEOUT_MS, () =>
-      this.notReachedText('not-hit'),
+      this.notReachedText(this.serverMiss),
     )
   }
 
@@ -471,16 +477,12 @@ export class EntryLoad {
     // A hit of a stop that waits for its script is judged before it takes the run's place.
     if (host.pageStops && host.isJudgingPause()) return
     const remaining = this.stopsAhead()
-    entry.loadedAtMs ??= performance.now()
     // The page loaded while a server entry-render stop was never hit.
     if (remaining.some(isInServer)) {
-      if (!this.isServerDone(entry.loadedAtMs)) return
-      const missed = this.stopsToGiveUp('load-first')
-      // While anything still stands for a moment, the next look decides.
-      if (missed.length > 0)
-        host.endExpiredWait(this.notReachedText('load-first'), missed)
+      this.waitForServerStop(entry)
       return
     }
+    entry.loadedAtMs ??= performance.now()
     // A browser stop at the entry load may still run: the page's code that fetches on mount runs after the document completes. Its 20 s count from the later of this moment and the last continue of an earlier stop; a pause's own time is never counted, since the hold deadline replaces it.
     if (remaining.length) {
       if (entry.completedAtMs !== undefined) return
@@ -491,13 +493,26 @@ export class EntryLoad {
     if (entry.finishing) entry.done.resolve()
   }
 
-  /** Tells whether the server has nothing more to do for the page that has loaded, as far as its requests tell: code that runs once the page is there can still call it. Called by {@link noteCompleted} at each look. */
+  /** Gives a stop on the server the time in which the page that has loaded can still call it, and gives it up once the server is done. Called by {@link noteCompleted} at each look. */
+  private waitForServerStop(entry: EntryLoadState): void {
+    // What the page does once it is there has its whole time, however long the load took.
+    const isFirstLook = entry.loadedAtMs === undefined
+    entry.loadedAtMs ??= performance.now()
+    if (isFirstLook) this.boundServerStop()
+    if (!this.isServerDone(entry.loadedAtMs)) return
+    const missed = this.stopsToGiveUp()
+    // While anything still stands for a moment, the next look decides.
+    if (missed.length > 0)
+      this.host.endExpiredWait(this.notReachedText('load-first'), missed)
+  }
+
+  /** Tells whether the server has nothing more to do for the page that has loaded, as far as its requests tell: code that runs once the page is there can still call it. A page that never falls quiet has the time of {@link boundServerStop}. Called by {@link noteCompleted} at each look. */
   private isServerDone(loadedAtMs: number): boolean {
-    const sinceLoadMs = performance.now() - loadedAtMs
     return (
-      sinceLoadMs >= ACTIVE_TIMEOUT_MS ||
-      Math.min(sinceLoadMs, this.host.openRequests.quietMs()) >=
-        ENTRY_SERVER_QUIET_MS
+      Math.min(
+        performance.now() - loadedAtMs,
+        this.host.openRequests.quietMs(),
+      ) >= ENTRY_SERVER_QUIET_MS
     )
   }
 
@@ -567,19 +582,17 @@ export class EntryLoad {
         elapsedMs: Math.round(performance.now() - (state?.startedAtMs ?? 0)),
       },
     })
-    return formatRefusalFailure(
-      'ENTRY_LOAD_TIMEOUT',
-      this.timeoutWords(
-        (state?.passedAtMs ?? 0) > (state?.continuedAtMs ?? 0)
-          ? 'after Codebook went on without a stop that was not reached'
-          : 'after its last entry-load pause',
-      ),
-    )
+    return formatRefusalFailure('ENTRY_LOAD_TIMEOUT', this.timeoutWords())
   }
 
-  /** Says since when the page did not load: a server that still works on it is told as such, and one that answered late from its answer on. Called by {@link timeoutText} with what the run waited for before. */
-  private timeoutWords(since: string): string {
+  /** Says since when the page did not load: a server that still works on it is told as such, and one that answered late from its answer on. Called by {@link timeoutText}. */
+  private timeoutWords(): string {
     const { host } = this
+    const { passedAtMs = 0, continuedAtMs = 0 } = this.state ?? {}
+    const since =
+      passedAtMs > continuedAtMs
+        ? 'after Codebook went on without a stop that was not reached'
+        : 'after its last entry-load pause'
     if (host.serverAnswer.isOverdue)
       return `The entry page did not finish loading ${since}. ${host.unansweredServerWords()}`
     const from = host.serverAnswer.wasAnsweredFor(ACTIVE_TIMEOUT_MS)

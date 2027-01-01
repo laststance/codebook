@@ -16,6 +16,9 @@ const PAGE = [
   'export default function Orders({ orders }) {',
   '  return orders.length',
   '}',
+  'export const getStaticProps = async () => {',
+  '  return { props: { orders: listOrders() } }',
+  '}',
   '',
 ].join('\n')
 
@@ -56,6 +59,13 @@ for (const { says, path, line, because } of [
     line: 3,
     because:
       'it stands in getServerSideProps, which Next runs on the server alone and leaves out of what the browser loads. Declare it with participant "server"',
+  },
+  {
+    says: 'in getStaticProps',
+    path: 'pages/orders.tsx',
+    line: 12,
+    because:
+      'it stands in getStaticProps, which Next runs on the server alone and leaves out of what the browser loads. Declare it with participant "server"',
   },
   {
     says: 'in getStaticPaths, written as a constant',

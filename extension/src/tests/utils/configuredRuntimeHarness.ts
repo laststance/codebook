@@ -4363,8 +4363,11 @@ export async function configuredRuntimeHarness(
     showBeforePage(elements: FakePageElement[]): void {
       beforePageElements = elements
     },
-    /** Makes the after conditions answer this failure on every read after the input, as an owned page whose result never appears does. */
-    failAfterWith(failure: BeforeFailure, whenRead?: () => void): void {
+    /** Makes the after conditions answer this failure on every read after the input, as an owned page whose result never appears does; `undefined` lets the result appear. */
+    failAfterWith(
+      failure: BeforeFailure | undefined,
+      whenRead?: () => void,
+    ): void {
       afterFailure = failure
       whenAfterIsRead = whenRead
     },

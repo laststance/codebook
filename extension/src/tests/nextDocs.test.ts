@@ -664,3 +664,29 @@ test('the bundled skill and the README forbid temporary project edits, also afte
     ),
   )
 })
+
+// Protects from: a chat or a learner that finds a changed AGENTS.md after a run, takes it for Codebook's work or its own, and deletes it, only for the next start to write it again.
+test('the help and the README say that Next itself writes the AGENTS.md of the app, and what stops it', async (context) => {
+  // Arrange
+  const help = await readRepositoryBrowserHelp(context)
+  const readme = await readFile(join(__dirname, '../../README.md'), 'utf8')
+  // Act
+  const inHelp = help.nextQuickStart?.prerequisites[1] ?? ''
+  const inReadme =
+    readme
+      .split('\n')
+      .find((line) => line.startsWith('- Stop your own `next dev`')) ?? ''
+  // Assert
+  for (const phrase of [
+    'A newer Next (16.5 does, 16.2 does not) also writes rules for coding agents into the AGENTS.md of the app folder each time its development server starts',
+    'is made by Next, neither by Codebook nor by you',
+    'agentRules: false with experimental.agentUpgrade: false in next.config stops it',
+  ])
+    assert.ok(inHelp.includes(phrase), phrase)
+  for (const phrase of [
+    "A newer Next (16.5 does, 16.2 does not) also writes rules for coding agents into the `AGENTS.md` of your app's folder each time its development server starts",
+    "it is Next's, neither Codebook nor the chat made it",
+    '`agentRules: false` with `experimental.agentUpgrade: false` in `next.config` stops it',
+  ])
+    assert.ok(inReadme.includes(phrase), phrase)
+})

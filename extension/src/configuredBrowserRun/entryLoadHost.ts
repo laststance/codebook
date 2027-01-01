@@ -1,6 +1,7 @@
 import type { ConfiguredBrowserRun } from '../configuredBrowserRun'
 import type { OperationFailure } from '../runtime'
 
+import type { EntryStarts } from './entryStarts'
 import type { OpenRequests } from './openRequests'
 import type { ServerAnswerWait } from './serverAnswerWait'
 
@@ -17,7 +18,7 @@ export interface EntryLoadHost {
   readonly armedStops: ConfiguredBrowserRun['armedStops']
   readonly cleaning: ConfiguredBrowserRun['cleaning']
   readonly definition: ConfiguredBrowserRun['definition']
-  readonly entryStarts: ConfiguredBrowserRun['entryStarts']
+  readonly entryStarts: EntryStarts
   readonly nextModulePathOf: ConfiguredBrowserRun['nextModulePathOf']
   readonly openRequests: OpenRequests
   readonly endExpiredWait: ConfiguredBrowserRun['endExpiredWait']

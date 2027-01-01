@@ -6968,7 +6968,7 @@ function studyClient(
         `${model.matching ? 'Observed in this run — current inspected pause' : 'Captured observation — history'} · ${new Date(model.observation.capturedAt).toLocaleString()}${selectedApiRequestNote(message)}`,
       )
     if (!model.currentSourceAvailable)
-      return 'Current source unavailable — read a captured observation or retry.'
+      return `Current source unavailable — read a captured observation or retry.${selectedUnmetLine(message)}`
     return `${
       message.study?.terminal
         ? 'Not observed before this study ended — source-derived material only'
