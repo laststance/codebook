@@ -24,7 +24,8 @@ fi
 [ -f "$here/scenarios/$scenario.mjs" ] || { echo "no scenario $scenario"; exit 2; }
 # A scenario of the chrome-extension profile takes its words from scenarios/shared/linkSaver.mjs and has a drive of its own.
 drive=drive.mjs; case $scenario in extension-*) drive=drive-extension.mjs;; esac
-application=$(sed -n "s/^  application: '\(.*\)',$/\1/p" "$here/scenarios/$scenario.mjs")
+application=$(sed -n "s/.*application: '\([^']*\)'.*/\1/p" "$here/scenarios/$scenario.mjs" | head -1)
+[ -n "$application" ] || { echo "the scenario $scenario names no application"; exit 2; }
 [ -z "${TURBOPACK:-}" ] || application=$application-turbopack
 bundle=$(mktemp -t codebook-drive); said=$(mktemp -t codebook-drive-said); typist=; trap 'rm -f "$bundle" "$said"; [ -z "$typist" ] || { kill $typist; wait $typist; } 2>/dev/null || :' EXIT
 COPYFILE_DISABLE=1 tar --exclude '.env*' --exclude node_modules --exclude .next -czf "$bundle" -C "$here" client.mjs history.mjs drive.mjs drive-extension.mjs make-app.sh apps scenarios
