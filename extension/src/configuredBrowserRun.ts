@@ -5492,7 +5492,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Tells whether a version 3 run stands at a stop of the other participant, after an operation. The stops of one operation are watched together, so the page can reach one while the server stands at another, and the other way round.
+   * Tells whether a version 3 run stands at a stop of the other participant. The stops of one operation, and those of the entry load, are watched together, so the page can reach one while the server stands at another, and the other way round.
    * Called by {@link isQueuedBehindOther} and {@link expectedStops}.
    * @param name - The participant asked about.
    * @returns `true` from the first news of the other participant's pause until its continuation was acknowledged.
@@ -5503,7 +5503,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     return (
       current !== undefined &&
       current.participant !== name &&
-      isStopOfOperation(current) &&
+      afterOperationOf(current) !== undefined &&
       this.isPlaceTaken()
     )
   }

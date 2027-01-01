@@ -159,6 +159,79 @@ test('a browser stop of the entry load pauses although the server stop declared 
   )
 })
 
+for (const { says, first, second } of [
+  {
+    says: 'a late part of the server’s page reached while the learner reads a stop of the page',
+    first: 'browser',
+    second: 'server',
+  },
+  {
+    says: 'a stop of the page reached while the learner reads one in a late part of the server’s page',
+    first: 'server',
+    second: 'browser',
+  },
+] as const)
+  // Value: protects=the stops of one first load in the order in which the code ran, on webpack: the server sends a late part while the page runs already; fails_when=the second pause ends the run as one out of turn, or is lost; no_claim=when a real page runs either line
+  test(`${says} waits for its turn`, async (context) => {
+    // Arrange
+    const harness = await serverThenBrowserHarness(context)
+    harness.suppressNextPause()
+    const prepared = harness.run.prepare()
+    await armedServerThenBrowser(harness)
+    harness.commitMainFrame('/reception')
+    const pause = {
+      browser: (): void => harness.emitPause(1, 3),
+      server: (): void => void harness.server!.hit({ route: '/reception' }),
+    }
+    const shown = (name: 'browser' | 'server') =>
+      waitUntil(() => {
+        const { failures, participants } = harness.run.view()
+        if (failures.length > 0) throw new Error(failures.join(' | '))
+        return participants[name]?.snapshot
+      }, `the published pause of the ${name}`)
+    // Act
+    pause[first]()
+    const firstPause = await shown(first)
+    pause[second]()
+    await harness.run.continue(first, firstPause.pause)
+    const secondPause = await shown(second)
+    harness.setDocumentReadyState('complete')
+    await harness.run.continue(second, secondPause.pause)
+    await prepared
+    // Assert
+    const view = harness.run.view()
+    assert.deepEqual([...view.failures], [])
+    assert.equal(view.stopsNotReached, undefined)
+    assert.deepEqual(
+      Array.from(view.snapshots, ({ execution }) => execution),
+      [first, second].map((name) =>
+        name === 'server' ? 'server-render' : 'browser',
+      ),
+    )
+  })
+
+// Value: protects=a page that never loads, whose server stop was given up before: the stop of the page waits for the page, so the run says that this one did not load; fails_when=the page's stop is told with the words of the server's one, or for ever waited for
+test('a page that does not load ends the run after its server stop was given up, although a stop of the page still waits', async (context) => {
+  // Arrange
+  const harness = await serverThenBrowserHarness(context)
+  const prepared = harness.run.prepare().catch((error: unknown) => error)
+  await armedServerThenBrowser(harness)
+  harness.commitMainFrame('/reception')
+  harness.advance(20_000)
+  await waitUntil(
+    () => harness.run.view().stopsNotReached,
+    'the server stop was given up',
+  )
+  // Act
+  harness.advance(20_000)
+  await prepared
+  // Assert
+  assert.equal(
+    harness.run.view().failures[0],
+    "ENTRY_LOAD_TIMEOUT: The entry page did not finish loading within 20 s after Codebook went on without its declared stops. Start a new run; if it repeats, check the app's own output.",
+  )
+})
+
 // Value: protects=Cycle 0158 Task 24 (Devin Desktop native check, run ed33c253): a server stop of the entry render holds the response the page's navigation waits for, and Chrome then holds each command for the page's renderer main thread until that navigation commits; the continuation from the server stop to the browser stop after it reads the page's earlier pauses with a command Chrome answers meanwhile, so the server resumes, the page commits and the browser stop pauses; fails_when=that read waits for a command Chrome holds, so no resume reaches the server and the run fails (natively "Next declared stop could not be continued to: the earlier pauses of the browser could not be read (CDP Runtime.evaluate timed out)" after 20 s); why_new=no harness held the page's commands during a navigation, so every test answered that read at once; seam=holdNavigation with navigationHoldsRendererCommands, which holds Runtime and Debugger commands outside Chrome's IO channel list while Page.navigate is unanswered, as Chrome 154.0.8037.58 did in the QA VM experiment; no_claim=js-debug's proxy forwarding that command, other Chrome versions, or a navigation the page starts by itself (the native rerun covers the first)
 test('a server stop of the entry render that holds the page’s navigation continues to the browser stop after it, which pauses once the page commits', async (context) => {
   // Arrange: the page's navigation waits for the server's response, and the page holds its renderer's commands meanwhile

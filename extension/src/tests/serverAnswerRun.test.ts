@@ -332,6 +332,30 @@ test('a server that stands paused without a stop ends the entry load with the ti
   assert.doesNotMatch(failure, /15 minutes/)
 })
 
+// Value: protects=the learner of a project whose server never answers the first page: that is no line that did not run; fails_when=the stop is given up and the run ends 20 s later as a page that did not load; no_claim=why a server does not answer
+test('a server that never answers the page ends the run at a stop of its load, which is not told as missed', async (context) => {
+  // Arrange
+  const run = await runWithClock(context)
+  const { harness } = run
+  const prepared = harness.run.prepare()
+  await armedEntry(harness)
+  browserNetwork.asks(run)
+
+  // Act
+  run.pass(899)
+  const failuresBefore = [...harness.run.view().failures]
+  run.pass(2)
+
+  // Assert
+  await assert.rejects(prepared)
+  assert.deepEqual(failuresBefore, [])
+  assert.equal(harness.run.view().stopsNotReached, undefined)
+  assert.match(
+    harness.run.view().failures[0]!,
+    /^SERVER_STOP_NOT_REACHED: The page did not reach declared stop src\/theme\.ts:1 within 900 s of the entry navigation\..*had not answered \/reception after 15 minutes/,
+  )
+})
+
 // Value: protects=the same after the last stop of the entry page; fails_when=the timeout of the page load tells of the 15 minutes; no_claim=none
 test('a server that stands paused without a stop after the last stop ends the page load with the time that passed', async (context) => {
   // Arrange
