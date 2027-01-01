@@ -689,6 +689,8 @@ export async function nativeParticipantsHarness(
         earlyBrowserPause = 'sent'
         emitDeclaredPause('browser')
       }
+      // The run gives its page a size before the first navigation.
+      if (method === 'Emulation.setDeviceMetricsOverride') return {}
       // Chrome answers an empty list while the page's `Performance` domain is not enabled.
       if (method === 'Performance.getMetrics') return { metrics: [] }
       // The server module loads while the page is read before the input: the adapter announces the module and verifies its pending breakpoints.

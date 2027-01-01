@@ -27,6 +27,16 @@ const SHOW_RED_PAGE = `(async () => {
   return document.querySelector('header').getBoundingClientRect().bottom
 })()`
 
+/** Joins the image data of a PNG, which an encoder may spread over several chunks. */
+function imageDataOf(png: Buffer): Buffer {
+  const parts: Buffer[] = []
+  // Eight bytes of signature, then chunks: the length, the name, the data and a checksum.
+  for (let at = 8; at < png.length; at += 12 + png.readUInt32BE(at))
+    if (png.toString('latin1', at + 4, at + 8) === 'IDAT')
+      parts.push(png.subarray(at + 8, at + 8 + png.readUInt32BE(at)))
+  return Buffer.concat(parts)
+}
+
 // Value: protects=the recorded and the live page beside the source, where the pane is higher than wide: the page begins right below the pane's header, and in a low pane it stands in the middle with nothing cut off; fails_when=a picture wider than high floats in the middle of a high pane; seam=the editor's messages; no_claim=the editor's own pane (native check)
 test('real Chrome: a page that is wider than high begins at the top of a high pane and stands in the middle of a low one', async (context) => {
   // Arrange
@@ -50,10 +60,7 @@ test('real Chrome: a page that is wider than high begins at the top of a high pa
       clip: { x, y, width: 1, height: 1, scale: 1 },
     })
     const png = Buffer.from(shot.data, 'base64')
-    const start = png.indexOf('IDAT')
-    const [red, green] = inflateSync(
-      png.subarray(start + 4, start + 4 + png.readUInt32BE(start - 4)),
-    ).subarray(1)
+    const [red, green] = inflateSync(imageDataOf(png)).subarray(1)
     return red === 255 && green === 0
   }
   await sizePane(640, 1000)
