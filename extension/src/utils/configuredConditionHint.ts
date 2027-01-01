@@ -12,6 +12,9 @@ import type {
   ConfiguredDomFailure,
   RepositoryCondition,
 } from '../repositoryConfigSchemas'
+import type { PageSize } from '../runtimeSupport/utils/pageMetricsOf'
+
+import { hiddenControlHint } from './hiddenControlHint'
 
 type ConditionPhase = 'before' | 'after'
 
@@ -21,12 +24,14 @@ type ConditionPhase = 'before' | 'after'
  * @param phase - Whether the condition guards the input (`before`) or proves the result (`after`).
  * @param condition - The declared condition that failed; `undefined` when the click target itself failed.
  * @param failure - The failure the page reported for that condition.
+ * @param pageSize - The size of the page, given for the control of an operation alone.
  * @returns
  * - `text-mismatch` of a selector that matched several elements: the text rule, then how many matched, that none reads the expected text, the rule that one of them must, and what to correct
  * - `text-mismatch`: the text rule, followed for `surrounding-text` by the fix that fits the phase
  * - `attribute-mismatch` on a declared attribute condition: the before-input sentence for a before `value`, the entire-value sentence otherwise
  * - `click-target-missing`: that the action selector matched nothing, how many controls the page holds when the page reported it, and what to read
  * - `click-target-obscured`: that another element takes the click, and which element to name
+ * - `click-target-not-visible` of an operation: that the control exists, the size of the page, and how to take another
  * - Every other failure: `''`
  * @example
  * configuredConditionHint('before', { kind: 'text', selector: 'button', equals: 'Log in' }, { reason: 'text-mismatch' })
@@ -37,6 +42,7 @@ export function configuredConditionHint(
   phase: ConditionPhase,
   condition: RepositoryCondition | undefined,
   failure: ConfiguredDomFailure,
+  pageSize?: PageSize,
 ): string {
   if (failure.reason === 'text-mismatch')
     return textConditionHint(phase, failure)
@@ -46,6 +52,8 @@ export function configuredConditionHint(
     return clickTargetMissingHint(failure.candidates)
   if (failure.reason === 'click-target-obscured')
     return CLICK_TARGET_OBSCURED_HINT
+  if (failure.reason === 'click-target-not-visible')
+    return hiddenControlHint(pageSize)
   return ''
 }
 

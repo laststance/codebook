@@ -11,6 +11,7 @@ import {
   type PreparedOperation,
 } from './configuredOperations'
 import { StudyError } from './errors'
+import type { PageSize } from './runtimeSupport/utils/pageMetricsOf'
 import { throughOpenShadowRoots } from './utils/queryExtensionSurface'
 
 /** What an operation needs of the extension's surface; the executor's own session, deadlines and pause state. */
@@ -25,6 +26,8 @@ type ExtensionOperationSurface = {
   /** Whether selectors also look into open shadow roots, where a content script draws its own controls. */
   allowShadowDom: boolean
   pauseState: Pick<ExtensionPauseState, 'isPaused' | 'isExtensionPaused'>
+  /** The size of the run's page; absent for a popup. */
+  pageSize: PageSize | undefined
   /** Throws when the action's run is no longer current. */
   assertCurrent(): void
   sleep(delayMs: number): Promise<void>
@@ -93,6 +96,7 @@ export async function prepareExtensionOperation(
       isHeld: () => surface.pauseState.isPaused(),
       lastResumeAtMs: () => Number.NEGATIVE_INFINITY,
       pagePauseCount: () => 0,
+      ...(surface.pageSize && { pageSize: surface.pageSize }),
       readClickPoint: () =>
         Promise.reject(new Error('A pointer click is the executor’s own.')),
     },

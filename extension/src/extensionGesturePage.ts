@@ -4,10 +4,12 @@ import type { ResolvedExtensionGesture } from './chromeExtensionContracts'
 import type { ExtensionPauseState } from './chromeExtensionDebugger'
 import { EXTENSION_ELEMENT_NAME_LIMIT_CHARS } from './constants'
 import { StudyError } from './errors'
+import type { PageSize } from './runtimeSupport/utils/pageMetricsOf'
 import {
   describeGestureFindings,
   type GestureFindings,
 } from './utils/describeGestureFindings'
+import { hiddenControlHint } from './utils/hiddenControlHint'
 import { isFrameAtPoint } from './utils/isFrameAtPoint'
 import type { PagePoint } from './utils/locateDragInPage'
 import {
@@ -32,6 +34,8 @@ export type ExtensionGestureSurface = {
   sleep(delayMs: number): Promise<void>
   /** Hears the data of each drag that the page begins while interception is on. @returns What ends the listening. */
   onDragIntercepted(listener: (data: unknown) => void): () => void
+  /** The size of the run's page, for the words about a hidden element; absent for a popup. */
+  pageSize?: PageSize
   /** Hides in a name of the page what nobody may read. */
   shownText(text: string): string
 }
@@ -77,9 +81,13 @@ const UNREACHED_WORDS: Record<string, string> = {
   'element-detached': 'it is no longer on the page',
 }
 
-/** Says that the pointer does not reach an element, and why. Called for the refusals of a right click and of a drag. @example unreached('#tea', 'element-obscured') // => 'the pointer does not reach #tea: something else covers it.' */
-export const unreached = (selector: string, reason: string): string =>
-  `the pointer does not reach ${selector}: ${UNREACHED_WORDS[reason] ?? reason}.`
+/** Says that the pointer does not reach an element, and why; of a hidden one also at which size of the page. Called for the refusals of a click, a right click and a drag. @example unreached('#tea', 'element-obscured', undefined) // => 'the pointer does not reach #tea: something else covers it.' */
+export const unreached = (
+  selector: string,
+  reason: string,
+  pageSize: PageSize | undefined,
+): string =>
+  `the pointer does not reach ${selector}: ${UNREACHED_WORDS[reason] ?? reason}.${reason === 'element-has-no-size' ? hiddenControlHint(pageSize) : ''}`
 
 /** Names an action in a sentence for the learner. */
 const nameOf = ({ index, title }: ResolvedExtensionGesture): string =>

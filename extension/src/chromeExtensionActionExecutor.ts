@@ -23,7 +23,7 @@ import {
 import type { CdpSessionId } from './domainTypes'
 import { StudyError } from './errors'
 import { isExtensionGesture, prepareExtensionGesture } from './extensionGesture'
-import type { ExtensionGestureSurface } from './extensionGesturePage'
+import { unreached, type ExtensionGestureSurface } from './extensionGesturePage'
 import {
   isExtensionOperation,
   isSecretInputRefusal,
@@ -38,6 +38,7 @@ import {
   unreadStateNote,
   type ExtensionToolbarAction,
 } from './extensionToolbarAction'
+import type { PageSize } from './runtimeSupport/utils/pageMetricsOf'
 import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
 import { describeTypedField } from './utils/describeTypedField'
 import { frameDocumentOf } from './utils/frameDocumentOf'
@@ -113,6 +114,8 @@ export type ExtensionExecutorInput = {
   surfaceOrigin?: string
   /** Expected surface URL (used to verify committed document identity on `reload`). */
   surfaceUrl?: string
+  /** The size of the run's page, for the words about a hidden element; absent for a popup, which takes no other. */
+  pageSize?: PageSize
   /** When true (`content-script` surface), element selection and input inspection traverse open shadow roots. */
   allowShadowDom?: boolean
   /** Called right before `Page.reload` is sent on the wire so pauses racing ahead of `Page.frameNavigated` carry the post-reload generation. */
@@ -379,7 +382,11 @@ class ClickExecution {
   ): StudyError {
     // Once an input had an effect the extension may have reacted: the failure is partial, not a refusal that consumes nothing.
     if (this.hadEffect()) return this.partialAt(step)
-    const message = `No element matches ${selector} in the extension surface.`
+    // A hidden element is there, and only a page can have another size.
+    const message =
+      reason === 'element-has-no-size' && this.input.pageSize
+        ? `The click was not sent: ${unreached(selector, reason, this.input.pageSize)}`
+        : `No element matches ${selector} in the extension surface.`
     // The reason is detail for the cause; the sentence stays the fixed contract text.
     return new StudyError(
       'SELECTOR_NOT_FOUND',
@@ -794,6 +801,7 @@ class ClickExecution {
         origin: this.origins[0]!,
         allowShadowDom: this.input.allowShadowDom === true,
         pauseState: this.input.pauseState,
+        pageSize: this.input.pageSize,
         assertCurrent: () => this.input.assertActionCurrent(),
         sleep: (delayMs) => Promise.race([delay(delayMs), this.dialogFailed]),
       })
@@ -859,8 +867,9 @@ class ClickExecution {
 
   /** What a gesture reaches the page through: this action's step rules, its dialog and its run's end. */
   private gestureSurface(): ExtensionGestureSurface {
-    const { cdp, pauseState, surfaceSessionId } = this.input
+    const { cdp, pageSize, pauseState, surfaceSessionId } = this.input
     return {
+      ...(pageSize && { pageSize }),
       send: (method, params) => this.send(method, params),
       select: (selector, contextId) => this.select(selector, contextId),
       notFound: (selector) => this.selectorFailure(selector, 'click'),

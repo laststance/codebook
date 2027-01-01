@@ -7,6 +7,7 @@ import {
   type OperationPort,
 } from '../../configuredOperations'
 import type { RepositoryOperation } from '../../repositoryConfigSchemas'
+import type { PageSize } from '../../runtimeSupport/utils/pageMetricsOf'
 import { configuredDomExpression } from '../../utils/configuredDomExpression'
 import { configuredScrollExpression } from '../../utils/configuredScrollExpression'
 
@@ -26,8 +27,9 @@ export async function readPage(
 }
 
 /** Builds the port a run gives the engine; its click step scrolls and reads the point with the run's own expressions. */
-function portOf(page: RealChromePage): OperationPort {
+function portOf(page: RealChromePage, pageSize?: PageSize): OperationPort {
   return {
+    ...(pageSize && { pageSize }),
     pageCdp: async () => page.cdp,
     origins: () => [page.origin],
     assertCurrent: (): void => {},
@@ -51,6 +53,7 @@ function portOf(page: RealChromePage): OperationPort {
  * @param page - The fixture page.
  * @param operation - The declared operation.
  * @param learnerSecret - What the learner typed, for a `secret: "ask-learner"` text.
+ * @param pageSize - The size that the run gave its page, which a refusal names.
  * @returns `sent`, or the refusal's code and message.
  * @example await sendOperation(page, { kind: 'text', title: 'Find', selector: '#find', text: 'milk' }) // => 'sent'
  */
@@ -58,9 +61,10 @@ export async function sendOperation(
   page: RealChromePage,
   operation: RepositoryOperation,
   learnerSecret?: string,
+  pageSize?: PageSize,
 ): Promise<string> {
   try {
-    const prepared = await prepareOperation(portOf(page), {
+    const prepared = await prepareOperation(portOf(page, pageSize), {
       index: 1,
       total: 1,
       operation,

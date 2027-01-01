@@ -37,7 +37,7 @@ async function prepareRightClick(
   if (!centre.ready)
     throw gestureRefusal(
       gesture,
-      unreached(gesture.selector, centre.reason),
+      unreached(gesture.selector, centre.reason, surface.pageSize),
       centre.reason,
     )
   const isOverFrame = await page.isFrameAt(elementId, centre)

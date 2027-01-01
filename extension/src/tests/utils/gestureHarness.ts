@@ -10,6 +10,10 @@ import type {
 } from '../../chromeExtensionContracts'
 import { ExtensionPauseSet } from '../../chromeExtensionPauseSet'
 import type { StudyError } from '../../errors'
+import {
+  pageMetricsOf,
+  type PageSize,
+} from '../../runtimeSupport/utils/pageMetricsOf'
 import { waitUntil } from '../../runtimeSupport/utils/waitUntil'
 
 import { openRealChromePage } from './realChromePage'
@@ -160,6 +164,9 @@ export async function openGesturePage(
         })
       ).result.value,
     resume: (): Promise<void> => cdp.request('Debugger.resume', {}),
+    /** Gives the page a size, as a run does before it opens. */
+    setSize: (size: PageSize): Promise<void> =>
+      cdp.request('Emulation.setDeviceMetricsOverride', pageMetricsOf(size)),
     /** Opens an empty page in front of this one, as an extension does that shows a page of its own. */
     async coverWithAnotherPage(): Promise<void> {
       const { targetId } = await cdp.request('Target.createTarget', {

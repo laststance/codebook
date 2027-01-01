@@ -259,7 +259,7 @@ test('a key refused because it would go to a text field leaves the run open, and
     message:
       'Operation 2 (Open palette) was not sent: the key would go to the focused <input type="text" id="q" name="q">, a text-entry control. Declare operations[1].selector as that control if the key is meant for it; otherwise add an earlier click on a non-text element to move focus away.',
     sent: 'not-sent',
-    next: 'Nothing was sent and the run is ready for operation 2. Do not start a new run: call codebook_action with action repository-operation, a new key and correctedSelector, the selector of the control this operation is meant for. Everything else of the operation stays as declared. If no selector can do it, stop the run.',
+    next: 'Nothing was sent and the run is ready for operation 2. Do not start a new run for another selector: call codebook_action with action repository-operation, a new key and correctedSelector, the selector of the control this operation is meant for. Everything else of the operation stays as declared. If no selector can do it, stop the run.',
   })
   assert.equal(waiting.status, 'ready')
   assert.equal(waiting.nextAction, 'repository-operation')

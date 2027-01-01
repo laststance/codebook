@@ -15084,13 +15084,14 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       pagePauseCount: () => this.pagePauseCount,
       openAddress: async (url) =>
         this.addressOpening.open(await this.ownedPageCdp(), url),
+      pageSize: this.pageSize(),
       readClickPoint: async (selector) => {
         const scrolled = await this.scrollTargetIntoView(selector)
         const target = await this.readConditions([], selector)
         this.alive()
         if (!target.ready)
           throw new Error(
-            `${selector} is not a unique visible enabled target (${target.failure?.reason ?? 'unavailable'}).${target.failure ? configuredConditionHint('before', undefined, target.failure) : ''}`,
+            `${selector} is not a unique visible enabled target (${target.failure?.reason ?? 'unavailable'}).${target.failure ? configuredConditionHint('before', undefined, target.failure, this.pageSize()) : ''}`,
           )
         return clickPoint(target, scrolled)
       },

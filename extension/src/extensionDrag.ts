@@ -22,6 +22,7 @@ import {
   type ExtensionGestureSurface,
   type PreparedExtensionGesture,
 } from './extensionGesturePage'
+import type { PageSize } from './runtimeSupport/utils/pageMetricsOf'
 import { locateClickCentre } from './utils/locateClickCentre'
 import {
   locateDragInPage,
@@ -48,6 +49,7 @@ const targetPlaceSchema = z.enum(['there', 'moved', 'gone'])
 function unreachableDrag(
   gesture: Extract<ResolvedExtensionGesture, { kind: 'drag' }>,
   places: Extract<DragPlaces, { ready: false }>,
+  pageSize: PageSize | undefined,
 ): StudyError {
   const at = ({ x, y }: PagePoint): string =>
     `${Math.round(x)}, ${Math.round(y)}`
@@ -60,7 +62,7 @@ function unreachableDrag(
   const selector = places.about === 'start' ? gesture.selector : gesture.to
   return gestureRefusal(
     gesture,
-    unreached(selector, places.reason),
+    unreached(selector, places.reason, pageSize),
     places.reason,
   )
 }
@@ -336,7 +338,7 @@ export async function prepareDrag(
       [{ objectId: targetId }],
     ),
   )
-  if (!places.ready) throw unreachableDrag(gesture, places)
+  if (!places.ready) throw unreachableDrag(gesture, places, surface.pageSize)
   const { start, end } = places
   if (
     Math.hypot(end.x - start.x, end.y - start.y) < EXTENSION_DRAG_SAME_PLACE_PX

@@ -127,8 +127,46 @@ test('the view shows a page at its declared size and a popup at its own', async 
     viewportCalls.find(([name]) => name === 'attachSurface')?.[1]
   assert.deepEqual(shownIn(page), viewport)
   assert.equal(shownIn(popup), 'popup')
+  assert.equal(popup.executorInput.current?.pageSize, undefined)
   await page.run.stop()
   await popup.run.stop()
+})
+
+// Value: protects=the replay of an extension's page can say at which size it ran; fails_when=the run keeps the declared size to itself, or tells one that nobody declared; seam=the harness's history starter; no_claim=the saved bytes (chromeExtensionHistoryFormats.test.ts)
+test('a run tells its history the declared size of the page, and nothing when none is declared', async () => {
+  // Arrange
+  const told: { viewport?: object }[] = []
+  const pageOf = (size: object): ReturnType<typeof createRunHarness> =>
+    createRunHarness({
+      resolved: resolvedHarnessRun({
+        surface: { kind: 'page', path: 'options.html' },
+        ...size,
+      }),
+      beginHistory: async (identity) => {
+        told.push(identity)
+        return undefined
+      },
+    })
+  const declared = pageOf({ viewport: { width: 390, height: 844 } })
+  const ordinary = pageOf({})
+  // Act
+  await declared.run.prepare()
+  await ordinary.run.prepare()
+  // Assert
+  assert.deepEqual(
+    told.map((identity) => identity.viewport ?? 'none told'),
+    [{ width: 390, height: 844 }, 'none told'],
+  )
+  assert.deepEqual(declared.executorInput.current?.pageSize, {
+    width: 390,
+    height: 844,
+  })
+  assert.deepEqual(ordinary.executorInput.current?.pageSize, {
+    width: 1280,
+    height: 800,
+  })
+  await declared.run.stop()
+  await ordinary.run.stop()
 })
 
 // Value: protects=a question about what an extension does as it opens ends whole: the run needs no made-up click, reads its result by itself and says what the opening changed; fails_when=the run waits for a click that nobody declared, the chat has to stop it and the replay reads as partial, or the result is compared with a state after the opening; seam=the harness's document and debugger; no_claim=what a real popup draws

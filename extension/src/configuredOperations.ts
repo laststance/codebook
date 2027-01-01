@@ -20,6 +20,7 @@ import type { OperationConfirmationFact } from './operationsConfirmationTypes'
 import type { RepositoryOperation } from './repositoryConfigSchemas'
 import type { Cdp as CdpChannel } from './runtimeSupport/cdp'
 import { CdpRequestTimeoutError } from './runtimeSupport/utils/cdpRequestTimeoutError'
+import type { PageSize } from './runtimeSupport/utils/pageMetricsOf'
 import {
   typeKeyByKey,
   TypingStoppedError,
@@ -34,6 +35,7 @@ import {
   describePressRefusal,
   type PressElementIdentity,
 } from './utils/describePressRefusal'
+import { hiddenControlHint } from './utils/hiddenControlHint'
 import {
   type pointerAtMiddleOf,
   withPointerAtMiddle,
@@ -129,6 +131,8 @@ export interface OperationPort {
   pagePauseCount(): number
   /** Loads an address of the application in the page and waits until its document stands; returns why none came ({@link AddressOpening}). Only a run whose operations can open an address has it. */
   openAddress?(url: string): Promise<string | undefined>
+  /** The size of the page, for the words about a hidden control; absent for a surface that takes no other. */
+  pageSize?: PageSize
   /** Scrolls the click target into view and reads its centre, as every click of the run does; throws the run's own sentence when the target is missing, hidden, disabled or obscured. */
   readClickPoint(selector: string): Promise<{ x: number; y: number }>
 }
@@ -828,7 +832,7 @@ export async function prepareOperation(
     if (!description.ready)
       throw new OperationRefusal(
         'INPUT_NOT_ACCEPTED',
-        `Operation ${index} (${operation.title}) was not sent: the control at ${operation.selector} is not available (${description.reason ?? 'unavailable'}).`,
+        `Operation ${index} (${operation.title}) was not sent: the control at ${operation.selector} is not available (${description.reason ?? 'unavailable'}).${description.reason === 'control-not-visible' ? hiddenControlHint(port.pageSize) : ''}`,
         { operationIndex: index, path: configPath('selector') },
       )
     const prepared = await prepareControlOperation(port, {
@@ -1544,6 +1548,8 @@ type PressFocusReading = z.infer<typeof pressFocusSchema>
 /** The operation a press send and its refusals are about. */
 type PressContext = {
   index: number
+  /** {@link OperationPort.pageSize} */
+  pageSize: PageSize | undefined
   operation: Extract<RepositoryOperation, { kind: 'press' }>
   event: PressKeyEvent
 }
@@ -1636,7 +1642,7 @@ function pressTargetRefusalOf(
       : `${operation.selector} is not a unique visible enabled target on the page (${reason})`
   return new OperationRefusal(
     'INPUT_NOT_ACCEPTED',
-    `Operation ${index} (${operation.title}) was not sent: ${what}.`,
+    `Operation ${index} (${operation.title}) was not sent: ${what}.${reason === 'target-not-visible' ? hiddenControlHint(context.pageSize) : ''}`,
     {
       operationIndex: index,
       path: operation.selector === undefined ? path : `${path}.selector`,
@@ -1699,7 +1705,12 @@ async function preparePressOperation(
       `Operation ${index} (${operation.title}) was not sent: ${parsed.message}`,
       { operationIndex: index, path: `operations[${index - 1}].key` },
     )
-  const context: PressContext = { index, operation, event: parsed.event }
+  const context: PressContext = {
+    index,
+    operation,
+    event: parsed.event,
+    pageSize: port.pageSize,
+  }
   const reading = await readPressFocus(port, operation.selector, false)
   const refusal = refusalReasonOfPressReading(
     reading,
