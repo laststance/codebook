@@ -4688,11 +4688,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     adapter: DevelopmentServerAdapter,
     ownedOrigin: string,
   ): Promise<void> {
-    // Read now, while the entry page is the only one Next compiled: a page opened later would hide which one answered the entry path.
-    if (this.pagesRun)
-      this.pageStops?.nameEntryPage(this.pagesRun.route, 'pages')
-    else if (adapter.name === 'next-dev-webpack')
-      this.pageStops?.nameEntryPage(await this.entryRoutePattern())
+    await this.nameEntryPage(adapter)
     for (const [index, stop] of configuredStops(
       this.definition.configuration,
     ).entries()) {
@@ -4706,6 +4702,23 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
     // The server was attached before the stops were sealed, so the modules it parsed meanwhile were announced to a run with no stop to bind them to.
     if (this.serverSelectedEarly) this.rebindKnownServerScripts()
+  }
+
+  /**
+   * Reads which page answered the entry path and tells it to the stops that wait for that page.
+   * Called by {@link sealStopsInOrder}, while the entry page is the only one Next compiled: a page opened later would hide which one answered.
+   * @param adapter - The run's development-server adapter.
+   * @example await this.nameEntryPage(adapter)
+   */
+  private async nameEntryPage(
+    adapter: DevelopmentServerAdapter,
+  ): Promise<void> {
+    if (this.pagesRun)
+      return this.pageStops?.nameEntryPage(this.pagesRun.route, 'pages')
+    if (adapter.name !== 'next-dev-webpack') return
+    // Read for every run: the judgement of a render asks for it later, also without stops that wait for their page.
+    const route = await this.entryRoutePattern()
+    this.pageStops?.nameEntryPage(route)
   }
 
   /**
@@ -19922,7 +19935,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // What an earlier deadline measured says nothing about the API process now: each deadline that names an API stop reads it again.
     this.apiProcessAtExpiry = undefined
     // Read before the text is composed: composing it records the failure's fields.
-    const unreached = this.stopsToGiveUp()
+    const unreached = this.unreachedStops()
     const text = this.expiredDeadlineText(reason, milliseconds)
     if (!this.isApiProcessReadWanted) {
       this.endExpiredWait(text, unreached)
@@ -19948,7 +19961,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       }
       this.apiProcessAtExpiry = state
       // The text is composed again with the state, which an API stop's failure then carries.
-      const stillUnreached = this.stopsToGiveUp()
+      const stillUnreached = this.unreachedStops()
       this.endExpiredWait(
         this.expiredDeadlineText(reason, milliseconds),
         stillUnreached,
@@ -20051,7 +20064,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Ends a wait whose deadline expired, called by {@link expireProgressDeadline}: an operation that is done but for its declared stops goes on without them, every other wait ends the run.
    * @param text - The failure's text, as composed for the deadline.
-   * @param unreached - The stops the run can go on without ({@link stopsToGiveUp}), read before the text was composed.
+   * @param unreached - The stops the run can go on without ({@link unreachedStops}), read before the text was composed.
    * @example this.endExpiredWait('Operation 3 reached no verified pause: …', [stop]) // the run checks operation 3's after instead of failing
    */
   private endExpiredWait(
@@ -20077,14 +20090,22 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.track(this.stopRelease)
   }
   /**
-   * Lists the declared stops of the operation under way, or of the load of the entry page ({@link EntryLoad.stopsToGiveUp}), that the run can go on without, once their wait is over: its input was sent, acknowledged and checked, nothing is paused or being resumed, and only its stops are missing.
-   * Why it exists: a line that did not run is an answer to the learner's question, not a failure of the run (Cycle 0204); while anything is paused the page did not go on, so nothing can be said and the run ends as before. Called by {@link expireProgressDeadline}.
+   * Lists the declared stops that the run can go on without once a wait is over: those of the load of the entry page ({@link EntryLoad.stopsToGiveUp}), or of the operation under way ({@link stopsToGiveUp}).
+   * Called by {@link expireProgressDeadline}.
+   * @example this.unreachedStops()[0]?.place // => 'src/item-row.tsx:8'
+   */
+  private unreachedStops(): UnreachedStop[] {
+    return this.entryLoad.isUnderWay
+      ? this.entryLoad.stopsToGiveUp('not-hit')
+      : this.stopsToGiveUp()
+  }
+  /**
+   * Lists the declared stops of the operation under way that the run can go on without, once their wait is over: its input was sent, acknowledged and checked, nothing is paused or being resumed, and only its stops are missing.
+   * Why it exists: a line that did not run is an answer to the learner's question, not a failure of the run (Cycle 0204); while anything is paused the page did not go on, so nothing can be said and the run ends as before. Called by {@link unreachedStops}.
    * @returns The stops of that operation not reached yet, each with the way to say why; empty when the wait was for something else, or in a run of version 1 or 2.
    * @example this.stopsToGiveUp()[0]?.explain(new Set([3])) // { reason: 'Declared stop src/item-row.tsx:8 was not reached …' }
    */
   private stopsToGiveUp(): UnreachedStop[] {
-    if (this.entryLoad.isUnderWay)
-      return this.entryLoad.stopsToGiveUp('not-hit')
     const index = this.operationsAccepted,
       record = this.operationRecords[index - 1]
     if (
@@ -20215,9 +20236,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /**
    * Gives up the stops their operation did not reach and goes on with the operation: retires their breakpoints, asks each participant once more for a pause made before that, then lists the stops as not reached and lets {@link settleOperation} check the operation's `after`, or the page load to its end.
    * A stop that is hit during the release was reached after all, also while the run stands at another one or has yet to find out whose the pause is ({@link untilPausesAreJudged}): only the others are listed, with what is true once that is known, and its pause is handled as usual. A stop that waits for one of them on its line keeps its turn. A server stop's pause needs its registration, so a hit in the moment the release removes it ends the run, which says why ({@link StopBinding.registrationFailure}). A pause that is no declared stop's leaves nothing to say about the others, whose breakpoints are gone, so the run fails as the deadline said.
-   * @param unreached - The stops, from {@link stopsToGiveUp}.
+   * @param unreached - The stops, from {@link unreachedStops}.
    * @param failureText - Records the failure's fields and gives its text, used when the release cannot be confirmed.
-   * @example await this.releaseUnreachedStops(this.stopsToGiveUp(), () => 'Operation 3 reached no verified pause: …')
+   * @example await this.releaseUnreachedStops(this.unreachedStops(), () => 'Operation 3 reached no verified pause: …')
    */
   private async releaseUnreachedStops(
     unreached: readonly UnreachedStop[],
@@ -20321,23 +20342,24 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     }
     await this.pageStops?.endStarts()
     // Events of one connection keep their order: a pause made before the retirement has arrived once the participant answered.
-    for (const name of new Set(
-      inModules.map(({ participant }) => participant),
-    )) {
-      const cdp = this.participants[name].cdp!
-      await (name === 'browser'
-        ? cdp.requestQuietly(
-            'Performance.getMetrics',
-            undefined,
-            PAGE_REQUEST_FLUSH_TIMEOUT_MS,
-          )
-        : cdp.requestQuietly(
-            'Runtime.evaluate',
-            { expression: '0' },
-            PAGE_REQUEST_FLUSH_TIMEOUT_MS,
-          ))
-    }
+    for (const name of new Set(inModules.map(({ participant }) => participant)))
+      await this.untilAnswered(name)
     this.alive()
+  }
+  /** Waits for an answer of a participant to a question that changes nothing. Called by {@link disarmUnreachedStops}. @example await this.untilAnswered('server') */
+  private async untilAnswered(name: Participant): Promise<void> {
+    const cdp = this.participants[name].cdp!
+    await (name === 'browser'
+      ? cdp.requestQuietly(
+          'Performance.getMetrics',
+          undefined,
+          PAGE_REQUEST_FLUSH_TIMEOUT_MS,
+        )
+      : cdp.requestQuietly(
+          'Runtime.evaluate',
+          { expression: '0' },
+          PAGE_REQUEST_FLUSH_TIMEOUT_MS,
+        ))
   }
   /**
    * Reads whether the API process is paused, within {@link API_PROCESS_PROBE_MS}, for {@link expireProgressDeadline}; an answer after the bound is ignored.

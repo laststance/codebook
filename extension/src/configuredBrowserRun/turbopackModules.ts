@@ -50,6 +50,12 @@ const isFirstRunOf = (
   pause: HeldPause['event'],
 ): boolean => proven !== undefined && isOwnModuleLoading(proven.place, pause)
 
+/** Whether that is the first run for a page: a route handler, the proxy and the drawing of the HTML have copies of the file in layers of their own. */
+const isFirstRunForPage = (
+  proven: ProvenModule | undefined,
+  pause: HeldPause['event'],
+): boolean => proven?.bundlerLayer === 'app-rsc' && isFirstRunOf(proven, pause)
+
 /**
  * Knows the modules of a run on Turbopack by what ran: the script that paused, the map beside it, and Next's own frames below the learner's code.
  *
@@ -178,10 +184,7 @@ export class TurbopackModules implements PausedModules {
         reason: ran.reason,
         detail: String(answer),
         isFirstRun:
-          ran.reason === 'module-loading' &&
-          // A route handler, the proxy and the drawing of the HTML have copies of the file in layers of their own.
-          proven?.bundlerLayer === 'app-rsc' &&
-          isFirstRunOf(proven, pause),
+          ran.reason === 'module-loading' && isFirstRunForPage(proven, pause),
         sender,
       }
     return ran.execution === 'route-handler'

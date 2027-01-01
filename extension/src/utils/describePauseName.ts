@@ -162,6 +162,12 @@ function kindOfPause(
   return execution === 'proxy' ? guardKindOf(input.path) : 'Server render'
 }
 
+/** What runs as a page loads without an operation before it. */
+const NAMED_BY_LOAD: ReadonlySet<ServerPauseExecution> = new Set([
+  'server-render',
+  'proxy',
+])
+
 /**
  * Picks the state word of a server pause: `After operation <k>`, `Preparation` for Codebook's own request (the learner's page load had not happened yet), `Page load` for a render or the proxy, none for a server action that follows no operation.
  * Called by {@link describePauseName}.
@@ -181,7 +187,7 @@ function stateOfPause(
   // `Operation 0` never appears: an entry-load pause (no operation, or 0) reads Page load.
   if (input.operationIndex !== undefined && input.operationIndex >= 1)
     return `After operation ${input.operationIndex}`
-  if (execution !== 'server-render' && execution !== 'proxy') return undefined
+  if (!NAMED_BY_LOAD.has(execution)) return undefined
   return input.attribution === 'preparation' ? 'Preparation' : 'Page load'
 }
 

@@ -149,12 +149,13 @@ async function routeFromPageModuleFrame(
   const read = await readManifest()
   if (read.status === 'timeout') return { status: 'timeout' }
   if (read.status === 'failed' || read.value === undefined) return NO_ROUTE
-  const entries = Object.entries(read.value)
-  for (const compiledPath of compiledPaths) {
-    const route = entries.find(([, compiled]) => compiled === compiledPath)?.[0]
-    if (route !== undefined) return { status: 'route', route }
-  }
-  return NO_ROUTE
+  const routes = new Map(
+    Object.entries(read.value).map(([route, compiled]) => [compiled, route]),
+  )
+  const nearest = compiledPaths.find((path) => routes.has(path))
+  return nearest === undefined
+    ? NO_ROUTE
+    : { status: 'route', route: routes.get(nearest)! }
 }
 
 /**

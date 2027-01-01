@@ -1,6 +1,8 @@
 import type { ConfiguredBrowserRun } from '../configuredBrowserRun'
 import type { OperationFailure } from '../runtime'
 
+import type { ServerAnswerWait } from './serverAnswerWait'
+
 /**
  * What {@link EntryLoad} reads and calls on the run it was cut out of.
  *
@@ -37,7 +39,7 @@ export interface EntryLoadHost {
   readonly preparationCoveredStops: ConfiguredBrowserRun['preparationCoveredStops']
   readonly progressDeadline: ConfiguredBrowserRun['progressDeadline']
   readonly requireCdp: ConfiguredBrowserRun['requireCdp']
-  readonly serverAnswer: ConfiguredBrowserRun['serverAnswer']
+  readonly serverAnswer: ServerAnswerWait
   readonly status: ConfiguredBrowserRun['status']
   readonly stopBinding: ConfiguredBrowserRun['stopBinding']
   readonly stopIndex: ConfiguredBrowserRun['stopIndex']

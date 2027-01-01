@@ -1219,14 +1219,26 @@ export class PageStops {
     if (RENDER_LAYERS.has(layer))
       return this.judgeRender(entry, module, event, held, moment)
     return DATA_LAYERS.has(layer) && entry.router === 'pages'
-      ? (this.judgeBeforePage(entry, module, held) ??
-          this.judgeData(entry, held, moment))
+      ? this.judgePagesServer(entry, module, held, moment)
       : { action: 'resume', reason: 'other-page' }
+  }
+
+  /** Decides what a hit in the server code of a page of the Pages Router is. Called by {@link judgeServer}. */
+  private async judgePagesServer(
+    entry: PageStop,
+    module: FoundModule,
+    held: HeldPause,
+    moment: PageMoment | undefined,
+  ): Promise<PausedHit | ResumedHit> {
+    return (
+      this.judgeBeforePage(entry, module, held) ??
+      this.judgeData(entry, held, moment)
+    )
   }
 
   /**
    * Judges what a stop can meet before its page is asked for: the first run of its file, which does not come again, and otherwise a request of Codebook's own, as every one is until then.
-   * Called by {@link judgeServer} and {@link judgeGuard}; a page of the App Router is judged by who calls its code ({@link judgeOwnRequest}).
+   * Called by {@link judgePagesServer} and {@link judgeGuard}; a page of the App Router is judged by who calls its code ({@link judgeOwnRequest}).
    * @returns The verdict; `undefined` where the page's own request decides.
    */
   private judgeBeforePage(

@@ -36,6 +36,40 @@ function requestOf(value: unknown): GuardedRequest | undefined {
     : { ...request, address: pageAddressOfData(request.address) }
 }
 
+/** Lists what an object of the paused server holds, its scopes included; nothing for one that is not there. Called by {@link edgeModulesOf}. @example await partsOf(cdp, '12') // => [{ name: '[[Scopes]]', id: '13', says: 'Scopes[3]' }, …] */
+async function partsOf(
+  cdp: AskedCdp,
+  objectId: string | undefined,
+): Promise<{ name: string; id?: string; says?: string }[]> {
+  if (objectId === undefined) return []
+  const { result, internalProperties = [] } = await cdp.requestQuietly(
+    'Runtime.getProperties',
+    { objectId, ownProperties: true },
+  )
+  return [...result, ...internalProperties].map(({ name, value }) => ({
+    name,
+    id: value?.objectId,
+    says: value?.description,
+  }))
+}
+
+/** Finds the list of the modules that Turbopack's Edge runtime has loaded, in the scopes of its loader. Called by {@link valueOfEdgeStore}. @returns The list's id for the inspector; `undefined` outside this runtime. */
+async function edgeModulesOf(
+  cdp: AskedCdp,
+  loaderId: string | undefined,
+): Promise<string | undefined> {
+  const loader = await partsOf(cdp, loaderId)
+  const scopes = loader.find(({ name }) => name === '[[Scopes]]')
+  for (const { id, says } of await partsOf(cdp, scopes?.id)) {
+    // The globals of the runtime are a scope too, with hundreds of names that are not asked for.
+    if (!says?.startsWith('Closure')) continue
+    const held = await partsOf(cdp, id)
+    const list = held.find(({ name }) => EDGE_MODULE_LISTS.has(name))
+    if (list?.id !== undefined) return list.id
+  }
+  return undefined
+}
+
 /**
  * Asks Next's store in Turbopack's Edge runtime, which has no `require` that leads to it: the store stands among the modules that the runtime has loaded, and their list in the scope of the function that takes new ones.
  * Called by {@link readGuardedRequest} where nothing else answered.
@@ -48,35 +82,20 @@ async function valueOfEdgeStore(
   cdp: AskedCdp,
   callFrameId: string,
 ): Promise<unknown> {
-  const partsOf = async (objectId: string | undefined) =>
-    objectId === undefined
-      ? { result: [], internalProperties: [] }
-      : await cdp.requestQuietly('Runtime.getProperties', {
-          objectId,
-          ownProperties: true,
-        })
   const loader = await cdp.requestQuietly('Debugger.evaluateOnCallFrame', {
     callFrameId,
     expression: EDGE_LOADER_EXPRESSION,
     silent: true,
   })
-  const { internalProperties = [] } = await partsOf(loader.result.objectId)
-  const scopes = internalProperties.find(({ name }) => name === '[[Scopes]]')
-  for (const scope of (await partsOf(scopes?.value?.objectId)).result) {
-    // The globals of the runtime are a scope too, with hundreds of names that are not asked for.
-    if (scope.value?.description?.startsWith('Closure') !== true) continue
-    const known = await partsOf(scope.value.objectId)
-    const modules = known.result.find(({ name }) => EDGE_MODULE_LISTS.has(name))
-    if (modules?.value?.objectId === undefined) continue
-    const answer = await cdp.requestQuietly('Runtime.callFunctionOn', {
-      objectId: modules.value.objectId,
-      functionDeclaration: EDGE_STORE_REQUEST_FUNCTION,
-      returnByValue: true,
-      silent: true,
-    })
-    return answer.result.value
-  }
-  return undefined
+  const modules = await edgeModulesOf(cdp, loader.result.objectId)
+  if (modules === undefined) return undefined
+  const answer = await cdp.requestQuietly('Runtime.callFunctionOn', {
+    objectId: modules,
+    functionDeclaration: EDGE_STORE_REQUEST_FUNCTION,
+    returnByValue: true,
+    silent: true,
+  })
+  return answer.result.value
 }
 
 /**

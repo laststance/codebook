@@ -133,6 +133,21 @@ function assertRouteHandlerObservation(
     )
 }
 
+/** Checks one of the first page, which belongs to no operation. Called by {@link assertGuardObservation}. @throws When it names one, or its attribution does. */
+function assertGuardObservationAtEntry({
+  attribution,
+  operationIndex,
+}: Observation): void {
+  if (
+    operationIndex !== undefined ||
+    attribution === undefined ||
+    attribution === 'after-operation'
+  )
+    throw new Error(
+      'A proxy observation of the first page is attributed to its load, or unconfirmed, and has no operationIndex.',
+    )
+}
+
 /**
  * Checks an observation in the project's proxy or middleware (format 35) against the group of its stop: it serves a visit that operation k >= 1 led to, so it is attributed after that operation, or unconfirmed, and has no module scope. At the load of the first page it belongs to no operation, and a line that runs as the file is loaded has a module scope.
  * That only a run that names pages has one, {@link assertGuardedVisitFields} checks.
@@ -142,18 +157,8 @@ function assertRouteHandlerObservation(
  * @example assertGuardObservation({ execution: 'proxy', attribution: 'after-operation', operationIndex: 1 }, 1)
  */
 function assertGuardObservation(observation: Observation, group: number): void {
+  if (group === 0) return assertGuardObservationAtEntry(observation)
   const { attribution, operationIndex, scope } = observation
-  if (group === 0) {
-    if (
-      operationIndex !== undefined ||
-      attribution === undefined ||
-      attribution === 'after-operation'
-    )
-      throw new Error(
-        'A proxy observation of the first page is attributed to its load, or unconfirmed, and has no operationIndex.',
-      )
-    return
-  }
   if (
     operationIndex !== group ||
     (attribution !== 'after-operation' && attribution !== 'unconfirmed') ||

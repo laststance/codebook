@@ -171,7 +171,7 @@ export class EntryLoad {
 
   /**
    * Lists the stops of the load that the run can go on without, once their wait is over: those on the server, whose time ends with the load of the page, else those of the page, which have 20 s more.
-   * Called by {@link ConfiguredBrowserRun.stopsToGiveUp} for a deadline that expired, and by {@link noteCompleted}.
+   * Called by {@link ConfiguredBrowserRun.unreachedStops} for a deadline that expired, and by {@link noteCompleted}.
    * @param how - How the stops on the server were missed.
    * @returns The stops, each with the way to say why; none while anything is paused, and for a page that the server never answered or that never loaded, which ends the run.
    * @example entryLoad.stopsToGiveUp('load-first')[0]?.place // => 'app/shop/page.tsx:12'
@@ -478,10 +478,6 @@ export class EntryLoad {
   private timeoutText(): string {
     const { host, state } = this
     const lastPausedStop = state?.pausedStops.at(-1)
-    const since =
-      lastPausedStop === undefined
-        ? 'after Codebook went on without its declared stops'
-        : 'after its last entry-load pause'
     host.noteOperationFailure({
       code: 'ENTRY_LOAD_TIMEOUT',
       operationIndex: 0,
@@ -500,13 +496,22 @@ export class EntryLoad {
     })
     return formatRefusalFailure(
       'ENTRY_LOAD_TIMEOUT',
-      host.serverAnswer.isOverdue
-        ? `The entry page did not finish loading ${since}. ${host.unansweredServerWords()}`
-        : `The entry page did not finish loading within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s ${
-            host.serverAnswer.wasAnsweredFor(ACTIVE_TIMEOUT_MS)
-              ? "of the server's answer"
-              : since
-          }. Start a new run; if it repeats, check the app's own output.`,
+      this.timeoutWords(
+        lastPausedStop === undefined
+          ? 'after Codebook went on without its declared stops'
+          : 'after its last entry-load pause',
+      ),
     )
+  }
+
+  /** Says since when the page did not load: a server that still works on it is told as such, and one that answered late from its answer on. Called by {@link timeoutText} with what the run waited for before. */
+  private timeoutWords(since: string): string {
+    const { host } = this
+    if (host.serverAnswer.isOverdue)
+      return `The entry page did not finish loading ${since}. ${host.unansweredServerWords()}`
+    const from = host.serverAnswer.wasAnsweredFor(ACTIVE_TIMEOUT_MS)
+      ? "of the server's answer"
+      : since
+    return `The entry page did not finish loading within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s ${from}. Start a new run; if it repeats, check the app's own output.`
   }
 }
