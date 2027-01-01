@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -70,9 +70,12 @@ export async function turbopackPageRun(
       // What Next has written once the entry page answered: Turbopack writes the same list of pages as webpack.
       onApplicationStart: () => {
         const server = join(directory, '.next/dev/server')
+        const list = join(server, 'app-paths-manifest.json')
         mkdirSync(server, { recursive: true })
+        // Next writes it anew with each start, by which the run knows the build as this start's; the harness has made the folder before, on a busy machine more than a second ago.
+        rmSync(list, { force: true })
         writeFileSync(
-          join(server, 'app-paths-manifest.json'),
+          list,
           JSON.stringify(
             extra.serverRuntime?.appPaths ?? {
               [`${entryPath}/page`]: `app${entryPath}/page.js`,

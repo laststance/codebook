@@ -356,6 +356,8 @@ test('an entry page that loads without reaching the stop ends partial and names 
   const run = await serviceHostedEntryRun(context, {
     documentReadyState: 'complete',
   })
+  // The service releases a completed run within 250 ms, which a busy machine's poll can miss.
+  run.holdMaintenance()
   const { state } = run
   // Act
   await waitUntil(() => state().state === 'completed', 'the completed run')
