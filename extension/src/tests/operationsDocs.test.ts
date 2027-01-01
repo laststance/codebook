@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test'
 import { OPERATION_PRESS_REASONS } from '../constants'
 import { ERROR_RECOVERY } from '../errors'
 import {
+  FIRST_VISIT_CONFIGURATION,
   OPERATIONS_ERROR_CODES,
   OPERATIONS_QUICK_START_CONFIGURATION,
   GUARDED_VISIT_CONFIGURATION,
@@ -127,6 +128,10 @@ test('the version 3 quick start gives the decision table, the call order, the ac
 for (const { says, example } of [
   { says: 'a path over several pages', example: SEVERAL_PAGES_CONFIGURATION },
   { says: 'a visit of a guarded page', example: GUARDED_VISIT_CONFIGURATION },
+  {
+    says: 'the visit of the first page, which passes the proxy',
+    example: FIRST_VISIT_CONFIGURATION,
+  },
 ])
   // protects=a chat that copies the example is not refused for its shape; fails_when=the schema changes a field, or a page of the example breaks a rule of its own
   test(`the configuration of ${says} parses with the public schema`, () => {

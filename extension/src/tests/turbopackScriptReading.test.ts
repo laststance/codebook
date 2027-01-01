@@ -68,6 +68,36 @@ test('the files of a script are read from the map beside it', async (context) =>
   assert.deepEqual(outside, [])
 })
 
+// Value: protects=the first visit that Edge middleware serves before Next 16.5: its script counts as one with the stop's file, so the server is held until the debugger has placed the stop; fails_when=a map that names no folder counts as one without the learner's files, and the visit races the debugger
+test('the files of a script of the Edge runtime are all those that its map can mean', async (context) => {
+  // Arrange
+  const buildFolder = await builtShop(context)
+  const shop = join(buildFolder, '..')
+  await mkdir(join(buildFolder, 'server/edge/chunks'), { recursive: true })
+  await writeFile(
+    join(buildFolder, 'server/edge/chunks/_guard._.js.map'),
+    JSON.stringify({
+      version: 3,
+      sources: [],
+      sections: [
+        { map: { sources: ['turbopack:///[project]/middleware.ts'] } },
+      ],
+    }),
+  )
+
+  // Act
+  const files = await turbopackChunkFiles(
+    `file://${buildFolder}/server/edge/chunks/_guard._.js`,
+    buildFolder,
+  )
+
+  // Assert
+  assert.deepEqual(files.slice(0, 2), [
+    join(buildFolder, 'middleware.ts'),
+    join(shop, 'middleware.ts'),
+  ])
+})
+
 // Value: protects=the server is held at its own scripts alone, in the folder that the project's settings name for the build; fails_when=a project with a distDir, or Next 15 without `dev`, is never held, or the page's scripts and Next's own are held too
 test('the scripts that hold a server’s modules are known by the build folder', () => {
   // Arrange

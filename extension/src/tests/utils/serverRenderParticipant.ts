@@ -6,6 +6,7 @@ import type { DebugSession } from 'vscode'
 import type { ConfiguredBrowserRun } from '../../configuredBrowserRun'
 import {
   GUARD_STORE_REQUEST_EXPRESSION,
+  PAGES_REQUEST_SENDER_EXPRESSION,
   REQUEST_SENDER_EXPRESSION,
   SERVER_RENDER_ROUTE_EXPRESSION,
   TURBOPACK_STORE_EXPRESSION,
@@ -164,6 +165,8 @@ export interface ServerHit {
   sender?: RequestSender | null
   /** The runtime's own ids of the breakpoints at the place; `native` by default. */
   runtimeBreakpoints?: string[]
+  /** The name of Next's script that calls an API route; webpack's by default. */
+  resolver?: 'pages-api-turbo'
   /** The editor breakpoints (by their id in the harness) the DAP `stopped` names in `hitBreakpointIds`, as the adapter does for a breakpoint hit; none are named by default. */
   hitBreakpoints?: readonly string[]
 }
@@ -461,7 +464,10 @@ export function createServerParticipant(parts: ServerParticipantParts) {
           const store = nextStores.get(request.frameId ?? currentHit)
           return { result: store === undefined ? 'undefined' : `'${store}'` }
         }
-        if (request.expression === REQUEST_SENDER_EXPRESSION) {
+        if (
+          request.expression === REQUEST_SENDER_EXPRESSION ||
+          request.expression === PAGES_REQUEST_SENDER_EXPRESSION
+        ) {
           const asked = request.frameId ?? currentHit
           senderReads.push(asked)
           const sender = senders.get(asked)
@@ -968,8 +974,7 @@ export function createServerParticipant(parts: ServerParticipantParts) {
     hit: ServerHit,
     own: ReturnType<typeof debuggerPausedEvent>,
   ): void => {
-    const resolverUrl =
-      'file:///repo/node_modules/next/dist/compiled/next-server/pages-api.runtime.dev.js'
+    const resolverUrl = `file:///repo/node_modules/next/dist/compiled/next-server/${hit.resolver ?? 'pages-api'}.runtime.dev.js`
     if (!announced.has('server-api-resolver'))
       announce('server-api-resolver', resolverUrl)
     const nodeFrame = {

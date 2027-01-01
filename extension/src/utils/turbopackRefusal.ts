@@ -25,6 +25,7 @@
  * - `server-action-stand-in`: the page's stand-in for a Server Action, which runs in the server alone
  * - `name-and-map-disagree`: the module's name and its map name two files
  * - `other-file`: it is another file than the one of the stop
+ * - `two-files`: the map names no folder, and the file stands with the same text in two that it can mean
  * - `source-changed`: it was compiled from another text than the learner sees
  * - `line-separator`: a Unicode sign in the file, in front of the line, ends a line for the debugger and none for the map
  * - `compiler-statement`: the statement is the compiler's own, such as the one it writes for an import; none of its words stands where the map leads
@@ -53,6 +54,7 @@ type TurbopackRefusalReason =
   | 'server-action-stand-in'
   | 'name-and-map-disagree'
   | 'other-file'
+  | 'two-files'
   | 'source-changed'
   | 'line-separator'
   | 'compiler-statement'

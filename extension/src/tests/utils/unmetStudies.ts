@@ -56,6 +56,24 @@ export function withoutLastStop(study: ConfiguredStudy): ConfiguredStudy {
   }
 }
 
+/** The same run, of which no stop was reached. @example withoutAnyStop(createOperationsStudy()).observations // => [] */
+export function withoutAnyStop(study: ConfiguredStudy): ConfiguredStudy {
+  const { learningSummary: _learningSummary, ...withoutSummary } = study
+  const { continuedPause: _continuedPause, ...operation } = study.operation!
+  return {
+    ...withoutSummary,
+    version: 31,
+    finalOutcome: 'partial',
+    observations: [],
+    stopsNotReached: study.observations.map((_observation, declaredIndex) => ({
+      declaredIndex,
+      reason: `Declared stop src/theme.ts:${declaredIndex + 1} was not reached.`,
+    })),
+    operation,
+    captures: study.captures.filter((capture) => !('snapshotId' in capture)),
+  }
+}
+
 /** What {@link withoutDeclaredResult}'s last operation keeps. */
 export const RESULT_NOT_SEEN_REASON =
   'Operation 4 (Create Booking) was sent, but the declared result was not seen: condition 1 (visible) selector-missing.'

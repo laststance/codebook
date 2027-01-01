@@ -10,6 +10,8 @@ import type { ConfiguredStop } from '../utils/configuredStops'
 import { describeOperationStatus } from '../utils/describeOperationStatus'
 import { describePauseName } from '../utils/describePauseName'
 
+import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
+
 /** A stop at the first line of a file, as a configuration declares it. */
 const stopIn = (
   path: string,
@@ -102,6 +104,88 @@ for (const { says, stop, nextVersion, refused, bundler = 'webpack' } of [
     if (refused)
       assert.throws(check, /which runs on the server for every address/)
     else assert.doesNotThrow(check)
+  })
+
+for (const { bundler, advice } of [
+  {
+    bundler: 'webpack',
+    advice:
+      'At the load of the first page it takes none in this run: Next runs with webpack here.',
+  },
+  {
+    bundler: 'turbopack',
+    advice:
+      'For the load of the first page declare runsIn "proxy" with afterOperation 0, and no page.',
+  },
+] as const)
+  // Value: protects=a chat that asks who is let in to the first page reads what this run can do; fails_when=the advice of the other bundler is given, and the next start is refused or misses the stop
+  test(`the refusal of a stop in the proxy says what the first page allows on ${bundler}`, () => {
+    // Act
+    const check = (): void =>
+      assertGuardStopsNamePages(
+        [stopIn('proxy.ts')],
+        { ...NEXT, nextVersion: '16.4.3' },
+        bundler,
+      )
+
+    // Assert
+    assert.throws(check, (error: unknown) => String(error).includes(advice))
+  })
+
+// Value: protects=the same question in a run that has to use webpack: nothing starts that could only miss the stop; fails_when=the run asks by the rules of Turbopack, starts Next, and tells the miss with the words of a page's render
+test('a stop in the proxy at the first page is refused before Next starts on webpack', async (context) => {
+  // Arrange
+  const harness = await configuredRuntimeHarness(context, undefined, [], {
+    participant: 'server',
+    entryPath: '/orders',
+    sourcePath: 'proxy.ts',
+    serverRuntime: { route: '/orders' },
+    operations: {
+      operations: [],
+      stopOperations: [0],
+      stopParticipants: ['server'],
+      stopRunsIn: ['proxy'],
+    },
+  })
+
+  // Act
+  const failure = await harness.run.prepare().catch((error: unknown) => error)
+
+  // Assert
+  assert.match(String(failure), /Next runs with webpack here/)
+  assert.equal(harness.developmentServerLaunches(), 0)
+})
+
+for (const { says, fields, text } of [
+  {
+    says: 'a visit of the first page',
+    fields: { attribution: 'entry-load' },
+    text: 'Page load · Proxy · proxy.ts:7',
+  },
+  {
+    says: 'its file being loaded for the first page',
+    fields: { attribution: 'entry-load', scope: 'module' },
+    text: 'Page load · Module evaluation · proxy.ts:7',
+  },
+  {
+    says: 'its file being loaded for Codebook’s own request',
+    fields: { attribution: 'preparation', scope: 'module' },
+    text: 'Preparation · Module evaluation · proxy.ts:7',
+  },
+] as const)
+  // Value: protects=the timeline of a learner who looks at who is let in: each pause of the proxy says when it was and what ran; fails_when=the proxy's pause has no moment, or the one of its file reads as a visit
+  test(`a pause of the proxy for ${says} is named so`, () => {
+    // Act
+    const name = describePauseName({
+      execution: 'proxy',
+      participant: 'server',
+      path: 'proxy.ts',
+      line: 7,
+      ...fields,
+    })
+
+    // Assert
+    assert.equal(name?.text, text)
   })
 
 for (const { path, text } of [

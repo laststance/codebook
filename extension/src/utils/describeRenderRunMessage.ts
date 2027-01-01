@@ -55,11 +55,11 @@ function requestPauseMessageOf(fact: ApiRequestFact, isInPhp = false): string {
  * - `The server render of the entry page is paused; the page finishes loading after you continue. Stop it with codebook_stop if you do not continue.` while an entry-render pause is held
  * - the API pause's ready sentence (what request it waited for, or why none is named) while an API server pause is held, and that of a pause in PHP
  * - `Paused in the route handler <METHOD> <route> (request <path>), observed after operation <k>. …` while a route-handler pause is held
- * - `Waiting for the next stop of this render (<n> of <m>).` after a continue inside a set of render stops
+ * - `Waiting for the next stop of the page load (<n> of <m>).` after a continue inside a set of render stops
  * - for a held Pages pause that is unconfirmed, a sentence that says Codebook could not establish that the pause is inside the entry page's data function, with the reason, before the sentence above when both apply
  * - `undefined` otherwise
  * @example
- * describeRenderRunMessage({ isEntryRenderPaused: false, waitingForNext: { position: 2, total: 3 } }) // => 'Waiting for the next stop of this render (2 of 3).'
+ * describeRenderRunMessage({ isEntryRenderPaused: false, waitingForNext: { position: 2, total: 3 } }) // => 'Waiting for the next stop of the page load (2 of 3).'
  */
 export function describeRenderRunMessage(
   input: RenderRunMessageInput,
@@ -83,6 +83,6 @@ export function describeRenderRunMessage(
   if (input.isEntryRenderPaused)
     return 'The server render of the entry page is paused; the page finishes loading after you continue. Stop it with codebook_stop if you do not continue.'
   if (input.waitingForNext)
-    return `Waiting for the next stop of this render (${input.waitingForNext.position} of ${input.waitingForNext.total}).`
+    return `Waiting for the next stop of the page load (${input.waitingForNext.position} of ${input.waitingForNext.total}).`
   return undefined
 }

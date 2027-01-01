@@ -29,6 +29,7 @@ import { AwaitedDocument } from './configuredBrowserRun/awaitedDocument'
 import { checkedDefinitionOf } from './configuredBrowserRun/checkedDefinitionOf'
 import { EntryLoad } from './configuredBrowserRun/entryLoad'
 import { createEntryLoadHost } from './configuredBrowserRun/entryLoadHost'
+import { EntryStarts } from './configuredBrowserRun/entryStarts'
 import { LaravelRun } from './configuredBrowserRun/laravelRun'
 import { createLaravelRunHost } from './configuredBrowserRun/laravelRunHost'
 import type { LaravelRunParts } from './configuredBrowserRun/laravelRunParts'
@@ -39,6 +40,7 @@ import {
   type StopExplanation,
   type UnreachedStop,
 } from './configuredBrowserRun/missedStops'
+import { OpenRequests } from './configuredBrowserRun/openRequests'
 import { PagePauses } from './configuredBrowserRun/pagePauses'
 import { createPagePausesHost } from './configuredBrowserRun/pagePausesHost'
 import { PageResumes } from './configuredBrowserRun/pageResumes'
@@ -111,6 +113,7 @@ import {
   REPOSITORY_STOP_MODULE_FIRST_JOURNAL_BEYOND_LIMIT,
   REPOSITORY_STOP_MODULE_JOURNAL_LIMIT,
   ENTRY_LOAD_OPERATION_KEY,
+  PAGES_REQUEST_SENDER_EXPRESSION,
   PAGES_STOP_RESUMED_HIT_LIMIT,
   PAGES_UNANNOUNCED_SCRIPT_READ_LIMIT,
   PAGES_UNANNOUNCED_SCRIPT_RUN_READ_LIMIT,
@@ -439,6 +442,7 @@ import { describeRenderRunMessage } from './utils/describeRenderRunMessage'
 import { detectPackedLibraryStop } from './utils/detectPackedLibraryStop'
 import { elapsedMsSince } from './utils/elapsedMsSince'
 import { entryRoutePatternOf } from './utils/entryRoutePatternOf'
+import { SERVER_MISS_CAUSES } from './utils/entryStopNotReachedWords'
 import { evaluateInOwnDocument } from './utils/evaluateInOwnDocument'
 import { bundleOfEvaluatedModule } from './utils/extractDevelopmentModule'
 import { findCdnAddresses } from './utils/findCdnAddresses'
@@ -1029,6 +1033,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private resultPage?: string
   /** The stops of later pages, and the page of every pause; there exactly when {@link pageWay} is. */
   private pageStops?: PageStops
+  /** Holds the page at the modules of the entry load's sealed stops; armed by {@link EntryLoad} alone. */
+  private readonly entryStarts = new EntryStarts(createPageStopsHost(this))
   /** The one-time stamps of the page's requests, in a run with a stop in the Vite dev server's process: how a pause there names the request it serves. */
   private pageRequestStamps?: PageRequestStamps
   /** The API check that passed before anything started (Cycle 0099); present from the check until the launch. */
@@ -1041,6 +1047,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private apiRequests?: ApiRequestTracker
   /** The page's own requests to the application, for the `pageRequests` fact of every pause (Cycle 0166); created only for a version 3 run. */
   private readonly pageRequestLog?: PageRequestLog
+  /** For how long the page has asked the application for nothing; followed in a version 3 run. */
+  private readonly openRequests = new OpenRequests((origin) =>
+    this.isOwned(origin),
+  )
   /** The preparation steps of the API start and how long each took (DX-4). */
   private readonly apiSteps: { step: ApiServerStep; elapsedMs: number }[] = []
   /** The API step being run, which names `details.step` of an unexpected failure (DX-10). */
@@ -3568,6 +3578,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Called by {@link view}.
    * @returns
    * - While the server owes the page or the first bundle: that, counted from the request, the time at pauses left out; also between two stops of the entry page, whichever side the next one is on
+   * - Once the page has loaded while a stop of the load is still ahead: that stop
    * - While the run prepares otherwise: its setup step
    * - Nothing at a pause, once the entry page stands there, and once the run failed
    * @example this.preparationWaitView() // => { preparationWait: { text: 'The development server has not answered /shop yet.', startedAtMs: 1767139200000 } }
@@ -3581,7 +3592,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.serverAnswer.isOpen ||
       this.status === 'preparing' ||
       (this.entryLoad.isUnderWay && this.status === 'resuming')
-    if (!isWaiting || this.acceptedStop || this.status === 'failed') return {}
+    if (this.acceptedStop || this.status === 'failed') return {}
+    const afterLoad = this.entryLoad.waitAfterLoad()
+    if (afterLoad) return { preparationWait: afterLoad }
+    if (!isWaiting) return {}
     const { step, sinceMs } =
       this.definition.configuration.adapter === 'next-dev-webpack'
         ? this.nextStep
@@ -5012,7 +5026,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       for (const { breakpoint } of unmet)
         this.rememberRetiredProvisionalIds(breakpoint)
       for (const { breakpoint } of unmet)
-        await breakpoint.retire(session, this.abort.signal)
+        await this.takeBack(breakpoint, 'server')
     }
     await (this.pageStops ? this.pageStops.endFirstRuns(retire) : retire())
     this.alive()
@@ -6391,7 +6405,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * Gives the view's words for a server render in progress: the entry-render pause held now (an `unconfirmed` one of the entry load included), or the wait for the next stop of a set after a continue (task 3a).
    * Called by {@link view}.
    * @returns `{ renderMessage }` when there is something to say, else an empty object.
-   * @example this.renderMessageView() // { renderMessage: 'Waiting for the next stop of this render (2 of 2).' }
+   * @example this.renderMessageView() // { renderMessage: 'Waiting for the next stop of the page load (2 of 2).' }
    */
   private renderMessageView(): { renderMessage?: string } {
     const waiting = this.waitingEntryRender()
@@ -7101,7 +7115,26 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.retainRetiredId(browser, stop.breakpoint)
   }
 
-  /** Keeps the id a session's adapter gave a stop's breakpoint in {@link retiredServerCopyIds}, for {@link rememberServerCopyId} and {@link disarmUnreachedStops}. @example this.retainRetiredId(session, stop.breakpoint) */
+  /**
+   * Takes a breakpoint of the run back from the debugger, and keeps the ids it had.
+   * Why it exists: a pause made before the removal reached the debugger still names the old id, in the program as in React's copies of a page. Without it such a pause is nobody's, and ends the run. So this is the one way in which a stop's breakpoint goes before the run does.
+   * Called wherever a stop was shown or is given up, and by {@link StopBinding} before it asks for a stop once more.
+   * @param breakpoint - The breakpoint; nothing happens without one, or for one that is gone.
+   * @param name - The participant the stop is declared for.
+   * @throws When the debugger does not confirm the removal.
+   * @example await this.takeBack(stop.breakpoint, 'server')
+   */
+  private async takeBack(
+    breakpoint: OwnedRepositoryBreakpoint | undefined,
+    name: Participant,
+  ): Promise<void> {
+    const session = this.participants[name].selected!
+    this.pageStops?.rememberIds()
+    if (name === 'server') this.retainRetiredId(session, breakpoint)
+    await breakpoint?.retire(session, this.abort.signal)
+  }
+
+  /** Keeps the id a session's adapter gave a stop's breakpoint in {@link retiredServerCopyIds}, for {@link rememberServerCopyId} and {@link takeBack}. @example this.retainRetiredId(session, stop.breakpoint) */
   private retainRetiredId(
     session: vscode.DebugSession,
     breakpoint: OwnedRepositoryBreakpoint | undefined,
@@ -7393,7 +7426,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       return stop.participant === 'server'
         ? stop.laterPage.classified
         : undefined
-    if (this.isPagesServerStop(stop)) return this.classifyPagesHit(stop, event)
+    if (this.isPagesServerStop(stop))
+      return (await this.isOwnPagesRequest(pause.threadId))
+        ? { action: 'resume', event: 'breakpoint.preparation-hit-resumed' }
+        : this.classifyPagesHit(stop, event)
     // A module evaluation of an entry-render stop runs outside any render: no route can be read, and the pause is the stop's own first evaluation ({@link isModuleEvaluationPause} leaves after-operation stops to today's route read).
     if (stop.preparationRequest || this.isModuleEvaluationPause(stop, event))
       return { action: 'pause', attribution: 'entry-load' }
@@ -7424,6 +7460,23 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       isBrowserThere: this.isBrowserOnEntry(entryRoute),
       group: afterOperationOf(stop) ?? 0,
     })
+  }
+
+  /**
+   * Asks a paused server whether code of the Pages Router runs for a request of Codebook's own, whose work can go on after its answer.
+   * Called by {@link classifyHit} and by {@link PageStops}.
+   * @param threadId - The thread that stands.
+   * @returns `false` also where nothing tells it.
+   * @example await this.isOwnPagesRequest(1) // => true in a job that getServerSideProps started for the readiness request
+   */
+  private async isOwnPagesRequest(
+    threadId: DebugThreadId | undefined,
+  ): Promise<boolean> {
+    const answer = await this.answerAt(
+      threadId,
+      PAGES_REQUEST_SENDER_EXPRESSION,
+    )
+    return requestSenderOf(answer) === 'codebook'
   }
 
   /**
@@ -7859,9 +7912,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private async endPagesStopAtResumedHitLimit(stop: ModuleStop): Promise<void> {
     // The breakpoint is retired so the app stops pausing for it; a retirement that fails does not hide the failure.
-    await stop.breakpoint
-      ?.retire(this.participants.server.selected!, this.abort.signal)
-      .catch(() => undefined)
+    await this.takeBack(stop.breakpoint, 'server').catch(() => undefined)
     // The stop that reached the limit is named, not the first unpaused stop of its set: a hit of another member can take the set's expected place meanwhile.
     this.fail(
       afterOperationOf(stop) === 0
@@ -7933,7 +7984,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
             seconds: ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND,
             resumedHits: this.pagesLedger.resumedHitsOf(place),
           })
-        : `Declared stop ${place} was not reached within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s after operation ${operationIndex}. It may have run only while Codebook prepared the page (code at module scope, or a cached result), or this render did not reach it. Declare the stop inside the component or function that runs on every render, then start a new run.`,
+        : `Declared stop ${place} was not reached within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s after operation ${operationIndex}. ${SERVER_MISS_CAUSES}`,
     )
   }
 
@@ -11602,7 +11653,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private trackBrowserRequests(cdp: Cdp): string[] {
     // First of all: what another site sends the page back with is hidden before any other listener writes about the request.
     const events = this.operationsConfiguration
-      ? [...this.awaitedDocument.watch(cdp), ...this.watchEntryRequest(cdp)]
+      ? [
+          ...this.awaitedDocument.watch(cdp),
+          ...this.watchEntryRequest(cdp),
+          ...this.openRequests.watch(cdp),
+        ]
       : []
     // A Pages run that pauses its server follows the browser's page requests: they name the page of a hit whose stack cannot.
     if (this.mayPauseInPagesData())
@@ -16023,6 +16078,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (this.cleaning || !name) return
     this.noteAdapterNews(session, event, name)
     if (event.event === 'stopped') {
+      this.entryStarts.hideHold(name, event.body)
       this.pageStops?.hideHold(name, event.body)
       this.onStopped(session, event, name)
     } else if (
@@ -16095,7 +16151,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
-   * Takes the page's `stopped` at the breakpoint of a stop of a later page: {@link PageStops} judges it once the pause behind it was read, and only then it can be one of the run's stops.
+   * Takes the page's `stopped` at the breakpoint of a stop of a later page, or at the first line of a module with a stop of the entry load: {@link PageStops} or {@link EntryStarts} judges it once the pause behind it was read, and only then it can be one of the run's stops.
    * Called by {@link onStopped} before every other handling of a page's stop; a hit that was published comes back here and goes on.
    * @param session - The session that stopped.
    * @param event - The `stopped` event.
@@ -16111,14 +16167,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (
       name !== 'browser' ||
       this.settledStops.has(event) ||
-      !this.pageStops?.isPageHit(session, event)
+      !(
+        this.entryStarts.isPageHit(session, event) ||
+        this.pageStops?.isPageHit(session, event)
+      )
     )
       return false
-    this.judgeStop(
-      name,
-      event,
-      this.settlePageStop(session, event, this.pageStops),
-    )
+    this.judgeStop(name, event, this.settlePageStop(session, event))
     return true
   }
 
@@ -16149,6 +16204,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const held = this.announcedPause('browser')
     return held &&
       this.isPageEntryPause('browser', held.event) &&
+      !this.entryStarts.isModuleStart(held.event) &&
       !this.pageStops?.isModuleStart(held.event)
       ? undefined
       : held
@@ -16158,11 +16214,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private async settlePageStop(
     session: vscode.DebugSession,
     event: DebugProtocol.Event,
-    pageStops: PageStops,
   ): Promise<void> {
     do
       await waitUntil(
-        () => this.announcedPagePause(),
+        () =>
+          // A module whose first line is a sealed stop's own stands at that stop: nothing is held there.
+          (this.entryStarts.isArmed && this.participants.browser.stopped) ||
+          this.announcedPagePause(),
         "the pause behind a page's stop",
         SERVER_RENDER_CLASSIFICATION_MS,
         this.abort.signal,
@@ -16171,7 +16229,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         if (!(error instanceof WaitTimeoutError)) throw error
       })
     while (this.holdsAdapterPause('browser'))
-    if (this.cleaning || (await pageStops.settle(session, event, 'browser')))
+    if (
+      this.cleaning ||
+      (await this.entryStarts.settle(session, event)) ||
+      (await this.pageStops?.settle(session, event, 'browser'))
+    )
       return
     this.settledStops.add(event)
     this.onEvent(session, event)
@@ -17189,7 +17251,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.rememberServerCopyId(stop)
       // The run was giving the stop up when it was hit after all: that release retires the same breakpoint.
       await this.stopRelease
-      await stop.breakpoint!.retire(participant.selected!, this.abort.signal)
+      await this.takeBack(stop.breakpoint, stop.participant)
       current()
     } catch (error) {
       // A still-owned verified stop retains its facts even when its image is incomplete.
@@ -17773,10 +17835,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const operationIndex = afterOperationOf(stop)
     if (!(error instanceof StopNotPlacedError) || !operationIndex) return false
     try {
-      await stop.breakpoint?.retire(
-        this.participants[stop.participant].selected!,
-        this.abort.signal,
-      )
+      await this.takeBack(stop.breakpoint, stop.participant)
       this.alive()
     } catch {
       return false
@@ -17826,10 +17885,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     error: StopNotPlacedError,
   ): Promise<void> {
     const { stop, index, operationIndex } = entry
-    await entry.breakpoint?.retire(
-      this.participants[stop.participant].selected!,
-      this.abort.signal,
-    )
+    await this.takeBack(entry.breakpoint, stop.participant)
     this.alive()
     this.routeHandlerStops = this.routeHandlerStops.filter(
       (other) => other !== entry,
@@ -20332,13 +20388,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       await this.untilPausesAreJudged(untilMs)
       if ((await this.stopsReached()).has(declaredIndex)) continue
       this.givenUpBreakpoints.add(breakpoint)
-      // React's copies of the page can stop at it until the debugger has taken it back ({@link isCopyHitOfOwnStop}).
-      if (participant === 'server')
-        this.retainRetiredId(this.participants.server.selected!, breakpoint)
-      await breakpoint.retire(
-        this.participants[participant].selected!,
-        this.abort.signal,
-      )
+      await this.takeBack(breakpoint, participant)
     }
     await this.pageStops?.endStarts()
     // Events of one connection keep their order: a pause made before the retirement has arrived once the participant answered.

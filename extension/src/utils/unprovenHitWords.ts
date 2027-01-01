@@ -42,6 +42,8 @@ const WORDS: Readonly<Record<UnprovenReason, string>> = {
   'place-unmapped': OF_THE_COMPILER,
   'other-file':
     'The debugger paused in another file, into which it had placed the stop.',
+  'two-files':
+    'Before version 16.5 Next names this file without its folder, and a second folder holds the same file with the same text, so nothing tells which of the two ran: declare the stop in a file that only the application has.',
   'name-and-map-disagree': UNREADABLE,
   'script-unreadable': UNREADABLE,
   'not-a-chunk': UNREADABLE,

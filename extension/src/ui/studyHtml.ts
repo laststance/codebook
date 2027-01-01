@@ -119,6 +119,8 @@ export interface StudyViewMessage {
     studyOutcome: string
     /** Whether the run went to its end without its declared result ({@link isDeclaredResultNotSeen}). */
     isResultNotSeen?: boolean
+    /** What the run declared and did not get, when nothing paused in it and so no moment says it ({@link unmetNoteOfRun}). */
+    unmetSentence?: string
     recordingSave?: Pick<
       LiveStudy['recording'],
       'status' | 'contextStatus' | 'reason' | 'contextReason'
@@ -1491,13 +1493,14 @@ function studyClient(
     return `\nPage: ${oneLine(page.name)}${page.note ? ` · ${page.note}` : ''}`
   }
   /**
-   * The line of what the run declared and did not get at the selected moment, under the page request line of the selected-observation text.
+   * The line of what the run declared and did not get at the selected moment, under the page request line of the selected-observation text; in a run in which nothing paused, of the run as a whole.
    * @param message - The Study message.
-   * @returns `\\n` and the sentences after `Limits: ` for a moment with any, else an empty string.
+   * @returns `\\n` and the sentences after `Limits: ` where there are any, else an empty string.
    * @example selectedUnmetLine(message) // => "\\nLimits: Declared stop src/item-row.tsx:8 was not reached …"
    */
   const selectedUnmetLine = (message: StudyViewMessage): string => {
-    const sentence = selectedMoment(message)?.unmetSentence
+    const { unmetSentence: sentence } =
+      selectedMoment(message) ?? message.study ?? {}
     return sentence ? `\nLimits: ${oneLine(sentence)}` : ''
   }
   /**
@@ -6948,7 +6951,7 @@ function studyClient(
   ): string => {
     const { observation } = message.model
     if (!observation)
-      return 'No source or values were observed by this recorded position.'
+      return `No source or values were observed by this recorded position.${selectedUnmetLine(message)}`
     const pauseText = selectedPauseName(message)?.text
     return selectedObservationText(
       message,
@@ -6966,9 +6969,11 @@ function studyClient(
       )
     if (!model.currentSourceAvailable)
       return 'Current source unavailable — read a captured observation or retry.'
-    return message.study?.terminal
-      ? 'Not observed before this study ended — source-derived material only'
-      : 'Not observed — source-derived material only'
+    return `${
+      message.study?.terminal
+        ? 'Not observed before this study ended — source-derived material only'
+        : 'Not observed — source-derived material only'
+    }${selectedUnmetLine(message)}`
   }
   /** Writes the selected article's overview and observation; called by {@link renderStudy}. @example renderObservation(message) */
   const renderObservation = (message: StudyViewMessage): void => {

@@ -2,8 +2,9 @@ import type { OperationNumber } from '../domainTypes'
 
 import type { PagesResumedHitCount } from './pagesHitLedger'
 
-/** What the time of a stop of the entry render counts from: a server that answers late moves it on. */
-export type EntryTimeStart = 'the entry navigation' | "the server's answer"
+/** What the time of a stop of the entry load counts from: a server that answers late moves it on, and so does each pause. */
+export type EntryTimeStart =
+  'the entry navigation' | "the server's answer" | 'the end of the last pause'
 
 /** What {@link pagesNotReachedMessage} words. */
 type PagesNotReachedWordingFacts = {
@@ -55,7 +56,11 @@ export function pagesNotReachedMessage(
   const resumed = outside.length
     ? ` Codebook resumed ${outside.reduce((total, hit) => total + hit.count, 0)} hit(s) of this line (${outside.map(describeResumedHit).join('; ')}): the line may have run outside the entry page's data function.`
     : ''
-  return `${where}${resumed} Declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs, then start a new run.`
+  // A line that was seen to run elsewhere is explained by that.
+  const maybe = outside.length
+    ? ''
+    : ' It may stand in a branch that the function did not take.'
+  return `${where}${resumed}${maybe} To see it run, declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs.`
 }
 
 /**

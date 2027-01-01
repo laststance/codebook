@@ -220,7 +220,7 @@ test('with two browser entry stops and the page complete before the first, the s
   assert.equal(harness.run.view().stopsNotReached?.length, 1)
   assert.match(
     harness.run.view().stopsNotReached![0]!.reason,
-    /^The entry load reached no verified pause at the declared browser stop src\/theme\.ts:3 within 20 s after the page finished loading\./,
+    /^The entry load reached no verified pause at the declared browser stop src\/theme\.ts:3 within 20 s after the last pause ended\./,
   )
 })
 

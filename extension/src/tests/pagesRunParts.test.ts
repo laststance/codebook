@@ -321,7 +321,7 @@ test('the Pages not-reached message names the outside sentence only for other-ro
   // Assert
   assert.equal(
     plain,
-    "The page did not reach declared stop src/lib/stats.ts:3 inside the entry page's data function (getServerSideProps or getStaticProps) for the observed request within 20 s of the entry navigation. The line did not run there for this request. Declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs, then start a new run.",
+    "The page did not reach declared stop src/lib/stats.ts:3 inside the entry page's data function (getServerSideProps or getStaticProps) for the observed request within 20 s of the entry navigation. The line did not run there for this request. It may stand in a branch that the function did not take. To see it run, declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs.",
   )
   assert.equal(unattributed, plain)
   assert.match(
@@ -357,11 +357,11 @@ test('the Pages not-reached message of a stop that reached the resumed-hit limit
   // Assert
   assert.equal(
     entryRender,
-    "Codebook stopped waiting for declared stop src/lib/stats.ts:3 after it resumed 500 hits of the line during the entry load, the limit, and took none of them as a hit inside the entry page's data function (getServerSideProps or getStaticProps). Codebook resumed 498 hit(s) of this line (498 outside every data function): the line may have run outside the entry page's data function. Declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs, then start a new run.",
+    "Codebook stopped waiting for declared stop src/lib/stats.ts:3 after it resumed 500 hits of the line during the entry load, the limit, and took none of them as a hit inside the entry page's data function (getServerSideProps or getStaticProps). Codebook resumed 498 hit(s) of this line (498 outside every data function): the line may have run outside the entry page's data function. To see it run, declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs.",
   )
   assert.equal(
     afterOperation,
-    "Codebook stopped waiting for declared stop src/lib/stats.ts:3 after it resumed 500 hits of the line after operation 2, the limit, and took none of them as a hit inside the entry page's data function (getServerSideProps or getStaticProps). Codebook resumed 498 hit(s) of this line (498 outside every data function): the line may have run outside the entry page's data function. Declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs, then start a new run.",
+    "Codebook stopped waiting for declared stop src/lib/stats.ts:3 after it resumed 500 hits of the line after operation 2, the limit, and took none of them as a hit inside the entry page's data function (getServerSideProps or getStaticProps). Codebook resumed 498 hit(s) of this line (498 outside every data function): the line may have run outside the entry page's data function. To see it run, declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs.",
   )
 })
 

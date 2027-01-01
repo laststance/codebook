@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { ACTIVE_TIMEOUT_MS } from '../constants'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { moduleStartPatternOf } from '../utils/moduleStartPatternOf'
 
 import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
 import {
@@ -14,6 +15,8 @@ import {
   journaled,
   serverStopContinued,
   serverThenBrowserHarness,
+  THREE_LINE_MAP,
+  THREE_LINE_SOURCE,
 } from './utils/entryBrowserStopHarness'
 import { entryControl } from './utils/entryRenderHarness'
 
@@ -75,6 +78,63 @@ test('a browser stop at the entry load is armed before the first navigation, pau
     ),
     [true],
   )
+})
+
+// Value: protects=a stop in the component of pages/index.tsx while the page first loads, on webpack: the debugger waits for a module by the bare name of its file, and Next's own client/index.js uses that wait up before the page's file comes; fails_when=the component runs on before the debugger has placed the stop, or the hold of the page is taken for a stop nobody declared; seam=the runtime names a breakpoint by its pattern, and the debugger reports the hold without an id, as seen in VS Code 2027-01-01
+test('the page is held at the start of the file of an entry stop until the debugger has placed the stop', async (context) => {
+  // Arrange
+  const harness = await entryBrowserHarness(context, {
+    mappings: THREE_LINE_MAP,
+    fixture: {
+      source: THREE_LINE_SOURCE,
+      declaredLine: 2,
+      citationEndLine: 3,
+    },
+  })
+  const prepared = harness.run.prepare()
+  await armedBrowserEntry(harness, { withoutPlace: true })
+  harness.commitMainFrame('/reception')
+  // Act
+  harness.emitCdpPauseAt({
+    scriptId: 'actual',
+    lineNumber: 0,
+    columnNumber: 0,
+    functionName: '',
+    hitBreakpoints: [`br:2:0:0:${moduleStartPatternOf('src/theme.ts')}`],
+  })
+  harness.emitStopped({
+    hitBreakpointIds: [],
+    source: { line: 1, column: 1 },
+  })
+  await sleep(SHORT_HOLD_MS)
+  const letGoBefore = journaled(harness, 'breakpoint.module-start')
+  for (const id of harness.acknowledgeOwnedBreakpointsInPage({
+    withoutPlace: true,
+  }))
+    harness.emitDap('breakpoint', {
+      reason: 'changed',
+      breakpoint: { id, verified: true, line: 2, column: 1 },
+    })
+  await waitUntil(
+    () => journaled(harness, 'breakpoint.module-start').length === 1,
+    'the page was let go on',
+  )
+  harness.emitPause(1, 2)
+  const pause = await waitUntil(() => {
+    const { failures, participants } = harness.run.view()
+    if (failures.length > 0) throw new Error(failures.join(' | '))
+    return participants.browser.snapshot
+  }, 'the published entry-load browser pause')
+  harness.setDocumentReadyState('complete')
+  await harness.run.continue('browser', pause.pause)
+  await prepared
+  // Assert
+  assert.deepEqual(letGoBefore, [])
+  assert.deepEqual(journaled(harness, 'breakpoint.module-start'), [
+    { declaredIndexes: [0] },
+  ])
+  assert.equal(pause.attribution, 'entry-load')
+  assert.equal(harness.run.view().stopsNotReached, undefined)
 })
 
 // Value: protects=in one entry load the server stops pause before the browser stops, and the pre-armed browser stop is neither armed a second time nor mistaken for a server pause; fails_when=the browser stop is requested again after the server stop's continue, pauses first, or the run records them out of order; no_claim=a real render, where the client code runs after the server response (native H1)
@@ -232,7 +292,7 @@ test('a page that does not load ends the run after its server stop was given up,
   ])
   assert.equal(
     harness.run.view().failures[0],
-    "ENTRY_LOAD_TIMEOUT: The entry page did not finish loading within 20 s after Codebook went on without its declared stops. Start a new run; if it repeats, check the app's own output.",
+    "ENTRY_LOAD_TIMEOUT: The entry page did not finish loading within 20 s after Codebook went on without a stop that was not reached. Start a new run; if it repeats, check the app's own output.",
   )
 })
 
@@ -334,7 +394,7 @@ test('a browser stop at the entry load that the page never reaches is told 20 s 
   )
   assert.match(
     view.stopsNotReached![0]!.reason,
-    /^The entry load reached no verified pause at the declared browser stop src\/theme\.ts:1 within 20 s after the page finished loading\. Move the stop to a line that runs while the page loads/,
+    /^The entry load reached no verified pause at the declared browser stop src\/theme\.ts:1 within 20 s after the page finished loading\. It may stand in a branch that was not taken\. To see it run, move the stop to a line that runs while the page loads/,
   )
 })
 

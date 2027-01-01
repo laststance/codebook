@@ -30,7 +30,9 @@ function refusalOf(
     participant?: ConfiguredStop['participant']
     folder?: 'pages' | 'src/pages'
   } = {},
-): { code: string; message: string; details: unknown } | undefined {
+):
+  | { code: string; message: string; recovery: string; details: unknown }
+  | undefined {
   const stop = { participant, source: { path, line } } as ConfiguredStop
   try {
     refuseServerOnlyPagesLine(stop, {
@@ -42,8 +44,8 @@ function refusalOf(
     return undefined
   } catch (error) {
     if (!(error instanceof StudyError)) throw error
-    const { code, message, details } = error.describe()
-    return { code, message, details: { ...details } }
+    const { code, message, recovery, details } = error.describe()
+    return { code, message, recovery, details: { ...details } }
   }
 }
 
@@ -52,13 +54,15 @@ for (const { says, path, line, because } of [
     says: 'in getServerSideProps',
     path: 'pages/orders.tsx',
     line: 3,
-    because: 'the line is compiled for the server only',
+    because:
+      'it stands in getServerSideProps, which Next runs on the server alone and leaves out of what the browser loads. Declare it with participant "server"',
   },
   {
     says: 'in getStaticPaths, written as a constant',
     path: 'pages/orders.tsx',
     line: 6,
-    because: 'the line is compiled for the server only',
+    because:
+      'it stands in getStaticPaths, which Next runs on the server alone and leaves out of what the browser loads. No stop pauses there',
   },
   {
     says: 'in an API route',
@@ -88,6 +92,9 @@ for (const { says, path, line, because } of [
       refusal.message,
     )
     assert.deepEqual(refusal.details, { router: 'pages', sideEffects: 'none' })
+    // The recovery of the code itself speaks of a server that was started.
+    assert.match(refusal.recovery, /Nothing was started: no development server/)
+    assert.doesNotMatch(refusal.recovery, /already ran/)
   })
 
 for (const { says, path, line, options } of [

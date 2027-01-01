@@ -2,18 +2,21 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import type { ConfiguredStudy } from '../configuredStudySchemas'
 import { LearningLibrary } from '../learningLibrary'
 import type { RepositoryOperation } from '../repositoryConfigSchemas'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { captureStudy } from '../utils/captureStudy'
+import { decodeConfiguredStudy } from '../utils/decodeConfiguredStudy'
 
 import { serviceHosting } from './utils/entryRenderService'
+import { LIST_FILE } from './utils/pageStopsRunHarness'
 import {
   LOADED_BY,
   PROXY_FILE,
   turbopackEntryRun,
 } from './utils/turbopackEntryRun'
-import { turbopackPageRun } from './utils/turbopackPageRun'
+import { DRAWING, turbopackPageRun } from './utils/turbopackPageRun'
 
 /** The words at which a stop's line begins in the script. */
 const PAUSED_AT = 'nextTheme = "dark"'
@@ -28,6 +31,16 @@ const ASKED = {
   address: 'http://localhost/orders',
   destination: 'document',
   cookies: '',
+}
+
+/** Decodes a study and answers `accepted` or the refusal's sentence. */
+function refusalOf(study: ConfiguredStudy): string {
+  try {
+    decodeConfiguredStudy(study, study.workspaceKey)
+    return 'accepted'
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
 }
 
 /** The plain fields of a pause that say what ran and for which page. */
@@ -357,6 +370,17 @@ test('the study of a run whose first page passed the proxy opens again with its 
   )
   await library.saveStudy(saved)
   const reopened = await library.readStudy(saved.id)
+  const [fileLoaded, visit] = reopened.observations
+  const answers = [
+    { operationIndex: 1 },
+    { attribution: 'after-operation' as const, operationIndex: 1 },
+    { attribution: 'after-operation' as const },
+  ].map((changed) =>
+    refusalOf({
+      ...reopened,
+      observations: [fileLoaded!, { ...visit!, ...changed }],
+    }),
+  )
 
   // Assert
   assert.equal(reopened.version, 35)
@@ -372,6 +396,12 @@ test('the study of a run whose first page passed the proxy opens again with its 
       ['proxy', 'entry-load', undefined, '/orders'],
     ],
   )
+  // A pause of the first page belongs to its load and to no operation: a study that says otherwise was changed.
+  assert.deepEqual(answers, [
+    'A proxy observation of the first page is attributed to its load, or unconfirmed, and has no operationIndex.',
+    'A proxy observation of the first page is attributed to its load, or unconfirmed, and has no operationIndex.',
+    'A proxy observation of the first page is attributed to its load, or unconfirmed, and has no operationIndex.',
+  ])
 })
 
 // Value: protects=a branch that only a visitor without a session takes: the proxy ran it for Codebook's own request, and the chat reads that and not that Next cached it; fails_when=the words of a page's render are told
@@ -399,16 +429,98 @@ test('a line of the proxy that ran for Codebook’s own request alone is missed 
   ])
 })
 
-// Value: protects=a stop in middleware.ts of Next 15.5 to 16.4: its map begins at Turbopack's root and says nothing of where that is, so the debugger has to be told; fails_when=the debugger never places the stop
-test('the server’s debugger is told where the file of a stop in the proxy stands', async (context) => {
-  // Arrange, Act
-  const run = await turbopackEntryRun(context, ['proxy'])
+// Value: protects=a helper that the page and the proxy share, with a stop that belongs to the page: the run of the proxy goes on, and the page's own is shown; fails_when=the first run is taken, and the learner reads the proxy's values as those of the page
+test('a stop of a page lets a run of its file in the proxy go on', async (context) => {
+  // Arrange
+  const run = await turbopackEntryRun(context, ['page'])
   await run.untilPageAsked()
+  const made = await run.moduleOf(LIST_FILE, 'middleware')
+  const proxy = await run.loadInServer('_proxy._.js', [made])
+  const page = await run.loadInServer('_orders._.js', [
+    await run.moduleOf(LIST_FILE, 'app-rsc'),
+  ])
+
+  // Act
+  await run.pauseInServer(proxy, LIST_FILE, PAUSED_AT, {
+    source: { line: 2, column: 7 },
+    guarded: ASKED,
+  })
+  const goneOn = await run.untilJournaled('breakpoint.page-stop-resumed')
+  await run.pauseInServer(page, LIST_FILE, PAUSED_AT, {
+    source: { line: 2, column: 7 },
+    next: DRAWING('/orders'),
+  })
+  const pause = await run.pauseOf('server')
 
   // Assert
-  const { sourceMapPathOverrides } = run.serverLaunches[0]!
-  assert.equal(
-    sourceMapPathOverrides['turbopack:///[project]/proxy.ts'],
-    join(run.root, 'proxy.ts'),
-  )
+  assert.deepEqual(goneOn, [{ reason: 'in-guard', declaredIndex: 0 }])
+  assert.equal(pause.execution, 'server-render')
 })
+
+// Value: protects=the replay of a visit that an operation made, when the server loads the proxy's file only then: the pause is that of the visit, which its study keeps; fails_when=it is told as the file's loading, and the study is refused as one without an operation
+test('a line that runs as the file of the proxy is loaded after an operation is no module evaluation', async (context) => {
+  // Arrange
+  const opened: string[] = []
+  const run = await turbopackPageRun(
+    context,
+    {
+      operations: [VISIT],
+      stopOperations: [1],
+      stopParticipants: ['server'],
+      stopPages: ['/orders'],
+    },
+    {
+      entryPath: '/sign-in',
+      sourcePath: PROXY_FILE,
+      participant: 'server',
+      serverRuntime: {},
+      openedAddress: (url) => {
+        opened.push(url)
+        return new Promise(() => undefined)
+      },
+    },
+  )
+  const proxy = await run.loadInServer('_proxy._.js', [
+    await run.moduleOf(PROXY_FILE, 'middleware'),
+  ])
+
+  // Act
+  await run.press()
+  await waitUntil(() => opened.length > 0, 'the address was opened')
+  run.openDocument('7', '/orders')
+  await run.pauseInServer(proxy, PROXY_FILE, PAUSED_AT, {
+    source: { line: 1, column: 7 },
+    next: LOADED_BY(),
+    guarded: ASKED,
+  })
+  await run.pauseOf('server')
+
+  // Assert
+  assert.deepEqual(saidOf(run.run.view().snapshots[0]!), {
+    execution: 'proxy',
+    attribution: 'after-operation',
+    page: { path: '/orders', route: '/orders', basis: 'navigation' },
+  })
+})
+
+for (const { says, stop, file } of [
+  { says: 'in the proxy', stop: 'proxy', file: PROXY_FILE },
+  {
+    says: 'of a page, which the proxy may run too',
+    stop: 'page',
+    file: LIST_FILE,
+  },
+] as const)
+  // Value: protects=a stop in middleware.ts of Next 15.5 to 16.4: its map begins at Turbopack's root and says nothing of where that is, so the debugger has to be told; fails_when=the debugger never places the stop, or the server stands a second for a stop of a page in a file that the proxy imports, and the chat reads to start once more
+  test(`the server’s debugger is told where the file of a stop ${says} stands`, async (context) => {
+    // Arrange, Act
+    const run = await turbopackEntryRun(context, [stop])
+    await run.untilPageAsked()
+
+    // Assert
+    const { sourceMapPathOverrides } = run.serverLaunches[0]!
+    assert.equal(
+      sourceMapPathOverrides[`turbopack:///[project]/${file}`],
+      join(run.root, file),
+    )
+  })

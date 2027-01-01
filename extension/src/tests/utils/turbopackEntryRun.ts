@@ -159,6 +159,9 @@ export async function turbopackEntryRun(
         headers: {},
       },
     })
+  /** The server's answer to the page is there whole. */
+  const answerPage = (): void =>
+    run.emitPageEvent('Network.loadingFinished', { requestId: 'entry' })
   /** Waits for a published pause; a run that ended meanwhile says why. */
   const pauseOf = async (participant: 'browser' | 'server') => {
     const snapshot = await waitUntil(() => {
@@ -232,16 +235,17 @@ export async function turbopackEntryRun(
       run.reportLateCommit()
       run.commitMainFrame(entryPath)
     },
-    /** The server's answer to the page is there whole. */
-    answerPage: (): void =>
-      run.emitPageEvent('Network.loadingFinished', { requestId: 'entry' }),
+    answerPage,
     /** Lets time go by for the run, its timers included. */
     pass(seconds: number): void {
       nowMs += seconds * 1_000
       run.advance(seconds * 1_000)
     },
-    /** The page has loaded whole. */
-    endLoad: (): void => run.setDocumentReadyState('complete'),
+    /** The page has loaded whole, so its answer is there too. */
+    endLoad(): void {
+      answerPage()
+      run.setDocumentReadyState('complete')
+    },
     /** Gives the reasons of the stops that the run went on without; a run that ended says why. */
     misses(): string[] {
       const { failures, stopsNotReached = [] } = run.run.view()

@@ -94,7 +94,7 @@ test('the second entry stop not hit within 20 s of the first continue is given u
   assert.deepEqual([...harness.run.view().failures], [])
   assert.match(
     missed!.reason,
-    /^The page did not reach declared stop src\/theme\.ts:1 \(stop 2 of 2\) within 20 s of the entry navigation\./,
+    /^The page did not reach declared stop src\/theme\.ts:1 \(stop 2 of 2\) within 20 s of the end of the last pause\./,
   )
   assert.deepEqual(
     JSON.parse(
@@ -129,7 +129,7 @@ test('a page that does not load either ends the run 20 s after its only stop was
   await assert.rejects(prepared)
   assert.equal(
     harness.run.view().failures[0],
-    "ENTRY_LOAD_TIMEOUT: The entry page did not finish loading within 20 s after Codebook went on without its declared stops. Start a new run; if it repeats, check the app's own output.",
+    "ENTRY_LOAD_TIMEOUT: The entry page did not finish loading within 20 s after Codebook went on without a stop that was not reached. Start a new run; if it repeats, check the app's own output.",
   )
 })
 

@@ -30,6 +30,7 @@ import {
 } from '../utils/projectPauseNames'
 import { projectPlaybackStudy } from '../utils/projectPlaybackStudy'
 import { stripTerminalControls } from '../utils/stripTerminalControls'
+import { unmetNoteOfRun } from '../utils/unmetNoteOf'
 import { waitOfRun } from '../utils/waitOfRun'
 import { withoutErrorName } from '../utils/withoutErrorName'
 
@@ -502,6 +503,7 @@ export class StudyMessages {
       historyOutcome: save.historyOutcome,
       studyOutcome: save.studyOutcome,
       isResultNotSeen: 'operations' in study && isDeclaredResultNotSeen(study),
+      ...('configuration' in study && unmetNoteOfRun(study)),
       // A Node (Script) or test replay shows its own library line elsewhere; the previously selected Vite study's line must not stay under its title.
       ...(nodeHistory ? {} : libraryLineFieldOf(study)),
       recordingSave: save.state

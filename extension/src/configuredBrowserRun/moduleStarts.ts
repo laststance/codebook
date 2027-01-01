@@ -3,17 +3,21 @@ import type { Protocol } from 'devtools-protocol'
 import type * as vscode from 'vscode'
 
 import type { StopIndex } from '../domainTypes'
-import type { HeldPause, PageStop } from '../utils/configuredBrowserRunHelpers'
+import type { HeldPause } from '../utils/configuredBrowserRunHelpers'
 import { moduleStartPatternOf } from '../utils/moduleStartPatternOf'
 
 import type { PageStopsHost } from './pageStopsHost'
-import { untilPlaced, type ScriptStarts } from './scriptStarts'
+import {
+  untilPlaced,
+  type ScriptStarts,
+  type StopAtStart,
+} from './scriptStarts'
 
 /**
  * Holds the page for a moment at the first line of a module in which a stop waits, until the debugger has placed that stop.
  *
  * Why it exists: the debugger can place a breakpoint in a module only once the module has come and its source map is read. js-debug pauses the page for that at the first script whose address holds the file's name. Next's loader for client components is such a script and comes right before the component, so the component itself ran on, and its first drawing could pass the stop: with a page that answers after 25 s it did each time (2026-12-29). Pausing before every script would be exact, and costs about 9 ms for each of the hundreds or thousands of scripts of a page.
- * Created by {@link PageStops}, whose stops in the page's code use it.
+ * Created by {@link PageStops}, whose stops in the page's code use it, and by {@link EntryStarts} for those of the entry load.
  * @example
  * await moduleStarts.arm(entry) // before the click; then, for a `stopped` that names no breakpoint:
  * if (await moduleStarts.settle(session, event, held, waiting)) return
@@ -36,7 +40,10 @@ export class ModuleStarts implements ScriptStarts {
    * @param entry - The waiting stop.
    * @example await moduleStarts.arm(entry) // journal: page-stop.module-start-armed
    */
-  async arm({ index, modulePath }: PageStop): Promise<void> {
+  async arm({
+    index,
+    modulePath,
+  }: Pick<StopAtStart, 'index' | 'modulePath'>): Promise<void> {
     if (this.idsByModule.has(modulePath)) return
     try {
       const answer = await this.host.participants.browser.cdp?.request(
@@ -83,7 +90,7 @@ export class ModuleStarts implements ScriptStarts {
     session: vscode.DebugSession,
     event: DebugProtocol.Event,
     held: HeldPause,
-    waiting: readonly PageStop[],
+    waiting: readonly StopAtStart[],
   ): Promise<void> {
     // A stop of a later operation in the same file is not armed yet: nothing places it now.
     const here = waiting.filter(({ breakpoint, modulePath }) => {

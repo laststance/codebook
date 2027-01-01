@@ -982,7 +982,7 @@ test('the served help keeps the readiness record out of the saved study and stat
   )
 })
 
-// Value: protects=the bundled skill keeps the not-reached possibilities (a cache, a module not imported or evaluated before arming, a line that did not run) to an App Router page, never as the cause, and gives a Pages run its own not-reached sentence (the module-scope and cache causes do not apply; the message names the entry page's data function; an unconfirmed pause is never proof and an all-unconfirmed run is stopped), pointing to the help without copying it; fails_when=the cache advice is stated for every router again, the Pages sentence or the unconfirmed rule leaves the skill, or the skill copies the help's contract (a configuration or the not-reached message); no_claim=how a chat follows the rules
+// Value: protects=the bundled skill keeps the not-reached possibilities (a cache, a module not imported or evaluated before arming, a line that did not run) to an App Router page, never as the cause, and gives a Pages run its own not-reached sentence (the cache cause does not apply, and the module-scope one on Turbopack alone; the message names the entry page's data function; an unconfirmed pause is never proof and an all-unconfirmed run is stopped), pointing to the help without copying it; fails_when=the cache advice is stated for every router again, the Pages sentence or the unconfirmed rule leaves the skill, or the skill copies the help's contract (a configuration or the not-reached message); no_claim=how a chat follows the rules
 test('the bundled skill scopes the not-reached possibilities to App Router and gives a Pages run its own not-reached and unconfirmed sentences', async () => {
   // Arrange
   const paragraph = await readServerRendersSkillParagraph()
@@ -990,7 +990,7 @@ test('the bundled skill scopes the not-reached possibilities to App Router and g
   const appRouterAdvice =
     "say that the line was not reached, often the answer itself, and not observed (`firstExecutionObserved: false`); for an App Router page give the message's own possibilities (a cache, a module that the entry route does not import or that Next evaluated before the stop was armed, a line that did not run), never one of them as the cause."
   const pagesNotReached =
-    "When a stop of a Pages run is not reached, the module-scope and cache causes do not apply: say what its message says, that the line did not run inside the entry page's data function for the observed request, and read the help's `SERVER_STOP_NOT_REACHED` section for the recovery."
+    "When a stop of a Pages run is not reached, the cache cause does not apply, nor on webpack the module-scope one: say what its message says of the line and the entry page's data function, and read the help's `SERVER_STOP_NOT_REACHED` section."
   const pagesUnconfirmed =
     'Never count an `unconfirmed` pause as proof; when every pause of a Pages run is `unconfirmed`, stop and tell the learner (`serverRenderQuickStart.pagesUnconfirmed`).'
   // Assert

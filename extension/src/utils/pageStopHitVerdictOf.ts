@@ -9,6 +9,12 @@ export type PageStopResumeReason =
   | 'other-page'
   /** Next's server drew the page's component for the first answer; the page itself runs it afterwards. */
   | 'server-copy'
+  /** The server ran a line that is declared for the page, in code of its own: a Server Component, a Server Action or a route handler, or where nothing tells what it was. */
+  | 'in-server'
+  /** In the Pages Router: a data function of a page ran a line that is declared for the page itself. */
+  | 'in-data-function'
+  /** In the Pages Router: an API route ran the line. */
+  | 'in-api-route'
   /** In the Pages Router: the server drew the page, outside `getServerSideProps` and `getStaticProps`. */
   | 'outside-data-function'
   /** In the project's proxy: a prefetch, an image, or another request that is no visit of the page. */

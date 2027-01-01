@@ -10,7 +10,7 @@ export type RequestSender = 'codebook' | 'other' | 'unnamed'
 const SENDER_ANSWER = /^(['"`]?)(codebook|other|unnamed)\1$/
 
 /**
- * Reads the answer of {@link REQUEST_SENDER_EXPRESSION} (a DAP `evaluate` result).
+ * Reads the answer of {@link REQUEST_SENDER_EXPRESSION} or {@link PAGES_REQUEST_SENDER_EXPRESSION} (a DAP `evaluate` result).
  *
  * Why it exists: Codebook gives its own first request up once the page's status is there, and the server goes on with what it still draws, for the same route as the page that the browser asks for next. Only the request tells the two apart.
  * Called at a pause of the entry load and of every operation after it, on both bundlers: the rest of that request can come as late as its data does.

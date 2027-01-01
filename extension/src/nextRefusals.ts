@@ -387,7 +387,7 @@ export function tooManyPagesRefusal(
 export function edgePageRefusal(place: string, index: number): StudyError {
   return nextRefusal(
     'NEXT_STOP_NOT_SEALED',
-    `Declared stop ${place} stands in a file that declares export const runtime = "edge", and Codebook cannot pause its server code in an application that starts with Turbopack.`,
+    `Declared stop ${place} stands in a file that declares the Edge runtime, and Codebook cannot pause its server code in an application that starts with Turbopack.`,
     {
       recovery:
         'Put the stop in code of the page that runs in the browser, or explain the code from its source and say that it was not observed. Nothing was started (details.sideEffects is none). See codebook://help/repository-browser#NEXT_STOP_NOT_SEALED.',

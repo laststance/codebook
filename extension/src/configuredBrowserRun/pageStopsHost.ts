@@ -40,6 +40,7 @@ export interface PageStopsHost {
   readonly operationsDispatched: ConfiguredBrowserRun['operationsDispatched']
   readonly origin: ConfiguredBrowserRun['origin']
   readonly pagesVerdictOf: ConfiguredBrowserRun['pagesVerdictOf']
+  readonly isOwnPagesRequest: ConfiguredBrowserRun['isOwnPagesRequest']
   readonly participants: ConfiguredBrowserRun['participants']
   readonly settleSealedPage: ConfiguredBrowserRun['settleSealedPage']
   readonly windowRequestedLine: ConfiguredBrowserRun['windowRequestedLine']
@@ -130,6 +131,7 @@ export function createPageStopsHost(run: ConfiguredBrowserRun): PageStopsHost {
       return run['origin']
     },
     pagesVerdictOf: (...args) => run['pagesVerdictOf'](...args),
+    isOwnPagesRequest: (...args) => run['isOwnPagesRequest'](...args),
     get participants() {
       return run['participants']
     },

@@ -730,7 +730,7 @@ test('an after-operation stop whose operation makes no request ends not reached 
   const view = harness.run.view()
   assert.equal(
     view.stopsNotReached?.[0]?.reason,
-    "Declared stop src/pages/index.tsx:6 was not reached inside the entry page's data function (getServerSideProps or getStaticProps) for the request operation 1 made within 20 s after it. The line did not run there for this request. Declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs, then start a new run.",
+    "Declared stop src/pages/index.tsx:6 was not reached inside the entry page's data function (getServerSideProps or getStaticProps) for the request operation 1 made within 20 s after it. The line did not run there for this request. It may stand in a branch that the function did not take. To see it run, declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs.",
   )
   assert.deepEqual(plain(view.stopsNotReached?.[0]?.serverRender), {
     phase: 'after-operation',
@@ -760,7 +760,7 @@ test('an entry page that loads without the data-function stop names it in the wo
   assert.equal(run.state().error, undefined)
   assert.equal(
     missed!.reason,
-    "The page finished without reaching declared stop src/pages/index.tsx:6 inside the entry page's data function (getServerSideProps or getStaticProps) for the observed request. The line did not run there for this request. Declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs, then start a new run.",
+    "The page finished without reaching declared stop src/pages/index.tsx:6 inside the entry page's data function (getServerSideProps or getStaticProps) for the observed request. The line did not run there for this request. It may stand in a branch that the function did not take. To see it run, declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs.",
   )
   assert.deepEqual(plain(missed!.serverRender), {
     phase: 'entry-render',
@@ -929,6 +929,31 @@ test('a getStaticProps stop after a next/link click pauses with operationIndex 1
   assert.deepEqual(plain(harness.run.view().dataFunctions), {
     [pause.id]: 'getStaticProps',
   })
+})
+
+// Value: protects=the learner's page load on webpack, where Codebook's own request before it left a job running in the data function; fails_when=the values of that request are shown as the page's
+test('what Codebook’s own request left running in the data function goes on, and the page’s own run pauses', async (context) => {
+  // Arrange
+  const harness = await pagesServerRun(context)
+  const prepared = harness.run.prepare()
+  await armedEntry(harness)
+  const hit = hitOnLine(PAGES_SERVER_RETURN_LINE, {
+    fixture: 'get-server-side-props-before-await',
+  })
+  // Act
+  harness.server!.hit({ ...hit, sender: 'codebook' })
+  await waitUntil(
+    () => journaled(harness, 'breakpoint.preparation-hit-resumed').length === 1,
+    'the job of the own request was let go on',
+  )
+  harness.server!.hit(hit)
+  const pause = await publishedPause(harness)
+  harness.setDocumentReadyState('complete')
+  await harness.run.continue('server', pause.pause)
+  await prepared
+  // Assert
+  assert.equal(pause.attribution, 'entry-load')
+  assert.equal(harness.run.view().snapshots.length, 1)
 })
 
 // Value: protects=AC 14 other route: a helper that the entry page's getServerSideProps and another page's getServerSideProps both call holds an afterOperation 1 stop; the operation navigates to the other page, the helper's hit (pathname /other) is journaled breakpoint.other-route with its route and not taken, and the run ends SERVER_STOP_NOT_REACHED whose message and resumedHits say the line may have run outside the entry page's data function; fails_when=the other page's hit pauses the learner, is not journaled with its route, or the not-reached message omits the may-have-run-outside sentence; no_claim=the browser's page after the navigation (a stand-in) and a real second page's compile
@@ -2385,7 +2410,7 @@ test('the second of two entry-render stops that reaches 500 resumed hits is the 
   ])
   assert.equal(
     view.failures[0],
-    "SERVER_STOP_NOT_REACHED: Codebook stopped waiting for declared stop src/lib/helper.ts:5 after it resumed 500 hits of the line during the entry load, the limit, and took none of them as a hit inside the entry page's data function (getServerSideProps or getStaticProps). Codebook resumed 500 hit(s) of this line (500 outside every data function): the line may have run outside the entry page's data function. Declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs, then start a new run.",
+    "SERVER_STOP_NOT_REACHED: Codebook stopped waiting for declared stop src/lib/helper.ts:5 after it resumed 500 hits of the line during the entry load, the limit, and took none of them as a hit inside the entry page's data function (getServerSideProps or getStaticProps). Codebook resumed 500 hit(s) of this line (500 outside every data function): the line may have run outside the entry page's data function. To see it run, declare the stop on a line the data function runs for that request or in code it calls, or declare a browser stop for code the page component runs.",
   )
 })
 

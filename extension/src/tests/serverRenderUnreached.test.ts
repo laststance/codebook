@@ -82,7 +82,7 @@ test('the stops of a render not reached after its operation are named with the r
   // Assert
   assert.match(
     harness.run.view().stopsNotReached?.[0]?.reason ?? '',
-    /^Declared stop src\/theme\.ts:1 was not reached within 20 s after operation 1\. It may have run only while Codebook prepared the page/,
+    /^Declared stop src\/theme\.ts:1 was not reached within 20 s after operation 1\. It may stand in a branch that this render did not take/,
   )
   assert.deepEqual(
     JSON.parse(
@@ -289,7 +289,7 @@ test('an entry-render stop not hit before the page loads is told in the phase en
   assert.deepEqual([...harness.run.view().failures], [])
   assert.match(
     missed!.reason,
-    /^The page finished without reaching declared stop src\/theme\.ts:1\. It may have run only while Codebook prepared the page/,
+    /^The page finished without reaching declared stop src\/theme\.ts:1\. It may stand in a branch that this render did not take/,
   )
   assert.equal(missed!.serverRender?.phase, 'entry-render')
 })

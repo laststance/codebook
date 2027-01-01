@@ -220,6 +220,19 @@ export const GUARDED_VISIT_CONFIGURATION = {
   ],
 } as const
 
+/**
+ * A complete version 3 configuration for a stop in the proxy at the visit of the first page, on Turbopack: no operation leads there, and no page is named.
+ * Served as `operationsSeveralPages.guardOfAPage.configurationFirstPage`. Every path, selector and line is a placeholder, as in {@link GUARDED_VISIT_CONFIGURATION}.
+ */
+export const FIRST_VISIT_CONFIGURATION = {
+  ...GUARDED_VISIT_CONFIGURATION,
+  runsIn: 'proxy',
+  afterOperation: 0,
+  // The JSON that the help serves leaves these two out.
+  page: undefined,
+  operations: undefined,
+} as const
+
 /** Where each placeholder of {@link OPERATIONS_QUICK_START_CONFIGURATION} is copied from. */
 const OPERATIONS_QUICK_START_COPY_FROM = {
   'book.bookId, book.revision, book.nodeId':
@@ -499,7 +512,7 @@ export function operationsHelp() {
       },
       guardOfAPage: {
         minimumApi: GUARDED_VISIT_API,
-        stop: `Code that decides who sees a page often stands in proxy.ts (middleware.ts before Next 16); one in a layout, a page or getServerSideProps takes an ordinary server stop with page. A stop in the proxy takes participant "server", page: the address the visitor asks for, and afterOperation: the operation that leads there, often one of kind "open". In a file that the proxy imports, add runsIn: "proxy"; without it a stop in that file belongs to the code of a page. An address that no page file answers may be named too. When Next runs on Turbopack (nextBundler), the visit of the first page can be the one, from API ${ENTRY_MISS_API} on: runsIn "proxy" with afterOperation 0 and no page, in the proxy's own file too; a line that runs once as the file is loaded pauses there with scope module, mostly in the request that Codebook makes itself (attribution preparation).`,
+        stop: `Code that decides who sees a page often stands in proxy.ts (middleware.ts before Next 16); one in a layout, a page or getServerSideProps takes an ordinary server stop with page. A stop in the proxy takes participant "server", page: the address the visitor asks for, and afterOperation: the operation that leads there, often one of kind "open". In a file that the proxy imports, add runsIn: "proxy"; without it a stop in that file belongs to the code of a page. An address that no page file answers may be named too. When Next runs on Turbopack (nextBundler), the visit of the first page can be the one, from API ${ENTRY_MISS_API} on: runsIn "proxy" with afterOperation 0 and no page, in the proxy's own file too (configurationFirstPage); a line that runs once as the file is loaded pauses there with scope module, mostly in the request that Codebook makes itself (attribution preparation).`,
         place:
           "Put the stop on the line that reads what was looked up. Above the first await of the project's code the request is known. Below one, Next 13 and 14 no longer name the address: the pause then reads unconfirmed, except on a full page load. Where Next names no request at all, the line goes on, since nobody can tell whose sign-in the code holds.",
         entry:
@@ -509,6 +522,7 @@ export function operationsHelp() {
         redirects:
           "operations[i].redirects says where the application's answers sent the visit, as the browser reported it: { status, from, to }; without to it led to another site. Tell a redirect as observed only from there, and never from the source alone.",
         configuration: GUARDED_VISIT_CONFIGURATION,
+        configurationFirstPage: FIRST_VISIT_CONFIGURATION,
       },
       stops: [
         'page on a stop (the first one and additionalStops, afterOperation 1 or more, next-dev-webpack only) is the page whose code holds it. A stop of the entry page needs none.',

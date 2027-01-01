@@ -48,17 +48,33 @@ function unmetWords({
     : `The server loaded no script with this file ${since}, and the debugger found no code of the line in those from before.`
 }
 
+/** The functions of a page that Next runs in a process of its own, and where the values they choose arrive. */
+const IN_OWN_PROCESS: Readonly<Record<string, string>> = {
+  generateStaticParams:
+    'declare the stop in the page, which gets the values as params',
+  getStaticPaths:
+    'declare the stop in getStaticProps, which gets the values as params',
+}
+
 /**
- * Tells whether a server stop stands in `generateStaticParams`, which never runs where a run could see it.
+ * Says of a server stop in a function that Next runs in a process of its own, where no run could see it, what to do.
  * Called by {@link missedTurbopackStopWords}, and by {@link PageStops}, which guesses at no other reason then.
- * @example isInStaticParams(stop, 'export function generateStaticParams() {\n  return []\n}') // => true for a stop on line 2
+ * @returns The sentence; `undefined` for any other stop.
+ * @example ownProcessWords(stop, 'export function generateStaticParams() {\n  return []\n}') // => 'Next runs generateStaticParams in a process of its own, …' for a stop on line 2
  */
-export const isInStaticParams = (
+export function ownProcessWords(
   { participant, source }: Pick<ConfiguredStop, 'participant' | 'source'>,
   sourceText: string,
-): boolean =>
-  participant === 'server' &&
-  isInFunctionNamed(sourceText, source, 'generateStaticParams')
+): string | undefined {
+  if (participant !== 'server') return undefined
+  const name = Object.keys(IN_OWN_PROCESS).find((candidate) =>
+    isInFunctionNamed(sourceText, source, candidate),
+  )
+  return (
+    name &&
+    `Next runs ${name} in a process of its own, which a run does not watch: ${IN_OWN_PROCESS[name]}.`
+  )
+}
 
 /**
  * Says why a stop of a Turbopack run was not reached, as far as the run knows: placed or not, its file loaded or not, or paused without a proof of what ran. No sentence says that the line did not run: a breakpoint can come later than its line.
@@ -74,9 +90,5 @@ export function missedTurbopackStopWords(
 ): string[] {
   const { stop, sourceText, hits, unproven } = missed
   if (hits > 0) return unprovenHitWords(unproven)
-  return isInStaticParams(stop, sourceText)
-    ? [
-        'Next runs generateStaticParams in a process of its own, which a run does not watch: declare the stop in the page, which gets the values as params.',
-      ]
-    : [unmetWords(missed)]
+  return [ownProcessWords(stop, sourceText) ?? unmetWords(missed)]
 }

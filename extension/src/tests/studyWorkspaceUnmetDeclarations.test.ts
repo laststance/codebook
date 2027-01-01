@@ -9,6 +9,7 @@ import { createOperationsStudy } from './utils/createOperationsStudy'
 import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
 import {
   RESULT_NOT_SEEN_REASON,
+  withoutAnyStop,
   withoutDeclaredResult,
   withoutLastStop,
   withUnreadValue,
@@ -56,6 +57,43 @@ test('a reopened replay says at its moments which required value was not read an
             'Declared stop src/theme.ts:3 was not reached in the 20 s after operation 4 was accepted.',
         },
       ],
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the answer to "why does this never appear": a run of which no stop was reached has no moment, and the reopened replay still names the stop and the reason; fails_when=the reasons are told at pauses alone
+test('a reopened replay of a run in which nothing paused names the stop that was not reached and why', async () => {
+  // Arrange
+  const harness = await workspaceHarness(false)
+  try {
+    const library = await harness.reader.learningStorage()
+    const study = {
+      ...withoutAnyStop(createOperationsStudy()),
+      workspaceKey: library.workspaceKey,
+    }
+    await library.saveStudy(study)
+    await harness.reader.open()
+    // Act
+    harness.receive({
+      type: 'history',
+      revision: harness.reader.inspect().view!.revision,
+      studyId: study.id,
+    })
+    await waitUntil(
+      () =>
+        harness.reader.inspect().view!.model.selection.studyId === study.id &&
+        !harness.reader.inspect().view!.loading,
+      'the reopened study is selected',
+      READER_RESULT_BOUND_MS,
+    )
+    const view = harness.reader.inspect().view!
+    // Assert
+    assert.deepEqual(view.moments, [])
+    assert.equal(
+      view.study?.unmetSentence,
+      'Declared stop src/theme.ts:1 was not reached. Declared stop src/theme.ts:2 was not reached. Declared stop src/theme.ts:3 was not reached.',
     )
   } finally {
     await harness.close()

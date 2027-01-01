@@ -39,7 +39,7 @@ test('the render-run message is silent when idle and the entry pause outranks wa
   // Assert
   assert.equal(idle, undefined)
   assert.match(both ?? '', /^The server render of the entry page is paused/)
-  assert.equal(waiting, 'Waiting for the next stop of this render (1 of 2).')
+  assert.equal(waiting, 'Waiting for the next stop of the page load (1 of 2).')
 })
 
 // Value: protects=only the (rsc) webpack layer reads as a server render and a missing address never does; fails_when=an action-browser address or undefined reads as rsc; why_new=isRscScriptUrl had no direct test of its negative cases; seam=none; no_claim=none beyond protects

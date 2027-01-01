@@ -194,8 +194,8 @@ test('a stop in a component of the entry page pauses on Turbopack without a decl
   assert.deepEqual([...run.run.view().failures], [])
 })
 
-// Value: protects=React's many copies of a page's server code, and Next's drawing of the learner's component on the server, go on without a look at any script; fails_when=each of the six to eight pauses of a page is parsed or judged, and the learner waits for them; seam=addresses measured with Next 16.5.3
-test('React’s copies and the server’s drawing of a component go on by their address alone', async (context) => {
+// Value: protects=React's many copies of a page's server code go on by their address alone, and a list whose items Next draws on the server waits for one look at their script, not for one each; fails_when=each of these pauses is parsed or judged, and the learner waits for them; seam=addresses measured with Next 16.5.3
+test('React’s copies go on by their address, and the server’s drawings of one component after one look at the script', async (context) => {
   // Arrange
   const run = await turbopackPageRun(
     context,
@@ -235,16 +235,21 @@ test('React’s copies and the server’s drawing of a component go on by their 
     scriptId: 'react-14',
   })
   await run.untilJournaled('breakpoint.react-copy')
-  await run.pauseInServer(drawing, FORM_FILE, 'const nextTheme', {
-    next: DRAWING('/orders'),
-  })
-  await run.untilJournaled('breakpoint.page-stop-resumed')
+  const readsForCopies = [...run.server!.scriptReads]
+  for (const drawn of [1, 2]) {
+    await run.pauseInServer(drawing, FORM_FILE, 'const nextTheme', {
+      next: DRAWING('/orders'),
+    })
+    await run.untilJournaled('breakpoint.page-stop-resumed', drawn)
+  }
 
   // Assert
   assert.deepEqual(run.journaled('breakpoint.page-stop-resumed'), [
     { reason: 'server-copy', declaredIndex: 1 },
+    { reason: 'server-copy', declaredIndex: 1 },
   ])
-  assert.deepEqual(run.server!.scriptReads, [])
+  assert.deepEqual(readsForCopies, [])
+  assert.deepEqual(run.server!.scriptReads, [drawing.scriptId])
   assert.deepEqual([...run.run.view().failures], [])
 })
 
@@ -467,35 +472,42 @@ test('a drawing whose route Next did not tell in time pauses on Turbopack as unc
   assert.equal(pause.page?.basis, 'unconfirmed')
 })
 
-// Value: protects=a chat learns before anything starts that the server code of a page on the Edge runtime cannot pause; fails_when=the application starts, the press is sent, and the learner reads that the server loaded no script with this file; seam=Next 16.5.3 writes such a page's scripts into a folder of their own; no_claim=a helper that an edge page alone calls
-test('a server stop in a page on the edge runtime is refused before anything starts on Turbopack', async (context) => {
-  // Arrange
-  let harness: ConfiguredRuntimeHarness | undefined
+for (const { router, declares } of [
+  { router: 'App Router', declares: "export const runtime = 'edge'" },
+  {
+    router: 'Pages Router',
+    declares: "export const config = { runtime: 'experimental-edge' }",
+  },
+])
+  // Value: protects=a chat learns before anything starts that the server code of a page on the Edge runtime cannot pause; fails_when=the application starts, the press is sent, and the learner reads that the server loaded no script with this file; seam=Next 16.5.3 writes such a page's scripts into a folder of their own; no_claim=a helper that an edge page alone calls
+  test(`a server stop in a page that declares the edge runtime as the ${router} does is refused before anything starts on Turbopack`, async (context) => {
+    // Arrange
+    let harness: ConfiguredRuntimeHarness | undefined
 
-  // Act
-  const refused = pageStopsRun(
-    context,
-    ONE_PRESS_TO_THE_LIST,
-    { ...LIST, bundler: 'turbopack' },
-    [],
-    [],
-    (created) => {
-      harness = created
-      writeFileSync(
-        join(created.directory, LIST_FILE),
-        "export const runtime = 'edge'\nexport default function Page() {}\n",
-      )
-    },
-  )
+    // Act
+    const refused = pageStopsRun(
+      context,
+      ONE_PRESS_TO_THE_LIST,
+      { ...LIST, bundler: 'turbopack' },
+      [],
+      [],
+      (created) => {
+        harness = created
+        writeFileSync(
+          join(created.directory, LIST_FILE),
+          `${declares}\nexport default function Page() {}\n`,
+        )
+      },
+    )
 
-  // Assert
-  await assert.rejects(refused, (error: StudyError) => {
-    assert.equal(error.code, 'NEXT_STOP_NOT_SEALED')
-    assert.equal(error.details?.reason, 'page-edge-runtime')
-    return true
+    // Assert
+    await assert.rejects(refused, (error: StudyError) => {
+      assert.equal(error.code, 'NEXT_STOP_NOT_SEALED')
+      assert.equal(error.details?.reason, 'page-edge-runtime')
+      return true
+    })
+    assert.equal(harness?.developmentServerLaunches(), 0)
   })
-  assert.equal(harness?.developmentServerLaunches(), 0)
-})
 
 // Value: protects=a run whose stop lies on the server alone lives on while the page stands at the same breakpoint in the page's stand-in for the file, until the debugger says whose pause it is; fails_when=the pause has the short time of one that nobody owns, and the run ends; seam=on Turbopack no address of a page's script names the file
 test('a pause of the page in its stand-in for a server file gets the time of the debugger’s own', async (context) => {

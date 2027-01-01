@@ -12,9 +12,9 @@ const EDGE_RUNTIME_PROPERTY =
 const MAX_CONFIG_DEPTH = 2
 
 /**
- * Tells whether a Pages API route file declares the Edge runtime in an exported `config` object literal, decided from the text alone.
+ * Tells whether a file of the Pages Router, an API route or a page, declares the Edge runtime in an exported `config` object literal, decided from the text alone.
  *
- * Why it exists: Codebook's Node debugger cannot pause an Edge API route, and the source decides it, so such a stop is refused before any process starts (E-4, Cycle 0088). Called by {@link ConfiguredBrowserRun} when it collects API-route stops.
+ * Why it exists: Codebook's Node debugger cannot pause an Edge API route, nor can it prove what ran in such a page, and the source decides it, so such a stop is refused before any process starts (E-4, Cycle 0088). Called by {@link ConfiguredBrowserRun} when it collects API-route stops and by {@link PageStops} for the stops of a page.
  * The text is read with comments and templates blanked. Only a `runtime` key at the literal's top level counts, after at most one nested object; a runtime set any other way (a constant, a spread, a re-export) is not decided here.
  * @param sourceText - The route file's source.
  * @returns `true` for `export const config = { runtime: 'edge' }` or `'experimental-edge'` (type annotation and one nested object before it allowed); `false` otherwise.

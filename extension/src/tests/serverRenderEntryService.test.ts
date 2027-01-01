@@ -366,7 +366,7 @@ test('an entry page that loads without reaching the stop ends partial and names 
   assert.equal(state().error, undefined)
   assert.match(
     missed!.reason,
-    /^The page finished without reaching declared stop src\/theme\.ts:1\. It may have run only while Codebook prepared the page/,
+    /^The page finished without reaching declared stop src\/theme\.ts:1\. It may stand in a branch that this render did not take/,
   )
   assert.deepEqual(JSON.parse(JSON.stringify(missed)), {
     declaredIndex: 0,
@@ -471,7 +471,7 @@ test('inside a set of two entry-render stops the run resource says it waits for 
   // Assert
   assert.equal(
     state().message,
-    'Waiting for the next stop of this render (2 of 2).',
+    'Waiting for the next stop of the page load (2 of 2).',
   )
   // Act
   harness.server!.hit({
@@ -529,7 +529,7 @@ test('between two stops of the entry page the run resource also says that the se
   // Assert
   assert.equal(
     state().message,
-    'Waiting for the next stop of this render (2 of 2). The development server has not answered /reception yet.',
+    'Waiting for the next stop of the page load (2 of 2). The development server has not answered /reception yet.',
   )
   assert.equal(typeof state().waitedSeconds, 'number')
 })

@@ -190,6 +190,7 @@ test('a stop of the first page’s data function that is not reached is told wit
 
   // Act
   run.showPage()
+  run.answerPage()
   run.endLoad()
   await run.prepared
   const [reason] = run.misses()
@@ -201,10 +202,55 @@ test('a stop of the first page’s data function that is not reached is told wit
   )
   assert.ok(
     reason!.endsWith(
-      'In a page of the Pages Router a stop on the server pauses inside getServerSideProps or getStaticProps and in the code they call: declare it on a line that runs there for this request, or declare participant "browser" for a line of the component.',
+      'In a page of the Pages Router a stop on the server pauses inside getServerSideProps or getStaticProps and in the code they call, and the line may stand in a branch that they did not take. To see it run, declare it on a line that runs there for this request, or declare participant "browser" for a line of the component.',
     ),
     reason,
   )
+})
+
+// Value: protects=the chat that reads why a stop of the load was missed is given one next step: of getStaticPaths the one with the values, of a page's line that the data function ran the declaration for the server; fails_when=a cause or a step that contradicts it stands beside it
+test('a missed stop whose reason is known names no other cause', async (context) => {
+  // Arrange
+  const run = await reportsRun(context, ['page', 'component'], {
+    fixture: {
+      source:
+        'export async function getStaticPaths() {\n  var nextTheme = "dark"\n  return { paths: [nextTheme], fallback: true }\n}\n',
+      declaredLine: 2,
+      declaredColumn: 7,
+      citationEndLine: 2,
+    },
+  })
+  await run.untilPageAsked()
+  const script = await run.loadInServer('_shared._.js', [
+    await run.moduleOf(FORM_FILE, 'ssr'),
+  ])
+
+  // Act
+  await run.pauseInServer(script, FORM_FILE, 'nextTheme = "dark"', {
+    source: { line: 1, column: 5 },
+    pages: {
+      fixture: 'get-server-side-props-before-await',
+      pathname: '/reports',
+      edit: onTurbopack,
+    },
+  })
+  await run.untilJournaled('breakpoint.page-stop-resumed')
+  run.showPage()
+  run.endLoad()
+  await waitUntil(() => run.misses().length === 1, 'the stop of the server')
+  const readsBefore = run.readyStateReads()
+  await waitUntil(
+    () => run.readyStateReads() > readsBefore + 1,
+    'the run waits for the stop of the page',
+  )
+  run.pass(20)
+  await run.prepared
+
+  // Assert
+  assert.deepEqual(run.misses(), [
+    'The page finished without reaching declared stop pages/reports.tsx:2. Next runs getStaticPaths in a process of its own, which a run does not watch: declare the stop in getStaticProps, which gets the values as params.',
+    'The entry load reached no verified pause at the declared browser stop components/order-form.tsx:1 within 20 s after the page finished loading. Its line ran on the server, in getServerSideProps or getStaticProps or in code they call: declare participant "server" to pause there.',
+  ])
 })
 
 // Value: protects=what a module of the page sets up once, as the server loads its file: on Turbopack it pauses for a page of the Pages Router too, mostly in the request Codebook makes itself; fails_when=it goes on as any line of that request, which never comes again
@@ -239,6 +285,121 @@ test('a line that runs as a file of the first page is loaded pauses in the reque
     scope: 'module',
   })
 })
+
+// Value: protects=the learner's page load, where Codebook's own request before it left a job running in the data function: the values of that request are not shown as the page's; fails_when=the pause is told as the load of the page; seam=the word that the server process keeps of each request (nextRequestSender.test.ts)
+test('what Codebook’s own request left running in the data function is not shown as the load of the page', async (context) => {
+  // Arrange
+  const run = await reportsRun(context, ['page'])
+  await run.untilPageAsked()
+  const script = await run.loadInServer('_reports._.js', [
+    await run.moduleOf(REPORTS_FILE, 'ssr'),
+  ])
+  const hit = {
+    source: { line: 2, column: 7 },
+    pages: {
+      fixture: 'get-server-side-props-before-await',
+      pathname: '/reports',
+      edit: onTurbopack,
+    },
+  } as const
+
+  // Act
+  await run.pauseInServer(script, REPORTS_FILE, 'nextTheme = "dark"', {
+    ...hit,
+    sender: 'codebook',
+  })
+  const goneOn = await run.untilJournaled('breakpoint.page-stop-resumed')
+  await run.pauseInServer(script, REPORTS_FILE, 'nextTheme = "dark"', hit)
+  const pause = await run.pauseOf('server')
+
+  // Assert
+  assert.deepEqual(goneOn, [{ reason: 'preparation', declaredIndex: 0 }])
+  assert.equal(pause.attribution, 'entry-load')
+})
+
+// Value: protects=the first run of a file behind an address that a rewrite leads into the Pages Router of an application with both routers: it comes once, before Next's answer names the page; fails_when=the router is guessed, and the line goes on as another page's; no_claim=the rewrite itself
+test('a line that runs as its file is loaded pauses also where only Next’s answer tells the router', async (context) => {
+  // Arrange
+  const run = await reportsRun(context, ['page'], {
+    entryPath: '/start',
+    nextPages: {
+      ...REPORTS,
+      withAppFolder: true,
+      pageStates: [
+        {
+          pathname: '/start',
+          routerSeen: true,
+          isReady: true,
+          route: '/reports',
+        },
+      ],
+    },
+    holdReadiness: true,
+    fixture: {
+      source: `var nextTheme = "dark"\n${REPORTS_TEXT}`,
+      declaredLine: 1,
+      declaredColumn: 5,
+      citationEndLine: 1,
+    },
+  })
+  await run.untilOwnRequest()
+  const script = await run.loadInServer('_reports._.js', [
+    await run.moduleOf(REPORTS_FILE, 'ssr'),
+  ])
+
+  // Act
+  await run.pauseInServer(script, REPORTS_FILE, 'nextTheme = "dark"', {
+    source: { line: 1, column: 5 },
+    next: LOADED_BY(),
+  })
+  const pause = await run.pauseOf('server')
+
+  // Assert
+  assert.equal(pause.scope, 'module')
+  assert.equal(pause.page?.path, '/start')
+})
+
+for (const { says, layer, reason, inDataFunction = false } of [
+  {
+    says: 'as Next draws a component',
+    layer: 'app-ssr',
+    reason: 'server-copy',
+  },
+  { says: 'in the proxy', layer: 'middleware', reason: 'in-guard' },
+  { says: 'in a Server Component', layer: 'app-rsc', reason: 'in-server' },
+  { says: 'in an API route', layer: 'api', reason: 'in-api-route' },
+  {
+    says: 'in a data function',
+    layer: 'ssr',
+    reason: 'in-data-function',
+    inDataFunction: true,
+  },
+])
+  // Value: protects=a stop that was declared for the page and runs on the server alone: the chat reads where its line ran, and so what to declare; fails_when=every such run is told as Next drawing the component
+  test(`a line of a stop of the page that the server ran ${says} is known as that`, async (context) => {
+    // Arrange
+    const run = await reportsRun(context, ['page', 'component'])
+    await run.untilPageAsked()
+    const script = await run.loadInServer('_shared._.js', [
+      await run.moduleOf(FORM_FILE, layer),
+    ])
+
+    // Act
+    await run.pauseInServer(script, FORM_FILE, 'nextTheme = "dark"', {
+      source: { line: 1, column: 5 },
+      ...(inDataFunction && {
+        pages: {
+          fixture: 'get-server-side-props-before-await' as const,
+          pathname: '/reports',
+          edit: onTurbopack,
+        },
+      }),
+    })
+    const goneOn = await run.untilJournaled('breakpoint.page-stop-resumed')
+
+    // Assert
+    assert.deepEqual(goneOn, [{ reason, declaredIndex: 1 }])
+  })
 
 // Value: protects=the replay of a run on the Pages Router: the saved study opens again with the pause in the file's first run and the one in the data function; fails_when=its validator refuses a first run for this router, or a label is lost
 test('the study of a run on the Pages Router opens again with its pauses', async (context) => {
@@ -372,6 +533,7 @@ test('an API route pauses in the request that the page sent after the press', as
   await run.untilJournaled('page-stop.chunk-held')
   await run.pauseInServer(script, API_FILE, 'const nextTheme', {
     stack: 'api-route-after-await',
+    resolver: 'pages-api-turbo',
     apiRequest: { method: 'POST', url: '/api/export' },
   })
   const pause = await run.pauseOf('server')

@@ -648,19 +648,29 @@ export const DYNAMIC_PORT = 0
 export const TOKEN_BYTES = 32
 export const PRIVATE_DIRECTORY_MODE = 0o700
 export const PRIVATE_FILE_MODE = 0o600
+/** How a request that Codebook itself sends to the application names its sender (`user-agent`): as Node's own requests do, with Codebook's name behind it. What the server runs for such a request is told by it from what it runs for the page. */
+export const OWN_REQUEST_AGENT = 'node (Codebook)'
+/** The name under which Next's server process tells who sent the request that its running code belongs to ({@link PAGES_REQUEST_SENDER_EXPRESSION}). */
+const REQUEST_SENDER_NAME = 'codebook.request-sender'
 /**
  * The text of the module a debugged Next launch imports first ({@link NEXT_DEBUG_IMPORT_URL}). In every process that loads it, it turns V8's baseline compiler off ({@link V8_BASELINE_TIER_OFF_FLAG}). In the main thread of Next's server process, told by its entry script (`next/dist/server/lib/start-server`), it opens the inspector on a free loopback port, then erases its own `--import` from `process.env.NODE_OPTIONS` and from `process.execArgv`: every form Node reads (`--import=<url>`, `--import <url>`, the URL quoted or not) whose URL is exactly its own (`import.meta.url`); `NODE_OPTIONS` left with nothing else is removed.
+ * There it also notes of each request whether Codebook sent it, one word that goes with everything the request starts, for as long as that runs: Next keeps a request at hand for the App Router alone.
  * Why the module opens the inspector: `next dev` has an `--inspect` option since 16.1 only, and passing Node's own `--inspect` to the CLI makes it choose the server's port as its own plus one, which can be taken. Every version forks the server with the CLI's Node options, so the module reaches the server in each of them.
  * Why only there: the CLI passes the module on to every server it forks, a restart included; the server erases it before Next or the application reads `NODE_OPTIONS`, so no program the server starts inherits it. A CommonJS program that inherited it would start through Node's asynchronous ESM start, where a promise callback runs before a top-level `process.nextTick`.
  * The URL is escaped character by character into the pattern: in a pattern without the `u` flag, a backslash before any character other than a letter or digit stands for that character.
  */
 const NEXT_DEBUG_MODULE = [
+  'import{AsyncLocalStorage}from"node:async_hooks";',
+  'import{subscribe}from"node:diagnostics_channel";',
   'import{setFlagsFromString}from"node:v8";',
   'import{open,url}from"node:inspector";',
   'import{isMainThread}from"node:worker_threads";',
   `setFlagsFromString(${JSON.stringify(V8_BASELINE_TIER_OFF_FLAG)});`,
   String.raw`if(isMainThread&&/[\\/]next[\\/]dist[\\/]server[\\/]lib[\\/]start-server(\.js)?$/.test(process.argv[1]??"")){`,
   `if(url()===undefined)open(0,${JSON.stringify(LOOPBACK_ADDRESS)});`,
+  'const sender=new AsyncLocalStorage();',
+  `subscribe("http.server.request.start",({request})=>sender.enterWith(request.headers["user-agent"]===${JSON.stringify(OWN_REQUEST_AGENT)}?"codebook":"other"));`,
+  `Object.defineProperty(globalThis,Symbol.for(${JSON.stringify(REQUEST_SENDER_NAME)}),{value:()=>sender.getStore()});`,
   'const own=import.meta.url;',
   String.raw`const ownOption=new RegExp("(?<=^|\\s)--import(?:=|\\s+)(\"?)"+own.replace(/\W/g,"\\$&")+"\\1(?:\\s+|$)","g");`,
   'const options=process.env.NODE_OPTIONS;',
@@ -4951,6 +4961,8 @@ export const SERVER_RENDER_PAUSE_POLL_MS = 5
 export const BROWSER_STOP_REGISTRATION_ANSWER_MS = 2_000
 /** How often the entry-load phase reads whether the main frame's committed document finished loading while no server-render pause is held. */
 export const ENTRY_LOAD_POLL_MS = 100
+/** How long a page that has loaded has no request open to the application before the run goes on without the stops on the server: an effect of the page can still call it, seen up to 1 s after the load (Next 16.5.3, 2027-01-01). A page that never falls quiet has {@link ACTIVE_TIMEOUT_MS}. */
+export const ENTRY_SERVER_QUIET_MS = 2_000
 /** The key of the aggregate operation record a run that declares no operation keeps (entry render only): no input is dispatched for it. */
 export const ENTRY_LOAD_OPERATION_KEY = 'entry-load'
 /**
@@ -4980,8 +4992,6 @@ export const TURBOPACK_STORE_EXPRESSION = [
   '} catch { return undefined }',
   '})()',
 ].join(' ')
-/** How a request that Codebook itself sends to the application names its sender (`user-agent`): as Node's own requests do, with Codebook's name behind it. What the server runs for such a request is told by it from what it runs for the page. */
-export const OWN_REQUEST_AGENT = 'node (Codebook)'
 /**
  * The constant expression a DAP `evaluate` on the paused top frame runs to read whose request Next answers. The server compares the sender's name with {@link OWN_REQUEST_AGENT} and answers one of three words; no header's text and no cookie leaves it. {@link requestSenderOf} reads the answer.
  * Next 15 and later keep the request in the store of the running work, Next 13 and 14 in one of its own. The headers of a Server Action's request are left alone: before Next 16.5.3 the first look at them takes the marks of a client navigation out, which Next reads again once the action has redirected. Codebook sends no such request, so the answer is known without them.
@@ -4999,6 +5009,8 @@ export const REQUEST_SENDER_EXPRESSION = [
   '} catch { return undefined }',
   '})()',
 ].join(' ')
+/** The constant expression that reads the same of code of the Pages Router, for whose request Next has no store: the word that the module of a debugged launch noted ({@link NEXT_DEBUG_IMPORT_URL}), also in work that the page does not wait for. {@link requestSenderOf} reads the answer. */
+export const PAGES_REQUEST_SENDER_EXPRESSION = `globalThis[Symbol.for('${REQUEST_SENDER_NAME}')]?.()`
 /** Next's own scripts, in every package manager's layout. */
 export const NEXT_SCRIPT = /[\\/]next[\\/]dist[\\/]/
 /** Where the page of a Next application asks for the files of the build. */

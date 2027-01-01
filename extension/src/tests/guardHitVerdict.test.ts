@@ -299,6 +299,7 @@ const SCRIPT_URLS = new Map([
   ['guard', 'webpack-internal:///(middleware)/./proxy.ts'],
   ['helper', 'webpack-internal:///(middleware)/./lib/guard.ts'],
   ['chunk', 'file:///shop/.next/dev/server/chunks/_1p._.js'],
+  ['edge-chunk', 'file:///shop/.next/server/edge/chunks/_1p._.js'],
   [
     'adapter',
     'webpack-internal:///(middleware)/./node_modules/next/dist/esm/server/web/adapter.js',
@@ -342,51 +343,60 @@ test('before the first await, the request is read from the function of Next that
   assert.deepEqual(asked, [{ callFrameId: 'adapter', isPassive: true }])
 })
 
-// Value: protects=a proxy that Turbopack put into one script with Next's own code: functions of the project with `params` of their own are not taken for Next's, so the cookies are the visitor's; fails_when=the nearest `params` is taken, by its request or by its handler alone, or the script's address decides alone
-test('in a script that holds the project’s code and Next’s, the request is read from the one function that Next calls the proxy with', async () => {
-  // Arrange
-  const { cdp } = serverWith({
-    own: {},
-    handlerOfItsOwn: {
-      params: {
-        handler: () => undefined,
-        request: { url: 'http://localhost:3000/wrong', headers: new Headers() },
-      },
-    },
-    requestOfItsOwn: {
-      params: { request: { url: 'http://localhost:3000/wrong', headers: {} } },
-    },
-    adapter: {
-      params: {
-        handler: () => undefined,
-        request: {
-          url: 'http://localhost:3000/orders',
-          headers: { purpose: 'prefetch', 'user-agent': 'node (Codebook)' },
+for (const { runtime, script } of [
+  { runtime: 'Node.js', script: 'chunk' },
+  { runtime: 'Edge', script: 'edge-chunk' },
+])
+  // Value: protects=a proxy that Turbopack put into one script with Next's own code: functions of the project with `params` of their own are not taken for Next's, so the cookies are the visitor's, and a prefetch is no visit; fails_when=the nearest `params` is taken, by its request or by its handler alone, the script's address decides alone, or the scripts of one of the two runtimes are not known
+  test(`in a script of the ${runtime} runtime that holds the project’s code and Next’s, the request is read from the one function that Next calls the proxy with`, async () => {
+    // Arrange
+    const { cdp } = serverWith({
+      own: {},
+      handlerOfItsOwn: {
+        params: {
+          handler: () => undefined,
+          request: {
+            url: 'http://localhost:3000/wrong',
+            headers: new Headers(),
+          },
         },
       },
-    },
-  })
+      requestOfItsOwn: {
+        params: {
+          request: { url: 'http://localhost:3000/wrong', headers: {} },
+        },
+      },
+      adapter: {
+        params: {
+          handler: () => undefined,
+          request: {
+            url: 'http://localhost:3000/orders',
+            headers: { purpose: 'prefetch', 'user-agent': 'node (Codebook)' },
+          },
+        },
+      },
+    })
 
-  // Act
-  const request = await readGuardedRequest(
-    cdp,
-    pausedIn(
-      ['own', 'chunk'],
-      ['handlerOfItsOwn', 'chunk'],
-      ['requestOfItsOwn', 'chunk'],
-      ['adapter', 'chunk'],
-    ),
-    scriptUrlOf,
-  )
+    // Act
+    const request = await readGuardedRequest(
+      cdp,
+      pausedIn(
+        ['own', script],
+        ['handlerOfItsOwn', script],
+        ['requestOfItsOwn', script],
+        ['adapter', script],
+      ),
+      scriptUrlOf,
+    )
 
-  // Assert
-  assert.deepEqual(plain(request), {
-    address: 'http://localhost:3000/orders',
-    isPrefetch: true,
-    isOwnRequest: true,
-    cookies: '',
+    // Assert
+    assert.deepEqual(plain(request), {
+      address: 'http://localhost:3000/orders',
+      isPrefetch: true,
+      isOwnRequest: true,
+      cookies: '',
+    })
   })
-})
 
 /** Turbopack's Edge runtime as the inspector shows it: the function that takes new modules, its scopes, and in one of them the list of the loaded ones. */
 function edgeRuntimeWith(

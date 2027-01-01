@@ -18,10 +18,10 @@ export type EntryStopAhead = {
 
 /** What may be the cause where Codebook watched its own requests for the first run of the stop's file. */
 const COVERED_CAUSES =
-  'It may have run only while Codebook prepared the page (a module Next evaluated before the stop could be armed, a call by another module as that one loaded, or a cached result), the entry route may not import its module, or this render did not reach it. Check that the entry route imports the module and that the line runs when the module loads, declare the stop on the line of that call, or declare it inside the component or function that runs on every render, then start a new run.'
-/** The same where nobody watched for that. */
-const CAUSES =
-  'It may have run only while Codebook prepared the page (code at module scope, or a cached result), or this render did not reach it. Declare the stop inside the component or function that runs on every render, then start a new run.'
+  'It may stand in a branch that this render did not take, the entry route may not import its module, or it may have run only while Codebook prepared the page (a module Next evaluated before the stop could be armed, a call by another module as that one loaded, or a cached result). To see it run, check that the entry route imports the module and that the line runs when the module loads, declare the stop on the line of that call, or declare it inside the component or function that runs on every render.'
+/** What may be the cause where nobody watched for that, at the load of a page as after an operation. Read by {@link entryStopCauseWords} and by {@link ConfiguredBrowserRun}. */
+export const SERVER_MISS_CAUSES =
+  'It may stand in a branch that this render did not take, or it may have run only while Codebook prepared the page (code at module scope, or a cached result). To see it run, declare the stop inside the component or function that runs on every render.'
 
 /**
  * Says why a server stop of the entry load may not have been reached: what the run saw of its line, else the possible causes.
@@ -39,24 +39,30 @@ export function entryStopCauseWords(
   // Where the reason was seen, what might have been is no answer.
   return [
     ...words,
-    ...(isExplained ? [] : [isCovered ? COVERED_CAUSES : CAUSES]),
+    ...(isExplained ? [] : [isCovered ? COVERED_CAUSES : SERVER_MISS_CAUSES]),
   ].join(' ')
 }
 
+/** What may be the cause for a stop of the page, and what to do to see its line run. */
+const PAGE_MISS_CAUSES =
+  'It may stand in a branch that was not taken. To see it run, move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it.'
+
 /**
  * Words why a browser stop of the entry load was not reached, or the failure where the run cannot go on without it: a sentence without a code, since the public one for a stop that was not reached carries facts of a server.
- * Called by {@link ConfiguredBrowserRun} once the wait after the page's load is over.
+ * Called by {@link EntryLoad} once the wait after the page's load is over.
  * @param stop - The browser stop that was not reached.
+ * @param isAfterPause - Whether a stop was continued since the page had loaded, so that the time counts from there.
  * @returns The failure text.
- * @example entryBrowserStopNotReachedText(stop) // => 'The entry load reached no verified pause at the declared browser stop app/components/Posts.tsx:14 …'
+ * @example entryBrowserStopNotReachedText(stop, false) // => 'The entry load reached no verified pause at the declared browser stop app/components/Posts.tsx:14 …'
  */
-export function entryBrowserStopNotReachedText({
-  place,
-  known,
-}: EntryStopAhead): string {
+export function entryBrowserStopNotReachedText(
+  { place, known }: EntryStopAhead,
+  isAfterPause: boolean,
+): string {
+  const { isExplained, words } = known?.() ?? { isExplained: false, words: [] }
   return [
-    `The entry load reached no verified pause at the declared browser stop ${place} within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s after the page finished loading.`,
-    ...(known?.().words ?? []),
-    'Move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it, then start a new run.',
+    `The entry load reached no verified pause at the declared browser stop ${place} within ${ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s after ${isAfterPause ? 'the last pause ended' : 'the page finished loading'}.`,
+    ...words,
+    ...(isExplained ? [] : [PAGE_MISS_CAUSES]),
   ].join(' ')
 }

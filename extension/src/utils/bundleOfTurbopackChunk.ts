@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { posix, win32 } from 'node:path'
 
 import type { BundleSource } from '../repositoryBundle'
@@ -46,6 +47,17 @@ interface TurbopackPause {
 interface PathReading {
   platform: NodeJS.Platform
   realPathOf: (path: string) => string | undefined
+  /** The text of a file; nothing for one that is not there. */
+  textOf: (path: string) => string | undefined
+}
+
+/** Reads a file whole for {@link isNamedTwice}. */
+function textOf(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    return undefined
+  }
 }
 
 /** A pause that is proven to be in the stop's file. */
@@ -169,10 +181,24 @@ function otherSourceRefusal(
       'name-and-map-disagree',
       `Module ${module.name}, map ${map.sources[sourceIndex]}`,
     )
-  return isSameFile(file, pause.sourcePath, reading)
-    ? otherTextRefusal(map.sourcesContent?.[sourceIndex], pause)
-    : refusedPause('other-file', `The place is in ${file}`)
+  if (!isSameFile(file, pause.sourcePath, reading))
+    return refusedPause('other-file', `The place is in ${file}`)
+  return isNamedTwice(files, pause, reading)
+    ? refusedPause('two-files', `${files.length} folders can hold the file`)
+    : otherTextRefusal(map.sourcesContent?.[sourceIndex], pause)
 }
+
+/** Whether a source that names no folder can be a second file with the text of the stop's, so that the map tells neither from the other. Called by {@link otherSourceRefusal}; a source with its whole path can be one file alone. */
+const isNamedTwice = (
+  files: readonly string[],
+  { sourcePath, sourceText }: TurbopackPause,
+  reading: PathReading,
+): boolean =>
+  files.some(
+    (file) =>
+      !isSameFile(file, sourcePath, reading) &&
+      reading.textOf(file) === sourceText,
+  )
 
 /** Gives what a module's code holds in front of a place. */
 const textBefore = (
@@ -230,7 +256,7 @@ function mapForVerifier(
  */
 export function bundleOfTurbopackChunk(
   pause: TurbopackPause,
-  reading: PathReading = { platform: process.platform, realPathOf },
+  reading: PathReading = { platform: process.platform, realPathOf, textOf },
 ): ProvenPause | TurbopackRefusal {
   const { place, sourcePath, sourceText } = pause
   const { chunk, map: chunkMap, scriptUrl, chunkPath, hash } = pause.script

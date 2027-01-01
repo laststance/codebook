@@ -37,6 +37,7 @@ import type {
 } from '../utils/configuredBrowserRunHelpers'
 import { configuredStops, type ConfiguredStop } from '../utils/configuredStops'
 import { declaredOperationsOf } from '../utils/declaredOperationsOf'
+import { declaresEdgeApiRuntime } from '../utils/declaresEdgeApiRuntime'
 import type { EntryStopAhead } from '../utils/entryStopNotReachedWords'
 import { projectSourceOverrides } from '../utils/filePathsOfSource'
 import {
@@ -49,7 +50,7 @@ import { isPageOf, isPagePattern } from '../utils/isPageOf'
 import { keepPausedFileClosed } from '../utils/keepPausedFileClosed'
 import { keptRequestPathOf } from '../utils/keptRequestPathOf'
 import { mayRunWhileLoading } from '../utils/mayRunWhileLoading'
-import { isInStaticParams } from '../utils/missedTurbopackStopWords'
+import { ownProcessWords } from '../utils/missedTurbopackStopWords'
 import { mostSpecificNextRouteOf } from '../utils/mostSpecificNextRouteOf'
 import { nextPagesOf, type NextPage } from '../utils/nextPagesOf'
 import type { PagesStackFrame } from '../utils/pagesStackFramesOf'
@@ -80,6 +81,18 @@ import {
 const RENDER_LAYERS: ReadonlySet<string> = new Set(['rsc', 'action-browser'])
 /** The layers of a Pages Router page in the server. */
 const DATA_LAYERS: ReadonlySet<string> = new Set(['pages-dir-node', ''])
+/** The layer of an API route of the Pages Router. */
+const API_LAYER = 'api-node'
+/** What the server runs of its own in each layer, for a line that is declared for the page; in those of the Pages Router the stack tells it. */
+const SERVER_CODE: ReadonlyMap<string, ResumedHit['reason']> = new Map([
+  ['ssr', 'server-copy'],
+  ['rsc', 'in-server'],
+  ['action-browser', 'in-server'],
+  [API_LAYER, 'in-api-route'],
+  [GUARD_LAYER, 'in-guard'],
+])
+/** How many times the stack is read to tell a component that Next draws from a data function. */
+const COPIES_ASKED_FOR = 20
 
 type ResumedHit = Extract<PageStopHitVerdict, { action: 'resume' }> & {
   /** The cookies of the request that a hit in the proxy serves; it can still be shown, at a breakpoint of the learner's own. */
@@ -124,7 +137,19 @@ const LET_GO_SENTENCES: readonly [ResumedHit['reason'], string][] = [
   ],
   [
     'in-guard',
-    'Its line ran in the project\'s proxy or middleware: declare runsIn "proxy" to pause there.',
+    'Its line ran in the project\'s proxy or middleware: declare participant "server" with runsIn "proxy" to pause there.',
+  ],
+  [
+    'in-server',
+    'Its line ran on the server and not in the page, such as in a Server Component, a Server Action or a route handler: declare participant "server" to pause there.',
+  ],
+  [
+    'in-data-function',
+    'Its line ran on the server, in getServerSideProps or getStaticProps or in code they call: declare participant "server" to pause there.',
+  ],
+  [
+    'in-api-route',
+    'Its line ran in an API route: to pause there, declare participant "server" in the route\'s own file, after the operation that sends the request.',
   ],
   [
     'outside-data-function',
@@ -133,7 +158,18 @@ const LET_GO_SENTENCES: readonly [ResumedHit['reason'], string][] = [
 ]
 /** What it reads of a line in the server code of a page of the Pages Router that was not seen to run. */
 const WHERE_DATA_STOPS_PAUSE =
-  'In a page of the Pages Router a stop on the server pauses inside getServerSideProps or getStaticProps and in the code they call: declare it on a line that runs there for this request, or declare participant "browser" for a line of the component.'
+  'In a page of the Pages Router a stop on the server pauses inside getServerSideProps or getStaticProps and in the code they call, and the line may stand in a branch that they did not take. To see it run, declare it on a line that runs there for this request, or declare participant "browser" for a line of the component.'
+/** What it reads of a line of the proxy that was not seen to run. */
+const WHY_GUARD_MISSED =
+  'Next runs a proxy or middleware only for the addresses that its matcher names, and the line may stand in a branch that it did not take for this one.'
+/** Whether what the run saw of a missed stop of the load is its reason, or words of its own say what may be, so that no general cause is named beside them. That the server drew a component tells nothing of the page. Read by {@link PageStops.entryStopsAhead}. */
+const isExplained = (entry: PageStop): boolean =>
+  entry.stop.participant === 'browser'
+    ? [...entry.resumed.keys()].some((reason) => reason !== 'server-copy')
+    : entry.resumed.size > 0 ||
+      entry.isGuard ||
+      isDataStop(entry) ||
+      ownProcessWords(entry.stop, entry.sourceText) !== undefined
 /** What it reads of Codebook's own request where the proxy ran the line for it. */
 const OWN_REQUEST_IN_GUARD =
   "Its line ran in a request that Codebook made itself to prepare the page, which carries none of the browser's cookies, and not again for the page."
@@ -153,10 +189,7 @@ function letGoSentencesOf({
   unproven,
 }: PageStop): string[] {
   // A guard that never ran was not asked, as far as anybody saw.
-  if (isGuard && resumed.size === 0)
-    return [
-      'Next runs a proxy or middleware only for the addresses that its matcher names.',
-    ]
+  if (isGuard && resumed.size === 0) return [WHY_GUARD_MISSED]
   const sentences = LET_GO_SENTENCES.filter(
     ([reason]) =>
       resumed.has(reason) && !(reason === 'preparation' && unproven.size > 0),
@@ -287,15 +320,13 @@ export class PageStops {
   /**
    * Says where the server's debugger finds the files of the stops that a map of the Edge runtime names without their folder.
    * Called by {@link ConfiguredBrowserRun} when it attaches to the server of a Turbopack run.
-   * @returns js-debug's `sourceMapPathOverrides`, one for each folder that the name can begin at ({@link projectSourceOverrides}); none without a stop in the proxy, the one place of this runtime that a stop can stand in.
+   * @returns js-debug's `sourceMapPathOverrides`, one for each folder that the name can begin at ({@link projectSourceOverrides}). A stop outside the proxy has them too: where the proxy runs its file as well, the debugger places it there, and the miss can say so.
    * @example pageStops.serverSourceOverrides() // => { 'turbopack:///[project]/middleware.ts': '/shop/middleware.ts', … }
    */
   serverSourceOverrides(): Record<string, string> {
     const { packageRoot } = this.host.nextPackageOrRoot
     return projectSourceOverrides(
-      this.entries.flatMap(({ isGuard, sourcePath }) =>
-        isGuard ? [sourcePath] : [],
-      ),
+      this.entries.map(({ sourcePath }) => sourcePath),
       realPathOf(packageRoot) ?? packageRoot,
     )
   }
@@ -326,6 +357,7 @@ export class PageStops {
           route,
           // The renderer of the page judges nothing in the proxy.
           ...(!entry.isGuard && { router }),
+          isOpen: false,
         })
   }
 
@@ -485,8 +517,6 @@ export class PageStops {
    * @example await pageStops.endFirstRuns(async () => { … })
    */
   async endFirstRuns(remove: () => Promise<void>): Promise<void> {
-    // A hit can be on its way while its breakpoint goes.
-    this.rememberIds()
     await remove()
     for (const entry of this.entries)
       if (entry.operationIndex === 0 && isWaiting(entry))
@@ -509,10 +539,7 @@ export class PageStops {
         isPagesStop: false,
         breakpoint: entry.breakpoint,
         known: () => ({
-          isExplained:
-            entry.resumed.size > 0 ||
-            isDataStop(entry) ||
-            isInStaticParams(entry.stop, entry.sourceText),
+          isExplained: isExplained(entry),
           words: [...this.knownOf(entry), ...this.leftEntryWords()],
         }),
       }))
@@ -852,7 +879,9 @@ export class PageStops {
     ]
     const missed = [
       ...this.readers.modules.missedSentences(entry),
-      ...(isDataStop(entry) && entry.resumed.size === 0
+      ...(isDataStop(entry) &&
+      entry.resumed.size === 0 &&
+      !ownProcessWords(entry.stop, entry.sourceText)
         ? [WHERE_DATA_STOPS_PAUSE]
         : []),
     ]
@@ -881,7 +910,6 @@ export class PageStops {
     )
     if (entry.operationIndex === 0) throw refusal
     entry.givenUp = 'leaving'
-    this.rememberIds()
     await this.host.giveUpPageStop(entry, refusal)
     entry.givenUp = 'gone'
     await this.endStarts()
@@ -933,6 +961,7 @@ export class PageStops {
       isGuard,
       route,
       router,
+      isOpen: declared === undefined && !isGuard && !this.fileOf(page),
       operationIndex: afterOperationOf(stop)!,
       sourcePath,
       sourceText,
@@ -978,18 +1007,15 @@ export class PageStops {
     if (
       participant === 'server' &&
       this.host.bundler === 'turbopack' &&
-      EDGE_RUNTIME_DECLARATION.test(blankCommentsAndTemplates(sourceText))
+      (EDGE_RUNTIME_DECLARATION.test(blankCommentsAndTemplates(sourceText)) ||
+        declaresEdgeApiRuntime(sourceText))
     )
       throw edgePageRefusal(`${path}:${line}`, index)
   }
 
   /** Gives the page that a stop in the proxy names, or the one that a path is likely to be answered by. An address without a page file is taken as it stands: the proxy answers for it too, and the renderer of the page's router judges nothing there. */
   private likelyPageOf(declared: string, isGuard: boolean): NextPage {
-    const hasAppRouter = this.pages?.some(({ router }) => router === 'app')
-    const found = this.fileOf(declared) ?? {
-      route: declared,
-      router: hasAppRouter === false ? 'pages' : 'app',
-    }
+    const found = this.fileOf(declared) ?? { route: declared, router: 'app' }
     return isGuard ? { ...found, router: 'app' } : found
   }
 
@@ -1123,8 +1149,8 @@ export class PageStops {
     }
   }
 
-  /** Keeps the ids the debuggers gave each breakpoint, before a removal forgets them. Called at every hit and before a breakpoint goes. */
-  private rememberIds(): void {
+  /** Keeps the ids the debuggers gave each breakpoint, before a removal forgets them. Called at every hit, and by {@link ConfiguredBrowserRun} before a breakpoint goes. @example pageStops.rememberIds() */
+  rememberIds(): void {
     for (const { breakpoint, ownIds } of this.entries)
       for (const [sessionId, ids] of breakpoint?.answeredIds() ?? []) {
         const known = ownIds.get(sessionId) ?? new Set<number>()
@@ -1211,29 +1237,64 @@ export class PageStops {
     moment: PageMoment | undefined,
   ): Promise<PausedHit | ResumedHit> {
     const { layer } = module
+    if (entry.stop.participant === 'browser')
+      return {
+        action: 'resume',
+        reason: await this.ranInServer(entry, layer, held),
+      }
     if (entry.isGuard || layer === GUARD_LAYER)
       return this.judgeGuard(entry, module, held)
-    // The server draws a client component before the page runs it: the page's own stop comes later.
-    if (entry.stop.participant === 'browser' || layer === 'ssr')
-      return { action: 'resume', reason: 'server-copy' }
+    // The server draws a client component before the page runs it.
+    if (layer === 'ssr') return { action: 'resume', reason: 'server-copy' }
     if (RENDER_LAYERS.has(layer))
       return this.judgeRender(entry, module, event, held, moment)
-    return DATA_LAYERS.has(layer) && entry.router === 'pages'
-      ? this.judgePagesServer(entry, module, held, moment)
-      : { action: 'resume', reason: 'other-page' }
+    if (DATA_LAYERS.has(layer) && (entry.router === 'pages' || entry.isOpen))
+      return this.judgePagesServer(entry, module, event, held, moment)
+    return {
+      action: 'resume',
+      reason: layer === API_LAYER ? 'in-api-route' : 'other-page',
+    }
+  }
+
+  /** Says where the server ran the line of a stop that is declared for the page: as a component that Next drew there, or in code of its own. Called by {@link judgeServer}. */
+  private async ranInServer(
+    entry: PageStop,
+    layer: string,
+    held: HeldPause,
+  ): Promise<ResumedHit['reason']> {
+    const known = SERVER_CODE.get(layer)
+    if (known) return known
+    if (!DATA_LAYERS.has(layer)) return 'in-server'
+    // A list draws its items hundreds of times, each with the same answer.
+    if ((entry.resumed.get('server-copy') ?? 0) >= COPIES_ASKED_FOR)
+      return 'server-copy'
+    const classified = await this.host.pagesVerdictOf(held.event, {
+      route: entry.route,
+      isBrowserThere: true,
+      group: entry.operationIndex,
+    })
+    return classified.action === 'resume' &&
+      classified.event === 'breakpoint.outside-data-function'
+      ? 'server-copy'
+      : 'in-data-function'
   }
 
   /** Decides what a hit in the server code of a page of the Pages Router is. Called by {@link judgeServer}. */
   private async judgePagesServer(
     entry: PageStop,
     module: FoundModule,
+    event: DebugProtocol.Event,
     held: HeldPause,
     moment: PageMoment | undefined,
   ): Promise<PausedHit | ResumedHit> {
-    return (
-      this.judgeBeforePage(entry, module, held) ??
-      this.judgeData(entry, held, moment)
-    )
+    const before = this.judgeBeforePage(entry, module, held)
+    if (before) return before
+    // What runs once as its file is loaded belongs to no operation.
+    if (this.readers.modules.isFirstRun(module, held))
+      return this.unproven(entry, { reason: 'module-loading', detail: '' })
+    return (await this.host.isOwnPagesRequest(event.body?.threadId))
+      ? { action: 'resume', reason: 'preparation' }
+      : this.judgeData(entry, held, moment)
   }
 
   /**

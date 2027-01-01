@@ -695,7 +695,7 @@ test('a covered stop the page never reaches is told with the module-evaluation c
   const { reason } = harness.run.view().stopsNotReached![0]!
   assert.match(
     reason,
-    /^The page finished without reaching declared stop [^ ]+\. It may have run only while Codebook prepared the page \(a module Next evaluated before the stop could be armed, a call by another module as that one loaded, or a cached result\), the entry route may not import its module, or this render did not reach it\. Check that the entry route imports the module/,
+    /^The page finished without reaching declared stop [^ ]+\. It may stand in a branch that this render did not take, the entry route may not import its module, or it may have run only while Codebook prepared the page \(a module Next evaluated before the stop could be armed, a call by another module as that one loaded, or a cached result\)\. To see it run, check that the entry route imports the module/,
   )
   assert.equal(reason.includes('code at module scope'), false)
 })

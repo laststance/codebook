@@ -6,6 +6,7 @@ import { test } from 'node:test'
 
 import type { ConfiguredStudy, ObservedPage } from '../configuredStudySchemas'
 import { LearningLibrary } from '../learningLibrary'
+import { sha256 } from '../runtimeSupport/utils/sha256'
 import { decodeConfiguredStudy } from '../utils/decodeConfiguredStudy'
 import { momentNotesOf } from '../utils/momentNotesOf'
 import { pagePlaceOf } from '../utils/pagePlaceOf'
@@ -131,6 +132,29 @@ for (const { says, study, refusal } of [
       }
     },
     refusal: "A stop that runs in the project's proxy pauses in no other code.",
+  },
+  {
+    says: 'a pause in the proxy after an operation at a stop that names no page',
+    study: (): ConfiguredStudy => {
+      const visit = guardedVisitStudy()
+      if (visit.configuration.version !== 3)
+        throw new Error('The study has no operations.')
+      const configuration = {
+        ...visit.configuration,
+        additionalStops: visit.configuration.additionalStops!.map((stop) =>
+          stop.participant === 'server'
+            ? { ...stop, page: undefined, runsIn: undefined }
+            : stop,
+        ),
+      }
+      return {
+        ...visit,
+        configuration,
+        configurationHash: sha256(JSON.stringify(configuration)),
+      }
+    },
+    refusal:
+      'A pause in the proxy belongs to a stop that names the page it guards.',
   },
   {
     says: 'format 35 for a run that names no page',

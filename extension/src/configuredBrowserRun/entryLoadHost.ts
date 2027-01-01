@@ -1,6 +1,7 @@
 import type { ConfiguredBrowserRun } from '../configuredBrowserRun'
 import type { OperationFailure } from '../runtime'
 
+import type { OpenRequests } from './openRequests'
 import type { ServerAnswerWait } from './serverAnswerWait'
 
 /**
@@ -16,6 +17,9 @@ export interface EntryLoadHost {
   readonly armedStops: ConfiguredBrowserRun['armedStops']
   readonly cleaning: ConfiguredBrowserRun['cleaning']
   readonly definition: ConfiguredBrowserRun['definition']
+  readonly entryStarts: ConfiguredBrowserRun['entryStarts']
+  readonly nextModulePathOf: ConfiguredBrowserRun['nextModulePathOf']
+  readonly openRequests: OpenRequests
   readonly endExpiredWait: ConfiguredBrowserRun['endExpiredWait']
   readonly holdingPause: ConfiguredBrowserRun['holdingPause']
   readonly isJudgingPause: ConfiguredBrowserRun['isJudgingPause']
@@ -80,6 +84,13 @@ export function createEntryLoadHost(run: ConfiguredBrowserRun): EntryLoadHost {
     },
     get definition() {
       return run['definition']
+    },
+    get entryStarts() {
+      return run['entryStarts']
+    },
+    nextModulePathOf: (...args) => run['nextModulePathOf'](...args),
+    get openRequests() {
+      return run['openRequests']
     },
     endExpiredWait: (...args): void => run['endExpiredWait'](...args),
     get holdingPause() {

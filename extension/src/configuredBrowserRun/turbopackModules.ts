@@ -22,6 +22,7 @@ import { isReactServerCopyUrl } from '../utils/isReactServerCopyUrl'
 import { missedTurbopackStopWords } from '../utils/missedTurbopackStopWords'
 import type { PagesStackFrame } from '../utils/pagesStackFramesOf'
 import { requestSenderOf, type RequestSender } from '../utils/requestSenderOf'
+import { turbopackModuleAt } from '../utils/turbopackModuleAt'
 import { turbopackPagesModuleUrl } from '../utils/turbopackPagesModuleUrl'
 import { turbopackStoreOf } from '../utils/turbopackStoreOf'
 
@@ -65,6 +66,11 @@ const isFirstRunForPage = (
 export class TurbopackModules implements PausedModules {
   /** How many operations had been sent when the page first loaded each script. */
   private readonly scriptWindows = new Map<string, number>()
+  /** What {@link layerInServer} found, by the place in the server's script. */
+  private readonly layersInServer = new Map<
+    string,
+    Promise<string | undefined>
+  >()
 
   constructor(
     private readonly host: PageStopsHost,
@@ -88,9 +94,12 @@ export class TurbopackModules implements PausedModules {
     name: Participant,
     held: HeldPause,
   ): Promise<PausedModule> {
-    // Next draws the page's components on the server first; no look at the script is needed to let that go on.
     if (name === 'server' && entry.stop.participant === 'browser')
-      return { kind: 'module', layer: 'ssr', isFileNew: false }
+      return {
+        kind: 'module',
+        layer: (await this.layerInServer(held)) ?? 'unknown',
+        isFileNew: false,
+      }
     const { scriptId, lineNumber, columnNumber } =
       held.event.callFrames[0]!.location
     const startedAtMs = performance.now()
@@ -130,6 +139,28 @@ export class TurbopackModules implements PausedModules {
         },
       },
     }
+  }
+
+  /** Says in which layer the server ran the line of a stop of the page: as a component it draws, or in code of its own. No text is compared, since such a hit goes on in any case; a place is looked up once, as a list draws its items hundreds of times. Called by {@link moduleAt}. @returns `undefined` where nothing tells it. */
+  private layerInServer({ event }: HeldPause): Promise<string | undefined> {
+    const {
+      scriptId,
+      lineNumber,
+      columnNumber = 0,
+    } = event.callFrames[0]!.location
+    const key = `${scriptId}:${lineNumber}:${columnNumber}`
+    const known = this.layersInServer.get(key)
+    if (known) return known
+    const layer = this.scripts.inTime('server', scriptId).then((read) => {
+      if (read.kind === 'refused') return undefined
+      const found = turbopackModuleAt(read.script.chunk, {
+        line: lineNumber,
+        column: columnNumber,
+      })
+      return found.kind === 'module' ? found.module.layer : undefined
+    })
+    this.layersInServer.set(key, layer)
+    return layer
   }
 
   /** Asks Next's store what runs, and at a render who sent its request; that of a Server Action is left alone ({@link REQUEST_SENDER_EXPRESSION}). Called by {@link callerAt}. */

@@ -55,6 +55,13 @@ export type EntryLoadState = {
   loaderId: string | undefined
   startedAtMs: number
   pausedStops: string[]
+  /** When a look first found the page loaded, since the load began or the last stop was continued. */
+  loadedAtMs?: number
+  /** When the last stop of this load was continued: what came next has its time from there. */
+  continuedAtMs?: number
+  /** When the run last went on without a stop that was not reached. */
+  passedAtMs?: number
+  /** When the wait for the stops of the page began, once none on the server was left. */
   completedAtMs?: number
   readInFlight?: boolean
   timer?: ReturnType<typeof setInterval>
@@ -270,6 +277,8 @@ export type PageStop = WaitingRequestStop & {
   /** Whether the stop stands in the project's proxy or middleware, which runs for the request of the page and before any code of it. */
   isGuard: boolean
   router: NextRouterName
+  /** Whether the files of the application do not say which router answers the entry path, as behind a rewrite, so that `router` is not known before Next answered. */
+  isOpen: boolean
   /** The file's path as Next names the module: from the application's folder. */
   modulePath: string
   breakpoint?: OwnedRepositoryBreakpoint

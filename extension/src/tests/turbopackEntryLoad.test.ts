@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 import { LearningLibrary } from '../learningLibrary'
 import { codebookStopLedger } from '../runtimeSupport/codebookStopLedger'
@@ -8,6 +9,7 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { captureStudy } from '../utils/captureStudy'
 
 import { serviceHosting } from './utils/entryRenderService'
+import { placeOf } from './utils/madeTurbopackChunk'
 import { FORM_FILE, LIST_FILE, OPEN } from './utils/pageStopsRunHarness'
 import {
   frameAt,
@@ -435,10 +437,10 @@ test('after the first server stop of the load the run waits for the second one, 
   )
   assert.equal(
     messageAfter,
-    'Waiting for the next stop of this render (2 of 2).',
+    'Waiting for the next stop of the page load (2 of 2).',
   )
   assert.deepEqual(run.misses(), [
-    "The page did not reach declared stop lib/tables.ts:1 within 20 s of the server's answer. The server loaded no script with this file while the page loaded, and the debugger found no code of the line in those from before. It may have run only while Codebook prepared the page (a module Next evaluated before the stop could be armed, a call by another module as that one loaded, or a cached result), the entry route may not import its module, or this render did not reach it. Check that the entry route imports the module and that the line runs when the module loads, declare the stop on the line of that call, or declare it inside the component or function that runs on every render, then start a new run.",
+    "The page did not reach declared stop lib/tables.ts:1 within 20 s of the server's answer. The server loaded no script with this file while the page loaded, and the debugger found no code of the line in those from before. It may stand in a branch that this render did not take, the entry route may not import its module, or it may have run only while Codebook prepared the page (a module Next evaluated before the stop could be armed, a call by another module as that one loaded, or a cached result). To see it run, check that the entry route imports the module and that the line runs when the module loads, declare the stop on the line of that call, or declare it inside the component or function that runs on every render.",
   ])
   assert.deepEqual(
     JSON.parse(
@@ -475,7 +477,7 @@ test('a component the page never runs is given up 20 s after the load, with what
   // Assert
   assert.deepEqual(missedAtLoad, [])
   assert.deepEqual(run.misses(), [
-    'The entry load reached no verified pause at the declared browser stop components/order-form.tsx:1 within 20 s after the page finished loading. The debugger found no code of the line in the scripts that the page loaded. Move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it, then start a new run.',
+    'The entry load reached no verified pause at the declared browser stop components/order-form.tsx:1 within 20 s after the page finished loading. The debugger found no code of the line in the scripts that the page loaded. It may stand in a branch that was not taken. To see it run, move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it.',
   ])
 })
 
@@ -592,7 +594,7 @@ test('a component that only the server was seen to draw is missed with what was 
 
   // Assert
   assert.deepEqual(run.misses(), [
-    'The entry load reached no verified pause at the declared browser stop components/order-form.tsx:1 within 20 s after the page finished loading. The server ran the line as Next drew the component there, and no run of it in the page was seen. Move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it, then start a new run.',
+    'The entry load reached no verified pause at the declared browser stop components/order-form.tsx:1 within 20 s after the page finished loading. The server ran the line as Next drew the component there, and no run of it in the page was seen. It may stand in a branch that was not taken. To see it run, move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it.',
   ])
 })
 
@@ -1131,7 +1133,7 @@ test('after a server stop the run waits for the page to load before it gives a c
   // Assert
   assert.deepEqual(missedAfter15Seconds, [])
   assert.deepEqual(run.misses(), [
-    'The entry load reached no verified pause at the declared browser stop components/order-form.tsx:1 within 20 s after the page finished loading. The debugger found no code of the line in the scripts that the page loaded. Move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it, then start a new run.',
+    'The entry load reached no verified pause at the declared browser stop components/order-form.tsx:1 within 20 s after the page finished loading. The debugger found no code of the line in the scripts that the page loaded. It may stand in a branch that was not taken. To see it run, move the stop to a line that runs while the page loads (code that runs on mount, such as an effect), or declare it with afterOperation 1 or more after an operation that runs it.',
   ])
 })
 
@@ -1534,7 +1536,7 @@ test('the word on the next stop of the render counts the server’s stops alone'
   assert.equal(messageBefore, undefined)
   assert.equal(
     messageAfterFirst,
-    'Waiting for the next stop of this render (2 of 2).',
+    'Waiting for the next stop of the page load (2 of 2).',
   )
   assert.equal(messageAfterSecond, undefined)
 })
@@ -1818,4 +1820,137 @@ test('a missed stop in generateStaticParams is told with its reason alone', asyn
   assert.deepEqual(run.misses(), [
     'The page finished without reaching declared stop app/orders/page.tsx:2. Next runs generateStaticParams in a process of its own, which a run does not watch: declare the stop in the page, which gets the values as params.',
   ])
+})
+
+// Value: protects=the question what the server does when the page opens: an effect of the page that has loaded calls it, and the line runs only then; fails_when=the stop is given up at the first look that finds the page loaded, and the learner reads that the line was not reached; seam=on real Next 16.5.3 such a call came up to 1 s after the load
+test('a stop on the server is waited for while the loaded page has a request open to the application', async (context) => {
+  // Arrange
+  const run = await turbopackEntryRun(context, ['page'])
+  await run.untilPageAsked()
+  const chunk = await run.loadInServer('_orders._.js', [
+    await run.moduleOf(LIST_FILE, 'app-rsc'),
+  ])
+  run.showPage()
+  run.answerPage()
+  run.endLoad()
+  await sleep(300)
+  run.pageRequest.start(
+    '31',
+    'http://localhost:4321/orders',
+    'Fetch',
+    'main',
+    'POST',
+  )
+  await sleep(2_300)
+
+  // Act
+  await run.pauseInServer(chunk, LIST_FILE, 'nextTheme = "dark"', {
+    source: { line: 2, column: 7 },
+    next: ACTION('/orders'),
+  })
+  const pause = await run.pauseOf('server')
+
+  // Assert
+  assert.equal(pause.execution, 'server-action')
+  assert.equal(run.run.view().stopsNotReached, undefined)
+})
+
+// Protects from: a learner told that Codebook met a stop nobody declared, when the server reached the declared line in the moment the run gave it up.
+test('a stop reached while its breakpoint is taken back ends the run with that reason', async (context) => {
+  // Arrange
+  const run = await turbopackEntryRun(context, ['page'])
+  const prepared = run.prepared.catch((error: unknown) => error)
+  await run.untilPageAsked()
+  const chunk = await run.loadInServer('_orders._.js', [
+    await run.moduleOf(LIST_FILE, 'app-rsc'),
+  ])
+  const [entry] = run.run['pageStops']!['entries']
+  const { id } = run.breakpoints.find((candidate) =>
+    candidate.id.startsWith('owned-breakpoint'),
+  )!
+  const breakpoint = entry!.breakpoint!
+  const remove = breakpoint.remove.bind(breakpoint)
+  breakpoint.remove = (): void => {
+    remove()
+    run.server!.hit({
+      scriptId: chunk.scriptId,
+      generated: placeOf(chunk.scriptText, 'nextTheme = "dark"'),
+      source: { line: 2, column: 7 },
+      hitBreakpoints: [id],
+      next: DRAWING('/orders'),
+    })
+  }
+
+  // Act
+  run.showPage()
+  run.answerPage()
+  run.endLoad()
+  await prepared
+
+  // Assert
+  assert.match(
+    run.run.view().failures[0]!,
+    /was reached in the moment the run gave it up after its wait/,
+  )
+})
+
+// Value: protects=a flow whose first answer is that a line of the load never ran: the run goes on to the press, and the editor keeps nothing of the stop; fails_when=the run stands still after the miss, or the breakpoint or the hold of the server stays; no_claim=what the press does
+test('after a stop of the load that was not reached the first operation is sent, and nothing of the stop is left', async (context) => {
+  // Arrange
+  const run = await turbopackEntryRun(context, ['page'], {
+    operations: {
+      operations: [OPEN],
+      stopOperations: [0],
+      stopParticipants: ['server'],
+    },
+  })
+  await run.untilPageAsked()
+  const heldBefore = run.server!.runtimeBreakpoints()
+  run.showPage()
+
+  // Act
+  run.endLoad()
+  await run.prepared
+  const ownLeft = run.breakpoints.filter(({ id }) =>
+    id.startsWith('owned-breakpoint'),
+  )
+  await run.operate()
+
+  // Assert
+  assert.equal(run.misses().length, 1)
+  assert.equal(heldBefore.length, 1)
+  assert.deepEqual(run.server!.runtimeBreakpoints(), [])
+  assert.deepEqual(ownLeft, [])
+  assert.equal(run.run.view().operations?.[0]?.ack, 'yes')
+})
+
+// Value: protects=a learner who waits while the page already stands there: the chat reads which stop the run still waits for; fails_when=it reads that the browser loads the page, or nothing after a pause on the server
+test('once the page has loaded the chat reads which stop the run waits for', async (context) => {
+  // Arrange
+  const run = await turbopackEntryRun(context, ['page', 'component'])
+  await run.untilPageAsked()
+  const chunk = await run.loadInServer('_orders._.js', [
+    await run.moduleOf(LIST_FILE, 'app-rsc'),
+  ])
+  await run.pauseInServer(chunk, LIST_FILE, 'nextTheme = "dark"', {
+    source: { line: 2, column: 7 },
+    next: DRAWING('/orders'),
+  })
+  const waitsAtPause = run.run.view().preparationWait?.text
+  await run.read('server')
+  run.showPage()
+
+  // Act
+  run.endLoad()
+  const wait = await waitUntil(() => {
+    const text = run.run.view().preparationWait?.text
+    return text?.startsWith('The page has loaded') ? text : undefined
+  }, 'the run says what it waits for')
+
+  // Assert
+  assert.equal(
+    wait,
+    'The page has loaded. The run waits up to 20 s for declared stop components/order-form.tsx:1.',
+  )
+  assert.equal(waitsAtPause?.startsWith('The page has loaded') ?? false, false)
 })

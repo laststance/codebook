@@ -100,6 +100,25 @@ test('a missed stop in generateStaticParams says that Next runs it in a process 
   ])
 })
 
+// Value: protects=the same question in the Pages Router, where the values arrive in another function; fails_when=the learner is sent from one declaration to the next, each of which misses the line; seam=measured with Next 16.5.3, 2027-01-01
+test('a missed stop in getStaticPaths names getStaticProps, which gets the values', () => {
+  // Act
+  const inside = missedTurbopackStopWords({
+    ...MISSED,
+    sourceText:
+      'export async function getStaticPaths() {\n  return { paths: [], fallback: true }\n}\n',
+    stop: {
+      ...MISSED.stop,
+      source: { ...MISSED.stop.source, line: 2 },
+    },
+  })
+
+  // Assert
+  assert.deepEqual(inside, [
+    'Next runs getStaticPaths in a process of its own, which a run does not watch: declare the stop in getStaticProps, which gets the values as params.',
+  ])
+})
+
 // Value: protects=a stop whose breakpoint paused and did not count says so with the reason, not that its line never ran; fails_when=the hits are told as other pages', or two reasons of one meaning are told twice
 test('hits without a proof are told once for each meaning, with their number', () => {
   // Act

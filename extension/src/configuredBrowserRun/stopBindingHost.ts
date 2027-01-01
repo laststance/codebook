@@ -27,6 +27,7 @@ export interface StopBindingHost {
   readonly placeOf: ConfiguredBrowserRun['placeOf']
   readonly refuseLazyLibraryModule: ConfiguredBrowserRun['refuseLazyLibraryModule']
   readonly rememberServerCopyId: ConfiguredBrowserRun['rememberServerCopyId']
+  readonly takeBack: ConfiguredBrowserRun['takeBack']
   readonly stops: ConfiguredBrowserRun['stops']
   readonly track: ConfiguredBrowserRun['track']
   readonly untilModuleIsLoaded: ConfiguredBrowserRun['untilModuleIsLoaded']
@@ -84,6 +85,7 @@ export function createStopBindingHost(
       run['refuseLazyLibraryModule'](...args),
     rememberServerCopyId: (...args): void =>
       run['rememberServerCopyId'](...args),
+    takeBack: (...args): Promise<void> => run['takeBack'](...args),
     get stops() {
       return run['stops']
     },

@@ -274,10 +274,7 @@ export class StopBinding {
     // A page pause held for this stop's page answer is judged before the retirement forgets the breakpoint's ids.
     await this.host.judgeHeldBrowserStopsOf(stop)
     this.host.rememberServerCopyId(stop)
-    await stop.breakpoint!.retire(
-      this.host.participants[stop.participant].selected!,
-      this.host.abort.signal,
-    )
+    await this.host.takeBack(stop.breakpoint, stop.participant)
   }
 
   /**

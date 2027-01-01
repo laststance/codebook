@@ -354,7 +354,7 @@ test('the run says what the render waits for while an entry-render pause is held
   // Assert
   assert.equal(
     harness.run.view().renderMessage,
-    'Waiting for the next stop of this render (2 of 2).',
+    'Waiting for the next stop of the page load (2 of 2).',
   )
   // Act
   harness.server!.hit({ generated: STOP_B_PLACE, source: STOP_B_SOURCE })

@@ -13,6 +13,9 @@ import type { PageStopsHost } from './pageStopsHost'
 const PLACING_LIMIT_MS = 1_000
 const PLACING_POLL_MS = 5
 
+/** What is read of a stop to hold the page at the first line of its module. */
+export type StopAtStart = Pick<PageStop, 'index' | 'modulePath' | 'breakpoint'>
+
 /**
  * Holds a runtime for a moment at the first line of a script in which a stop waits, until the debugger has placed that stop.
  *

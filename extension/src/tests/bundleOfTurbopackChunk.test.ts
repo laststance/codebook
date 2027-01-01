@@ -49,6 +49,7 @@ function pauseAt(
   { scriptText, mapText }: { scriptText: string; mapText: string },
   words: string,
   change: Partial<Parameters<typeof bundleOfTurbopackChunk>[0]> = {},
+  otherFiles: Readonly<Record<string, string>> = {},
 ): ReturnType<typeof bundleOfTurbopackChunk> {
   const read = turbopackScriptOf({
     scriptText,
@@ -66,7 +67,11 @@ function pauseAt(
       sourceText: TOTAL_SOURCE,
       ...change,
     },
-    { platform: 'linux', realPathOf: (path) => path },
+    {
+      platform: 'linux',
+      realPathOf: (path) => path,
+      textOf: (path) => otherFiles[path],
+    },
   )
 }
 
@@ -314,7 +319,11 @@ test('a file on a Windows drive is found', () => {
       sourcePath: 'C:\\work\\shop\\lib\\total.ts',
       sourceText: TOTAL_SOURCE,
     },
-    { platform: 'win32', realPathOf: (path) => path },
+    {
+      platform: 'win32',
+      realPathOf: (path) => path,
+      textOf: () => undefined,
+    },
   )
   // Assert
   assert.ok(proof.kind === 'bundle', answerOf(proof))
@@ -950,3 +959,34 @@ test('a statement that the compiler wrote in other words is still proven', () =>
     '[project]/lib/total.ts [app-rsc] (ecmascript)',
   ])
 })
+
+for (const { says, otherFiles, answer } of [
+  {
+    says: 'a second folder above the build holds the same file with the same text',
+    otherFiles: { '/work/lib/total.ts': TOTAL_SOURCE },
+    answer: 'two-files',
+  },
+  {
+    says: 'a second folder holds another text under that name',
+    otherFiles: { '/work/lib/total.ts': 'export const total = 1\n' },
+    answer: 'bundle',
+  },
+])
+  // Value: protects=an application in a repository whose root has a file of the same name and text: the learner never sees the run of the other file as this one's; fails_when=the first folder that fits is taken; seam=the map of the Edge runtime's scripts before Next 16.5, which names no folder
+  test(`where a map names no folder and ${says}, the pause is ${answer === 'bundle' ? 'proven' : 'not counted'}`, () => {
+    // Arrange
+    const chunk = madeTurbopackChunk([
+      totalModule({
+        source: {
+          address: 'turbopack:///[project]/lib/total.ts',
+          text: TOTAL_SOURCE,
+        },
+      }),
+    ])
+
+    // Act
+    const proof = pauseAt(chunk, 'price * count', {}, otherFiles)
+
+    // Assert
+    assert.equal(proof.kind === 'refused' ? proof.reason : proof.kind, answer)
+  })
