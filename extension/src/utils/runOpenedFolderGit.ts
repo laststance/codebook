@@ -1,8 +1,10 @@
 import { execFile } from 'node:child_process'
-import { devNull } from 'node:os'
 import { promisify } from 'node:util'
 
-import { GIT_CONFIGURATION_IN_OPENED_FOLDER } from '../constants'
+import {
+  GIT_CONFIGURATION_IN_OPENED_FOLDER,
+  GIT_ENVIRONMENT_WITHOUT_CONFIGURATION,
+} from '../constants'
 
 import { gitEnvironmentWithoutInherited } from './gitEnvironmentWithoutInherited'
 import { gitExecutablePath } from './gitExecutablePath'
@@ -50,8 +52,7 @@ export async function runOpenedFolderGit(
       encoding: 'utf8',
       env: {
         ...gitEnvironmentWithoutInherited(),
-        GIT_CONFIG_NOSYSTEM: '1',
-        GIT_CONFIG_GLOBAL: devNull,
+        ...GIT_ENVIRONMENT_WITHOUT_CONFIGURATION,
       },
     },
   )

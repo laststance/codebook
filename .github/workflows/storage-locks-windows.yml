@@ -13,11 +13,12 @@ name: Windows file system and process tests
 # processes, and follows no junction; the live browser of an owned profile whose editor died is ended with taskkill /T /F,
 # as Windows sends no SIGTERM. Git is looked for on PATH, where a file counts as a program by what the file
 # system answers for it, with no execute permission to ask: a regular file does, a folder or a junction to one does not.
+# The library of a project is found by the number of its folder and the time of its making, which a rename keeps on NTFS too.
 # This job runs the tests of the storage lock and its owner's identity, of the Wiki update marker and its claim, of the
 # reader of Wiki metadata files, of the opener that refuses a link, of the file hash, of the Cursor MCP catalog's opens
 # and file ids, of the recovery that puts a moved file back, of the process listing, of the removal walk, of the folder
-# listing, of the sweep of abandoned browser profiles, of the program check of the search for Git and of the readers of
-# the Devin Desktop connection descriptor and the Devin setup's receipts, on Windows, one test file at a time, whenever a
+# listing, of the sweep of abandoned browser profiles, of the program check of the search for Git, of the library of a
+# renamed project and of the readers of the Devin Desktop connection descriptor and the Devin setup's receipts, on Windows, one test file at a time, whenever a
 # file those tests load, or the Node release they run on, changes. Two files those tests load are left out of the filter, extension/src/constants.ts
 # and extension/src/runtimeSupport/constants.ts, although the first holds the lock's times, its path and its file modes:
 # they change with most pull requests. A change there, to the lockfile or to the build that emits the tests is seen by
@@ -34,6 +35,17 @@ on:
       - extension/scripts/utils/readVsixBytes.mjs
       - extension/src/devinWindowSentences.ts
       - extension/src/domainTypes.ts
+      - extension/src/projectLibrary/chooseLibrary.ts
+      - extension/src/projectLibrary/findMovedProject.ts
+      - extension/src/projectLibrary/firstWhere.ts
+      - extension/src/projectLibrary/libraryStorage.ts
+      - extension/src/projectLibrary/noteOlderLibraries.ts
+      - extension/src/projectLibrary/notedFolders.ts
+      - extension/src/projectLibrary/openedProject.ts
+      - extension/src/projectLibrary/outsideLooks.ts
+      - extension/src/projectLibrary/projectLibrary.ts
+      - extension/src/projectLibrary/projectRecord.ts
+      - extension/src/projectLibrary/savedTraces.ts
       - extension/src/runtimeSupport/utils/linuxCommandLineArguments.ts
       - extension/src/runtimeSupport/utils/listProcesses.ts
       - extension/src/runtimeSupport/utils/ownedBrowserMarker.ts
@@ -48,6 +60,7 @@ on:
       - extension/src/runtimeSupport/utils/waitTimeoutText.ts
       - extension/src/runtimeSupport/utils/waitUntil.ts
       - extension/src/runtimeSupport/utils/windowsCommandLineArguments.ts
+      - extension/src/sourceSchemas.ts
       - extension/src/tests/canJudgeOwnerHere.test.ts
       - extension/src/tests/claimWikiUpdateMarker.test.ts
       - extension/src/tests/currentStorageOwner.test.ts
@@ -65,6 +78,7 @@ on:
       - extension/src/tests/namesMachineInClear.test.ts
       - extension/src/tests/openWithoutFollowing.test.ts
       - extension/src/tests/processStartFormHere.test.ts
+      - extension/src/tests/projectLibrary.test.ts
       - extension/src/tests/readBootIdentity.test.ts
       - extension/src/tests/readDescriptorText.test.ts
       - extension/src/tests/readLiveWikiUpdateMarker.test.ts
@@ -123,6 +137,9 @@ on:
       - extension/src/utils/dropSecondNameOfOneFile.ts
       - extension/src/utils/ensureDurableDirectory.ts
       - extension/src/utils/environmentVariable.ts
+      - extension/src/utils/findProgramOnPath.ts
+      - extension/src/utils/gitEnvironmentWithoutInherited.ts
+      - extension/src/utils/gitExecutablePath.ts
       - extension/src/utils/hashFileSha256.ts
       - extension/src/utils/isFolderOfItsOwn.ts
       - extension/src/utils/isFromEarlierBoot.ts
@@ -137,6 +154,7 @@ on:
       - extension/src/utils/judgeLeftEmpty.ts
       - extension/src/utils/listFolderTreeWithoutFollowing.ts
       - extension/src/utils/listPlacedClaims.ts
+      - extension/src/utils/mapWithConcurrencyLimit.ts
       - extension/src/utils/missingNodeSentence.ts
       - extension/src/utils/modifiedAtMsOf.ts
       - extension/src/utils/namesMachineInClear.ts
@@ -156,15 +174,20 @@ on:
       - extension/src/utils/readProcessStart.ts
       - extension/src/utils/readReceiptState.ts
       - extension/src/utils/readRecordedOwner.ts
+      - extension/src/utils/readRegularFileWithinLimit.ts
       - extension/src/utils/readStandingDevinInstallationId.ts
       - extension/src/utils/readUpToLimit.ts
       - extension/src/utils/readWikiRegularFile.ts
+      - extension/src/utils/realPathOfFolder.ts
       - extension/src/utils/recordedFileId.ts
       - extension/src/utils/refreshCursorMcpCatalog.ts
       - extension/src/utils/removeStaleStorageClaims.ts
       - extension/src/utils/removeStaleStorageLock.ts
       - extension/src/utils/removeWithoutFollowing.ts
+      - extension/src/utils/retryWhileStorageLockHeld.ts
       - extension/src/utils/runBoundedQuery.ts
+      - extension/src/utils/runOpenedFolderGit.ts
+      - extension/src/utils/settledWithin.ts
       - extension/src/utils/shareReceiptRead.ts
       - extension/src/utils/startOverBy.ts
       - extension/src/utils/stepPastNoRealFolder.ts
@@ -229,7 +252,7 @@ jobs:
       # files' times then add up instead of running beside each other, which is seconds for this job.
       - name: Run the file system and process tests
         working-directory: extension
-        run: node --test --test-concurrency=1 dist/tests/withStorageLock.test.js dist/tests/isProcessGone.test.js dist/tests/currentStorageOwner.test.js dist/tests/isFromEarlierBoot.test.js dist/tests/isSameStorageMachine.test.js dist/tests/readBootIdentity.test.js dist/tests/readDescriptorText.test.js dist/tests/readReceiptState.test.js dist/tests/devinSetupRefusalSentence.test.js dist/tests/readProcessStart.test.js dist/tests/isRecordedOwnerGone.test.js dist/tests/readRecordedOwner.test.js dist/tests/removeStaleStorageLock.test.js dist/tests/removeStaleStorageClaims.test.js dist/tests/canJudgeOwnerHere.test.js dist/tests/claimWikiUpdateMarker.test.js dist/tests/readLiveWikiUpdateMarker.test.js dist/tests/processStartFormHere.test.js dist/tests/namesMachineInClear.test.js dist/tests/readWikiRegularFile.test.js dist/tests/openWithoutFollowing.test.js dist/tests/hashFileSha256.test.js dist/tests/refreshCursorMcpCatalogFileIdentity.test.js dist/tests/listProcesses.test.js dist/tests/dropSecondNameOfMovedFile.test.js dist/tests/removeWithoutFollowing.test.js dist/tests/listFolderTreeWithoutFollowing.test.js dist/tests/isFolderOfItsOwn.test.js dist/tests/runBoundedQuery.test.js dist/tests/runtime-profileProcesses.test.js dist/tests/removeAbandonedProfiles.test.js dist/tests/removeOrphanBrowser.test.js dist/tests/isProgramFile.test.js
+        run: node --test --test-concurrency=1 dist/tests/withStorageLock.test.js dist/tests/isProcessGone.test.js dist/tests/currentStorageOwner.test.js dist/tests/isFromEarlierBoot.test.js dist/tests/isSameStorageMachine.test.js dist/tests/readBootIdentity.test.js dist/tests/readDescriptorText.test.js dist/tests/readReceiptState.test.js dist/tests/devinSetupRefusalSentence.test.js dist/tests/readProcessStart.test.js dist/tests/isRecordedOwnerGone.test.js dist/tests/readRecordedOwner.test.js dist/tests/removeStaleStorageLock.test.js dist/tests/removeStaleStorageClaims.test.js dist/tests/canJudgeOwnerHere.test.js dist/tests/claimWikiUpdateMarker.test.js dist/tests/readLiveWikiUpdateMarker.test.js dist/tests/processStartFormHere.test.js dist/tests/namesMachineInClear.test.js dist/tests/readWikiRegularFile.test.js dist/tests/openWithoutFollowing.test.js dist/tests/hashFileSha256.test.js dist/tests/refreshCursorMcpCatalogFileIdentity.test.js dist/tests/listProcesses.test.js dist/tests/dropSecondNameOfMovedFile.test.js dist/tests/removeWithoutFollowing.test.js dist/tests/listFolderTreeWithoutFollowing.test.js dist/tests/isFolderOfItsOwn.test.js dist/tests/runBoundedQuery.test.js dist/tests/runtime-profileProcesses.test.js dist/tests/removeAbandonedProfiles.test.js dist/tests/removeOrphanBrowser.test.js dist/tests/isProgramFile.test.js dist/tests/projectLibrary.test.js
 
       # The packaging scripts read a VSIX through their own copy of the opener that refuses a link
       # (extension/scripts/utils/openWithoutFollowing.mjs, which says why it is a copy); its tests run here on the system

@@ -192,6 +192,88 @@ test('the view says that it reads until the first list is there, and an empty li
   assert.deepEqual(fake.rows(), [])
 })
 
+// Protects: a learner who moved a project reading that nothing is saved about replays that lie on the disk.
+test('replays of a folder that is gone are asked about above two answers, in place of the welcome text', async (context) => {
+  // Arrange
+  const { fake, view, storage } = openView(context, {
+    list: {
+      replays: [],
+      moved: {
+        key: 'e'.repeat(64),
+        name: 'shop',
+        place: '~/work/shop',
+        reason: 'folder-gone',
+      },
+    },
+  })
+
+  // Act
+  await untilState(fake, 'moved')
+
+  // Assert
+  assert.equal(
+    fake.message(),
+    'Replays of shop are saved. They were last used in ~/work/shop, a folder that is no longer there, or on a disk that is not connected. Is this the same project?',
+  )
+  assert.deepEqual(
+    fake.rows().map((row) => [row.accessibleName, row.command]),
+    [
+      [
+        'Show them here: the replays of shop, last used in ~/work/shop. Reloads this window',
+        {
+          command: 'codebook.learningLibrary.showMovedReplays',
+          title: 'Show them here',
+          arguments: ['e'.repeat(64)],
+        },
+      ],
+      [
+        'No: the replays of shop, last used in ~/work/shop, are of another project',
+        {
+          command: 'codebook.learningLibrary.refuseMovedReplays',
+          title: 'No',
+          arguments: ['e'.repeat(64)],
+        },
+      ],
+    ],
+  )
+
+  // Act: a replay is saved in this project meanwhile.
+  storage.list = { replays: [bookingReplay] }
+  await view.refresh()
+
+  // Assert: the question goes with its answers.
+  assert.equal(fake.message(), undefined)
+  assert.deepEqual(
+    fake.rows().map((row) => row.label),
+    ['Adding a booking'],
+  )
+})
+
+// Protects: a learner who started a new project under an old name reading that its folder is gone, while they look at it.
+test('replays that another folder saved at this very path are asked about in words of their own', async (context) => {
+  // Arrange
+  const { fake } = openView(context, {
+    list: {
+      replays: [],
+      moved: {
+        key: 'e'.repeat(64),
+        name: 'shop',
+        place: '~/work/shop',
+        reason: 'same-path',
+      },
+    },
+  })
+
+  // Act
+  await untilState(fake, 'moved')
+
+  // Assert
+  assert.equal(
+    fake.message(),
+    'Replays of shop are saved. They were last used here, in ~/work/shop, when another folder stood in this place. Is this the same project?',
+  )
+})
+
 // Protects: a storage failure that looks like an empty library, or that takes the readable replays away with it.
 test('a part of the storage that cannot be read is named first, above the replays that can, and one press reads again', async (context) => {
   // Arrange

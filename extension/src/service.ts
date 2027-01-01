@@ -88,6 +88,8 @@ import {
   RUST_TEST_PROFILE,
   BASH_SCRIPT_PROFILE,
   PHP_TEST_PROFILE,
+  RUN_WAITS_FOR_RELOAD_MESSAGE,
+  RUN_WAITS_FOR_RELOAD_RECOVERY,
   RUST_WHOLE_RUN_TIMEOUT_MS,
   SWIFT_TEST_PROFILE,
   SWIFT_WHOLE_RUN_TIMEOUT_MS,
@@ -1889,6 +1891,8 @@ export class StudyService {
     | 'publishLearningSave'
     | 'shownReplayStudyId'
   >
+  /** Whether this window waits for a reload that ends every run; set by {@link StudyWorkspace.attach}. */
+  isReloadAwaited?: () => boolean
   repository?: RepositoryBookStore
   /** The saved-session store that answers `savedSession` in {@link StudyService.status}; set by the extension at start. */
   savedSessions?: Pick<SavedSessionStorePort, 'describe'>
@@ -3478,6 +3482,7 @@ export class StudyService {
         )
       return this.receipt(previous)
     }
+    this.refuseWhileReloadIsAwaited()
     this.assertReaderIdleFor(intent.profile)
     this.refuseWhileScriptConfirmationIsOpen()
     const holder = [...this.records.values()].find((record) => !record.stopped)
@@ -3564,6 +3569,21 @@ export class StudyService {
       assertPlaceholdersDeclared(declaration.data)
       assertSavedDeclarationReads(declaration.data)
     }
+  }
+
+  /**
+   * Refuses a start while this window waits for a reload, which would end the run and leave its replay in a library that no window opens.
+   * @throws `BUSY` with what to do when the window does not reload by itself.
+   * @example this.refuseWhileReloadIsAwaited() // throws between Show them here and the reload
+   */
+  private refuseWhileReloadIsAwaited(): void {
+    if (this.isReloadAwaited?.())
+      throw new StudyError(
+        'BUSY',
+        RUN_WAITS_FOR_RELOAD_MESSAGE,
+        undefined,
+        RUN_WAITS_FOR_RELOAD_RECOVERY,
+      )
   }
 
   /**
@@ -5855,6 +5875,19 @@ export class StudyService {
     const revision = (record.historyReceipt?.revision ?? 0) + 1
     record.historyReceipt = { revision, signature, status: 'pending' }
     return revision
+  }
+
+  /**
+   * Says whether what the reader saved of a run is not its last state: nothing was captured yet, a write runs or failed, or the run changed since. Asked by {@link StudyWorkspace} before a reload that would lose it.
+   * @param record - A run of this service.
+   * @returns `false` also for a run whose history is no study of the reader ({@link holdsNoStudyHistory}).
+   * @example service.isLastStateUnsaved(record) // => true right after the run stopped
+   */
+  isLastStateUnsaved(record: StudyRecord): boolean {
+    return (
+      !this.holdsNoStudyHistory(record) &&
+      this.state(record).historyOutcome.status !== 'saved'
+    )
   }
 
   /** Says whether a run is no checkpoint candidate: a Node test, server, script, Rust, Swift, Bash, PHP or extension run keeps its own history journal, and an excluded run was refused, removed or is still awaiting admission. @example this.holdsNoStudyHistory(record) // => true for a refused run */

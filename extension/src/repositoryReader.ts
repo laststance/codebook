@@ -38,7 +38,6 @@ import {
   type RepositoryReadyRequest,
   type RepositoryViewMessage,
 } from './repositoryView'
-import { sha256 } from './runtimeSupport/utils/sha256'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
 import { repositoryHtml } from './ui/repositoryHtml'
 import { answerShortcutListRequest } from './utils/answerShortcutListRequest'
@@ -317,7 +316,8 @@ interface AgentEntryKeyboardEditor {
 }
 
 interface RepositoryControls {
-  storage(): Promise<LearningLibrary>
+  /** Gives the learning of the project at a real path, and refuses when the window has another one open by now. */
+  storage(projectRoot: string): Promise<LearningLibrary>
   connect(): Promise<void>
   arrange(
     signal: AbortSignal,
@@ -459,12 +459,8 @@ export class RepositoryReader {
     this.initializing ??= (async () => {
       const workspacePath = requireWorkspace(),
         root = await realpath(workspacePath),
-        library = await this.controls.storage()
-      if (
-        this.disposed ||
-        requireWorkspace() !== workspacePath ||
-        library.workspaceKey !== sha256(root)
-      )
+        library = await this.controls.storage(root)
+      if (this.disposed || requireWorkspace() !== workspacePath)
         throw new Error('Repository workspace changed during initialization.')
       this.workspacePath = workspacePath
       return (this.store = new RepositoryBookStore(

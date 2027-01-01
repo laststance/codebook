@@ -3,6 +3,7 @@ import { test, type TestContext } from 'node:test'
 
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type {
+  MovedReplays,
   SavedReplay,
   SavedReplayList,
   SavedReplays,
@@ -45,7 +46,10 @@ function openLibrary(
   context: TestContext,
   list: SavedReplayList,
   overrides: Partial<
-    Pick<SavedReplays, 'open' | 'remove' | 'list' | 'repair'>
+    Pick<
+      SavedReplays,
+      'open' | 'remove' | 'list' | 'repair' | 'showMoved' | 'refuseMoved'
+    >
   > = {},
 ) {
   const fake = createFakeLearningLibraryEditor()
@@ -55,7 +59,7 @@ function openLibrary(
     SavedReplays,
     'list' | 'listNamed' | 'details' | 'open' | 'remove'
   > &
-    Partial<Pick<SavedReplays, 'repair'>> = {
+    Partial<Pick<SavedReplays, 'repair' | 'showMoved' | 'refuseMoved'>> = {
     list: async () => list,
     listNamed: async () => list,
     details: async () => undefined,
@@ -272,6 +276,91 @@ test('Open Saved Replay without a saved study says how to get one', async (conte
       actions: [],
     },
   ])
+})
+
+const MOVED: MovedReplays = {
+  key: 'e'.repeat(64),
+  name: 'shop',
+  place: '~/work/shop',
+  reason: 'folder-gone',
+}
+
+// Protects: the Command Palette telling a learner who moved a project that nothing is saved, and their answer doing nothing.
+test('Open Saved Replay asks about the replays of a folder that is gone and does what the learner answers', async (context) => {
+  // Arrange
+  const answers: string[] = []
+  const { fake } = openLibrary(
+    context,
+    { replays: [], moved: MOVED },
+    {
+      showMoved: async (key) => {
+        answers.push(`show ${key === MOVED.key}`)
+        return undefined
+      },
+      refuseMoved: async (key) => {
+        answers.push(`refuse ${key === MOVED.key}`)
+        return undefined
+      },
+    },
+  )
+
+  // Act
+  await fake.run('codebook.openSavedReplay')
+  fake.answerNotices(() => 'No')
+  await fake.run('codebook.openSavedReplay')
+  fake.answerNotices(() => 'Show them here')
+  await fake.run('codebook.openSavedReplay')
+
+  // Assert: a closed notice answers nothing.
+  assert.deepEqual(fake.notices[0], {
+    severity: 'information',
+    message:
+      'Replays of shop are saved. They were last used in ~/work/shop, a folder that is no longer there, or on a disk that is not connected. Is this the same project? Show them here reloads this window.',
+    actions: ['Show them here', 'No'],
+  })
+  assert.deepEqual(answers, ['refuse true', 'show true'])
+  assert.deepEqual(fake.runCommands, [
+    'codebook.refreshLearningLibrary',
+    'workbench.action.reloadWindow',
+  ])
+})
+
+// Protects: a window that reloads although nothing was changed, and a press that seems to do nothing.
+test('an answer in the library that cannot be carried out says why and reloads nothing', async (context) => {
+  // Arrange
+  let readings = 0
+  const { fake } = openLibrary(
+    context,
+    { replays: [], moved: MOVED },
+    {
+      list: async () => {
+        readings += 1
+        return { replays: [], moved: MOVED }
+      },
+      showMoved: async () => 'The Learning Library changed meanwhile.',
+      refuseMoved: async () => 'Codebook could not keep your answer: ENOSPC.',
+    },
+  )
+  await waitUntil(() => fake.rows().length === 2, 'the answers', 2_000)
+  const readingsAt = [readings]
+
+  // Act
+  await fake.run('codebook.learningLibrary.showMovedReplays', MOVED.key)
+  readingsAt.push(readings)
+  await fake.run('codebook.learningLibrary.refuseMovedReplays', MOVED.key)
+  readingsAt.push(readings)
+
+  // Assert
+  assert.deepEqual(
+    fake.notices.map(({ severity, message }) => [severity, message]),
+    [
+      ['warning', 'The Learning Library changed meanwhile.'],
+      ['warning', 'Codebook could not keep your answer: ENOSPC.'],
+    ],
+  )
+  assert.deepEqual(fake.runCommands, [])
+  // The view reads the storage again after each: what it shows is out of date.
+  assert.deepEqual(readingsAt, [1, 2, 3])
 })
 
 // Protects: a storage that cannot be read passing for an empty library.

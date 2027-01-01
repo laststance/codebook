@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process'
 import { constants, type BigIntStats } from 'node:fs'
 import { type FileHandle, lstat, open, realpath } from 'node:fs/promises'
-import { devNull } from 'node:os'
 import { dirname, join, posix, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -10,6 +9,7 @@ import {
   BOOK_PREPARE_TIMEOUT_MS,
   BOOK_SOURCE_CONCURRENCY,
   GIT_CONFIGURATION_IN_OPENED_FOLDER,
+  GIT_ENVIRONMENT_WITHOUT_CONFIGURATION,
   GIT_GENERATED_FILES,
   MILLISECONDS_PER_SECOND,
   REPOSITORY_GIT_LIMIT_BYTES,
@@ -584,8 +584,7 @@ export class RepositorySourceService {
         maxBuffer: REPOSITORY_GIT_LIMIT_BYTES,
         env: {
           ...environment,
-          GIT_CONFIG_NOSYSTEM: '1',
-          GIT_CONFIG_GLOBAL: devNull,
+          ...GIT_ENVIRONMENT_WITHOUT_CONFIGURATION,
         },
         encoding: 'utf8' as const,
         signal: control?.signal,

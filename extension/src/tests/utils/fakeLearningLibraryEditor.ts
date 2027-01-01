@@ -73,6 +73,8 @@ export function createFakeLearningLibraryEditor(
   let pick = (
     _items: ShownQuickPick['items'],
   ): ShownQuickPick['items'][number] | undefined => undefined
+  /** The text the view shows above its rows. */
+  let viewMessage: string | undefined
   const editorStub = {
     commands: {
       executeCommand: async (
@@ -117,6 +119,9 @@ export function createFakeLearningLibraryEditor(
         return {
           get visible(): boolean {
             return isVisible
+          },
+          set message(text: string | undefined) {
+            viewMessage = text
           },
           selection,
           onDidChangeVisibility: (
@@ -172,6 +177,8 @@ export function createFakeLearningLibraryEditor(
       },
     } satisfies Omit<LearningLibraryOptions, 'savedReplays'>,
     rows: (): FakeLibraryRow[] => provider!.getChildren().map(rowOf),
+    /** The text above the rows. */
+    message: (): string | undefined => viewMessage,
     /** Gives the hover text of a row as the editor asks for it: the item's own, else the resolved one. */
     async hover(id: string): Promise<string | undefined> {
       const item = provider!.getTreeItem(id)

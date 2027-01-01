@@ -234,6 +234,8 @@ export type WorkspaceContext = Pick<
   'extensionPath' | 'subscriptions'
 > & {
   globalStorageUri: Pick<vscode.Uri, 'fsPath'>
+  /** The storage of the opened folder; its place leads to the editor's list of the folders it opened ({@link noteOlderLibraries}). */
+  storageUri?: Pick<vscode.Uri, 'fsPath'>
   workspaceState: Pick<vscode.Memento, 'get' | 'update'>
   /** The profile-wide state; absent in a host context that gives none, where nothing is moved once-per-profile. */
   globalState?: Pick<vscode.Memento, 'get' | 'update'>

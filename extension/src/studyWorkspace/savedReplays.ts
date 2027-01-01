@@ -1,4 +1,10 @@
+import { homedir } from 'node:os'
+import { basename } from 'node:path'
+
 import {
+  MOVED_REPLAYS_NOT_CHECKED_MESSAGE,
+  MOVED_REPLAYS_NOT_READABLE_MESSAGE,
+  MOVED_REPLAYS_NOT_SHOWN_MESSAGE,
   SAVED_REPLAY_GONE_MESSAGE,
   SAVED_REPLAY_NOT_REPAIRED_MESSAGE,
   SAVED_REPLAY_RECORDING_MESSAGE,
@@ -12,6 +18,8 @@ import {
   type NodeHistoryProfile,
 } from '../nodeHistoryRepository'
 import type { NodeHistorySummary } from '../nodeHistorySummary'
+import type { MovedProject } from '../projectLibrary/findMovedProject'
+import type { AnswerOutcome } from '../projectLibrary/projectLibrary'
 import type { RecordingCatalogEntry } from '../recordingSchemas'
 import type { RetainedStudy } from '../retainedStudySchemas'
 import type { StudyCatalogEntry } from '../studySchemas'
@@ -34,6 +42,7 @@ import { nameOfBrowserStudy } from '../utils/nameOfBrowserStudy'
 import { savedReplayKind } from '../utils/savedReplayKind'
 import { savedReplayLabel } from '../utils/savedReplayLabel'
 import { hashSteps, stepUnderstandingState } from '../utils/stepUnderstanding'
+import { withHomeFolderShown } from '../utils/withHomeFolderShown'
 
 import type { SavedReplaysHost } from './savedReplaysHost'
 import { SavedStudyNames, type SavedStudyName } from './savedStudyNames'
@@ -64,9 +73,34 @@ export type SavedReplay = {
   isRemovable: boolean
 }
 
+/** Replays that may be the opened folder's, as the learner is asked about them. */
+export type MovedReplays = {
+  /** Names the library they lie in; an answer gives it back. */
+  key: string
+  /** The name its folder had. */
+  name: string
+  /** Where the folder was that used them last, with the home folder as `~`. */
+  place: string
+  /** Why the learner is asked ({@link MovedProject.reason}). */
+  reason: MovedProject['reason']
+}
+
+/** Says why an answer about moved replays was not taken. @returns Nothing for one that was. */
+function sentenceOfAnswer(
+  outcome: AnswerOutcome | undefined,
+): string | undefined {
+  if (outcome === 'done') return undefined
+  if (outcome === 'unchecked') return MOVED_REPLAYS_NOT_CHECKED_MESSAGE
+  return outcome === 'unreadable'
+    ? MOVED_REPLAYS_NOT_READABLE_MESSAGE
+    : MOVED_REPLAYS_NOT_SHOWN_MESSAGE
+}
+
 /** The saved studies of the workspace, the newest first. */
 export type SavedReplayList = {
   replays: readonly SavedReplay[]
+  /** Replays that were likely saved in this project at a place it no longer has; looked for only where none is listed. */
+  moved?: MovedReplays
   /** Why a part of the storage could not be read; the replays are then those that could. */
   failure?: string
 }
@@ -201,6 +235,8 @@ export class SavedReplays {
   private withoutRecording: ReadonlySet<StudyId> = new Set()
   /** Whether the workspace is gone: a list or a name that arrives afterwards has nobody to be told. */
   private isDisposed = false
+  /** The learner's *Show them here* that is being carried out. */
+  private showingMoved: Promise<string | undefined> | undefined
   /** How many listings of this class run; the workspace's notes of them are its own echo. */
   private ownListings = 0
 
@@ -268,9 +304,93 @@ export class SavedReplays {
       this.listFailure = this.tellListFailure(error)
     }
     this.wantNames()
+    const moved =
+      this.listFailure || this.rows().length
+        ? undefined
+        : await this.movedReplays(source)
     return {
       replays: this.rows(),
+      ...(moved ? { moved } : {}),
       ...(this.listFailure ? { failure: this.listFailure } : {}),
+    }
+  }
+
+  /** Looks for replays of this project that lie in the library of another folder: anew at a reading of the storage, and once more when a slow search ends with a find. A search that fails finds none and is written to Output › Codebook. */
+  private async movedReplays(
+    source: LibraryListSource,
+  ): Promise<MovedReplays | undefined> {
+    const { projectLibrary } = this.host
+    const tellLateFind = (): void => {
+      if (!this.isDisposed) this.host.changed('rows')
+    }
+    try {
+      const moved =
+        source === 'memory'
+          ? projectLibrary?.lastFound
+          : await projectLibrary?.movedProject(tellLateFind)
+      return (
+        moved && {
+          key: moved.key,
+          name: basename(moved.path),
+          place: withHomeFolderShown(moved.path, homedir()),
+          reason: moved.reason,
+        }
+      )
+    } catch (error) {
+      this.host.logFailure('library:listing', this.host.describeFailure(error))
+      return undefined
+    }
+  }
+
+  /**
+   * Gives the replays of a moved project to this folder, for the learner's *Show them here*; the caller then reloads the window, which opens their library.
+   *
+   * The reload ends whatever runs and loses what is not on the disk, and both would belong to a library that no window opens then. So nothing may run or wait to be saved, and from that look on until the reload the window starts no run ({@link StudyService.isReloadAwaited}).
+   * @param key - What the learner was asked about ({@link MovedReplays.key}).
+   * @returns Why nothing changed; `undefined` once they are this folder's.
+   * @example await savedReplays.showMoved(moved.key) // => undefined, then the window is reloaded
+   */
+  showMoved(key: string): Promise<string | undefined> {
+    // A second press waits for the first.
+    this.showingMoved ??= this.takeMovedOver(key).finally(() => {
+      this.showingMoved = undefined
+    })
+    return this.showingMoved
+  }
+
+  /** Keeps the window from starting a run while the answer of {@link showMoved} is written. Nothing is awaited between the look and the mark, so no run slips in between. */
+  private async takeMovedOver(key: string): Promise<string | undefined> {
+    const obstacle = this.host.obstacleToReload()
+    if (obstacle) return obstacle
+    this.host.isReloadAwaited = true
+    const refusal = await this.giveMovedToFolder(key)
+    if (refusal) this.host.isReloadAwaited = false
+    return refusal
+  }
+
+  /** Writes the answer of {@link showMoved}. It never rejects, so the window never waits for a reload that nobody asks for. */
+  private async giveMovedToFolder(key: string): Promise<string | undefined> {
+    try {
+      // A run can have saved a replay here since the question was shown, and it would no longer be listed.
+      const { replays, failure } = await this.list('disk')
+      if (replays.length || failure) return MOVED_REPLAYS_NOT_SHOWN_MESSAGE
+      return sentenceOfAnswer(await this.host.projectLibrary?.showHere(key))
+    } catch (error) {
+      return `Codebook could not show them here: ${this.host.describeFailure(error)}. Nothing was changed.`
+    }
+  }
+
+  /**
+   * Keeps the learner's *No*: the replays of that project are not offered to this folder again while it has this name.
+   * @param key - What the learner was asked about ({@link MovedReplays.key}).
+   * @returns Why the answer was not kept; `undefined` once it is.
+   * @example await savedReplays.refuseMoved(moved.key) // => undefined
+   */
+  async refuseMoved(key: string): Promise<string | undefined> {
+    try {
+      return sentenceOfAnswer(await this.host.projectLibrary?.refuse(key))
+    } catch (error) {
+      return `Codebook could not keep your answer: ${this.host.describeFailure(error)}.`
     }
   }
 

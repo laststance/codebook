@@ -28,6 +28,9 @@ import {
   CHOICE_RETIRED_ERROR_KINDS,
   LEARNER_RETURN_CLOSED_STUDY_PANE_MESSAGE,
   LEARNER_SELECTION_KINDS,
+  LEARNING_DIRECTORY,
+  MOVED_REPLAYS_WAIT_FOR_RUN_MESSAGE,
+  MOVED_REPLAYS_WAIT_FOR_SAVE_MESSAGE,
   LEARNING_SUMMARY_WITHOUT_REPLAY_MESSAGE,
   CONTROL_RETIRING_MESSAGE_TYPES,
   CLOSE_BOTTOM_PANEL_COMMAND,
@@ -149,6 +152,10 @@ import {
   type PresentationPoseRestore,
   type ReturnCurrentIntent,
 } from './presentationSchemas'
+import { libraryStorageAt } from './projectLibrary/libraryStorage'
+import { openedProjectAt } from './projectLibrary/openedProject'
+import { outsideLooks } from './projectLibrary/outsideLooks'
+import { ProjectLibrary } from './projectLibrary/projectLibrary'
 import { RecordingStore } from './recordingStore'
 import { ReplayDebugger, type ReplayDebuggerChange } from './replayDebugger'
 import {
@@ -790,6 +797,8 @@ export class StudyWorkspace {
       ],
     ])
 
+  /** Which of the editor's libraries is this project's, whatever its folder is called now; the stores below are made for it. */
+  private projectLibrary?: ProjectLibrary
   private library?: LearningLibrary
   private recordings?: RecordingStore
   private nodeHistoryStore?: NodeTestHistoryStore
@@ -1010,6 +1019,8 @@ export class StudyWorkspace {
   /** The archives a disposed reader of this window could not save, as the constructor took them, until {@link initialize} knows this reader's library ({@link queueHandedOverArchives}). What is left afterwards belongs to another workspace's library: it is never written here and is handed on again by {@link releaseUnsavedStudies}. */
   private handedOverArchives: UnsavedStudyArchive[]
   private readonly archiveWrites = new Map<StudyId, Promise<void>>()
+  /** Whether the learner told this window to list replays of another library, which a reload brings; no run starts until then ({@link SavedReplays.showMoved}). */
+  private isReloadAwaited = false
   /** What the last failed archive write threw, once {@link persistArchive} reported it on the `history-not-saved` line; {@link action} compares a failure with it so that a write failure seen through a forced checkpoint is not reported a second time on the `archive` line. */
   private lastReportedArchiveWriteFailure?: { error: unknown }
   /** The files this reader listed for the removal by hand of saved studies in a window without a Trash, by study. {@link SavedStudyRemoval.studyRemoval} holds one answer at a time, and each pane asks for the entry it has chosen: the lists are kept apart from it, so one pane's request does not take another pane's list away. */
@@ -4165,9 +4176,20 @@ export class StudyWorkspace {
     }).run()
   }
 
-  /** Shares the existing workspace ledger with the repository reader without creating runtime prerequisites. @example await workspace.learningStorage() */
-  async learningStorage(): Promise<LearningLibrary> {
+  /**
+   * Shares the existing workspace ledger with the repository reader without creating runtime prerequisites.
+   * @param projectRoot - The real path of the project the caller reads; left out by a caller that has none of its own.
+   * @returns The library.
+   * @throws When this window's library is of another folder than `projectRoot`: the folder changed while the caller started.
+   * @example await workspace.learningStorage('/work/shop')
+   */
+  async learningStorage(projectRoot?: string): Promise<LearningLibrary> {
     await this.initialize()
+    if (
+      projectRoot !== undefined &&
+      this.repositorySources?.workspace !== projectRoot
+    )
+      throw new Error('Repository workspace changed during initialization.')
     return this.library!
   }
 
@@ -4596,6 +4618,7 @@ export class StudyWorkspace {
       sanitizeCause(error, service.causeRoots)
     service.playbackController = this.playback
     service.presentationController = this
+    service.isReloadAwaited = () => this.isReloadAwaited
     if (!this.timer) {
       this.timer = setInterval(() => {
         void this.refresh().catch((error) => this.report('archive', error))
@@ -6522,6 +6545,10 @@ export class StudyWorkspace {
     } finally {
       try {
         await this.playback?.dispose()
+        await settledWithin(
+          this.projectLibrary?.noted,
+          READER_CLOSE_STORAGE_TIMEOUT_MS,
+        )
       } finally {
         this.releaseRegistrations()
       }
@@ -6595,8 +6622,26 @@ export class StudyWorkspace {
   /** Loads workspace-isolated progress/baselines once; failed stores remain explicit and untouched. @example await this.initialize() */
   private async initialize(): Promise<void> {
     this.initializing ??= (async () => {
-      const workspace = await realpath(requireWorkspace()),
-        key = sha256(workspace)
+      const workspace = await realpath(requireWorkspace())
+      this.projectLibrary = await ProjectLibrary.open(
+        {
+          storage: libraryStorageAt(
+            join(this.context.globalStorageUri.fsPath, LEARNING_DIRECTORY),
+          ),
+          looks: outsideLooks,
+          // The editor gives this extension `workspaceStorage/<folder's id>/<extension>`.
+          editorFolders:
+            this.context.storageUri &&
+            dirname(dirname(this.context.storageUri.fsPath)),
+        },
+        await openedProjectAt(workspace),
+        (error) =>
+          this.diagnostics?.log({
+            surface: 'library:project',
+            cause: this.describeFailure(error),
+          }),
+      )
+      const { key, directory: learningDirectory } = this.projectLibrary
       this.repositorySources = new RepositorySourceService(workspace)
       // Read capacity at admission so Settings changes recover full stores without restarting or hiding history.
       const capacity = () =>
@@ -6613,11 +6658,6 @@ export class StudyWorkspace {
       // Read at each refusal: the library and the store are built before a service is attached, and a removal changes the answer.
       const removalAvailability = (): StudyRemovalAvailability =>
         this.studyRemovalAvailability()
-      const learningDirectory = join(
-        this.context.globalStorageUri.fsPath,
-        'learning',
-        key,
-      )
       // The histories' admission counts the places the studies take (an archive or an open recording) through a library that counts only; the library and the recordings then take the repository's count directly, with no closure over a later assignment.
       const placeCounter = new LearningLibrary(learningDirectory, key, capacity)
       const repository = new NodeHistoryRepository(
@@ -7419,6 +7459,34 @@ export class StudyWorkspace {
       )
         return true
     return false
+  }
+
+  /**
+   * Says whether a study of this window is not on the disk yet: its write runs or waits for Retry storage / refresh, a disposed reader handed it over, or its run stopped and its last state was not captured. A window that closes now loses it.
+   * @example this.holdsUnsavedStudy() // => false once the archive of the last run is written
+   */
+  private holdsUnsavedStudy(): boolean {
+    const { service } = this
+    return (
+      this.hasUnsavedHistory() ||
+      this.handedOverArchives.length > 0 ||
+      [...(service?.records.values() ?? [])].some(
+        (record) => record.stopped && service?.isLastStateUnsaved(record),
+      )
+    )
+  }
+
+  /**
+   * Says why this window must not be reloaded now, for a reload that Codebook itself asks for; called by {@link SavedReplays.showMoved}.
+   * @returns What the learner does first; `undefined` when nothing runs and nothing waits to be saved.
+   * @example this.obstacleToReload() // => 'Stop the run in this window first. …'
+   */
+  private obstacleToReload(): string | undefined {
+    if (this.savedStudyRemoval.unstoppedStudyId() !== undefined)
+      return MOVED_REPLAYS_WAIT_FOR_RUN_MESSAGE
+    return this.holdsUnsavedStudy()
+      ? MOVED_REPLAYS_WAIT_FOR_SAVE_MESSAGE
+      : undefined
   }
 
   /**

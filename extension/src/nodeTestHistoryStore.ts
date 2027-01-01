@@ -13,6 +13,9 @@ import {
 import { join } from 'node:path'
 
 import {
+  HISTORY_HEADER_FILE,
+  HISTORY_JOURNAL_FILE,
+  HISTORY_SEAL_FILE,
   NODE_HISTORY_CITABLE_MEMO_LIMIT,
   NODE_HISTORY_REMOVAL_DIRECTORY,
   NODE_HISTORY_SUMMARY_READ_CONCURRENCY,
@@ -39,10 +42,7 @@ import type {
   HistoryTypes,
 } from './historyStorageDescriptor'
 import {
-  HISTORY_HEADER_FILE,
   HISTORY_HEADER_LIMIT_BYTES,
-  HISTORY_JOURNAL_FILE,
-  HISTORY_SEAL_FILE,
   withHistoryPublicationTurn,
 } from './nodeHistoryJournalWriter'
 import {

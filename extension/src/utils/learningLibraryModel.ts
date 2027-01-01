@@ -1,9 +1,14 @@
 import {
   LEARNING_LIBRARY_OPEN_COMMAND,
+  LEARNING_LIBRARY_REFUSE_MOVED_COMMAND,
+  LEARNING_LIBRARY_SHOW_MOVED_COMMAND,
   REFRESH_LEARNING_LIBRARY_COMMAND,
+  REFUSE_MOVED_REPLAYS_ACTION,
+  SHOW_MOVED_REPLAYS_ACTION,
 } from '../constants'
 import type { NodeHistoryProfile } from '../nodeHistoryRepository'
 import type {
+  MovedReplays,
   SavedReplay,
   SavedReplayList,
 } from '../studyWorkspace/savedReplays'
@@ -12,7 +17,7 @@ import { formatSavedTime } from './formatSavedTime'
 import type { TreeRow } from './treeItemOfRow'
 
 /**
- * One row of the Learning Library view. Its id is the replay's key, or `loading` or `failure`; a replay that opens has no hover text here, because it is read when the pointer rests on the row.
+ * One row of the Learning Library view. Its id is the replay's key, or `loading`, `failure`, `show-moved` or `refuse-moved`; a replay that opens has no hover text here, because it is read when the pointer rests on the row.
  */
 type LearningLibraryRow = TreeRow & {
   /** The replay's own version ({@link SavedReplay.version}): a new one makes the editor ask for the hover text again. */
@@ -22,7 +27,9 @@ type LearningLibraryRow = TreeRow & {
 
 /** What the view shows; `state` is the context key its welcome texts are chosen by. */
 export type LearningLibraryModel = {
-  state: 'loading' | 'no-folder' | 'empty' | 'failed' | 'listed'
+  state: 'loading' | 'no-folder' | 'empty' | 'moved' | 'failed' | 'listed'
+  /** The question above the rows that answer it. */
+  message?: string
   rows: readonly LearningLibraryRow[]
 }
 
@@ -119,11 +126,67 @@ function replayRow(replay: SavedReplay): LearningLibraryRow {
 }
 
 /**
+ * Asks whether some replays are the opened project's; the view and the notice of Open Saved Replay… show it.
+ * @param moved - The replays that are asked about.
+ * @returns The question. It says where the replays were used last, since nobody noted where each was saved. A folder can also read as gone because its disk is not connected, so it says both.
+ * @example movedReplaysQuestion({ key, name: 'shop', place: '~/work/shop', reason: 'same-path' }) // => 'Replays of shop are saved. They were last used here, in ~/work/shop, when another folder stood in this place. Is this the same project?'
+ */
+export function movedReplaysQuestion({
+  name,
+  place,
+  reason,
+}: MovedReplays): string {
+  const lastUse =
+    reason === 'same-path'
+      ? `here, in ${place}, when another folder stood in this place`
+      : `in ${place}, a folder that is no longer there, or on a disk that is not connected`
+  return `Replays of ${name} are saved. They were last used ${lastUse}. Is this the same project?`
+}
+
+/** Makes the two answers to {@link movedReplaysQuestion}. A screen reader stands on one of them without the question above, so each names the replays. */
+function movedReplaysRows({
+  key,
+  name,
+  place,
+}: MovedReplays): LearningLibraryRow[] {
+  return [
+    {
+      id: 'show-moved',
+      label: SHOW_MOVED_REPLAYS_ACTION,
+      accessibleName: `${SHOW_MOVED_REPLAYS_ACTION}: the replays of ${name}, last used in ${place}. Reloads this window`,
+      description: 'Reloads this window',
+      tooltip:
+        'Lists these replays in this project, with what you marked as understood. The window is reloaded. Articles that a chat wrote for this folder in the meantime stay on the disk and are not listed then.',
+      icon: 'check',
+      command: {
+        command: LEARNING_LIBRARY_SHOW_MOVED_COMMAND,
+        arguments: [key],
+      },
+      actions: [],
+    },
+    {
+      id: 'refuse-moved',
+      label: REFUSE_MOVED_REPLAYS_ACTION,
+      accessibleName: `${REFUSE_MOVED_REPLAYS_ACTION}: the replays of ${name}, last used in ${place}, are of another project`,
+      tooltip:
+        'This is another project. Its replays stay where they are, and this folder is not asked about them again while it has this name.',
+      icon: 'close',
+      command: {
+        command: LEARNING_LIBRARY_REFUSE_MOVED_COMMAND,
+        arguments: [key],
+      },
+      actions: [],
+    },
+  ]
+}
+
+/**
  * Makes what the Learning Library view shows of a list; called by {@link createLearningLibraryView} after every read.
  * @param list - The saved replays and why a part of them is missing.
  * @returns
  * - `listed` with one row a replay
  * - `failed` with a row that names the cause and retries, above the replays that could be read
+ * - `moved` with a question and its two answers, for replays that may be this project's
  * - `empty` with no row, so the welcome text shows
  * @example learningLibraryModel({ replays: [] }) // => { state: 'empty', rows: [] }
  */
@@ -148,6 +211,12 @@ export function learningLibraryModel(
         },
         ...rows,
       ],
+    }
+  if (list.moved && !rows.length)
+    return {
+      state: 'moved',
+      message: movedReplaysQuestion(list.moved),
+      rows: movedReplaysRows(list.moved),
     }
   return { state: rows.length ? 'listed' : 'empty', rows }
 }

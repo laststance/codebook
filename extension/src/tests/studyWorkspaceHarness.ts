@@ -184,6 +184,8 @@ export async function workspaceHarness(
   /** The text of every native error notification the reader showed. */
   const errorMessages: string[] = []
   let hostAppName = 'Visual Studio Code'
+  /** The folder the window has open, where it is not the harness's own; see `openFolder`. */
+  let openedFolder: string | undefined
   /** What the lower part of the Application pane shows in Cursor ({@link answerAsSummaryPart}). */
   const summaryPart: FakeSummaryPart = {
     html: '',
@@ -6749,7 +6751,7 @@ export async function workspaceHarness(
           throw new Error(
             'Trust this workspace before starting the agent server.',
           )
-        return harness.directory
+        return openedFolder ?? harness.directory
       },
     },
     './runtimeSupport/browserViewport': { BrowserViewport: WorkspaceViewport },
@@ -7021,6 +7023,14 @@ export async function workspaceHarness(
       {
         extensionPath,
         globalStorageUri: { fsPath: join(harness.directory, 'storage') },
+        storageUri: {
+          fsPath: join(
+            harness.directory,
+            'workspaceStorage',
+            'this-window',
+            'laststance.codebook',
+          ),
+        },
         subscriptions: [],
         workspaceState,
         globalState,
@@ -7057,7 +7067,7 @@ export async function workspaceHarness(
    */
   const createRepositoryWikiReader = () => {
     const wiki = new repositoryBoundary.RepositoryReader({
-      storage: () => reader.learningStorage(),
+      storage: (projectRoot) => reader.learningStorage(projectRoot),
       connect: async (): Promise<void> => {},
       arrange: (signal, returnSelection, focus) =>
         reader.arrangeRepository(signal, returnSelection, focus),
@@ -7285,6 +7295,10 @@ export async function workspaceHarness(
     createdTerminals,
     reader,
     createReader,
+    /** Opens another folder than the harness's own in the window; a reader made or first used afterwards works on it. @example harness.openFolder(join(harness.directory, 'store')); const next = harness.createReader() */
+    openFolder(folder: string): void {
+      openedFolder = folder
+    },
     /** From now on a browser run opens a closed Study at its start, as it does in the product. @example harness.letStartsOpenStudy(); await start(harness) */
     letStartsOpenStudy(): void {
       startsArrangeStudy = 'always'

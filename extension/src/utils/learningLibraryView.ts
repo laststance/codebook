@@ -128,6 +128,7 @@ export function createLearningLibraryView(
   ): void => {
     if (isDisposed) return
     if (next.state !== model.state) setStateKey(next.state)
+    if (next.message !== model.message) treeView.message = next.message
     const isChanged = JSON.stringify(next.rows) !== JSON.stringify(model.rows)
     model = next
     const staleRows = source === 'disk' ? [...hoveredRows] : []

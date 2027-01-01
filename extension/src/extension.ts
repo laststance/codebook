@@ -487,6 +487,7 @@ type WikiMarkerChangeEntry = {
 export function activate(
   context: Pick<vscode.ExtensionContext, 'extensionPath' | 'subscriptions'> & {
     globalStorageUri: Pick<vscode.Uri, 'fsPath'>
+    storageUri?: Pick<vscode.Uri, 'fsPath'>
     workspaceState: Pick<vscode.Memento, 'get' | 'update'>
     /** The editor state that keeps the last sign-in paths per repository for the saved-session setup; without it the store forgets them. */
     globalState?: Pick<vscode.Memento, 'get' | 'update'>
@@ -1244,7 +1245,7 @@ export function activate(
   }
   const repository = (): RepositoryReader =>
     (repositoryReader ??= new RepositoryReader({
-      storage: () => workspace().learningStorage(),
+      storage: (projectRoot) => workspace().learningStorage(projectRoot),
       connect,
       arrange: (signal, returnSelection, focus) =>
         workspace().arrangeRepository(signal, returnSelection, focus),
