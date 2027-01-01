@@ -39,6 +39,10 @@ import { configuredStops, type ConfiguredStop } from '../utils/configuredStops'
 import { declaredOperationsOf } from '../utils/declaredOperationsOf'
 import type { EntryStopAhead } from '../utils/entryStopNotReachedWords'
 import { projectSourceOverrides } from '../utils/filePathsOfSource'
+import {
+  findNextRouteFolder,
+  type NextRouteFolder,
+} from '../utils/findNextRouteFolder'
 import { guardHitVerdictOf } from '../utils/guardHitVerdictOf'
 import { guardNameOf } from '../utils/guardNameOf'
 import { isPageOf, isPagePattern } from '../utils/isPageOf'
@@ -57,6 +61,7 @@ import {
   type PageStopHitVerdict,
 } from '../utils/pageStopHitVerdictOf'
 import { realPathOf } from '../utils/realPathOf'
+import { refuseServerOnlyPagesLine } from '../utils/refuseServerOnlyPagesLine'
 import { StopNotPlacedError } from '../utils/stopNotPlacedError'
 
 import { readGuardedRequest } from './guardRequest'
@@ -216,6 +221,8 @@ type UnjudgedReason = 'repeat-hit' | 'before-operation' | 'outside-citation'
 export class PageStops {
   /** The pages of a Next application, from its files; `undefined` under another adapter, or for an application with too many. */
   private pages?: readonly NextPage[]
+  /** The folder of the Pages Router, as Next finds it. */
+  private pagesFolder?: NextRouteFolder<'pages'>
   /** The stops this part made, by their declared place. */
   private entries: readonly PageStop[] = []
   /** Where the page stood when the browser paused, by the pause: read at once, since the address may change an instant later. */
@@ -239,7 +246,7 @@ export class PageStops {
    * Called by {@link ConfiguredBrowserRun} for a Next run before anything starts.
    * @param root - The real path of the Next application's folder.
    * @returns The stops, in declared order.
-   * @throws `NEXT_PAGE_NOT_FOUND` for a page no file answers, and `NEXT_STOP_NOT_SEALED` for a stop whose file holds a route handler; nothing has started.
+   * @throws `NEXT_PAGE_NOT_FOUND` for a page no file answers, `NEXT_STOP_NOT_SEALED` for a stop whose file holds a route handler, and `NEXT_SERVER_ONLY_STOP` for a browser stop on a line that the Pages Router runs on the server alone; nothing has started.
    * @example await pageStops.collect('/repo') // => [{ kind: 'page', index: 1, page: '/orders/new', … }]
    */
   async collect(root: string): Promise<PageStop[]> {
@@ -252,6 +259,7 @@ export class PageStops {
       nextPackage.pageExtensions,
       this.host.abort.signal,
     )
+    this.pagesFolder = await findNextRouteFolder(root, 'pages')
     for (const [index, operation] of declaredOperationsOf(
       configuration,
     ).entries())
@@ -890,6 +898,12 @@ export class PageStops {
     // A source that cannot be read is refused by the verification of the sources, as for every stop.
     const sourceText = (await this.host.readStopSourceText(sourcePath)) ?? ''
     if (!isGuard) this.refuseEdgePage(stop, index, sourceText)
+    refuseServerOnlyPagesLine(stop, {
+      path: modulePath,
+      text: sourceText,
+      folder: this.pagesFolder,
+      pageExtensions: this.host.nextPackageOrRoot.pageExtensions,
+    })
     return {
       kind: 'page',
       stop,
