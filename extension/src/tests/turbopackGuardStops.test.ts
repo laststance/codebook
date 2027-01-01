@@ -268,6 +268,27 @@ test('the load that prepares a page behind a sign-in is no visit for a stop in t
   assert.equal(run.run.view().snapshots.length, 0)
 })
 
+// Value: protects=a proxy in front of a page of the Pages Router: a stop there that was missed is told with what guards a page; fails_when=it is told with the data functions of the page, in which it does not stand
+test('a stop in the proxy that the first page of the Pages Router did not pass is told as one of the proxy', async (context) => {
+  // Arrange
+  const run = await turbopackEntryRun(context, ['proxy'], {
+    entryPath: '/',
+    nextPages: {},
+    serverRuntime: { appPaths: {} },
+  })
+  await run.untilPageAsked()
+
+  // Act
+  run.showPage()
+  run.endLoad()
+  await run.prepared
+  const [reason] = run.misses()
+
+  // Assert
+  assert.match(reason!, /only for the addresses that its matcher names/)
+  assert.doesNotMatch(reason!, /getServerSideProps/)
+})
+
 // Value: protects=the replay of a run whose first page passed the proxy: the saved study opens again with both pauses; fails_when=its validator refuses a pause of the proxy that follows no operation, or a label is lost
 test('the study of a run whose first page passed the proxy opens again with its pauses', async (context) => {
   // Arrange

@@ -3,9 +3,7 @@ import type { RetainedRepositoryConfiguration } from '../repositoryConfigSchemas
 
 import { configuredStops } from './configuredStops'
 import { devScriptBundlerOf, type NextBundler } from './devScriptBundlerOf'
-import { findNextRouteFolder } from './findNextRouteFolder'
-import { FORMS_ON_WEBPACK, type NextRunFacts } from './formsOnWebpack'
-import { nextPagesOf } from './nextPagesOf'
+import { FORMS_ON_WEBPACK } from './formsOnWebpack'
 import { startsNextWithTurbopack, takesWebpack } from './nextVersionSupport'
 import { readNextDevScript } from './readNextDevPreparation'
 import type { ResolvedNextPackage } from './resolveNextPackage'
@@ -26,37 +24,32 @@ type KeptOnWebpack = {
   instead: string
 }
 
-/** The application whose bundler is asked for. */
-type AppOfRun = Pick<
-  ResolvedNextPackage,
-  | 'packageRoot'
-  | 'nextVersion'
-  | 'pageExtensions'
-  | 'sourceFolder'
-  | 'toPackageRelative'
->
-
 /**
  * Says with which bundler a run starts Next: the one of the application's own `dev` script, unless the run has a form that Codebook follows on webpack alone ({@link FORMS_ON_WEBPACK}).
  *
  * Why it exists: one answer, given before anything starts, for the start, the run resource, the journal, the refusals, `codebook_status` and a sign-in.
  * Called by {@link settleNextPackage} for a run and by {@link nextBundlerOfApp} where none is declared.
  * @param own - The bundler of the application's own start ({@link devScriptBundlerOf}).
- * @param app - The application.
+ * @param app - The application, with its installed `next` version when read.
  * @param run - What the run declares; absent where no run is declared yet.
  * @returns The bundler with its reason. `instead` is there when a form alone chose webpack: what to declare for a run on Turbopack.
  * @throws `NEXT_UNSUPPORTED_SETTING` with `details.reason` `needs-webpack` for such a form in an application whose Next takes no webpack any more; nothing has started.
  * @example
- * await nextBundlerOf(own, app, { configuration, libraryStopFiles: [] })
+ * nextBundlerOf(own, app, { configuration, libraryStopFiles: [] })
  * // => { bundler: 'webpack', option: '--webpack', reason: "The dev script runs `next dev --turbopack`. Codebook still needs webpack here: the configuration declares library.", instead: 'Leave library out …' }
  */
-export async function nextBundlerOf(
+export function nextBundlerOf(
   own: NextBundler,
-  app: AppOfRun,
+  app: Pick<ResolvedNextPackage, 'nextVersion'>,
   run?: DeclaredNextRun,
-): Promise<NextBundler> {
+): NextBundler {
   if (own.bundler === 'webpack') return own
-  const facts = await factsOf(app, run)
+  const facts = {
+    nextPackage: app,
+    libraryStopFiles: [],
+    ...run,
+    stops: run ? configuredStops(run.configuration) : [],
+  }
   for (const { id, foundIn, instead } of FORMS_ON_WEBPACK) {
     const found = foundIn(facts)
     if (found) return onWebpack(own, app.nextVersion, { id, found, instead })
@@ -112,33 +105,5 @@ function onWebpack(
     ...(startsNextWithTurbopack(version) ? { option: '--webpack' } : {}),
     reason: `${own.reason} Codebook still needs webpack here: ${found}.`,
     instead,
-  }
-}
-
-/** Gathers what {@link FORMS_ON_WEBPACK} judges. The pages are read only where the files alone do not say which router serves an address. Called by {@link nextBundlerOf}. */
-async function factsOf(
-  app: AppOfRun,
-  run: DeclaredNextRun | undefined,
-): Promise<NextRunFacts> {
-  const [appFolder, pagesFolder] = await Promise.all([
-    findNextRouteFolder(app.packageRoot, 'app'),
-    findNextRouteFolder(app.packageRoot, 'pages'),
-  ])
-  const ofApp = {
-    nextPackage: app,
-    pagesFolder,
-    hasPagesRouterAlone: pagesFolder !== undefined && appFolder === undefined,
-  }
-  if (!run) return { ...ofApp, pages: [], stops: [], libraryStopFiles: [] }
-  const pages =
-    appFolder && pagesFolder
-      ? await nextPagesOf(app.packageRoot, app.pageExtensions)
-      : undefined
-  return {
-    ...ofApp,
-    ...run,
-    // An application with more pages than Codebook lists is judged by the files of its stops alone.
-    pages: pages ?? [],
-    stops: configuredStops(run.configuration),
   }
 }

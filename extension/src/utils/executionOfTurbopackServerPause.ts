@@ -2,7 +2,7 @@ import { NEXT_SCRIPT } from '../constants'
 
 import { isAsyncChainCut } from './isAsyncChainCut'
 import { isCallerLost } from './isCallerLost'
-import { APP_ROUTE_CALLER } from './routeHandlerStackOf'
+import { APP_ROUTE_CALLER, PAGES_API_CALLER } from './routeHandlerStackOf'
 import type { TurbopackStore } from './turbopackStoreOf'
 
 /** The part of a paused frame that is read. */
@@ -100,6 +100,12 @@ const CALLERS: readonly KnownCaller[] = [
       phase: 'action',
       layers: ['app-route'],
     },
+  },
+  {
+    // An API route of the Pages Router is called without a store of Next's, whose phase could say so.
+    functions: PAGES_API_CALLER.methods,
+    script: PAGES_API_CALLER.script,
+    runs: { execution: 'route-handler', phase: 'action', layers: ['api'] },
   },
 ]
 

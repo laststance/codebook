@@ -88,6 +88,9 @@ type ResumedHit = Extract<PageStopHitVerdict, { action: 'resume' }> & {
 /** Whether a stop can still be the learner's next pause: neither shown nor given up. */
 const isWaiting = ({ prepared, givenUp }: PageStop): boolean =>
   prepared === undefined && givenUp === undefined
+/** Whether a stop stands in the server code of a page of the Pages Router. */
+const isDataStop = ({ stop, router }: PageStop): boolean =>
+  stop.participant === 'server' && router === 'pages'
 /** A hit that is the learner's pause, with what Next's page renderer said of it in the Pages Router, with the cookies of the request that the project's proxy serves, and with what a Turbopack run proved of it. A hit of the entry load brings its page along. */
 type PausedHit = Extract<PageStopHitVerdict, { action: 'pause' }> &
   Partial<PageStopPause> & {
@@ -128,6 +131,9 @@ const LET_GO_SENTENCES: readonly [ResumedHit['reason'], string][] = [
     'The server ran the line outside getServerSideProps and getStaticProps: declare participant "browser" for a line the page runs too.',
   ],
 ]
+/** What it reads of a line in the server code of a page of the Pages Router that was not seen to run. */
+const WHERE_DATA_STOPS_PAUSE =
+  'In a page of the Pages Router a stop on the server pauses inside getServerSideProps or getStaticProps and in the code they call: declare it on a line that runs there for this request, or declare participant "browser" for a line of the component.'
 /** What it reads of Codebook's own request where the proxy ran the line for it. */
 const OWN_REQUEST_IN_GUARD =
   "Its line ran in a request that Codebook made itself to prepare the page, which carries none of the browser's cookies, and not again for the page."
@@ -305,12 +311,22 @@ export class PageStops {
    * Gives the stops that name no page the one that answered the entry path.
    * Called by {@link ConfiguredBrowserRun} once the entry page answered, while it is the only page Next has built. Next's own answer is taken and not the list of page files, since a proxy or a rewrite can serve the path from another file.
    * @param route - The route Next names for it; `undefined` when it cannot be read, and the files decide.
+   * @param router - The router that answered.
    * @example pageStops.nameEntryPage('/[lang]') // a stop declared without a page now waits for '/[lang]'
    */
-  nameEntryPage(route: string | undefined): void {
+  nameEntryPage(
+    route: string | undefined,
+    router: NextPage['router'] = 'app',
+  ): void {
     if (route === undefined) return
     for (const entry of this.entries)
-      if (entry.isOfEntryPage) Object.assign(entry, { page: route, route })
+      if (entry.isOfEntryPage)
+        Object.assign(entry, {
+          page: route,
+          route,
+          // The renderer of the page judges nothing in the proxy.
+          ...(!entry.isGuard && { router }),
+        })
   }
 
   /** Whether the page can stand at the first line of a script where this run holds it. */
@@ -354,9 +370,7 @@ export class PageStops {
 
   /** Whether a stop lies in a page of the Pages Router, whose server hits are judged by Next's page renderer. */
   get readsPagesData(): boolean {
-    return this.entries.some(
-      ({ stop, router }) => stop.participant === 'server' && router === 'pages',
-    )
+    return this.entries.some(isDataStop)
   }
 
   /** Whether the main frame shows a page of the application, and no other site. */
@@ -497,6 +511,7 @@ export class PageStops {
         known: () => ({
           isExplained:
             entry.resumed.size > 0 ||
+            isDataStop(entry) ||
             isInStaticParams(entry.stop, entry.sourceText),
           words: [...this.knownOf(entry), ...this.leftEntryWords()],
         }),
@@ -835,7 +850,12 @@ export class PageStops {
       ...(others > 0 ? [otherPagesTextOf(others, mayComeFromCache)] : []),
       ...letGoSentencesOf(entry),
     ]
-    const missed = this.readers.modules.missedSentences(entry)
+    const missed = [
+      ...this.readers.modules.missedSentences(entry),
+      ...(isDataStop(entry) && entry.resumed.size === 0
+        ? [WHERE_DATA_STOPS_PAUSE]
+        : []),
+    ]
     return entry.unproven.size > 0
       ? [...missed, ...letGo]
       : [...letGo, ...missed]
@@ -889,7 +909,7 @@ export class PageStops {
     // The entry path needs no page file of its own: a proxy or a rewrite can answer it from another one.
     const { route, router } =
       isGuard || declared === undefined
-        ? this.guardedPageOf(page)
+        ? this.likelyPageOf(page, isGuard)
         : this.pageOf(page, field)
     // Next's own answer names the route of the entry page, however many pages there are.
     if (declared !== undefined)
@@ -963,9 +983,14 @@ export class PageStops {
       throw edgePageRefusal(`${path}:${line}`, index)
   }
 
-  /** Gives the page that a stop in the proxy names, or the one that a path is likely to be answered by. An address without a page file is taken as it stands: the proxy answers for it too, and no router's own renderer judges it. */
-  private guardedPageOf(declared: string): NextPage {
-    return { route: this.fileOf(declared)?.route ?? declared, router: 'app' }
+  /** Gives the page that a stop in the proxy names, or the one that a path is likely to be answered by. An address without a page file is taken as it stands: the proxy answers for it too, and the renderer of the page's router judges nothing there. */
+  private likelyPageOf(declared: string, isGuard: boolean): NextPage {
+    const hasAppRouter = this.pages?.some(({ router }) => router === 'app')
+    const found = this.fileOf(declared) ?? {
+      route: declared,
+      router: hasAppRouter === false ? 'pages' : 'app',
+    }
+    return isGuard ? { ...found, router: 'app' } : found
   }
 
   /** Finds the page a declaration names, or refuses it with the pages the application has. Called for each `page` before anything starts. */
@@ -1194,8 +1219,26 @@ export class PageStops {
     if (RENDER_LAYERS.has(layer))
       return this.judgeRender(entry, module, event, held, moment)
     return DATA_LAYERS.has(layer) && entry.router === 'pages'
-      ? this.judgeData(entry, held, moment)
+      ? (this.judgeBeforePage(entry, module, held) ??
+          this.judgeData(entry, held, moment))
       : { action: 'resume', reason: 'other-page' }
+  }
+
+  /**
+   * Judges what a stop can meet before its page is asked for: the first run of its file, which does not come again, and otherwise a request of Codebook's own, as every one is until then.
+   * Called by {@link judgeServer} and {@link judgeGuard}; a page of the App Router is judged by who calls its code ({@link judgeOwnRequest}).
+   * @returns The verdict; `undefined` where the page's own request decides.
+   */
+  private judgeBeforePage(
+    { operationIndex }: PageStop,
+    module: FoundModule,
+    held: HeldPause,
+  ): PausedHit | ResumedHit | undefined {
+    if (operationIndex === 0 && this.readers.modules.isFirstRun(module, held))
+      return this.firstRunPause(held)
+    return this.host.preparationRequest === undefined
+      ? undefined
+      : { action: 'resume', reason: 'preparation' }
   }
 
   /** Judges a pause in the project's proxy. One file can serve the proxy and the pages; each stop is declared for one of the two. Called by {@link judgeServer}. */
@@ -1207,15 +1250,9 @@ export class PageStops {
     if (!entry.isGuard) return { action: 'resume', reason: 'in-guard' }
     if (module.layer !== GUARD_LAYER)
       return { action: 'resume', reason: 'outside-guard' }
-    if (
-      entry.operationIndex === 0 &&
-      this.readers.modules.isFirstRun(module, held)
+    return (
+      this.judgeBeforePage(entry, module, held) ?? this.judgeVisit(entry, held)
     )
-      return this.firstRunPause(held)
-    // Until the page is asked for, every request is Codebook's own.
-    return this.host.preparationRequest === undefined
-      ? this.judgeVisit(entry, held)
-      : { action: 'resume', reason: 'preparation' }
   }
 
   /** Judges a pause in the proxy by the request it serves, which only the server can name, and by what the page asked for. Called by {@link judgeGuard}. */
@@ -1339,7 +1376,7 @@ export class PageStops {
       : { action: 'resume', reason: 'preparation' }
   }
 
-  /** Makes the pause of a line that runs once, as the server loads its file. Next names no page for it: it is the one that was asked for. Called by {@link judgeEntryRun} and {@link judgeGuard}. */
+  /** Makes the pause of a line that runs once, as the server loads its file. Next names no page for it: it is the one that was asked for. Called by {@link judgeEntryRun} and {@link judgeBeforePage}. */
   private firstRunPause(held: HeldPause): PausedHit {
     const { page, basis } = this.entryPause(held.event, {})
     return {

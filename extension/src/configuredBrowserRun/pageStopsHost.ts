@@ -47,7 +47,7 @@ export interface PageStopsHost {
   readonly isEntryLoading: boolean
   /** The request of its own that Codebook waits for while it prepares the page; `undefined` after that, and for a run that watches none. */
   readonly preparationRequest: PageStopPause['preparationRequest']
-  /** The stops in route handlers of the App Router that did not pause yet. */
+  /** The stops in route handlers and API routes that did not pause yet. */
   readonly waitingHandlers: readonly RouteHandlerStop[]
   /** Asks the server a constant question where a thread of it stands, within the time of a judgement; `undefined` without an answer. */
   answerAt(
@@ -143,7 +143,9 @@ export function createPageStopsHost(run: ConfiguredBrowserRun): PageStopsHost {
       run['settleSealedPage'](...args),
     get waitingHandlers() {
       return handlersInModulesOf(run['routeHandlerStops']).filter(
-        ({ kind, prepared }) => kind === 'app-route' && prepared === undefined,
+        ({ kind, prepared }) =>
+          (kind === 'app-route' || kind === 'pages-api') &&
+          prepared === undefined,
       )
     },
     windowRequestedLine: (...args) => run['windowRequestedLine'](...args),

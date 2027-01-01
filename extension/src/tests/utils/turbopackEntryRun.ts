@@ -82,7 +82,7 @@ const STOPS = {
 } as const
 
 /**
- * Prepares a run of the made-up shop on Turbopack with one or two stops at the load of its entry page /orders, and leaves it where Codebook's own first request is sent or the page is asked for.
+ * Prepares a run of the made-up shop on Turbopack with one or two stops at the load of its entry page, /orders unless an option names another, and leaves it where Codebook's own first request is sent or the page is asked for.
  * Why it exists: such a run pauses while it is still being prepared, so each test sends the pauses itself and lets that request and the page end when it wants to.
  * @param context - The test.
  * @param stops - The stops, in declared order.
@@ -106,6 +106,7 @@ export async function turbopackEntryRun(
 ) {
   const [first, second] = stops.map((name) => STOPS[name])
   const hasServerStop = stops.some((name) => name !== 'component')
+  const { entryPath = '/orders' } = extra
   let nowMs = Date.now()
   context.mock.method(Date, 'now', () => nowMs)
   const run = await turbopackPageRun(
@@ -196,7 +197,7 @@ export async function turbopackEntryRun(
         if (failures.length > 0) throw new Error(failures.join(' | '))
         return run.navigations.length > 0
       }, 'the entry page was asked for')
-      askForPage('/orders')
+      askForPage(entryPath)
     },
     askForPage,
     /** The page pauses at the words of a script, in any file with a stop of the page. */
@@ -229,7 +230,7 @@ export async function turbopackEntryRun(
     /** The page's document has come, and its scripts run: from now on Chrome shows the page. */
     showPage(): void {
       run.reportLateCommit()
-      run.commitMainFrame('/orders')
+      run.commitMainFrame(entryPath)
     },
     /** The server's answer to the page is there whole. */
     answerPage: (): void =>

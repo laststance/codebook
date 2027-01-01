@@ -56,11 +56,7 @@ export async function settleNextPackage(
   )
   const asItsAuthorStartsIt = await settledWith(request, version, own)
   const { nextBundler: ofItsAuthor = own } = asItsAuthorStartsIt.settled
-  const chosen = await nextBundlerOf(
-    ofItsAuthor,
-    asItsAuthorStartsIt.settled,
-    run,
-  )
+  const chosen = nextBundlerOf(ofItsAuthor, asItsAuthorStartsIt.settled, run)
   // The settings can depend on the bundler, so another one than the project's own reads them again.
   const { settled, source } =
     chosen.bundler === ofItsAuthor.bundler

@@ -123,7 +123,7 @@ async function heldServer(context: TestContext) {
     },
     waitingHandlers,
     /** A stop that waits in a file of the shop. */
-    stopIn(file: string, kind: 'page' | 'app-route' = 'page') {
+    stopIn(file: string, kind: 'page' | 'app-route' | 'pages-api' = 'page') {
       const breakpoint = {
         retired: false,
         place: undefined as { line: number } | undefined,
@@ -260,6 +260,45 @@ for (const layer of ['middleware', 'middleware-edge'])
 
     // Assert
     assert.equal(isHeldAfterThePage, true)
+    assert.equal(shop.starts.isArmed, false)
+  })
+
+for (const { says, file, kind, router, layer } of [
+  {
+    says: 'the data function of a page',
+    file: 'pages/orders.tsx',
+    kind: 'page',
+    router: 'pages',
+    layer: 'ssr',
+  },
+  {
+    says: 'an API route',
+    file: 'pages/api/orders.ts',
+    kind: 'pages-api',
+    router: undefined,
+    layer: 'api',
+  },
+] as const)
+  // Value: protects=the pace of an application of the Pages Router: once the stop is placed in the copy that the server runs for it, no script is held any more; fails_when=the server stands at every further script, or the copy of the App Router ends the holding
+  test(`a stop in ${says} of the Pages Router keeps the server held until it is placed in the layer ${layer}`, async (context) => {
+    // Arrange
+    const shop = await heldServer(context)
+    const { entry, breakpoint } = shop.stopIn(file, kind)
+    const ofPages = Object.assign(entry, { router })
+    if (kind === 'pages-api') shop.waitingHandlers.push(ofPages)
+    await shop.starts.arm(ofPages)
+    await shop.script('_app._.js', [[file, 'app-rsc']])
+    await shop.script('_pages._.js', [[file, layer]])
+    breakpoint.place = { line: 1 }
+    const waiting = kind === 'page' ? [ofPages] : []
+
+    // Act
+    await shop.stand('_app._.js', waiting)
+    const isHeldAfterTheOther = shop.starts.isArmed
+    await shop.stand('_pages._.js', waiting)
+
+    // Assert
+    assert.equal(isHeldAfterTheOther, true)
     assert.equal(shop.starts.isArmed, false)
   })
 

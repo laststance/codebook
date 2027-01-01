@@ -27,10 +27,12 @@ const CHANNEL_LIMIT_MS = 2_000
 /** How long the server stands for a stop that the debugger has placed in another script already: it tells nothing of a second place. In 6 of 6 probes with 60 ms each stop was met. */
 const FURTHER_PLACE_MS = 200
 
-/** The layers in which the server runs the code a stop waits in, in Turbopack's words: a page's own, its Server Actions included; the proxy's, on either runtime; or a route handler's. */
+/** The layers in which the server runs the code a stop waits in, in Turbopack's words: a page's own, its Server Actions included, in either router; the proxy's, on either runtime; a route handler's or an API route's. */
 function layersOf(entry: BreakpointStop): readonly string[] {
-  if (entry.kind !== 'page') return ['app-route']
-  return entry.isGuard ? ['middleware', 'middleware-edge'] : ['app-rsc']
+  if (entry.kind !== 'page')
+    return entry.kind === 'pages-api' ? ['api'] : ['app-route']
+  if (entry.isGuard) return ['middleware', 'middleware-edge']
+  return entry.router === 'pages' ? ['ssr'] : ['app-rsc']
 }
 
 /** Whether a script holds the copy of a stop's file that counts for it. Called by {@link ChunkStarts} once the debugger has placed the stop there. */

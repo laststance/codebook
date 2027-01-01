@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
-import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -541,7 +540,9 @@ test('a missed server stop says that its file was never loaded, and the server i
   )
 
   // Assert
-  assert.deepEqual(isHeldBefore, ['2:0:0:/\\.next/dev/server/chunks/.*\\.js$'])
+  assert.deepEqual(isHeldBefore, [
+    '2:0:0:/\\.next/dev/server/(?:edge/)?chunks/.*\\.js$',
+  ])
   assert.equal(
     stop?.reason,
     'Declared stop app/orders/page.tsx:1 of the page /orders was not reached in the 20 s after operation 1. The server loaded no script with this file after operation 1, and the debugger found no code of the line in those from before. The browser shows /sign-in.',
@@ -828,48 +829,61 @@ test('a run on Turbopack whose Next was built by webpack ends before the browser
   assert.deepEqual(harness.launchConfigurations, [])
 })
 
-// Value: protects=an address that a rewrite leads to a page of the Pages Router, which the files do not tell: the learner reads what is missing and what to choose; fails_when=the page is sealed from webpack's files that nobody wrote; no_claim=the rewrite itself
-test('a run on Turbopack whose entry a page of the Pages Router answered is refused with the words for that form', async (context) => {
+// Value: protects=an address that a rewrite leads to a page of the Pages Router, which the files do not tell: its data function is the first page's; fails_when=the run is refused, or the code reads as another page's because the files name no router for the address; no_claim=the rewrite itself
+test('the data function of a page of the Pages Router that answered the entry path by a rewrite pauses after the press', async (context) => {
   // Arrange
-  const harness = await configuredRuntimeHarness(context, undefined, [], {
-    operations: { operations: [OPEN], stopOperations: [1] },
-    entryPath: '/reception',
-    nextPages: {
-      withAppFolder: true,
+  const run = await turbopackPageRun(
+    context,
+    {
+      operations: [OPEN],
+      stopOperations: [1],
+      stopParticipants: ['server'],
+    },
+    {
+      participant: 'server',
+      serverRuntime: {},
+      sourcePath: 'pages/legacy.tsx',
       entryPath: '/reception',
-      manifests: {
-        kind: 'pages',
-        route: '/legacy',
-        compiledPath: 'pages/legacy.js',
+      nextPages: {
+        withAppFolder: true,
+        manifests: {
+          kind: 'pages',
+          route: '/legacy',
+          compiledPath: 'pages/legacy.js',
+        },
+        pageStates: [
+          {
+            pathname: '/reception',
+            routerSeen: true,
+            isReady: true,
+            route: '/legacy',
+          },
+        ],
       },
     },
-  })
-  await writeFile(
-    join(harness.directory, 'package.json'),
-    JSON.stringify({ scripts: { dev: 'next dev --turbopack' } }),
   )
-  const server = join(harness.directory, '.next/dev/server')
-  await rm(join(server, 'webpack-runtime.js'), { force: true })
+  await run.operate()
+  run.askForData('22', '/reception')
+  const chunk = await run.loadInServer('_legacy._.js', [
+    await run.moduleOf('pages/legacy.tsx', 'ssr'),
+  ])
 
   // Act
-  const failure = await harness.run.prepare().then(
-    () => undefined,
-    (error: unknown) => error,
-  )
+  await run.pauseInServer(chunk, 'pages/legacy.tsx', 'const nextTheme', {
+    pages: {
+      fixture: 'get-server-side-props-before-await',
+      pathname: '/legacy',
+    },
+  })
+  const pause = await run.pauseOf('server')
 
   // Assert
-  assert.equal(
-    Reflect.get(Object(failure), 'message'),
-    "Codebook still needs webpack here: a page of the Pages Router answered /reception, which the application's files did not tell before the start, and Next was started with Turbopack. Codebook stopped the server before the browser opened.",
-  )
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(Reflect.get(Object(failure), 'details'))),
-    {
-      reason: 'needs-webpack',
-      form: 'pages-router',
-      sideEffects: 'unknown',
-    },
-  )
+  assert.equal(pause.execution, 'server-render')
+  assert.deepEqual(JSON.parse(JSON.stringify(pause.page)), {
+    path: '/reception',
+    route: '/legacy',
+    basis: 'route',
+  })
 })
 
 // Value: protects=an entry path that a rewrite or a proxy answers from another page: its server code is the entry page's for a stop that names no page; fails_when=the list of page files decides, and the hit reads as another page's

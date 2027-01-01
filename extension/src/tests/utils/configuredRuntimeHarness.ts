@@ -830,12 +830,7 @@ export async function configuredRuntimeHarness(
   for (const source of reference.descriptor!.sources)
     await repository.track(source.path, source.text)
   // This harness stands for a Next application that its author starts with webpack, unless the test says otherwise. Versions 1 and 2 of the configuration need no word of it.
-  if (
-    options.operations &&
-    !options.adapter &&
-    !packageFolder &&
-    !options.nextPages
-  )
+  if (options.operations && !options.adapter && !packageFolder)
     await writeFile(
       join(repository.directory, 'package.json'),
       JSON.stringify({

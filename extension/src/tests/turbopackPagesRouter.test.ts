@@ -1,0 +1,299 @@
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+
+import type { PagesPausedEvent } from '../utils/parsePagesPausedEvent'
+
+import { configuredRuntimeHarness } from './utils/configuredRuntimeHarness'
+import { FORM_FILE, OPEN } from './utils/pageStopsRunHarness'
+import { LOADED_BY, turbopackEntryRun } from './utils/turbopackEntryRun'
+import { turbopackPageRun } from './utils/turbopackPageRun'
+
+/** The first page of the made-up shop, which the Pages Router answers. */
+const REPORTS_FILE = 'pages/reports.tsx'
+/** An API route of the same shop. */
+const API_FILE = 'pages/api/export.ts'
+/** The text of the first page: the stop stands in its data function, on line 2. */
+const REPORTS_TEXT =
+  'export async function getServerSideProps() {\n  var nextTheme = "dark"\n  return { props: { nextTheme } }\n}\nexport default function Reports() {\n  return "light"\n}\n'
+/** What Next has written of its pages once the first one answered. */
+const REPORTS = {
+  manifests: {
+    kind: 'pages' as const,
+    route: '/reports',
+    compiledPath: 'pages/reports.js',
+  },
+  pagesManifest: { '/reports': 'pages/reports.js' },
+  pageStates: [
+    {
+      pathname: '/reports',
+      routerSeen: true,
+      isReady: true,
+      route: '/reports',
+    },
+  ],
+}
+
+/** Names the renderer as Next calls the one for Turbopack up to version 16.5. */
+const onTurbopack = (
+  _event: PagesPausedEvent,
+  scriptUrls: Record<string, string>,
+): void => {
+  for (const [id, url] of Object.entries(scriptUrls))
+    scriptUrls[id] = url.replace('/pages.runtime.', '/pages-turbo.runtime.')
+}
+
+/** A run whose first page is the one with the data function, and whose stops all wait for its load. */
+const reportsRun = (
+  context: TestContext,
+  stops: Parameters<typeof turbopackEntryRun>[1],
+  extra: Parameters<typeof turbopackEntryRun>[2] = {},
+) =>
+  turbopackEntryRun(context, stops, {
+    entryPath: '/reports',
+    nextPages: REPORTS,
+    ...(stops[0] === 'page' && {
+      sourcePath: REPORTS_FILE,
+      fixture: {
+        source: REPORTS_TEXT,
+        declaredLine: 2,
+        declaredColumn: 7,
+        citationEndLine: 2,
+      },
+    }),
+    ...extra,
+  })
+
+/** What a server pause says of the code that ran, as plain values. */
+const saidOf = ({
+  execution,
+  attribution,
+  page,
+  scope,
+}: {
+  execution?: string
+  attribution?: string
+  page?: object
+  scope?: string
+}): unknown =>
+  JSON.parse(JSON.stringify({ execution, attribution, page, scope }))
+
+// Value: protects=a question about the first page of an application of the Pages Router, which starts Turbopack as its author does: the data function pauses on the server and the component in the page; fails_when=the run goes back to webpack or is refused, or Next's renderer is not known under Turbopack's name; no_claim=what Next sends (measured with 15.5.9 to 16.6 canary, the stack is the one recorded in Next 16)
+test('the data function and a component of the first page pause while it loads', async (context) => {
+  // Arrange
+  const run = await reportsRun(context, ['page', 'component'])
+  await run.untilPageAsked()
+  const onServer = await run.loadInServer('_reports._.js', [
+    await run.moduleOf(REPORTS_FILE, 'ssr'),
+  ])
+
+  // Act
+  await run.pauseInServer(onServer, REPORTS_FILE, 'nextTheme = "dark"', {
+    source: { line: 2, column: 7 },
+    pages: {
+      fixture: 'get-server-side-props-before-await',
+      pathname: '/reports',
+      edit: onTurbopack,
+    },
+  })
+  const ofData = await run.read('server')
+  run.showPage()
+  const inPage = await run.loadInPage('_form._.js', [
+    await run.moduleOf(FORM_FILE, 'client'),
+  ])
+  run.pauseInPageOf(inPage, FORM_FILE, 'nextTheme = "dark"')
+  const ofComponent = await run.read('browser')
+  run.endLoad()
+  await run.prepared
+
+  // Assert
+  assert.equal(run.run.view().nextBundler?.bundler, 'turbopack')
+  assert.deepEqual(saidOf(ofData), {
+    execution: 'server-render',
+    attribution: 'entry-load',
+    page: { path: '/reports', route: '/reports', basis: 'route' },
+  })
+  assert.deepEqual(saidOf(ofComponent), {
+    execution: 'browser',
+    attribution: 'entry-load',
+    page: { path: '/reports', route: '/reports', basis: 'address' },
+  })
+  assert.deepEqual([...run.run.view().failures], [])
+})
+
+// Value: protects=the data of the page that was asked for, where the stop stands behind an `await`: no frame of Next's renderer names the page then, only the page's own module, by the frame's place in a script of many; fails_when=the script's address is asked, which names no file, and the pause reads as unconfirmed
+test('behind an await, the page’s own module in Turbopack’s script names the page', async (context) => {
+  // Arrange
+  const run = await reportsRun(context, ['page'])
+  await run.untilPageAsked()
+  const script = await run.loadInServer('_reports._.js', [
+    await run.moduleOf(REPORTS_FILE, 'app-rsc'),
+    await run.moduleOf(REPORTS_FILE, 'ssr'),
+  ])
+
+  // Act
+  await run.pauseInServer(script, REPORTS_FILE, 'nextTheme = "dark"', {
+    source: { line: 2, column: 7 },
+    behind: '[ssr]',
+    pages: {
+      fixture: 'get-server-side-props-after-await',
+      edit: onTurbopack,
+    },
+  })
+  const pause = await run.pauseOf('server')
+
+  // Assert
+  assert.deepEqual(saidOf(pause), {
+    execution: 'server-render',
+    attribution: 'entry-load',
+    page: { path: '/reports', route: '/reports', basis: 'route' },
+  })
+})
+
+// Value: protects=a helper that the data functions of several pages call: the learner sees the data of the page they asked about; fails_when=the values of another page are shown as this one's
+test('the data function of another page goes on while the first page loads', async (context) => {
+  // Arrange
+  const run = await reportsRun(context, ['page'])
+  await run.untilPageAsked()
+  const script = await run.loadInServer('_reports._.js', [
+    await run.moduleOf(REPORTS_FILE, 'ssr'),
+  ])
+
+  // Act
+  await run.pauseInServer(script, REPORTS_FILE, 'nextTheme = "dark"', {
+    source: { line: 2, column: 7 },
+    pages: {
+      fixture: 'get-server-side-props-before-await',
+      pathname: '/totals',
+      edit: onTurbopack,
+    },
+  })
+  const goneOn = await run.untilJournaled('breakpoint.page-stop-resumed')
+
+  // Assert
+  assert.deepEqual(goneOn, [{ reason: 'other-page', declaredIndex: 0 }])
+  assert.equal(run.run.view().snapshots.length, 0)
+})
+
+// Value: protects=a line that the first page's data function did not run: the run goes on, and the chat reads where a stop of such a page pauses; fails_when=the run ends, or the causes of the App Router are told, such as a cache that this router does not have
+test('a stop of the first page’s data function that is not reached is told with the words of the Pages Router', async (context) => {
+  // Arrange
+  const run = await reportsRun(context, ['page'])
+  await run.untilPageAsked()
+  await run.loadInServer('_reports._.js', [
+    await run.moduleOf(REPORTS_FILE, 'ssr'),
+  ])
+
+  // Act
+  run.showPage()
+  run.endLoad()
+  await run.prepared
+  const [reason] = run.misses()
+
+  // Assert
+  assert.match(
+    reason!,
+    /^The page finished without reaching declared stop pages\/reports\.tsx:2\b/,
+  )
+  assert.ok(
+    reason!.endsWith(
+      'In a page of the Pages Router a stop on the server pauses inside getServerSideProps or getStaticProps and in the code they call: declare it on a line that runs there for this request, or declare participant "browser" for a line of the component.',
+    ),
+    reason,
+  )
+})
+
+// Value: protects=what a module of the page sets up once, as the server loads its file: on Turbopack it pauses for a page of the Pages Router too, mostly in the request Codebook makes itself; fails_when=it goes on as any line of that request, which never comes again
+test('a line that runs as a file of the first page is loaded pauses in the request Codebook makes itself', async (context) => {
+  // Arrange
+  const run = await reportsRun(context, ['page'], {
+    holdReadiness: true,
+    fixture: {
+      source: `var nextTheme = "dark"\n${REPORTS_TEXT}`,
+      declaredLine: 1,
+      declaredColumn: 5,
+      citationEndLine: 1,
+    },
+  })
+  await run.untilOwnRequest()
+  const script = await run.loadInServer('_reports._.js', [
+    await run.moduleOf(REPORTS_FILE, 'ssr'),
+  ])
+
+  // Act
+  await run.pauseInServer(script, REPORTS_FILE, 'nextTheme = "dark"', {
+    source: { line: 1, column: 5 },
+    next: LOADED_BY(),
+  })
+  const pause = await run.pauseOf('server')
+
+  // Assert
+  assert.deepEqual(saidOf(pause), {
+    execution: 'server-render',
+    attribution: 'preparation',
+    page: { path: '/reports', route: '/reports', basis: 'navigation' },
+    scope: 'module',
+  })
+})
+
+// Value: protects=a stop in the browser on a line of the data function: the chat reads before anything starts that the server alone runs it; fails_when=Next starts, and the run ends with a stop that was missed
+test('a stop in the browser on a line of the data function is refused before Next starts', async (context) => {
+  // Arrange
+  const harness = await configuredRuntimeHarness(context, undefined, [], {
+    bundler: 'turbopack',
+    operations: { operations: [OPEN], stopOperations: [1] },
+    sourcePath: REPORTS_FILE,
+    fixture: { source: REPORTS_TEXT, declaredLine: 2, citationEndLine: 2 },
+    nextPages: REPORTS,
+  })
+
+  // Act
+  const failure = await harness.run.prepare().then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+
+  // Assert
+  assert.equal(Reflect.get(Object(failure), 'code'), 'NEXT_SERVER_ONLY_STOP')
+  assert.equal(harness.developmentServerLaunches(), 0)
+})
+
+// Value: protects=a question about what the server does with a press in an application of the Pages Router: its API route pauses with the request that the page sent; fails_when=the handler's copy in the script is not known, its caller is not Next's under Turbopack's name, or the run stays on webpack
+test('an API route pauses in the request that the page sent after the press', async (context) => {
+  // Arrange
+  const run = await turbopackPageRun(
+    context,
+    { operations: [OPEN], stopOperations: [1], stopParticipants: ['server'] },
+    { participant: 'server', serverRuntime: {}, sourcePath: API_FILE },
+  )
+  await run.operate()
+  run.pageRequest.start(
+    '31',
+    'http://localhost:4321/api/export',
+    'Fetch',
+    'main',
+    'POST',
+  )
+  const script = await run.loadInServer('_export._.js', [
+    await run.moduleOf(API_FILE, 'api'),
+  ])
+
+  // Act
+  run.standAtStart(script)
+  await run.placeInServer(API_FILE)
+  await run.untilJournaled('page-stop.chunk-held')
+  await run.pauseInServer(script, API_FILE, 'const nextTheme', {
+    stack: 'api-route-after-await',
+    apiRequest: { method: 'POST', url: '/api/export' },
+  })
+  const pause = await run.pauseOf('server')
+
+  // Assert
+  assert.equal(pause.execution, 'api-route')
+  assert.deepEqual(
+    { ...pause.apiRoute },
+    { method: 'POST', route: '/api/export', path: '/api/export' },
+  )
+  assert.deepEqual([...run.run.view().failures], [])
+  // The handler's own copy was placed, so no further script is held.
+  assert.deepEqual(run.server!.runtimeBreakpoints(), [])
+})

@@ -567,7 +567,6 @@ import {
 import { PagesHitLedger } from './utils/pagesHitLedger'
 import type { PagesHitReader, PagesManifest } from './utils/pagesHitReader'
 import { pagesNotReachedMessage } from './utils/pagesNotReachedMessage'
-import { pagesOnTurbopackRefusal } from './utils/pagesOnTurbopackRefusal'
 import { pagesServerStopRefusal } from './utils/pagesServerStopRefusal'
 import { parsePagesPausedEvent } from './utils/parsePagesPausedEvent'
 import { pathnameLeftFromEntry } from './utils/pathnameLeftFromEntry'
@@ -4690,10 +4689,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     ownedOrigin: string,
   ): Promise<void> {
     // Read now, while the entry page is the only one Next compiled: a page opened later would hide which one answered the entry path.
-    if (adapter.name === 'next-dev-webpack' && !this.pagesRun) {
-      const route = await this.entryRoutePattern()
-      this.pageStops?.nameEntryPage(route)
-    }
+    if (this.pagesRun)
+      this.pageStops?.nameEntryPage(this.pagesRun.route, 'pages')
+    else if (adapter.name === 'next-dev-webpack')
+      this.pageStops?.nameEntryPage(await this.entryRoutePattern())
     for (const [index, stop] of configuredStops(
       this.definition.configuration,
     ).entries()) {
@@ -9356,9 +9355,6 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         await this.confirmAppEntry(entryPath, entry)
       return
     }
-    // The files did not tell it, or the run would have been kept on webpack.
-    if (manifests.kind !== 'unresolved' && this.bundler === 'turbopack')
-      throw pagesOnTurbopackRefusal(entryPath)
     const answer =
       entry.redirectsToSignIn === undefined
         ? entry

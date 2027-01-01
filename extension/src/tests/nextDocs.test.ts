@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
@@ -10,11 +9,9 @@ import { NEXT_REFUSAL_CODES } from '../nextRefusals'
 import { liveRepositoryConfigSchema } from '../repositoryConfigSchemas'
 import { readResource } from '../resources'
 import { nextBundlerOf } from '../utils/nextBundlerOf'
-import { rootNextPackage } from '../utils/resolveNextPackage'
 
 import { createHarness } from './helpers'
 import { readBundledSkillFile } from './utils/readBundledSkillFile'
-import { removeTestFolder } from './utils/removeTestFolder'
 
 /** The rule for the bundler of a Next app, word for word; the help and the README must both carry it. */
 const BUNDLER_SENTENCE =
@@ -114,21 +111,16 @@ async function readApi112VersionDoc(): Promise<string> {
 }
 
 // protects=an agent that copies the Next quick start and fills its placeholders is not refused for its shape, and its run uses the bundler of the app's own dev script; fails_when=the schema changes a field and the help keeps the old example, or the example has a form that keeps a run on webpack, such as version 1 or a stop in the load of the first page; no_claim=that the placeholders name real sources
-test('a run that copies the Next quick start is taken by the schema and starts on Turbopack', async (context) => {
+test('a run that copies the Next quick start is taken by the schema and starts on Turbopack', () => {
   // Arrange
   const configuration = JSON.parse(
     JSON.stringify(NEXT_QUICK_START_CONFIGURATION),
   )
   // Act
   const parsed = liveRepositoryConfigSchema.parse(configuration)
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'codebook-next-quick-start-')),
-  )
-  context.after(() => removeTestFolder(root))
-  await mkdir(join(root, 'src/app'), { recursive: true })
-  const { bundler } = await nextBundlerOf(
+  const { bundler } = nextBundlerOf(
     { bundler: 'turbopack', reason: 'The dev script runs `next dev`.' },
-    { ...rootNextPackage(root), nextVersion: '16.5.3' },
+    { nextVersion: '16.5.3' },
     { configuration: parsed, libraryStopFiles: [] },
   )
   // Assert
