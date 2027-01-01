@@ -176,7 +176,7 @@ function leanAdaptersOf(adapters: object, limit: number): object {
   )
 }
 
-/** Reduces one profile to its readiness, the configuration versions it takes and its start page. */
+/** Reduces one profile to its readiness, the configuration versions it takes, the size of its page where it has one, and its start page. */
 function leanProfileOf(
   profile: WholeStatus['profiles'][number],
   limit: number,
@@ -186,6 +186,9 @@ function leanProfileOf(
     id: profile.id,
     configurationVersions: profile.configurationVersions,
     ...('nextRouters' in profile && { nextRouters: profile.nextRouters }),
+    ...('defaultViewport' in profile && {
+      defaultViewport: profile.defaultViewport,
+    }),
     prerequisites: {
       ...leanReadinessOf(profile.prerequisites, limit),
       ...(typeof adapters === 'object' &&

@@ -12,6 +12,7 @@ import {
   REPOSITORY_RUN_TIMEOUT_MS,
   REPOSITORY_SETUP_TIMEOUT_MS,
 } from './constants'
+import { DEFAULT_PAGE_SIZE } from './runtimeSupport/constants'
 import type { WxtProjectReport } from './utils/discoverWxtProjects'
 
 /**
@@ -38,6 +39,8 @@ export function describeChromeExtensionProfile(prerequisites: {
     minimumExtensionVersion: CHROME_EXTENSION_MINIMUM_EXTENSION_VERSION,
     helpUri: 'codebook://help/chrome-extension',
     adapter: 'chrome-mv3-unpacked',
+    // The size of an extension page or a content script's page whose run declares no `viewport`; a popup has its own.
+    defaultViewport: DEFAULT_PAGE_SIZE,
     actions: [
       { id: EXTENSION_CLICK_ACTION, title: 'Perform the next declared click' },
     ],

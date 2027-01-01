@@ -625,9 +625,12 @@ test('codebook_status answers in short over MCP and names the address of the par
     id: 'repository-browser',
     configurationVersions: [1, 2, 3],
     nextRouters: ['app', 'pages'],
+    defaultViewport: { width: 1280, height: 800 },
     prerequisites: { ready: true },
     helpUri: 'codebook://help/repository-browser',
   })
+  const extension = data.profiles.find(({ id }) => id === 'chrome-extension')
+  assert.deepEqual(extension?.defaultViewport, { width: 1280, height: 800 })
   const [content] = part.contents
   assert.ok(content && 'text' in content && typeof content.text === 'string')
   assert.deepEqual(

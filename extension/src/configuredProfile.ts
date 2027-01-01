@@ -23,6 +23,7 @@ import {
   SERVER_ANSWER_LIMIT_MS,
   REPOSITORY_SOURCE_LIMIT_BYTES,
 } from './constants'
+import { DEFAULT_PAGE_SIZE } from './runtimeSupport/constants'
 import { sha256 } from './runtimeSupport/utils/sha256'
 
 // Configured items/facts are supplied by the accepted article intent, never by fixture expectations.
@@ -40,6 +41,8 @@ const contract = {
   adapters: [...OPERATIONS_REPOSITORY_BROWSER_ADAPTERS, LARAVEL_ADAPTER],
   // The Next routers next-dev-webpack serves; an agent that remembers another list re-reads the help.
   nextRouters: ['app', 'pages'],
+  // The size of a page whose run declares no `viewport`, so a chat knows the layout before it writes a selector.
+  defaultViewport: DEFAULT_PAGE_SIZE,
   actions: [
     { id: REPOSITORY_BROWSER_ACTION, title: 'Perform configured action' },
     {

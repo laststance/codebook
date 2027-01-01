@@ -8,6 +8,7 @@ import {
   SERVER_REQUESTS_API,
   START_OPTIONS_API,
 } from './constants'
+import { EXTENSION_PAGE_SIZE_RULE, PAGE_SIZE_RULE } from './pageSizeHelp'
 
 /** A passage of a help, given whole on a start page: a section by its path, or the one entry of a list section that begins with the words given. A passage that names no entry, or more than one, is an error, so a text that is reworded or moved never leaves its start page unseen. */
 export type HelpPassage = {
@@ -75,7 +76,7 @@ const TEST_NODE_OPTIONS_LOOK_UP =
 
 /** How a browser run finds its controls and its stops and proves its result: the choices that most often failed a start or lost a run. */
 const BROWSER_PLACE_RULES = [
-  "Read each selector in the source of the page the run opens, or in that page as rendered, never from a library's defaults, and write it in the browser's own CSS: :has-text() and other Playwright pseudos fail.",
+  `Read each selector in the source of the page the run opens, or in that page as rendered, never from a library's defaults, and write it in the browser's own CSS: :has-text() and other Playwright pseudos fail. ${PAGE_SIZE_RULE}`,
   "Put a stop on a statement that the action reaches: in the handler's body or, when a library owns the click, in the component's render that runs again after the state change. A JSX attribute or a declaration alone binds nothing.",
   RESULT_CONDITION_RULE,
 ] as const
@@ -326,7 +327,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       "A question about this repository's own Manifest V3 Chrome extension: its popup, one of its pages, its service worker, a content script, or its own Node server beside them.",
     example: 'quickStart.example',
     exampleChanges:
-      'This one is for a folder that holds a manifest.json. When a build writes the extension, write adapter "project-build" with the script and folder of that build (section projectBuild), or adapter "wxt-build" for a WXT project (section wxtBuild), with the project\'s folder as extensionRoot and stops in its source files. For a question about its server add apiServer (section apiServer).',
+      'This one is for a folder with a manifest.json. When a build writes the extension, take adapter "project-build" with its script and folder (section projectBuild), or adapter "wxt-build" for a WXT project (section wxtBuild), with the project\'s folder as extensionRoot and stops in its source files. For its server: apiServer (section apiServer).',
     rules: [
       { from: 'stopRules', beginning: 'A page stop must' },
       { from: 'stopRules', beginning: 'A service-worker stop must' },
@@ -334,17 +335,18 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'stopRules', beginning: 'The opening is how' },
       { from: 'stopRules', beginning: 'chrome.runtime.onInstalled' },
       { from: 'stopRules', beginning: 'No content scripts with world' },
+      EXTENSION_PAGE_SIZE_RULE,
       ARTICLE_RULE,
       SOURCE_RANGE_RULE,
       CITED_EVENTS_RULE,
     ],
     tellTheLearnerFirst: [
-      'When the repository holds several extensions and the question leaves open which one it is about: ask which one, once.',
+      'When the repository holds several extensions that fit: ask which one, once.',
       'Which extension and surface will run, which actions you will perform, and which part of the question cannot run.',
       { from: 'disclosures.testProfile' },
       'The extension may reach the hosts its manifest declares. The run is recorded, so it can be saved as a learning replay.',
       { from: 'disclosures.acknowledgedPermissions' },
-      "With an adapter that builds: the project's own build script, or its WXT config, modules and Vite plugins, runs in the external Node before Chrome starts, and writes where it always writes.",
+      "With an adapter that builds: the project's own build script, or its WXT config, modules and Vite plugins, runs in the external Node before Chrome starts, and writes where it always does.",
     ],
     callsToFirstStop: [
       { from: 'quickStart.callOrder', beginning: 'codebook_sources, then' },
@@ -370,7 +372,7 @@ export const HELP_START_PAGES: Readonly<Record<string, HelpStartPage>> = {
       { from: 'values', beginning: 'Name a value of PHP' },
       { from: 'values', beginning: 'Values are read before' },
       { from: 'savedSession', beginning: 'Most pages of an application' },
-      'When the question reaches a queued job, a mail or a notification, read codebook://help/laravel-dev/servers first: phpServer.env makes it run inside the request.',
+      'When the question reaches a queued job, a mail or a notification, read codebook://help/laravel-dev/servers: phpServer.env runs it inside the request.',
       SOURCE_RANGE_RULE,
     ],
     tellTheLearnerFirst: [
@@ -550,6 +552,7 @@ export const HELP_SECTION_TOPICS: Readonly<Record<string, string>> = {
   operationsSeveralPages: 'several pages; a reload; no sign-in yet',
   package: 'a test of a package: its folder, its name and its build',
   pageRequests: 'requests a page sent before a pause',
+  pageSize: 'a phone or another window size; a control nobody sees',
   phases: 'the phases of a run and the outcomes of a click',
   prerequisites: 'what must be installed',
   profile: 'the profile as codebook_status describes it',

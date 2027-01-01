@@ -116,6 +116,7 @@ export function laravelHelp() {
     ],
     operations: [
       'Up to 8 operations, sent one at a time in the order declared: text, choose (a native select), click and press (a keyboard shortcut). A search field that answers while somebody types needs `typing` on its text, which sends key by key. Their fields stand at codebook://help/repository-browser/operationsDeclare, a whole flow at codebook://help/repository-browser/operationsQuickStart, the keys at codebook://help/repository-browser/operationsPress.',
+      'For a question about a phone or another window size, or when the page of the run has another layout than the learner sees, declare `viewport`: codebook://help/repository-browser/pageSize.',
       RESULT_CONDITION_RULE,
       'Only the last operation may load a new document: a plain link or form before it ends the run with NAVIGATION_BEFORE_LAST_OPERATION. A visit of Inertia and wire:navigate stay on one document. Split any other flow into two runs, the first ending with the operation that loads the page.',
     ],

@@ -76,6 +76,7 @@ import {
   PAGE_REQUESTS_FORMAT_CLAUSE,
   pageRequestsHelp,
 } from './pageRequestsHelp'
+import { pageSizeHelp } from './pageSizeHelp'
 import { phpTestHelp } from './phpTestHelp'
 import { reactScriptsHelp } from './reactScriptsHelp'
 import { javaScriptServerConfigSchema } from './repositoryConfigSchemas'
@@ -174,6 +175,7 @@ function repositoryBrowserHelp() {
     // The Expo web (Metro) quick start, selection rule, refusal anchors and limits (API 1.30).
     ...expoWebHelp(),
     ...devServerHelp(),
+    ...pageSizeHelp(),
     ...nextHelp(),
     // The version 3 quick start, the operations and secrets sections and the error table (API 1.14).
     ...operationsHelp(),

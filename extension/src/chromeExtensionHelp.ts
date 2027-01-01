@@ -52,6 +52,7 @@ import {
 import { ERROR_RECOVERY } from './errors'
 import { PROJECT_BUILD_LIMIT_HELP } from './libraryBuildHelp'
 import { MOVED_EXTENSION_STOP_HELP } from './movedStopHelp'
+import { EXTENSION_PAGE_SIZE_HELP } from './pageSizeHelp'
 import {
   CHROME_EXTENSION_EVENT_TYPES,
   chromeExtensionEventFieldNames,
@@ -942,6 +943,7 @@ export function chromeExtensionHelp() {
     limits: [
       `At most ${EXTENSION_CLICK_LIMIT} actions (clicks), each with a title of 1 to 80 characters and an optional dialog (accept or dismiss), and ${EXTENSION_STOP_LIMIT} stops. None for a question about the opening alone (API ${EXTENSION_OPENING_API}): leave clicks out, give every stop afterClick 0, and after the last pause the run reads its result by itself.`,
       'The kinds of an action are click (the default) or dblclick { selector, inputs? }, contextmenu { selector }, drag { selector, to }, toolbar (section gestures), and the page run\'s text { selector, text } (replaces the content of one text control), choose { selector, value } (a select or radio), press { key, selector? } (for example "Enter" or "Control+k"), and on a content-script surface reload. An app that corrects what was typed or chosen, or a number field whose limits (min, max, step) do not allow it, ends nothing: the run goes on, and valueNotes of the answer and of the run resource says so (API 1.80). Only an input that reads as a password or a code has to hold what was typed. A stop in the handler shows the value before and after.',
+      EXTENSION_PAGE_SIZE_HELP,
       'Before an action Codebook brings the page of the run to the front when another tab stands there, as one does by hand: a page behind another tab draws nothing. The extension can hear that, so an action that is refused after it ends the run (INPUT_PARTIAL).',
       'A password or one-time code is never typed from the chat (SECRET_INPUT_FROM_CHAT): choose an action that needs none, or let the learner type a stored value (seed.secrets).',
       `The run deadline is ${REPOSITORY_RUN_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s; a pause longer than ${PAUSE_HOLD_SECONDS} s ends the run (${EXTENSION_WORKER_PAUSE_HOLD_MS / MILLISECONDS_PER_SECOND} s for a service-worker stop); a continuation answer waits about ${(ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND).toFixed(0)} s and then reports the latest state without next.`,
