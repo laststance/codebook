@@ -298,6 +298,7 @@ const pausedIn = (
 const SCRIPT_URLS = new Map([
   ['guard', 'webpack-internal:///(middleware)/./proxy.ts'],
   ['helper', 'webpack-internal:///(middleware)/./lib/guard.ts'],
+  ['chunk', 'file:///shop/.next/dev/server/chunks/_1p._.js'],
   [
     'adapter',
     'webpack-internal:///(middleware)/./node_modules/next/dist/esm/server/web/adapter.js',
@@ -314,6 +315,7 @@ test('before the first await, the request is read from the function of Next that
     helper: { params: { request: { url: 'http://localhost:3000/wrong' } } },
     adapter: {
       params: {
+        handler: () => undefined,
         request: {
           url: 'http://localhost:3000/orders?tab=new',
           headers: { rsc: '1', 'sec-fetch-dest': 'empty', cookie: 'sid=1' },
@@ -333,11 +335,150 @@ test('before the first await, the request is read from the function of Next that
   assert.deepEqual(request, {
     address: 'http://localhost:3000/orders?tab=new',
     isPrefetch: false,
+    isOwnRequest: false,
     destination: 'empty',
     cookies: 'sid=1',
   })
   assert.deepEqual(asked, [{ callFrameId: 'adapter', isPassive: true }])
 })
+
+// Value: protects=a proxy that Turbopack put into one script with Next's own code: a function of the project with `params` of its own is not taken for Next's, so its cookies are the visitor's; fails_when=the nearest `params` is taken, or the script's address decides alone
+test('in a script that holds the project’s code and Next’s, the request is read from the one function that Next calls the proxy with', async () => {
+  // Arrange
+  const { cdp } = serverWith({
+    own: {},
+    helper: {
+      params: {
+        handler: () => undefined,
+        request: { url: 'http://localhost:3000/wrong', headers: new Headers() },
+      },
+    },
+    adapter: {
+      params: {
+        handler: () => undefined,
+        request: {
+          url: 'http://localhost:3000/orders',
+          headers: { purpose: 'prefetch', 'user-agent': 'node (Codebook)' },
+        },
+      },
+    },
+  })
+
+  // Act
+  const request = await readGuardedRequest(
+    cdp,
+    pausedIn(['own', 'chunk'], ['helper', 'chunk'], ['adapter', 'chunk']),
+    scriptUrlOf,
+  )
+
+  // Assert
+  assert.deepEqual(plain(request), {
+    address: 'http://localhost:3000/orders',
+    isPrefetch: true,
+    isOwnRequest: true,
+    cookies: '',
+  })
+})
+
+/** Turbopack's Edge runtime as the inspector shows it: the function that takes new modules, its scopes, and in one of them the list of the loaded ones. */
+function edgeRuntimeWith(
+  listName: string,
+  modules: unknown,
+): Parameters<typeof readGuardedRequest>[0] {
+  const closure = {
+    name: '0',
+    value: { description: 'Closure', objectId: 'closure' },
+  }
+  const properties: Record<string, unknown> = {
+    push: {
+      result: [],
+      internalProperties: [{ name: '[[Scopes]]', value: { objectId: 'all' } }],
+    },
+    all: {
+      result: [
+        { name: '1', value: { description: 'Global', objectId: 'global' } },
+        closure,
+      ],
+    },
+    closure: {
+      result: [
+        { name: 'instantiateModule', value: { objectId: 'function' } },
+        { name: listName, value: { objectId: 'list' } },
+      ],
+    },
+  }
+  return {
+    requestQuietly: async (
+      method: string,
+      request: Record<string, string>,
+    ): Promise<unknown> => {
+      if (method === 'Runtime.getProperties')
+        return properties[request['objectId']!]
+      if (method === 'Runtime.callFunctionOn' && request['objectId'] === 'list')
+        return {
+          result: {
+            value: runInNewContext(
+              `(${request['functionDeclaration']}).call(modules)`,
+              { modules },
+            ),
+          },
+        }
+      return request['expression']?.includes('TURBOPACK')
+        ? { result: { objectId: 'push' } }
+        : { result: {} }
+    },
+  } as unknown as Parameters<typeof readGuardedRequest>[0]
+}
+
+for (const { says, listName, listOf } of [
+  {
+    says: 'a map, from Next 16.5 on',
+    listName: 'moduleCache',
+    listOf: (modules: Record<string, unknown>) =>
+      new Map(Object.entries(modules)),
+  },
+  {
+    says: 'an object, before',
+    listName: 'devModuleCache',
+    listOf: (modules: Record<string, unknown>) => modules,
+  },
+])
+  // Value: protects=a stop behind an await in middleware.ts on the Edge runtime of Turbopack, which has no way to Next's store by name; fails_when=its request stays unknown, so that the line goes on; no_claim=the names inside the runtime (measured with Next 15.5.9 to 16.6 canary)
+  test(`on Turbopack’s Edge runtime the store is found among the loaded modules, which are ${says}`, async () => {
+    // Arrange
+    const cdp = edgeRuntimeWith(
+      listName,
+      listOf({
+        '[project]/lib/session.ts [middleware-edge] (ecmascript)': {
+          exports: { maySee: () => true },
+        },
+        '[project]/node_modules/next/dist/esm/server/app-render/work-unit-async-storage-instance.js [middleware-edge] (ecmascript)':
+          {
+            namespaceObject: {
+              workUnitAsyncStorageInstance: storeOf({ url: address, headers }),
+            },
+          },
+      }),
+    )
+
+    // Act
+    const answer = await readGuardedRequest(
+      cdp,
+      pausedIn(['own', 'guard']),
+      scriptUrlOf,
+    )
+
+    // Assert
+    assert.deepEqual(plain(answer), {
+      isOwnRequest: false,
+      address: 'http://localhost/orders?tab=new',
+      destination: 'document',
+      cookies: 'sid=1; theme=dark',
+    })
+  })
+
+/** A value of another realm as one of this. */
+const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value))
 
 /** Next's store of a request, as each version keeps it. */
 const storeOf = (store: unknown): { getStore(): unknown } => ({
@@ -373,6 +514,7 @@ for (const { says, names, request } of [
     request: {
       address: 'http://localhost/orders?tab=new',
       destination: 'document',
+      isOwnRequest: false,
       cookies: 'sid=1; theme=dark',
     },
   },
@@ -394,6 +536,7 @@ for (const { says, names, request } of [
     request: {
       address: 'http://localhost/orders?tab=new',
       destination: 'document',
+      isOwnRequest: false,
       cookies: 'sid=1; theme=dark',
     },
   },
@@ -407,7 +550,11 @@ for (const { says, names, request } of [
         },
       },
     },
-    request: { destination: 'document', cookies: 'sid=1; theme=dark' },
+    request: {
+      isOwnRequest: false,
+      destination: 'document',
+      cookies: 'sid=1; theme=dark',
+    },
   },
   { says: 'where no store is in reach', names: {}, request: {} },
 ] satisfies {

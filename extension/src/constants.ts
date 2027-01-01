@@ -5014,32 +5014,56 @@ export const GUARD_LAYER = 'middleware'
 /** How many frames of a pause in the proxy are looked at for the function of Next that called it; it stands one to three above in Next 14 to 16. */
 export const GUARD_REQUEST_FRAME_LIMIT = 8
 /**
- * The constant expression that reads the request of a proxy or middleware from the function of Next that called it (`params.request`, Next 13 to 16): its address, what its headers say of its kind, and its cookies, whose values the run hides before the pause is shown. Next 14 adds a mark of its own to the address, which is no part of it.
+ * The constant expression that reads the request of a proxy or middleware from the function of Next that called it (`params.request`, Next 13 to 16): its address, what its headers say of its kind, whether Codebook sent it, and its cookies, whose values the run hides before the pause is shown. Next 14 adds a mark of its own to the address, which is no part of it.
+ * Next keeps the project's function beside the request (`params.handler`) and the headers as a plain object: a function of the project with `params` of its own answers nothing. Turbopack puts Next's code into a script of the project, whose address tells no longer whose function a frame is.
  */
 export const GUARD_FRAME_REQUEST_EXPRESSION = [
   '(() => {',
-  "const request = typeof params === 'object' && params ? params.request : undefined;",
-  "if (typeof request?.url !== 'string') return undefined;",
+  "const request = typeof params === 'object' && typeof params?.handler === 'function' ? params.request : undefined;",
+  "if (typeof request?.url !== 'string' || typeof request.headers?.get === 'function') return undefined;",
   'const headers = request.headers ?? {};',
-  "return { address: request.url, isPrefetch: headers['next-router-segment-prefetch'] !== undefined || headers.purpose === 'prefetch' || headers['sec-purpose']?.startsWith('prefetch') === true || headers['x-middleware-prefetch'] !== undefined, destination: headers['sec-fetch-dest'], cookies: typeof headers.cookie === 'string' ? headers.cookie : '' }",
+  `const isOwnRequest = headers['user-agent'] === '${OWN_REQUEST_AGENT}';`,
+  "return { isOwnRequest, address: request.url, isPrefetch: headers['next-router-segment-prefetch'] !== undefined || headers.purpose === 'prefetch' || headers['sec-purpose']?.startsWith('prefetch') === true || headers['x-middleware-prefetch'] !== undefined, destination: headers['sec-fetch-dest'], cookies: typeof headers.cookie === 'string' ? headers.cookie : '' }",
   '})()',
 ].join(' ')
+/** What is read of Next's store of the request a proxy or middleware serves, as the body of a function over the stores that were found: the address, which Next 14 does not keep there, what the browser wants the answer for, whether Codebook sent it, and the cookies. */
+const GUARD_REQUEST_OF_STORES = [
+  'for (const storage of stores) {',
+  "const store = typeof storage?.getStore === 'function' ? storage.getStore() : undefined;",
+  "if (typeof store?.headers?.get !== 'function') continue;",
+  `return { isOwnRequest: store.headers.get('user-agent') === '${OWN_REQUEST_AGENT}', ...(store.url && { address: 'http://localhost' + store.url.pathname + (store.url.search ?? '') }), destination: store.headers.get('sec-fetch-dest') ?? undefined, cookies: store.headers.get('cookie') ?? '' }`,
+  '}',
+  'return undefined',
+].join(' ')
 /**
- * The constant expression that asks Next's own store for the request a proxy or middleware serves, where the function that called it is gone (after an `await`, and in a file it imports): the address, which Next 14 does not keep there, what the browser wants the answer for, and the cookies.
- * The store is taken from the modules that the server or, on the Edge runtime, the bundle has loaded already; none is loaded for the question.
+ * The constant expression that asks Next's own store for the request a proxy or middleware serves, where the function that called it is gone (after an `await`, and in a file it imports).
+ * The store is taken from the modules that the server or, on webpack's Edge runtime, the bundle has loaded already. A script of Turbopack's does not always have a `require`, so the process's main module is asked too, which gives the module that Next runs with.
  */
 export const GUARD_STORE_REQUEST_EXPRESSION = [
   '(() => {',
   'const stores = [];',
   "try { stores.push(require.cache[require.resolve('next/dist/server/app-render/work-unit-async-storage.external.js')]?.exports.workUnitAsyncStorage) } catch {}",
+  "try { stores.push(globalThis.process.mainModule.require('next/dist/server/app-render/work-unit-async-storage.external.js').workUnitAsyncStorage) } catch {}",
   'try { for (const [name, module] of Object.entries(__webpack_require__.c ?? {})) if (/(?:work-unit|request)-async-storage\\.external\\.js$/.test(name)) stores.push(module.exports?.workUnitAsyncStorage ?? module.exports?.requestAsyncStorage) } catch {}',
-  'for (const storage of stores) {',
-  'const store = storage?.getStore?.();',
-  "if (typeof store?.headers?.get !== 'function') continue;",
-  "return { ...(store.url && { address: 'http://localhost' + store.url.pathname + (store.url.search ?? '') }), destination: store.headers.get('sec-fetch-dest') ?? undefined, cookies: store.headers.get('cookie') ?? '' }",
-  '}',
-  'return undefined',
+  GUARD_REQUEST_OF_STORES,
   '})()',
+].join(' ')
+/** The function through which every script of Turbopack's Edge runtime hands its modules over. The runtime's own list of loaded modules stands in its scope, and nowhere else. */
+export const EDGE_LOADER_EXPRESSION =
+  'globalThis.TURBOPACK && globalThis.TURBOPACK.push'
+/** The names of that list, in Next 16.5 and before. */
+export const EDGE_MODULE_LISTS: ReadonlySet<string> = new Set([
+  'moduleCache',
+  'devModuleCache',
+])
+/** The function that asks Next's store among the modules of that list, which it gets as `this`: a map from Next 16.5 on, an object before. It loads no module and reads only what two names of Next's stand for. */
+export const EDGE_STORE_REQUEST_FUNCTION = [
+  'function () {',
+  "const modules = typeof this.values === 'function' ? [...this.values()] : Object.values(this);",
+  'const stores = [];',
+  "for (const loaded of modules) for (const held of [loaded?.namespaceObject, loaded?.exports]) for (const name of ['workUnitAsyncStorage', 'workUnitAsyncStorageInstance']) try { stores.push(held?.[name]) } catch {}",
+  GUARD_REQUEST_OF_STORES,
+  '}',
 ].join(' ')
 /** How the address of a fabricated copy begins that React's development server parses of a server module, with the name of what it draws for (`Server`, and `Prerender` or `Cache` with cache components); a hit in one at an armed stop's position is never a stop's pause. */
 export const REACT_SERVER_COPY_URL_START = /^about:\/\/React\/[^/]+\//

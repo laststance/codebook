@@ -6,6 +6,8 @@ export type GuardedRequest = {
   address?: string
   /** Whether the request only fetches a page ahead of a visit; known while Next's own request is in reach. */
   isPrefetch?: boolean
+  /** Whether Codebook sent the request itself, to have the page built. */
+  isOwnRequest?: boolean
   /** What the browser wants the answer for (`sec-fetch-dest`): `document`, `empty`, `image`, … */
   destination?: string
   /** The request's cookies as one header; empty for a request without any, and absent when no request could be read. */
@@ -29,7 +31,7 @@ const VISIT_DESTINATIONS: ReadonlySet<string> = new Set(['document', 'empty'])
  * - A pause on the way to the page, for a visit that the browser reports
  * - A pause known by the server alone (`route`), for the page that Next fetches for itself after an action
  * - An unconfirmed pause, where another request of the page to the same address cannot be told from the visit
- * - A hit to let go on: a request that could not be read or has no address, another address, a prefetch, or a request that is no visit
+ * - A hit to let go on: a request of Codebook's own, one that could not be read or has no address, another address, a prefetch, or a request that is no visit
  * @example
  * guardHitVerdictOf({ served: { address: 'http://localhost:3000/orders', isPrefetch: false, cookies: '' }, requests: [{ kind: 'document', address: 'http://localhost:3000/orders' }], beside: [] }, (address) => address.endsWith('/orders'))
  * // => { action: 'pause', address: 'http://localhost:3000/orders', basis: 'navigation' }
@@ -43,6 +45,8 @@ export function guardHitVerdictOf(
   isPage: (address: string) => boolean,
 ): PageStopHitVerdict {
   const { served, requests } = hit
+  // The page's own request goes to the same address.
+  if (served.isOwnRequest) return { action: 'resume', reason: 'preparation' }
   // Nobody can tell which cookies the paused code holds, so none of its values is shown.
   if (served.cookies === undefined)
     return { action: 'resume', reason: 'unread-request' }
