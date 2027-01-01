@@ -23,8 +23,6 @@ import {
   STUDY_STORAGE_FORMATS,
 } from '../constants'
 import { LearningLibrary } from '../learningLibrary'
-import { operationsRepositoryConfigSchema } from '../repositoryConfigSchemas'
-import { sha256 } from '../runtimeSupport/utils/sha256'
 import { assertReadableStudyFormat } from '../utils/assertReadableStudyFormat'
 import type * as AssertReadableStudyFormatModule from '../utils/assertReadableStudyFormat'
 import { buildRecordingContext } from '../utils/buildRecordingContext'
@@ -39,11 +37,10 @@ import {
 import { validateRecordingContext } from '../utils/validateRecordingContext'
 
 import { createOperationsStudy } from './utils/createOperationsStudy'
+import { eightStopStudy } from './utils/eightStopStudy'
 import { loadModule } from './utils/loadModule'
 import { longestPageRequestsFact } from './utils/longestPageRequestsFact'
 import { removeTestFolder } from './utils/removeTestFolder'
-
-type Observation = ConfiguredStudy['observations'][number]
 
 /** The folder of the format 26 study this release's library saved once (Cycle 0167): the archive and its catalog sidecar, which later builds must keep reading. */
 const GOLDEN_DIRECTORY = resolve(
@@ -131,69 +128,6 @@ const POST_OBSERVED_IN_EARLIER_WORDS: PageRequestsFact = {
   ...POST_OBSERVED,
   sentence:
     'Codebook saw the page send POST /reception/bookings after operation 4; no answer had come back when the server paused.',
-}
-
-/**
- * Builds the shared operations study with eight stops (the most a configuration declares: five more browser stops after operation 4), every observation holding the given fact, as format 26.
- * @param fact - The fact each of the eight observations holds.
- * @returns A decodable demonstrated format 26 study with eight observations.
- * @example eightStopStudy(longestPageRequestsFact()).observations.length // => 8
- */
-function eightStopStudy(fact: PageRequestsFact): ConfiguredStudy {
-  const study = createOperationsStudy()
-  const base = study.configuration
-  if (base.version !== 3) throw new Error('expected a version 3 study')
-  const browserStop = base.additionalStops![1]!
-  const configuration = operationsRepositoryConfigSchema.parse({
-    ...base,
-    additionalStops: [
-      ...base.additionalStops!,
-      ...Array.from({ length: 5 }, () => browserStop),
-    ],
-  })
-  const finalBrowser = study.observations[2]!
-  const finalCapture = study.captures.find(
-    (capture) => capture.snapshotId === finalBrowser.id,
-  )!
-  const extra: Observation[] = Array.from({ length: 5 }, (_, index) => {
-    const generation = 3 + index
-    const id = `browser-session:${generation}`
-    return {
-      ...finalBrowser,
-      id,
-      pause: { ...finalBrowser.pause, generation },
-      elapsedMs: 6_100 + index * 100,
-      capturedAt: `2026-09-20T00:00:06.${String(index + 1)}00Z`,
-      snapshotUri: `codebook://${study.instanceId}/runs/${study.runId}/snapshots/browser-session%3A${generation}`,
-      declaredIndex: 3 + index,
-      executionIndex: 3 + index,
-      interpretations: [],
-    }
-  })
-  const observations = [...study.observations, ...extra].map((observation) => ({
-    ...observation,
-    pageRequests: fact,
-  }))
-  const after = study.captures.filter((capture) => capture.phase === 'after')
-  return {
-    ...study,
-    version: 26,
-    configuration,
-    configurationHash: sha256(JSON.stringify(configuration)),
-    operation: {
-      ...study.operation!,
-      continuedPause: observations.at(-1)!.pause,
-    },
-    observations,
-    captures: [
-      ...study.captures.filter((capture) => capture.phase !== 'after'),
-      ...extra.map((observation) => ({
-        ...finalCapture,
-        snapshotId: observation.id,
-      })),
-      ...after,
-    ],
-  }
 }
 
 // Value: protects=AC 2 a format 26 study is written as .study.v26.json beside its .study.meta.v26.json and listed as v26, this Codebook reads formats up to 35 (from Cycle 0172), and format 34 is the first a newer Codebook writes; fails_when=the storage table lacks v26, the catalog lists another format, the readable limit is not 29, or 32 is read; no_claim=which run makes a study format 26 (studyFormat26Rules.test.ts) or a live save
