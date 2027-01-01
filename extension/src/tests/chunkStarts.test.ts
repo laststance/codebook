@@ -241,6 +241,28 @@ test('a stop that is placed only in other copies of its file keeps the server he
   assert.deepEqual(isHeldAfter, [true, true, false])
 })
 
+for (const layer of ['middleware', 'middleware-edge'])
+  // Value: protects=the pace of an application with a proxy: once its stop is placed in the proxy's own copy, no script is held any more; fails_when=the server stands at every further script, or the page's copy of a file that both use ends the holding too early
+  test(`a stop in the proxy keeps the server held until it is placed in the copy of the layer ${layer}`, async (context) => {
+    // Arrange
+    const shop = await heldServer(context)
+    const { entry, breakpoint } = shop.stopIn('lib/session.ts')
+    const guarded = Object.assign(entry, { isGuard: true })
+    await shop.starts.arm(guarded)
+    await shop.script('_page._.js', [['lib/session.ts', 'app-rsc']])
+    await shop.script('_guard._.js', [['lib/session.ts', layer]])
+    breakpoint.place = { line: 1 }
+
+    // Act
+    await shop.stand('_page._.js', [guarded])
+    const isHeldAfterThePage = shop.starts.isArmed
+    await shop.stand('_guard._.js', [guarded])
+
+    // Assert
+    assert.equal(isHeldAfterThePage, true)
+    assert.equal(shop.starts.isArmed, false)
+  })
+
 // Value: protects=a stop in a route handler of a run without any page stop: the server is held for it, and until its own copy is there; fails_when=the handler's stops are not asked, or a page's copy of the file ends the holding
 test('a stop in a route handler keeps the server held until it is placed in the handler’s own copy', async (context) => {
   // Arrange

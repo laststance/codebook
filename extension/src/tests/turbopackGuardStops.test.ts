@@ -224,6 +224,50 @@ test('a line of the proxy that runs as its file is loaded pauses in the request 
   })
 })
 
+// Value: protects=a page behind a sign-in, which the browser loads once ahead with the learner's session: that load passes the proxy as the visit will, and is not yet the learner's; fails_when=it is shown as the visit
+test('the load that prepares a page behind a sign-in is no visit for a stop in the proxy', async (context) => {
+  // Arrange
+  const run = await turbopackEntryRun(context, ['proxy'], {
+    holdNavigation: true,
+    savedSession: { admission: 'saved' },
+    entryAnswer: { status: 307, location: '/login' },
+    navigationLandings: ['/orders', '/orders'],
+    documentReadyState: 'complete',
+    loadingFromNavigation: 2,
+    fixture: {
+      source: 'var nextTheme = "dark"\nexport function proxy() {}\n',
+      declaredLine: 1,
+      declaredColumn: 5,
+      citationEndLine: 1,
+    },
+    operations: {
+      operations: [],
+      stopOperations: [0],
+      stopParticipants: ['server'],
+      stopRunsIn: ['proxy'],
+      signInPaths: ['/login'],
+    },
+  })
+  await waitUntil(
+    () => run.navigations.length > 0,
+    'the page is loaded once ahead',
+  )
+  const proxy = await run.loadInServer('_proxy._.js', [
+    await run.moduleOf(PROXY_FILE, 'middleware'),
+  ])
+
+  // Act
+  await run.pauseInServer(proxy, PROXY_FILE, PAUSED_AT, {
+    source: { line: 1, column: 5 },
+    guarded: { ...ASKED, cookies: 'sid=1' },
+  })
+  const goneOn = await run.untilJournaled('breakpoint.page-stop-resumed')
+
+  // Assert
+  assert.deepEqual(goneOn, [{ reason: 'preparation', declaredIndex: 0 }])
+  assert.equal(run.run.view().snapshots.length, 0)
+})
+
 // Value: protects=the replay of a run whose first page passed the proxy: the saved study opens again with both pauses; fails_when=its validator refuses a pause of the proxy that follows no operation, or a label is lost
 test('the study of a run whose first page passed the proxy opens again with its pauses', async (context) => {
   // Arrange

@@ -342,16 +342,19 @@ test('before the first await, the request is read from the function of Next that
   assert.deepEqual(asked, [{ callFrameId: 'adapter', isPassive: true }])
 })
 
-// Value: protects=a proxy that Turbopack put into one script with Next's own code: a function of the project with `params` of its own is not taken for Next's, so its cookies are the visitor's; fails_when=the nearest `params` is taken, or the script's address decides alone
+// Value: protects=a proxy that Turbopack put into one script with Next's own code: functions of the project with `params` of their own are not taken for Next's, so the cookies are the visitor's; fails_when=the nearest `params` is taken, by its request or by its handler alone, or the script's address decides alone
 test('in a script that holds the project’s code and Next’s, the request is read from the one function that Next calls the proxy with', async () => {
   // Arrange
   const { cdp } = serverWith({
     own: {},
-    helper: {
+    handlerOfItsOwn: {
       params: {
         handler: () => undefined,
         request: { url: 'http://localhost:3000/wrong', headers: new Headers() },
       },
+    },
+    requestOfItsOwn: {
+      params: { request: { url: 'http://localhost:3000/wrong', headers: {} } },
     },
     adapter: {
       params: {
@@ -367,7 +370,12 @@ test('in a script that holds the project’s code and Next’s, the request is r
   // Act
   const request = await readGuardedRequest(
     cdp,
-    pausedIn(['own', 'chunk'], ['helper', 'chunk'], ['adapter', 'chunk']),
+    pausedIn(
+      ['own', 'chunk'],
+      ['handlerOfItsOwn', 'chunk'],
+      ['requestOfItsOwn', 'chunk'],
+      ['adapter', 'chunk'],
+    ),
     scriptUrlOf,
   )
 
@@ -510,6 +518,26 @@ for (const { says, names, request } of [
           },
         },
       ),
+    },
+    request: {
+      address: 'http://localhost/orders?tab=new',
+      destination: 'document',
+      isOwnRequest: false,
+      cookies: 'sid=1; theme=dark',
+    },
+  },
+  {
+    says: 'in a script of Turbopack that has no `require` of its own',
+    names: {
+      process: {
+        mainModule: {
+          require: (name: string) =>
+            name ===
+            'next/dist/server/app-render/work-unit-async-storage.external.js'
+              ? { workUnitAsyncStorage: storeOf({ url: address, headers }) }
+              : undefined,
+        },
+      },
     },
     request: {
       address: 'http://localhost/orders?tab=new',
