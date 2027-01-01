@@ -53,7 +53,10 @@ import { createPauseBindingHost } from './configuredBrowserRun/pauseBindingHost'
 import type { ProvenModule } from './configuredBrowserRun/pausedModules'
 import type { PhpStops } from './configuredBrowserRun/phpStops'
 import { createPhpStopsHost } from './configuredBrowserRun/phpStopsHost'
-import { RuntimePauses } from './configuredBrowserRun/runtimePauses'
+import {
+  leftOutWordsOf,
+  RuntimePauses,
+} from './configuredBrowserRun/runtimePauses'
 import { createRuntimePausesHost } from './configuredBrowserRun/runtimePausesHost'
 import { ServerAnswerWait } from './configuredBrowserRun/serverAnswerWait'
 import { SessionCookies } from './configuredBrowserRun/sessionCookies'
@@ -1099,11 +1102,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private readonly eventReceipts = new WeakMap<object, EventReceipt>()
   /** How many events the run has noted a first receipt of ({@link firstReceiptOf}). */
   private receiptCount = 0
-  /** The active bound as it was last set for a stop, so a resumed hit gives back the time the held pause took ({@link restoreActiveBound}). `boundMs` is the length it began with, also after it was put off. */
+  /** The active bound as it was last set for a stop, so a resumed hit gives back the time the held pause took ({@link restoreActiveBound}). `boundMs` is the length it began with, also after it was put off, and `leftOutMs` what was left out of it so far ({@link leaveOut}). */
   private activeBound?: {
+    startedAtMs: number
     endsAtMs: number
     reason: string | (() => string)
     boundMs: number
+    leftOutMs: number
   }
   /** The URL the main frame is on: the last document it committed, moved by a client-side navigation in a run with a server stop or a sign-in path. Read by the unreadable-route rule and by {@link entryLoadedDeadlineText}. */
   private mainFrameUrl?: string
@@ -6398,10 +6403,14 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       asModuleStop(continuedStop)?.preparationRequest
     )
       return
-    const heldMs = Date.now() - heldAtMs
-    // The run resource's setup deadline moves with the runtime's own: both count the hold once.
-    this.preparationDeadlineAt += heldMs
-    this.preparationHeldMs += heldMs
+    this.creditPreparation(Date.now() - heldAtMs)
+  }
+
+  /** Gives a time back to the setup budget, in which the program stood. Called by {@link creditEntryPauseHold} and {@link leaveOut}. @example this.creditPreparation(4_000) */
+  private creditPreparation(milliseconds: number): void {
+    // The run resource's setup deadline moves with the runtime's own: both count the time once.
+    this.preparationDeadlineAt += milliseconds
+    this.preparationHeldMs += milliseconds
   }
 
   /**
@@ -7294,7 +7303,30 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       Math.max(1, bound.endsAtMs - performance.now()),
       bound.reason,
       bound.boundMs,
+      bound.leftOutMs,
     )
+  }
+
+  /**
+   * Leaves a time out of every limit that ran in it: the page or the server stood, and the run itself waited to hear where.
+   * Called by {@link RuntimePauses} once a late word has come. What the run gives its own end is not moved, so that a page which pauses again and again still has one.
+   * @param milliseconds - The time that is over now.
+   * @example this.leaveOut(19_498) // the 20 s for the entry page to load end 19.5 s later
+   */
+  private leaveOut(milliseconds: number): void {
+    // At a pause that is kept no limit runs, and the learner's Continue begins them anew.
+    if (this.holdingPause) return
+    this.creditPreparation(milliseconds)
+    this.serverAnswer.leaveOut(milliseconds)
+    this.pageWay?.leaveOut(milliseconds)
+    this.entryLoad.leaveOut(milliseconds)
+    const bound = this.activeBound
+    if (!bound) return
+    // A limit that began later ran for a part of it alone.
+    const ranMs = Math.min(milliseconds, performance.now() - bound.startedAtMs)
+    bound.endsAtMs += ranMs
+    bound.leftOutMs += ranMs
+    this.restoreActiveBound()
   }
 
   /**
@@ -18326,7 +18358,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     return byAttribute.ready
   }
   /**
-   * Waits until the page shows something, longer when the application has not answered the page that the operation asked for ({@link PageWay.answerRestMs}), or the entry page ({@link ServerAnswerWait.restMs}).
+   * Waits until the page shows something, longer when the application has not answered the page that the operation asked for ({@link PageWay.answerRestMs}), or the entry page ({@link ServerAnswerWait.restMs}), and by the time in which the page stood and the run waited to hear where ({@link RuntimePauses.lateMs}).
    * Called by the waits for the conditions of an operation and of the run.
    * @param read - Looks once.
    * @param description - What is waited for, named in the timeout.
@@ -18339,6 +18371,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   ): Promise<void> {
     let boundMs = ACTIVE_TIMEOUT_MS
     for (;;) {
+      const lateBeforeMs = this.runtimePauses.lateMs
       try {
         await waitUntil(
           () => this.readAtHome(read),
@@ -18349,9 +18382,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         return
       } catch (error) {
         // Before the first operation the page is the entry page, which the server may still be sending.
-        boundMs = this.isEntryShown
+        const answerRestMs = this.isEntryShown
           ? (this.pageWay?.answerRestMs(ACTIVE_TIMEOUT_MS) ?? 0)
           : this.serverAnswer.restMs(ACTIVE_TIMEOUT_MS)
+        boundMs = Math.max(
+          answerRestMs,
+          this.runtimePauses.lateMs - lateBeforeMs,
+        )
         // Chrome answers no question to a page whose next document is under way.
         const isLate =
           error instanceof WaitTimeoutError ||
@@ -19906,6 +19943,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     milliseconds: number,
     reason: string | (() => string),
     boundMs = milliseconds,
+    leftOutMs = 0,
   ): void {
     clearTimeout(this.progressTimer)
     // A new deadline makes any API process read of the old one stale and stops it.
@@ -19914,9 +19952,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.holdingPause = false
     if (milliseconds !== REPOSITORY_PAUSE_HOLD_TIMEOUT_MS)
       this.activeBound = {
+        startedAtMs: performance.now(),
         endsAtMs: performance.now() + milliseconds,
         reason,
         boundMs,
+        leftOutMs,
       }
     // The pause that explains an expiry arrives after the deadline's text was chosen, so the text is completed when it expires.
     this.progressTimer = setTimeout(
@@ -19949,22 +19989,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       : isWaiting
         ? (this.pageWay?.answerRestMs(milliseconds) ?? 0)
         : 0
+    const leftOutMs = this.activeBound?.leftOutMs ?? 0
     if (answerRestMs > 0) {
-      this.progressDeadline(answerRestMs, reason, milliseconds)
+      this.progressDeadline(answerRestMs, reason, milliseconds, leftOutMs)
       return
     }
-    // A program stands, and nobody can say where: no other text would be true.
-    const unheard = this.runtimePauses.unheardText()
-    if (unheard) {
-      this.fail(unheard)
-      return
-    }
+    const textNow = (): string =>
+      `${this.expiredDeadlineText(reason, milliseconds)}${leftOutWordsOf(leftOutMs)}`
     this.isApiProcessReadWanted = false
     // What an earlier deadline measured says nothing about the API process now: each deadline that names an API stop reads it again.
     this.apiProcessAtExpiry = undefined
     // Read before the text is composed: composing it records the failure's fields.
     const unreached = this.unreachedStops()
-    const text = this.expiredDeadlineText(reason, milliseconds)
+    const text = textNow()
     if (!this.isApiProcessReadWanted) {
       this.endExpiredWait(text, unreached)
       return
@@ -19990,10 +20027,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       this.apiProcessAtExpiry = state
       // The text is composed again with the state, which an API stop's failure then carries.
       const stillUnreached = this.unreachedStops()
-      this.endExpiredWait(
-        this.expiredDeadlineText(reason, milliseconds),
-        stillUnreached,
-      )
+      this.endExpiredWait(textNow(), stillUnreached)
     })
   }
   /**
@@ -20050,7 +20084,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
   }
   /**
-   * Waits until no pause is judged any more ({@link isJudgingPause}). Every judgement but the wait for the runtime's word ({@link RuntimePauses}) has a bound of its own that is shorter than {@link PAUSE_JUDGEMENT_LIMIT_MS}; a pause that nobody announces by then is decided as it stands.
+   * Waits until no pause is judged any more ({@link isJudgingPause}). Every judgement has a bound of its own that is shorter than {@link PAUSE_JUDGEMENT_LIMIT_MS}, counted from the runtime's word where that comes late: the wait for it ends by itself ({@link RuntimePauses}). A pause that nobody announces by then is decided as it stands.
    * Called before the run ends for something paused, or decides that a stop was not reached.
    * @param untilMs - When the wait ends, on the clock of `performance.now()`.
    * @param isOpen - Tells what is waited for.
@@ -20061,13 +20095,22 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     isOpen = (): boolean => this.isJudgingPause(),
   ): Promise<void> {
     if (!isOpen()) return
-    await waitUntil(
-      () => !isOpen(),
-      'the pauses that are being judged',
-      untilMs - performance.now(),
-      this.abort.signal,
-      SERVER_RENDER_PAUSE_POLL_MS,
-    ).catch(() => undefined)
+    const { signal } = this.abort
+    const until = (isOver: () => boolean, limitMs: number) =>
+      waitUntil(
+        isOver,
+        'the pauses that are being judged',
+        limitMs,
+        signal,
+        SERVER_RENDER_PAUSE_POLL_MS,
+      ).catch(() => undefined)
+    const isLate = (): boolean => this.runtimePauses.isLate && !signal.aborted
+    await until(() => !isOpen() || isLate(), untilMs - performance.now())
+    while (isOpen() && isLate()) {
+      // The wait for a late word ends by itself; the judgement that follows it has its whole time.
+      await until(() => !isLate(), Infinity)
+      await until(() => !isOpen() || isLate(), PAUSE_JUDGEMENT_LIMIT_MS)
+    }
   }
   /**
    * Lets an expired deadline decide once the pauses that are being judged are settled.

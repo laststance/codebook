@@ -12,6 +12,7 @@ export interface RuntimePausesHost {
   readonly fail: ConfiguredBrowserRun['fail']
   readonly isDebuggersOwnPause: ConfiguredBrowserRun['isDebuggersOwnPause']
   readonly isGoingOn: ConfiguredBrowserRun['isGoingOn']
+  readonly leaveOut: ConfiguredBrowserRun['leaveOut']
   readonly startBound: ConfiguredBrowserRun['startBound']
 }
 
@@ -39,6 +40,7 @@ export function createRuntimePausesHost(
     fail: (...args): void => run['fail'](...args),
     isDebuggersOwnPause: (...args) => run['isDebuggersOwnPause'](...args),
     isGoingOn: (...args) => run['isGoingOn'](...args),
+    leaveOut: (...args): void => run['leaveOut'](...args),
     startBound: (...args) => run['startBound'](...args),
   }
 }

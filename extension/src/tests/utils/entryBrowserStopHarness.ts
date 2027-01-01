@@ -137,11 +137,15 @@ export async function armedServerThenBrowser(
 /**
  * Drives a server-then-browser entry load to the point where the server stop was continued and the browser stop is still awaited.
  * @param context - The test.
+ * @param extra - Harness options added to the defaults.
  * @returns The harness, its prepare promise and the id of the editor's breakpoint of the browser stop.
  * @example const { harness, prepared, browserStopBreakpointId } = await serverStopContinued(context)
  */
-export async function serverStopContinued(context: TestContext) {
-  const harness = await serverThenBrowserHarness(context)
+export async function serverStopContinued(
+  context: TestContext,
+  extra: Partial<Parameters<typeof configuredRuntimeHarness>[3]> = {},
+) {
+  const harness = await serverThenBrowserHarness(context, undefined, extra)
   // The test sends the browser stop's pause itself: the continuation of the browser stop must not send another.
   harness.suppressNextPause()
   const prepared = harness.run.prepare()

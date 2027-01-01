@@ -246,6 +246,16 @@ export class PageWay {
     this.heldSinceMs = undefined
   }
 
+  /** Leaves a time out of what counts since the answers to the page's requests: the program stood in it, and the run waited to hear where. Called by {@link ConfiguredBrowserRun.leaveOut}. @example way.leaveOut(19_000) // answerRestMs(20_000) is 19 s longer */
+  leaveOut(milliseconds: number): void {
+    for (const navigation of this.navigations)
+      if (navigation.endedAtMs !== undefined)
+        navigation.endedAtMs = Math.min(
+          Date.now(),
+          navigation.endedAtMs + milliseconds,
+        )
+  }
+
   /**
    * Notes that the main frame shows another address: what led there is over.
    * Called by {@link ConfiguredBrowserRun} for a new document and for a change within one, after it kept the address.

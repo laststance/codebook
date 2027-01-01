@@ -145,6 +145,20 @@ export class EntryLoad {
     this.state.continuedAtMs = performance.now()
   }
 
+  /** Leaves a time out of what counts since the page has loaded: the program stood in it, and the run waited to hear where. Called by {@link ConfiguredBrowserRun.leaveOut}. @example entryLoad.leaveOut(19_000) */
+  leaveOut(milliseconds: number): void {
+    const { state } = this
+    if (!state) return
+    // All of them, so that their order stays: a failure names the last one.
+    for (const key of [
+      'loadedAtMs',
+      'completedAtMs',
+      'continuedAtMs',
+      'passedAtMs',
+    ] as const)
+      if (state[key] !== undefined) state[key] += milliseconds
+  }
+
   /**
    * Goes on with the entry load of a Turbopack run after a stop of it was continued while others still wait for their script, as {@link ConfiguredBrowserRun.beginAfter} does with the next sealed stop.
    * Called by {@link ConfiguredBrowserRun.beginAfter}. A pause in Codebook's own request gives the run back to that request instead ({@link ConfiguredBrowserRun.finishPreparationPause}).

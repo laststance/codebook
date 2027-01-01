@@ -10,6 +10,7 @@ import {
   armedBrowserEntry,
   entryBrowserHarness,
   journaled,
+  serverStopContinued,
   THREE_LINE_MAP,
   THREE_LINE_SOURCE,
 } from './utils/entryBrowserStopHarness'
@@ -42,6 +43,23 @@ async function entryPageRuns(context: TestContext) {
   await armedBrowserEntry(harness, { withoutPlace: true })
   harness.commitMainFrame('/reception')
   return { harness, prepared }
+}
+
+/**
+ * Gives the test a clock that it moves by hand: the run's timers and every clock it reads go on together. The run has to read the test's own `Date` (`sharedDate`).
+ * @param context - The test, whose end gives the real clocks back.
+ * @returns A function that lets a time pass at once.
+ * @example const pass = clockOf(context); pass(harness, 19_000)
+ */
+function clockOf(context: TestContext) {
+  const readings = [performance.now.bind(performance), Date.now] as const
+  let passedMs = 0
+  context.mock.method(performance, 'now', () => readings[0]() + passedMs)
+  context.mock.method(Date, 'now', () => readings[1]() + passedMs)
+  return (harness: ConfiguredRuntimeHarness, milliseconds: number): void => {
+    passedMs += milliseconds
+    harness.advance(milliseconds)
+  }
 }
 
 /** The debugger says that the page stands at the first line of a file; it names no breakpoint, since the run set that one itself. */
@@ -279,39 +297,192 @@ test('a stop whose place the browser never tells ends the run with that sentence
   )
 })
 
-// Protects from: a learner told that the page did not reach a stop, when the run's time ended while the server stood somewhere that nobody could name.
-test('a run whose time is over while a place is still awaited says so, and not that a stop was missed', async (context) => {
-  // Arrange
+// Value: protects=a stop on the server whose word comes after the operation's own 20 s are over: they ran while Codebook only waited to hear where the server stands; fails_when=the run ends with the operation, or names the stop as missed, before that wait is over
+test('a stop is shown although the time of its operation ran out while its place was awaited', async (context) => {
+  // Arrange: 12 s of the operation are left when the debugger announces the pause.
+  const pass = clockOf(context)
   const run = await turbopackPageRun(
     context,
     { operations: [OPEN], stopOperations: [1], stopParticipants: ['server'] },
     {
       participant: 'server',
       serverRuntime: {},
+      sharedDate: true,
       sourcePath: 'app/api/orders/route.ts',
     },
   )
   await run.operate()
+  run.pageRequest.start(
+    '31',
+    'http://localhost:4321/api/orders',
+    'Fetch',
+    'main',
+    'POST',
+  )
   const chunk = await run.loadInServer('_orders._.js', [
     await run.moduleOf('app/api/orders/route.ts', 'app-route'),
   ])
-  run.advance(8_000)
+  pass(run, 8_000)
 
-  // Act: the 20 s of the operation are over 12 s after the debugger's word.
+  // Act
   run.standAtStart(chunk, 'dap-only')
   await sleep(50)
-  run.advance(12_000)
-  await waitUntil(
-    () => run.run.view().failures.length > 0,
-    'the end of the run',
+  pass(run, 19_000)
+  await sleep(50)
+  const failedBefore = [...run.run.view().failures]
+  run.standAtStart(chunk, 'cdp-only')
+  await run.placeInServer('app/api/orders/route.ts')
+  await run.untilJournaled('page-stop.chunk-held')
+  await sleep(50)
+  pass(run, 3_000)
+  await run.pauseInServer(chunk, 'app/api/orders/route.ts', 'const nextTheme', {
+    next: HANDLER('/api/orders'),
+  })
+  const pause = await run.pauseOf('server')
+
+  // Assert
+  assert.deepEqual(failedBefore, [])
+  assert.equal(pause.execution, 'route-handler')
+  assert.deepEqual([...run.run.view().failures], [])
+})
+
+// Protects from: the same end at a page that an operation leads to.
+test('a stop of a later page is shown although the time of its operation ran out while its place was awaited', async (context) => {
+  // Arrange
+  const pass = clockOf(context)
+  const run = await pageStopsRun(
+    context,
+    {
+      operations: [OPEN],
+      stopOperations: [1],
+      stopPages: ['/orders/new'],
+    },
+    { sharedDate: true },
   )
+  await run.operate()
+  run.follow('22', '/orders/new').answer()
+  run.announceScript(
+    'form',
+    `webpack-internal:///(app-pages-browser)/${FORM_FILE}`,
+  )
+  pass(run, 2_000)
+
+  // Act
+  debuggerTellsOfHold(run)
+  await sleep(50)
+  pass(run, 19_000)
+  await sleep(50)
+  pageTellsOfHold(run, { scriptId: 'form', file: FORM_FILE })
+  placeStops(run, 1)
+  await waitUntil(
+    () => run.journaled('breakpoint.module-start').length === 1,
+    'the page was let go on',
+  )
+  await sleep(50)
+  pass(run, 3_000)
+  await sleep(50)
+  await run.pauseInForm()
+  const pause = await run.pauseOf('browser')
+
+  // Assert
+  assert.equal(pause.page?.path, '/orders/new')
+  assert.deepEqual([...run.run.view().failures], [])
+})
+
+/** Opens the entry page of a run whose server stop was continued, and lets the page stand at the first line of its component's file for 19 s before the browser says so; then the page goes on. 1 s of the page's 20 s is over by then. */
+async function pageHeldForLong(context: TestContext) {
+  const pass = clockOf(context)
+  const { harness, prepared } = await serverStopContinued(context, {
+    sharedDate: true,
+  })
+  const outcome = prepared.catch((error: unknown) => error)
+  pass(harness, 1_000)
+  debuggerTellsOfHold(harness)
+  await sleep(50)
+  pass(harness, 19_000)
+  await sleep(50)
+  pageTellsOfHold(harness, { scriptId: 'actual', file: 'src/theme.ts' })
+  placeStops(harness, 3)
+  await waitUntil(() => {
+    const { failures } = harness.run.view()
+    if (failures.length > 0) throw new Error(failures.join(' | '))
+    return journaled(harness, 'breakpoint.module-start').length === 1
+  }, 'the page was let go on')
+  await sleep(50)
+  return { harness, outcome, pass }
+}
+
+// Value: protects=the component of the first page on a very busy computer (seen in VS Code, 2027-01-01): the page stood at the run's own hold for 19.5 of its 20 s; fails_when=the run ends with ENTRY_LOAD_TIMEOUT a few milliseconds after the page went on, and tells the learner to check the application
+test('the entry page has the time back in which it stood for Codebook and the browser had not said so', async (context) => {
+  // Arrange
+  const { harness, outcome, pass } = await pageHeldForLong(context)
+
+  // Act
+  pass(harness, 3_000)
+  await sleep(50)
+  harness.emitPause(1, 3)
+  const pause = await pageShown(harness)
+  harness.setDocumentReadyState('complete')
+  await harness.run.continue('browser', pause.pause)
+  await outcome
+
+  // Assert
+  assert.equal(pause.source.line, 3)
+  assert.deepEqual([...harness.run.view().failures], [])
+})
+
+// Value: protects=an end for a page that never loads although it was let go on, after 20 s of its own; fails_when=the time that was given back is given again and again, or the sentence hides that the learner waited longer
+test('an entry page that never loads ends the run after 20 s of its own time and names the seconds left out', async (context) => {
+  // Arrange
+  const { harness, outcome, pass } = await pageHeldForLong(context)
+
+  // Act: 1 s was over before the page stood.
+  pass(harness, 18_500)
+  await sleep(50)
+  const failedBefore = [...harness.run.view().failures]
+  pass(harness, 1_000)
+  await outcome
+
+  // Assert
+  assert.deepEqual(failedBefore, [])
+  assert.deepEqual(
+    [...harness.run.view().failures],
+    [
+      "ENTRY_LOAD_TIMEOUT: The entry page did not finish loading within 20 s after its last entry-load pause. Start a new run; if it repeats, check the app's own output. Not counted are 19 s in which Codebook waited to hear where the page or the server stood; a very busy computer can be the cause.",
+    ],
+  )
+})
+
+// Protects from: a run without an end, when a page pauses for a moment again and again and each moment is given back.
+test('pauses whose place the browser tells within a second give no time back', async (context) => {
+  // Arrange
+  const pass = clockOf(context)
+  const { harness, prepared } = await serverStopContinued(context, {
+    sharedDate: true,
+  })
+  const outcome = prepared.catch((error: unknown) => error)
+
+  // Act: 25 pauses of 800 ms are 20 s.
+  for (let hold = 1; hold <= 25; hold++) {
+    debuggerTellsOfHold(harness)
+    await sleep(20)
+    pass(harness, 800)
+    pageTellsOfHold(harness, { scriptId: 'actual', file: 'src/theme.ts' })
+    placeStops(harness, 3)
+    await waitUntil(
+      () =>
+        harness.run.view().status === 'failed' ||
+        journaled(harness, 'breakpoint.module-start').length === hold,
+      `hold ${hold} is over`,
+    )
+  }
+  await outcome
 
   // Assert
   assert.match(
-    run.run.view().failures[0]!,
-    /^The debugger announced a pause of the server, but the server's runtime did not say within \d+ s where the server stands, so nobody can tell whose pause it is\./,
+    harness.run.view().failures[0]!,
+    /^ENTRY_LOAD_TIMEOUT: .* check the app's own output\.$/,
   )
-  assert.equal(run.run.view().stopsNotReached, undefined)
 })
 
 /**

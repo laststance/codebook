@@ -100,6 +100,12 @@ export class ServerAnswerWait {
     this.endedAtMs = undefined
   }
 
+  /** Leaves a time out of what counts since the answer: the program stood in it, and the run waited to hear where. Called by {@link ConfiguredBrowserRun.leaveOut}. @example wait.leaveOut(19_000) // restMs(20_000) is 19 s longer */
+  leaveOut(milliseconds: number): void {
+    if (this.endedAtMs !== undefined)
+      this.endedAtMs = Math.min(Date.now(), this.endedAtMs + milliseconds)
+  }
+
   /** Tells whether nothing is owed and the last answer came that long ago, for a failure that names what its time counted from. @example wait.wasAnsweredFor(20_000) // => true once the page had 20 s after its answer */
   wasAnsweredFor(milliseconds: number): boolean {
     return (

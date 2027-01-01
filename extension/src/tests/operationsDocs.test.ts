@@ -594,9 +594,9 @@ test('the help and the README say how a run ends when nobody tells where an anno
   const help = 'text' in resource ? resource.text : ''
   // Act / Assert
   for (const text of [readme, help])
-    assert.ok(
-      text.includes(
-        'pause that the debugger announces while the browser or the server does not say within 20 s where it stands',
-      ),
-    )
+    for (const says of [
+      'pause that the debugger announces while the browser or the server does not say within 20 s where it stands',
+      'the time until then is left out of the other limits, such as the 20 s for the entry page to load, and a run that such a limit ends after all names the seconds that were left out',
+    ])
+      assert.ok(text.includes(says))
 })

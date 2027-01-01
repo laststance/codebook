@@ -33,9 +33,23 @@ const unheardTextOf = (name: Participant, waitedMs: number): string => {
 }
 
 /**
+ * Says what a failure's seconds leave out, so that they are true for a learner who waited longer.
+ * Called by {@link ConfiguredBrowserRun.expireProgressDeadline} for the text of a limit that is over.
+ * @param leftOutMs - The time that was left out of that limit.
+ * @returns A sentence that follows the text; empty when nothing was left out.
+ * @example leftOutWordsOf(19_498) // => ' Not counted are 19 s in which Codebook waited to hear where the page or the server stood; a very busy computer can be the cause.'
+ */
+export const leftOutWordsOf = (leftOutMs: number): string => {
+  const seconds = Math.round(leftOutMs / MILLISECONDS_PER_SECOND)
+  return seconds > 0
+    ? ` Not counted are ${seconds} s in which Codebook waited to hear where the page or the server stood; a very busy computer can be the cause.`
+    : ''
+}
+
+/**
  * Knows at which pause each runtime stands by its own word, and waits for that word behind a `stopped` of the debugger.
  *
- * Why it exists: debugger and runtime tell of one pause on two channels. They lie milliseconds apart, and on a busy computer seconds: in VS Code the page's own word came 1.6 s after the `stopped`, and once not within 4.8 s (2027-01-01). A `stopped` can be a declared stop, or the run's own hold at the first line of a file, which names no breakpoint of the editor; only the runtime says which. So no time that passes decides whose pause it is: taken for a declared stop too early, a hold ends the whole run.
+ * Why it exists: debugger and runtime tell of one pause on two channels. They lie milliseconds apart, and on a busy computer seconds: in VS Code the page's own word came 1.6 s after the `stopped`, and once not within 4.8 s (2027-01-01). A `stopped` can be a declared stop, or the run's own hold at the first line of a file, which names no breakpoint of the editor; only the runtime says which. So no time that passes decides whose pause it is: taken for a declared stop too early, a hold ends the whole run. Nor does the time count against the application, which stands meanwhile: a late word gives it back to the run's limits. Usual ones give nothing back, so a page that pauses for a moment again and again still has an end.
  * Created by {@link ConfiguredBrowserRun}, which tells it each pause and resume; asked wherever a `stopped` is judged before it is accepted.
  * @example
  * if (!(await runtimePauses.isStanding(session, 'browser'))) return // the debugger let the page go on meanwhile
@@ -46,6 +60,9 @@ export class RuntimePauses {
     Protocol.Debugger.PausedEvent
   >()
   private readonly unheard = new Set<UnheardStop>()
+  /** What {@link lateMs} counted of waits that are over, and until when it counted. */
+  private closedMs = 0
+  private countedUntilMs = 0
 
   constructor(private readonly host: RuntimePausesHost) {}
 
@@ -135,7 +152,10 @@ export class RuntimePauses {
           waitedMs: Math.round(waitedMs()),
           outcome: news,
         })
-      if (news !== 'unheard') return news
+      if (news !== 'unheard') {
+        this.leaveOutLateTime()
+        return news
+      }
       host.fail(unheardTextOf(name, ACTIVE_TIMEOUT_MS))
       return undefined
     } catch (error) {
@@ -147,17 +167,38 @@ export class RuntimePauses {
     }
   }
 
-  /**
-   * Gives the true end of a run whose time is over while a program stands at a pause that it can neither show nor leave.
-   * Called by {@link ConfiguredBrowserRun.expireProgressDeadline}, before it looks for stops that were missed.
-   * @returns The sentences; `undefined` while no `stopped` waits for the runtime's word, or only for the moment that the two channels lie apart at any time.
-   * @example runtimePauses.unheardText() // => 'The debugger announced a pause of the page, but the browser did not say within 20 s where the page stands, …'
-   */
-  unheardText(): string | undefined {
-    const nowMs = performance.now()
-    const stop = [...this.unheard].find(
-      ({ sinceMs }) => nowMs - sinceMs > SERVER_RENDER_CLASSIFICATION_MS,
+  /** Tells whether a runtime's word is later than the two channels usually lie apart. Called by {@link ConfiguredBrowserRun.untilPausesAreJudged}, whose own limit would else decide without it. @example runtimePauses.isLate // => true from the second on in which the page stands and the browser has not said where */
+  get isLate(): boolean {
+    return this.openSinceMs() !== undefined
+  }
+
+  /** How long the run has waited so far for late words, in milliseconds; what the page and the server kept it waiting for at once counts once. Called by {@link ConfiguredBrowserRun.untilShown}. @example runtimePauses.lateMs // => 19_498 */
+  get lateMs(): number {
+    const openSinceMs = this.openSinceMs()
+    return (
+      this.closedMs +
+      (openSinceMs === undefined ? 0 : performance.now() - openSinceMs)
     )
-    return stop && unheardTextOf(stop.name, nowMs - stop.sinceMs)
+  }
+
+  /** Gives since when a late word has been awaited and not yet counted. */
+  private openSinceMs(): number | undefined {
+    const nowMs = performance.now()
+    const late = [...this.unheard]
+      .map(({ sinceMs }) => sinceMs)
+      .filter((sinceMs) => nowMs - sinceMs > SERVER_RENDER_CLASSIFICATION_MS)
+    return late.length > 0
+      ? Math.max(Math.min(...late), this.countedUntilMs)
+      : undefined
+  }
+
+  /** Leaves the time of a late word out of the run's limits. Called once the word has come, while its wait is still listed. */
+  private leaveOutLateTime(): void {
+    const openSinceMs = this.openSinceMs()
+    if (openSinceMs === undefined) return
+    const nowMs = performance.now()
+    this.closedMs += nowMs - openSinceMs
+    this.countedUntilMs = nowMs
+    this.host.leaveOut(nowMs - openSinceMs)
   }
 }
